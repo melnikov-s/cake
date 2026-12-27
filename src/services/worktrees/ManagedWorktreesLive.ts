@@ -650,7 +650,7 @@ export const ManagedWorktreesLive: Layer.Layer<
                               measureLanding(
                                 operationId,
                                 "git-execution",
-                                landRecord(record, request, false, operationId),
+                                landRecord(record, request, false, operationId, authorize),
                               ),
                             ),
                           ),

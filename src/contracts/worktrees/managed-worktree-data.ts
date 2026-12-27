@@ -34,6 +34,7 @@ export const WorktreeRecord = Schema.Struct({
     Schema.Struct({
       operationId: bounded(1, 512),
       sessionId: bounded(1, 512),
+      /** The declared commit. After a rebase, landedSourceCommit is the one that landed. */
       commit: bounded(1, 256),
       resolutionAuthorized: Schema.optionalKey(Schema.Literal(true)),
     }),

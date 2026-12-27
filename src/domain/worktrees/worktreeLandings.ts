@@ -316,6 +316,12 @@ const completeLanding = Effect.fn("WorktreeLandings.completeLanding")(function* 
   );
 });
 
+/** Traces a later failure on the target to a merge whose checks ran before its rebase. */
+export const uncheckedRebaseNote = (declared: string, landed: string) =>
+  declared === landed
+    ? ""
+    : ` (checks passed on ${declared.slice(0, 12)} and were not repeated after the rebase to ${landed.slice(0, 12)}: the newly merged work changed none of the same files)`;
+
 interface AutomaticLanding {
   readonly requestId: string;
   readonly commit: string;
@@ -368,20 +374,24 @@ const performLanding: (
   const coordinator = yield* WorktreeLandingCoordinator;
   const statusBeforeLanding = yield* requireStatus(operation.workspacePath);
   let postponed = false;
-  // The engine invokes authorization after queue admission, immediately before Git.
+  let gitStarted = false;
+  // The engine invokes authorization after queue admission, immediately before Git, and
+  // again after a rebase that keeps readiness.
   const authorize = worktreeLifecycle
     .requireDirectMerge(statusBeforeLanding.record.projectPath)
     .pipe(
       Effect.andThen(
         Effect.gen(function* () {
           if (!automatic) return;
-          postponed = yield* automatic.postpone;
+          // After a rebase the declared commit is no longer HEAD, so it cannot wait in line.
+          if (!gitStarted) postponed = yield* automatic.postpone;
           if (postponed)
             return yield* new WorktreeLandingError({
               operation: "land",
               message: "The session started to work again; the merge waits for it.",
             });
           yield* automatic.authorize;
+          gitStarted = true;
         }),
       ),
       Effect.provideService(ApplicationState, application),
@@ -426,7 +436,7 @@ const performLanding: (
       title: automatic ? "Session auto-merged" : "Worktree merged",
       projectPath: statusBeforeLanding.record.projectPath,
       sessionId: operation.sessionId,
-      detail: `Landed on ${statusBeforeLanding.targetBranch}${commit ? ` · ${commit.slice(0, 12)}` : ""}`,
+      detail: `Landed on ${statusBeforeLanding.targetBranch}${commit ? ` · ${commit.slice(0, 12)}` : ""}${automatic && commit ? uncheckedRebaseNote(automatic.commit, commit) : ""}`,
     });
     if (automatic) {
       // Retain the confirmed Git outcome even if authorization or resolution now fails.

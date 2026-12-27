@@ -104,17 +104,15 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
       (item) => item.worktreePath === request.workspacePath,
     );
     const receipt = record?.automaticLandingReceipt;
-    return {
-      record,
-      receipt:
-        (record?.state === "landed" ||
-          (record?.state === "resolved" && record.resolvedFrom === "landed")) &&
-        receipt?.operationId === operationIdOf(request) &&
-        receipt.sessionId === request.sessionId &&
-        receipt.commit === request.commit
-          ? receipt
-          : undefined,
-    };
+    if (
+      (record?.state === "landed" ||
+        (record?.state === "resolved" && record.resolvedFrom === "landed")) &&
+      receipt?.operationId === operationIdOf(request) &&
+      receipt.sessionId === request.sessionId &&
+      receipt.commit === request.commit
+    )
+      return { record, receipt, landedCommit: record.landedSourceCommit ?? receipt.commit };
+    return { record };
   });
   const finish = Effect.fn("AutoMerge.finish")(function* (
     request: AutoMergeRequest,
@@ -124,19 +122,20 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
   ) {
     let outcome: AutoMergeOutcome | undefined;
     if (state === "landed" || state === "failed") {
-      const { record, receipt } = yield* readReceipt(request);
+      const { record, landedCommit: recorded } = yield* readReceipt(request);
       const operation = (yield* SubscriptionRef.get(coordinator.state)).operations.get(
         request.workspacePath,
       );
-      const confirmed =
-        receipt !== undefined ||
-        (matchesOperation(request, operation) && operation?.landedCommit === request.commit);
+      const landedCommit =
+        recorded ?? (matchesOperation(request, operation) ? operation?.landedCommit : undefined);
+      const confirmed = landedCommit !== undefined;
+      if (confirmed) message += landings.uncheckedRebaseNote(request.commit, landedCommit);
       outcome = {
         targetBranch: record?.baseBranch ?? "unknown",
         merged: confirmed,
         resolutionSucceeded: confirmed && state === "landed",
         message,
-        ...(confirmed ? { landedCommit: request.commit } : null),
+        ...(confirmed ? { landedCommit } : null),
       };
       retire ||= confirmed && state !== "landed";
     }
@@ -227,7 +226,7 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
       if (matchesOperation(request, operation) && operation) {
         if (
           operation.phase === "landed" ||
-          (operation.phase === "failed" && operation.landedCommit === request.commit)
+          (operation.phase === "failed" && operation.landedCommit !== undefined)
         ) {
           const resolved = operation.resolvedSessionIds?.includes(request.sessionId) === true;
           yield* finish(
@@ -254,15 +253,15 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
       }
       // Recovery must never replay Git. Both the landing receipt and the later
       // resolution admission must belong to this attempt.
-      const { record, receipt } = yield* readReceipt(request);
-      if (receipt && record)
+      const { record, receipt, landedCommit } = yield* readReceipt(request);
+      if (receipt)
         yield* recordActivity({
           id: `merge:${receipt.operationId}`,
           kind: "merge",
           title: "Session auto-merged",
           projectPath: record.projectPath,
           sessionId: receipt.sessionId,
-          detail: `Landed on ${record.baseBranch} · ${receipt.commit.slice(0, 12)}`,
+          detail: `Landed on ${record.baseBranch} · ${landedCommit.slice(0, 12)}${landings.uncheckedRebaseNote(receipt.commit, landedCommit)}`,
         });
       if (receipt && record?.state === "resolved") {
         yield* finish(request, "landed", "Auto-merged and resolved");

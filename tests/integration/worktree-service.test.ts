@@ -221,30 +221,68 @@ describe("WorktreeService", { timeout: 20_000 }, () => {
     ).rejects.toThrow(/HEAD changed/);
     expect((await worktrees.status(first.worktreePath))?.landingState).toBeUndefined();
     const repairedHead = (await git(first.worktreePath, "rev-parse", "HEAD")).stdout.trim();
-    const targetBeforeRevalidation = (await git(repo, "rev-parse", "HEAD")).stdout.trim();
-    expect(
-      await worktrees.land(first.worktreePath, {
-        operationId: "fresh-a",
-        request: { strategy: "preserve", expectedSourceCommit: repairedHead },
-      }),
-    ).toMatchObject({ outcome: "revalidation-required" });
-    // B advanced main while A was repairing. A's clean rebase still needs new validation.
-    expect((await git(repo, "rev-parse", "HEAD")).stdout.trim()).toBe(targetBeforeRevalidation);
-    const revalidatedHead = (await git(first.worktreePath, "rev-parse", "HEAD")).stdout.trim();
-    expect(revalidatedHead).not.toBe(repairedHead);
-    await git(first.worktreePath, "diff", "--check");
-    expect(
-      await worktrees.land(first.worktreePath, {
-        operationId: "revalidated-a",
-        request: { strategy: "preserve", expectedSourceCommit: revalidatedHead },
-      }),
-    ).toMatchObject({ outcome: "landed", commit: revalidatedHead });
+    // B advanced main while A was repairing, but in other files. A's readiness carries over.
+    const landed = await worktrees.land(first.worktreePath, {
+      operationId: "fresh-a",
+      request: { strategy: "preserve", expectedSourceCommit: repairedHead },
+    });
+    const landedHead = (await git(repo, "rev-parse", "HEAD")).stdout.trim();
+    expect(landedHead).not.toBe(repairedHead);
+    expect(landed).toEqual({ outcome: "landed", commit: landedHead });
     expect(await readFile(join(repo, "README.md"), "utf8")).toBe("source and target repaired\n");
     expect(await readFile(join(repo, "second.txt"), "utf8")).toBe("second\n");
     expect(
       (await worktrees.records()).find((item) => item.worktreePath === first.worktreePath)
         ?.pendingAutomaticLanding,
     ).toBeUndefined();
+  });
+
+  it.each([
+    { target: "changes another file", outcome: "landed" },
+    { target: "renames the file that the branch changes", outcome: "revalidation-required" },
+    { target: "cannot be compared", outcome: "revalidation-required" },
+    {
+      target: "is unrelated, but a commit arrives in the rebase",
+      outcome: "revalidation-required",
+    },
+  ])("after a clean rebase, answers $outcome if the target $target", async (scenario) => {
+    const repo = await repository();
+    const lines = Array.from({ length: 20 }, (_, index) => `line ${index}`);
+    await writeFile(join(repo, "shared.txt"), lines.join("\n"));
+    await commitAll(repo, "shared file");
+    let sourcePath: string | undefined;
+    const worktrees = service(undefined, async (cwd, args, options) => {
+      if (scenario.target === "cannot be compared" && args[0] === "diff-tree")
+        throw new Error("unreadable");
+      const { stdout } = await execFileAsync("git", [...args], {
+        cwd,
+        env: { ...process.env, ...options?.env },
+      });
+      if (scenario.target.includes("a commit arrives") && args[0] === "rebase" && sourcePath) {
+        await writeFile(join(sourcePath, "unvalidated.txt"), "unvalidated\n");
+        await commitAll(sourcePath, "unvalidated");
+      }
+      return stdout;
+    });
+    const source = await worktrees.create(repo);
+    sourcePath = source.worktreePath;
+    await writeFile(join(sourcePath, "shared.txt"), lines.with(19, "branch").join("\n"));
+    await commitAll(sourcePath, "branch");
+    const validated = (await git(sourcePath, "rev-parse", "HEAD")).stdout.trim();
+    if (scenario.target.includes("renames")) await git(repo, "mv", "shared.txt", "moved.txt");
+    else await writeFile(join(repo, "other.txt"), "target\n");
+    await commitAll(repo, "target");
+    const target = (await git(repo, "rev-parse", "HEAD")).stdout.trim();
+    const result = await worktrees.land(sourcePath, {
+      request: { strategy: "preserve", expectedSourceCommit: validated },
+    });
+    const rebased = (await git(sourcePath, "rev-parse", "HEAD")).stdout.trim();
+    expect(rebased).not.toBe(validated);
+    expect(result).toEqual({ outcome: scenario.outcome, commit: rebased });
+    expect((await git(repo, "rev-parse", "HEAD")).stdout.trim()).toBe(
+      scenario.outcome === "landed" ? rebased : target,
+    );
+    await worktrees.discard(sourcePath, false);
   });
 
   it("allows manual landing after automatic failure without bypassing dirty source or target checks", async () => {
@@ -1043,14 +1081,18 @@ describe("WorktreeService", { timeout: 20_000 }, () => {
     expect((await git(repo, "rev-parse", "HEAD")).stdout.trim()).toBe(validated);
   });
 
-  it("hands even a clean automatic rebase back for validation before touching the target", async () => {
+  it("hands a clean automatic rebase onto a shared file back for validation before touching the target", async () => {
     const repo = await repository();
+    const lines = Array.from({ length: 20 }, (_, index) => `line ${index}`);
+    await writeFile(join(repo, "shared.txt"), lines.join("\n"));
+    await commitAll(repo, "shared file");
     const worktrees = service();
     const source = await worktrees.create(repo);
     await writeFile(join(source.worktreePath, "feature.txt"), "feature\n");
+    await writeFile(join(source.worktreePath, "shared.txt"), lines.with(19, "source").join("\n"));
     await commitAll(source.worktreePath, "source change");
     const validated = (await git(source.worktreePath, "rev-parse", "HEAD")).stdout.trim();
-    await writeFile(join(repo, "upstream.txt"), "upstream\n");
+    await writeFile(join(repo, "shared.txt"), lines.with(0, "upstream").join("\n"));
     await commitAll(repo, "upstream change");
     const target = (await git(repo, "rev-parse", "HEAD")).stdout.trim();
     const outcome = await worktrees.land(source.worktreePath, {

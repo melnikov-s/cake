@@ -301,11 +301,44 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
     if (branch !== record.branch)
       return yield* internalError(`Switch the source worktree back to "${record.branch}" first.`);
   });
+  /**
+   * True only if the rebase combined the validated commit with target work in other files.
+   * Any doubt is false, and the owner validates the rebased HEAD.
+   */
+  const readinessCarriesOver = Effect.fn("ManagedWorktrees.readinessCarriesOver")(
+    function* (record: WorktreeRecord, validated: string, rebased: string) {
+      const read = (...args: ReadonlyArray<string>) =>
+        git(record.worktreePath, ...args).pipe(Effect.map((value) => value.trim()));
+      const target = yield* read("merge-base", record.baseBranch, rebased);
+      const base = yield* read("merge-base", target, validated);
+      // Without rename detection, a renamed file counts under its old and new path.
+      const changed = (commit: string) =>
+        git(
+          record.worktreePath,
+          "diff-tree",
+          "-r",
+          "-z",
+          "--no-renames",
+          "--name-only",
+          base,
+          commit,
+        ).pipe(Effect.map((value) => value.split("\0").filter(Boolean)));
+      const onTarget = new Set(yield* changed(target));
+      if ((yield* changed(validated)).some((file) => onTarget.has(file))) return false;
+      // A commit added while Git rebased is part of the rebased HEAD, but not of this tree.
+      return (
+        (yield* read("merge-tree", "--write-tree", target, validated)) ===
+        (yield* read("rev-parse", `${rebased}^{tree}`))
+      );
+    },
+    Effect.catch(() => Effect.succeed(false)),
+  );
   const landRecord = Effect.fn("ManagedWorktrees.landRecord")(function* (
     record: WorktreeRecord,
     request: WorktreeLandRequest,
     prepareOnly = false,
     operationId?: string,
+    authorize: Effect.Effect<void, unknown> = Effect.void,
   ): Effect.fn.Return<WorktreeLandOutcome | { readonly outcome: "ready" }, unknown, never> {
     // Queue waiters must use the checkpoint committed by the preceding landing.
     const current = (yield* Ref.get(recordsRef)).find(
@@ -432,10 +465,21 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
       }
       const rebasedHead = (yield* git(record.worktreePath, "rev-parse", "HEAD")).trim();
       if (request.expectedSourceCommit && rebasedHead !== request.expectedSourceCommit) {
-        // Even a clean rebase creates unvalidated commits. Hand back to the owner
-        // before touching the target; the old readiness must never authorize them.
-        yield* rememberPendingLanding(record, "preserve");
-        return { outcome: "revalidation-required", commit: rebasedHead };
+        if (!(yield* readinessCarriesOver(record, request.expectedSourceCommit, rebasedHead))) {
+          // Hand back to the owner before touching the target; the old readiness must
+          // never authorize these commits.
+          yield* rememberPendingLanding(record, "preserve");
+          return { outcome: "revalidation-required", commit: rebasedHead };
+        }
+        // Readiness can be withdrawn, or a commit added, while Git rebased.
+        yield* authorize;
+        if ((yield* git(record.worktreePath, "rev-parse", "HEAD")).trim() !== rebasedHead)
+          return yield* internalError("Merge readiness is stale: HEAD changed after the rebase");
+        yield* Effect.logInfo("Merging a rebased branch without repeating its checks", {
+          worktreePath: record.worktreePath,
+          validatedCommit: request.expectedSourceCommit,
+          rebasedCommit: rebasedHead,
+        });
       }
       if (prepareOnly) return { outcome: "ready" };
       const stats = yield* statsBeforeMerge(record, rebasedHead);

@@ -45,8 +45,11 @@ it.each([
   { scenario: "clean-rebase", ending: "revoked", advances: 0 },
   { scenario: "clean-rebase", ending: "aborted", advances: 0 },
   { scenario: "clean-rebase", ending: "canceled", advances: 0 },
+  { scenario: "separate-files", ending: "complete", advances: 0 },
+  { scenario: "separate-files", ending: "withdrawn", advances: 0 },
+  { scenario: "separate-files", ending: "committed", advances: 0 },
 ] as const)(
-  "revalidates a real Git $scenario with $ending completion and $advances additional main advances",
+  "lands or revalidates a real Git $scenario with $ending completion and $advances additional main advances",
   { timeout: 30_000 },
   async ({ scenario, ending, advances }) => {
     const root = await mkdtemp(join(tmpdir(), "cake-auto-repair-"));
@@ -56,6 +59,8 @@ it.each([
     let executingTurn = "task-turn";
     let validated = "";
     let validationRound = 0;
+    let interrupted = false;
+    let withdraw: Effect.Effect<void> = Effect.void;
     const head = async (cwd: string) => (await git(cwd, "rev-parse", "HEAD")).stdout.trim();
     try {
       await git(root, "init", "-b", "main");
@@ -64,7 +69,17 @@ it.each([
       await writeFile(join(root, "feature.mjs"), "export const feature = 'base';\n");
       await git(root, "add", "feature.mjs");
       await git(root, "commit", "-m", "base");
+      // Both sides edit this file in the clean-rebase scenario, far enough apart not to conflict.
+      const shared = Array.from({ length: 20 }, (_, index) => `line ${index}`);
+      await writeFile(join(root, "shared.txt"), shared.join("\n"));
+      await git(root, "add", "shared.txt");
+      await git(root, "commit", "-m", "shared file");
       const source = await engine.create(root);
+      if (scenario === "clean-rebase")
+        await writeFile(
+          join(source.worktreePath, "shared.txt"),
+          shared.with(19, "feature").join("\n"),
+        );
       await writeFile(
         join(source.worktreePath, "feature.mjs"),
         "export const feature = 'feature';\n",
@@ -83,7 +98,9 @@ it.each([
         join(root, "upstream.test.mjs"),
         `import { strict as assert } from 'node:assert';\nimport { feature } from './${upstreamModule}';\nassert.match(feature, /upstream/);\n`,
       );
-      await git(root, "add", upstreamModule, "upstream.test.mjs");
+      if (scenario === "clean-rebase")
+        await writeFile(join(root, "shared.txt"), shared.with(0, "upstream").join("\n"));
+      await git(root, "add", upstreamModule, "upstream.test.mjs", "shared.txt");
       await git(root, "commit", "-m", "upstream requirement");
       let targetBeforeRepair = await head(root);
       const target = {
@@ -123,7 +140,19 @@ it.each([
         }),
         fakeCakeSessionRuntimes({
           executingTurnIds: () => Effect.sync(() => [executingTurn]),
-          activeWorkingDirectories: () => Effect.succeed([]),
+          // Cake reads this in each authorization; the first one after the rebase finds a new HEAD.
+          activeWorkingDirectories: () =>
+            Effect.gen(function* () {
+              const rebased = yield* Effect.promise(() => head(source.worktreePath));
+              if (scenario !== "separate-files" || interrupted || rebased === original) return [];
+              interrupted = true;
+              if (ending === "withdrawn") yield* withdraw;
+              if (ending === "committed")
+                yield* Effect.promise(() =>
+                  git(source.worktreePath, "commit", "--allow-empty", "-m", "unvalidated"),
+                );
+              return [];
+            }),
         }),
         fakeClientEvents({
           broadcast: () => {
@@ -284,6 +313,11 @@ it.each([
             ),
             Stream.runHead,
           );
+          withdraw = report(target, { ...ready(original), readyToMerge: false }).pipe(
+            Effect.provide(context),
+            Effect.asVoid,
+            Effect.orDie,
+          );
           yield* setEnabled(root, true);
           yield* report(target, ready(original));
           yield* families.updateAutoMerge("task-turn", "ready");
@@ -293,6 +327,30 @@ it.each([
             JSON.stringify((yield* families.state()).autoMergeRequests),
           ).toBe(true);
           yield* terminal;
+          if (scenario === "separate-files") {
+            yield* pass;
+            const request = (yield* families.state()).autoMergeRequests?.[0];
+            expect(interrupted).toBe(true);
+            if (ending !== "complete") {
+              expect(events).toEqual([]);
+              expect(request).toMatchObject(
+                ending === "withdrawn"
+                  ? { state: "canceled", readyToMerge: false }
+                  : { state: "failed", message: expect.stringContaining("HEAD changed") },
+              );
+              return;
+            }
+            validated = yield* Effect.promise(() => head(source.worktreePath));
+            expect(validated).not.toBe(original);
+            expect(events).toEqual(["landed-notice", "resolve"]);
+            expect(request).toMatchObject({
+              commit: original,
+              state: "landed",
+              outcome: { merged: true, resolutionSucceeded: true, landedCommit: validated },
+            });
+            expect(request?.outcome?.message).toContain("were not repeated after the rebase");
+            return;
+          }
           expect(events).toEqual(["repair-handoff", "scoped-validation-passed", "fresh-readiness"]);
           if (ending === "canceled") yield* cancel(source.worktreePath, "task-turn");
           if (ending !== "complete") {
@@ -309,10 +367,10 @@ it.each([
           for (let advance = 0; advance < advances; advance++) {
             yield* Effect.promise(async () => {
               await writeFile(
-                join(root, `upstream-${advance}.mjs`),
-                `export const n = ${advance};\n`,
+                join(root, "shared.txt"),
+                shared.with(0, `upstream ${advance}`).join("\n"),
               );
-              await git(root, "add", `upstream-${advance}.mjs`);
+              await git(root, "add", "shared.txt");
               await git(root, "commit", "-m", `main advances ${advance}`);
               targetBeforeRepair = await head(root);
             });

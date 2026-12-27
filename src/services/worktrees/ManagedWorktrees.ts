@@ -103,6 +103,7 @@ export interface ManagedWorktreesService {
     request: WorktreeLandRequest,
     /** Source preparation runs first; only ready entries wait for their landing turn. */
     onProgress?: (phase: "queued" | "landing") => Effect.Effect<void>,
+    /** Runs before Git starts, and again if readiness carries over to a rebased HEAD. */
     authorize?: Effect.Effect<void, ManagedWorktreeError>,
   ) => Effect.Effect<WorktreeLandOutcome, ManagedWorktreeError>;
   readonly cancelLanding: (

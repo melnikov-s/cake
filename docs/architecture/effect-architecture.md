@@ -842,7 +842,10 @@ and target, and replays against the latest target again. Target mutation holds b
 checkout locks and the repository lock; preserve landing retains its fast-forward-only
 retry if the target advances. When the engine returns a repair or proposal outcome, it releases
 FIFO admission; manual retries reserve again. Automatic landing also invalidates the old
-commit-bound readiness before its agent repair turn. Even a clean rebase must return for validation if HEAD changed.
+commit-bound readiness before its agent repair turn. A clean rebase keeps readiness and lands at once
+when the branch and the newly merged target work changed none of the same files (a rename counts under
+both paths). The engine authorizes again after that rebase, and the merge outcome says that checks were
+not repeated. If files are shared or cannot be determined, the rebased HEAD returns for validation.
 The owner repairs, validates the final committed changes and declares new readiness; only
 successful turn settlement plus current project authorization permits the scheduler to retry.
 A follow-up declaration remains tied to its predecessor's stable `autoMergeRequestId`
