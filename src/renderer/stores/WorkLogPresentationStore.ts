@@ -110,6 +110,8 @@ export class WorkLogPresentationStore extends Store<WorkLogPresentationStoreProp
         continue;
       }
       if (part.kind !== "tool") continue;
+      // The calls inside a script open and close like top-level ones.
+      for (const call of part.nestedCalls?.calls ?? []) retainedPartIds.add(call.id);
       if (part.state === "running" || part.state === "approval") {
         if (part.startedAt === null) {
           this.timers.delete(part.id);
