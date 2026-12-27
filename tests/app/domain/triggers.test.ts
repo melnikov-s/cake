@@ -1,6 +1,9 @@
 import { it } from "@effect/vitest";
 import { Clock, Deferred, Effect, Layer } from "effect";
 import * as TestClock from "effect/testing/TestClock";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, vi } from "vitest";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
@@ -14,6 +17,7 @@ import type { TriggerCondition } from "../../../src/contracts/triggers/trigger-d
 import { codexPlan, type PlanOutage } from "../../../src/contracts/triggers/plan-limits";
 import * as cakeChatTargets from "../../../src/domain/cake-chats/cakeChatTargets";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
+import { pendingIncomingParts } from "../../../src/domain/conversations/pendingIncoming";
 import * as projectSessionMetadata from "../../../src/domain/project-sessions/projectSessionMetadata";
 import * as projectSessionOperations from "../../../src/domain/project-sessions/projectSessionOperations";
 import * as scheduledMessages from "../../../src/domain/scheduled-messages/scheduledMessages";
@@ -34,11 +38,17 @@ import {
   RuntimeRecoveryStorage,
   type RuntimeRecoveryInput,
 } from "../../../src/services/storage/RuntimeRecoveryStorage";
+import {
+  ChatMemoryStorage,
+  makeChatMemoryStorageLive,
+} from "../../../src/services/storage/ChatMemoryStorage";
 import { ScheduledMessageStorage } from "../../../src/services/storage/ScheduledMessageStorage";
+import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import { CheckRunner, type CheckResult } from "../../../src/services/triggers/CheckRunner";
 import type { PlanUsage } from "../../../src/contracts/models/plan-usage";
 import { fakeApplicationState } from "../../helpers/fakes/applicationState";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
+import { familyStorageHarness } from "../helpers/familyStorageHarness";
 import { planLimitsTestLayer } from "../helpers/triggerTestLayer";
 
 const minute = 60;
@@ -70,7 +80,11 @@ const check = (everySeconds = minute): TriggerCondition => ({
   everySeconds,
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const directory of directories.splice(0))
+    rmSync(directory, { recursive: true, force: true });
+});
 
 const integration = (
   id: string,
@@ -121,8 +135,18 @@ type Summary = Partial<{
 interface Disk {
   messages: readonly ScheduledMessage[];
   readonly outages: PlanOutage[];
+  readonly family: Map<string, string>;
+  /** Of the chat memory's database. */
+  readonly directory: string;
+  /** Saving a notice fails. */
+  full?: boolean;
 }
-const disk = (): Disk => ({ messages: [], outages: [] });
+const directories: string[] = [];
+const disk = (): Disk => {
+  const directory = mkdtempSync(join(tmpdir(), "cake-triggers-"));
+  directories.push(directory);
+  return { messages: [], outages: [], family: new Map(), directory };
+};
 
 const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk()) {
   const clock = yield* Clock.Clock;
@@ -243,6 +267,8 @@ const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk(
       ),
     ),
     planLimitsTestLayer(saved.outages),
+    makeChatMemoryStorageLive(saved.directory),
+    familyStorageHarness(saved.family, { failWrites: () => saved.full === true }).layer,
     Layer.succeed(IntegrationRegistry, registry),
     Layer.mock(PiModels, {
       list: () => Effect.succeed([{ provider: codexPlan.id, authenticated: true }] as never),
@@ -353,6 +379,16 @@ const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk(
           ...input,
         }) as Effect.Effect<ScheduledMessage, ScheduledMessageError>,
       ),
+    /** What the user reads in a chat about messages that were given up. */
+    notices: (sessionId = chat) =>
+      Effect.gen(function* () {
+        const notes = yield* (yield* ChatMemoryStorage).notes(sessionId);
+        const parts = pendingIncomingParts(yield* (yield* SessionFamilyStorage).state(), sessionId);
+        expect(parts.every(({ kind }) => kind === "notice")).toBe(true);
+        return [...notes, ...parts.flatMap((part) => (part.kind === "notice" ? [part] : []))].map(
+          ({ title, detail }) => `${title}: ${detail}`,
+        );
+      }),
     cancel: (id: string) =>
       only(scheduledMessages.cancel(id) as Effect.Effect<void, ScheduledMessageError>),
     /** One launch of Cake over what it saved. */
@@ -919,6 +955,93 @@ describe("a custom check", () => {
           yield* TestClock.adjust("10 minutes");
           expect(f.checks.runs).toBe(runs);
           expect(f.received).toEqual([]);
+        }),
+      );
+    }),
+  );
+
+  it.effect("tells each chat once what it gave up on, also after a restart", () =>
+    Effect.gen(function* () {
+      const saved = disk();
+      const first = yield* fixture(saved);
+      const until = iso(10 * minute);
+      yield* first.launch(
+        Effect.gen(function* () {
+          yield* first.schedule({ text: "Look at the build", condition: check(), until });
+          yield* first.schedule({
+            text: undefined,
+            condition: reset,
+            model: claude,
+            until,
+          } as never);
+          first.sessions.set(worker, { running: true });
+          yield* first.schedule({ targetSessionId: "session", condition: finished(), until });
+          yield* TestClock.adjust("9 minutes");
+          expect(yield* first.notices()).toEqual([]);
+        }),
+      );
+      // It ends while Cake is closed.
+      yield* TestClock.adjust("3 minutes");
+      const at = "Cake did not see that happen by .+, so it stopped waiting\\.$";
+      for (let launch = 0; launch < 2; launch += 1) {
+        const f = yield* fixture(saved);
+        yield* f.launch(
+          Effect.gen(function* () {
+            yield* TestClock.adjust("5 seconds");
+            expect(yield* f.notices()).toEqual([
+              expect.stringMatching(
+                `^Message not sent: “Look at the build” was to be sent when a check finds something\\. ${at}`,
+              ),
+              expect.stringMatching(
+                `^Model not switched: This chat was to switch to opus when Claude’s limit resets\\. ${at}`,
+              ),
+            ]);
+            expect(yield* f.notices("session")).toEqual([
+              expect.stringMatching(
+                `^Message not sent: “Go on” was to be sent when “Fix login” finishes\\. ${at}`,
+              ),
+            ]);
+            expect(f.saved.messages).toEqual([]);
+            expect(f.received).toEqual([]);
+          }),
+        );
+      }
+    }),
+  );
+
+  it.effect("says nothing about a canceled message, or a repeating one that was sent before", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      yield* f.launch(
+        Effect.gen(function* () {
+          const { id } = yield* f.schedule({ condition: hit, model: gpt, until: iso(hour) });
+          yield* f.cancel(id);
+          yield* f.schedule({ condition: check(), repeat: true, until: iso(hour) });
+          f.checks.next = found("one");
+          yield* TestClock.adjust("5 minutes");
+          expect(f.received).toHaveLength(1);
+          f.checks.next = Effect.succeed({ status: "quiet" });
+          yield* TestClock.adjust("2 hours");
+          expect(f.saved.messages).toEqual([]);
+          expect(yield* f.notices()).toEqual([]);
+        }),
+      );
+    }),
+  );
+
+  it.effect("keeps the message until its notice is saved", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      yield* f.launch(
+        Effect.gen(function* () {
+          yield* f.schedule({ targetSessionId: "session", condition: check(), until: iso(minute) });
+          f.saved.full = true;
+          yield* TestClock.adjust("2 minutes");
+          expect(f.saved.messages).toHaveLength(1);
+          f.saved.full = false;
+          yield* TestClock.adjust("2 seconds");
+          expect(f.saved.messages).toEqual([]);
+          expect(yield* f.notices("session")).toHaveLength(1);
         }),
       );
     }),

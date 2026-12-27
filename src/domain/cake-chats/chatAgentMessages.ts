@@ -124,7 +124,7 @@ export function receivedMessages(
         ? { key: id, agent, agentTitle: source.title, text, ref: source.href }
         : undefined;
     }),
-    ...notices.map(({ text, crossSession }) => fromSession(text, crossSession)),
+    ...notices.map(({ text, crossSession }) => crossSession && fromSession(text, crossSession)),
     ...reports.map(({ id, sessionId, title, ref, text, missing }): Communication => {
       const agent = sessionLink(sessionId);
       return {

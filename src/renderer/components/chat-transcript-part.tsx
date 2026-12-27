@@ -528,9 +528,11 @@ export const TranscriptPart = observer(function TranscriptPart(props: {
       }}
     >
       <div
-        // Pending previews recede, but a system warning must not inherit group opacity.
+        // Pending previews recede, but a system warning or a notice to the user must not.
         className={
-          props.part.pendingIncoming ? "not-has-[[data-needs-review=true]]:opacity-50" : "contents"
+          props.part.pendingIncoming && props.part.kind !== "notice"
+            ? "not-has-[[data-needs-review=true]]:opacity-50"
+            : "contents"
         }
         data-part-id={props.part.id}
         data-pending-incoming={props.part.pendingIncoming || undefined}

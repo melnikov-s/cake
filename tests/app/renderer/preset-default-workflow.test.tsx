@@ -30,13 +30,14 @@ const untilAfternoon = `Default until ${clockTime(afternoon)}`;
 
 const setup = () => {
   const applyConfiguration = vi.fn<Client["sessionChats"]["applyConfiguration"]>(
-    async ({ configuration }) =>
+    async ({ configuration }) => {
       fixture.publish({
         ...configurationSnapshot("first", [model]),
         thinkingLevel: configuration.thinkingLevel,
         fastMode: configuration.fastMode,
         preset: configuration.preset,
-      }),
+      });
+    },
   );
   const setTemporaryDefaults = vi.fn<Client["modelPresets"]["setTemporaryDefaults"]>(
     async ({ defaults }) => ({ presets, defaultPresetId: fast.id, temporaryDefaults: defaults }),

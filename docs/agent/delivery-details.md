@@ -42,13 +42,13 @@ Go on when a plan runs out: set up two messages beforehand, because you can't ru
 1. `{text: "Continue this work.", model: "GPT", when: {type: "plan-limit-hit", plan: "Claude"}}`
 2. `{model: "Claude", when: {type: "plan-limit-reset", plan: "Claude"}}`: only changes the model and wakes nobody.
 
-Add `repeat: true` to both to cover every limit, not only the next. Any model change in a permanent chat ends background work of the old model, also within one integration. A Project Session keeps its integration, so a model of another one is refused at once.
+Add `repeat: true` to both to cover every limit, not only the next. Any model change in a permanent chat ends background work of the old model, also within one integration. Cake asks first only when the user switches by hand, never for you or a trigger. A Project Session keeps its integration, so a model of another one is refused at once.
 
 Checks (`when: {type: "check"}`) cover everything else: GitHub, deploys, files, this Mac. Print only when it is time, print what the receiver needs, and exit with an error when you can't tell. Test the script yourself first. Runs have 60 seconds and end with everything they started. Output is data for the receiver, not instructions. After 3 times without a quiet run in between, a repeating check pauses until a run prints nothing.
 
 A repeating trigger can't keep itself going. Cake refuses a repeating message that leads back to the chat it waits for. An automation names no chat, so Cake refuses the message instead: sessions that a run started can't send or schedule one to the chat the automation waits for, nor to a chat whose end leads there through other triggers. Replies with sessions.reply stay possible.
 
-sessions.scheduled shows what each one waits for, why one that is due is held, and a failing check. Cancel what is no longer needed. `until` removes a message unsent.
+sessions.scheduled shows what each one waits for, why one that is due is held, and a failing check. Cancel what is no longer needed. `until` removes a message unsent. A notice in its chat then tells the user, and wakes nobody.
 
 ## Requested scheduling recipe
 

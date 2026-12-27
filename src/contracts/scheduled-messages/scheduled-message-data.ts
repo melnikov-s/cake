@@ -39,6 +39,8 @@ export const ScheduledMessage = Schema.Struct({
       condition: TriggerCondition,
       state: TriggerState,
       repeat: Schema.optionalKey(Schema.Literal(true)),
+      /** A repeating one was set off before, so its end is no surprise. */
+      fired: Schema.optionalKey(Schema.Literal(true)),
       /** When it gives up. */
       until: Schema.optionalKey(isoTimestamp),
     }),

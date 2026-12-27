@@ -15,6 +15,7 @@ import {
   QueuedSessionCommandReceipt,
   SessionInspectionQuery,
 } from "../../contracts/conversations/session-query-data";
+import { BackgroundWork, stopWorkField } from "../../contracts/conversations/background-work";
 import { confirmSharedRunField } from "../../contracts/conversations/shared-run";
 import { TurnStop } from "../../contracts/conversations/turn-stop";
 import { jsonValueSchema } from "../../contracts/serialization/json-contract";
@@ -181,11 +182,22 @@ export const SessionChatRpc = RpcGroup.make(
     error: SessionChatError,
   }),
   Rpc.make("sessionChats.applyConfiguration", {
-    payload: { ...SessionChatTarget.fields, configuration: SessionChatConfiguration },
+    payload: {
+      ...SessionChatTarget.fields,
+      ...stopWorkField,
+      configuration: SessionChatConfiguration,
+    },
+    success: Schema.UndefinedOr(BackgroundWork),
     error: SessionChatError,
   }),
   Rpc.make("sessionChats.setModel", {
-    payload: { ...SessionChatTarget.fields, provider: Schema.String, modelId: Schema.String },
+    payload: {
+      ...SessionChatTarget.fields,
+      ...stopWorkField,
+      provider: Schema.String,
+      modelId: Schema.String,
+    },
+    success: Schema.UndefinedOr(BackgroundWork),
     error: SessionChatError,
   }),
   Rpc.make("sessionChats.setThinkingLevel", {

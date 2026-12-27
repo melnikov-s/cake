@@ -367,6 +367,7 @@ export const PermanentChatsLive = Layer.effect(
           provided(active.chooseModel({ provider, modelId })).pipe(
             Effect.mapError(chatError("setModel")),
           ),
+        workStoppedBy: active.workStoppedBy,
         setThinkingLevel: (thinkingLevel) =>
           provided(active.adjust({ thinkingLevel })).pipe(
             Effect.mapError(chatError("setThinkingLevel")),

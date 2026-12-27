@@ -555,8 +555,8 @@ it.effect(
           const notices = (yield* f.storage.state()).passiveNotices ?? [];
           assert.equal(notices.length, 1);
           assert.equal(notices[0]?.recipientSessionId, CAKE_CHAT_SESSION_ID);
-          assert.equal(notices[0]?.crossSession.sender.sessionId, created.sessionId);
-          assert.equal(notices[0]?.crossSession.expectsResponse, false);
+          assert.equal(notices[0]?.crossSession?.sender.sessionId, created.sessionId);
+          assert.equal(notices[0]?.crossSession?.expectsResponse, false);
           assert.match(
             notices[0]?.text ?? "",
             /moved to a User Session by the user\. The result it owed you was dropped/,

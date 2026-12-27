@@ -278,17 +278,17 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
     return createStore(ChatConfigurationStore, {
       ...this.props.configuration,
       session: () => this.model,
-      setConfiguration: (configuration) =>
+      setConfiguration: (configuration, stopWork) =>
         this.configureActiveSession(() =>
           this.client.sessionChats.applyConfiguration(
-            { sessionId: this.sessionId, configuration },
+            { sessionId: this.sessionId, configuration, ...(stopWork && { stopWork }) },
             { signal: this.signal },
           ),
         ),
-      setModel: (provider, modelId) =>
+      setModel: (provider, modelId, stopWork) =>
         this.configureActiveSession(() =>
           this.client.sessionChats.setModel(
-            { sessionId: this.sessionId, provider, modelId },
+            { sessionId: this.sessionId, provider, modelId, ...(stopWork && { stopWork }) },
             { signal: this.signal },
           ),
         ),
@@ -609,7 +609,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
     return integration !== "pi" && supportsQueue && busy ? "follow-up" : "prompt";
   }
 
-  private async configureActiveSession(command: () => Promise<void>) {
+  private async configureActiveSession<Value>(command: () => Promise<Value>) {
     // Configuration can repair an unavailable saved model without a live projection.
     let repairing = false;
     const active = await this.prepareForCommand().catch((error: unknown) => {
@@ -617,8 +617,8 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       repairing = true;
       return true;
     });
-    if (!active) return;
-    await command();
+    if (!active) return undefined;
+    const answer = await command();
     // The session runs now. Drop the old failure so a send waits for the reconnect instead of
     // failing with it.
     if (repairing)
@@ -626,6 +626,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
         this.model.lifecycleError = undefined;
         this.model.observationError = undefined;
       });
+    return answer;
   }
 
   private async withActiveSession<Value>(command: () => Promise<Value>) {

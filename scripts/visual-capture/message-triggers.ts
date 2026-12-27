@@ -15,8 +15,17 @@ import { seedPhoneScreens } from "./phone-screens";
 export const messageTriggersScenario = {
   name: "browser-message-triggers",
   description:
-    "Messages that wait for a time or an event in a chat, one opened, the dialog of /schedule, and the Automations page; one check fails",
-  states: ["default", "check", "opened", "dialog", "automations", "automation"],
+    "Messages that wait for a time or an event in a chat, one opened, one given up, the question before a switch that stops background work, the dialog of /schedule, and the Automations page; one check fails",
+  states: [
+    "default",
+    "check",
+    "opened",
+    "given-up",
+    "switch",
+    "dialog",
+    "automations",
+    "automation",
+  ],
 } as const;
 
 const claude = { id: "visual-claude", name: "Claude" };
@@ -36,7 +45,49 @@ const model = (index: number) => {
   return { ...rest, preset: { id } };
 };
 
-export async function seedMessageTriggers(paths: { cakeHome: string; project: string }) {
+/** Answers offline, and leaves an agent and a command running. */
+const workingAgent = `
+  models: {
+    async catalog() {
+      return {
+        providers: [{ id: "claude", name: "Claude", authenticated: true }],
+        models: [{ provider: "claude", id: "opus", name: "Opus" }],
+      };
+    },
+  },
+  async create({ sessionId }) { return sessionId; },
+  async open({ emit }) {
+    const messages = [];
+    const snapshot = (activeTurnIds) => ({
+      messages: [...messages],
+      model: { provider: "claude", modelId: "opus", name: "Opus" },
+      streaming: activeTurnIds.length > 0,
+      activeTurnIds,
+      backgroundWork: messages.length > 1,
+      backgroundCommand: messages.length > 1,
+    });
+    return {
+      async snapshot() { return snapshot([]); },
+      async submit({ turnId, text, displayText }) {
+        messages.push({ id: turnId + ":u", role: "user", turnId, text: displayText ?? text });
+        emit({ type: "snapshot", snapshot: snapshot([turnId]) });
+        setImmediate(() => {
+          const answer = "Two agents compare the queries with last week's. The test suite runs beside them.";
+          messages.push({ id: turnId + ":a", role: "assistant", turnId, text: answer });
+          emit({ type: "snapshot", snapshot: snapshot([]) });
+          emit({ type: "settled", turnId, outcome: "complete", result: answer });
+        });
+      },
+      async stop() {},
+      async close() {},
+    };
+  },`;
+
+export async function seedMessageTriggers(
+  paths: { cakeHome: string; project: string },
+  visualState: string,
+) {
+  const switching = visualState === "switch";
   await seedPhoneScreens(paths);
   const now = Date.now();
   const minutes = (count: number) => new Date(now + count * 60_000).toISOString();
@@ -44,7 +95,9 @@ export async function seedMessageTriggers(paths: { cakeHome: string; project: st
   const application = JSON.parse(await readFile(join(state, "application.json"), "utf8"));
   application.data = {
     ...application.data,
-    modelPresets: presets,
+    modelPresets: presets.map((preset, index) =>
+      switching && index === 0 ? { ...preset, provider: "claude", integration: claude.id } : preset,
+    ),
     defaultModelPresetId: presets[0]!.id,
   };
   const directory = cakeWorkspaceSessionDirectory(
@@ -108,6 +161,18 @@ export async function seedMessageTriggers(paths: { cakeHome: string; project: st
       repeatEverySeconds: 7_200,
     }),
   ];
+  if (visualState === "given-up")
+    messages.push(
+      message(6, {
+        text: "Continue the checkout work with GPT and report what is left",
+        model: model(1),
+        trigger: {
+          condition: { _tag: "PlanLimitHit", plan: claude },
+          state: { lastEventId: outageId },
+          until: minutes(-1),
+        },
+      }),
+    );
   const definition = (
     name: string,
     trigger: Automation["definition"]["trigger"],
@@ -189,7 +254,7 @@ export async function seedMessageTriggers(paths: { cakeHome: string; project: st
   id: ${JSON.stringify(claude.id)},
   name: ${JSON.stringify(claude.name)},
   reportsPlanLimits: true,
-  async open() { throw new Error("Offline visual fixture"); },
+  ${switching ? workingAgent : 'async open() { throw new Error("Offline visual fixture"); },'}
 };
 `;
   for (const name of ["integrations", "integration-approvals"])
@@ -238,6 +303,27 @@ export async function prepareMessageTriggers(page: Page, state: string) {
     if (state === "check") await list.getByText(/^Failing: /).scrollIntoViewIfNeeded();
     if (state === "opened")
       await list.getByRole("button", { name: /^View scheduled message: Read the review/ }).click();
+    if (state === "given-up") {
+      const notice = page.getByText("Message not sent", { exact: true });
+      await expect(notice).toBeVisible();
+      await notice.scrollIntoViewIfNeeded();
+    }
+    if (state === "switch") {
+      await page
+        .locator('[data-slot="workspace"] textarea')
+        .first()
+        .fill("Find out why the search got slower");
+      await page.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(page.getByText(/^Two agents compare/)).toBeVisible();
+      await page.getByRole("button", { name: "Model configuration" }).click();
+      await page.getByRole("button", { name: "Change model" }).click();
+      await page
+        .getByRole("region", { name: "Model presets" })
+        .getByRole("button", { name: /^GPT/ })
+        .first()
+        .click();
+      await expect(page.getByRole("alertdialog")).toBeVisible();
+    }
     if (state === "dialog") {
       await page.locator('[data-slot="workspace"] textarea').first().fill("/schedule");
       await page.getByRole("button", { name: "Send", exact: true }).click();

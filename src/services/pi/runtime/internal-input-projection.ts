@@ -54,19 +54,26 @@ export function passiveNoticeParts(origin?: InternalInput): UiPart[] {
     ...[
       ...(origin.reportNotices ?? []),
       ...(origin._tag === "AttentionItem" ? [] : origin.notices),
-    ].map(
-      (notice) =>
-        ({
-          id: `passive-${notice.id}`,
-          renderKey: `passive-${notice.id}`,
-          kind: "text",
-          role: "user",
-          text: notice.text,
-          renderAs: "markdown",
-          status: "complete",
-          crossSession: notice.crossSession,
-        }) as const,
-    ),
+    ].map(({ id, text, title, crossSession }): UiPart => {
+      if (!crossSession)
+        return {
+          id: `passive-${id}`,
+          kind: "notice",
+          tone: "info",
+          title: title ?? "Cake",
+          detail: text,
+        };
+      return {
+        id: `passive-${id}`,
+        renderKey: `passive-${id}`,
+        kind: "text",
+        role: "user",
+        text,
+        renderAs: "markdown",
+        status: "complete",
+        crossSession,
+      };
+    }),
   ];
 }
 

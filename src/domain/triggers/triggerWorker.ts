@@ -1,4 +1,4 @@
-import { Clock, DateTime, Effect, FiberMap, Result, Schedule } from "effect";
+import { Clock, DateTime, Effect, FiberMap, Schedule } from "effect";
 import type { Automation } from "../../contracts/automations/automation-data";
 import type { ScheduledMessage } from "../../contracts/scheduled-messages/scheduled-message-data";
 import type {
@@ -9,10 +9,13 @@ import type {
 import { AutomationRecords } from "../../services/automations/AutomationRecords";
 import { PlanLimits } from "../../services/plan-limits/PlanLimits";
 import { ScheduledMessages } from "../../services/scheduled-messages/ScheduledMessages";
+import type { ChatMemoryStorage } from "../../services/storage/ChatMemoryStorage";
+import type { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { CheckRunner } from "../../services/triggers/CheckRunner";
 import * as automationRuns from "../automations/automationRuns";
 import { applyCheck, evaluate, type Evaluation, type SessionFact } from "./conditions";
 import { planHold } from "./plans";
+import { tellGivenUp } from "./givenUp";
 import { gatherSessionFacts } from "./sessionFacts";
 
 /** Looking at a session reads its files. */
@@ -76,7 +79,7 @@ const applyToMessage = Effect.fn("Triggers.applyToMessage")(function* (
             ...message,
             sendAt,
             cause,
-            trigger: { ...once, state, ...(repeat && !over ? { repeat } : null) },
+            trigger: { ...once, state, ...(repeat && !over ? { repeat, fired: true } : null) },
           },
         ];
       }),
@@ -124,7 +127,7 @@ export const runWorker = Effect.gen(function* () {
   let lookedAt = 0;
   const pass = Effect.fn("Triggers.pass")(function* () {
     const now = yield* Clock.currentTimeMillis;
-    yield* giveUp(now);
+    yield* isolated("end", giveUp(now));
     const all = yield* armed();
     if (now - lookedAt >= sessionLook) {
       sessions = yield* gatherSessionFacts(all.map(({ condition }) => condition));
@@ -182,6 +185,7 @@ export const runWorker = Effect.gen(function* () {
   );
 }).pipe(Effect.scoped);
 
+/** One failed notice keeps the message, so the next pass tries both again. */
 const giveUp = Effect.fn("Triggers.giveUp")(function* (now: number) {
   const messages = yield* ScheduledMessages;
   const over = (message: ScheduledMessage) =>
@@ -189,7 +193,10 @@ const giveUp = Effect.fn("Triggers.giveUp")(function* (now: number) {
     message.trigger?.until !== undefined &&
     Date.parse(message.trigger.until) <= now;
   if (!messages.snapshot().messages.some(over)) return;
-  yield* messages
-    .transact((all) => Effect.succeed(all.filter((message) => !over(message))))
-    .pipe(Effect.result, Effect.map(Result.getOrUndefined));
+  const storage = yield* Effect.context<ChatMemoryStorage | SessionFamilyStorage>();
+  yield* messages.transact((all) =>
+    Effect.forEach(all.filter(over), (message) => tellGivenUp(message, now), {
+      discard: true,
+    }).pipe(Effect.as(all.filter((message) => !over(message))), Effect.provide(storage)),
+  );
 });

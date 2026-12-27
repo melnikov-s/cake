@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { formatSessionDigestReminder } from "../../../../src/contracts/cake-chats/session-digest-reminder";
+import { passiveNoticeContext } from "../../../../src/contracts/conversations/passive-notice";
 import { partsFromMessage } from "../../../../src/services/pi/runtime/message-projection";
 import type { UiPart } from "../../../../src/contracts/conversations/session-contract";
 import {
@@ -123,4 +124,30 @@ it("shares exact identities across pending, queued user/timer admission and cons
   const timer = { _tag: "UpdateBatch" as const, notices: [], updates: [update("report")] };
   expect(admittedIncomingParts(timer, text)).toEqual(queued);
   expect(admittedIncomingParts(undefined, text)).toEqual([]);
+});
+
+it("shows Cake's own notice above the message that carries it, and what the user wrote alone", () => {
+  const notice = { id: "given-up:1", title: "Message not sent", text: "“Go on” was to be sent." };
+  const text = `What happened?\n\n${passiveNoticeContext([notice])}`;
+  expect(text).toContain('"from":"Cake"');
+  expect(
+    partsFromMessage(
+      { role: "user", content: text, timestamp: 1 },
+      "entry-1",
+      false,
+      "1",
+      false,
+      undefined,
+      undefined,
+      { _tag: "UserWithReminders", text: "What happened?", notices: [notice] },
+    ),
+  ).toMatchObject([
+    {
+      id: "passive-given-up:1",
+      kind: "notice",
+      title: "Message not sent",
+      detail: "“Go on” was to be sent.",
+    },
+    { kind: "text", role: "user", text: "What happened?" },
+  ]);
 });

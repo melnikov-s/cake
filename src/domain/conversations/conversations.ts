@@ -22,6 +22,7 @@ import type {
   ConversationSnapshot as RuntimeConversationSnapshot,
   ThinkingLevel,
 } from "../../contracts/conversations/session-contract";
+import type { SessionModel } from "../../utils/chat-session-end";
 import { toJsonValue } from "../../utils/to-json-value";
 import {
   TurnId,
@@ -306,19 +307,38 @@ export const editMessage = Effect.fn("Conversations.editMessage")(function* <E, 
   );
 });
 
+/** What a switch by hand would stop, for the user to confirm with `stopWork`. If it returns any,
+ * nothing was changed. */
+const unlessWorkStops = (
+  { workStoppedBy }: CakeSessionHandle,
+  next: SessionModel,
+  stopWork: true | undefined,
+  change: Effect.Effect<void, SessionRuntimeError>,
+) =>
+  Effect.suspend(() => {
+    const work = stopWork ? undefined : workStoppedBy?.(next);
+    return work ? Effect.succeed(work) : Effect.as(change, undefined);
+  });
+
 export const applyConfiguration = Effect.fn("Conversations.applyConfiguration")(function* <E, R>(
   acquisition: Effect.Effect<CakeSessionHandle, E, R>,
   configuration: ChatConfiguration,
+  stopWork?: true,
 ) {
-  yield* use(acquisition, (handle) => handle.applyConfiguration(configuration));
+  return yield* use(acquisition, (handle) =>
+    unlessWorkStops(handle, configuration, stopWork, handle.applyConfiguration(configuration)),
+  );
 });
 
 export const setModel = Effect.fn("Conversations.setModel")(function* <E, R>(
   acquisition: Effect.Effect<CakeSessionHandle, E, R>,
   provider: string,
   modelId: string,
+  stopWork?: true,
 ) {
-  yield* use(acquisition, (handle) => handle.setModel(provider, modelId));
+  return yield* use(acquisition, (handle) =>
+    unlessWorkStops(handle, { provider, modelId }, stopWork, handle.setModel(provider, modelId)),
+  );
 });
 
 export const setThinkingLevel = Effect.fn("Conversations.setThinkingLevel")(function* <E, R>(

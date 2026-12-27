@@ -179,6 +179,8 @@ export interface CakeSessionRuntimeAcquireOptions {
   readonly onSessionCreated?: Effect.Effect<void, unknown>;
 }
 
+import type { SessionModel } from "../../utils/chat-session-end";
+import type { BackgroundWork } from "../../contracts/conversations/background-work";
 import type { SessionModelSwitchStatus } from "../../contracts/conversations/session-model-switch";
 
 export interface CakeSessionHandle {
@@ -293,6 +295,10 @@ export interface CakeSessionHandle {
   /** Closes the session for every holder, with the background work that would keep it open, and
    * waits for it. Absent if giving it up does the same. */
   readonly end?: Effect.Effect<void>;
+  /** What its agent runs in the background now, which `end` stops. */
+  readonly backgroundWork?: () => BackgroundWork | undefined;
+  /** What of that a permanent chat would stop to go on with this model. */
+  readonly workStoppedBy?: (next: SessionModel) => BackgroundWork | undefined;
   /** Fails as `abort` would, without stopping anything. Absent where runs are never shared. */
   readonly checkStop?: (confirmSharedRun?: string) => Effect.Effect<void, SessionRuntimeError>;
   readonly queueCommand: (

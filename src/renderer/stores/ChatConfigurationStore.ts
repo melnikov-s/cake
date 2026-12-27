@@ -1,3 +1,4 @@
+import type { BackgroundWork } from "../../contracts/conversations/background-work";
 import { isPiSelection } from "../../contracts/model-presets/cake-model-selection";
 import { Store, child, computed, createStore } from "r-state-tree";
 import type {
@@ -41,8 +42,12 @@ export interface ChatConfigurationStoreProps {
   /** The configuration the first prompt will carry (pending override or default preset). */
   effectiveConfiguration?(): ChatConfiguration | undefined;
   setPendingConfiguration?(configuration: ChatConfiguration): void | Promise<void>;
-  setConfiguration(configuration: ChatConfiguration): Promise<void>;
-  setModel(provider: string, modelId: string): Promise<void>;
+  /** Answers with the work that this would stop, and changes nothing, unless `stopWork`. */
+  setConfiguration(
+    configuration: ChatConfiguration,
+    stopWork?: true,
+  ): Promise<BackgroundWork | void>;
+  setModel(provider: string, modelId: string, stopWork?: true): Promise<BackgroundWork | void>;
   setThinkingLevel(level: ThinkingLevel): Promise<void>;
   setFastMode(enabled: boolean): Promise<void>;
 }
@@ -51,6 +56,9 @@ export interface ChatConfigurationStoreProps {
 export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
   error: string | undefined;
   errorDetails: string | undefined;
+  /** What the chosen model would stop. Nothing changes until the user answers. */
+  workToStop: BackgroundWork | undefined;
+  private repeatSwitch: (() => Promise<boolean>) | undefined;
   private fastModeOverride: boolean | undefined;
 
   get catalog() {
@@ -353,7 +361,7 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
       });
       return;
     }
-    await this.run(() => this.props.setModel(provider, modelId));
+    await this.switchTo((stopWork) => this.props.setModel(provider, modelId, stopWork));
   }
 
   async selectConfiguration(configuration: ChatConfiguration) {
@@ -378,9 +386,8 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
       return;
     }
     this.fastModeOverride = configuration.fastMode;
-    const accepted = await this.run(() => this.props.setConfiguration(configuration));
+    await this.switchTo((stopWork) => this.props.setConfiguration(configuration, stopWork));
     this.fastModeOverride = undefined;
-    if (!accepted) return;
   }
 
   async selectPreset(preset: ModelPreset) {
@@ -419,6 +426,27 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
     this.fastModeOverride = enabled;
     await this.run(() => this.props.setFastMode(enabled));
     this.fastModeOverride = undefined;
+  }
+
+  private async switchTo(change: (stopWork?: true) => Promise<BackgroundWork | void>) {
+    this.keepModel();
+    await this.run(async () => {
+      const work = await change();
+      if (!work || this.signal.aborted) return;
+      this.workToStop = work;
+      this.repeatSwitch = () => this.run(async () => void (await change(true)));
+    });
+  }
+
+  async confirmSwitch() {
+    const repeat = this.repeatSwitch;
+    this.keepModel();
+    await repeat?.();
+  }
+
+  keepModel() {
+    this.workToStop = undefined;
+    this.repeatSwitch = undefined;
   }
 
   private writePendingConfiguration(configuration: ChatConfiguration) {

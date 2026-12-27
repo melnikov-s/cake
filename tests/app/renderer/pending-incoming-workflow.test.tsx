@@ -127,6 +127,26 @@ describe.each(["project", "project-chat", "cake-chat"] as const)(
       },
     );
 
+    it("shows a notice from Cake in full, and not as a message", async () => {
+      using fixture = renderConversationSession(profile, {}, [originalUserPart]);
+      const messages = document.querySelectorAll("[data-slot=message]").length;
+      const detail = "“Check the build” was to be sent when Claude’s limit resets.";
+      fixture.incoming([
+        {
+          id: "passive-given-up:1",
+          kind: "notice",
+          tone: "info",
+          title: "Message not sent",
+          detail,
+          pendingIncoming: true,
+        },
+      ]);
+      const notice = (await screen.findByText(detail)).closest("[role=status]")!;
+      expect(notice.textContent).toBe(`Message not sent${detail}`);
+      expect(notice.closest("[data-part-id]")!.className).not.toContain("opacity-50");
+      expect(document.querySelectorAll("[data-slot=message]")).toHaveLength(messages);
+    });
+
     it("removes a withdrawn inbox preview without manufacturing a normal transcript message", async () => {
       using fixture = renderConversationSession(profile, {}, [originalUserPart]);
       fixture.incoming(pending);

@@ -31,6 +31,7 @@ import { IncomingMessagesBar } from "@/components/incoming-messages";
 import { SubmitProblemNotice } from "./submit-problem-notice";
 import { ScheduleMessageDialog } from "@/components/schedule-message-dialog";
 import { ScheduledPrompts } from "@/components/scheduled-prompts";
+import { ModelSwitchDialog } from "@/components/model-switch-dialog";
 import { SharedRunDialog } from "@/components/shared-run-dialog";
 import { SourceAttachment } from "@/components/source-attachment";
 import { AttachmentTile } from "@/components/ui/attachment-tile";
@@ -625,6 +626,7 @@ export const Chat = observer(function Chat({
       </div>
       {widgets?.bottom}
       <SharedRunDialog store={store.sharedRunPrompt} />
+      {store.configuration && <ModelSwitchDialog configuration={store.configuration} />}
       {store.scheduleMessage && <ScheduleMessageDialog store={store.scheduleMessage} />}
     </WidgetSlotLayout>
   );

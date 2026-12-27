@@ -94,6 +94,7 @@ const model = (modelId: string, id: string, extra: object = {}) => ({
 });
 const first = model("gpt-5.6-first", "a1");
 const second = model("gpt-5.6-second", "a2");
+const chatGpt = model("gpt-5.6-plan", "a5", { provider: "openai-codex" });
 const claude = model("default", "a3", { integration: "cake.claude", provider: "claude" });
 const choose = ({ id, name, ...configuration }: typeof first) => ({
   ...configuration,
@@ -2815,6 +2816,131 @@ const planIsBack = Effect.gen(function* () {
   step("the next message goes to Claude");
 });
 
+/** ChatGPT's plan ends turns through Pi, which only says so in the text of the failed reply. */
+const chatGptRunsOut = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const asked = (text: string) =>
+    server.assistantRequests.filter((_, index) => lastUser(request(index)).endsWith(text)).length;
+  yield* chat.applyConfiguration(choose(chatGpt));
+  say("Hello from ChatGPT.");
+  yield* send(chat, "Hello ChatGPT");
+  assert.equal(request().model, chatGpt.modelId);
+
+  const message = "You have hit your ChatGPT usage limit (plus plan). Try again in ~42 min.";
+  script.push({ reply: `data: ${JSON.stringify({ error: { message } })}\n\n` });
+  const { id } = yield* scheduledMessages.schedule({
+    targetSessionId: chatId,
+    text: "Check the build",
+    sendAt: new Date(Date.now() + minute).toISOString(),
+  });
+  ahead += minute;
+  yield* until(
+    "the refused message waits for the reset",
+    scheduledMessages.list(chatId),
+    ([left]) => left?.id === id && left.hold !== undefined,
+  );
+  assert.equal(asked("Check the build"), 1);
+  step("keeps a message that ChatGPT refused");
+
+  say("The build works.");
+  ahead += 44 * minute;
+  yield* until("it is answered", saved, (all) =>
+    all.some(({ text }) => text === "The build works."),
+  );
+  yield* until("nothing waits", scheduledMessages.list(chatId), (left) => left.length === 0);
+  assert.equal(asked("Check the build"), 2);
+  step("sends it again after the reset");
+});
+
+const givenUp = ({ parts }: { readonly parts: readonly UiPart[] }) =>
+  parts.flatMap((part) =>
+    part.kind === "notice" && part.title === "Message not sent" ? [part.detail] : [],
+  );
+/** The user reads in the chat that a message was given up. Its agent hears when they write. */
+const waitsInVain = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const asked = server.assistantRequests.length;
+  yield* scheduledMessages.schedule({
+    targetSessionId: chatId,
+    text: "Go on with GPT",
+    model: choose(second),
+    condition: { _tag: "PlanLimitHit", plan: { id: "cake.claude", name: "Claude" } },
+    until: new Date(Date.now() + 10 * minute).toISOString(),
+  });
+  assert.deepEqual(givenUp(yield* chat.snapshot()), []);
+  ahead += 11 * minute;
+  yield* until("the notice", chat.snapshot(), (now) => givenUp(now).length === 1);
+  assert.match(
+    givenUp(yield* chat.snapshot())[0] ?? "",
+    /^“Go on with GPT” was to be sent when Claude hits its limit\. Cake did not see that happen by /,
+  );
+  yield* until("nothing waits", scheduledMessages.list(chatId), (left) => left.length === 0);
+  assert.equal(server.assistantRequests.length, asked);
+  step("says once that a message was given up, and wakes nobody");
+});
+const waitedInVain = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  yield* Effect.sleep("1500 millis");
+  assert.equal(givenUp(yield* chat.snapshot()).length, 1);
+  const asked = server.assistantRequests.length;
+  say("I see.");
+  yield* send(chat, "What happened?");
+  assert.equal(server.assistantRequests.length, asked + 1);
+  assert.match(lastUser(request()), /Message not sent\. “Go on with GPT”/);
+  assert.equal(givenUp({ parts: yield* wholeTranscript(chat) }).length, 1);
+  step("still says it once after a restart and the next message");
+});
+
+/** The user is asked before a switch by hand ends what the old model left running. */
+const switchesByHand = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const address = { sessionId: chatId };
+  const integration = Effect.map(chat.snapshot(), (now) => now.integration ?? "pi");
+  const apply = (next: typeof first, stopWork?: true) =>
+    sessionChats.applyConfiguration(address, choose(next), stopWork);
+  yield* chat.applyConfiguration(choose(claude));
+  yield* send(chat, "Hello Claude");
+  assert.equal(yield* apply(second), undefined);
+  assert.equal(yield* integration, "pi");
+  assert.equal(yield* apply(claude), undefined);
+  step("switches without asking when nothing runs");
+
+  yield* send(chat, "Leave an agent");
+  const agents = { agents: true, commands: false };
+  assert.deepEqual(yield* apply(second), agents);
+  assert.deepEqual(yield* sessionChats.setModel(address, second.provider, second.modelId), agents);
+  assert.equal(yield* integration, "cake.claude");
+  // Its reasoning can change without another session.
+  assert.equal(yield* apply({ ...claude, thinkingLevel: "low" }), undefined);
+  const { length } = yield* sources;
+  yield* send(chat, "Still there?");
+  assert.equal((yield* sources).length, length);
+  assert.deepEqual(yield* apply(second), agents);
+  step("asks, and changes nothing without an answer");
+
+  // Nobody answers a trigger or an agent.
+  yield* chat.switchModel(choose(second));
+  assert.equal(yield* integration, "pi");
+  // That one ends the work with the next message, whatever the user chooses in between.
+  assert.equal(yield* apply(first), undefined);
+  assert.equal(yield* apply(claude), undefined);
+  assert.deepEqual(yield* apply(second), agents);
+  step("never asks for a trigger or an agent");
+
+  assert.equal(yield* apply(second, true), undefined);
+  assert.equal(yield* integration, "pi");
+  say("GPT here.");
+  yield* send(chat, "Hello GPT");
+  assert.equal(request().model, second.modelId);
+  assert.deepEqual(claudeBesidePi, []);
+  step("stops the work after the user confirmed");
+
+  assert.equal(yield* apply(claude), undefined);
+  yield* send(chat, "Leave a command");
+  assert.deepEqual(yield* apply(second), { agents: false, commands: true });
+  step("asks for a command");
+});
+
 const todo = (id: string, title: string) => ({
   id,
   title,
@@ -2833,6 +2959,8 @@ type Needs = Effect.Services<
   | typeof betweenAgents
   | typeof claudeLimit
   | typeof planRunsOut
+  | typeof chatGptRunsOut
+  | typeof switchesByHand
   | typeof slowClaude
   | ReturnType<typeof opensTodos>
   | ReturnType<typeof receivesReports>
@@ -2899,6 +3027,22 @@ try {
             maxTokens: 1_024,
           })),
         },
+        "openai-codex": {
+          baseUrl: server.baseUrl,
+          apiKey: "fixture",
+          api: "openai-completions",
+          models: [
+            {
+              id: chatGpt.modelId,
+              name: chatGpt.modelId,
+              reasoning: true,
+              input: ["text"],
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+              contextWindow: 1_000_000,
+              maxTokens: 1_024,
+            },
+          ],
+        },
       },
     }),
   );
@@ -2921,7 +3065,7 @@ try {
             },
           },
         ],
-        modelPresets: [first, second, claude],
+        modelPresets: [first, second, chatGpt, claude],
         defaultModelPresetId: first.id,
       },
     }),
@@ -2966,6 +3110,12 @@ try {
   } else if (process.env.CAKE_TEST_PART === "plan-limit") {
     await backend(planRunsOut);
     await backend(planIsBack);
+  } else if (process.env.CAKE_TEST_PART === "chatgpt-limit") {
+    await backend(chatGptRunsOut);
+    await backend(waitsInVain);
+    await backend(waitedInVain);
+  } else if (process.env.CAKE_TEST_PART === "model-switch") {
+    await backend(switchesByHand);
   } else if (process.env.CAKE_TEST_PART === "interruptions") {
     await backend(interrupted);
     server.release();

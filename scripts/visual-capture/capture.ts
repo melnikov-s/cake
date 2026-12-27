@@ -93,7 +93,7 @@ export async function captureVisual(
       else if (browserScenario.name === browserSidebarSessionGroupsScenario.name)
         await seedLongSessionGroups(paths, options.theme);
       else if (browserScenario.name === messageTriggersScenario.name)
-        await seedMessageTriggers(paths);
+        await seedMessageTriggers(paths, options.state);
       else if (browserScenario.name === browserIncomingMessagesScenario.name)
         disposeScenario = await findVisualCaptureScenario("incoming-messages")!.seed(
           paths,

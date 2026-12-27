@@ -12,7 +12,11 @@ export type SessionEnd = Extract<
   "model-changed" | "cache-expired" | "context-limit"
 >;
 
-type SessionModel = Pick<ChatConfiguration, "integration" | "provider" | "modelId" | "preset">;
+/** What makes a chat change its session. */
+export type SessionModel = Pick<
+  ChatConfiguration,
+  "integration" | "provider" | "modelId" | "preset"
+>;
 
 /**
  * What a chat leaves free below the model's window, so that a step that starts under the limit

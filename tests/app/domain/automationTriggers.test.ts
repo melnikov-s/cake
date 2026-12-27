@@ -19,6 +19,7 @@ import {
 import { PlanLimits } from "../../../src/services/plan-limits/PlanLimits";
 import { ScheduledMessages } from "../../../src/services/scheduled-messages/ScheduledMessages";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
+import { ChatMemoryStorage } from "../../../src/services/storage/ChatMemoryStorage";
 import { ScheduledMessageStorage } from "../../../src/services/storage/ScheduledMessageStorage";
 import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
 import { CheckRunner, type CheckResult } from "../../../src/services/triggers/CheckRunner";
@@ -69,6 +70,7 @@ const fixture = Effect.fn("AutomationTriggersTest.fixture")(function* () {
   const extra = yield* Layer.build(
     Layer.mergeAll(
       Layer.succeed(IntegrationRegistry, registry),
+      Layer.mock(ChatMemoryStorage, {}),
       Layer.succeed(CheckRunner, {
         run: () =>
           Effect.sync(() => {

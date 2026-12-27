@@ -167,7 +167,8 @@ a chain of ordinary, replaceable sessions, and their files can be deleted by the
   reads them. Closing a side chat leaves them that way.
 - Merging a side chat and writing its note happen in one step. The note lists subjects and new
   to-dos, never the dialogue. Closing writes a note only if the side chat created to-dos. A note
-  goes to the agent with the next user message, and `turn_id` then names that message.
+  goes to the agent with the next user message, and `turn_id` then names that message. A message
+  that waited in vain for its event leaves a note too, under the key `given-up:<id>`.
 - A to-do's dialogue is shared: its project's chat also sees what Cake Chat filed under it.
 
 ### Running a permanent chat on ordinary sessions
@@ -189,6 +190,10 @@ the chat's ID, never the source's.
 - Compaction is a new session with a fresh baseline and the user's message as it is, without a model
   call. `sessionEnd` decides it when a message is about to run: another model or integration, an
   expired prompt cache, or the Active context limit. Another reasoning level keeps the session.
+- The old session ends with its background work. `workStoppedBy` says what a switch would stop.
+  `sessionChats.applyConfiguration` and `setModel`, which only the user's own choice calls, return
+  that and change nothing until they are repeated with `stopWork`. `switchModel`, for triggers and
+  agents, never asks.
 - If a reply reaches the limit between two steps, the source stops there. A new session gets the same
   request with the latest tool calls and results, and finishes the same turn. On Claude the same
   happens when a request is refused as too long. A source never compacts by itself: Cake turns that off in
@@ -586,6 +591,12 @@ event, so that one event never counts twice, and the last run of a check. A due 
 keeps what set it off, the model to change to, and while a plan is out, the `hold` with the
 reason. A record without text only changes the chat's model. Triggers of automations use
 the same condition and state, inside the automation's own files.
+
+When `until` passes without the event, `triggers/givenUp.ts` saves a notice for the chat and then
+removes the record. The notice has the record's ID, so a second try after a crash adds none. A main permanent chat gets a note. A side
+chat or Project Session gets a passive notice with a `title` and no `crossSession`, which shows as a
+notice and not as a message. Neither wakes the agent. `trigger.fired` marks a repeating message that
+was sent before: its end was planned, so it leaves no notice. Canceling leaves none either.
 
 `state/plan-limits.json` has one entry for each plan that ran out: the limits reached and
 their reset times, as the provider gave them, and the IDs of the last 200 turns that the limit

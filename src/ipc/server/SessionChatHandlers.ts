@@ -78,10 +78,10 @@ export const sessionChatHandlers = SessionChatRpc.of({
     ),
   "sessionChats.setUserMessageMarkdown": ({ entryId, renderAsMarkdown, ...target }) =>
     sessionChats.setUserMessageMarkdown(target, entryId, renderAsMarkdown),
-  "sessionChats.applyConfiguration": ({ configuration, ...target }) =>
-    sessionChats.applyConfiguration(target, configuration),
-  "sessionChats.setModel": ({ provider, modelId, ...target }) =>
-    sessionChats.setModel(target, provider, modelId),
+  "sessionChats.applyConfiguration": ({ configuration, stopWork, ...target }) =>
+    sessionChats.applyConfiguration(target, configuration, stopWork),
+  "sessionChats.setModel": ({ provider, modelId, stopWork, ...target }) =>
+    sessionChats.setModel(target, provider, modelId, stopWork),
   "sessionChats.setThinkingLevel": ({ level, ...target }) =>
     sessionChats.setThinkingLevel(target, level),
   "sessionChats.setFastMode": ({ enabled, ...target }) => sessionChats.setFastMode(target, enabled),

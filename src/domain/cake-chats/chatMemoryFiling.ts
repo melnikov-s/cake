@@ -119,7 +119,7 @@ function reporters(
     sessionIds: [
       ...(sender ? [sender] : []),
       ...updates.flatMap(({ source }) => parseSessionLink(source.href)?.sessionId ?? []),
-      ...notices.map(({ crossSession }) => crossSession.sender.sessionId),
+      ...notices.flatMap(({ crossSession }) => crossSession?.sender.sessionId ?? []),
     ],
     workers: [
       ...(report ? [{ parentSessionId: chatAddress, handleId: report.handleId }] : []),

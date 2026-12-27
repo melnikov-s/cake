@@ -93,7 +93,12 @@ import {
 } from "./chatTranscript";
 import { chatNotesText } from "./chatForks";
 import { attachmentSummary } from "../../utils/attachment-summary";
-import { activeContextLimit, sameModel, sessionEnd } from "../../utils/chat-session-end";
+import {
+  activeContextLimit,
+  sameModel,
+  sessionEnd,
+  type SessionModel,
+} from "../../utils/chat-session-end";
 
 /** Characters of tool output that a new session gets when it has to finish a reply. */
 const carriedMaximum = 60_000;
@@ -453,7 +458,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       ...(options ? { options } : null),
     };
   };
-  const changesModel = (next: ChatConfiguration) => {
+  const changesModel = (next: SessionModel) => {
     const started = current?.setup?.configuration;
     return started !== undefined && !sameModel(started, next);
   };
@@ -1580,6 +1585,12 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       return chosen && (chosen.integration ?? "pi") === "pi"
         ? { provider: chosen.provider, id: chosen.modelId }
         : undefined;
+    },
+    /** What the switch to this model would stop. Nothing more if a switch is waiting already. */
+    workStoppedBy: (next: SessionModel) => {
+      const chosen = configurationNow();
+      if (!current || !changesModel(next) || (chosen && changesModel(chosen))) return undefined;
+      return current.handle.backgroundWork?.();
     },
     /** Shows what changed in chat memory, such as the note of a merged side chat. */
     refresh: publish,

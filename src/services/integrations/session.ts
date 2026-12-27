@@ -281,7 +281,9 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     });
     return { held: () => lease !== undefined, update, release };
   };
-  const outsideTurns = openWhile(() => backgroundWork || (status.streaming && turns.size === 0));
+  /** With background agents, or in a turn that it began by itself. */
+  const workingUnasked = () => backgroundWork || (status.streaming && turns.size === 0);
+  const outsideTurns = openWhile(workingUnasked);
   const leftCommand = openWhile(() => backgroundCommand);
   /** A resolved session does not stay open for what its agent left running. */
   let resolved = false;
@@ -1565,6 +1567,10 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         }
       : null),
     ...(disconnect ? { end: disconnect } : null),
+    backgroundWork: () => {
+      const agents = workingUnasked();
+      return agents || backgroundCommand ? { agents, commands: backgroundCommand } : undefined;
+    },
     profile: options.profile._tag,
     reviewChat: options.profile._tag === "DiscussionSession" && runtime.reportOnly === true,
     snapshot,

@@ -828,10 +828,12 @@ export const setUserMessageMarkdown = Effect.fn("SessionChats.setUserMessageMark
 export const applyConfiguration = Effect.fn("SessionChats.applyConfiguration")(function* (
   target: SessionChatTarget,
   configuration: ChatConfiguration,
+  stopWork?: true,
 ) {
-  yield* applyConversationConfiguration(
+  return yield* applyConversationConfiguration(
     acquireConfigured(target.sessionId, configuration),
     configuration,
+    stopWork,
   ).pipe(asError("applyConfiguration"));
 });
 
@@ -839,8 +841,9 @@ export const setModel = Effect.fn("SessionChats.setModel")(function* (
   target: SessionChatTarget,
   provider: string,
   modelId: string,
+  stopWork?: true,
 ) {
-  yield* setConversationModel(
+  return yield* setConversationModel(
     acquireConfigured(target.sessionId, {
       provider,
       modelId,
@@ -849,6 +852,7 @@ export const setModel = Effect.fn("SessionChats.setModel")(function* (
     }),
     provider,
     modelId,
+    stopWork,
   ).pipe(asError("setModel"));
 });
 
