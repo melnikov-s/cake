@@ -9,6 +9,9 @@ import {
   addSessionDigestReminder,
   splitSessionDigestReminder,
 } from "../../contracts/cake-chats/session-digest-reminder";
+import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
+import { sessionPurpose } from "../../contracts/project-sessions/session-purpose";
+import { subagentLink } from "../../contracts/subagents/subagent-reference";
 import { ChatMemoryStorage } from "../../services/storage/ChatMemoryStorage";
 import type { TodoArchive } from "../../services/storage/TodoArchive";
 import { ApplicationState } from "../../services/storage/ApplicationState";
@@ -1051,6 +1054,10 @@ export const mutateUser = Effect.fn("ProjectTodos.mutateUser")(function* (
   if (input._tag === "Delete") {
     const memory = yield* Effect.serviceOption(ChatMemoryStorage);
     if (Option.isNone(memory)) return yield* error("Chat memory is unavailable");
+    const families = yield* Effect.serviceOption(SessionFamilyStorage);
+    const familyState = Option.isSome(families)
+      ? yield* families.value.state().pipe(mapError)
+      : undefined;
     const chatId = isCakeChatTodoScope(scope) ? CAKE_CHAT_SESSION_ID : projectChatSessionId(scope);
     yield* change(scope, [input.id], (value) =>
       Effect.gen(function* () {
@@ -1058,7 +1065,23 @@ export const mutateUser = Effect.fn("ProjectTodos.mutateUser")(function* (
         if (!item) return yield* error("Unknown to-do in this list");
         if (item.revision !== input.expectedRevision) return yield* conflict(item, input);
         yield* memory.value
-          .deleteTodo(chatId, item.id, input.eraseMemories, item.title)
+          .deleteTodo(
+            chatId,
+            item.id,
+            input.eraseMemories,
+            item.title,
+            item.associations.flatMap((link) => {
+              if (link.kind === "subagent")
+                return [subagentLink(link.parentSessionId, link.handleId)];
+              if (
+                link.kind === "session" &&
+                familyState &&
+                sessionPurpose(familyState, link.sessionId) === "delegated"
+              )
+                return [link.sessionId];
+              return [];
+            }),
+          )
           .pipe(mapError);
         const pending = value.pending.filter((entry) =>
           entry._tag === "Selection"

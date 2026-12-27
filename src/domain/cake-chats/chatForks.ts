@@ -11,7 +11,11 @@ import { CakeChatConfiguration } from "../../services/cake-chats/CakeChatConfigu
 import { DurableChatImports } from "../../services/cake-chats/DurableChatImports";
 import { forkOriginal } from "../../services/integrations/history-sources";
 import { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
-import { ChatMemoryStorage, type ChatScope } from "../../services/storage/ChatMemoryStorage";
+import {
+  ChatMemoryStorage,
+  type ChatScope,
+  type SideChatScope,
+} from "../../services/storage/ChatMemoryStorage";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import { sameModel } from "../../utils/chat-session-end";
 import { UNKNOWN_TODO_TITLE } from "../../utils/topic-title";
@@ -259,7 +263,7 @@ export const startSideChat = Effect.fn("ChatForks.startSideChat")(function* (
 });
 
 /** Unreported to-dos of a side chat, as its chat's list knows them. */
-const newTodos = Effect.fn("ChatForks.newTodos")(function* (scope: Required<ChatScope>) {
+const newTodos = Effect.fn("ChatForks.newTodos")(function* (scope: SideChatScope) {
   const ids = yield* (yield* ChatMemoryStorage).sideChatTodos(scope);
   return yield* Effect.forEach(ids, (id) =>
     Effect.gen(function* () {
@@ -284,7 +288,7 @@ const userList = (label: string, items: readonly { readonly title: string }[]) =
  * subjects and new to-dos, not the dialogue: it can read that from memory when it needs it.
  */
 export const mergeSideChat = Effect.fn("ChatForks.mergeSideChat")(function* (
-  scope: Required<ChatScope>,
+  scope: SideChatScope,
   title: string,
 ) {
   const memory = yield* ChatMemoryStorage;
@@ -316,7 +320,7 @@ export const mergeSideChat = Effect.fn("ChatForks.mergeSideChat")(function* (
 /** Leaves a side chat's dialogue out of memory. Its new to-dos exist in the list all the same,
  * so the main agent is told about those. */
 export const closeSideChat = Effect.fn("ChatForks.closeSideChat")(function* (
-  scope: Required<ChatScope>,
+  scope: SideChatScope,
   title: string,
 ) {
   const todos = yield* newTodos(scope);

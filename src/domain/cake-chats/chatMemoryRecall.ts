@@ -103,7 +103,8 @@ const resolveMemory = Effect.fn("ChatMemory.resolveMemory")(function* (
         `Which project? Pass project as one of these names or paths: ${choices().join(", ")}. ${CAKE_CHAT_REFERENCE} is Cake Chat's own history.`,
       );
     const own = known.find(({ chatId }) => chatId === scope.chatId);
-    return { scope, name: own?.name ?? "this project" };
+    if (!own) return yield* fail("project", "Project not available");
+    return { scope, name: own.name };
   }
   const exact = known.filter(({ path, chatId }) => project === path || project === chatId);
   const matches = exact.length
@@ -205,10 +206,14 @@ const sameMessage = ({ role, text, attached, chatId, subjectId }: ChatMessage) =
 /** Also those that only messages between agents are filed under. */
 const recalledSubjects = Effect.fnUntraced(function* (ids: readonly string[], scope: ChatScope) {
   const memory = yield* ChatMemoryStorage;
+  const known = new Set((yield* memories()).map((row) => row.chatId));
   return [
     ...(yield* memory.subjects(ids, scope.sideChatId)),
     ...(yield* memory.undiscussedSubjects(ids, scope.sideChatId)),
-  ].filter((subject) => !scope.projectChatId || subject.chatId === scope.projectChatId);
+  ].filter(
+    (subject) =>
+      known.has(subject.chatId) && (!scope.projectChatId || subject.chatId === scope.projectChatId),
+  );
 });
 
 /** Views of these subjects with the dates of all their messages, by ID. */

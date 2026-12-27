@@ -51,7 +51,7 @@ projection lifetime are distinct.
 | Concern                                                                  | Authority                                   | Cake's boundary                                                                      |
 | ------------------------------------------------------------------------ | ------------------------------------------- | ------------------------------------------------------------------------------------ |
 | Regular-Pi conversation history, branches, compaction, session names     | Pi Session files and `SessionManager`       | Project validated Conversation values; never persist a second transcript             |
-| Permanent chat dialogue, topics and sources                              | `ChatMemoryStorage`, one SQLite database    | Outlive the sessions a chat runs on; no tool calls or reasoning                      |
+| Project and permanent chat dialogue, topics and sources                  | `ChatMemoryStorage`, one SQLite database    | Outlive the sessions a chat runs on; no tool calls or reasoning                      |
 | Models, providers, authentication, Pi settings and resources             | Pi                                          | Expose controls through the Pi adapter                                               |
 | Model presets and utility/non-chat preferences                           | Cake application storage                    | Resolve explicit selections through Pi; never silently substitute a model            |
 | Projects, workflow statuses, routing, Managed Worktree policy            | Cake                                        | Store metadata, not copies of Git or Pi state                                        |

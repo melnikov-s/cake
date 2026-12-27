@@ -179,6 +179,7 @@ function everyCommand() {
     projectTodos: present(),
     recommendProjectTodo: present(),
     chatMemory: present(),
+    sessionMemory: present(),
     snapshotPromptFiles: present(),
     cakeChatWorktrees: present(),
     cakeChatProjects: present(),

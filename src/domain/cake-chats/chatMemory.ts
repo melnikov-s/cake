@@ -128,7 +128,7 @@ export const baselineSubjects = Effect.fn("ChatMemory.baselineSubjects")(functio
       ? { currentPick: (pick && projectTodoRecommendationItem(open, pick)?.id) ?? null }
       : null),
     recent: yield* memory
-      .recentSubjects(scope, RECENT_SUBJECTS)
+      .recentSubjects({ ...scope, permanentOnly: true }, RECENT_SUBJECTS)
       .pipe(Effect.flatMap(describeSubjects)),
   };
 });

@@ -92,6 +92,7 @@ export const ChatSourceSetup = Schema.Struct({
 export interface ChatSourceSetup extends Schema.Schema.Type<typeof ChatSourceSetup> {}
 
 export const ChatMessage = Schema.Struct({
+  sourceTitle: Schema.optionalKey(Schema.String),
   id: Schema.Int,
   /**
    * Names the message in its chat, however often it is saved. A user message uses its turn ID,

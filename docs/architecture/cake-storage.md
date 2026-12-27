@@ -3,8 +3,7 @@
 Cake stores Cake-owned facts in versioned documents through focused Effect
 Services. The integration owns its session files and credentials. Storage format,
 location, and migration never change authority. Cake keeps its own copy of only one kind
-of transcript: the dialogue of [permanent chats](#permanent-chat-memory), with the messages
-between their agents and other agents, without tool calls and reasoning, because a chat outlives the sessions it runs on.
+of transcript content: [dialogue memory](#permanent-chat-memory) of permanent chats, project sessions and their workers.
 
 ## Storage roots
 
@@ -115,23 +114,37 @@ runtimes reload after their turn).
 
 ## Permanent chat memory
 
-`state/chat-memory.sqlite` holds the dialogue of every permanent chat, owned by
-`ChatMemoryStorage`. This is the one place where Cake keeps transcript text: a permanent chat is
-a chain of ordinary, replaceable sessions, and their files can be deleted by their integration.
+`ChatMemoryStorage` owns `state/chat-memory.sqlite`, the only Cake store for durable dialogue.
+Permanent chats run on replaceable sessions. Project sessions and their workers contribute
+public user and assistant text and intentional agent messages, not tool calls or results,
+private reasoning, system prompts or copied context. The integration still owns the native history.
+Memory is local, not a transport. Project session dialogue is available on demand, not added to
+another session's baseline.
 
-| Table                   | Holds                                                                                   |
-| ----------------------- | --------------------------------------------------------------------------------------- |
-| `messages`              | User and assistant text, and user comments. Never tool calls or automatic inputs        |
-| `agent_messages`        | What the chat's agent and other agents said to each other, with a link to the original  |
-| `subjects`              | Topics with their titles, and the IDs of to-dos. To-dos stay in their own storage       |
-| `turn_subjects`         | Where a turn was filed before it had messages, and what the user opened to start it     |
-| `sources`               | The ordinary sessions each chat or side chat ran on, their integration, and why started |
-| `notes`                 | What happened outside the main chat, for its agent and its transcript                   |
-| `chosen_configurations` | The model each chat or side chat was last set to                                        |
-| `side_chat_todos`       | To-dos created in a side chat, until a note reports them                                |
+| Table                                                | Holds                                                                                        |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `messages`                                           | User and assistant text, and user comments. Never tool calls or automatic inputs             |
+| `agent_messages`                                     | What the chat's agent and other agents said to each other, with a link to the original       |
+| `subjects`                                           | Topics with their titles, and the IDs of to-dos. To-dos stay in their own storage            |
+| `turn_subjects`                                      | Where a turn was filed before it had messages, and what the user opened to start it          |
+| `sources`                                            | The ordinary sessions each chat or side chat ran on, their integration, and why started      |
+| `notes`                                              | What happened outside the main chat, for its agent and its transcript                        |
+| `chosen_configurations`                              | The model each chat or side chat was last set to                                             |
+| `side_chat_todos`                                    | To-dos created in a side chat, until a note reports them                                     |
+| `project_sources`                                    | Session owner, originating subject, title, reconciliation checkpoint, fingerprint and status |
+| `record_links`                                       | Additional subject memberships by stable message ID, without copying dialogue                |
+| `retired_todos`, `retired_sources`, `erased_records` | Replacement topic or deletion markers and erased identities, without the erased text         |
 
-- Every message has exactly one subject. A subject's dates come from its messages, and a topic
-  without messages no longer exists. Topics have no open or closed state.
+A project contains topics and to-dos. Each message has a primary subject; additional links
+share the same record. Dates and titles are labels, never keys. Each My Session starts on its
+own topic. Delegations and family children inherit the originating subject. The native entry
+ID within the source, not its text, identifies an utterance; two identical requests can be distinct.
+
+- A completed capture batch and its checkpoint commit in one SQLite transaction. Reconciliation
+  resumes at committed boundaries. A gap or lost source does not discard earlier dialogue.
+- Deleting a to-do normally keeps the subject as a topic. Explicit erasure removes exclusive
+  dialogue, retains independent links, and prevents replay from resurrecting erased records.
+  Neither choice edits the integration's files.
 - A message's `key` makes saving repeatable. A user message is saved when the session accepts it,
   under its turn ID; the ID it gets in the session is added later. A repeated save never undoes a
   move to another subject.
@@ -220,7 +233,10 @@ on each user message. The baseline is written once per session, so the cached pr
 
 The agent works with memory through the operations in `cake-chat-memory-operations.ts`. They exist
 only when a chat's runtime options carry a `chatMemory` control, made by `makeChatMemoryControl`
-from the chat's scope and its executing turn IDs.
+from the caller's scope and its executing turn IDs. Project sessions may only consult their own project,
+including direct ID reads and SQL. They can refile only their own turns. `memory.outline` lists subjects
+and sources, `memory.related` lists a message's memberships, `memory.link` adds a membership and
+`memory.health` reports source coverage. Unmerged side chats remain private.
 
 - `memory.set-subject` files the executing user message. `todos.create`, `todos.promote-topic` and
   starting work on a to-do file it too. `sessions.create` names its to-do with `todoId` or makes one
@@ -234,7 +250,7 @@ from the chat's scope and its executing turn IDs.
 - `memory.search` lists at most 5 messages between agents, unless `roles` asks only for them, so that
   long reports never push out the user's words. A match is one line with a short message ID.
   `memory.read {messageId}` has the whole message, also after the original is gone.
-- Messages that say the same are shown once, with how often. Withheld texts are empty, so all
+- Reading a subject preserves intentional repeats. Withheld texts are empty, so all
   notices about one agent's withheld reports count as the same.
 - `memory-result-text.ts` writes these results as lines instead of JSON. What someone said is
   indented or escaped, so that no message can pretend to be another one.

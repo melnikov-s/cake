@@ -390,6 +390,17 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
               projectChatSessionId(location.projectPath),
               sessionId,
               memory.value,
+              access
+                .isAllowed(location.projectPath)
+                .pipe(
+                  Effect.map(
+                    (allowed) =>
+                      allowed &&
+                      application
+                        .snapshot()
+                        .projects.some(({ path }) => path === location.projectPath),
+                  ),
+                ),
               makePiCallbackExecutor(
                 Context.add(configuredContext, ChatMemoryStorage, memory.value),
               ),

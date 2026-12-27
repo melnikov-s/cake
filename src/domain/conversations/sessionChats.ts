@@ -617,9 +617,10 @@ export const subjectMessages = ({
   readMemory<ChatMessagePage, ChatMemoryError, ChatMemoryStorage>(
     "subjectMessages",
     sessionId,
-    ({ sideChatId }) =>
+    ({ chatId, sideChatId }) =>
       Effect.flatMap(ChatMemoryStorage, (memory) =>
         memory.subjectMessages({
+          chatId,
           subjectId,
           limit: 30,
           ...(sideChatId ? { sideChatId } : null),

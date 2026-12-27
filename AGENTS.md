@@ -1,6 +1,6 @@
 # Cake development
 
-Cake is Pi's desktop GUI. Pi owns execution/transcripts; Cake owns workflows/presentation. Never persist a second transcript, except the dialogue of permanent chats, with what their agents and others said to each other, in `chat-memory.sqlite`.
+Cake is Pi's desktop GUI. Pi owns execution/transcripts; Cake owns workflows/presentation. Do not persist a second transcript. The local `chat-memory.sqlite` exception covers permanent chats and project sessions, including delegated sessions and subagents: public user/assistant dialogue and intentional agent communications, not tool traffic, private reasoning, system instructions or copied handoff context. Keep source identity, project access and side-chat privacy intact.
 
 Current explicit user direction overrides Cake workflow defaults, including family channels/check-ins, not security boundaries or tool limits. No instruction-file edit or repeated approval needed. Name concrete limits; verify execution, not just posting. Poll only when requested; cancel check-ins on completion/stop.
 

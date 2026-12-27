@@ -77,9 +77,17 @@ export function makeSessionMemoryControl(
   projectChatId: string,
   sessionId: string,
   memory: ChatMemoryStorage["Service"],
+  allowed: Effect.Effect<boolean>,
   run: ChatMemoryOptions["run"],
 ) {
   const scope = { chatId: projectChatId, projectChatId };
+  const check = Effect.flatMap(allowed, (ok) =>
+    ok
+      ? Effect.void
+      : Effect.fail(
+          new ChatMemoryError({ operation: "authorize", message: "Project memory access denied" }),
+        ),
+  );
   return sharedControl(
     () => ({
       scope,
@@ -90,7 +98,7 @@ export function makeSessionMemoryControl(
           .latestTurn({ chatId: sessionId, projectChatId })
           .pipe(Effect.map((id) => (id ? [id] : []))),
     }),
-    run,
+    (effect, options) => run(Effect.andThen(check, effect), options),
   );
 }
 
@@ -113,18 +121,16 @@ function sharedControl(
     query: (input, signal) => run(recall.query(context(), input), { signal }),
     read: (input, signal) =>
       run(
-        recall
-          .read(context(), input)
-          .pipe(
-            Effect.mapError((error) =>
-              error.operation === "messageNotFound"
-                ? new ChatMemoryError({
-                    operation: error.operation,
-                    message: `Unknown message ${input.messageId}`,
-                  })
-                : error,
-            ),
+        recall.read(context(), input).pipe(
+          Effect.mapError((error) =>
+            error.operation === "messageNotFound"
+              ? new ChatMemoryError({
+                  operation: error.operation,
+                  message: `Unknown message ${input.messageId}`,
+                })
+              : error,
           ),
+        ),
         { signal },
       ),
   };

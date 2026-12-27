@@ -56,11 +56,11 @@ function copyVisibleRows() {
       addMessage({
         ...row,
         at: clock.format(Number(row.created_at)),
-        chat: chat?.name ?? null,
+        chat: chat?.name ?? row.source_title ?? null,
         ref:
           row.ref ??
-          (chat && row.message_id
-            ? `${chat.link}${encodeURIComponent(String(row.message_id))}`
+          ((chat || row.source_title) && row.message_id
+            ? `${chat?.link ?? `cake://session/${encodeURIComponent(String(row.chat_id))}?message=`}${encodeURIComponent(String(row.message_id))}`
             : null),
       });
     }
