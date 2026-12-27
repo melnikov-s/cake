@@ -9,6 +9,7 @@ import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/ses
 import { encodeCrossSessionMessage } from "../../src/contracts/conversations/cross-session-message";
 import { windowState } from "../fixtures/window-state";
 import { openSettings, showSessions } from "./fixtures/workspace-navigation";
+import { withSystemClipboard } from "./clipboard-harness";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
@@ -812,11 +813,13 @@ for (const dictation of [false, true]) {
       });
       await expect(revised).toBeVisible();
       expect(fixture.responses).toHaveLength(1);
-      await popup.getByRole("button", { name: "Copy queued message" }).click();
-      await expect(popup.getByRole("button", { name: "Copied queued message" })).toBeVisible();
-      await expect
-        .poll(() => fixture.app.evaluate(({ clipboard }) => clipboard.readText()))
-        .toBe(`${queuedText} revised`);
+      await withSystemClipboard(fixture.app, async () => {
+        await popup.getByRole("button", { name: "Copy queued message" }).click();
+        await expect(popup.getByRole("button", { name: "Copied queued message" })).toBeVisible();
+        await expect
+          .poll(() => fixture.app.evaluate(({ clipboard }) => clipboard.readText()))
+          .toBe(`${queuedText} revised`);
+      });
       await page.keyboard.press("Escape");
       await expect(popup).toHaveCount(0);
       await expect(revised).toBeFocused();

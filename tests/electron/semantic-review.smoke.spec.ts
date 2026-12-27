@@ -1,4 +1,4 @@
-import { saveClipboardSnapshot, restoreClipboardSnapshot } from "./clipboard-harness";
+import { withSystemClipboard } from "./clipboard-harness";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdir, mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
@@ -300,16 +300,13 @@ for (const theme of ["light", "dark"] as const)
       await expect(dialog.getByText(/diff --git/)).toBeVisible();
       await dialog.getByRole("button", { name: "Complete review", exact: true }).first().click();
       await expect(output).toHaveValue("Check the removal and run contract tests.");
-      await saveClipboardSnapshot(app, "semantic-review");
-      try {
+      await withSystemClipboard(app, async () => {
         await dialog.getByRole("button", { name: "Copy prompt" }).click();
         await expect(dialog.getByText("Copied", { exact: true })).toBeVisible();
-        expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toBe(
+        expect(await app!.evaluate(({ clipboard }) => clipboard.readText())).toBe(
           "Check the removal and run contract tests.",
         );
-      } finally {
-        await restoreClipboardSnapshot(app, "semantic-review");
-      }
+      });
       const revisionIndex = draftIndex + 1;
       expect(server.assistantRequests).toHaveLength(revisionIndex);
       await page.screenshot({ path: info.outputPath(`${theme}-complete.png`) });

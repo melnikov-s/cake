@@ -5,6 +5,7 @@ import { fixtureTextReply, startFixtureModelServer } from "./fixtures/fixture-mo
 import { openSession } from "./fixtures/workspace-navigation";
 import type { ComposerInputElement } from "../../src/renderer/lib/composer-input-element";
 import { serializeModelReference } from "../../src/contracts/model-presets/model-reference";
+import { withSystemClipboard } from "./clipboard-harness";
 
 const modelToken = serializeModelReference({
   provider: "anthropic",
@@ -32,14 +33,16 @@ test("ordinary composer supports typing, deletion, cut/paste and replacement und
     await composer.press("ControlOrMeta+Shift+z");
     await expect(composer).toHaveValue("Keep this draf");
     await composer.press("ControlOrMeta+a");
-    await composer.press("ControlOrMeta+x");
-    await expect(composer).toHaveValue("");
-    await composer.press("ControlOrMeta+z");
-    await expect(composer).toHaveValue("Keep this draf");
-    await composer.press("ControlOrMeta+Shift+z");
-    await expect(composer).toHaveValue("");
-    await composer.press("ControlOrMeta+v");
-    await expect(composer).toHaveValue("Keep this draf");
+    await withSystemClipboard(application, async () => {
+      await composer.press("ControlOrMeta+x");
+      await expect(composer).toHaveValue("");
+      await composer.press("ControlOrMeta+z");
+      await expect(composer).toHaveValue("Keep this draf");
+      await composer.press("ControlOrMeta+Shift+z");
+      await expect(composer).toHaveValue("");
+      await composer.press("ControlOrMeta+v");
+      await expect(composer).toHaveValue("Keep this draf");
+    });
     await composer.press("ControlOrMeta+z");
     await expect(composer).toHaveValue("");
     await composer.pressSequentially("Original");
@@ -137,22 +140,24 @@ test("model-reference input undo covers cut, paste, replacement and redo", async
     await composer.evaluate((element: ComposerInputElement, end) => {
       element.setSelectionRange(0, end, "backward");
     }, original.length);
-    await composer.press("ControlOrMeta+x");
-    await expect(composer).toHaveText("");
-    await composer.press("ControlOrMeta+z");
-    await expect(chip).toBeVisible();
-    expect(
-      await composer.evaluate((element: ComposerInputElement) => [
-        element.value,
-        element.selectionStart,
-        element.selectionEnd,
-        element.selectionDirection,
-      ]),
-    ).toEqual([original, 0, original.length, "backward"]);
-    await composer.press("ControlOrMeta+Shift+z");
-    await expect(composer).toHaveText("");
-    await composer.press("ControlOrMeta+v");
-    await expect(composer).toContainText("Original");
+    await withSystemClipboard(application, async () => {
+      await composer.press("ControlOrMeta+x");
+      await expect(composer).toHaveText("");
+      await composer.press("ControlOrMeta+z");
+      await expect(chip).toBeVisible();
+      expect(
+        await composer.evaluate((element: ComposerInputElement) => [
+          element.value,
+          element.selectionStart,
+          element.selectionEnd,
+          element.selectionDirection,
+        ]),
+      ).toEqual([original, 0, original.length, "backward"]);
+      await composer.press("ControlOrMeta+Shift+z");
+      await expect(composer).toHaveText("");
+      await composer.press("ControlOrMeta+v");
+      await expect(composer).toContainText("Original");
+    });
     await composer.press("ControlOrMeta+z");
     await expect(composer).toHaveText("");
     await composer.pressSequentially("A replacement");

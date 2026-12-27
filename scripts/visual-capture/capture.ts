@@ -29,6 +29,8 @@ import {
 export interface CaptureVisualDependencies {
   readonly repositoryRoot?: string;
   readonly onTemporaryRoot?: (path: string) => void;
+  /** Starts Cake for a desktop scenario. Tests pass one that reuses a running process. */
+  readonly launch?: typeof electron.launch;
 }
 
 export async function captureVisual(
@@ -105,7 +107,7 @@ export async function captureVisual(
     }
     if (!scenario) throw new Error("Missing Electron scenario");
     disposeScenario = await scenario.seed(paths, options.theme);
-    application = await electron.launch({
+    application = await (dependencies.launch ?? electron.launch)({
       args: ["--force-device-scale-factor=1", repositoryRoot],
       cwd: repositoryRoot,
       env: {

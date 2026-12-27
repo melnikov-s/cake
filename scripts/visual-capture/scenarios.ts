@@ -7613,14 +7613,19 @@ const compactSessionReportsScenario: VisualCaptureScenario = {
     await openChat();
     const cards = page.getByRole("region", { name: "Message from another session" });
     await expect(cards).toHaveCount(2);
-    for (const { sessionId, title } of [compactUpdateFixtures[0], compactUpdateFixtures[2]]) {
-      const card = cards.filter({ has: page.getByRole("button", { name: title, exact: true }) });
+    const reports = [compactUpdateFixtures[0], compactUpdateFixtures[2]].map((report) => ({
+      ...report,
+      card: cards.filter({ has: page.getByRole("button", { name: report.title, exact: true }) }),
+    }));
+    for (const { sessionId, title, card } of reports) {
       await expect(card).not.toContainText(/Open source|Open session/);
       const disclosure = card.getByRole("button", { name: title, exact: true });
       await disclosure.click();
       await expect(card.getByText(`Result for ${title}`, { exact: true })).toBeVisible();
-      // An expanded card moves its actions to the shared hover action bar (1a4dacc9).
-      await card.hover();
+      // An expanded card moves its actions to the shared hover action bar (1a4dacc9). That bar needs
+      // room in view, and centring a tall card would put it under the section heading.
+      await disclosure.evaluate((element) => element.scrollIntoView({ block: "center" }));
+      await disclosure.hover();
       const link = card.getByRole("link", { name: "Open source", exact: true });
       await expect(link).toHaveText("");
       await expect(link.locator("svg")).toHaveCount(1);
@@ -7633,8 +7638,13 @@ const compactSessionReportsScenario: VisualCaptureScenario = {
     }
     // Compact rows are the collapsed cards: title, the inline source action, then badges at the
     // trailing edge (1a4dacc9).
-    for (const disclosure of await cards.locator('[data-slot="response-disclosure"]').all())
-      if ((await disclosure.getAttribute("aria-expanded")) === "true") await disclosure.click();
+    await expect(cards).toHaveCount(2);
+    // By title: the list reuses its rows, so their order in the document can change on a collapse.
+    for (const { title, card } of reports) {
+      if ((await card.getAttribute("data-state")) === "open")
+        await card.getByRole("button", { name: title, exact: true }).click();
+      await expect(card).toHaveAttribute("data-state", "closed");
+    }
     if (state === "narrow") await page.setViewportSize({ width: 480, height: 700 });
     const geometry = await cards.evaluateAll((elements) =>
       elements.map((element) => {

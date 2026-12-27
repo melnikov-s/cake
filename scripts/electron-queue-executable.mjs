@@ -35,6 +35,7 @@ socket.once("connect", () =>
     `${JSON.stringify({
       pid: process.pid,
       alongside: process.env.CAKE_ELECTRON_QUEUE_ALONGSIDE === "1",
+      worker: process.env.CAKE_ELECTRON_QUEUE_WORKER,
     })}\n`,
   ),
 );

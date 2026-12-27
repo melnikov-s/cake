@@ -4,14 +4,14 @@ import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath, URL } from "node:url";
 import process from "node:process";
 const [root, name, mode = "wait"] = process.argv.slice(2);
-if (mode === "detached" || mode === "parallel" || mode === "alongside") {
+if (["detached", "parallel", "alongside", "workers"].includes(mode)) {
   const executable = fileURLToPath(
     new URL("../../scripts/electron-queue-executable.sh", import.meta.url),
   );
   const shim = fileURLToPath(
     new URL("../../scripts/electron-queue-executable.mjs", import.meta.url),
   );
-  const launch = (jobName, alongside = false) =>
+  const launch = (jobName, { alongside = false, worker = "" } = {}) =>
     new Promise((resolve, reject) => {
       const child = spawn(executable, [fileURLToPath(import.meta.url), root, jobName], {
         detached: true,
@@ -22,6 +22,7 @@ if (mode === "detached" || mode === "parallel" || mode === "alongside") {
           CAKE_QUEUED_ELECTRON_SHIM: shim,
           CAKE_QUEUED_ELECTRON_EXECUTABLE: process.execPath,
           CAKE_ELECTRON_QUEUE_ALONGSIDE: alongside ? "1" : "",
+          CAKE_ELECTRON_QUEUE_WORKER: worker,
         },
       });
       child.once("error", reject);
@@ -31,7 +32,10 @@ if (mode === "detached" || mode === "parallel" || mode === "alongside") {
     const first = launch(name);
     while (!existsSync(join(root, `${name}.started`)))
       await new Promise((resolve) => setTimeout(resolve, 20));
-    await Promise.all([first, launch(`${name}-second`, true)]);
+    await Promise.all([first, launch(`${name}-second`, { alongside: true })]);
+  } else if (mode === "workers") {
+    // Two workers of one run, each with its own application.
+    await Promise.all(["0", "1"].map((worker) => launch(`${name}-${worker}`, { worker })));
   } else
     await Promise.all([launch(name), ...(mode === "parallel" ? [launch(`${name}-second`)] : [])]);
 } else if (mode === "boundary") {
@@ -64,6 +68,7 @@ if (mode === "detached" || mode === "parallel" || mode === "alongside") {
     JSON.stringify({
       pid: process.pid,
       cwd: process.cwd(),
+      workers: process.env.CAKE_ELECTRON_WORKERS,
       state: {
         CAKE_ELECTRON_USER_DATA: process.env.CAKE_ELECTRON_USER_DATA,
         CAKE_HOME: process.env.CAKE_HOME,

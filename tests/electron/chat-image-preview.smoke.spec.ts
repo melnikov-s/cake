@@ -4,11 +4,7 @@ import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { windowState } from "../fixtures/window-state";
-import {
-  readClipboardImage,
-  restoreClipboardSnapshot,
-  saveClipboardSnapshot,
-} from "./clipboard-harness";
+import { readClipboardImage, withSystemClipboard } from "./clipboard-harness";
 import { createSessionInProject } from "./fixtures/workspace-navigation";
 import { expectPresentationFitsRail } from "./artifact-layout-assertions";
 
@@ -52,10 +48,7 @@ test("opens attached images fullscreen from the uniform composer tile and from t
       PI_CODING_AGENT_SESSION_DIR: "",
     },
   });
-  let clipboardSaved = false;
   try {
-    await saveClipboardSnapshot(application, "previousImageClipboard");
-    clipboardSaved = true;
     const assertCopiedPixels = async () => {
       const copied = await readClipboardImage(application);
       expect(copied.size).toEqual({ width: 320, height: 20 });
@@ -106,13 +99,15 @@ test("opens attached images fullscreen from the uniform composer tile and from t
       .poll(() => thumbnail.evaluate((image: HTMLImageElement) => image.naturalWidth))
       .toBe(320);
     // Right-clicking a pasted preview copies pixels directly, without opening fullscreen.
-    await clearClipboard();
-    await thumbnail.click({ button: "right" });
-    await page.getByRole("menuitem", { name: "Copy image" }).click();
-    await expect
-      .poll(() => application.evaluate(({ clipboard }) => clipboard.has("image/png")))
-      .toBe(true);
-    await assertCopiedPixels();
+    await withSystemClipboard(application, async () => {
+      await clearClipboard();
+      await thumbnail.click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Copy image" }).click();
+      await expect
+        .poll(() => application.evaluate(({ clipboard }) => clipboard.has("image/png")))
+        .toBe(true);
+      await assertCopiedPixels();
+    });
     await expect(page.getByRole("dialog", { name: "wide.png", exact: true })).toHaveCount(0);
     // The whole tile is the preview action, not just the thumbnail.
     await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height - 8);
@@ -124,10 +119,12 @@ test("opens attached images fullscreen from the uniform composer tile and from t
       "src",
       `data:image/png;base64,${imageData}`,
     );
-    await clearClipboard();
-    await fullscreen.getByRole("button", { name: "Copy image", exact: true }).click();
-    await expect(fullscreen.getByRole("button", { name: "Copied image" })).toBeVisible();
-    await assertCopiedPixels();
+    await withSystemClipboard(application, async () => {
+      await clearClipboard();
+      await fullscreen.getByRole("button", { name: "Copy image", exact: true }).click();
+      await expect(fullscreen.getByRole("button", { name: "Copied image" })).toBeVisible();
+      await assertCopiedPixels();
+    });
     await page.keyboard.press("Escape");
     await expect(fullscreen).toHaveCount(0);
     await expect(preview).toBeFocused();
@@ -150,19 +147,20 @@ test("opens attached images fullscreen from the uniform composer tile and from t
     await expect(page.getByRole("button", { name: "Create draft" })).toBeEnabled();
     await page.getByRole("button", { name: "Create draft" }).click();
     await expect(composer).toHaveCount(0);
-    await clearClipboard();
-    await preview.getByRole("img").click({ button: "right" });
-    await page.getByRole("menuitem", { name: "Copy image" }).click();
-    await expect
-      .poll(() => application.evaluate(({ clipboard }) => clipboard.has("image/png")))
-      .toBe(true);
-    await assertCopiedPixels();
+    await withSystemClipboard(application, async () => {
+      await clearClipboard();
+      await preview.getByRole("img").click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Copy image" }).click();
+      await expect
+        .poll(() => application.evaluate(({ clipboard }) => clipboard.has("image/png")))
+        .toBe(true);
+      await assertCopiedPixels();
+    });
     await preview.click();
     await expect(fullscreen).toBeVisible();
     await fullscreen.getByRole("button", { name: "Exit fullscreen wide.png" }).click();
     await expect(fullscreen).toHaveCount(0);
   } finally {
-    if (clipboardSaved) await restoreClipboardSnapshot(application, "previousImageClipboard");
     await application.close();
     await rm(temporaryRoot, { recursive: true, force: true });
   }

@@ -486,8 +486,8 @@ async function openSession(page: Page, id: string) {
 }
 
 /**
- * Every page entry starts in global Cake Chat (40566199), whatever was visited before the
- * reload; on phones the Workspace overlay starts collapsed and closes after a choice.
+ * The first page entry starts in global Cake Chat, and a reload returns to the place that was on
+ * screen; on phones the Workspace overlay starts collapsed and closes after a choice.
  */
 async function prepareSidebarDefaults(page: Page, state: string) {
   const phone = await page.evaluate(() => matchMedia("(pointer: coarse)").matches);
@@ -496,20 +496,19 @@ async function prepareSidebarDefaults(page: Page, state: string) {
   const toggle = page.locator('[data-slot="shell-workspace-toggle"]');
   const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
   const cakeChat = page.getByRole("combobox", { name: "Message Cake Chat", exact: true });
-  const expectCakeChatEntry = async () => {
-    await expect(cakeChat).toBeVisible();
-    await expect(
-      page.getByRole("heading", { name: "What can I help you find or do?" }),
-    ).toBeVisible();
-    if (phone && overlay) {
-      await expect(toggle).toHaveAttribute("aria-expanded", "false");
-      await expect(workspace).toHaveCount(0);
-    }
+  const expectCollapsedOverlay = async () => {
+    if (!phone || !overlay) return;
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(workspace).toHaveCount(0);
   };
   const transcriptQuestion = page
     .locator(".transcript")
     .getByText("Can I use the same Cake workspace in my browser?", { exact: true });
-  await expectCakeChatEntry();
+  await expect(cakeChat).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "What can I help you find or do?" }),
+  ).toBeVisible();
+  await expectCollapsedOverlay();
 
   if (state !== "default") {
     // Visit real surfaces before reloading rather than fabricating saved navigation.
@@ -527,7 +526,18 @@ async function prepareSidebarDefaults(page: Page, state: string) {
       await expect(page.getByRole("button", { name: "Back to chat", exact: true })).toBeVisible();
     }
     await page.reload();
-    await expectCakeChatEntry();
+    if (state === "restored-settings") {
+      await page.getByRole("button", { name: "Back to chat", exact: true }).click();
+    } else {
+      await expect(transcriptQuestion).toBeVisible();
+      await expect(page.locator('[data-slot="workspace"]')).toHaveAttribute(
+        "data-session-id",
+        sessionId,
+      );
+    }
+    // Where the open Workspace covers the conversation, it belongs to the place too.
+    if (state === "restored-open" && overlay) await expect(workspace).toBeVisible();
+    else await expectCollapsedOverlay();
   }
 
   // Manual navigation: choose a session, visit Settings and return to that conversation.

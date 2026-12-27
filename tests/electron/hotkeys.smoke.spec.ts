@@ -54,7 +54,7 @@ test("remaps application hotkeys from Settings", async () => {
     await createSessionInProject(page, /^project(?: |$)/i);
     const messageInput = page.getByRole("combobox", { name: "Message", exact: true });
     await expect(messageInput).toBeVisible({ timeout: 20_000 });
-    await page.waitForTimeout(1_000);
+    await expect(messageInput).toBeFocused();
     const modifier = process.platform === "darwin" ? "Meta" : "Control";
     const pressRemappedKey = () => page.keyboard.press(`${modifier}+Alt+Y`);
 

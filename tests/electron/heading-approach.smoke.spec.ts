@@ -174,10 +174,12 @@ for (const theme of ["dark", "light"] as const)
           .filter({ hasText: title });
       const reach = async (target: Locator) => {
         for (let step = 0; step < 100 && !(await target.count()); step++) {
-          await transcript.evaluate((element) => {
+          await transcript.evaluate(async (element) => {
             element.scrollTop += 350;
+            // The list mounts the rows of the new position by the second frame.
+            for (let frame = 0; frame < 2; frame++)
+              await new Promise((resolve) => requestAnimationFrame(resolve));
           });
-          await page.waitForTimeout(40);
         }
         await expect(target).toHaveCount(1);
       };

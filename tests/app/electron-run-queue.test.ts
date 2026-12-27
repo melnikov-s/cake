@@ -9,6 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import setup from "../../scripts/electron-playwright-setup";
 import type { FullConfig } from "@playwright/test";
 import {
+  electronCapacity,
   electronCommandLine,
   electronQueueState,
   setElectronQueueCapacity,
@@ -57,6 +58,7 @@ function start(
     cwd?: string;
     mode?: string;
     timeoutMs?: number | "Infinity";
+    workers?: number;
     command?: string;
     cleanupFault?: "EIO" | "EPERM";
     temporaryState?: NodeJS.ProcessEnv;
@@ -78,6 +80,7 @@ function start(
         queuePath,
         cwd: options.cwd ?? root,
         timeoutMs: options.timeoutMs ?? 15_000,
+        workers: options.workers,
         temporaryState: options.temporaryState !== undefined,
         removeAfterRun: options.removeAfterRun,
       }),
@@ -115,6 +118,7 @@ async function event(client: Client, type: string) {
 async function started(name: string): Promise<{
   pid: number;
   cwd: string;
+  workers: string;
   state: Record<string, string | undefined>;
 }> {
   const path = join(root, `${name}.started`);
@@ -337,6 +341,50 @@ it("starts an explicitly alongside launch while the run's current application st
   await empty();
 }, 20_000);
 
+it("lets the workers of one run keep their applications open at the same time", async () => {
+  const run = start("app", { mode: "workers" });
+  const [first, second] = [await started("app-0"), await started("app-1")];
+  expect([alive(first.pid), alive(second.pid)]).toEqual([true, true]);
+  await release("app-0");
+  await release("app-1");
+  expect(await run.exit).toBe(0);
+  await empty();
+}, 20_000);
+
+it("grants a run its workers from the free slots and gives them all back", async () => {
+  setElectronQueueCapacity(6, queuePath);
+  const first = start("first", { workers: 4 });
+  expect((await started("first")).workers).toBe("4");
+  expect(electronQueueState(queuePath)).toEqual({ capacity: 6, running: 4, queued: 0 });
+  const second = start("second", { workers: 4 });
+  expect((await started("second")).workers).toBe("2");
+  expect(electronQueueState(queuePath)).toEqual({ capacity: 6, running: 6, queued: 0 });
+  const third = start("third");
+  await event(third, "queued");
+  await release("first");
+  expect(await first.exit).toBe(0);
+  expect((await started("third")).workers).toBe("1");
+  expect(electronQueueState(queuePath)).toEqual({ capacity: 6, running: 3, queued: 0 });
+  await Promise.all([release("second"), release("third")]);
+  expect(await Promise.all([second.exit, third.exit])).toEqual([0, 0]);
+  await empty();
+}, 30_000);
+
+it("takes back every slot of a crashed run", async () => {
+  setElectronQueueCapacity(4, queuePath);
+  const crashed = start("crashed", { workers: 4 });
+  await started("crashed");
+  const next = start("next", { workers: 3 });
+  await event(next, "queued");
+  process.kill(Number(rows("requests")[0]!.owner), "SIGKILL");
+  expect(await crashed.exit).toBe(1);
+  expect((await started("next")).workers).toBe("3");
+  expect(electronQueueState(queuePath)).toEqual({ capacity: 4, running: 3, queued: 0 });
+  await release("next");
+  expect(await next.exit).toBe(0);
+  await empty();
+}, 20_000);
+
 it("keeps nested run steps inside the run but gives work Cake starts its own admission", async () => {
   // The user's Cake runs inside `pnpm dev`; its agents' `pnpm test:electron:run` must not join it.
   const run = start("boundary", { mode: "boundary" });
@@ -378,9 +426,13 @@ it("settles registration cleanup when an exiting process group probe reports EPE
   await empty();
 }, 20_000);
 
-it("defaults to three slots and validates one shared host capacity across independent processes", () => {
+it("starts with the default capacity and validates one shared host capacity across independent processes", () => {
   const path = join(root, "default.sqlite");
-  expect(electronQueueState(path)).toEqual({ capacity: 3, running: 0, queued: 0 });
+  expect(electronQueueState(path)).toEqual({
+    capacity: electronCapacity,
+    running: 0,
+    queued: 0,
+  });
   expect(setElectronQueueCapacity(4, path)).toEqual({ capacity: 4, running: 0, queued: 0 });
   const result = spawnSync(
     process.execPath,
@@ -719,7 +771,8 @@ it("starts the Electron binary directly only where the guard still applies", () 
   ]);
 });
 
-it("rejects Playwright worker fan-out before tests start", () => {
+it("rejects more Playwright workers than the run was admitted with", () => {
+  vi.stubEnv("CAKE_ELECTRON_WORKERS", "2");
   // SAFETY: This rejection path reads only workers and throws before using the rest of FullConfig.
-  expect(() => setup({ workers: 2 } as FullConfig)).toThrow("--workers=1");
+  expect(() => setup({ workers: 3 } as FullConfig)).toThrow("may use 2 worker(s), not 3");
 });

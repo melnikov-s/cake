@@ -18,6 +18,7 @@ import {
 import { windowState } from "../fixtures/window-state";
 import { openSession, openSettings } from "./fixtures/workspace-navigation";
 import { defaultCakePrompts } from "../../src/contracts/application/cake-prompt-defaults";
+import { withSystemClipboard } from "./clipboard-harness";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 // Identify cleanup requests by the shipped default prompt, not a copy of its wording.
@@ -985,17 +986,19 @@ test("a fast reply reuses the ready output context and produces copyable voice d
     ).toBe(1);
     await openSettings(f.page);
     await f.page.getByRole("button", { name: /Voice & Dictation/ }).click();
-    await f.page.getByRole("button", { name: "Copy voice diagnostics", exact: true }).click();
-    await expect(
-      f.page.getByRole("button", { name: "Voice diagnostics copied", exact: true }),
-    ).toBeVisible();
-    const report = await f.application.evaluate(({ clipboard }) => clipboard.readText());
-    expect(report).toContain('"playback-ready"');
-    expect(report).toContain('"playback-chunk"');
-    expect(report).toContain('"first-audio"');
-    expect(report).not.toContain("A fast spoken answer");
-    expect(report).not.toContain("fixture-private-key");
-    expect(report).not.toContain('"pcm"');
+    await withSystemClipboard(f.application, async () => {
+      await f.page.getByRole("button", { name: "Copy voice diagnostics", exact: true }).click();
+      await expect(
+        f.page.getByRole("button", { name: "Voice diagnostics copied", exact: true }),
+      ).toBeVisible();
+      const report = await f.application.evaluate(({ clipboard }) => clipboard.readText());
+      expect(report).toContain('"playback-ready"');
+      expect(report).toContain('"playback-chunk"');
+      expect(report).toContain('"first-audio"');
+      expect(report).not.toContain("A fast spoken answer");
+      expect(report).not.toContain("fixture-private-key");
+      expect(report).not.toContain('"pcm"');
+    });
   } finally {
     await f.close();
   }
@@ -1017,11 +1020,13 @@ test("suspended output reports an error with copyable diagnostics instead of sil
     const toast = f.page.getByRole("alert");
     await expect(toast).toContainText("Speech audio is suspended");
     await toast.getByRole("button", { name: "Technical details" }).click();
-    await toast.getByRole("button", { name: "Copy full error details" }).click();
-    await expect(toast.getByRole("button", { name: "Copied full error details" })).toBeVisible();
-    const details = await f.application.evaluate(({ clipboard }) => clipboard.readText());
-    expect(details).toContain('"playback-start"');
-    expect(details).toContain('"state": "suspended"');
+    await withSystemClipboard(f.application, async () => {
+      await toast.getByRole("button", { name: "Copy full error details" }).click();
+      await expect(toast.getByRole("button", { name: "Copied full error details" })).toBeVisible();
+      const details = await f.application.evaluate(({ clipboard }) => clipboard.readText());
+      expect(details).toContain('"playback-start"');
+      expect(details).toContain('"state": "suspended"');
+    });
     expect(await speechHttpRequests(f.application)).toEqual([]);
     const composer = f.page.getByRole("combobox", { name: "Message", exact: true });
     await composer.focus();

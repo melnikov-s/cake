@@ -51,6 +51,7 @@ import { shutdownDiagnostics } from "../services/diagnostics/shutdown-diagnostic
 import { builtinIntegrationSmokeFixture } from "./builtin-integration-smoke-fixture";
 import { installLandingSmokeFixture } from "./landing-smoke-fixture";
 import { installAutoMergeSmokeFixture } from "./auto-merge-smoke-fixture";
+import { installProfileSmokeFixture, keepProcessForNextProfile } from "./profile-smoke-fixture";
 import { startupDiagnostics } from "../services/diagnostics/startup-diagnostics";
 import { bootstrapTiming } from "../services/diagnostics/bootstrap-timing";
 import { reportMainFailure } from "./report-main-failure";
@@ -220,7 +221,7 @@ function startMain() {
         );
       } finally {
         shutdownDiagnostics.finish(exitCode === 0 ? "completed" : "failed");
-        app.exit(exitCode);
+        if (exitCode !== 0 || !keepProcessForNextProfile()) app.exit(exitCode);
       }
     });
 
@@ -587,6 +588,8 @@ function startMain() {
     });
   }
 }
+
+if (process.env.CAKE_ELECTRON_SMOKE === "1") installProfileSmokeFixture(startMain);
 
 // Child processes inherit process.env.PATH, so hydrate it before any backend layer spawns.
 void hydrateShellPath().then(startMain);

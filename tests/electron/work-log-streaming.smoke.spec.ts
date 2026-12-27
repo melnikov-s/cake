@@ -284,7 +284,7 @@ async function verifyStreamingWorkLog(theme: "dark" | "light") {
       )
       .toBeGreaterThan(100);
     sendReasoning("Appended while reading earlier reasoning.\n\n");
-    await page.waitForTimeout(300);
+    await expect(content).toContainText("Appended while reading earlier reasoning.");
     await expect
       .poll(() =>
         content.evaluate(

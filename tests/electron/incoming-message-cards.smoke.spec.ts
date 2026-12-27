@@ -7,6 +7,7 @@ import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenario
 import { parseVisualCaptureArguments } from "../../scripts/visual-capture/arguments";
 import { captureVisual } from "../../scripts/visual-capture/capture";
 import { createSessionOutcomesScenario } from "../../scripts/visual-capture/session-outcomes";
+import { withSystemClipboard } from "./clipboard-harness";
 
 for (const [scenario, state] of [
   ["incoming-report-recap", "fullscreen"],
@@ -133,13 +134,15 @@ for (const theme of ["dark", "light"] as const)
       await copy.focus();
       await expect(copy).toBeFocused();
       await expect(toolbar).toHaveCSS("opacity", "1");
-      await copy.press("Enter");
-      await expect(
-        actions.getByRole("button", { name: "Copied message", exact: true }),
-      ).toBeVisible();
-      expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toContain(
-        "const ready = true;",
-      );
+      await withSystemClipboard(app, async () => {
+        await copy.press("Enter");
+        await expect(
+          actions.getByRole("button", { name: "Copied message", exact: true }),
+        ).toBeVisible();
+        expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toContain(
+          "const ready = true;",
+        );
+      });
       await fullscreen.focus();
       await expect(toolbar).toHaveCSS("opacity", "1");
       await fullscreen.press("Enter");

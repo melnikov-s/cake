@@ -14,6 +14,8 @@ import { cleanupGroup, groupAlive, identity } from "./electron-process-cleanup.m
 
 const modulePath = fileURLToPath(import.meta.url);
 const marker = "CAKE_ELECTRON_RUN_PARENT";
+/** Applications open at once on this computer, over all runs: a run holds one slot per worker. */
+export const electronCapacity = 6;
 /** The renderer's `relayFile` in electron.vite.config.ts. */
 const inspectorRecord = ".r-state-tree-inspector.json";
 
@@ -80,7 +82,7 @@ function registerValidationGroup(request, pid) {
   };
 }
 
-function database(path, validation = false, capacity = 3) {
+function database(path, validation = false, capacity = validation ? 3 : electronCapacity) {
   mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path, { timeout: 5_000 });
   db.exec(`CREATE TABLE IF NOT EXISTS requests (
@@ -95,6 +97,10 @@ function database(path, validation = false, capacity = 3) {
   );
   CREATE TABLE IF NOT EXISTS admissions (
     request_id INTEGER PRIMARY KEY
+  );
+  CREATE TABLE IF NOT EXISTS request_slots (
+    request_id INTEGER PRIMARY KEY,
+    slots INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS queue_control (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -127,6 +133,7 @@ function pruneStaleRequests(db) {
       db.prepare("DELETE FROM electron_groups WHERE request_id = ?").run(row.id);
       db.prepare("DELETE FROM requests WHERE id = ?").run(row.id);
       db.prepare("DELETE FROM admissions WHERE request_id = ?").run(row.id);
+      db.prepare("DELETE FROM request_slots WHERE request_id = ?").run(row.id);
       if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'validation_waiting'").get())
         db.prepare("DELETE FROM validation_waiting WHERE request_id = ?").run(row.id);
     }
@@ -140,7 +147,9 @@ function queueState(db) {
   const running = Number(
     db
       .prepare(
-        "SELECT count(*) AS n FROM requests JOIN admissions ON requests.id = admissions.request_id",
+        `SELECT coalesce(sum(coalesce(slots, 1)), 0) AS n FROM requests
+        JOIN admissions ON requests.id = admissions.request_id
+        LEFT JOIN request_slots ON requests.id = request_slots.request_id`,
       )
       .get().n,
   );
@@ -189,7 +198,7 @@ export function setElectronQueueCapacity(
 
 // Nested harnesses and Playwright workers belong to the same admitted workflow.
 // Verify ancestry, not just an inherited environment flag. Every detached
-// Electron launch still passes through the serial executable handshake.
+// Electron launch still passes through the executable handshake.
 export function isElectronRun() {
   const owner = Number(process.env[marker]);
   if (!Number.isSafeInteger(owner) || owner <= 1 || !process.env.CAKE_ELECTRON_QUEUE_SOCKET)
@@ -206,7 +215,11 @@ export function isElectronRun() {
 
 export async function queueElectronEntrypoint(options = {}) {
   if (isElectronRun()) return;
-  const code = await runElectronCommand(process.execPath, process.argv.slice(1), options);
+  const code = await runElectronCommand(
+    process.execPath,
+    options.args ?? process.argv.slice(1),
+    options,
+  );
   process.exit(code);
 }
 
@@ -258,6 +271,8 @@ export function temporaryStateEnv(env, directory) {
 
 /**
  * Run one complete validation workflow. The supervisor survives caller death.
+ * `workers` is the most applications the run can use at once. It starts with as many as are free,
+ * at least one, and its command reads the number from CAKE_ELECTRON_WORKERS.
  * Interactive apps (dev, start) pass `timeoutMs: Infinity` so they are never
  * killed by the validation deadline.
  */
@@ -265,6 +280,9 @@ export function runElectronCommand(command, args, options = {}) {
   const timeoutMs = options.timeoutMs ?? 30 * 60_000;
   if (timeoutMs !== Infinity && (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0))
     throw new Error("Electron run timeout must be a positive integer in milliseconds or Infinity.");
+  const workers = options.workers ?? 1;
+  if (!Number.isSafeInteger(workers) || workers < 1)
+    throw new Error("Electron workers must be a positive integer.");
   const queuePath = options.queuePath ?? electronQueuePath();
   return new Promise((resolve, reject) => {
     const supervisor = fork(modulePath, ["supervise"], {
@@ -306,6 +324,7 @@ export function runElectronCommand(command, args, options = {}) {
       // IPC is JSON: Infinity would arrive as null, so send null explicitly.
       timeoutMs: timeoutMs === Infinity ? null : timeoutMs,
       validation: options.validation,
+      workers,
       temporaryState: options.temporaryState,
       removeAfterRun: options.removeAfterRun,
     });
@@ -359,7 +378,9 @@ async function supervise() {
   let server;
   const sockets = new Set();
   const registrations = new Set();
-  let launchTail = Promise.resolve();
+  // Each worker closes its application before it starts the next one; workers don't wait for each
+  // other.
+  const launchTails = new Map();
   const cleanupErrors = [];
   const socketPath = join("/tmp", `cake-er-${process.pid}-${randomUUID().slice(0, 8)}.sock`);
   let code = 1;
@@ -404,9 +425,16 @@ async function supervise() {
               .all();
         const head = waiting[0];
         if (state.running < state.capacity && head?.id === id) {
+          const slots = Math.min(request.workers, state.capacity - state.running);
           db.prepare("INSERT INTO admissions(request_id) VALUES (?)").run(id);
+          db.prepare("INSERT INTO request_slots(request_id, slots) VALUES (?, ?)").run(id, slots);
           admitted = true;
-          admittedState = { ...state, running: state.running + 1, queued: state.queued - 1 };
+          admittedState = {
+            ...state,
+            running: state.running + slots,
+            queued: state.queued - 1,
+            workers: slots,
+          };
         }
         position = waiting.findIndex((row) => row.id === id) + 1;
         db.exec("COMMIT");
@@ -433,6 +461,10 @@ async function supervise() {
       `[cake:${tag}] running #${id} (${admittedState.running}/${admittedState.capacity}${lane}): ${validation?.label ?? `${request.command} ${request.args.join(" ")}`}`,
     );
     notify({ type: "running", id, ...admittedState });
+    if (request.workers > 1)
+      console.error(
+        `[cake:${tag}] #${id} uses ${admittedState.workers} of ${request.workers} workers`,
+      );
     // Playwright detaches Electron into another process group. Its executable
     // shim registers that group BEFORE launching Electron, so it cannot escape
     // run cleanup even when the runner is SIGKILLed.
@@ -459,13 +491,13 @@ async function supervise() {
           }
           // Capture ownership while the registered shim is still waiting to start.
           const groupIdentity = identity(message.pid);
-          // Serialize actual launches too, including Promise.all inside one test. A launch that
+          // Serialize a worker's launches too, including Promise.all inside one test. A launch that
           // explicitly runs alongside the current application (a second desktop client of the
           // same test) starts now, within this run's admission, and later launches wait for it.
           const alongside = message.alongside === true;
+          const worker = String(message.worker ?? "");
+          const launchTail = launchTails.get(worker) ?? Promise.resolve();
           const previous = alongside ? Promise.resolve() : launchTail;
-          if (registrations.size)
-            console.error(`[cake:electron] queued application launch within #${id}`);
           const closed = new Promise((resolve) => socket.once("close", resolve));
           const registration = (async () => {
             await previous;
@@ -497,7 +529,7 @@ async function supervise() {
               cancel("SIGTERM");
             },
           );
-          launchTail = alongside ? Promise.all([launchTail, settled]) : settled;
+          launchTails.set(worker, alongside ? Promise.all([launchTail, settled]) : settled);
         });
         socket.on("error", () => {});
         socket.on("close", () => sockets.delete(socket));
@@ -507,7 +539,11 @@ async function supervise() {
         server.listen(socketPath, resolve);
       });
       await chmod(socketPath, 0o600);
-      request.env = { ...request.env, CAKE_ELECTRON_QUEUE_SOCKET: socketPath };
+      request.env = {
+        ...request.env,
+        CAKE_ELECTRON_QUEUE_SOCKET: socketPath,
+        CAKE_ELECTRON_WORKERS: String(admittedState.workers),
+      };
     }
     if (request.temporaryState) {
       stateDirectory = await mkdtemp(join(tmpdir(), "cake-electron-state-"));
@@ -579,8 +615,8 @@ async function supervise() {
         );
       await attempt("Registration socket removal", () => rm(socketPath, { force: true }));
       // Every registration has an immediate rejection handler. The serialized
-      // tail always fulfills, but retains failures above for diagnostics.
-      await launchTail;
+      // tails always fulfill, but retain failures above for diagnostics.
+      await Promise.all(launchTails.values());
       if (job?.pid)
         await attempt("Job group cleanup", () =>
           cleanupGroup(
@@ -613,6 +649,7 @@ async function supervise() {
           if (validation) db.prepare("DELETE FROM validation_waiting WHERE request_id = ?").run(id);
           db.prepare("DELETE FROM requests WHERE id = ?").run(id);
           db.prepare("DELETE FROM admissions WHERE request_id = ?").run(id);
+          db.prepare("DELETE FROM request_slots WHERE request_id = ?").run(id);
           console.error(`[cake:${tag}] released #${id}`);
         });
       // Only once every process of the run is gone, so nothing writes the state again.

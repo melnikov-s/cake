@@ -6,6 +6,7 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
 import { inDisplayOrder } from "./fixtures/transcript-order";
+import { withSystemClipboard } from "./clipboard-harness";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
@@ -154,11 +155,13 @@ for (const state of ["default", "project", "reference"]) {
       const copy = actions.getByRole("button", { name: "Copy response", exact: true });
       await copy.focus();
       await expect(copy).toBeFocused();
-      await copy.press("Enter");
-      await expect(actions.getByRole("button", { name: "Copied response" })).toBeVisible();
-      const copied = await application.evaluate(({ clipboard }) => clipboard.readText());
-      expect(copied).toContain("Installed the **manual post-mortem skill**");
-      expect(copied).not.toContain("cake-session-message");
+      await withSystemClipboard(application, async () => {
+        await copy.press("Enter");
+        await expect(actions.getByRole("button", { name: "Copied response" })).toBeVisible();
+        const copied = await application.evaluate(({ clipboard }) => clipboard.readText());
+        expect(copied).toContain("Installed the **manual post-mortem skill**");
+        expect(copied).not.toContain("cake-session-message");
+      });
       if (state === "reference") {
         const reply = await inDisplayOrder(
           page.getByRole("region", { name: "Message from another session" }),
@@ -182,13 +185,15 @@ for (const state of ["default", "project", "reference"]) {
         await original.focus();
         await original.press("Enter");
         await expect(page.getByRole("heading", { name: "Skill installed" })).toBeVisible();
-        await reply.getByRole("button", { name: "Copy message", exact: true }).click();
-        await expect(
-          page.getByRole("button", { name: "Copied message", exact: true }),
-        ).toBeVisible();
-        expect(await application.evaluate(({ clipboard }) => clipboard.readText())).toContain(
-          "## Skill installed",
-        );
+        await withSystemClipboard(application, async () => {
+          await reply.getByRole("button", { name: "Copy message", exact: true }).click();
+          await expect(
+            page.getByRole("button", { name: "Copied message", exact: true }),
+          ).toBeVisible();
+          expect(await application.evaluate(({ clipboard }) => clipboard.readText())).toContain(
+            "## Skill installed",
+          );
+        });
         await original.focus();
         await original.press("Enter");
         await expect(original).toHaveAttribute("aria-expanded", "false");

@@ -11,7 +11,7 @@ const background = fileURLToPath(new URL("./electron-background-preload.mjs", im
 // Electron groups with the supervisor before any real application is started.
 export const _electron = {
   /**
-   * Launches are serialized within one admitted run: close the current application first.
+   * Launches are serialized within one Playwright worker: close the current application first.
    * `alongsideCurrentApplication` starts a second desktop client while the current one stays
    * open, for tests of several desktops sharing one backend.
    *
@@ -43,6 +43,7 @@ export const _electron = {
         CAKE_QUEUED_ELECTRON_SHIM: shim,
         CAKE_QUEUED_ELECTRON_EXECUTABLE: options.executablePath ?? electronExecutable,
         CAKE_ELECTRON_QUEUE_ALONGSIDE: alongsideCurrentApplication ? "1" : "",
+        CAKE_ELECTRON_QUEUE_WORKER: process.env.TEST_PARALLEL_INDEX ?? "",
       },
     });
   },

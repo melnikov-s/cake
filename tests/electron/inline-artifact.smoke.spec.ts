@@ -220,8 +220,7 @@ for (const theme of ["light", "dark"] as const) {
         0,
       );
       await expect(frame.getByRole("button", { name: "Hide detail" })).toBeVisible();
-      // Exercise keyboard activation after native viewport resize; the evidence smoke
-      // separately covers pointer activation of the same fullscreen control.
+      // Exercise keyboard activation after native viewport resize.
       const fullscreenExpand = inline.getByRole("button", {
         name: "View Inline visualization fullscreen",
       });

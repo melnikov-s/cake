@@ -46,6 +46,9 @@ async function openFixture() {
   };
 }
 
+// Mostly waits, so the tests of this file can run beside each other.
+test.describe.configure({ mode: "parallel" });
+
 test("scrolling and a waiting batch rewrite no state file, and an oversized one shrinks", async () => {
   test.setTimeout(150_000);
   const f = await openFixture();

@@ -32,6 +32,40 @@ When a spec does cover a chat composer, assert that the input is focused, accept
 
 Streamdown first renders a fallback code tree and then replaces it with highlighted tokens. Wait for the highlighted code DOM to settle before measuring character rectangles or dragging the mouse; otherwise a test can select stale or partial nodes.
 
+## Sharing one running Cake
+
+Launching Electron takes about two seconds; starting Cake again in a process that already runs takes
+about 0.7. A spec with several cases imports `test` from `tests/electron/fixtures/shared-cake.ts`
+instead of launching for each one:
+
+```ts
+test("rows keep their height", async ({ openCake }) => {
+  const { application, page, paths } = await openCake({
+    seed: (paths) => scenario.seed(paths, "dark"),
+  });
+});
+```
+
+`openCake` makes a temporary profile, runs `seed`, and starts Cake on it in the worker's shared
+process. After the test it closes Cake, runs the cleanup that `seed` returned, and removes the
+profile. `captureVisual` takes `{ launch: (options) => sharedCake.launch(options ?? {}) }` to do the
+same for a capture scenario; `layout-captures.smoke.spec.ts` shows it.
+
+Closing means a complete shutdown: backend, database, windows, the single-instance lock and the
+default session's storage are gone, and the next test gets a new Cake on its own `CAKE_HOME`, Pi
+directory and Electron profile. What stays is the process itself:
+
+- anything a test changed through `application.evaluate`, such as a replaced `Menu.popup` or `fetch`;
+- listeners and routes added to `application` or its context;
+- Chromium partitions other than the default one, such as the one of Browser Mode.
+
+Launch a separate application for a test that does this and can't undo it, or that checks starting,
+quitting or restarting. Do not mix the two in one file: a worker holds one application at a time, and
+the separate launch would wait for the shared one to quit. A changed `args` or 30 opened profiles
+restart the shared process.
+
+Such a file sets `test.describe.configure({ mode: "parallel" })`, because its tests need no order.
+
 ## Background execution and native focus
 
 Every automated launch stays off the user's screen: tests, visual captures, performance runs and
@@ -92,25 +126,36 @@ native OS focus behavior.
 
 ## Shared automated-run queue
 
-Supported project workflows share a **host-wide concurrency limit across processes, Cake
-sessions, and worktrees on the same desktop user account**, defaulting to **three automated
-Electron runs**. Additional runs wait FIFO. This is resource control in the launch tooling,
-not an instruction for agents to coordinate themselves. The installed Cake application is
-neither queued nor stopped. This Electron guard is separate from the repository's
-[shared validation lane](agent-verification.md#shared-local-validation-lane), which defaults
-to one workflow across Cake worktrees and also covers builds, tests, lint and typecheck.
-Use canonical pnpm validation scripts to acquire validation before Electron admission.
+Supported project workflows share a **host-wide limit across processes, Cake sessions, and
+worktrees on the same desktop user account**: six **applications open at once** by default. A run holds one
+slot for each of its Playwright workers, and other commands hold one. A run starts as soon as one slot
+is free, with as many workers as are free up to the number it wants, and keeps that number to its end.
+The rest wait FIFO. This is resource control in the launch tooling, not an instruction for agents to
+coordinate themselves. The installed Cake application is neither queued nor stopped. This Electron
+guard is separate from the repository's
+[shared validation lane](agent-verification.md#shared-local-validation-lane), which also covers
+builds, tests, lint and typecheck. Use canonical pnpm validation scripts to acquire validation before
+Electron admission.
 
-- Default, foreground, and performance Playwright configs acquire admission before tests
-  and their time budgets start, including direct `pnpm exec playwright test ...` commands.
-  Effective worker counts other than one fail before tests start: each admitted runner
-  stays serial, while up to the shared capacity of independent runners can run together.
+- `playwright.config.ts` runs spec files in four workers, or fewer for fewer files.
+  `[cake:electron] #12 uses 2 of 4 workers` says how many a run got. `--workers=N` lowers the number.
+  Each worker has its own applications and profiles.
+- Specs that need the machine to themselves are listed as `serialSpecs` in
+  `scripts/electron-suite.ts`. They run one at a time after all others, also when those failed. Add a
+  spec there if it measures time or resources, or tests the power state or process identity. A run
+  that picks tests with `-g` or `--project` and includes one of them uses one worker.
+- The foreground and performance configs use one worker.
+- All configs acquire admission before tests and their time budgets start, including direct
+  `pnpm exec playwright test ...` commands. More workers than admitted fail before tests start.
+- macOS has one clipboard for all applications. A test that really copies, cuts or pastes does so
+  inside `withSystemClipboard` from `tests/electron/clipboard-harness.ts`, which takes turns across
+  workers and runs and restores what the user had there.
 - Visual-capture CLI, snapshot `pnpm start`, `start:direct`, `dev`, `dev:agent`, and
   `dev:manual` use the same gate. Performance/session-switching tools inherit it through
   their Playwright invocation.
 - Playwright launches import `_electron` from `scripts/queued-electron.mjs`. Its executable
   shim registers detached process groups before starting the real executable. Even
-  concurrent launch calls inside one runner are serialized; close the current application
+  concurrent launch calls inside one worker are serialized; close the current application
   before awaiting another launch. A test of several desktop clients sharing one backend
   passes `alongsideCurrentApplication: true` to start its second client while the first stays
   open; later ordinary launches still wait for both. The single-instance smoke test's bare second-instance
@@ -126,16 +171,16 @@ Read or change the shared developer-workflow limit with the same queue authority
 
 ```sh
 pnpm electron:queue status       # JSON capacity, running, queued
-pnpm electron:queue capacity 4   # allow four concurrent runs
-pnpm electron:queue capacity 3   # restore the default limit
+pnpm electron:queue capacity 3   # allow three applications at once
+pnpm electron:queue capacity 6   # restore the default limit
 ```
 
 Capacity must be a positive integer. It is stored once in the host queue database, not
 chosen per session or environment. Increases admit waiting runs immediately; decreases
-let existing runs finish and admit no more until running count is below the new limit.
+let existing runs finish and admit no more until fewer applications than the new limit are open.
 These commands are standalone launch-tool controls, also available to agents through Bash,
 not Cake Settings UI values. The selected limit survives process/session exits; removing
-the temporary queue database (including OS temp cleanup) resets it to the default of three.
+the temporary queue database (including OS temp cleanup) resets it to the default.
 
 FIFO tickets and the shared limit live in `/tmp/cake-electron-runs-<uid>.sqlite`, independent of working directory,
 `CAKE_HOME`, `HOME`, and `TMPDIR`. Terminal feedback shows queued ticket/position, active/limit counts,
@@ -143,7 +188,7 @@ internal launch waiting, timeout, and release. Ctrl-C/SIGTERM withdraws a queued
 aborts its running job. The programmatic `runElectronCommand` also accepts an AbortSignal
 and positive `timeoutMs`; the default running deadline is 30 minutes, excluding queue wait.
 The whole-suite `pnpm test:electron` and `test:electron:full` scripts raise it to 180 minutes
-through `CAKE_ELECTRON_RUN_TIMEOUT_MINUTES`, because the serial suite outlasts 30 minutes;
+through `CAKE_ELECTRON_RUN_TIMEOUT_MINUTES`, because the suite outlasts 30 minutes when it gets one worker;
 targeted `pnpm test:electron:run` reruns keep the default.
 Long-running apps opt out: `pnpm dev`, `dev:agent`, `dev:manual`, `start` and `start:direct`
 pass `--interactive` (CLI) or `timeoutMs: Infinity`, so they are never killed with exit 124.

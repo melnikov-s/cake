@@ -255,9 +255,20 @@ async function settle(page: Page) {
 async function wheel(page: Page, transcript: Locator, delta: number) {
   await transcript.hover({ position: { x: 40, y: 200 } });
   await page.mouse.wheel(0, delta);
-  await settle(page);
-  await page.waitForTimeout(150);
-  await settle(page);
+  await scrollEnd(transcript);
+}
+
+/** Waits until the animated scroll of the reader's last input is over, however slow the frames. */
+async function scrollEnd(transcript: Locator) {
+  await transcript.evaluate(async (element) => {
+    let top = element.scrollTop;
+    for (let still = 0; still < 10; still++) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      if (element.scrollTop === top) continue;
+      top = element.scrollTop;
+      still = 0;
+    }
+  });
 }
 
 /**
@@ -490,7 +501,7 @@ test.describe("transcript follow rules", () => {
       await page.waitForTimeout(300);
       await transcript.hover({ position: { x: 40, y: 200 } });
       await page.mouse.wheel(0, delta);
-      await page.waitForTimeout(200);
+      await scrollEnd(transcript);
       const reading = await anchor(transcript);
       const samples = await anchorEveryFrame(page, () => page.waitForTimeout(1200));
       await fixtureCall(page, "stopLive");
@@ -607,7 +618,7 @@ test.describe("more reader input", () => {
     await page.waitForTimeout(200);
     await transcript.focus();
     await page.keyboard.press("PageUp");
-    await page.waitForTimeout(300);
+    await scrollEnd(transcript);
     const reading = await anchor(transcript);
     const samples = await anchorEveryFrame(page, () => page.waitForTimeout(800));
     await fixtureCall(page, "stopLive");
@@ -630,7 +641,7 @@ test.describe("more reader input", () => {
         touchPoints: point(box.y + 200 + step * 10),
       });
     await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    await page.waitForTimeout(400);
+    await scrollEnd(transcript);
     const touched = await anchor(transcript);
     const touchSamples = await anchorEveryFrame(page, () => page.waitForTimeout(800));
     await fixtureCall(page, "stopLive");
@@ -677,7 +688,7 @@ test.describe("embedded widget frame", () => {
     const following = await pinnedFrames(page, () => page.waitForTimeout(300));
     expect(following.final).toBeLessThan(1);
     await page.mouse.wheel(0, -40);
-    await page.waitForTimeout(300);
+    await scrollEnd(transcript);
     const reading = await anchor(transcript);
     const samples = await anchorEveryFrame(page, () => page.waitForTimeout(800));
     await fixtureCall(page, "stopLive");
@@ -1297,7 +1308,6 @@ test.describe("real application", () => {
       const { page, models } = app;
       const transcript = await openAtEnd(page, "First follow fixture", 47);
       await wheel(page, transcript, -2000);
-      await page.waitForTimeout(300);
       const reading = await anchor(transcript);
       expect(reading).toBeDefined();
       await openRow(page, "follow-second");

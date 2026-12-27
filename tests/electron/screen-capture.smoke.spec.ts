@@ -6,11 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { windowState } from "../fixtures/window-state";
 import { installCaptureMicrophone, seedCaptureDictation } from "../fixtures/capture-dictation";
 import { createSessionInProject } from "./fixtures/workspace-navigation";
-import {
-  readClipboardImage,
-  restoreClipboardSnapshot,
-  saveClipboardSnapshot,
-} from "./clipboard-harness";
+import { readClipboardImage, withSystemClipboard } from "./clipboard-harness";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
@@ -63,7 +59,6 @@ test("captures and annotates through the hidden native overlay into the existing
       PI_CODING_AGENT_SESSION_DIR: "",
     },
   });
-  let clipboardSaved = false;
   try {
     // Fake only native capture/registration. Keep the real RPC, native window, editing UI,
     // compositor, destination Store, and Chat. Never capture this user's actual desktop.
@@ -415,21 +410,20 @@ test("captures and annotates through the hidden native overlay into the existing
         await overlay.locator("canvas").evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL()),
       ).toBe(painted);
     }
-    await saveClipboardSnapshot(application, "previousCaptureClipboard");
-    clipboardSaved = true;
-    await overlay.getByRole("button", { name: "Copy image and text", exact: true }).click();
-    await expect(overlay.getByRole("alert")).toHaveCount(0);
-    await expect(overlay.getByRole("button", { name: "Copy image and text" })).toBeEnabled();
-    await expect
-      .poll(() => application.evaluate(({ clipboard }) => clipboard.readText()))
-      .toBe("1. Look here\n   Second line\n2. Freehand note");
-    const copied = await readClipboardImage(application);
-    expect(copied.size).toEqual({
-      width: 1024,
-      height: 512,
+    const copied = await withSystemClipboard(application, async () => {
+      await overlay.getByRole("button", { name: "Copy image and text", exact: true }).click();
+      await expect(overlay.getByRole("alert")).toHaveCount(0);
+      await expect(overlay.getByRole("button", { name: "Copy image and text" })).toBeEnabled();
+      await expect
+        .poll(() => application.evaluate(({ clipboard }) => clipboard.readText()))
+        .toBe("1. Look here\n   Second line\n2. Freehand note");
+      const image = await readClipboardImage(application);
+      expect(image.size).toEqual({
+        width: 1024,
+        height: 512,
+      });
+      return image;
     });
-    await restoreClipboardSnapshot(application, "previousCaptureClipboard");
-    clipboardSaved = false;
     // Destination choice is already available in the native editor. Escape dismisses only the menu.
     const destinationMenu = overlay.getByRole("dialog", { name: "Screenshot destination" });
     const destinationTrigger = overlay.getByRole("button", {
@@ -771,7 +765,6 @@ test("captures and annotates through the hidden native overlay into the existing
       ).toEqual({ failures: [], dialogs: [] });
     }
   } finally {
-    if (clipboardSaved) await restoreClipboardSnapshot(application, "previousCaptureClipboard");
     await application.close();
     await rm(temporaryRoot, { recursive: true, force: true });
   }

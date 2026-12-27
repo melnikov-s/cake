@@ -1,6 +1,8 @@
+export const electronCapacity: number;
 export function electronQueuePath(): string;
 export interface ElectronQueueState {
   capacity: number;
+  /** Slots in use: one per worker of each admitted run. */
   running: number;
   queued: number;
 }
@@ -16,7 +18,13 @@ export function setElectronQueueCapacity(
   validation?: boolean,
 ): ElectronQueueState;
 export function isElectronRun(): boolean;
-export function queueElectronEntrypoint(options?: { timeoutMs?: number }): Promise<void>;
+export function queueElectronEntrypoint(options?: {
+  timeoutMs?: number;
+  /** Most applications the run can use at once. Default 1. */
+  workers?: number;
+  /** Node arguments of the admitted command. Default: this process's own. */
+  args?: string[];
+}): Promise<void>;
 export function electronCommandLine(
   argv: string[],
   env: NodeJS.ProcessEnv,
@@ -37,6 +45,8 @@ export interface ElectronQueueEvent {
   capacity?: number;
   running?: number;
   queued?: number;
+  /** Slots this run holds, once running. */
+  workers?: number;
 }
 export function runElectronCommand(
   command: string,
@@ -47,6 +57,8 @@ export function runElectronCommand(
     /** Positive milliseconds, or Infinity for interactive apps. Default 30 minutes. */
     timeoutMs?: number;
     signal?: AbortSignal;
+    /** Most applications the run can use at once; it starts with as many as are free. Default 1. */
+    workers?: number;
     /** Give Cake a temporary profile and state, except where `env` names them. */
     temporaryState?: boolean;
     /** Isolated database for process tests only; production uses the machine path. */

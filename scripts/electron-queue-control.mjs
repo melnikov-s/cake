@@ -1,11 +1,17 @@
 import process from "node:process";
 import console from "node:console";
-import { electronQueueState, setElectronQueueCapacity } from "./electron-run-queue.mjs";
+import {
+  electronCapacity,
+  electronQueueState,
+  setElectronQueueCapacity,
+} from "./electron-run-queue.mjs";
 
 const [command = "status", value, ...extra] = process.argv.slice(2);
 if (command === "--help" || command === "help") {
   console.log("Usage: pnpm electron:queue status | capacity <positive-integer>");
-  console.log("Shared host capacity defaults to 3. Reducing it lets existing runs finish.");
+  console.log(
+    `Applications open at once over all runs, ${electronCapacity} by default. Reducing it lets existing runs finish.`,
+  );
 } else {
   if (
     extra.length ||

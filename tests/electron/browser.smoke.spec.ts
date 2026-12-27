@@ -14,6 +14,7 @@ import {
   showCompanionSessions,
   showSessions,
 } from "./fixtures/workspace-navigation";
+import { withSystemClipboard } from "./clipboard-harness";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 const sessionId = "browser-smoke-session";
@@ -387,8 +388,10 @@ test("Browser Mode embeds persistent Chromium, navigates, and attaches inspected
 
     // Shared Markdown tables keep actions painted, including after pointer use.
     await table.hover();
-    await tableCopy.click();
-    await table.getByRole("button", { name: "Markdown", exact: true }).click();
+    await withSystemClipboard(application, async () => {
+      await tableCopy.click();
+      await table.getByRole("button", { name: "Markdown", exact: true }).click();
+    });
     await composer.hover();
     await expect(tableActions).toHaveCSS("opacity", "1");
 

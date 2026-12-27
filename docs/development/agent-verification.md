@@ -76,7 +76,9 @@ starting the long-lived application. Development servers, interactive
 `dev/start/electron:run`, installation hooks, theme-independent metadata
 acceptance (`perf:accept`), and queue-control commands are not validation jobs.
 `theme:build` is gated. Unit tests use two workers, or one in CI; integration tests
-and Playwright use one. More workers slow every job down when three run at once.
+use one. More workers slow every job down when three run at once.
+Playwright takes up to four, as far as the
+[Electron limit](electron-testing.md#shared-automated-run-queue) has room.
 
 Within a lane, formatting/Oxlint and focused unit tests have priority zero,
 typecheck/Knip/custom commands and focused integration tests priority one, and
