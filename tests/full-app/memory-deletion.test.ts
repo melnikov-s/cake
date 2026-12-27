@@ -1,8 +1,13 @@
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { screen, waitFor, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import {
   askProjectChat,
+  composer,
+  launch,
+  search,
   finish,
   inProjectChat,
   lookUp,
@@ -76,19 +81,86 @@ it.each(["cancel", "keep"] as const)(
   },
 );
 
-it("explicit deletion erases only exclusively filed memories, including indexes, across replay and historical backfill", async () => {
-  const { cake, id, sources } = await startWithOldSessions(birthday, {
-    "Choose the gift": [gift, "A fine gift.", shared, "Blue it is."],
-    "Order the cake": ["Gift table roses.", "Flowers ordered."],
+it("retains a linked My Session's independent topic and message IDs after deleting the to-do with memories", async () => {
+  const { cake, id } = await startWithOldSessions(birthday, {
+    "Choose the gift": [gift, "A fine gift."],
   });
+  const saved = await lookUp(cake, "gift", gift);
+  const messageId = match(saved.found, gift).messageId!;
+  let turn = await run(cake, saved.turn, "memory.related", { messageId });
+  const topicId = /\btopic-[a-z0-9]+\b/.exec(received(turn))?.[0];
+  expect(topicId, received(turn)).toBeTruthy();
+  for (const subjectId of [topicId!, id]) {
+    const scoped = await search(cake, turn, { query: "gift", subjectId }, gift);
+    expect(match(scoped.found, gift).messageId).toBe(messageId);
+    turn = await run(cake, scoped.turn, "memory.read", { subjectId });
+    expect(received(turn)).toContain(`${messageId} user`);
+    expect(received(turn)).toContain(gift);
+  }
+  await finish(turn);
+  await remove(cake, "erase");
+  await cake.restart();
+  const after = await search(
+    cake,
+    await askProjectChat(cake),
+    { query: "gift", subjectId: topicId! },
+    gift,
+  );
+  expect(match(after.found, gift).messageId).toBe(messageId);
+  expect(topicOf(after.found, gift)).toBe(topicId);
+  turn = await run(cake, after.turn, "memory.related", { messageId });
+  expect(received(turn)).toContain(topicId);
+  expect(received(turn)).not.toContain(id.slice(-8));
+  await finish(turn);
+  await openSession(cake, "Choose the gift", "A fine gift.");
+  await shows(gift);
+});
+
+it("erases exclusively filed delegated and chat dialogue, not independently linked content or native history, even on backfill", async () => {
+  const { cake, id } = await startWithOldSessions(birthday, {});
   await showTodo(cake, birthday);
   await inProjectChat(cake, price, "A fair gift price.");
-  const saved = await lookUp(cake, "gift", shared);
-  const erased = [gift, price, "Gift table roses."].map(
-    (text) => match(saved.found, text).messageId,
+  await cake.user.type(await composer("Message Project Chat"), "Choose a present{Enter}");
+  const { parent, worker } = await launch(
+    cake,
+    await cake.model.nextTurn(),
+    "sessions.create",
+    {
+      workspacePath: cake.folders.project(),
+      title: "Choose the present",
+      prompt: gift,
+      todoId: id,
+      resultDelivery: "reply",
+    },
+    gift,
   );
-  const sharedId = match(saved.found, shared).messageId;
-  for (const key of [...erased, sharedId]) expect(key, saved.found).toBeTruthy();
+  const short = /"sessionId":"([0-9a-f]{8})"/.exec(received(parent))?.[1];
+  expect(short, received(parent)).toBeTruthy();
+  parent.say("Selection started.").end();
+  worker.say(shared);
+  const conclusion = "The gift needs a padded case.";
+  (await run(cake, worker, "projects.list", {})).say(conclusion).end();
+  const report = await cake.model.nextTurn();
+  expect(received(report)).toContain(conclusion);
+  report.say("Selection complete.").end();
+  await shows("Selection complete.");
+  const association = (await cake.savedState()).projects[0]!.todos!.items.find(
+    (item) => item.id === id,
+  )!.associations.find((item) => item.kind === "session");
+  expect(association?.sessionId.endsWith(short!)).toBe(true);
+  const relative = (await readdir(cake.folders.piSessions, { recursive: true })).find((file) =>
+    file.endsWith(`_${association!.sessionId}.jsonl`),
+  );
+  expect(relative).toBeTruthy();
+  const path = join(cake.folders.piSessions, relative!);
+  const saved = await search(cake, await askProjectChat(cake), { query: "gift", subjectId: id }, [
+    gift,
+    price,
+    shared,
+    conclusion,
+  ]);
+  const erased = [gift, price, conclusion].map((text) => match(saved.found, text).messageId!);
+  const sharedId = match(saved.found, shared).messageId!;
   let turn = await run(cake, saved.turn, "memory.set-subject", {
     newTopic: "Party supplies checklist",
   });
@@ -103,41 +175,32 @@ it("explicit deletion erases only exclusively filed memories, including indexes,
   await remove(cake, "erase");
   for (const replay of [false, true]) {
     if (replay) {
-      // Force historical reconciliation. Suppression must not blacklist the native session.
       await cake.restart(async () => {
-        SessionManager.open(sources.get("Choose the gift")!).appendMessage({
+        const native = await readFile(path, "utf8");
+        for (const text of [gift, shared, conclusion]) expect(native).toContain(text);
+        SessionManager.open(path).appendMessage({
           role: "user",
           content: "New gift list after deletion.",
-          timestamp: Date.parse("2026-01-09"),
+          timestamp: Date.now(),
         });
       });
       const resumed = await lookUp(cake, "gift", "New gift list after deletion.");
-      expect(resumed.found).toContain("New gift list after deletion.");
       await finish(resumed.turn);
-      await openSession(cake, "Choose the gift", "Blue it is.");
-      await shows(gift);
-      await openSession(cake, "Order the cake", "Flowers ordered.");
-      await shows("Gift table roses.");
     }
-    turn = await askProjectChat(cake);
-    turn = await run(cake, turn, "memory.search", { query: "gift", limit: 50 });
-    expect(received(turn)).toContain("Keep the gift receipts.");
-    expect(match(received(turn), shared).messageId).toBe(sharedId);
-    expect(received(turn)).not.toMatch(
-      /telescope|ninety euros|table roses|fine gift|fair gift|birthday/i,
-    );
+    const visible = await lookUp(cake, "gift", [shared, "Keep the gift receipts."]);
+    expect(match(visible.found, shared).messageId).toBe(sharedId);
+    expect(visible.found).not.toMatch(/telescope|ninety euros|padded case|fair gift/i);
+    turn = visible.turn;
     for (const input of [{ subjectId: id }, ...erased.map((messageId) => ({ messageId }))]) {
       turn = await run(cake, turn, "memory.read", input);
       expect(received(turn)).toMatch(
         /not found|no such|unknown (message|subject)|not available|does not exist/i,
       );
     }
-    for (const query of ["gift flowers telescope", "gift ninety euros"]) {
+    for (const query of ["gift padded telescope", "gift ninety euros"]) {
       turn = await run(cake, turn, "memory.search", { query, limit: 50 });
       expect(received(turn)).toContain(shared);
-      expect(received(turn)).not.toMatch(
-        /telescope|ninety euros|table roses|fine gift|fair gift|flowers ordered|Blue it is/i,
-      );
+      expect(received(turn)).not.toMatch(/telescope|ninety euros|padded case|fair gift/i);
     }
     turn = await run(cake, turn, "memory.related", { messageId: sharedId });
     expect(received(turn)).toContain(subjectId);

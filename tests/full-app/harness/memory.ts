@@ -52,33 +52,54 @@ async function run(cake: RunningCake, turn: Turn, command: string, input: object
 
 /**
  * The agent that is answering searches until the result has `expected`, because Cake may save a
- * message a moment after it was said. Returns the last result either way, for the test to check.
+ * message a moment after it was said. Only a matching message row counts.
  */
 async function search(
   cake: RunningCake,
   turn: Turn,
   input: {
     readonly query: string;
+    readonly subjectId?: string;
     readonly project?: string;
     readonly roles?: string[];
     readonly limit?: number;
   },
-  expected: string,
+  expected: string | readonly string[],
 ) {
-  let next = await run(cake, turn, "memory.search", input);
-  for (let attempt = 0; attempt < 8 && !received(next).includes(expected); attempt++) {
-    if (!received(next).includes("Searched ")) break;
+  const rows = typeof expected === "string" ? [expected] : expected;
+  let next = turn;
+  const deadline = Date.now() + 4000;
+  do {
     next = await run(cake, next, "memory.search", input);
-  }
+    const output = received(next);
+    expect(output).toContain("Searched ");
+    if (rows.every((text) => match(output, text).messageId)) return { turn: next, found: output };
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  } while (Date.now() < deadline);
+  for (const text of rows)
+    expect(
+      match(received(next), text).messageId,
+      `Missing row: ${text}\n${received(next)}`,
+    ).toBeTruthy();
   return { turn: next, found: received(next) };
 }
 /** The user asks Project Chat something, and its agent looks it up before it answers. */
 async function askProjectChat(cake: RunningCake) {
+  // A restart can replace the rail during the first click. Retry navigation only,
+  // never the prompt or a tool call, while the original Cake Chat is still visible.
   await openProjectChat(cake);
+  await waitFor(
+    async () => {
+      if (screen.queryByRole("combobox", { name: "Message Cake Chat" }))
+        await openProjectChat(cake);
+      expect(screen.getByRole("combobox", { name: "Message Project Chat" })).toBeTruthy();
+    },
+    { timeout: 5000, interval: 200 },
+  );
   await cake.user.type(await composer("Message Project Chat"), "Look that up{Enter}");
   return cake.model.nextTurn();
 }
-const lookUp = async (cake: RunningCake, query: string, expected: string) =>
+const lookUp = async (cake: RunningCake, query: string, expected: string | readonly string[]) =>
   search(cake, await askProjectChat(cake), { query }, expected);
 async function finish(turn: Turn) {
   turn.say("Looked it up.").end();
@@ -87,7 +108,7 @@ async function finish(turn: Turn) {
 
 // The title of the topic, session or worker can itself be the first message.
 const isHit = (line: string, text: string) =>
-  /^  [ma]\d+ /.test(line) && line.includes(text.startsWith(": ") ? text : `: ${text}`);
+  /^  [ma]\d+ /.test(line) && line.slice(line.indexOf(": ") + 2) === text;
 /** The line of a search result with this text, and the ID that `memory.read` takes. */
 function match(found: string, text: string) {
   const line = found.split("\n").find((item) => isHit(item, text)) ?? "";
@@ -132,16 +153,26 @@ function saveOldSession({ project, piSessions }: Folders, title: string, texts: 
   }
   return session;
 }
+// The worker can reach the provider before or after its parent's tool result.
+async function launch(cake: RunningCake, turn: Turn, command: string, input: object, task: string) {
+  const first = await run(cake, turn, command, input);
+  if (first.messages.at(-1)?.role === "tool")
+    expect(received(first)).not.toMatch(/unknown cake command|invalid input|not supported/i);
+  const next = await cake.model.nextTurn();
+  const [parent, worker] =
+    first.messages.at(-1)?.role === "tool" ? ([first, next] as const) : ([next, first] as const);
+  expect(received(worker)).toContain(task);
+  return { parent, worker };
+}
+
 /** Starts Cake with such sessions, all of them under one to-do. Each title has its messages. */
 async function startWithOldSessions(todo: string, sessions: Record<string, string[]>) {
   const id = "00000000-0000-4000-8000-000000000011";
   const associations: ProjectTodo["associations"][number][] = [];
-  const sources = new Map<string, string>();
   const cake = await startCake({
     files: async (folders) => {
       for (const [title, texts] of Object.entries(sessions)) {
         const session = saveOldSession(folders, title, texts);
-        sources.set(title, session.getSessionFile()!);
         const sessionId = session.getSessionId();
         associations.push({ kind: "session", sessionId, title });
       }
@@ -162,7 +193,7 @@ async function startWithOldSessions(todo: string, sessions: Record<string, strin
       };
     },
   });
-  return { cake, id, sources };
+  return { cake, id };
 }
 /** Opens Project Chat with only the messages of one to-do. */
 async function showTodo(cake: RunningCake, title: string) {
@@ -173,6 +204,7 @@ async function showTodo(cake: RunningCake, title: string) {
 }
 
 export {
+  launch,
   conversation,
   shows,
   composer,

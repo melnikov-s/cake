@@ -1,6 +1,13 @@
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { fixtureAnswer } from "../fixtures/pi-model";
 import { expect, it } from "vitest";
 import {
   composer,
+  askProjectChat,
+  search,
+  launch,
   finish,
   lookUp,
   match,
@@ -11,20 +18,7 @@ import {
   topicOf,
 } from "./harness/memory";
 import { newSession, openProjectChat } from "./harness/navigation";
-import { type RunningCake, startCake } from "./harness/start-cake";
-
-type Turn = Awaited<ReturnType<RunningCake["model"]["nextTurn"]>>;
-// The worker can reach the provider before or after its parent's tool result.
-async function launch(cake: RunningCake, turn: Turn, command: string, input: object, task: string) {
-  const first = await run(cake, turn, command, input);
-  if (first.messages.at(-1)?.role === "tool")
-    expect(received(first)).not.toMatch(/unknown cake command|invalid input|not supported/i);
-  const next = await cake.model.nextTurn();
-  const [parent, worker] =
-    first.messages.at(-1)?.role === "tool" ? ([first, next] as const) : ([next, first] as const);
-  expect(received(worker)).toContain(task);
-  return { parent, worker };
-}
+import { startCake } from "./harness/start-cake";
 
 it("finds a subagent's assignment, follow-up, public progress and answers under the originating topic, once per source", async () => {
   const cake = await startCake();
@@ -130,6 +124,91 @@ it("counts two intentional identical agent requests and replies, not their hando
   expect(history.match(/^a\d+ agent to /gm)).toHaveLength(3);
   expect(history.match(/^a\d+ agent from /gm)).toHaveLength(3);
   await finish(read);
+});
+
+it("backfills a delegated to-do's child on restart and preserves source and identity across replay", async () => {
+  const cake = await startCake();
+  await openProjectChat(cake);
+  await cake.user.type(
+    await composer("Message Project Chat"),
+    "Arrange a roofing inspection{Enter}",
+  );
+  const prompt = "Inspect skylight seals.";
+  const root = await launch(
+    cake,
+    await cake.model.nextTurn(),
+    "sessions.create",
+    {
+      workspacePath: cake.folders.project(),
+      title: "Roof inspection",
+      prompt,
+      newTodo: true,
+      resultDelivery: "ignore",
+    },
+    prompt,
+  );
+  root.parent.say("Inspection started.").end();
+  const task = "Measure skylight gaps.";
+  const { parent, worker } = await launch(
+    cake,
+    root.worker,
+    "sessions.create-child",
+    {
+      title: "Measure gaps",
+      assignment: { description: "Measure gaps", body: task },
+      resultDelivery: "ignore",
+    },
+    task,
+  );
+  const child = /"childSessionId":"([0-9a-f]{8})"/.exec(received(parent))?.[1];
+  expect(child, received(parent)).toBeTruthy();
+  worker.say("Skylight gaps are within tolerance.").end();
+  parent.say("The roof inspection is complete.").end();
+  await shows("Inspection started.");
+  const todo = (await cake.savedState()).projects[0]!.todos!.items.find(
+    (item) => item.title === "Roof inspection",
+  )!;
+  expect(todo).toBeDefined();
+  const past = "Archived skylight measurement: six millimeters.";
+  let entry = "";
+  await cake.restart(async () => {
+    const relative = (await readdir(cake.folders.piSessions, { recursive: true })).find((file) =>
+      file.endsWith(`${child}.jsonl`),
+    );
+    expect(relative).toBeTruthy();
+    const session = SessionManager.open(join(cake.folders.piSessions, relative!));
+    session.appendMessage({
+      role: "user",
+      content: "Record the skylight width.",
+      timestamp: Date.now(),
+    });
+    entry = session.appendMessage(fixtureAnswer(past));
+  });
+  let id: string | undefined;
+  for (const replay of [false, true]) {
+    if (replay) await cake.restart();
+    const saved = await search(
+      cake,
+      await askProjectChat(cake),
+      { subjectId: todo.id, query: "skylight" },
+      [prompt, task, past],
+    );
+    const { messageId } = match(saved.found, past);
+    if (replay) expect(messageId).toBe(id);
+    id = messageId;
+    const direct = await run(cake, saved.turn, "memory.read", { messageId });
+    expect(received(direct)).toContain(`cake://session/${child}?message=${entry}`);
+    const read = await run(cake, direct, "memory.read", { subjectId: todo.id });
+    for (const text of [prompt, task, past])
+      expect(
+        received(read)
+          .split("\n")
+          .filter((line) => line.trim() === text),
+      ).toHaveLength(1);
+    const outline = await run(cake, read, "memory.outline", { subjectId: todo.id });
+    expect(received(outline)).toContain(child);
+    await finish(outline);
+  }
 });
 
 it("discovers the child independently from its parent without importing copied context or delivery notices", async () => {

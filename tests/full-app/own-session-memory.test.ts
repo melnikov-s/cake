@@ -59,7 +59,7 @@ it("still saves and finds what the user says in Project Chat", async () => {
   const cake = await startCake();
   await openProjectChat(cake);
   await inProjectChat(cake, "The tap should be brass.", "Brass it is.");
-  const { turn, found } = await lookUp(cake, "brass", "Brass it is.");
+  const { turn, found } = await lookUp(cake, "brass", ["The tap should be brass.", "Brass it is."]);
   const { line, messageId } = match(found, "The tap should be brass.");
   expect(line).toMatch(/^ {2}m\d+ user, /);
   expect(match(found, "Brass it is.").line).toMatch(/^ {2}m\d+ assistant, /);
@@ -76,12 +76,12 @@ it("saves what the user and the agent say in a session as they go, without tool 
   start.think("Perhaps walnut.").say("I will measure the walls first.");
   const working = await run(cake, start, "projects.list", {});
 
-  const early = await lookUp(cake, "measure walls", "measure the walls");
+  const early = await lookUp(cake, "measure walls", "I will measure the walls first.");
   expect(early.found).toContain("I will measure the walls first.");
   await finish(early.turn);
   working.say("The walls are 3 meters long.").end();
 
-  const late = await lookUp(cake, "walls meters", "3 meters");
+  const late = await lookUp(cake, "walls meters", "The walls are 3 meters long.");
   expect(late.found).toContain("The walls are 3 meters long.");
   const subjectId = topicOf(late.found, "The walls are 3 meters long.");
   const read = await run(cake, late.turn, "memory.read", { subjectId });
@@ -114,9 +114,12 @@ it("saves a session of another integration too", async () => {
   await user.type(await composer("Message"), "Plan the kitchen{Enter}");
   await shows("Echo: Plan the kitchen");
 
-  const { turn, found } = await lookUp(cake, "kitchen", "Echo: Plan the kitchen");
-  expect(match(found, ": Plan the kitchen").line).toMatch(/^ {2}m\d+ user, /);
-  expect(match(found, ": Echo: Plan the kitchen").line).toMatch(/^ {2}m\d+ assistant, /);
+  const { turn, found } = await lookUp(cake, "kitchen", [
+    "Plan the kitchen",
+    "Echo: Plan the kitchen",
+  ]);
+  expect(match(found, "Plan the kitchen").line).toMatch(/^ {2}m\d+ user, /);
+  expect(match(found, "Echo: Plan the kitchen").line).toMatch(/^ {2}m\d+ assistant, /);
   await finish(turn);
 });
 
@@ -131,7 +134,10 @@ it("keeps each My Session under its own standalone topic", async () => {
   await openSession(cake, "Garden ideas", "By the fence.");
   await inSession(cake, "The lamp stands by the gate.", "Good spot.");
 
-  const { turn, found } = await lookUp(cake, "lamp", "gate");
+  const { turn, found } = await lookUp(cake, "lamp", [
+    "The lamp hangs over the sink.",
+    "The lamp stands by the gate.",
+  ]);
   expect(found).toContain("The lamp stands by the gate.");
   expect(topicOf(found, "The lamp hangs over the sink.")).not.toBe(
     topicOf(found, "The lamp stands by the gate."),
@@ -179,7 +185,10 @@ it("shows Project Chat which session a message came from, with a link to it", as
   await openSession(cake, "Plan the kitchen", "Gladly.");
   await inSession(cake, "The grout is sage green.", "Sage green it is.");
 
-  let { turn, found } = await lookUp(cake, "sage", "grout");
+  let { turn, found } = await lookUp(cake, "sage", [
+    "The grout is sage green.",
+    "Sage green it is.",
+  ]);
   for (const [text, role] of [
     ["The grout is sage green.", "user"],
     ["Sage green it is.", "assistant"],
@@ -267,11 +276,11 @@ it("lets the agent of the user's own session search the same memory", async () =
     cake,
     await cake.model.nextTurn(),
     { query: "door opens", roles: ["user"] },
-    "fridge",
+    "The fridge door opens to the right.",
   );
   expect(found).toContain("The oven door opens to the left.");
   expect(found).toContain("The fridge door opens to the right.");
-  const { messageId } = match(found, "The fridge door");
+  const { messageId } = match(found, "The fridge door opens to the right.");
   const read = await run(cake, turn, "memory.read", { messageId });
   expect(dialogue(received(read))).toEqual(["user: The fridge door opens to the right."]);
   await finish(read);
@@ -288,7 +297,7 @@ it("keeps what was said after the session is resolved and deleted", async () => 
   const sessions = await showSessions(cake);
   await cake.user.click(sessions.getByRole("button", { name: "Resolve Plan the kitchen" }));
   await cake.user.click(await sessions.findByRole("button", { name: /^Resolved sessions/ }));
-  const resolved = await lookUp(cake, "sage", "grout");
+  const resolved = await lookUp(cake, "sage", "The grout is sage green.");
   expect(resolved.found).toContain("The grout is sage green.");
   await finish(resolved.turn);
 
@@ -300,9 +309,9 @@ it("keeps what was said after the session is resolved and deleted", async () => 
     expect(sessions.queryByRole("button", { name: /^Plan the kitchen/ })).toBeNull(),
   );
   await cake.restart();
-  const { turn, found } = await lookUp(cake, "sage", "grout");
+  const { turn, found } = await lookUp(cake, "sage", "The grout is sage green.");
   expect(found).toContain("Sage green it is.");
-  const { messageId } = match(found, "The grout");
+  const { messageId } = match(found, "The grout is sage green.");
   const read = await run(cake, turn, "memory.read", { messageId });
   expect(dialogue(received(read))).toEqual(["user: The grout is sage green."]);
   await finish(read);
@@ -363,7 +372,11 @@ it("keeps delegated dialogue and public progress without duplicating the assignm
   await inSession(cake, "Does the ceiling need paint?", "The ceiling paint is fine.");
   await startSession(cake, "Paint the shelves", "The shelves need paint.");
 
-  const { turn, found } = await lookUp(cake, "paint", "The shelves need paint.");
+  const { turn, found } = await lookUp(cake, "paint", [
+    "The shelves need paint.",
+    "I open the first paint can.",
+    "The ceiling paint is fine.",
+  ]);
   expect(found).toContain("I open the first paint can.");
   expect(match(found, "Compare the paint samples.").line).toContain('agent to "Check the walls"');
   expect(match(found, "Ivory paint fits best.").line).toContain('agent from "Check the walls"');

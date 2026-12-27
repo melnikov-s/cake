@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import {
@@ -15,7 +16,46 @@ import {
   topicOf,
 } from "./harness/memory";
 import { newSession, openProjectChat } from "./harness/navigation";
-import { startCake } from "./harness/start-cake";
+import { type RunningCake, startCake } from "./harness/start-cake";
+
+// Cake runs SQL in a separate process using its own executable. The development Node
+// can lack SQLite setAuthorizer. Use the app's actual Electron-as-Node binary for that child.
+async function withSql(projects = ["project"]) {
+  const original = process.execPath;
+  try {
+    process.execPath = createRequire(import.meta.url)("electron") as string;
+    return await startCake({ projects });
+  } finally {
+    process.execPath = original;
+  }
+}
+
+type Turn = Awaited<ReturnType<RunningCake["model"]["nextTurn"]>>;
+async function scopedSql(
+  cake: RunningCake,
+  turn: Turn,
+  local: string,
+  foreign: string,
+  forbidden: string,
+) {
+  for (const id of [local, foreign]) expect(id).toMatch(/^m\d+$/);
+  expect(local).not.toBe(foreign);
+  // Probe both the direct table and the full-text projection with known IDs. A generic
+  // query failure or empty/unauthorized result would also lose the positive control.
+  for (const from of [
+    "messages",
+    "messages JOIN messages_fts ON messages.rowid=messages_fts.rowid",
+  ]) {
+    turn = await run(cake, turn, "memory.query", {
+      sql: `SELECT messages.id, messages.text FROM ${from} WHERE messages.id IN ('${local}','${foreign}')`,
+    });
+    expect(received(turn)).toContain(local);
+    expect(received(turn)).toContain("Public velvet noted.");
+    expect(received(turn)).not.toContain(forbidden);
+    expect(received(turn)).not.toMatch(new RegExp(`\\b${foreign}\\b`));
+  }
+  return turn;
+}
 
 it("keeps same-day namesakes separate and preserves message identity and links through rename, promotion and restart", async () => {
   const cake = await startCake({
@@ -24,7 +64,12 @@ it("keeps same-day namesakes separate and preserves message identity and links t
       saveOldSession(folders, "Wall colors", ["Cobalt south", "Cobalt south noted."]);
     },
   });
-  let { turn, found } = await lookUp(cake, "cobalt", "Cobalt south noted.");
+  let { turn, found } = await lookUp(cake, "cobalt", [
+    "Cobalt north",
+    "Cobalt south",
+    "Cobalt north noted.",
+    "Cobalt south noted.",
+  ]);
   const north = topicOf(found, "Cobalt north"),
     south = topicOf(found, "Cobalt south");
   expect(north).not.toBe(south);
@@ -122,8 +167,38 @@ it("respects project scope for discovery, direct IDs and writes; permanent chats
   await finish(turn);
 });
 
-it("keeps private side-chat dialogue out of search and direct reads even with a known ID", async () => {
-  const cake = await startCake();
+it("limits a project session's SQL to its own project even with a foreign ID or explicit project selector", async () => {
+  const cake = await withSql(["north", "south"]);
+  await openProjectChat(cake, "south");
+  await inProjectChat(cake, "Velvet south only.", "South velvet noted.");
+  await openProjectChat(cake, "north");
+  await inProjectChat(cake, "Velvet in public.", "Public velvet noted.");
+  await cake.user.type(await composer("Message Project Chat"), "Compare fabrics{Enter}");
+  const other = await search(
+    cake,
+    await cake.model.nextTurn(),
+    { project: "south", query: "velvet" },
+    "Velvet south only.",
+  );
+  const foreign = match(other.found, "Velvet south only.").messageId!;
+  const local = await search(cake, other.turn, { query: "velvet" }, "Public velvet noted.");
+  const id = match(local.found, "Public velvet noted.").messageId!;
+  await finish(local.turn);
+  await cake.user.type(await newSession(cake, "north"), "Check the fabric{Enter}");
+  let turn = await scopedSql(cake, await cake.model.nextTurn(), id, foreign, "Velvet south only.");
+  turn = await run(cake, turn, "memory.query", {
+    project: "south",
+    sql: `SELECT id,text FROM messages WHERE id='${foreign}'`,
+  });
+  expect(received(turn)).not.toContain("Velvet south only.");
+  expect(received(turn)).toMatch(
+    /denied|not (?:found|allowed|available)|cannot|outside|no access|own project|0 rows/i,
+  );
+  await finish(turn);
+});
+
+it("keeps private side-chat dialogue out of search, SQL and direct reads even with a known ID", async () => {
+  const cake = await withSql();
   await openProjectChat(cake);
   await inProjectChat(cake, "Velvet in public.", "Public velvet noted.");
   await cake.user.type(
@@ -133,20 +208,25 @@ it("keeps private side-chat dialogue out of search and direct reads even with a 
   (await cake.model.nextTurn()).say("Private velvet noted.").end();
   const field = await composer("Reply to side chat");
   await cake.user.type(field, "Check this aside{Enter}");
-  const own = await search(
-    cake,
-    await cake.model.nextTurn(),
-    { query: "velvet" },
+  const own = await search(cake, await cake.model.nextTurn(), { query: "velvet" }, [
+    "Velvet in private.",
     "Private velvet noted.",
-  );
+  ]);
   const { messageId } = match(own.found, "Velvet in private.");
   expect(messageId, own.found).toBeTruthy();
   own.turn.say("Checked the aside.").end();
   await cake.user.click(await screen.findByRole("button", { name: "Close side chat" }));
-  const main = await lookUp(cake, "velvet", "Public velvet noted.");
+  const main = await lookUp(cake, "velvet", ["Velvet in public.", "Public velvet noted."]);
   expect(main.found).toContain("Velvet in public.");
   expect(main.found).not.toMatch(/private/i);
-  const turn = await run(cake, main.turn, "memory.read", { messageId });
+  const checked = await scopedSql(
+    cake,
+    main.turn,
+    match(main.found, "Public velvet noted.").messageId!,
+    messageId!,
+    "Velvet in private.",
+  );
+  const turn = await run(cake, checked, "memory.read", { messageId });
   expect(received(turn)).not.toContain("Velvet in private.");
   await finish(turn);
 });
