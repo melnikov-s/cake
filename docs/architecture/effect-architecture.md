@@ -871,7 +871,7 @@ resolved-worktree cleanup uses this same safe, restorable retirement path, not
 forced discard.
 
 Ignored files protect a checkout too, except these at its root: `.visual-captures/`,
-`test-results/`, `out/`, `node_modules`, and the r-state-tree inspector records
+`.vitest-cache/`, `test-results/`, `out/`, `node_modules`, and the r-state-tree inspector records
 (`.r-state-tree-inspector.json`, `.r-state-tree-browser-inspector.json` and the plugin's
 `<record>.<uuid>.tmp`). Git must ignore a folder as a whole, or a symlink in its place;
 `WorktreeRetirement` keeps the checkout when Git tracks files in it. Git removes symlinks without

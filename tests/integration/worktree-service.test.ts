@@ -1453,12 +1453,12 @@ describe("WorktreeService", { timeout: 20_000 }, () => {
   );
 
   describe("a landed checkout with output from the project's tools", () => {
-    /** Landed, with all four generated items. `node_modules` is a link to the main checkout's. */
+    /** Landed, with every generated item. `node_modules` is a link to the main checkout's. */
     const landedWithOutput = async () => {
       const repo = await repository();
       await writeFile(
         join(repo, ".gitignore"),
-        "node_modules\nout/\ntest-results/\n.visual-captures/\n.env\n*.log\n.r-state-tree*-inspector.json\n.r-state-tree*-inspector.json.*\n",
+        "node_modules\nout/\ntest-results/\n.visual-captures/\n.vitest-cache/\n.env\n*.log\n.r-state-tree*-inspector.json\n.r-state-tree*-inspector.json.*\n",
       );
       await commitAll(repo, "ignore output");
       await mkdir(join(repo, "node_modules", "package"), { recursive: true });
@@ -1473,7 +1473,7 @@ describe("WorktreeService", { timeout: 20_000 }, () => {
       await expect(
         worktrees.land(worktreePath, { request: { strategy: "preserve" } }),
       ).resolves.toMatchObject({ outcome: "landed" });
-      for (const folder of ["out", "test-results", ".visual-captures"]) {
+      for (const folder of ["out", "test-results", ".visual-captures", ".vitest-cache"]) {
         await mkdir(join(worktreePath, folder, "nested"), { recursive: true });
         await writeFile(join(worktreePath, folder, "nested", "file"), "generated\n");
       }
@@ -1597,6 +1597,7 @@ describe("WorktreeService", { timeout: 20_000 }, () => {
       });
       expect(existsSync(join(worktreePath, "feature.ts"))).toBe(true);
       expect(existsSync(join(worktreePath, ".visual-captures", "nested", "file"))).toBe(true);
+      expect(existsSync(join(worktreePath, ".vitest-cache", "nested", "file"))).toBe(true);
     });
   });
 

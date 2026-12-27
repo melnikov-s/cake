@@ -12,7 +12,13 @@ export const retainCheckout = (retentionKind: CheckoutRetentionKind, message: st
   });
 
 /** Tool output at the root of a checkout that cleanup may delete with it. */
-const generatedItems = new Set([".visual-captures", "test-results", "out", "node_modules"]);
+const generatedItems = new Set([
+  ".visual-captures",
+  ".vitest-cache",
+  "test-results",
+  "out",
+  "node_modules",
+]);
 /** Relay records of the r-state-tree Vite plugin, and the file it writes before renaming it to one.
  * A dev server that is killed leaves them. They hold credentials for a relay that no longer runs. */
 const inspectorRecord =
