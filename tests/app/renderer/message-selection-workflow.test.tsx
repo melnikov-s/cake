@@ -115,27 +115,19 @@ function renderSplitPanes(parts: UiPart[] = conversation) {
 // jsdom proves the key routing and Store transitions, not native focus or smooth
 // scrolling; tests/electron/message-keyboard-selection.smoke.spec.ts owns those.
 describe("Transcript message keyboard selection", () => {
-  it("walks displayed user, assistant, cross-session and report entries in both directions and at boundaries", async () => {
+  it("walks assistant, cross-session and report entries in both directions, skipping user messages", async () => {
     using fixture = renderSplitPanes();
     const { user, left } = fixture;
     await user.click(left.composer);
 
-    const stops = [
-      "user-1",
-      "assistant-1",
-      "user-2",
-      "delivered-1",
-      "assistant-2",
-      "report",
-      "user-3",
-    ];
+    const stops = ["assistant-1", "delivered-1", "assistant-2", "report"];
     for (const id of stops.toReversed()) {
       await user.keyboard("{ArrowUp}");
       expect(left.selected()).toBe(id);
     }
     const revision = fixture.leftChat.transcriptInteraction.messageSelection!.revision;
     await user.keyboard("{ArrowUp}");
-    expect(left.selected()).toBe("user-1");
+    expect(left.selected()).toBe("assistant-1");
     expect(fixture.leftChat.transcriptInteraction.messageSelection!.revision).toBe(revision + 1);
     for (const id of stops.slice(1)) {
       await user.keyboard("{ArrowDown}");
@@ -149,7 +141,7 @@ describe("Transcript message keyboard selection", () => {
     expect(left.selected()).toBeUndefined();
   });
 
-  it("includes skill inputs and visible session notifications, not injected context", async () => {
+  it("includes visible session notifications, not skill inputs or injected context", async () => {
     using fixture = renderSplitPanes([
       { id: "skill", kind: "skill", name: "review", content: "Review this" },
       { id: "context", kind: "context", title: "Environment", text: "Injected context" },
@@ -163,14 +155,12 @@ describe("Transcript message keyboard selection", () => {
     ]);
     const { user, left } = fixture;
     await user.click(left.composer);
-    for (const id of ["notification", "answer", "skill"]) {
+    for (const id of ["notification", "answer", "answer"]) {
       await user.keyboard("{ArrowUp}");
       expect(left.selected()).toBe(id);
     }
-    for (const id of ["answer", "notification"]) {
-      await user.keyboard("{ArrowDown}");
-      expect(left.selected()).toBe(id);
-    }
+    await user.keyboard("{ArrowDown}");
+    expect(left.selected()).toBe("notification");
   });
 
   it("only the pane holding focus responds", async () => {
@@ -178,7 +168,7 @@ describe("Transcript message keyboard selection", () => {
     const { user, left, right } = fixture;
     await user.click(right.composer);
     await user.keyboard("{ArrowUp}{ArrowUp}");
-    expect(right.selected()).toBe("report");
+    expect(right.selected()).toBe("assistant-2");
     expect(left.selected()).toBeUndefined();
   });
 
@@ -191,7 +181,7 @@ describe("Transcript message keyboard selection", () => {
 
     await user.clear(left.composer);
     await user.keyboard("{ArrowUp}");
-    expect(left.selected()).toBe("user-3");
+    expect(left.selected()).toBe("report");
     await user.keyboard("x");
     expect(left.selected()).toBeUndefined();
     expect(left.composer).toHaveProperty("value", "x");
@@ -206,8 +196,8 @@ describe("Transcript message keyboard selection", () => {
     expect(left.selected()).toBeUndefined();
 
     await user.keyboard("{ArrowUp}");
-    await user.click(left.message("user-3"));
-    expect(left.selected()).toBe("user-3");
+    await user.click(left.message("report"));
+    expect(left.selected()).toBe("report");
     await user.click(left.message("user-2"));
     expect(left.selected()).toBeUndefined();
   });
@@ -220,7 +210,7 @@ describe("Transcript message keyboard selection", () => {
     expect(left.selected()).toBeUndefined();
   });
 
-  it("continues from a linked message and highlights it as the selection", async () => {
+  it("highlights a linked user message and continues to the nearest stop on either side", async () => {
     using fixture = renderSplitPanes();
     const { user, left, leftChat } = fixture;
     act(() => leftChat.transcriptInteraction.navigateToMessage("user-2"));
@@ -232,6 +222,9 @@ describe("Transcript message keyboard selection", () => {
     left.composer.focus();
     await user.keyboard("{ArrowUp}");
     expect(left.selected()).toBe("assistant-1");
+    act(() => leftChat.transcriptInteraction.navigateToMessage("user-2"));
+    await user.keyboard("{ArrowDown}");
+    expect(left.selected()).toBe("delivered-1");
   });
 
   it("keeps keyboard selection in the pane after following a link whose row can virtualize away", async () => {

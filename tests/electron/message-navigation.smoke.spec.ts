@@ -231,14 +231,14 @@ for (const surface of ["Project Session", "Cake Chat", "Project Chat"] as const)
       // The reader keeps using the keyboard where the link click left focus; clicking
       // the composer would intentionally clear the selection.
       await page.keyboard.press("ArrowUp");
-      await expect(selected).toContainText("Question 6");
+      await expect(selected).toContainText("Answer 5.");
       await expectRevealed(transcript, selected);
       await page.keyboard.press("ArrowDown");
       await expect(selected).toContainText("Answer 6.");
       // Rapid navigation crosses unmounted, variable-height rows, then reverses.
-      for (let index = 0; index < 15; index++) await page.keyboard.press("ArrowUp");
-      await expect(selected).toContainText("Question 1");
-      for (let index = 0; index < 23; index++) await page.keyboard.press("ArrowDown");
+      for (let index = 0; index < 9; index++) await page.keyboard.press("ArrowUp");
+      await expect(selected).toContainText("Answer 1.");
+      for (let index = 0; index < 11; index++) await page.keyboard.press("ArrowDown");
       await expect(selected).toContainText("Answer 12.");
       await expectRevealed(transcript, selected);
       await selected.getByRole("link", { name: linkedRequestName, exact: true }).click();
@@ -248,7 +248,7 @@ for (const surface of ["Project Session", "Cake Chat", "Project Chat"] as const)
       await expectRevealed(transcript, selected);
       // Clearing past newest returns focus to writing without scrolling, and
       // supersedes any virtualizer retry for an earlier target.
-      for (let index = 0; index < 13; index++) await page.keyboard.press("ArrowDown");
+      for (let index = 0; index < 7; index++) await page.keyboard.press("ArrowDown");
       await expect(selected).toHaveCount(0);
       await expect(composer).toBeFocused();
       // Let the list's measurement frames run; an obsolete target must not

@@ -20,7 +20,7 @@ const usage = {
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 };
 
-test("selects mixed conversational entries once, in display order, only in the focused pane", async () => {
+test("selects replies and incoming messages once, in display order, only in the focused pane", async () => {
   test.setTimeout(60_000);
   const temporaryRoot = await mkdtemp(join(tmpdir(), "cake-message-keyboard-selection-"));
   const userData = join(temporaryRoot, "user-data");
@@ -159,7 +159,7 @@ test("selects mixed conversational entries once, in display order, only in the f
     await composer.click();
     await expect(composer).toBeFocused();
 
-    // Empty composer: Up selects the newest conversational entry; focus stays put.
+    // Empty composer: Up selects the newest stop; focus stays put.
     await page.keyboard.press("ArrowUp");
     await expect(selected).toHaveCount(1);
     await expect(selected).toContainText("Answer 3.");
@@ -173,13 +173,10 @@ test("selects mixed conversational entries once, in display order, only in the f
     );
 
     const stops = [
-      ["user-1", "text"],
       ["assistant-1", "text-0"],
       ["delivered-1", "text"],
-      ["user-2", "text"],
       ["assistant-2", "text-0"],
       ["delivered-2", "text"],
-      ["user-3", "text"],
       ["assistant-3", "text-0"],
     ].map(([entry, suffix]) => `entry-${entry}-${suffix}`);
     for (const id of stops.slice(0, -1).toReversed()) {
@@ -187,7 +184,7 @@ test("selects mixed conversational entries once, in display order, only in the f
       await expect(selected).toHaveAttribute("data-transcript-anchor-id", id);
       await expectTopRevealed(transcript, selected);
     }
-    // Up at the oldest keeps the first user entry selected.
+    // Up at the oldest stop keeps the first answer selected.
     await page.keyboard.press("ArrowUp");
     await expect(selected).toHaveAttribute("data-transcript-anchor-id", stops[0]!);
     for (const id of stops.slice(1)) {

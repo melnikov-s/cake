@@ -120,24 +120,41 @@ describe("Transcript native/control adapter integration", () => {
     expect(interaction.bottomRequestRevision).toBe(1);
   });
 
-  it("skips activity and empty assistant placeholders but includes attachment-only user anchors", () => {
-    using fixture = transcriptAdapter([
-      { ...user, id: "user", text: "" },
+  it("skips activity, empty assistant placeholders and everything the user sent", () => {
+    const skipped: UiPart[] = [
+      { ...user, id: "text" },
+      { ...user, id: "attachment-only", text: "" },
+      { ...user, id: "named", sender: { isCurrentUser: true, name: "Me" } },
+      { id: "skill", kind: "skill", name: "review", content: "Review" },
       { ...assistant, id: "empty", text: "" },
       { id: "tool", kind: "tool", name: "read", input: "", state: "success" },
-    ]);
+    ];
+    using fixture = transcriptAdapter([{ ...assistant, id: "answer" }, ...skipped]);
     const store = fixture.interaction;
     expect(store.selectPreviousMessage()).toBe(true);
-    expect(store.selectedMessageId).toBe("user");
+    expect(store.selectedMessageId).toBe("answer");
     store.selectNextMessage();
     expect(store.selectedMessageId).toBeUndefined();
-    fixture.publish([{ ...assistant, id: "empty", text: "" }]);
+    fixture.publish(skipped);
     expect(store.selectPreviousMessage()).toBe(false);
   });
 
-  it("continues keyboard selection from a linked activity between conversational entries", () => {
+  it("stops at user-role messages that agents and other people sent", () => {
     using fixture = transcriptAdapter([
-      { ...user, id: "before" },
+      { ...user, id: "agent", agentSource: { title: "Worker", href: "cake://session/other" } },
+      { ...user, id: "person", sender: { isCurrentUser: false, name: "Sam" } },
+      { ...user, id: "own" },
+    ]);
+    const store = fixture.interaction;
+    store.selectPreviousMessage();
+    expect(store.selectedMessageId).toBe("person");
+    store.selectPreviousMessage();
+    expect(store.selectedMessageId).toBe("agent");
+  });
+
+  it("continues keyboard selection from a linked activity between stops", () => {
+    using fixture = transcriptAdapter([
+      { ...assistant, id: "before" },
       { id: "tool", kind: "tool", name: "read", input: "", state: "success" },
       { ...assistant, id: "after" },
     ]);
@@ -161,10 +178,10 @@ describe("Transcript native/control adapter integration", () => {
     const text = (id: string): UiPart => ({ ...user, id, renderKey: "input" });
     using fixture = transcriptAdapter([skill("live-skill"), text("live-text")]);
     const store = fixture.interaction;
-    store.selectPreviousMessage();
+    store.navigateToMessage("live-text");
     fixture.publish([skill("settled-skill"), text("settled-text")]);
     expect(store.selectedMessageId).toBe("settled-text");
-    store.selectPreviousMessage();
+    store.navigateToMessage("settled-skill");
     fixture.publish([skill("resettled-skill"), text("resettled-text")]);
     expect(store.selectedMessageId).toBe("resettled-skill");
   });
@@ -178,7 +195,7 @@ describe("Transcript native/control adapter integration", () => {
           : { ...assistant, id, role: kind, renderKey: "turn-1" };
       using fixture = transcriptAdapter([part("stream-1")]);
       const store = fixture.interaction;
-      store.selectPreviousMessage();
+      store.navigateToMessage("stream-1");
       expect(store.selectedMessageId).toBe("stream-1");
       const revision = store.messageSelection!.revision;
       fixture.publish([part("entry-1")]);

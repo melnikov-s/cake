@@ -16,8 +16,9 @@ export interface TranscriptInteractionStoreProps {
 
 /**
  * The message a transcript pane has selected. Navigation selects a linked message
- * of any kind; keyboard selection walks visible conversational entries. Each new
- * selection gets a fresh revision so the transcript reveals it exactly once.
+ * of any kind; keyboard selection walks replies and incoming messages, skipping what
+ * the user sent. Each new selection gets a fresh revision so the transcript reveals it
+ * exactly once.
  */
 export interface MessageSelection {
   messageId: string;
@@ -27,12 +28,24 @@ export interface MessageSelection {
   revision: number;
 }
 
-/** Only top-level conversation parts are stops, never nested source previews or activity. */
+/** Incoming messages also carry the user role; only these fields tell them from the user's own. */
+function isIncomingMessage(part: Extract<UiPart, { kind: "text" }>) {
+  return Boolean(
+    part.crossSession ||
+    part.subagentReport ||
+    part.agentSource ||
+    part.sender?.isCurrentUser === false,
+  );
+}
+
+/**
+ * Keyboard stops: assistant replies, worker reports, messages from other sessions, agents
+ * or people, and session result notifications. Everything the user sent is skipped (text,
+ * attachment-only messages, skills), as are nested source previews and activity.
+ */
 function isSelectableMessage(part: UiPart) {
   if (part.kind === "text")
-    // Attachment-only user inputs still have a visible label and stable text anchor.
-    return part.role === "user" || Boolean(part.text) || Boolean(part.subagentReport);
-  if (part.kind === "skill") return true;
+    return isIncomingMessage(part) || (part.role === "assistant" && Boolean(part.text));
   // Session result notifications are conversational; ordinary injected context is not.
   return part.kind === "context" && sessionNotificationEntries(part.text).length > 0;
 }
@@ -281,9 +294,9 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
   }
 
   /**
-   * Selects the conversational entry before the current selection, or the newest one
-   * when nothing is selected. Returns false when there is no message to
-   * select; at the oldest message the selection stays and is revealed again.
+   * Selects the nearest stop before the current selection, or the newest one when
+   * nothing is selected. Returns false when there is no message to select; with no
+   * stop before it, the selection stays and is revealed again.
    */
   selectPreviousMessage() {
     const parts = this.props.parts();
@@ -297,7 +310,7 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
   }
 
   /**
-   * Moves the selection to the next conversational entry. Moving past the newest one
+   * Moves to the nearest stop after the current selection. Moving past the newest one
    * clears the selection. Returns false when nothing was selected.
    */
   selectNextMessage() {
