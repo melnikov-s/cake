@@ -490,6 +490,25 @@ describe("Client transport and device integration", () => {
     expect(await session).toEqual({ action: "remove-from-recents" });
   });
 
+  it.each([true, false])(
+    "keeps only Copy Session ID for a historical peer (resolved=%s)",
+    async (resolved) => {
+      using devices = browserDevices();
+      const menu = browserMenus(devices.menus).showSessionContextMenu({
+        sessionId: "previous",
+        x: 0,
+        y: 0,
+        resolved,
+        historical: true,
+        unread: false,
+        canReview: true,
+      });
+      expect(devices.menus.items.map((item) => item.label)).toEqual(["Copy Session ID"]);
+      devices.menus.close();
+      expect(await menu).toBeUndefined();
+    },
+  );
+
   it("offers only branch review in the browser Project Session menu", async () => {
     using devices = browserDevices();
     const showing = browserMenus(devices.menus).showSessionContextMenu({

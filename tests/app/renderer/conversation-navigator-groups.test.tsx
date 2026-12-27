@@ -3,7 +3,8 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { applySnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Client } from "../../../src/renderer/client/Client";
 import { Chat } from "../../../src/renderer/components/chat";
 import { ConversationNavigator } from "../../../src/renderer/components/conversation-navigator";
 import { defaultProjectSettings } from "../../../src/contracts/application/application-data";
@@ -44,7 +45,12 @@ const myFamily = [
   }),
 ];
 
-function renderGroups(sessions: SessionSummaryFixture[], resolvedTotal?: number, global = true) {
+function renderGroups(
+  sessions: SessionSummaryFixture[],
+  resolvedTotal?: number,
+  global = true,
+  showSessionContextMenu?: Client["electron"]["showSessionContextMenu"],
+) {
   const fixture = createRendererStoreFixture({
     projects: [
       projectRecord({ path: projectPath }),
@@ -54,7 +60,10 @@ function renderGroups(sessions: SessionSummaryFixture[], resolvedTotal?: number,
       }),
     ],
     sessions,
-    client: { projectSessions: { open: async () => undefined } },
+    client: {
+      projectSessions: { open: async () => undefined },
+      ...(showSessionContextMenu ? { electron: { showSessionContextMenu } } : null),
+    },
   });
   applySnapshot(fixture.models.cakeChatCatalog, {
     loaded: true,
@@ -155,6 +164,60 @@ function renderGroups(sessions: SessionSummaryFixture[], resolvedTotal?: number,
 afterEach(cleanup);
 
 describe("Conversation navigator session groups", () => {
+  it.each([false, true])(
+    "opens a copy-only menu on previous peers without losing navigation (phone=%s)",
+    async (phone) => {
+      const menu = vi.fn<Client["electron"]["showSessionContextMenu"]>(async () => ({
+        action: "rename",
+      }));
+      if (phone) {
+        document.documentElement.dataset.host = "browser";
+        vi.stubGlobal("matchMedia", (media: string) => ({
+          media,
+          matches: true,
+          addEventListener() {},
+          removeEventListener() {},
+        }));
+      }
+      try {
+        const handoff = { currentSessionId: "latest", currentIntegration: "pi", count: 2 };
+        using view = renderGroups(
+          [
+            mine("earlier", { handoff: { ...handoff, index: 1 } }),
+            mine("latest", { handoff: { ...handoff, index: 2 } }),
+          ],
+          undefined,
+          false,
+          menu,
+        );
+        async function openMenu(title: string) {
+          if (phone)
+            await view.user.click(screen.getByRole("button", { name: "Actions for " + title }));
+          else await view.user.pointer({ target: screen.getByText(title), keys: "[MouseRight]" });
+        }
+        await openMenu("earlier");
+        await waitFor(() =>
+          expect(menu).toHaveBeenCalledWith(
+            expect.objectContaining({ sessionId: "earlier", historical: true }),
+          ),
+        );
+        expect(screen.queryByRole("textbox", { name: "Session name" })).toBeNull();
+        await view.user.click(screen.getByText("earlier"));
+        await waitFor(() => expect(view.selected()).toBe("earlier"));
+        await openMenu("latest");
+        expect(await screen.findByRole("textbox", { name: "Session name" })).toHaveProperty(
+          "value",
+          "latest",
+        );
+      } finally {
+        if (phone) {
+          delete document.documentElement.dataset.host;
+          vi.unstubAllGlobals();
+        }
+      }
+    },
+  );
+
   it("projects an incoming handoff while list summaries are stale", async () => {
     const sessions = [mine("original"), mine("middle"), mine("latest")];
     using view = renderGroups(sessions, undefined, false);

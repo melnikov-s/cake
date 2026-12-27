@@ -277,7 +277,9 @@ export const makeElectronContextMenus = (options: ElectronContextMenuOptions) =>
               const menu = Menu.buildFromTemplate(
                 request.recent
                   ? [{ label: "Remove from Recents", click: () => finish("remove-from-recents") }]
-                  : sessionItems,
+                  : request.historical
+                    ? [copyId]
+                    : sessionItems,
               );
               openSessionContextMenus.add(menu);
               menu.popup({

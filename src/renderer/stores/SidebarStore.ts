@@ -129,7 +129,8 @@ export class SidebarStore extends Store<SidebarStoreProps> {
     familyChild?: boolean,
   ) {
     const session = this.props.catalog.find(sessionId);
-    const canReview = Boolean(session && !session.pending && !resolved);
+    const historical = Boolean(this.props.catalog.handoffTarget(sessionId));
+    const canReview = Boolean(!historical && session && !session.pending && !resolved);
     const result = await this.electron.showSessionContextMenu({
       sessionId,
       x,
@@ -139,7 +140,10 @@ export class SidebarStore extends Store<SidebarStoreProps> {
       unread,
       familyChild,
       ...(canReview ? { canReview } : null),
+      ...(historical ? { historical } : null),
     });
+    // A handoff can complete while the native menu is open.
+    if (historical || this.props.catalog.handoffTarget(sessionId)) return;
     if (result?.action !== "review-branch") return result;
     if (canReview) await this.props.openReview(sessionId).catch(() => undefined);
   }

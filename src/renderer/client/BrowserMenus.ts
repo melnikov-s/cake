@@ -120,6 +120,10 @@ export function browserMenus(
         return action === "remove-from-recents" ? { action } : undefined;
       }
       const copyId = copy("Copy Session ID", input.sessionId);
+      if (input.historical) {
+        await store.show("Session actions", [copyId]);
+        return undefined;
+      }
       const items: BrowserMenuItem[] = input.permanent
         ? [
             { label: "Mark as Read", action: "mark-read", disabled: input.unread !== true },

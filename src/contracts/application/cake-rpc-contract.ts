@@ -561,6 +561,7 @@ export const cakeRpcPayloadSchemas = {
     delegated: Schema.optionalKey(Schema.Boolean),
     permanent: Schema.optional(Schema.Boolean),
     canReview: Schema.optionalKey(Schema.Boolean),
+    historical: Schema.optionalKey(Schema.Boolean),
     recent: Schema.optionalKey(Schema.Boolean),
   }),
   "show-project-context-menu": Schema.Struct({

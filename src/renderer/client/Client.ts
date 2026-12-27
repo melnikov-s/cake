@@ -221,6 +221,8 @@ interface ElectronCommands {
       delegated?: boolean;
       permanent?: boolean;
       canReview?: boolean;
+      /** A previous handoff peer: only Copy Session ID is available. */
+      historical?: boolean;
       /** A Recents tile: offers only its removal, not the session's own actions. */
       recent?: boolean;
     },

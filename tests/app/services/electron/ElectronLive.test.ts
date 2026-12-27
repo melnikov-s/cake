@@ -650,6 +650,29 @@ describe("ElectronLive client state", () => {
         ).toEqual(result);
       }),
   );
+  it.effect.each([true, false])(
+    "native historical session menu only copies its ID (resolved=%s)",
+    (resolved) =>
+      Effect.gen(function* () {
+        const context = yield* Layer.build(live);
+        const electron = Context.get(context, Electron);
+        const connectionId = Context.get(context, ClientConnections).desktop(42);
+        native.fromId.mockReturnValue({ id: 42, isDestroyed: () => false });
+        native.fromWebContents.mockReturnValue({ id: 1 });
+        native.popup.mockImplementation(({ callback }) => callback?.());
+        yield* electron.showSessionContextMenu(connectionId, {
+          sessionId: "previous",
+          x: 24,
+          y: 48,
+          resolved,
+          historical: true,
+          unread: false,
+          canReview: true,
+        });
+        expect(native.template.map((entry) => entry.label)).toEqual(["Copy Session ID"]);
+      }),
+  );
+
   it.effect.each(["project", "session"] as const)(
     "native %s menu offers Remove from Recents only for a recent rail item",
     (kind) =>
