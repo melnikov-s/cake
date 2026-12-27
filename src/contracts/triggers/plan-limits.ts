@@ -7,7 +7,7 @@ const timestamp = Schema.String.check(
 );
 
 /** One used-up limit, such as Claude's 5 hours or its week. */
-export const UsedUpLimit = Schema.Struct({
+const UsedUpLimit = Schema.Struct({
   id: Schema.String,
   /** The only models it covers, such as "opus". */
   scope: Schema.optionalKey(Schema.String),
@@ -18,7 +18,7 @@ export const UsedUpLimit = Schema.Struct({
   /** When to try again after such a refusal. Absent after the last try. */
   retryAt: Schema.optionalKey(timestamp),
 });
-export interface UsedUpLimit extends Schema.Schema.Type<typeof UsedUpLimit> {}
+interface UsedUpLimit extends Schema.Schema.Type<typeof UsedUpLimit> {}
 
 /** The last time a plan ran out. It stays after the reset, which is an event of its own. */
 export const PlanOutage = Schema.Struct({
@@ -172,7 +172,7 @@ export const planIdOf = (model: {
       : undefined;
 
 /** Pi reports ChatGPT's limit only as the text of the failed reply. */
-export function codexRefusal(message: string, now: number): PlanReport | undefined {
+function codexRefusal(message: string, now: number): PlanReport | undefined {
   if (!/usage limit|usage_limit_reached/i.test(message)) return undefined;
   const minutes = /try again in ~?(\d+) min/i.exec(message)?.[1];
   // Rounded to the nearest minute, so one more is never too early.

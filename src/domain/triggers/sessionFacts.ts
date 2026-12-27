@@ -24,7 +24,7 @@ const ends = {
   aborted: "stopped",
 } as const satisfies Record<string, SessionEnd>;
 
-export const sessionFact = Effect.fn("Triggers.sessionFact")(function* (sessionId: string) {
+const sessionFact = Effect.fn("Triggers.sessionFact")(function* (sessionId: string) {
   const runtimes = yield* CakeSessionRuntimes;
   const live = yield* runtimes.liveSessions();
   const own = live.filter(

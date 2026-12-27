@@ -30,7 +30,7 @@ export function shortClock(iso: string, now = Date.now()) {
 }
 
 /** What it waits for, to follow the message: "when Claude hits its limit". */
-export function describeCondition(condition: TriggerCondition) {
+function describeCondition(condition: TriggerCondition) {
   switch (condition._tag) {
     case "PlanLimitHit":
       return `when ${condition.plan.name} hits its limit`;
