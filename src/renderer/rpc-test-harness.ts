@@ -1,6 +1,6 @@
 import type { WidgetTarget, WidgetSlot } from "../contracts/widgets/widget-attachment";
 import type { ArtifactLineageId } from "../contracts/artifacts/artifact-lineage";
-import { Effect, Option, Schema, Stream } from "effect";
+import { Effect, Schema, Stream } from "effect";
 import { CakeIpcClient, type CakeIpcClientService } from "../ipc/client/CakeIpcClient";
 import { FoundationFailure } from "../ipc/protocol/CakeRpc";
 import type { JsonObject } from "../contracts/serialization/json-contract";
@@ -23,7 +23,6 @@ const collect = <Value, Failure>(
   stream: Stream.Stream<Value, Failure, CakeIpcClient>,
 ): Promise<ReadonlyArray<Value>> => run(Stream.runCollect(stream));
 
-const TaggedFailure = Schema.Struct({ _tag: Schema.String });
 let delayController: AbortController | undefined;
 let runningDelay: Promise<void> | undefined;
 let runningStream: Promise<ReadonlyArray<number>> | undefined;
@@ -248,9 +247,6 @@ const harness = {
   detachWidget: (id: string) =>
     run(withClient((client) => client.application.detachWidget({ id }))),
   listModels: async () => (await run(withClient((client) => client.models.list()))).models,
-  listModelPresets: () => run(withClient((client) => client.modelPresets.list())),
-  readModelPresetPrompt: (id: string) =>
-    run(withClient((client) => client.modelPresets.readPrompt({ id }))),
   invokeElectronProbe: () =>
     run(
       withClient((client) =>
@@ -276,36 +272,6 @@ const harness = {
         }),
       ),
     ),
-  createModelPreset: (input: {
-    name: string;
-    provider: string;
-    modelId: string;
-    prompt?: string;
-    thinkingLevel: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
-    fastMode: boolean;
-  }) => run(withClient((client) => client.modelPresets.create(input))),
-  updateModelPreset: (input: {
-    id: string;
-    name: string;
-    provider: string;
-    modelId: string;
-    thinkingLevel: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
-    fastMode: boolean;
-  }) => run(withClient((client) => client.modelPresets.update(input))),
-  reorderModelPresets: (ids: readonly string[]) =>
-    run(withClient((client) => client.modelPresets.reorder({ ids }))),
-  removeModelPreset: (id: string) => run(withClient((client) => client.modelPresets.remove(id))),
-  setDefaultModelPreset: (id?: string) =>
-    run(withClient((client) => client.modelPresets.setDefault(id))),
-  async resolveModelPresetFailureTag(id: string) {
-    try {
-      await run(withClient((client) => client.modelPresets.resolve(id)));
-      return "success";
-    } catch (error) {
-      const failure = Schema.decodeUnknownOption(TaggedFailure)(error);
-      return Option.isSome(failure) ? failure.value._tag : "unknown";
-    }
-  },
   async typedFailureTag() {
     try {
       await run(withClient((client) => client.foundation.typedFailure()));

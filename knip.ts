@@ -35,6 +35,8 @@ export default {
     "tests/electron/tooltip-lifecycle-fixture.tsx",
     // Bundled dynamically by the isolated user-message overflow Electron test.
     "tests/electron/user-message-overflow-fixture.tsx",
+    // Stands in for the `electron` module in the full-app tests, through an alias.
+    "tests/full-app/harness/electron.ts",
     // Forked dynamically by the Node validation-queue suite.
     "tests/fixtures/validation-queue-client.mjs",
     "tests/fixtures/validation-queue-job.mjs",
@@ -45,7 +47,7 @@ export default {
   vite: { config: ["vite.config.ts", "vite.browser.config.ts"] },
   vitest: {
     // vitest.config.ts names its files per project, which Knip does not read.
-    entry: ["tests/{app,integration}/**/*.test.{ts,tsx}"],
+    entry: ["tests/{app,full-app,integration}/**/*.test.{ts,tsx}"],
     config: [
       "vitest.config.ts",
       "vitest.integration.config.ts",

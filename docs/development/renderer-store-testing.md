@@ -37,3 +37,51 @@ React workflow tests live under `tests/app/renderer` and run with `pnpm test`. T
 Test focus, keyboard input, controlled inputs, popovers and dialogs here too. Use an Electron spec only for what jsdom cannot prove: real layout, scrolling, real text selection, frames, native windows, or starting and quitting the built app. State that reason in the spec, and extend an existing one before adding another. Build the application before running it.
 
 Main/domain/service behavior outside React still belongs at its real integration boundary. Reserve `tests/integration` for tests driving real external services such as Git, Pi, subprocesses, bundlers, or network servers. This renderer policy does not imply routing backend-only behavior through an unrelated UI.
+
+## Test the backend and the window together
+
+Use the full-app harness in `tests/full-app` when a behavior needs both halves of Cake: something
+is saved and restored, the agent runs a tool, a model answers, a chat continues after a restart.
+It runs the production main process, backend, RPC and window in one Vitest process, on jsdom. Only
+Electron, the model provider and the network are stand-ins. When a typed `Client` override shows
+the same behavior, use the renderer fixture above: it takes a tenth of the time.
+
+```ts
+it("keeps an answer after a restart", async () => {
+  const cake = await startCake({ projects: ["shop"] });
+  await cake.user.type(await newSession(cake, "shop"), "Hello{Enter}");
+  (await cake.model.nextTurn()).say("Hi.").end();
+  await screen.findByText("Hi.");
+  await cake.restart();
+  await cake.user.click((await showSessions(cake)).getByRole("button", { name: /^Hello/ }));
+  await screen.findByText("Hi.");
+});
+```
+
+- `startCake` creates its own home, Pi folder and projects, and closes Cake when the test ends.
+  `state` adds saved application state and `files` writes anything else before Cake starts.
+- `cake.model.nextTurn()` waits until Cake asks the model. The turn stays open until `end()`, so a
+  test can look at the screen before the first word, between two words and during a tool call.
+- `cake.savedState()` reads what Cake would load next time. Choices show before they are saved, so
+  read it inside `waitFor`.
+- `cake.system` answers dialogs and menus and lists opened links and notifications.
+- `harness/navigation.ts` has the common steps. Add one there when a second test needs it.
+- Act as the user and wait with `findBy…` or `waitFor`. Never wait for a fixed time. Only the direct
+  result of a click or key can be checked at once. What the backend sends arrives in parts, so wait
+  for each part: the first item of a list does not mean that the second is there.
+- jsdom loads no CSS. Copies of a control for other window widths all exist, so limit a query to
+  its region.
+- `cake.user.click` waits until the control is enabled and takes clicks. It fails if Cake has
+  replaced the control since you found it.
+- Before you expect that something is absent, wait for what replaces it. An empty screen that is
+  still loading passes too.
+- A session keeps changing for a moment after you reopen it. The window shows its own copy until the
+  saved one arrives, and the message field takes focus once the session is ready. Wait for the saved
+  content, and test the keyboard before you reopen.
+- `getByRole` is slow on very long lists. Search in the model picker first, as `chooseModel` does.
+
+It has one main window and no layout. Keep positions, scrolling, text selection, real drags,
+widget and artifact frames, the Browser and VS Code views, other windows, native menus and
+separate processes in Electron. An unsupported Electron call fails with its name.
+
+Run one with `pnpm validation:run -- vitest run --project full-app tests/full-app/<name>.test.ts`.

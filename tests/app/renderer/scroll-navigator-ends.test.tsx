@@ -16,7 +16,8 @@ it.each([
     `project-chat:${"a".repeat(64)}`,
   );
   const scroller = document.createElement("div");
-  scroller.innerHTML = '<div class="transcript-content"><div data-slot="transcript-footer"></div></div>';
+  scroller.innerHTML =
+    '<div class="transcript-content"><div data-slot="transcript-footer"></div></div>';
   scroller.scrollTop = scrollTop;
   // Rows added above move the list's own offset, even when everything fits and nothing scrolls.
   // SAFETY: the navigator only reads the list's state and listens to it.

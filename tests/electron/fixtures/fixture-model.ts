@@ -136,6 +136,48 @@ export interface FixtureModelServerOptions {
   readonly dictationCleanup?: (body: string) => string | Promise<string>;
 }
 
+function fixtureTurn(body: string, response: ServerResponse, ended: () => void): FixtureTurn {
+  const { messages } = JSON.parse(body) as Pick<FixtureTurn, "messages">;
+  let calls = 0;
+  const write = (delta: object) => {
+    response.write(fixtureChunk(delta));
+    return turn;
+  };
+  const turn: FixtureTurn = {
+    messages,
+    think: (text) => write({ reasoning_content: text }),
+    say: (text) => write({ content: text }),
+    call: (name, input) => {
+      const index = calls++;
+      return write({
+        tool_calls: [
+          {
+            index,
+            id: `call-${messages.length}-${index}`,
+            type: "function",
+            function: { name, arguments: JSON.stringify(input) },
+          },
+        ],
+      });
+    },
+    end: () => {
+      ended();
+      response.end(fixtureChunk({}, calls ? "tool_calls" : "stop") + "data: [DONE]\n\n");
+    },
+  };
+  return turn;
+}
+
+/** One assistant turn that the test answers piece by piece. */
+export interface FixtureTurn {
+  /** What Cake sent, oldest message first. */
+  readonly messages: readonly { readonly role: string; readonly content: unknown }[];
+  think(text: string): FixtureTurn;
+  say(text: string): FixtureTurn;
+  call(tool: string, input: object): FixtureTurn;
+  end(): void;
+}
+
 /**
  * Local model server for Sessions that really start. New Sessions also send utility requests
  * that a catch-all handler would mistake for the assistant turn, so those are answered
@@ -146,6 +188,8 @@ export async function startFixtureModelServer(options: FixtureModelServerOptions
   const held = new Set<ServerResponse>();
   const heldAssistant: ServerResponse[] = [];
   const assistantRequests: string[] = [];
+  const turns: FixtureTurn[] = [];
+  const turnWaiters: ((turn: FixtureTurn) => void)[] = [];
   /** Observable request lifecycle, for assertions about what the backend actually did. */
   const events: string[] = [];
   const server = createServer(async (request, response) => {
@@ -207,6 +251,10 @@ export async function startFixtureModelServer(options: FixtureModelServerOptions
       if (held.delete(response)) events.push(`aborted assistant ${assistantRequests.length}`);
     });
     response.write(fixtureChunk({ role: "assistant", content: "" }));
+    const turn = fixtureTurn(body, response, () => held.delete(response));
+    const waiter = turnWaiters.shift();
+    if (waiter) waiter(turn);
+    else turns.push(turn);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
@@ -216,6 +264,22 @@ export async function startFixtureModelServer(options: FixtureModelServerOptions
     origin: `http://127.0.0.1:${address.port}`,
     assistantRequests,
     events,
+    /** The oldest held assistant turn that no earlier call returned, once Cake has asked for it. */
+    async nextTurn(timeoutMs = 10_000): Promise<FixtureTurn> {
+      const waiting = turns.shift();
+      if (waiting) return waiting;
+      return new Promise((resolve, reject) => {
+        const settle = (turn: FixtureTurn) => {
+          clearTimeout(timer);
+          resolve(turn);
+        };
+        const timer = setTimeout(() => {
+          turnWaiters.splice(turnWaiters.indexOf(settle), 1);
+          reject(new Error(`Cake sent the model no message within ${timeoutMs} ms`));
+        }, timeoutMs);
+        turnWaiters.push(settle);
+      });
+    },
     /** Streams more assistant text into the latest held assistant turn. */
     write(text: string) {
       const response = heldAssistant.findLast((candidate) => held.has(candidate));

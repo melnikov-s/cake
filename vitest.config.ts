@@ -21,6 +21,24 @@ function pathWithRealGit() {
   }
 }
 
+/** The real backend and window in one jsdom process, on a stand-in for Electron itself. */
+const fullAppProject = {
+  extends: true as const,
+  resolve: {
+    alias: { electron: resolve(import.meta.dirname, "tests/full-app/harness/electron.ts") },
+  },
+  test: {
+    name: "full-app",
+    include: ["tests/full-app/**/*.test.{ts,tsx}"],
+    environment: "jsdom",
+    setupFiles: ["./tests/full-app/harness/setup.ts"],
+    // Loading both halves of Cake takes longer than any of these tests.
+    isolate: false,
+    // A limit for hangs only. A failed wait ends by itself after ten seconds.
+    testTimeout: 60_000,
+  },
+};
+
 export default defineConfig({
   plugins: [standardDecorators()],
   resolve: {
@@ -35,7 +53,7 @@ export default defineConfig({
     // A shared worker lives long enough to collect gigabytes of garbage without a limit.
     execArgv: ["--max-old-space-size=768"],
     coverage: { reporter: ["text", "html"] },
-    projects: unitTestProjects,
+    projects: [...unitTestProjects, fullAppProject],
     env: { PATH: pathWithRealGit() },
     setupFiles: ["./tests/setup.ts"],
     // Workflow tests render the full app in jsdom and take 2-4s alone. On a loaded machine or a
