@@ -21,8 +21,10 @@ Format changed supported files with Oxfmt before final verification, using
 For source-code changes, run `pnpm lint` (Oxlint, loading every Electron spec, and
 Knip's unused-code checks)
 and any warranted `pnpm typecheck` once, when the work is finished, and again only
-after fixing something. Run [the affected tests](#affected-tests) and the build
-warranted by the affected behavior. `pnpm typecheck` uses stable TypeScript 7's native Go compiler (the
+after fixing something. Except for
+[small interface changes](#verification-scope-and-cadence), run
+[the affected tests](#affected-tests) and the build warranted by the affected
+behavior. `pnpm typecheck` uses stable TypeScript 7's native Go compiler (the
 command is still named `tsc`), enhanced by `@effect/tsgo` for Effect diagnostics.
 `pnpm install` patches the matching native compiler in `postinstall`; after an
 install with scripts disabled, run `pnpm exec effect-tsgo patch --typescript`.
@@ -51,7 +53,7 @@ pnpm validation:queue status
 pnpm validation:queue capacity 3  # default; also updates existing queues live
 pnpm validation:queue capacity 1  # optional conservative limit
 pnpm test tests/app/example.test.ts
-pnpm test:affected  # once, before readiness
+pnpm test:affected  # once, before readiness; not for small interface changes
 pnpm test:electron:run tests/electron/example.smoke.spec.ts  # reuse built output
 pnpm validation:run -- oxfmt path/to/changed-file.ts
 ```
@@ -117,17 +119,19 @@ cross-process boundary without compiling Cake or launching Electron.
 
 ### Verification scope and cadence
 
-- Behavior/state/contract/config changes need checks chosen by affected behavior
+- Small interface changes, [defined in `AGENTS.md`](../../AGENTS.md#verify), need only
+  format, lint, typecheck, the test files for the change, and one screenshot if the
+  look changed. Do not run `pnpm test:affected`, Electron specs or performance
+  measurements, or capture more sizes or themes, unless the assignment asks for them.
+  Report that `test:affected` was skipped; full checks on `main`, which Project Chat
+  arranges, catch what this misses. Whoever writes the assignment adds no other
+  acceptance checks unless the user asked for them.
+- All other code and config changes need checks chosen by affected behavior
   and risk. While working, run the test files for what you are writing. After the
   final rebase and before readiness, run [`pnpm test:affected`](#affected-tests)
   once instead of choosing callers by hand. Do not run whole directories such as
   `tests/app/renderer`, or a bare `pnpm test`, unless the task is repository-wide.
   A clean baseline is not required when task scope is complete and relevant checks pass.
-- Presentation-only styling, layout, spacing, icon or copy changes may span files
-  and components without triggering the full suite, provided they do not change
-  behavior, state or contracts. Keep format/lint, `pnpm test:affected` and
-  appropriate visual proof. For visible-copy or accessible-name changes, also
-  consider the Electron specs it suggests.
 - During iteration, run focused tests only. Rerun a check only if later changes
   could invalidate its evidence. When scope is uncertain, identify the affected
   behavior and risk instead of running more tests.
@@ -135,8 +139,8 @@ cross-process boundary without compiling Cake or launching Electron.
   test reliable is the task. Report how many of the runs failed.
 
 `AGENTS.md` defines the repository baseline. CI runs `format:check`, `lint`,
-`typecheck` and the sharded `test` suite on every PR and push to main as a backstop,
-not a substitute for relevant task validation or a globally-green local merge gate.
+`typecheck` and the sharded `test` suite on every PR and push to main as a backstop
+for what task-scoped checks miss, not a substitute for them or a globally-green local merge gate.
 
 ### Affected tests
 
@@ -267,8 +271,8 @@ the slim Electron/browser application and standalone server once before test wor
 start. Individual suites must not rebuild shared `out/` assets while other suites
 are serving them.
 
-Run only the e2e tests that the change could affect; `pnpm test:affected` suggests
-some. Leave full-suite runs to an explicitly requested verification pass.
+Small interface changes run no e2e tests. For other changes, run only the ones that the
+change could affect; `pnpm test:affected` suggests some. Leave full-suite runs to an explicitly requested verification pass.
 
 ### Build modes and native speech cost
 
@@ -281,7 +285,7 @@ some. Leave full-suite runs to an explicitly requested verification pass.
 ### Electron UI verification
 
 - Cake is an Electron application. Do not use a localhost browser page to verify Cake UI unless the task explicitly targets a separately identified web surface.
-- Verify renderer behavior with an integration test in jsdom first, including focus, portals and keyboard input. Use an isolated Playwright Electron test only for [what jsdom cannot prove](#test-policy), and extend an existing spec before adding one.
+- Verify renderer behavior with an integration test in jsdom first, including focus, portals and keyboard input. Except for small interface changes, which need no Electron test, use an isolated Playwright Electron test for [what jsdom cannot prove](#test-policy), and extend an existing spec before adding one.
 - Electron smoke tests run the compiled `out/` application. Run `pnpm build:slim` before interpreting smoke-test results when source changes invalidate the compiled output; reuse valid build evidence for unchanged code. Use the full `pnpm build` only when native speech verification requires it.
 - Automated launches keep windows hidden and cannot take OS focus; the launcher enforces it. DOM input focus and fake-device microphone tests do not require showing/focusing a native window. Keep native OS focus/blur checks separate and opt-in (`CAKE_ELECTRON_FOREGROUND_TESTS=1`, `@foreground`); ask the user before running them on their active desktop. Never show/focus windows in shared test setup. See `docs/development/electron-testing.md`.
 - Changes to browser delivery, reconnecting or streaming run `tests/integration/phone-connection.test.ts` after `pnpm build:browser`. It drives a phone-size page through a throttled, dropping network below the WebSocket and saves screenshots in `.visual-captures/phone-connection/`. It uses Playwright's WebKit, the closest engine to iOS Safari, if it is installed (`pnpm exec playwright install webkit`), and Chromium otherwise.
@@ -605,4 +609,4 @@ settings. Start it through `scripts/guarded-claude`; see
 - After two failed hypotheses or repair/verification cycles, use the [checkpoint and reassessment rule](#failures-checkpoints-and-readiness): choose the smallest evidence-backed next experiment, continue owned in-scope repairs, and escalate only actual blockers or decisions needing human input. Do not blindly repeat repairs or broaden abstractions.
 - Remove temporary diagnostics before broader verification.
 - Do not broaden a surface-specific fix into `Chat`, `ChatStore`, or another shared primitive unless the behavior belongs to every consumer.
-- When a shared chat primitive changes, integration tests cover secondary chats, normal project chat input and slash-command keyboard handling. Run the existing Electron specs for those surfaces only if layout, scrolling or text selection changed.
+- When a shared chat primitive changes by more than a small interface change, integration tests cover secondary chats, normal project chat input and slash-command keyboard handling. Run the existing Electron specs for those surfaces only if layout, scrolling or text selection changed.
