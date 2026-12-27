@@ -114,23 +114,6 @@ const compactInScope = Effect.fn("SessionCompaction.compactInScope")(function* (
       });
       continue;
     }
-    const draft = roster.drafts.find(
-      (draft) => draft.sessionId === sessionId && draft.status !== "activated",
-    );
-    if (draft) {
-      const authorized =
-        (global || draft.projectPath === scope) &&
-        (yield* (yield* ProjectAccess).isAllowed(draft.workingDirectory));
-      results.push({
-        reference,
-        sessionId,
-        status: authorized ? "unavailable" : "unauthorized",
-        message: authorized
-          ? "A saved draft has no Project Session history to process."
-          : "The target is outside the caller's authorized project scope.",
-      });
-      continue;
-    }
     const outcome = yield* Effect.scoped(
       compactOne(sessionId, scope, global, roster.locations, instructions, mode),
     ).pipe(

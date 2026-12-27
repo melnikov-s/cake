@@ -192,7 +192,7 @@ lifecycle, importance, pinning, family membership or creator identity.
   human instructions to begin work take precedence. Launch intent may request
   reading, investigation and recommendations without authorizing implementation.
   The first accepted prompt links the session to a to-do in its Project unless
-  already linked. Saving a draft does not. Project Chat can discover the session
+  already linked. Project Chat can discover the session
   through to-dos; creation sends no FYI and assigns no work to Project Chat.
   No relay or replacement session is needed to move from discussion to coding.
 - **Delegated Session** (UI: **Delegated**): an agent-created assignment normally
@@ -437,7 +437,7 @@ string always names a preset; it is never interpreted as a raw model ID. Cake
 resolves a preset from authoritative application configuration when the
 operation executes and passes the resulting concrete selection to Pi. The
 result is a snapshot, not a live binding to later preset edits. Agents omit the
-model unless the user requests one. When a session launch (session, draft,
+model unless the user requests one. When a session launch (session,
 child, or workflow agent) omits the model, Cake snapshots the configured
 default preset's complete settings; only when no default preset is configured
 does it snapshot the calling session's current model, thinking level, and Fast

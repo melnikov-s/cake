@@ -41,7 +41,6 @@ import {
   streamWorkspaceSessions,
 } from "./runtime/session-discovery";
 import { makeDurableArtifactReferenceReader } from "./runtime/durable-artifact-references";
-import { firstTurnEvidence, type ClaimedInput } from "./runtime/first-turn-evidence";
 import {
   SessionRuntimeQuery,
   SessionRuntimeTarget,
@@ -290,19 +289,6 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
               direct: decoded.direct,
             }),
           catch: sessionErrorValue("hasTranscript"),
-        });
-      });
-
-      const readFirstTurnEvidence = Effect.fn("CakeSessionRuntimes.firstTurnEvidence")(function* (
-        target: SessionRuntimeTarget,
-        expected: ClaimedInput,
-      ) {
-        const decoded = yield* Schema.decodeUnknownEffect(SessionRuntimeTarget)(target).pipe(
-          sessionError("firstTurnEvidence"),
-        );
-        return yield* Effect.tryPromise({
-          try: (signal) => firstTurnEvidence(decoded, expected, signal),
-          catch: sessionErrorValue("firstTurnEvidence"),
         });
       });
 
@@ -668,7 +654,6 @@ export const makeCakeSessionRuntimesLayer = (adapter: CakeSessionRuntimesAdapter
         catalogEntry,
         catalogSnapshot,
         hasTranscript,
-        firstTurnEvidence: readFirstTurnEvidence,
         inspect,
         contextMetadata: (target, options) =>
           inspect(target, { ...options, includeParts: false }).pipe(

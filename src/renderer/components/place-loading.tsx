@@ -31,7 +31,6 @@ function loadingLabel(root: RootStore) {
   return session.hydrated ||
     session.model.parts.length ||
     session.model.observationError ||
-    root.sessionRegistry.pendingSessions.isDraft(sessionId) ||
     workbench.integrationUnavailable(sessionId)
     ? undefined
     : "Opening session";

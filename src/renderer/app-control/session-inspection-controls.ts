@@ -80,8 +80,7 @@ export const sessionInspectionControls = [
       let known = chatTarget ? undefined : knownSession(host, resolved.sessionId);
       try {
         if (chatTarget && !chat) chat = await host.sessions.lookupChat(resolved.sessionId);
-        else if (!chatTarget && !automation && !known?.draft)
-          known = await host.sessions.lookup(resolved.sessionId);
+        else if (!chatTarget && !automation) known = await host.sessions.lookup(resolved.sessionId);
       } catch (error) {
         return {
           ok: false,

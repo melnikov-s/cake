@@ -5,13 +5,11 @@ import { StoreProvider } from "r-state-tree/react";
 import { applySnapshot } from "r-state-tree";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
-import type { SavedDraft } from "../../../src/contracts/project-sessions/saved-draft-data";
 import type { SessionCatalogUpdate } from "../../../src/contracts/application/catalog-data";
 import { applySessionCatalogGroupUpdate } from "../../../src/renderer/reducers/CatalogReducer";
 import type { Client } from "../../../src/renderer/client/Client";
 import { Chat } from "../../../src/renderer/components/chat";
 import { ConversationNavigator } from "../../../src/renderer/components/conversation-navigator";
-import { fakeSavedDrafts } from "./fakes/saved-drafts";
 import {
   fixtureTimestamp,
   projectRecord,
@@ -37,17 +35,13 @@ async function renderCatalog(
   options: {
     sessions?: SessionSummaryFixture[];
     client?: TestClientOverrides;
-    drafts?: SavedDraft[];
   } = {},
 ) {
-  const drafts = fakeSavedDrafts();
-  for (const draft of options.drafts ?? []) drafts.records.set(draft.sessionId, draft);
   const fixture = createRendererStoreFixture({
     projects: [projectRecord({ path: projectPath, name: "Project" })],
     sessions: options.sessions,
     client: {
       ...options.client,
-      savedDrafts: drafts.client,
       workspaces: {
         loadStagedSlashCommands: async () => [],
         generateSessionTitle: async () => undefined,
@@ -57,7 +51,6 @@ async function renderCatalog(
   });
   const { root } = fixture;
   root.sidebarStore.sessionListStore.setArchiveExpanded(projectPath, true);
-  await root.sessionRegistry.pendingSessions.refreshSavedDrafts();
   const staged = root.sessionRegistry.pendingSessions.prepareStaged(projectPath, sessionId);
   root.navigationStore.selectProjectSession(sessionId);
   root.sessionLayoutStore.ensureSession(sessionId);
@@ -510,23 +503,8 @@ describe("Session catalog lifecycle workflows", () => {
     },
   );
 
-  it("pins saved drafts above newer sessions and orders zero-message Pi sessions by last update", async () => {
-    const draft: SavedDraft = {
-      sessionId: "draft",
-      projectPath,
-      workingDirectory: projectPath,
-      title: "Saved plan",
-      text: "Implement later",
-      attachments: [],
-      labelIds: [],
-      resolved: false,
-      createdAt: fixtureTimestamp,
-      modifiedAt: fixtureTimestamp,
-      revision: 1,
-      status: "saved",
-    };
+  it("orders zero-message Pi sessions by last update", async () => {
     using fixture = await renderCatalog({
-      drafts: [draft],
       sessions: [
         summary("empty-pi", {
           title: "Empty Pi session",
@@ -538,10 +516,9 @@ describe("Session catalog lifecycle workflows", () => {
     });
     const rows = () =>
       sidebar().getAllByRole("button", {
-        name: /^(Saved plan|Empty Pi session|Recent conversation) /,
+        name: /^(Empty Pi session|Recent conversation) /,
       });
     expect(rows().map((row) => row.textContent)).toEqual([
-      expect.stringContaining("Saved plan"),
       expect.stringContaining("Recent conversation"),
       expect.stringContaining("Empty Pi session"),
     ]);
@@ -554,7 +531,6 @@ describe("Session catalog lifecycle workflows", () => {
       summary("recent", { title: "Recent conversation", modifiedAt: "2026-03-01T00:00:00.000Z" }),
     ]);
     expect(rows().map((row) => row.textContent)).toEqual([
-      expect.stringContaining("Saved plan"),
       expect.stringContaining("Empty Pi session"),
       expect.stringContaining("Recent conversation"),
     ]);

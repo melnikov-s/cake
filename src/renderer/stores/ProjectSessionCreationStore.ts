@@ -1,7 +1,7 @@
 import type { SessionPurpose } from "../../contracts/project-sessions/session-purpose";
 import { Store, child, createStore, effect as reactiveEffect, observable } from "r-state-tree";
 import type { ProjectSessionStartInput } from "../../contracts/project-sessions/project-session-data";
-import type { Attachment, ChatConfiguration } from "../../contracts/conversations/session-contract";
+import type { ChatConfiguration } from "../../contracts/conversations/session-contract";
 import type { WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
 import type { ComposerDeliveryInput } from "./ConversationComposerStore";
 import { isPiSelection } from "../../contracts/model-presets/cake-model-selection";
@@ -14,7 +14,7 @@ import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordin
 import { SessionRegistryContext } from "./context/SessionRegistryContext";
 import { ProjectSessionNavigationContext } from "./context/ProjectSessionNavigationContext";
 import { ProjectOpenContext } from "./context/ProjectOpenContext";
-import { WorktreeCreationStore, type WorktreeDraftChoice } from "./WorktreeCreationStore";
+import { WorktreeCreationStore } from "./WorktreeCreationStore";
 
 function firstSkillCommand(text: string) {
   return /^\s*\/(skill:[^\s]+)/.exec(text)?.[1];
@@ -33,13 +33,6 @@ export interface CreatePromptedProjectSessionInput {
   model?: ChatConfiguration;
   worktreeName?: string;
   markdown?: boolean;
-}
-
-export interface CreateDraftProjectSessionInput {
-  workspacePath: string;
-  name: string;
-  initialPrompt: string;
-  model?: ChatConfiguration;
 }
 
 export interface ProjectSessionCreationResult {
@@ -98,17 +91,6 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
     return record.worktreePath;
   }
 
-  /** Creates a cataloged renderer draft without acquiring a Pi runtime. */
-  async createDraftSession(input: CreateDraftProjectSessionInput) {
-    const sessionId = await this.createDraft(
-      input.workspacePath,
-      input.name,
-      input.initialPrompt,
-      input.model,
-    );
-    return { workspacePath: input.workspacePath, sessionId };
-  }
-
   /**
    * Owns the managed-checkout-then-session-start sequence used by application controls.
    * A requested checkout must succeed before session creation; it never falls back to the Project
@@ -146,28 +128,6 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
     return managedWorktree
       ? { workspacePath, sessionId, managedWorktree }
       : { workspacePath, sessionId };
-  }
-
-  async createDraft(
-    path: string,
-    name: string,
-    initialPrompt: string,
-    configuration?: ChatConfiguration,
-    attachments: Attachment[] = [],
-  ) {
-    const sessionId = crypto.randomUUID();
-    this.pending.prepare(path, sessionId);
-    const conversation = this.pending.conversation(sessionId)!;
-    conversation.setName(name);
-    if (configuration) conversation.setConfiguration(configuration);
-    try {
-      await this.pending.createDraft(sessionId, initialPrompt, attachments);
-      this.signal.throwIfAborted();
-      return sessionId;
-    } catch (error) {
-      if (!this.signal.aborted) this.registry.removeSession(sessionId);
-      throw error;
-    }
   }
 
   async createPrompted(
@@ -212,10 +172,6 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
     }
   }
 
-  configureDraftActivation(sessionId: string, choice: WorktreeDraftChoice) {
-    this.worktrees.select(sessionId, choice);
-  }
-
   choice(sessionId: string) {
     return this.worktrees.choice(sessionId);
   }
@@ -250,14 +206,14 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
   private async prepare(sessionId: string, firstUserMessage: string) {
     const session = this.registry.findSession(sessionId);
     if (!session || !this.pending.isTemporary(sessionId)) return true;
-    // A cloud workspace never gets a local checkout; only the Draft choice still applies.
-    if (session.remoteWorkspace) return this.worktrees.choice(sessionId).kind !== "draft";
+    // A cloud workspace never gets a local checkout.
+    if (session.remoteWorkspace) return true;
     const projectPath = this.props.catalog.projectPathFor(session.workspacePath);
     return this.worktrees.prepare(
       sessionId,
       projectPath,
       firstUserMessage,
-      this.pending.savedRecord(sessionId)?.title ?? this.pending.conversation(sessionId)?.name,
+      this.pending.conversation(sessionId)?.name,
     );
   }
 
@@ -268,42 +224,6 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
     if (session.signal.aborted || !this.pending.isTemporary(sessionId)) return false;
     session.stagedCommandStore.requireSkill(path, command);
     return true;
-  }
-
-  async activateSavedDraft(sessionId: string, choice?: WorktreeDraftChoice) {
-    const saved = this.pending.savedRecord(sessionId);
-    if (saved?.status !== "saved") return false;
-    if (choice?.kind === "draft") return false;
-    if (choice) this.configureDraftActivation(sessionId, choice);
-    try {
-      if (!(await this.prepare(sessionId, saved.text)) || this.signal.aborted) return false;
-      const prepared = this.request(sessionId);
-      if (!prepared || prepared.needsModelSelection) return false;
-      const skill = firstSkillCommand(saved.text);
-      if (skill) {
-        try {
-          if (!(await this.validateFirstSkill(sessionId, prepared.path, skill))) return false;
-        } catch (error) {
-          this.registry
-            .findSession(sessionId)
-            ?.conversationSessionStore.composerStore.reportError(error);
-          return false;
-        }
-      }
-      const activated = await this.client.savedDrafts.activate(
-        {
-          sessionId,
-          expectedRevision: saved.revision,
-          workingDirectory: prepared.path,
-        },
-        { signal: this.signal },
-      );
-      if (this.signal.aborted) return false;
-      this.pending.markActivated(activated.record);
-      return true;
-    } finally {
-      this.releaseGitChecks(sessionId);
-    }
   }
 
   private readonly preparing = observable(new Map<string, Promise<boolean>>());
@@ -334,10 +254,6 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
   }
 
   async start(sessionId: string, input: ComposerDeliveryInput) {
-    if (this.pending.savedRecord(sessionId)?.status === "activating")
-      throw new Error("This saved Draft is already starting; check the transcript before retrying");
-    if (this.pending.isDraft(sessionId))
-      throw new Error("Activate this saved Draft before sending a new message");
     const pending = this.request(sessionId);
     if (!pending || pending.needsModelSelection) return false;
     this.pending.projectSubmission(sessionId, input.text);
@@ -474,9 +390,7 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
   request(sessionId: string) {
     const session = this.registry.findSession(sessionId);
     if (!session || !this.pending.isTemporary(sessionId)) return undefined;
-    const explicit =
-      this.pending.savedRecord(sessionId)?.configuration ??
-      this.pending.conversation(sessionId)?.configuration;
+    const explicit = this.pending.conversation(sessionId)?.configuration;
     const configuration = explicit ?? this.props.defaultConfiguration?.();
     const inherited = explicit || isPiSelection(configuration) ? undefined : configuration;
     const { integrations } = ModelCatalogContext.consume(this)!;
@@ -510,8 +424,7 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
             ? "The default model changed after this draft was opened. Choose a model to continue."
             : undefined),
       configuration: needsModelSelection ? undefined : configuration,
-      name:
-        this.pending.savedRecord(sessionId)?.title ?? this.pending.conversation(sessionId)?.name,
+      name: this.pending.conversation(sessionId)?.name,
     };
   }
 }

@@ -72,12 +72,6 @@ const attachSessionArgs = Schema.Struct({
   integration: trimmed(1, 128),
   nativeRef: trimmed(1, 4096),
 });
-const createDraftSessionArgs = Schema.Struct({
-  workspacePath: bounded(1, 4096),
-  name: trimmed(1, 500),
-  initialPrompt: trimmed(1, 100000),
-  model: Schema.optionalKey(ExplicitCakeModelSelection),
-});
 /** Data-only window controls shared by chat runtime discovery and renderer execution. */
 export const windowControlDefinitions = {
   ...themeOperationDefinitions,
@@ -358,42 +352,6 @@ export const windowControlDefinitions = {
         },
       ],
     },
-  },
-  "sessions.create-draft": {
-    command: "sessions.create-draft",
-    args: createDraftSessionArgs,
-    scope: "global",
-    discovery: {
-      topic: "sessions",
-      summary: "Save unstarted session draft",
-      guidance: [
-        "Omit model unless the user explicitly asks for a specific model. When omitted, the draft uses the configured default model preset's complete settings (provider, model, thinking level, and Fast mode; see models.list), not the calling Cake Chat's current model. Only when no default preset is configured does it use the calling Cake Chat's current settings.",
-      ],
-      examples: [
-        {
-          input: {
-            workspacePath: "/path/to/project",
-            name: "Authentication follow-up",
-            initialPrompt: "Review the authentication flow and propose the next changes.",
-          },
-          description: "Use the configured default model.",
-        },
-        {
-          input: {
-            workspacePath: "/path/to/project",
-            name: "Authentication review",
-            initialPrompt: "Review the authentication flow.",
-            model: "Sol",
-          },
-          description:
-            "Only when the user asks for a specific model: select a configured preset by name.",
-        },
-      ],
-    },
-    discoveryArgs: Schema.Struct({
-      ...createDraftSessionArgs.fields,
-      model: Schema.optionalKey(CakeModelSelection),
-    }),
   },
   "sessions.abort": {
     command: "sessions.abort",

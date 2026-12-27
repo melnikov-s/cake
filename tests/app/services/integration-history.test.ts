@@ -134,9 +134,6 @@ it.effect(
         expect(
           yield* readOriginal(target, { entryId: "message:7", offset: 4, maxChars: 3 }),
         ).toMatchObject({ text: "ori", nextOffset: 7 });
-        expect(
-          yield* sessions.firstTurnEvidence(target, { text: "the original", attachments: [] }),
-        ).toBe("uncertain");
         // Summaries carry the cloud workspace capability so chrome is right before opening.
         expect(yield* sessions.catalogEntry(query, target.sessionId)).not.toHaveProperty(
           "remoteWorkspace",

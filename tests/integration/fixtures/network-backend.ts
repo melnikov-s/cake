@@ -53,7 +53,6 @@ import { DiskWrites } from "../../../src/services/diagnostics/DiskWrites";
 import { ProcessUse } from "../../../src/services/diagnostics/ProcessUse";
 import { ResourceIncidents } from "../../../src/services/diagnostics/ResourceIncidents";
 import { makeActivityHistoryLive } from "../../../src/services/storage/ActivityHistory";
-import { makeSavedDraftStorageLive } from "../../../src/services/storage/SavedDraftStorage";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { makeProjectAccessLive } from "../../../src/services/projects/ProjectAccessLive";
@@ -112,16 +111,11 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
   recordedDictation?: Layer.Layer<RecordedDictation>;
 }) {
   const projectPath = options?.projectPath ?? "/project";
-  const savedDraftDirectory = join(tmpdir(), `cake-test-saved-drafts-${randomUUID()}`);
+  const directory = join(tmpdir(), `cake-test-state-${randomUUID()}`);
   yield* Effect.addFinalizer(() =>
-    Effect.tryPromise(() => rm(savedDraftDirectory, { recursive: true, force: true })).pipe(
-      Effect.ignore,
-    ),
+    Effect.tryPromise(() => rm(directory, { recursive: true, force: true })).pipe(Effect.ignore),
   );
-  const activity = makeActivityHistoryLive(savedDraftDirectory);
-  const savedDraftStorage = makeSavedDraftStorageLive(savedDraftDirectory).pipe(
-    Layer.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer)),
-  );
+  const activity = makeActivityHistoryLive(directory);
   const started = yield* Queue.unbounded<string>();
   const finish = yield* Deferred.make<void>();
   const settled = yield* Queue.unbounded<void>();
@@ -322,7 +316,6 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
     Layer.mock(WorktreeLandingCompletion, {}),
     WorktreeLandingCoordinatorLive,
     application,
-    savedDraftStorage,
     activity,
     Layer.mock(DiskWrites, {}),
     Layer.mock(ProcessUse, {}),
@@ -378,8 +371,8 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
     makeInlineWidgetsLive({ publish: publishInlineWidget, revoke: revokeInlineWidget }).pipe(
       Layer.provide(
         Layer.mergeAll(
-          Layer.mock(WidgetPackages, { directory: join(savedDraftDirectory, "packages") }),
-          makeWidgetBrowserOutputsLive(join(savedDraftDirectory, "browser-outputs")),
+          Layer.mock(WidgetPackages, { directory: join(directory, "packages") }),
+          makeWidgetBrowserOutputsLive(join(directory, "browser-outputs")),
           clients,
         ),
       ),

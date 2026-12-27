@@ -17,7 +17,6 @@ import {
 import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { SessionRuntimeError } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
-import { SavedDraftStorage } from "../../../src/services/storage/SavedDraftStorage";
 import { fakeApplicationState } from "../../helpers/fakes/applicationState";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
@@ -29,7 +28,6 @@ const inactive = "01957936-0000-7000-8000-000212345678";
 const retired = "01957936-0000-7000-8000-000087654321";
 const resolvedInPlace = "01957936-0000-7000-8000-0000deadbeef";
 const parent = "01957936-0000-7000-8000-0000abcdefab";
-const draft = "01957936-0000-4000-8000-0000cccccccc";
 const timestamp = "2026-01-01T00:00:00.000Z";
 
 function fixture(includeOther = false) {
@@ -117,25 +115,6 @@ function fixture(includeOther = false) {
       // Title-bearing resolved() and Pi catalog() deliberately remain unimplemented.
       // Layer.mock defects if reference resolution tries to open either catalog.
     }),
-    Layer.mock(SavedDraftStorage, {
-      list: () =>
-        Effect.succeed([
-          {
-            sessionId: draft,
-            projectPath: "/project",
-            title: "Draft",
-            revision: 1,
-            status: "saved" as const,
-            text: "Next task",
-            attachments: [],
-            labelIds: [],
-            resolved: false,
-            workingDirectory: "/project",
-            createdAt: timestamp,
-            modifiedAt: timestamp,
-          },
-        ]),
-    }),
     fakeCakeSessionRuntimes({ sessionIds }),
   );
   return {
@@ -206,7 +185,6 @@ it.effect("resolves and projects identities without title catalogs or runtime ac
         inactive,
         retired,
         parent,
-        draft,
         projectChatSessionId("/project"),
       ]),
     );
@@ -218,7 +196,6 @@ it.effect("resolves and projects identities without title catalogs or runtime ac
     expect(yield* resolve("112345678")).toBe(active);
     expect(yield* resolve("87654321")).toBe(retired);
     expect(yield* resolve("deadbeef")).toBe(resolvedInPlace);
-    expect(yield* resolve("cccccccc")).toBe(draft);
     expect(yield* project({ sessionId: active, childSessionId: inactive, text: active })).toEqual({
       sessionId: active,
       childSessionId: inactive,
@@ -244,7 +221,7 @@ it.effect(
         "/inactive-worktree",
       ]);
       expect(discovery.roster.map((entry) => entry.sessionId)).toEqual(
-        expect.arrayContaining([active, inactive, retired, parent, draft]),
+        expect.arrayContaining([active, inactive, retired, parent]),
       );
       expect(f.sessionIds.mock.calls.map(([query]) => query.workingDirectory)).toEqual([
         "/project",
@@ -311,7 +288,6 @@ it.effect("general projection retains round-trippable identities even when disco
     retired,
     resolvedInPlace,
     parent,
-    draft,
     projectChatSessionId("/project"),
     CAKE_CHAT_SESSION_ID,
   ];

@@ -27,7 +27,7 @@ Do not mock or hand-assemble Stores, Models, parent callbacks, or Store context.
 
 - **Fixture builders** create valid plain authority records. Share a builder when more than one test needs the shape; keep scenario-specific facts visible in the test.
 - **Models and Stores** are real and freshly instantiated for every test. Never share mutable instances.
-- **Service fakes** represent external authorities, such as Saved Draft storage. Return realistic responses and deliver projection updates when the real authority would do so; do not manufacture impossible state combinations.
+- **Service fakes** represent external authorities, such as backend storage. Return realistic responses and deliver projection updates when the real authority would do so; do not manufacture impossible state combinations.
 - **The root fixture** owns common composition, projection initialization, typed Client construction, and disposal. Keep feature rendering and scenario defaults in small local fixture factories until there is demonstrated reuse.
 
 ## Choose the execution environment

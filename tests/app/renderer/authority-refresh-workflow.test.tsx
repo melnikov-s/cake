@@ -3,11 +3,11 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { observer } from "r-state-tree/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { WorktreeRecord } from "../../../src/contracts/worktrees/managed-worktree-data";
 import type { Client } from "../../../src/renderer/client/Client";
 import { Chat } from "../../../src/renderer/components/chat";
 import { WorktreePill } from "../../../src/renderer/components/worktree-pill";
-import { fakeSavedDrafts } from "./fakes/saved-drafts";
 import { fixtureTimestamp, projectRecord } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 
@@ -29,29 +29,25 @@ const record: WorktreeRecord = {
 type LandingSnapshot = Awaited<ReturnType<Client["managedWorktrees"]["landing"]>>;
 
 async function renderRelocatedAuthorityWorkflow(landing: Client["managedWorktrees"]["landing"]) {
-  const drafts = fakeSavedDrafts();
-  await drafts.client.create({
-    sessionId: "draft",
-    projectPath,
-    title: "Planned Work",
-    text: "Implement planned work",
-    attachments: [],
-  });
-  const activate = vi.fn(drafts.client.activate);
+  const start = vi.fn<Client["projectSessions"]["start"]>(async () =>
+    TurnId.make("10000000-0000-4000-8000-000000000001"),
+  );
   const fixture = createRendererStoreFixture({
     projects: [projectRecord({ path: projectPath, name: "Project" })],
     client: {
-      savedDrafts: { ...drafts.client, activate },
+      projectSessions: { start },
       managedWorktrees: { create: async () => record, landing },
-      workspaces: { loadStagedSlashCommands: async () => [] },
+      workspaces: {
+        loadStagedSlashCommands: async () => [],
+        generateSessionTitle: async () => undefined,
+      },
     },
   });
   const { root } = fixture;
-  await root.sessionRegistry.pendingSessions.refreshSavedDrafts();
-  root.navigationStore.selectProjectSession("draft");
-  root.projectWorkbenchStore.showLoadedSession("draft");
-  const session = root.sessionRegistry.findSession("draft");
-  if (!session) throw new Error("Expected saved Draft identity");
+  const { pendingSessions } = root.sessionRegistry;
+  const session = pendingSessions.prepareStaged(projectPath, "unsent");
+  root.navigationStore.selectProjectSession("unsent");
+  root.projectWorkbenchStore.showLoadedSession("unsent");
   const Surface = observer(function Surface() {
     const chat = session.conversationSessionStore.chatStore;
     return (
@@ -63,10 +59,10 @@ async function renderRelocatedAuthorityWorkflow(landing: Client["managedWorktree
           <WorktreePill
             creation={root.projectSessionCreationStore.worktrees}
             actions={session.worktreeStore}
-            sessionId="draft"
+            sessionId="unsent"
             projectPath={projectPath}
             record={root.sessionCatalogStore.managedWorktree(session.workspacePath)}
-            configurationMode={chat.isDraftSession ? "activate-draft" : undefined}
+            configuring={pendingSessions.isTemporary("unsent")}
             onConfigured={() =>
               session.conversationSessionStore.composerStore.draftStore.requestFocus()
             }
@@ -78,7 +74,7 @@ async function renderRelocatedAuthorityWorkflow(landing: Client["managedWorktree
   const view = render(<Surface />);
   return {
     user: userEvent.setup(),
-    activate,
+    start,
     [Symbol.dispose]() {
       view.unmount();
       fixture[Symbol.dispose]();
@@ -88,12 +84,12 @@ async function renderRelocatedAuthorityWorkflow(landing: Client["managedWorktree
 
 afterEach(cleanup);
 
-// Activation is the real directory-switch action missing from the old standalone
+// The first send is the real directory-switch action missing from the old standalone
 // WorktreeStore test. Existing creation/operation workflows cover its ordinary
 // success path; this journey adds only the late status response across relocation.
 // It proves renderer service coordination, not native focus or Git integration.
 describe("Authority refresh workflow", () => {
-  it("keeps the activated checkout's controls ready when the old project status arrives late", async () => {
+  it("keeps the new checkout's controls ready when the old project status arrives late", async () => {
     const oldStatus = deferred<LandingSnapshot>();
     const oldRequested = deferred<void>();
     const landing: Client["managedWorktrees"]["landing"] = async ({ workspacePath }) => {
@@ -122,16 +118,16 @@ describe("Authority refresh workflow", () => {
     await oldRequested.promise;
 
     await fixture.user.click(screen.getByRole("button", { name: "New worktree" }));
-    await fixture.user.click(screen.getByRole("button", { name: "Activate draft" }));
+    await fixture.user.type(screen.getByRole("combobox"), "Implement planned work");
+    await fixture.user.click(screen.getByRole("button", { name: "Send" }));
     const merge = () => screen.getByRole("button", { name: "Merge" });
     await waitFor(() => expect(merge()).toHaveProperty("disabled", false));
     expect(screen.getByText("planned-work")).toBeDefined();
-    expect(fixture.activate).toHaveBeenCalledWith(
-      {
-        sessionId: "draft",
-        expectedRevision: 1,
+    expect(fixture.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: "unsent",
         workingDirectory: record.worktreePath,
-      },
+      }),
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
 

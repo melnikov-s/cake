@@ -376,7 +376,7 @@ export const describeWorkflowSession = Effect.fn("Projects.describeWorkflowSessi
       if (location?.projectPath !== request.projectPath)
         return yield* new ProjectError({
           operation: "describeWorkflowSession",
-          message: "That Draft does not belong to this Project",
+          message: "That session does not belong to this Project",
         });
     }
     const utilityModel = application.snapshot().utilityModel;

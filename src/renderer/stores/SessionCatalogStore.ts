@@ -35,7 +35,6 @@ export interface PendingSessionSummary {
   familyChildOrder?: number;
   familyDepth?: number;
   pending: true;
-  draft: boolean;
 }
 
 /** Projects the authoritative and renderer-pending catalogs with Managed Worktree policy. */

@@ -62,7 +62,6 @@ import { ProjectError } from "../../contracts/projects/project-error";
 import { snapshotPromptFiles } from "../../services/filesystem/prompt-files";
 import type { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
-import { SavedDraftStorage } from "../../services/storage/SavedDraftStorage";
 import { cakeModelCatalog, resolveCakeModelSelection } from "../model-presets/cake-model-selection";
 import {
   makeIntegrationModelControl,
@@ -317,7 +316,6 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
   const landingCoordinator = yield* Effect.serviceOption(WorktreeLandingCoordinator);
   const landingAgent = yield* Effect.serviceOption(WorktreeLandingAgent);
   const landingCompletion = yield* Effect.serviceOption(WorktreeLandingCompletion);
-  const drafts = yield* Effect.serviceOption(SavedDraftStorage);
   const chatConfiguration = yield* Effect.serviceOption(CakeChatConfiguration);
   const todoReports = yield* Effect.serviceOption(ProjectTodoReports);
   const reportContext = Option.isSome(todoReports)
@@ -326,11 +324,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
   const configuredContext = Option.isSome(chatConfiguration)
     ? Context.add(reportContext, CakeChatConfiguration, chatConfiguration.value)
     : reportContext;
-  const run = makePiCallbackExecutor(
-    Option.isSome(drafts)
-      ? Context.add(configuredContext, SavedDraftStorage, drafts.value)
-      : configuredContext,
-  );
+  const run = makePiCallbackExecutor(configuredContext);
   /** Borrows the widget builder for one call. This does not register the permanent chat as a
    * Project Session or replace its renderer binding. */
   const withWidgetHost = <A>(
@@ -1013,14 +1007,6 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                 };
               yield* Effect.scoped(validateMessageReferenceControl(invocation));
               const forwarded = yield* forwardTaskInputControl(target.sessionId, invocation);
-              // A window saves the draft, but only the backend can ask the integration.
-              if (invocation.name === "sessions.create-draft")
-                yield* requireIntegrationModel(
-                  (yield* Schema.decodeUnknownEffect(
-                    Schema.Struct({ model: ExplicitCakeModelSelection }),
-                  )(forwarded.arguments)).model,
-                  modelPresets(),
-                );
               // Explicit selection reads are allowed. Attachment pixels use the scoped
               // attachments.read capability rather than renderer previews or filesystem paths.
               if (

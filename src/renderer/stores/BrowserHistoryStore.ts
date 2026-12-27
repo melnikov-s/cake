@@ -385,11 +385,9 @@ export class BrowserHistoryStore extends Store<{
     current: () => boolean,
   ) {
     const { root } = this;
-    const pending = root.sessionRegistry.pendingSessions;
     const sideChat =
       root.sessionRegistry.findSession(sessionId)?.conversationSessionStore.sideChatStore;
     if (sideChat?.target && !sideChats && !subagent) sideChat.close();
-    let draftsRead = false;
     while (current()) {
       try {
         const opening = root.navigationStore.openSession(sessionId);
@@ -409,11 +407,7 @@ export class BrowserHistoryStore extends Store<{
         // Its first message is what creates it, and that is still on its way.
         else if (outbox?.keeps(sessionId))
           await this.until(() => !outbox.keeps(sessionId) || undefined, current, null);
-        else if (!draftsRead) {
-          draftsRead = true;
-          await pending.refreshSavedDrafts();
-          if (!root.sessionRegistry.findTarget(sessionId)) throw error;
-        } else throw error;
+        else throw error;
       }
     }
   }

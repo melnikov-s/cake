@@ -1,6 +1,5 @@
 import { observer, useStore } from "r-state-tree/react";
 import { WorktreePill } from "@/components/worktree-pill";
-import { SavedDraftRecovery } from "@/components/saved-draft-recovery";
 import { ExtensionCompanionSlot } from "@/components/extension-companion-slot";
 import { RootStore } from "../stores/RootStore";
 import type { ProjectSessionStore } from "../stores/ProjectSessionStore";
@@ -13,16 +12,11 @@ import { sessionStatusLabel } from "../lib/session-status";
 
 export const ProjectComposerHeader = observer(function ProjectComposerHeader({
   session,
-  recoverSavedDraft = false,
 }: {
   session: ProjectSessionStore;
-  recoverSavedDraft?: boolean;
 }) {
   const root = useStore(RootStore);
-  const pendingSessions = root.sessionRegistry.pendingSessions;
   const extensionUi = root.extensionUiStore;
-  const sessionIsTemporary = pendingSessions.isTemporary(session.sessionId);
-  const sessionIsDraft = pendingSessions.isDraft(session.sessionId);
   const configuration = session.conversationSessionStore.configurationStore;
   const remote = session.remoteWorkspace;
   // Descriptors alone are read, never a model catalog.
@@ -40,13 +34,6 @@ export const ProjectComposerHeader = observer(function ProjectComposerHeader({
     label: sessionStatusLabel(key, integrationNames),
     text,
   }));
-  const worktreeConfigurationMode = sessionIsDraft
-    ? session.conversationSessionStore.composerStore.pendingSessionDraftStore.editing
-      ? "edit-draft"
-      : "activate-draft"
-    : sessionIsTemporary
-      ? "new-session"
-      : undefined;
   return (
     <>
       <ExtensionCompanionSlot
@@ -61,21 +48,6 @@ export const ProjectComposerHeader = observer(function ProjectComposerHeader({
           )
         }
       />
-      {recoverSavedDraft &&
-        pendingSessions.savedRecord(session.sessionId)?.status === "activating" && (
-          <SavedDraftRecovery
-            disabled={root.desktopConnection?.connected === false}
-            recover={() =>
-              void pendingSessions.recoverUncertain(session.sessionId).catch((error: unknown) =>
-                root.toastStore.show({
-                  tone: "error",
-                  title: "Could not recover saved Draft",
-                  message: error instanceof Error ? error.message : String(error),
-                }),
-              )
-            }
-          />
-        )}
       <DefaultModelNotice session={session} />
       <ReadOnlyIntegrationNotice session={session} />
       <WorktreePill
@@ -107,7 +79,7 @@ export const ProjectComposerHeader = observer(function ProjectComposerHeader({
           root.sessionCatalogStore.find(session.sessionId)?.familyParentSessionId !==
             session.sessionId
         }
-        configurationMode={worktreeConfigurationMode}
+        configuring={root.sessionRegistry.pendingSessions.isTemporary(session.sessionId)}
         integration={integration}
         cloudWorkspace={remote ? configuration.integrationName : undefined}
         cloudWorkspaceUrl={root.sessionCatalogStore.webUrlOf(session.sessionId)}

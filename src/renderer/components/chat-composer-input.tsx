@@ -296,7 +296,7 @@ export const ChatComposerInput = observer(function ChatComposerInput({
         dictation={!voiceOwnsInput && !referenceInteraction}
         recognitionOnly
         dictationSubmit={
-          !store.editingMessage && !store.submitsAsDraft && !store.isDraftSession
+          !store.editingMessage
             ? () => onSubmit(inputRef.current?.value ?? store.draft, "voice")
             : undefined
         }

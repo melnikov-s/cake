@@ -29,8 +29,7 @@ const errorMessage = (error: unknown) => (error instanceof Error ? error.message
 /**
  * Lets a widget place one of its items into a chat's unsent composer draft.
  * It never sends, never navigates, and fills the widget origin from the host.
- * Live drafts persist with the window snapshot; Saved Drafts keep their
- * revision-checked authority.
+ * Drafts persist with the window snapshot.
  */
 export class WidgetComposerStore extends Store<{
   registry: SessionRegistryStore;
@@ -117,12 +116,7 @@ export class WidgetComposerStore extends Store<{
     item: WidgetItemAttachment,
   ): Promise<WidgetComposerAttachResult> {
     const draft = this.composer(target).draftStore;
-    const pending = this.props.registry.pendingSessions;
-    const saved =
-      target.kind === "project-session" ? pending.savedRecord(target.sessionId) : undefined;
-    if (saved && saved.status !== "saved")
-      return { ok: false, target, error: "That draft is being started; try again shortly." };
-    const existing = [...(saved?.attachments ?? []), ...draft.submissionAttachments];
+    const existing = draft.submissionAttachments;
     if (
       existing.some(
         (attachment) =>
@@ -138,10 +132,6 @@ export class WidgetComposerStore extends Store<{
         target,
         error: `That composer already has ${COMPOSER_ATTACHMENT_LIMIT} attachments. Remove one first.`,
       };
-    if (saved) {
-      await pending.updateDraft(target.sessionId, saved.text, [...saved.attachments, item]);
-      return { ok: true, target, duplicate: false, sent: false };
-    }
     draft.appendAttachments([item]);
     try {
       await this.props.persist();

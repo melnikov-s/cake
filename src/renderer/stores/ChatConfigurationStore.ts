@@ -41,7 +41,7 @@ export interface ChatConfigurationStoreProps {
   modelProblem?(): string | undefined;
   /** The configuration the first prompt will carry (pending override or default preset). */
   effectiveConfiguration?(): ChatConfiguration | undefined;
-  setPendingConfiguration?(configuration: ChatConfiguration): void | Promise<void>;
+  setPendingConfiguration?(configuration: ChatConfiguration): void;
   /** Answers with the work that this would stop, and changes nothing, unless `stopWork`. */
   setConfiguration(
     configuration: ChatConfiguration,
@@ -348,8 +348,7 @@ export class ChatConfigurationStore extends Store<ChatConfigurationStoreProps> {
     if (separator < 1) return;
     const provider = value.slice(0, separator);
     const modelId = value.slice(separator + 1);
-    // Deferred chats have no runtime. The owner persists saved Draft choices or
-    // keeps unsaved choices locally for the first prompt.
+    // Deferred chats have no runtime. The owner keeps the choice for the first prompt.
     if (this.deferred) {
       const base = this.effectiveConfiguration;
       await this.writePendingConfiguration({

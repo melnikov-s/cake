@@ -84,7 +84,7 @@ export const SidebarSessionItem = observer(function SidebarSessionItem({
       integrationUnavailable={store.integrationUnavailable(session.sessionId)}
       activateOnMouseDown={management}
       revealWhenSelected={management}
-      onResolve={management ? (session.draft ? (id) => onDelete(id) : row.onResolve) : undefined}
+      onResolve={management ? row.onResolve : undefined}
       onSetLabels={management ? row.onSetLabels : undefined}
       associated={store.isSessionAssociatedWithFocusedTodos(session.sessionId)}
       activityTime={store.sessionActivityTime(session.modifiedAt)}

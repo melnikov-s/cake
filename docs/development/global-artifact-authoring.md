@@ -187,7 +187,7 @@ maintenance, `cake("sessions.tool-prune", {sessionId})` (or UI
 Session ID or unambiguous discovered suffix without an agent caller. It uses
 trusted host authority across registered, accessible projects; actual session
 callers retain their project scope. Check `ok` and each `results[].status`: busy,
-pending or recovery-blocked work is skipped, never aborted/queued, and drafts,
+pending or recovery-blocked work is skipped, never aborted/queued, and
 permanent chats or retired/missing checkouts cannot be compacted. No creator or
 parent is inferred, no turn is sent and nothing is restored or resolved. Normal
 compaction still requires a real caller.

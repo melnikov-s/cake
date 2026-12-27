@@ -77,11 +77,6 @@ describe("Project Session operation capabilities", () => {
       enabled: ["session.create"],
     },
     {
-      capability: "createDraftSession",
-      overrides: { createDraftSession: async () => null },
-      enabled: ["session.create-draft"],
-    },
-    {
       capability: "forkSession",
       overrides: { forkSession: async () => null },
       enabled: ["session.fork"],

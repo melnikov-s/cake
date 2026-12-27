@@ -9,7 +9,7 @@ const context = {
   runtime: {},
 };
 
-const tool = (command: "sessions.create" | "sessions.create-draft") => ({
+const tool = (command: "sessions.create") => ({
   command,
   topic: "sessions",
   summary: "Create a session.",
@@ -83,21 +83,20 @@ describe("Cake session model operations", () => {
     );
   });
 
-  it("propagates explicit draft settings and defaults optional Fast mode", async () => {
+  it("propagates explicit settings and defaults optional Fast mode", async () => {
     const invoke = vi.fn(async () => ({ ok: true }));
     const registry = new CakeOperationRegistry(
-      createGlobalControlOperations(
-        { tools: [tool("sessions.create-draft")], invoke },
-        (selection) => resolveCakeModelSelection(selection, catalog, caller),
+      createGlobalControlOperations({ tools: [tool("sessions.create")], invoke }, (selection) =>
+        resolveCakeModelSelection(selection, catalog, caller),
       ),
     );
 
     await registry.invoke(
       {
-        command: "sessions.create-draft",
+        command: "sessions.create",
         input: {
           workspacePath: "/project",
-          name: "Draft",
+          name: "Plan",
           initialPrompt: "Plan it",
           model: {
             provider: "openai-codex",
@@ -128,21 +127,18 @@ describe("Cake session model operations", () => {
     const invoke = vi.fn(async () => ({ ok: true }));
     let defaultPresetId = catalog.presets[1]!.id;
     const registry = new CakeOperationRegistry(
-      createGlobalControlOperations(
-        { tools: [tool("sessions.create"), tool("sessions.create-draft")], invoke },
-        (selection) =>
-          resolveCakeModelSelection(selection, { ...catalog, defaultPresetId }, caller),
+      createGlobalControlOperations({ tools: [tool("sessions.create")], invoke }, (selection) =>
+        resolveCakeModelSelection(selection, { ...catalog, defaultPresetId }, caller),
       ),
     );
 
-    for (const command of ["sessions.create", "sessions.create-draft"] as const)
-      await registry.invoke(
-        {
-          command,
-          input: { workspacePath: "/project", name: "Default", initialPrompt: "Work" },
-        },
-        context,
-      );
+    await registry.invoke(
+      {
+        command: "sessions.create",
+        input: { workspacePath: "/project", name: "Default", initialPrompt: "Work" },
+      },
+      context,
+    );
     const solFast = {
       preset: { id: catalog.presets[1]!.id },
       provider: "openai-codex",
@@ -153,11 +149,6 @@ describe("Cake session model operations", () => {
     expect(invoke).toHaveBeenNthCalledWith(
       1,
       { name: "sessions.create", arguments: expect.objectContaining({ model: solFast }) },
-      expect.any(AbortSignal),
-    );
-    expect(invoke).toHaveBeenNthCalledWith(
-      2,
-      { name: "sessions.create-draft", arguments: expect.objectContaining({ model: solFast }) },
       expect.any(AbortSignal),
     );
 

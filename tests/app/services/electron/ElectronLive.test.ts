@@ -219,7 +219,6 @@ describe("ElectronLive client state", () => {
               x: 24,
               y: 48,
               resolved: false,
-              draft: false,
             }),
           ).toEqual({ action: undefined });
         }
@@ -310,7 +309,6 @@ describe("ElectronLive client state", () => {
             x: 24,
             y: 48,
             resolved: false,
-            draft: false,
           })
           .pipe(Effect.forkChild);
         yield* Queue.take(opened);
@@ -683,7 +681,6 @@ describe("ElectronLive client state", () => {
                 x: 24,
                 y: 48,
                 resolved: false,
-                draft: false,
                 ...recent,
               });
         expect((yield* show({})).action).toBeUndefined();
@@ -704,18 +701,6 @@ describe("ElectronLive client state", () => {
   it.effect.each([
     {
       resolved: false,
-      draft: true,
-      familyChild: false,
-      permanent: false,
-      delegated: false,
-      unread: false,
-      label: "Delete",
-      action: "delete",
-      labels: ["Mark as Unread", "Rename", "Copy Session ID", "Delete"],
-    },
-    {
-      resolved: false,
-      draft: false,
       familyChild: false,
       permanent: false,
       delegated: false,
@@ -726,18 +711,6 @@ describe("ElectronLive client state", () => {
     },
     {
       resolved: true,
-      draft: true,
-      familyChild: false,
-      permanent: false,
-      delegated: false,
-      unread: true,
-      label: "Delete",
-      action: "delete",
-      labels: ["Rename", "Copy Session ID", "Delete"],
-    },
-    {
-      resolved: true,
-      draft: false,
       familyChild: false,
       permanent: false,
       delegated: false,
@@ -748,7 +721,6 @@ describe("ElectronLive client state", () => {
     },
     {
       resolved: true,
-      draft: false,
       familyChild: true,
       permanent: false,
       delegated: false,
@@ -759,7 +731,6 @@ describe("ElectronLive client state", () => {
     },
     {
       resolved: false,
-      draft: false,
       familyChild: false,
       permanent: true,
       delegated: false,
@@ -770,7 +741,6 @@ describe("ElectronLive client state", () => {
     },
     {
       resolved: false,
-      draft: false,
       familyChild: false,
       permanent: false,
       delegated: false,
@@ -781,7 +751,6 @@ describe("ElectronLive client state", () => {
     },
     {
       resolved: false,
-      draft: false,
       familyChild: true,
       permanent: false,
       delegated: true,
@@ -813,7 +782,6 @@ describe("ElectronLive client state", () => {
           x: 24,
           y: 48,
           resolved: choice.resolved,
-          draft: choice.draft,
           familyChild: choice.familyChild,
           permanent: choice.permanent,
           delegated: choice.delegated,

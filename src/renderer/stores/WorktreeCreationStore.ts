@@ -5,11 +5,10 @@ import { ClientContext } from "./context/ClientContext";
 import type { SessionCatalogStore } from "./SessionCatalogStore";
 import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordinatorStore";
 
-export type WorktreeDraftChoice =
+type WorktreeChoice =
   | { kind: "current" }
   | { kind: "new"; baseWorktreePath?: string }
-  | { kind: "reuse"; worktreePath: string }
-  | { kind: "draft" };
+  | { kind: "reuse"; worktreePath: string };
 
 export type ExistingWorktreeCandidate = WorktreeRecord & { sessionTitle: string };
 
@@ -21,13 +20,13 @@ export interface WorktreeCreationStoreProps {
   reportError(error: unknown): void;
 }
 
-/** Owns draft-only worktree selection and first-send checkout preparation. */
+/** Owns unsent-session worktree selection and first-send checkout preparation. */
 export class WorktreeCreationStore extends Store<WorktreeCreationStoreProps> {
   get managedWorktrees() {
     return ClientContext.consume(this)!.managedWorktrees;
   }
 
-  private readonly choicesBySession: Record<string, WorktreeDraftChoice> = observable({});
+  private readonly choicesBySession: Record<string, WorktreeChoice> = observable({});
   private readonly preparingStartedAtBySession: Record<string, number> = observable({});
 
   isPreparing(sessionId: string) {
@@ -38,11 +37,11 @@ export class WorktreeCreationStore extends Store<WorktreeCreationStoreProps> {
     return this.preparingStartedAtBySession[sessionId];
   }
 
-  choice(sessionId: string): WorktreeDraftChoice {
+  choice(sessionId: string): WorktreeChoice {
     return this.choicesBySession[sessionId] ?? { kind: "current" };
   }
 
-  select(sessionId: string, choice: WorktreeDraftChoice) {
+  select(sessionId: string, choice: WorktreeChoice) {
     if (this.isPreparing(sessionId)) return;
     this.choicesBySession[sessionId] = choice;
     this.props.onSelectionChanged?.(sessionId);
@@ -105,7 +104,6 @@ export class WorktreeCreationStore extends Store<WorktreeCreationStoreProps> {
   ): Promise<boolean> {
     const choice = this.choice(sessionId);
     if (choice.kind === "current") return true;
-    if (choice.kind === "draft") return false;
     if (this.isPreparing(sessionId)) return false;
     this.preparingStartedAtBySession[sessionId] = Date.now();
     const operationId = this.props.operations.start("project-workbench");

@@ -261,21 +261,17 @@ describe("generated renderer command adaptation", () => {
           ? { presets: [] }
           : message.tag === "application.getHomeDirectory"
             ? "/home/test"
-            : message.tag === "savedDrafts.list"
-              ? []
-              : null;
+            : null;
       respond({ _tag: "Exit", requestId: message.id, exit: { _tag: "Success", value } });
     });
     const options = { signal: new AbortController().signal };
     try {
       expect(await test.client.application.getHomeDirectory(options)).toBe("/home/test");
       await test.client.speechOutput.installLocal(options);
-      expect(await test.client.savedDrafts.list(options)).toEqual([]);
       await test.client.speechOutput.removeLocal("pocket-tts", options);
       await test.client.speechOutput.setSpeed(1.1, options);
       await test.client.modelPresets.setDefault(undefined, options);
       await test.client.modelPresets.setDefault(presetId, options);
-      await test.client.savedDrafts.remove(presetId, 7, options);
       await test.client.projectSessions.respondControl(
         "session",
         presetId,
@@ -286,12 +282,10 @@ describe("generated renderer command adaptation", () => {
       expect(requests(test.messages).map(({ tag, payload }) => ({ tag, payload }))).toEqual([
         { tag: "application.getHomeDirectory", payload: null },
         { tag: "speechOutput.installLocal", payload: null },
-        { tag: "savedDrafts.list", payload: {} },
         { tag: "speechOutput.removeLocal", payload: { engine: "pocket-tts" } },
         { tag: "speechOutput.setSpeed", payload: { speed: 1.1 } },
         { tag: "modelPresets.setDefault", payload: { id: null } },
         { tag: "modelPresets.setDefault", payload: { id: presetId } },
-        { tag: "savedDrafts.remove", payload: { sessionId: presetId, expectedRevision: 7 } },
         {
           tag: "projectSessions.respondControl",
           payload: { sessionId: "session", controlRequestId: presetId, result: { accepted: true } },

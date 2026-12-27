@@ -44,8 +44,6 @@ import {
   backendAgentCommands,
 } from "../../contracts/application/backend-agent-control";
 import type { JsonValue } from "../../contracts/serialization/json-contract";
-import type { SavedDraft } from "../../contracts/project-sessions/saved-draft-data";
-import { SavedDraftStorage } from "../../services/storage/SavedDraftStorage";
 import type {
   ProjectSessionLocation,
   ProjectSessionSummary,
@@ -89,7 +87,6 @@ import * as sessionReferences from "../project-sessions/sessionReferences";
 import * as projectSessions from "../project-sessions/projectSessionOperations";
 import * as agentSessionResolution from "../project-sessions/agentSessionResolution";
 import * as sessionCompaction from "../project-sessions/sessionCompaction";
-import * as savedDrafts from "../project-sessions/savedDrafts";
 import { searchDiagnostics } from "../diagnostics/searchDiagnostics";
 import * as projects from "../projects/projects";
 import type { TriggerServices } from "../triggers/agentConditions";
@@ -155,7 +152,6 @@ const labels = Effect.fn("AgentControl.labels")(function* () {
 });
 
 type AgentSessionSummary = ProjectSessionSummary & {
-  readonly savedDraft?: SavedDraft;
   readonly location?: ProjectSessionLocation;
 };
 
@@ -168,7 +164,6 @@ const sessionOutcome = (session: AgentSessionSummary) =>
 
 function sessionListStatus(session: AgentSessionSummary): AgentSessionStatus {
   if (session.resolved) return "resolved";
-  if (session.savedDraft) return "draft";
   if (session.running) return "running";
   if (session.recoveryIssue) return "needs-you";
   const outcome = sessionOutcome(session);
@@ -179,35 +174,9 @@ function sessionListStatus(session: AgentSessionSummary): AgentSessionStatus {
 }
 
 const lookupSession = Effect.fn("AgentControl.lookupSession")(function* (sessionId: string) {
-  const storage = yield* Effect.serviceOption(SavedDraftStorage);
-  const drafts = Option.isSome(storage) ? yield* storage.value.list() : [];
-  const draft = drafts.find(
-    (record) => record.sessionId === sessionId && record.status !== "activated",
-  );
-  const project = draft
-    ? (yield* ApplicationState).snapshot().projects.find((item) => item.path === draft.projectPath)
-    : undefined;
-  return yield* metadata.lookupWithLocation({ sessionId }).pipe(
-    Effect.map(({ session, location }): AgentSessionSummary => ({ ...session, location })),
-    Effect.catch((error) =>
-      draft && project
-        ? Effect.succeed<AgentSessionSummary>({
-            sessionId,
-            title: draft.title,
-            createdAt: draft.createdAt,
-            modifiedAt: draft.modifiedAt,
-            messageCount: 0,
-            resolved: draft.resolved,
-            unread: false,
-            running: false,
-            projectPath: draft.projectPath,
-            projectName: project.name,
-            workingDirectory: draft.workingDirectory,
-            savedDraft: draft,
-          })
-        : Effect.fail(error),
-    ),
-  );
+  return yield* metadata
+    .lookupWithLocation({ sessionId })
+    .pipe(Effect.map(({ session, location }): AgentSessionSummary => ({ ...session, location })));
 });
 
 /** Keep a stop reason short and literal. Do not publish references, identifiers or control text. */
@@ -556,24 +525,13 @@ export const invoke: (
             )
           )
             return fail("A selected label belongs to a different Project.");
-          if (target.resolved || target.savedDraft?.status === "activating")
-            return fail("Only active sessions and saved Drafts can have their labels changed.");
-          if (target.savedDraft) {
-            const storage = yield* Effect.serviceOption(SavedDraftStorage);
-            if (Option.isNone(storage)) return fail("Saved Draft storage is unavailable.");
-            yield* savedDrafts
-              .update(
-                { ...target.savedDraft, labelIds: [...invocation.arguments.labelIds] },
-                target.savedDraft.revision,
-              )
-              .pipe(Effect.provideService(SavedDraftStorage, storage.value));
-          } else
-            yield* projects.setWorkflowSessionLabels({
-              projectPath: target.projectPath,
-              sessionId,
-              workingDirectory: target.workingDirectory,
-              labelIds: invocation.arguments.labelIds,
-            });
+          if (target.resolved) return fail("Only active sessions can have their labels changed.");
+          yield* projects.setWorkflowSessionLabels({
+            projectPath: target.projectPath,
+            sessionId,
+            workingDirectory: target.workingDirectory,
+            labelIds: invocation.arguments.labelIds,
+          });
           return toJsonValue({
             ok: true,
             command,
@@ -755,7 +713,6 @@ export const invoke: (
             (item) =>
               Effect.gen(function* () {
                 const { sessionId } = item;
-                if (item.status === "draft") return undefined;
                 if (listing.contexts.has(sessionId)) return listing.contexts.get(sessionId);
                 const location =
                   isCakeChatSessionId(sessionId) && Option.isSome(chatConfiguration)
@@ -1103,40 +1060,28 @@ export const invoke: (
                 },
               });
             // One catalog entry for the title. No transcript, runtime or other session is opened.
-            const storage = yield* Effect.serviceOption(SavedDraftStorage);
-            const draft = Option.isSome(storage)
-              ? (yield* storage.value.list()).find(
-                  (draft) => draft.sessionId === sessionId && draft.status !== "activated",
-                )
-              : undefined;
-            const location = draft ? undefined : yield* metadata.findLocation({ sessionId });
+            const location = yield* metadata.findLocation({ sessionId });
             const familyState = yield* (yield* SessionFamilyStorage).state();
             const family = familyState.families.find((family) =>
               familyMemberIds(family).includes(sessionId),
             );
-            const resolved = draft
-              ? draft.resolved
-              : location
-                ? (yield* resolutionNamespace(sessionId, metadata.archiveLocation(location))) ===
-                  "resolved"
-                : false;
+            const resolved =
+              (yield* resolutionNamespace(sessionId, metadata.archiveLocation(location))) ===
+              "resolved";
             const spawn = familyState.spawnedSessions.find(
               (spawn) => spawn.sessionId === sessionId,
             );
             const runtimes = yield* CakeSessionRuntimes;
-            const [runtime, entry, contextMetadata] = location
-              ? yield* Effect.all([
-                  runtimes.currentStatus({ ...location, sessionId }),
-                  runtimes
-                    .catalogEntry(location, sessionId)
-                    .pipe(Effect.orElseSucceed(() => undefined)),
-                  runtimes
-                    .contextMetadata({ ...location, sessionId })
-                    .pipe(Effect.orElseSucceed(() => undefined)),
-                ])
-              : [];
-            const title = draft?.title ?? entry?.title ?? spawn?.title;
-            const projectPath = location?.projectPath ?? draft?.projectPath;
+            const [runtime, entry, contextMetadata] = yield* Effect.all([
+              runtimes.currentStatus({ ...location, sessionId }),
+              runtimes
+                .catalogEntry(location, sessionId)
+                .pipe(Effect.orElseSucceed(() => undefined)),
+              runtimes
+                .contextMetadata({ ...location, sessionId })
+                .pipe(Effect.orElseSucceed(() => undefined)),
+            ]);
+            const title = entry?.title ?? spawn?.title;
             const status = runtime?.streaming ? "running" : "idle";
             const outcome = currentSessionOutcome(
               runtime?.latestTurnOutcome,
@@ -1151,13 +1096,12 @@ export const invoke: (
                 ...(title ? { title } : null),
                 purpose: sessionPurpose(familyState, sessionId),
                 deepLink: sessionLink(sessionId),
-                ...(projectPath ? { projectPath } : null),
+                projectPath: location.projectPath,
                 ...(contextMetadata ? { contextMetadata } : null),
-                ...(location ? yield* sessionOrigin({ ...location, sessionId }) : null),
-                workspacePath: location?.workingDirectory ?? draft?.workingDirectory,
+                ...(yield* sessionOrigin({ ...location, sessionId })),
+                workspacePath: location.workingDirectory,
                 resolved,
-                lifecycle: resolved ? "resolved" : draft ? "draft" : "active",
-                draft: draft !== undefined,
+                lifecycle: resolved ? "resolved" : "active",
                 ...(family
                   ? {
                       familyId: family.familyId,

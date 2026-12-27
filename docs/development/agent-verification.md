@@ -409,7 +409,7 @@ run cannot measure that server's startup.
   only as the initial elapsed offset.
 - `desktop-graph` encloses main graph acquisition; `backend-graph` encloses the
   local backend graph. Stage start/settlement records include `status` and
-  `durationMs`: application/project access/draft initialization, VS Code refresh,
+  `durationMs`: application/project access initialization, VS Code refresh,
   automation, MCP, to-do and scheduled-message initialization, recovery storage
   checks (including recovery-record listing), workflow reconciliation, session
   families, subagent/runtime recovery, worker resumption and report recovery.
@@ -421,13 +421,12 @@ run cannot measure that server's startup.
   overlays or repeated reload phases.
 - Renderer records include `rendererElapsedMs`, measured from that document's
   navigation performance origin. They cover renderer entry (after imports),
-  window-state loading, hydration (including draft migration/decode/Store mount),
+  window-state loading, hydration (including decode/Store mount),
   observer setup, persistence setup, capture/overlay configuration scheduling,
   model/provider hydration scheduling and settlement (including handled failures),
-  Saved Draft observation, app-control startup,
+  app-control startup,
   render scheduling and `first-commit`. Navigation is established before Store mount;
-  app-control startup does not restore it. Saved Draft observation is current-first,
-  without a redundant startup list/reconciliation. The main-process
+  app-control startup does not restore it. The main-process
   `elapsedMs` on these records is **console-event receipt time**, including IPC
   delay; renderer and main clocks are not interchangeable. Local renderer marks
   are also available as `cake.startup.<phase>` in the Performance timeline.
@@ -499,9 +498,9 @@ counts are not a launch-latency benchmark. The isolated startup Electron smoke c
 
 The native shell no longer waits for family/subagent/runtime reconciliation. The
 process-scoped `BackendRecovery` gate admits backend RPC and local MCP commands only
-after reconciliation settles. Host discovery/build handshake, legacy draft import,
+after reconciliation settles. Host discovery/build handshake,
 native window-state load/save/flush and its surface stream bypass that gate so
-hydration and shutdown persistence remain available; draft activation stays gated.
+hydration and shutdown persistence remain available.
 Unreadable recovery authorities retain the explicit paused-recovery policy; they
 are not treated as an empty ledger. Recovery is required startup work, not a lazy
 optional task. Backend graph completion is therefore **not recovery readiness**.

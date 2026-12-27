@@ -500,22 +500,7 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
       composer: {
         createSideChat: (prompt) => this.createSideChat(prompt),
         presentationMode: () => this.presentationMode,
-        draftSessionPrompt: (sessionId) =>
-          this.props.pendingSessions.conversation(sessionId)?.draftPrompt,
         isDeferredSession: (sessionId) => this.props.pendingSessions.isPending(sessionId),
-        createDraftSession: (sessionId, text, attachments) => {
-          const conversation = this.props.pendingSessions.conversation(sessionId);
-          if (!conversation || !this.props.pendingSessions.isPending(sessionId)) return false;
-          conversation.createDraft(text, attachments);
-          return true;
-        },
-        updateDraftSession: (sessionId, text, attachments) =>
-          this.props.pendingSessions.conversation(sessionId)?.updateDraft(text, attachments) ??
-          false,
-        activateDraftSession: (sessionId) =>
-          this.props.pendingSessions.conversation(sessionId)?.activateDraft(),
-        applyGeneratedDraftName: (sessionId, title) =>
-          this.props.pendingSessions.conversation(sessionId)?.applyGeneratedDraftName(title),
         editorText: (entryId) =>
           this.model.tree.find((entry) => entry.piId === entryId)?.editorText,
         responseMode: (edit) =>
@@ -552,8 +537,6 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
           messages: () => this.props.scheduledMessageCatalog.messages,
           cancel: (id) => this.client.scheduledMessages.cancel(id, { signal: this.signal }),
         },
-        isDraftSession: () =>
-          this.props.pendingSessions.conversation(this.sessionId)?.isDraft ?? false,
       },
       modelPresets: this.props.modelPresets,
       openModelPresetSettings: this.props.openModelPresetSettings,

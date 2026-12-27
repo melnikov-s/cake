@@ -51,7 +51,6 @@ function originalMessages(snapshot: IntegrationSnapshot): readonly IntegrationMe
     if (
       part.kind !== "text" ||
       ("pendingIncoming" in part && part.pendingIncoming) ||
-      ("draft" in part && part.draft) ||
       ("deliveryState" in part && part.deliveryState)
     )
       return [];
@@ -132,7 +131,6 @@ function displayPart(value: UiPart): UiPart {
     case "text": {
       const shown = Struct.omit(part, [
         "queuedInput",
-        "draft",
         "deliveryState",
         "subagentReport",
         "backgroundInputId",

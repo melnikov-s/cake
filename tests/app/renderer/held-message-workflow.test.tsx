@@ -165,7 +165,7 @@ function renderNewSession(
     fixture.root.sessionRegistry.pendingSessions.prepareStaged("/project", "new-session");
   fixture.root.navigationStore.selectProjectSession(sessionId);
   fixture.root.projectWorkbenchStore.showLoadedSession(sessionId);
-  fixture.root.projectSessionCreationStore.configureDraftActivation(sessionId, { kind: "new" });
+  fixture.root.projectSessionCreationStore.worktrees.select(sessionId, { kind: "new" });
   const view = render(
     <Chat store={conversationSessionStore.chatStore} composerFocusEnabled={false} />,
   );

@@ -8,9 +8,7 @@ import { createRendererStoreFixture } from "../renderer-store-fixture";
 // Narrow internal performance contracts: React text assertions cannot detect reference-cache
 // churn or unnecessary derivations. Keep real Root composition, Models, and authority reducers.
 // Visible ordering/title handoff lives in session-catalog-workflow.test.tsx; pending-worktree
-// authority takeover/removal lives in session-identity-workflow.test.tsx. The former catalog/
-// sidebar synchronization test is consolidated into the real UI activation journey in
-// saved-draft-workflow.test.tsx, including selected-row visibility in a full session list.
+// authority takeover/removal lives in session-identity-workflow.test.tsx.
 // Pending submission corrected into another Project, authority takeover during start
 // and eventual removal now run through App in remaining-store-finish-workflow.test.tsx.
 describe("Session catalog derivation integration", () => {

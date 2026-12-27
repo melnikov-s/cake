@@ -175,20 +175,15 @@ export class ApplicationControlStore extends Store<{
         ? { name: invocation.command, arguments: invocation.input }
         : context.projectPath
           ? {
-              name:
-                invocation._tag === "CreateSession" ? "sessions.create" : "sessions.create-draft",
+              name: "sessions.create",
               arguments: {
                 workspacePath: context.projectPath,
                 name: invocation.name,
                 initialPrompt: invocation.initialPrompt,
-                ...(invocation._tag === "CreateSession" && invocation.purpose
-                  ? { purpose: invocation.purpose }
-                  : null),
-                ...(invocation._tag === "CreateSession" && invocation.todoId
-                  ? { todoId: invocation.todoId }
-                  : null),
+                ...(invocation.purpose ? { purpose: invocation.purpose } : null),
+                ...(invocation.todoId ? { todoId: invocation.todoId } : null),
                 ...(invocation.model ? { model: invocation.model } : null),
-                ...(invocation._tag === "CreateSession" && invocation.worktreeName !== undefined
+                ...(invocation.worktreeName !== undefined
                   ? { worktreeName: invocation.worktreeName }
                   : null),
               },
@@ -197,7 +192,7 @@ export class ApplicationControlStore extends Store<{
     if (!appInvocation)
       return {
         ok: false,
-        command: invocation._tag === "CreateSession" ? "sessions.create" : "sessions.create-draft",
+        command: "sessions.create",
         error: "Cake could not find the calling Project Session.",
       };
     return this.invokeWithActivity(appInvocation, context.source, request.controlRequestId).catch(

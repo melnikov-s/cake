@@ -1080,7 +1080,7 @@ describe("Existing worktree picker", () => {
         actions={session.worktreeStore}
         sessionId="draft"
         projectPath="/project"
-        configurationMode="new-session"
+        configuring
         onConfigured={() => undefined}
       />,
     );

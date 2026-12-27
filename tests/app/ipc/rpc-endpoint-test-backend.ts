@@ -14,7 +14,6 @@ import { ActivityHistory } from "../../../src/services/storage/ActivityHistory";
 import { AgentAvailability } from "../../../src/services/pi/AgentAvailability";
 import { MessageBoardStorage } from "../../../src/services/storage/MessageBoardStorage";
 import { ArtifactStorage } from "../../../src/services/storage/ArtifactStorage";
-import { SavedDraftStorage } from "../../../src/services/storage/SavedDraftStorage";
 import { ArtifactProjection } from "../../../src/services/artifacts/ArtifactProjection";
 import { Browser } from "../../../src/services/browser/Browser";
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
@@ -87,7 +86,6 @@ export const unusedEndpointServices = Layer.mergeAll(
   Layer.mock(SessionBindingStorage, {}),
   Layer.mock(WidgetPackages, { directory: "/backend/widget-packages" }),
   Layer.mock(MessageBoardStorage, {}),
-  Layer.mock(SavedDraftStorage, {}),
   fakeSessionFamilyStorage(),
   Layer.mock(ArtifactProjection, {}),
   Layer.mock(Browser, {}),

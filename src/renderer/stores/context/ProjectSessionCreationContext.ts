@@ -10,10 +10,6 @@ export const ProjectSessionCreationContext =
       | "request"
       | "checkDefault"
       | "loadStagedCommands"
-      | "activateSavedDraft"
-      | "configureDraftActivation"
-      | "choice"
-      | "candidates"
       | "holdsGitChecks"
       | "createContinuationWorktree"
     >

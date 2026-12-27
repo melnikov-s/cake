@@ -23,28 +23,6 @@ const props: SessionListItemProps = {
 };
 
 describe("session row metadata", () => {
-  it.each([false, true])(
-    "labels a draft action Delete even with historical resolved=%s",
-    (resolved) => {
-      const onResolve = vi.fn();
-      const onOpen = vi.fn();
-      render(
-        <SessionListItem
-          {...props}
-          session={{ ...props.session, draft: true }}
-          resolved={resolved}
-          onResolve={onResolve}
-          onOpen={onOpen}
-        />,
-      );
-      expect(screen.queryByRole("button", { name: `Resolve ${props.session.title}` })).toBeNull();
-      expect(screen.queryByRole("button", { name: `Restore ${props.session.title}` })).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: `Delete ${props.session.title}` }));
-      expect(onResolve).toHaveBeenCalledExactlyOnceWith(props.session.sessionId, true);
-      expect(onOpen).not.toHaveBeenCalled();
-    },
-  );
-
   it("shows net contribution stats without changing navigation or status controls", () => {
     const onOpen = vi.fn();
     const onResolve = vi.fn();
@@ -278,19 +256,9 @@ describe("session row action track", () => {
     },
   );
 
-  it.each(activeStatuses)("preserves Delete and Restore while %s", (activity) => {
+  it.each(activeStatuses)("preserves Restore while %s", (activity) => {
     const onResolve = vi.fn();
-    const { rerender } = render(
-      <SessionListItem
-        {...props}
-        session={{ ...props.session, draft: true }}
-        activity={activity}
-        onResolve={onResolve}
-      />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: `Delete ${props.session.title}` }));
-    expect(onResolve).toHaveBeenLastCalledWith(props.session.sessionId, true);
-    rerender(<SessionListItem {...props} resolved activity={activity} onResolve={onResolve} />);
+    render(<SessionListItem {...props} resolved activity={activity} onResolve={onResolve} />);
     fireEvent.click(screen.getByRole("button", { name: `Restore ${props.session.title}` }));
     expect(onResolve).toHaveBeenLastCalledWith(props.session.sessionId, false);
   });

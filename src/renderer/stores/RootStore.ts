@@ -230,17 +230,10 @@ export class RootStore extends Store<{
       navigation: () => this.navigationStore,
       routing: () => this.screenCaptureStore.destinations,
       persist: () => this.props.flushWindowState(),
-      createDraft: (projectPath, text, attachments) =>
-        this.projectSessionCreationStore.createDraft(
-          projectPath,
-          "New session",
-          text,
-          undefined,
-          attachments,
-        ),
-      workingDirectory: (id) =>
-        this.sessionCatalogStore.find(id)?.workingDirectory ??
-        this.sessionRegistry.pendingSessions.savedRecord(id)?.workingDirectory,
+      createSession: (projectPath) =>
+        this.sessionRegistry.pendingSessions.prepareStaged(projectPath, crypto.randomUUID())
+          .sessionId,
+      workingDirectory: (id) => this.sessionCatalogStore.find(id)?.workingDirectory,
     });
   }
 
@@ -570,9 +563,7 @@ export class RootStore extends Store<{
       cakeChats: () => this.cakeChatCollectionStore,
       destinations: () => this.screenCaptureStore.destinations,
       persist: () => this.props.flushWindowState(),
-      workingDirectory: (id) =>
-        this.sessionCatalogStore.find(id)?.workingDirectory ??
-        this.sessionRegistry.pendingSessions.savedRecord(id)?.workingDirectory,
+      workingDirectory: (id) => this.sessionCatalogStore.find(id)?.workingDirectory,
     });
   }
 
@@ -673,7 +664,7 @@ export class RootStore extends Store<{
 
   initialize() {
     this.applicationControlStore.start();
-    // Navigation is established before mount. Delayed Saved Draft/catalog hydration must
+    // Navigation is established before mount. Delayed catalog hydration must
     // neither restore a prior destination nor reinterpret an explicit navigation as startup.
     return Promise.resolve();
   }
@@ -750,7 +741,6 @@ export class RootStore extends Store<{
   get sessionRegistry(): SessionRegistryStore {
     return createStore(SessionRegistryStore, {
       catalog: this.sessionCatalogStore,
-      savedDrafts: this.client.savedDrafts,
       operations: this.sessionOperationCoordinator,
       reviews: () => this.reviewsStore,
       sessionModel: (sessionId, workingDirectory) =>

@@ -12,7 +12,6 @@ import {
   type ApplicationState as ApplicationStateValue,
 } from "../../../src/contracts/application/application-data";
 import type { WorktreeRecord } from "../../../src/contracts/worktrees/managed-worktree-data";
-import { SavedDraftStorage } from "../../../src/services/storage/SavedDraftStorage";
 import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
 import { fakeApplicationState } from "../../helpers/fakes/applicationState";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
@@ -67,7 +66,6 @@ it.effect("restores access to registered Projects and their managed worktrees", 
           Layer.mock(VsCodeServer, { leaseFor: () => undefined, refreshStatus: () => Effect.void }),
           fakeProjectAccess({ allow: (path) => Effect.sync(() => allow(path)) }),
           fakeManagedWorktrees({ records: () => Effect.succeed(worktrees) }),
-          Layer.mock(SavedDraftStorage, { list: () => Effect.succeed([]) }),
           fakeCakeSessionRuntimes(),
           Layer.succeed(ProjectSessionConfiguration, {
             agentDirectory: "/cake",
@@ -132,7 +130,6 @@ it.effect(
             WorktreeLandingCoordinatorLive,
             fakeProjectAccess({ allow: () => Effect.sync(() => downstream()) }),
             fakeManagedWorktrees({ records: () => Effect.succeed([]) }),
-            Layer.mock(SavedDraftStorage, { list: () => Effect.succeed([]) }),
             fakeCakeSessionRuntimes(),
             Layer.mock(VsCodeServer, {
               leaseFor: () => undefined,

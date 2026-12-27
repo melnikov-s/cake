@@ -54,7 +54,6 @@ const savedSession = (key: string, draft: string) => ({
             {
               draftStore: store({ text: draft, attachments: [], annotations: [] }),
               deliveryStore: store(),
-              pendingSessionDraftStore: store(),
             },
           ),
           chatStore: store(

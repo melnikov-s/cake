@@ -56,7 +56,7 @@ export function withoutUntouchedProjectSessions(snapshot: StoreSnapshot) {
     children.sessions = children.sessions.filter((session) => session && !isUntouched(session));
 }
 
-/** Keep the on-disk shape shared with Saved Draft extraction and fork-preview filtering. */
+/** Keep the on-disk shape shared with fork-preview filtering. */
 export function serializeParkedProjectSessions(snapshot: StoreSnapshot) {
   const registry = registryOf(snapshot);
   const state = registry?.state;

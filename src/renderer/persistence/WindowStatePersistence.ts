@@ -1,7 +1,6 @@
 import { onSnapshot, toSnapshot, type Store, type StoreSnapshot } from "r-state-tree";
 import type { JsonValue } from "../../contracts/serialization/json-contract";
 import type { Client } from "../client/Client";
-import { extractSavedDrafts } from "../../contracts/project-sessions/saved-draft-extraction";
 import { RootStore } from "../stores/RootStore";
 import { withoutSessionForkPreviews } from "./session-fork-preview-snapshot";
 import {
@@ -29,7 +28,6 @@ export class WindowStatePersistence implements Disposable {
   constructor(
     private readonly client: Client,
     private readonly reportError: (error: unknown) => void,
-    private readonly savedDraftsReady = false,
   ) {}
 
   observe(root: Store) {
@@ -95,11 +93,7 @@ export class WindowStatePersistence implements Disposable {
         root.sessionLayoutStore.history,
       );
     }
-    // After migration commits, this window persists only unsent navigation/composer state.
-    const windowSnapshot = this.savedDraftsReady
-      ? extractSavedDrafts(snapshot).windowSnapshot
-      : snapshot;
-    return { snapshot: windowSnapshot, content: JSON.stringify(windowSnapshot) };
+    return { snapshot, content: JSON.stringify(snapshot) };
   }
 
   private enqueue(root: Store) {

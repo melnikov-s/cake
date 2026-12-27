@@ -236,7 +236,7 @@ model summary.
 
 Maintenance acquisition may load resolved history in an available checkout, but
 skips legacy child-resolution migration and never restores a retired worktree.
-Drafts and retired/missing checkouts return unavailable. No direct JSONL rewrites,
+Retired/missing checkouts return unavailable. No direct JSONL rewrites,
 history deletion, session resolution, or to-do mutations are involved.
 
 ## Special commands

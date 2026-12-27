@@ -110,7 +110,6 @@ async function fixture(additionalChild = false) {
               {
                 draftStore: store({ text: "", attachments: [], annotations: [] }),
                 deliveryStore: store(),
-                pendingSessionDraftStore: store(),
               },
             ),
             chatStore: store(

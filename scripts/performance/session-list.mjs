@@ -21,7 +21,6 @@ import {
 } from "../../src/services/pi/runtime/session-discovery";
 import { ProjectSessionConfiguration } from "../../src/services/project-sessions/ProjectSessionConfiguration";
 import { ApplicationState } from "../../src/services/storage/ApplicationState";
-import { SavedDraftStorage } from "../../src/services/storage/SavedDraftStorage";
 import { TaskInputStorage } from "../../src/services/storage/TaskInputStorage";
 import { SessionArchiveStorage } from "../../src/services/storage/SessionArchiveStorage";
 import { makeSessionArchiveStorageLive } from "../../src/services/storage/SessionArchiveStorageLive";
@@ -223,7 +222,6 @@ try {
     Layer.mock(ManagedWorktrees, {
       records: () => timed("worktreeReads", Effect.succeed(records)),
     }),
-    Layer.mock(SavedDraftStorage, { list: () => timed("draftReads", Effect.succeed([])) }),
     Layer.mock(TaskInputStorage, { isRecipient: () => Effect.succeed(false) }),
     makeSessionFamilyStorageLive(familyFile).pipe(Layer.provide(storagePlatform)),
     measuredArchive,

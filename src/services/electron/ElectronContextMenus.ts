@@ -228,12 +228,11 @@ export const makeElectronContextMenus = (options: ElectronContextMenuOptions) =>
                 { label: "Rename", click: () => finish("rename") },
                 copyId,
               ];
-              const movePurpose: MenuItemConstructorOptions[] =
-                request.permanent || request.draft
-                  ? []
-                  : request.delegated
-                    ? [{ label: "Move to My sessions", click: () => finish("move-to-user") }]
-                    : [{ label: "Move to Delegated", click: () => finish("move-to-delegated") }];
+              const movePurpose: MenuItemConstructorOptions[] = request.permanent
+                ? []
+                : request.delegated
+                  ? [{ label: "Move to My sessions", click: () => finish("move-to-user") }]
+                  : [{ label: "Move to Delegated", click: () => finish("move-to-delegated") }];
               const sessionItems: MenuItemConstructorOptions[] = [
                 ...movePurpose,
                 ...(request.permanent
@@ -250,37 +249,30 @@ export const makeElectronContextMenus = (options: ElectronContextMenuOptions) =>
                       },
                       copyId,
                     ]
-                  : request.draft
+                  : request.resolved
                     ? [
-                        ...activeItems,
+                        { label: "Unresolve", click: () => finish("unresolve") },
+                        copyId,
                         ...(request.familyChild
                           ? []
-                          : [{ label: "Delete", click: () => finish("delete") }]),
+                          : [
+                              { type: "separator" as const },
+                              { label: "Delete", click: () => finish("delete") },
+                            ]),
                       ]
-                    : request.resolved
-                      ? [
-                          { label: "Unresolve", click: () => finish("unresolve") },
-                          copyId,
-                          ...(request.familyChild
-                            ? []
-                            : [
-                                { type: "separator" as const },
-                                { label: "Delete", click: () => finish("delete") },
-                              ]),
-                        ]
-                      : [
-                          ...(request.canReview
-                            ? [
-                                ...sessionReviewMenuItems.map(({ label, action }) => ({
-                                  label,
-                                  click: () => finish(action),
-                                })),
-                                { type: "separator" as const },
-                              ]
-                            : []),
-                          ...activeItems,
-                          { label: "Resolve", click: () => finish("resolve") },
-                        ]),
+                    : [
+                        ...(request.canReview
+                          ? [
+                              ...sessionReviewMenuItems.map(({ label, action }) => ({
+                                label,
+                                click: () => finish(action),
+                              })),
+                              { type: "separator" as const },
+                            ]
+                          : []),
+                        ...activeItems,
+                        { label: "Resolve", click: () => finish("resolve") },
+                      ]),
               ];
               const menu = Menu.buildFromTemplate(
                 request.recent

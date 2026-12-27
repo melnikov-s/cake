@@ -5,7 +5,6 @@ import { StoreProvider } from "r-state-tree/react";
 import { toSnapshot, type StoreSnapshot } from "r-state-tree";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Attachment } from "../../../src/contracts/conversations/session-contract";
-import type { SavedDraft } from "../../../src/contracts/project-sessions/saved-draft-data";
 import type { Client } from "../../../src/renderer/client/Client";
 import { Chat } from "../../../src/renderer/components/chat";
 import { ToastHost } from "../../../src/renderer/components/toast-host";
@@ -48,22 +47,6 @@ const annotation: Attachment = {
     },
   ],
 };
-const savedDraft: SavedDraft = {
-  sessionId: destinationId,
-  projectPath: "/project",
-  workingDirectory: "/project",
-  title: "Saved destination",
-  text: "Saved text",
-  attachments: [note],
-  labelIds: [],
-  resolved: false,
-  revision: 1,
-  createdAt: "2026-01-01T00:00:00.000Z",
-  modifiedAt: "2026-01-01T00:00:00.000Z",
-  status: "saved",
-  configuration: { provider: "openai", modelId: "gpt-5", thinkingLevel: "high", fastMode: false },
-};
-
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
@@ -84,10 +67,7 @@ function setup(
     embedded?: boolean;
     snapshot?: StoreSnapshot;
     save?: () => Promise<void>;
-    saved?: SavedDraft;
     anotherProject?: boolean;
-    create?: () => Promise<void>;
-    update?: (record: SavedDraft) => Promise<SavedDraft>;
     attachments?: Attachment[];
     queued?: boolean;
     withdraw?: () => Promise<void>;
@@ -97,18 +77,6 @@ function setup(
   const prompt = vi.fn(async () => {
     throw new Error("Moving must never send");
   });
-  const createDraft = vi.fn(
-    async (input: Parameters<Client["savedDrafts"]["create"]>[0]): Promise<SavedDraft> => {
-      await options.create?.();
-      return {
-        ...savedDraft,
-        ...input,
-        sessionId: input.sessionId ?? crypto.randomUUID(),
-        labelIds: input.labelIds ?? [],
-        workingDirectory: input.projectPath,
-      };
-    },
-  );
   const showMenu = vi.fn(async () => "move-draft" as const);
   const queued = queuePart(1, "Wrong queue", { attachments: [image, note, annotation, context] });
   let revision = 1;
@@ -134,7 +102,7 @@ function setup(
       projectRecord({ path: "/project", name: "Project" }),
       ...(options.anotherProject ? [projectRecord({ path: "/other", name: "Other" })] : []),
     ],
-    sessions: [sourceId, ...(options.saved ? [] : [destinationId])].map((sessionId) =>
+    sessions: [sourceId, destinationId].map((sessionId) =>
       sessionSummary({ sessionId, projectPath: "/project" }),
     ),
     flushWindowState: async () => {
@@ -144,21 +112,14 @@ function setup(
     client: {
       electron: { showComposerContextMenu: showMenu },
       sessionChats: { prompt, removeQueuedMessage: withdraw, updateQueuedMessage: updateQueued },
-      savedDrafts: {
-        create: createDraft,
-        list: async () => (options.saved ? [options.saved] : []),
-        update: async (record) =>
-          options.update ? options.update(record) : { ...record, revision: record.revision + 1 },
-      },
     },
   });
   const root = fixture.root;
-  if (options.saved) root.sessionRegistry.pendingSessions.applySavedDraftSnapshot([options.saved]);
   const source = root.sessionRegistry.load(sourceId, "/project").conversationSessionStore;
   const destination =
     root.sessionRegistry.findSession(destinationId)?.conversationSessionStore ??
     root.sessionRegistry.load(destinationId, "/project").conversationSessionStore;
-  for (const id of [sourceId, ...(options.saved ? [] : [destinationId])])
+  for (const id of [sourceId, destinationId])
     applyConversationUpdate(fixture.models.projectConversation(id, "/project"), {
       _tag: "Snapshot",
       revision: 1,
@@ -199,7 +160,6 @@ function setup(
     snapshots,
     prompt,
     showMenu,
-    createDraft,
     withdraw,
     updateQueued,
     queued,
@@ -249,7 +209,7 @@ async function expandProjectWithoutSelection(picker: HTMLElement) {
 }
 
 describe("move draft to a new session", () => {
-  it("creates a durable draft in the chosen project by keyboard without sending or reusing a draft, and supports Undo", async () => {
+  it("moves everything to an unsent session in the chosen project by keyboard, saves it, and supports Undo", async () => {
     using fixture = setup({ anotherProject: true });
     const source = fixture.source.composerStore.draftStore;
     const text = source.text;
@@ -264,57 +224,64 @@ describe("move draft to a new session", () => {
     add.focus();
     await fixture.user.keyboard("{Enter}");
     await screen.findByText("Draft moved");
-    expect(fixture.createDraft).toHaveBeenCalledTimes(1);
-    const created = await fixture.createDraft.mock.results[0]!.value;
-    expect(created.sessionId).not.toBe(sourceId);
-    expect(created.sessionId).not.toBe(destinationId);
-    expect(created).toMatchObject({ projectPath: "/other", text });
-    expect(created.attachments).toHaveLength(attachments.length);
-    expect(created.attachments).toEqual(expect.arrayContaining(attachments));
-    expect(fixture.root.appShellStore.activeConversation).toEqual({
-      kind: "project-session",
-      sessionId: created.sessionId,
-    });
-    const pending = fixture.root.sessionRegistry.pendingSessions;
-    expect(pending.savedRecord(created.sessionId)).toMatchObject({
-      projectPath: "/other",
-      status: "saved",
-      text,
-    });
+    const createdId = fixture.root.appShellStore.activeConversation!.sessionId;
+    expect([sourceId, destinationId]).not.toContain(createdId);
+    const created = fixture.root.sessionRegistry.findSession(createdId)!;
+    expect(created.workspacePath).toBe("/other");
+    expect(fixture.root.sessionRegistry.pendingSessions.isStaged(createdId)).toBe(true);
+    const target = created.conversationSessionStore.composerStore.draftStore;
+    expect(target.text).toBe(text);
+    expect(target.submissionAttachments).toHaveLength(attachments.length);
+    expect(target.submissionAttachments).toEqual(expect.arrayContaining(attachments));
     expect(source.hasContent).toBe(false);
     expect(fixture.input("Destination").value).toBe("Existing draft");
     expect(fixture.prompt).not.toHaveBeenCalled();
+
+    // Reopening the window from the last save brings the moved message back.
+    {
+      using reopened = createRendererStoreFixture({
+        snapshot: fixture.snapshots.at(-1),
+        projects: [projectRecord({ path: "/other", name: "Other" })],
+      });
+      const restored = reopened.root.sessionRegistry.findSession(createdId)!;
+      const draft = restored.conversationSessionStore.composerStore.draftStore;
+      expect(restored.workspacePath).toBe("/other");
+      expect(draft.text).toBe(text);
+      expect(draft.submissionAttachments).toEqual(expect.arrayContaining(attachments));
+    }
+
     await fixture.user.click(screen.getByRole("button", { name: "Undo" }));
     await screen.findByText("Draft restored. Nothing was sent.");
     expect(source.text).toBe(text);
     expect(source.submissionAttachments).toEqual(attachments);
-    expect(pending.savedRecord(created.sessionId)).toMatchObject({
-      text: "",
-      attachments: [],
-      status: "saved",
-    });
+    expect(target.hasContent).toBe(false);
+    expect(fixture.prompt).not.toHaveBeenCalled();
   });
 
-  it("keeps the complete source draft when creating the new destination fails", async () => {
+  it("keeps the complete source draft and adds no session when saving the new one fails", async () => {
     using fixture = setup({
-      create: async () => {
-        throw new Error("Creation failed");
+      save: async () => {
+        throw new Error("Disk full");
       },
     });
     const source = fixture.source.composerStore.draftStore;
     const before = toSnapshot(source);
+    const sessions = toSnapshot(fixture.root.sessionRegistry)?.state;
     fireEvent.contextMenu(fixture.input("Source"));
     const picker = await screen.findByRole("dialog", { name: "Move draft to session" });
     await fixture.user.click(
       within(picker).getByRole("button", { name: "Move draft to a new session in Project" }),
     );
-    await screen.findByText("Creation failed");
+    await screen.findByText("Disk full");
     expect(toSnapshot(source)).toEqual(before);
+    expect(toSnapshot(fixture.root.sessionRegistry)?.state).toEqual(sessions);
+    expect(toSnapshot(fixture.root.sessionRegistry.pendingSessions)?.state?.sessionsById).toEqual(
+      {},
+    );
     expect(fixture.root.appShellStore.activeConversation).toEqual({
       kind: "project-session",
       sessionId: sourceId,
     });
-    expect(fixture.snapshots).toHaveLength(0);
     expect(fixture.prompt).not.toHaveBeenCalled();
   });
 });
@@ -362,7 +329,7 @@ describe.each([false, true])("move draft (embedded=%s)", (embedded) => {
   });
 });
 
-it("expires the move's Undo toast without reverting or sending the saved draft", async () => {
+it("expires the move's Undo toast without reverting or sending the moved draft", async () => {
   vi.useFakeTimers();
   using fixture = setup();
   await act(() =>
@@ -471,53 +438,6 @@ it("warns about failed source cleanup only after the destination is durably save
   await screen.findByText(/Destination saved. Source cleanup could not be saved/);
   expect(fixture.input("Destination").value).toContain("Move me");
   expect(screen.getByRole("button", { name: "Undo" })).toBeDefined();
-});
-
-it("appends to an authoritative Saved Draft plus its live composer without changing settings, and restores both on Undo", async () => {
-  const update = vi.fn(async (record: SavedDraft) => ({
-    ...record,
-    revision: record.revision + 1,
-  }));
-  using fixture = setup({ saved: savedDraft, update });
-  await fixture.move();
-  await screen.findByText("Draft moved");
-  expect(update.mock.calls[0]![0]).toMatchObject({
-    text: "Saved text\n\nExisting draft\n\nMove me\nScreenshot.png\n1. Fix this button",
-    configuration: savedDraft.configuration,
-    attachments: [
-      note,
-      { kind: "text", name: "Existing context", text: "Keep me" },
-      context,
-      image,
-      note,
-      annotation,
-    ],
-  });
-  expect(fixture.destination.composerStore.draftStore.text).toBe("");
-  expect(fixture.root.sessionRegistry.pendingSessions.savedRecord(destinationId)?.text).toContain(
-    "Saved text\n\nExisting draft",
-  );
-  await fixture.user.click(screen.getByRole("button", { name: "Undo" }));
-  await screen.findByText("Draft restored. Nothing was sent.");
-  expect(update.mock.calls[1]![0]).toMatchObject({
-    text: "Saved text",
-    attachments: [note],
-    configuration: savedDraft.configuration,
-  });
-  expect(fixture.destination.composerStore.draftStore.text).toBe("Existing draft");
-});
-
-it("keeps the source if a Saved Draft revision update fails", async () => {
-  using fixture = setup({
-    saved: savedDraft,
-    update: async () => {
-      throw new Error("Draft revision conflict");
-    },
-  });
-  await fixture.move();
-  await screen.findByText("Draft revision conflict");
-  expect(fixture.input("Source").value).toContain("Move me");
-  expect(fixture.destination.composerStore.draftStore.text).toBe("Existing draft");
 });
 
 it("moves an attachment-only draft without adding a spurious blank line", async () => {
@@ -742,22 +662,6 @@ describe("forward from the queued-message editor", () => {
       image,
     );
     expect(fixture.source.chatStore.queuedPrompts).toEqual([]);
-  });
-
-  it("uses revision-checked Saved Draft destination persistence", async () => {
-    const update = vi.fn(async (record: SavedDraft) => ({
-      ...record,
-      revision: record.revision + 1,
-    }));
-    using fixture = setup({ queued: true, saved: savedDraft, update });
-    await fixture.editQueue();
-    await fixture.forwardQueue();
-    await waitFor(() => expect(update).toHaveBeenCalledOnce());
-    expect(update).toHaveBeenCalledWith(
-      expect.objectContaining({ text: "Saved text\n\nExisting draft\n\nWrong queue", revision: 1 }),
-    );
-    expect(fixture.source.chatStore.queuedPrompts).toEqual([]);
-    expect(fixture.destination.composerStore.draftStore.text).toBe("");
   });
 });
 

@@ -130,13 +130,12 @@ export class SidebarStore extends Store<SidebarStoreProps> {
     familyChild?: boolean,
   ) {
     const session = this.props.catalog.find(sessionId);
-    const canReview = Boolean(session && !session.pending && !session.draft && !resolved);
+    const canReview = Boolean(session && !session.pending && !resolved);
     const result = await this.electron.showSessionContextMenu({
       sessionId,
       x,
       y,
       resolved,
-      draft: session?.draft === true,
       delegated: session?.purpose === "delegated",
       unread,
       familyChild,

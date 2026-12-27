@@ -74,7 +74,8 @@ export interface WorktreePillProps {
   isFamilyChild?: boolean;
   /** Pull-request projects never merge through Cake; their sessions resolve instead. */
   landing?: "merge" | "pull-request";
-  configurationMode?: "new-session" | "activate-draft" | "edit-draft";
+  /** An unsent session, which still chooses its checkout. */
+  configuring?: boolean;
   onConfigured(): void;
   header?: ReactNode;
   /** What the session runs on; absent for Pi. */
@@ -97,7 +98,7 @@ export const WorktreePill = observer(function WorktreePill({
   resolved = false,
   isFamilyChild = false,
   landing = "merge",
-  configurationMode,
+  configuring = false,
   onConfigured,
   header,
   integration,
@@ -111,7 +112,7 @@ export const WorktreePill = observer(function WorktreePill({
   const { anchor: tooltipAnchor, hide: hideTooltip, show: showTooltip } = useTooltip();
   const choice = creation.choice(sessionId);
   // Session-start choices are the only surface that needs the full worktree candidate list.
-  const candidates = configurationMode ? creation.candidates(projectPath) : [];
+  const candidates = configuring ? creation.candidates(projectPath) : [];
   const status = actions.status;
   const busy = actions.isBusy || actions.stalled || creation.isPreparing(sessionId);
 
@@ -147,24 +148,6 @@ export const WorktreePill = observer(function WorktreePill({
       </ComposerCap>
     );
 
-  const draftChoice = configurationMode && configurationMode !== "activate-draft" && (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
-      disabled={busy}
-      aria-label="Draft"
-      aria-pressed={choice.kind === "draft"}
-      className={cn(
-        "ml-auto flex h-7.5 shrink-0 items-center rounded-lg bg-transparent px-2 text-xs font-normal text-muted-foreground shadow-none hover:bg-muted hover:text-foreground",
-        choice.kind === "draft" && "bg-muted text-foreground",
-      )}
-      onClick={() => choose({ kind: "draft" })}
-    >
-      Draft
-    </Button>
-  );
-
   // The agent's workspace lives in the cloud: no local branch, checkout or landing controls.
   if (cloudWorkspace !== undefined)
     return (
@@ -181,12 +164,11 @@ export const WorktreePill = observer(function WorktreePill({
             url={cloudWorkspaceUrl}
           />
           {sessionStatus}
-          {draftChoice}
         </div>
       </ComposerCap>
     );
 
-  if (configurationMode) {
+  if (configuring) {
     const selectedExisting =
       choice.kind === "reuse"
         ? candidates.find((record) => record.worktreePath === choice.worktreePath)
@@ -274,7 +256,6 @@ export const WorktreePill = observer(function WorktreePill({
           </PopoverContent>
         </Popover>
         {sessionStatus}
-        {draftChoice}
       </ComposerCap>
     );
   }

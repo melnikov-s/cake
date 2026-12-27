@@ -13,16 +13,14 @@ import type {
 } from "../../contracts/conversations/session-contract";
 import { compareSessionSummariesForSidebar } from "../../utils/session-summary-order";
 import { describeError } from "../lib/error-details";
+import type { CakeChatSummary } from "../../contracts/cake-chats/cake-chat-data";
 import type { CakeChatCatalog } from "../models/CakeChatCatalog";
 import type { ArtifactCatalog } from "../models/ArtifactCatalog";
 import type { Conversation } from "../models/Conversation";
 import type { CakeChatControls } from "../models/CakeChatControls";
 import type { SubagentCatalog } from "../models/SubagentCatalog";
 import type { DiscussionCatalog } from "../models/DiscussionCatalog";
-import {
-  CakeChatPendingSessionsStore,
-  type CakeChatSummaryProjection,
-} from "./CakeChatPendingSessionsStore";
+import { CakeChatPendingSessionsStore } from "./CakeChatPendingSessionsStore";
 import { CakeChatRegistryStore } from "./CakeChatRegistryStore";
 import { ClientContext } from "./context/ClientContext";
 import { HostConnectionContext } from "./context/HostConnectionContext";
@@ -133,8 +131,8 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
     return this.props.catalog.resolvedHasMore;
   }
 
-  get summaries(): readonly CakeChatSummaryProjection[] {
-    const authoritative: CakeChatSummaryProjection[] = [...this.props.catalog.sessions];
+  get summaries(): readonly CakeChatSummary[] {
+    const authoritative: CakeChatSummary[] = [...this.props.catalog.sessions];
     const authoritativeIds = new Set(authoritative.map((session) => session.sessionId));
     authoritative.push(
       ...this.pendingSessions.summaries.filter(
@@ -220,7 +218,6 @@ export class CakeChatCollectionStore extends Store<CakeChatCollectionStoreProps>
           x,
           y,
           resolved: false,
-          draft: false,
           permanent: true,
           unread:
             sessionId !== CAKE_CHAT_SESSION_ID ||

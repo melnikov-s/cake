@@ -23,10 +23,6 @@ export interface RuntimeOperationApi {
   compact(instructions?: string): Promise<JsonValue>;
   rename(title: string): Promise<JsonValue>;
   createSession(input: ProjectSessionCreateInput, signal: AbortSignal): Promise<JsonValue>;
-  createDraftSession(
-    input: { name: string; initialPrompt: string; model?: CakeModelSelection },
-    signal: AbortSignal,
-  ): Promise<JsonValue>;
   createChildSession(
     input: {
       title: string;

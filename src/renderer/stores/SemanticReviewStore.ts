@@ -110,7 +110,6 @@ export class SemanticReviewStore extends Store<SemanticReviewStoreProps> {
         !target ||
         target.sessionId !== sessionId ||
         target.resolved ||
-        target.draft ||
         target.pending ||
         catalog.resolutionState(sessionId) === true ||
         registry.isForkPreview(sessionId)

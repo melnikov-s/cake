@@ -52,7 +52,7 @@ saved then still show it. Those with an exact source load the original from ther
 Routing, correlation and durable report receipts are the same for every session. Backend session
 creation passes selected input grants
 directly to recipient admission without depending on a renderer lookup. Protection follows supported cross-session sends,
-Project-local independent sessions, drafts, family children and forks, which can name the files.
+Project-local independent sessions, family children and forks, which can name the files.
 This does not automatically grant descendants access to the original references.
 
 ## Discovery and explicit inspection

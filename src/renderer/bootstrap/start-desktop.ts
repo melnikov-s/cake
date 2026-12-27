@@ -26,10 +26,8 @@ import {
 } from "../observers";
 import { observeDesktopSharing } from "../observers/desktop-sharing";
 import { observeDictation } from "../observers/dictation";
-import { observeSavedDrafts } from "../observers/saved-drafts";
 import { observeSignedInBrowsers } from "../observers/signed-in-browsers";
 import { observeSpeechOutput } from "../observers/speech-output";
-import { migrateSavedDrafts } from "../persistence/migrate-saved-drafts";
 import { storeSnapshotSchema } from "../persistence/StoreSnapshot";
 import { WindowStatePersistence } from "../persistence/WindowStatePersistence";
 import { makeRemoteRuntime, makeRuntime, type Runtime } from "../runtime";
@@ -122,7 +120,6 @@ async function mountDesktop(
 ) {
   const projection = RootProjection.create();
   let hydrationError: unknown;
-  let savedDraftsReady = false;
   let windowStateReady = false;
   rendererStartupTiming("window-state-load-start");
   const loadedWindow = await client.windowState.load().catch((error: unknown) => {
@@ -134,13 +131,8 @@ async function mountDesktop(
   if (loadedWindow !== undefined)
     try {
       // Missing storage returns a valid empty snapshot. A failed load/decode must not
-      // authorize migration writes or replacement of a recoverable document with defaults.
+      // authorize replacement of a recoverable document with defaults.
       snapshot = Schema.decodeUnknownSync(storeSnapshotSchema)(loadedWindow);
-      if (!overlay) {
-        const migratedWindow = await migrateSavedDrafts(client, loadedWindow);
-        snapshot = Schema.decodeUnknownSync(storeSnapshotSchema)(migratedWindow);
-        savedDraftsReady = true;
-      }
       windowStateReady = true;
     } catch (error) {
       hydrationError = error;
@@ -186,15 +178,12 @@ async function mountDesktop(
   const persistence =
     overlay || !windowStateReady
       ? undefined
-      : new WindowStatePersistence(
-          client,
-          (error) =>
-            rootStore.toastStore.show({
-              tone: "error",
-              title: "Window state could not be saved",
-              message: error instanceof Error ? error.message : String(error),
-            }),
-          savedDraftsReady,
+      : new WindowStatePersistence(client, (error) =>
+          rootStore.toastStore.show({
+            tone: "error",
+            title: "Window state could not be saved",
+            message: error instanceof Error ? error.message : String(error),
+          }),
         );
   persistenceRef.current = persistence;
   persistence?.observe(rootStore);
@@ -209,23 +198,6 @@ async function mountDesktop(
   const stopObservingModels = observeModels(runtime, projection, rootStore);
   const stopObservingEvents = observeEvents(runtime, projection, rootStore);
   rendererStartupTiming("model-observers-end");
-  rendererStartupTiming("saved-drafts-observe-start");
-  const stopObservingSavedDrafts = observeSavedDrafts(
-    runtime,
-    (records) => {
-      rootStore.sessionRegistry.pendingSessions.applySavedDraftSnapshot(records);
-      rendererStartupTiming("saved-drafts-initial-received");
-    },
-    (error) =>
-      rootStore.toastStore.show({
-        tone: "warning",
-        title: "Saved Draft updates disconnected",
-        message: error instanceof Error ? error.message : String(error),
-      }),
-  );
-  // Saved Draft observation is current-first and already reconciles interrupted claims.
-  // A second startup list duplicated that work and unnecessarily gated app controls.
-  // Navigation and persisted composer drafts were hydrated before mounting the Store.
   rendererStartupTiming("app-controls-start");
   void (overlay ? startCakeChatOverlay(rootStore) : rootStore.initialize())
     .then(() => rendererStartupTiming("app-controls-end"))
@@ -292,7 +264,6 @@ async function mountDesktop(
       stopObservingEvents();
       stopObservingDictation();
       stopObservingSpeech();
-      stopObservingSavedDrafts();
       stopObservingVsCodeState();
       stopObservingAgentAvailability();
       stopObservingSourceUpdate();

@@ -216,7 +216,6 @@ interface ElectronCommands {
       x: number;
       y: number;
       resolved: boolean;
-      draft: boolean;
       unread?: boolean;
       familyChild?: boolean;
       delegated?: boolean;
@@ -795,7 +794,6 @@ export interface Client {
   readonly projectSessions: CommandGroup<CakeIpcClientService["projectSessions"]>;
   readonly projectWorkflow: CommandGroup<CakeIpcClientService["projectWorkflow"]>;
   readonly projectTodos: CommandGroup<CakeIpcClientService["projectTodos"]>;
-  readonly savedDrafts: CommandGroup<CakeIpcClientService["savedDrafts"]>;
   readonly scheduledMessages: CommandGroup<CakeIpcClientService["scheduledMessages"]>;
   readonly automations: CommandGroup<CakeIpcClientService["automations"]>;
   readonly cakeChats: CommandGroup<CakeIpcClientService["cakeChats"]>;

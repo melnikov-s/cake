@@ -8,7 +8,7 @@ import { inMessage } from "./message-queries";
 
 afterEach(cleanup);
 
-// Existing composer/delivery/queue/command/saved-draft workflows own their
+// Existing composer/delivery/queue/command workflows own their
 // journeys. This is the remaining in-place canonical PartUpdated regression,
 // not proof of native keyboard input or selection behavior.
 describe("Composer input projection workflow", () => {

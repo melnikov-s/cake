@@ -65,9 +65,6 @@ projection lifetime are distinct.
 | Window selection, layout, unsent composer input, workflow presentation   | Cake renderer/window storage                | Presentation state is separate from domain facts                                     |
 | Interviews                                                               | Active Pi tool call and interview contracts | One validated response or cancellation; session-owned form state, not an artifact    |
 
-Explicitly saved Draft records are shared backend data, distinct from client-owned
-[unsent composer input](./README.md#saved-drafts-and-unsent-input).
-
 Do not mutate Pi JSONL with ad hoc file operations, reconstruct Pi state into a
 competing domain model, or make a Project Session-shaped shadow payload. Main
 keeps related facts in focused authorities. The renderer joins only the

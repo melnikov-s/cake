@@ -63,15 +63,6 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
   async renameSession(sessionId: string, name: string) {
     const title = name.trim().slice(0, SESSION_TITLE_MAX_LENGTH);
     if (!title || this.signal.aborted) return;
-    if (this.pending.savedRecord(sessionId)?.status === "activating") return;
-    if (this.pending.isDraft(sessionId)) {
-      try {
-        await this.pending.updateSavedMetadata(sessionId, { title });
-      } catch (error) {
-        if (!this.signal.aborted) this.props.reportError(error);
-      }
-      return;
-    }
     if (this.pending.isTemporary(sessionId)) {
       this.pending.conversation(sessionId)?.setName(title);
       return;
@@ -95,12 +86,6 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
     const session =
       this.props.catalog.find(sessionId) ?? this.props.catalog.backgroundSession(sessionId);
     if (!session || this.signal.aborted) return false;
-    if (this.pending.savedRecord(sessionId)?.status === "activating") return false;
-    if (this.pending.isDraft(sessionId)) {
-      if (!resolved || !(await this.deleteSession(sessionId))) return false;
-      await onResolved?.([sessionId]);
-      return !this.signal.aborted;
-    }
     if (resolved && this.pending.isTemporary(sessionId)) {
       this.registry.removeSession(sessionId);
       await onResolved?.([sessionId]);
@@ -211,7 +196,6 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
         ? this.props.catalog.projectPathFor(pendingSession.workspacePath)
         : undefined);
     if (!projectPath || session?.resolved || this.signal.aborted) return false;
-    if (this.pending.savedRecord(sessionId)?.status === "activating") return false;
     if (this.transitioningSessionIds.has(sessionId)) return false;
     const project = this.projects.find(projectPath);
     if (!project) return false;
@@ -225,12 +209,6 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
 
     this.transitioningSessionIds.add(sessionId);
     try {
-      if (this.pending.isDraft(sessionId)) {
-        await this.pending.updateSavedMetadata(sessionId, {
-          labelIds: [...labelIds],
-        });
-        return !this.signal.aborted;
-      }
       if (this.pending.isTemporary(sessionId)) {
         await this.pending.setLabels(sessionId, labelIds);
         return !this.signal.aborted;
@@ -252,7 +230,6 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
   async deleteSession(sessionId: string) {
     if (this.signal.aborted) return false;
     try {
-      if (this.pending.isDraft(sessionId)) return await this.pending.deleteDraft(sessionId);
       if (!this.props.catalog.find(sessionId)?.resolved) return false;
       await this.client.workspaces.deleteSession(sessionId, { signal: this.signal });
       if (this.signal.aborted) return false;

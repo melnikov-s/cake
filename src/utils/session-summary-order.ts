@@ -30,11 +30,10 @@ export function compareSessionSummariesByCreation(
 interface OrderableSessionSummary {
   purpose?: SessionPurpose;
   modifiedAt: string;
-  draft?: boolean;
   working?: boolean;
 }
 
-/** Working sessions lead; idle drafts remain pinned within the non-working lane. */
+/** Working sessions lead the rest. */
 export function compareSessionSummariesForSidebar(
   left: OrderableSessionSummary,
   right: OrderableSessionSummary,
@@ -42,16 +41,14 @@ export function compareSessionSummariesForSidebar(
   const purposeOrder = compareSessionPurposes(left, right);
   if (purposeOrder) return purposeOrder;
   if (Boolean(left.working) !== Boolean(right.working)) return left.working ? -1 : 1;
-  if (Boolean(left.draft) !== Boolean(right.draft)) return left.draft ? -1 : 1;
   return compareSessionSummariesByActivity(left, right);
 }
 
 /** Archive paging and display share the same purpose-independent date order. */
 export function compareResolvedSessionSummaries(
-  left: SessionCreationOrder & Pick<OrderableSessionSummary, "draft" | "modifiedAt">,
-  right: SessionCreationOrder & Pick<OrderableSessionSummary, "draft" | "modifiedAt">,
+  left: SessionCreationOrder & Pick<OrderableSessionSummary, "modifiedAt">,
+  right: SessionCreationOrder & Pick<OrderableSessionSummary, "modifiedAt">,
 ): number {
-  if (Boolean(left.draft) !== Boolean(right.draft)) return left.draft ? -1 : 1;
   return compareSessionSummariesByActivity(left, right) || compareCreationOrder(left, right);
 }
 

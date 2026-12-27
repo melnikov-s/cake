@@ -71,7 +71,7 @@ export type CakeModelChoice = typeof CakeModelChoice.Type;
 
 /**
  * Which launch path is resolving a model. An omitted model on a `session` launch (sessions,
- * drafts, children, workflow agents, and Project Session subagents) uses the default preset;
+ * children, workflow agents, and Project Session subagents) uses the default preset;
  * on a Cake Chat `subagent` launch it follows the catalog's `subagentDefaultModel` setting
  * (absent means `inherit`).
  */

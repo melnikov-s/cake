@@ -181,8 +181,7 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
             {part.entryId &&
               behavior.store.nativeControls &&
               behavior.store.transcriptInteraction.canToggleUserMessageMarkdown &&
-              !hasArtifactReference &&
-              !part.draft && (
+              !hasArtifactReference && (
                 <IconButton
                   tooltip={
                     userMessageRendersAsMarkdown ? "Render as plain text" : "Render as Markdown"
@@ -207,7 +206,7 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
                   <MarkdownIcon />
                 </IconButton>
               )}
-            {part.entryId && behavior.onTree && !part.draft && (
+            {part.entryId && behavior.onTree && (
               <IconButton
                 tooltip="Continue here in session tree"
                 ariaLabel="Continue from message in session tree"

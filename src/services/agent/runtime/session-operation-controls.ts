@@ -21,7 +21,6 @@ export function sessionOperationControls(
   RuntimeOperationApi,
   | "resolveModelSelection"
   | "createSession"
-  | "createDraftSession"
   | "createChildSession"
   | "pendingMessages"
   | "reorderPendingMessage"
@@ -44,14 +43,6 @@ export function sessionOperationControls(
       if (!options.currentSessionControl?.createSession)
         throw new Error("This Cake runtime cannot create project sessions");
       return options.currentSessionControl.createSession(
-        { ...input, model: resolveModelSelection(input.model) },
-        signal,
-      );
-    },
-    async createDraftSession(input, signal) {
-      if (!options.currentSessionControl?.createDraftSession)
-        throw new Error("This Cake runtime cannot create project draft sessions");
-      return options.currentSessionControl.createDraftSession(
         { ...input, model: resolveModelSelection(input.model) },
         signal,
       );

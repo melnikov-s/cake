@@ -8,7 +8,6 @@ import {
 import { composePresetPrompt } from "../../../src/contracts/model-presets/preset-context";
 import { ModelPreset } from "../../../src/contracts/application/application-data";
 import { SessionChatConfiguration } from "../../../src/contracts/conversations/conversation-data";
-import { SavedDraftConfiguration } from "../../../src/contracts/project-sessions/saved-draft-data";
 import { ExplicitCakeModelSelection } from "../../../src/contracts/model-presets/cake-model-selection";
 import { createCakeSessionRuntimeConfigurationState } from "../../../src/services/pi/runtime/cake-session-runtime-configuration";
 
@@ -28,16 +27,12 @@ describe("preset context", () => {
     expect(composePresetPrompt(firstPrompt, undefined).trimEnd()).toBe(base);
     expect(composePresetPrompt(base, undefined)).toBe(base);
   });
-  it("decodes older presets/configurations and retains context through RPC and saved drafts", () => {
+  it("decodes older presets/configurations and retains context through RPC", () => {
     const model = { provider: "openai", modelId: "gpt-5", thinkingLevel: "off", fastMode: false };
     expect(
       Schema.decodeUnknownSync(ModelPreset)({ ...model, id: first.id, name: "Old" }).promptFile,
     ).toBeUndefined();
-    for (const schema of [
-      SessionChatConfiguration,
-      SavedDraftConfiguration,
-      ExplicitCakeModelSelection,
-    ]) {
+    for (const schema of [SessionChatConfiguration, ExplicitCakeModelSelection]) {
       expect(Schema.decodeUnknownSync(schema)(model).preset).toBeUndefined();
       expect(Schema.decodeUnknownSync(schema)({ ...model, preset: first }).preset).toEqual(first);
     }

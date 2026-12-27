@@ -7,7 +7,6 @@ import { defaultApplicationState } from "../../../src/contracts/application/appl
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { WorktreeRecord } from "../../../src/contracts/worktrees/managed-worktree-data";
 import { projectRecord } from "./fixtures/catalog-fixtures";
-import { fakeSavedDrafts } from "./fakes/saved-drafts";
 import { renderSidebarNavigation, sidebarSummary } from "./sidebar-navigation-fixture";
 
 beforeEach(() => {
@@ -153,7 +152,7 @@ describe("Workspace Sessions navigation workflow", () => {
       ),
     );
     expect(menu).toHaveBeenLastCalledWith(
-      expect.objectContaining({ sessionId: "archive", resolved: true, draft: false }),
+      expect.objectContaining({ sessionId: "archive", resolved: true }),
     );
     await fixture.publishSessions([{ ...renamed, unread: true }]);
     expect(screen.queryByRole("button", { name: /^archive / })).toBeNull();
@@ -411,71 +410,6 @@ describe("Workspace Sessions navigation workflow", () => {
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   });
 
-  // 0aa20cf5 replaced Draft resolve/restore with deletion: Drafts are never archived as sessions.
-  it("deletes saved Drafts through the same Sessions rows without opening their runtime", async () => {
-    const drafts = fakeSavedDrafts();
-    for (const [sessionId, title] of [
-      ["draft", "Saved plan"],
-      ["current", "Current plan"],
-    ] as const)
-      await drafts.client.create({
-        sessionId,
-        projectPath: "/cake",
-        title,
-        modifiedAt: "2026-01-31T00:00:00.000Z",
-        text: "Later",
-        attachments: [],
-      });
-    const open = vi.fn<Client["projectSessions"]["open"]>(async () => undefined);
-    using fixture = renderSidebarNavigation({
-      projects: [project],
-      sessions: [sidebarSummary("root")],
-      loadedIds: ["root"],
-      client: {
-        savedDrafts: drafts.client,
-        projectSessions: { open },
-        workspaces: { loadStagedSlashCommands: async () => [] },
-      },
-    });
-    await fixture.selectSession("root");
-    await fixture.showSessions();
-    open.mockClear();
-    expect(await screen.findByRole("button", { name: /^Saved plan / })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Resolve Saved plan" })).toBeNull();
-    await fixture.user.click(screen.getByRole("button", { name: "Delete Saved plan" }));
-    await waitFor(() => expect(drafts.records.has("draft")).toBe(false));
-    expect(screen.queryByRole("button", { name: /^Saved plan / })).toBeNull();
-    expect(fixture.root.appShellStore.activeConversation?.sessionId).toBe("root");
-    expect(open).not.toHaveBeenCalled();
-
-    await act(async () =>
-      applySnapshot(fixture.models.cakeChatCatalog, {
-        loaded: true,
-        sessions: [
-          {
-            sessionId: `project-chat:${"c".repeat(64)}`,
-            title: "Project Chat",
-            projectPath: "/cake",
-          },
-        ],
-      }),
-    );
-    await fixture.selectSession("current");
-    expect(await screen.findByRole("button", { name: "Activate draft" })).toBeDefined();
-    expect(fixture.root.sessionRegistry.pendingSessions.savedRecord("current")?.text).toBe("Later");
-    await fixture.showSessions();
-    await fixture.user.click(screen.getByRole("button", { name: "Delete Current plan" }));
-    await waitFor(() => {
-      expect(fixture.root.appShellStore.activeConversation).toEqual({
-        kind: "cake-chat",
-        sessionId: `project-chat:${"c".repeat(64)}`,
-      });
-      // The fallback selection commits before the asynchronous draft deletion.
-      expect(drafts.records.has("current")).toBe(false);
-      expect(screen.queryByRole("button", { name: /^Current plan / })).toBeNull();
-    });
-    expect(open).not.toHaveBeenCalled();
-  });
   it("renders live waiting/running/failure facts and worktree lifecycle metadata without truncating titles", async () => {
     const title =
       "A very long title that stays intact in the accessible navigation label instead of being shortened by test Store stubs";

@@ -177,7 +177,6 @@ function humanTurn(part: UiPart) {
     (part.kind === "text" &&
       part.role === "user" &&
       !part.deliveryState &&
-      !part.draft &&
       !part.crossSession &&
       !part.agentSource &&
       !part.subagentReport &&

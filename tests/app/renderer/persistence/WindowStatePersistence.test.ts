@@ -8,8 +8,6 @@ import { createRendererStoreFixture } from "../renderer-store-fixture";
 import { WindowStatePersistence } from "../../../../src/renderer/persistence/WindowStatePersistence";
 import { storeSnapshotSchema } from "../../../../src/renderer/persistence/StoreSnapshot";
 import { defaultSpeechInputPreferences } from "../../../../src/utils/speech-input-settings";
-import { fakeSavedDrafts } from "../fakes/saved-drafts";
-import { fixtureTimestamp } from "../fixtures/catalog-fixtures";
 
 it("accepts compact 0.13 snapshots, including empty keyed children and null array slots", () => {
   const compact = {
@@ -34,28 +32,20 @@ it("persists an empty Store snapshot as an empty JSON object", async () => {
 
 const workspace = "/projects/example";
 const sessionId = "00000000-0000-4000-8000-000000000001";
-const savedId = "00000000-0000-4000-8000-000000000002";
+const otherId = "00000000-0000-4000-8000-000000000002";
 const attachment = { kind: "file" as const, name: "notes.txt", path: `${workspace}/notes.txt` };
 const cleanups: (() => void)[] = [];
 
 // Visible save/reopen journeys live in persistence-finish-workflow.test.tsx. Retain this real
 // Root composition for resource contracts without UI controls: debounce, ordered snapshot capture,
-// teardown, normalization, and the migration-readiness gate. Replace only external persistence I/O.
-async function harness({
-  savedDraftsReady = false,
-  loaded = { state: {}, children: {} },
-}: {
-  savedDraftsReady?: boolean;
-  loaded?: StoreSnapshot;
-} = {}) {
+// teardown and normalization. Replace only external persistence I/O.
+async function harness({ loaded = { state: {}, children: {} } }: { loaded?: StoreSnapshot } = {}) {
   const save = vi.fn<Client["windowState"]["save"]>(async () => undefined);
   const reportError = vi.fn();
-  const drafts = fakeSavedDrafts();
   const fixture = createRendererStoreFixture({
     snapshot: loaded,
     client: {
       windowState: { save },
-      savedDrafts: drafts.client,
       electron: {
         configureCakeChatOverlay: async () => {},
         configureScreenCapture: async () => {},
@@ -64,7 +54,7 @@ async function harness({
     },
     flushWindowState: () => persistence.flush(),
   });
-  const persistence = new WindowStatePersistence(fixture.client, reportError, savedDraftsReady);
+  const persistence = new WindowStatePersistence(fixture.client, reportError);
   const { root } = fixture;
   const session = root.sessionRegistry.pendingSessions.prepareStaged(workspace, sessionId);
   const draft = session.conversationSessionStore.composerStore.draftStore;
@@ -82,7 +72,7 @@ async function harness({
     fixture[Symbol.dispose]();
   });
   const expected = (): JsonValue => JSON.parse(JSON.stringify(toSnapshot(root)));
-  return { root, draft, drafts, models: fixture.models, save, reportError, persistence, expected };
+  return { root, draft, models: fixture.models, save, reportError, persistence, expected };
 }
 
 function deferredSave() {
@@ -434,31 +424,16 @@ describe("WindowStatePersistence", () => {
     expect(h.save).toHaveBeenCalledTimes(2);
   });
 
-  it("persists focused conversation visits and unsent data while saved facts remain backend-owned", async () => {
-    const h = await harness({ savedDraftsReady: true });
-    const saved = {
-      sessionId: savedId,
-      projectPath: workspace,
-      workingDirectory: workspace,
-      title: "Saved draft",
-      text: "saved request",
-      attachments: [attachment],
-      labelIds: [],
-      resolved: false,
-      createdAt: fixtureTimestamp,
-      modifiedAt: fixtureTimestamp,
-      revision: 1,
-      status: "saved" as const,
-    };
-    h.drafts.records.set(savedId, saved);
-    await h.root.sessionRegistry.pendingSessions.refreshSavedDrafts();
-    h.root.sessionLayoutStore.ensureSession(savedId);
+  it("persists focused conversation visits and unsent data", async () => {
+    const h = await harness();
+    h.root.sessionRegistry.load(otherId, workspace);
+    h.root.sessionLayoutStore.ensureSession(otherId);
     await h.persistence.flush();
     const payload = h.save.mock.calls[0]![0];
     expect(payload).toMatchObject({
       children: {
         sessionRegistry: {
-          state: { targets: [{ sessionId }, { sessionId: savedId }] },
+          state: { targets: [{ sessionId }, { sessionId: otherId }] },
           children: {
             sessions: [{ key: sessionId }],
             pendingSessions: {
@@ -470,11 +445,8 @@ describe("WindowStatePersistence", () => {
       },
     });
     const snapshot = toSnapshot(h.root);
-    const restored = await harness({ savedDraftsReady: true, loaded: snapshot });
-    restored.drafts.records.set(savedId, saved);
-    await restored.root.sessionRegistry.pendingSessions.refreshSavedDrafts();
-    expect(restored.root.sessionLayoutStore.focusedSessionId).toBe(savedId);
-    expect(restored.root.sessionRegistry.pendingSessions.savedRecord(savedId)).toEqual(saved);
+    const restored = await harness({ loaded: snapshot });
+    expect(restored.root.sessionLayoutStore.focusedSessionId).toBe(otherId);
     expect(restored.draft.text).toBe("unsent request");
     expect(restored.draft.attachments.slice()).toEqual([attachment]);
   });

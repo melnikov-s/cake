@@ -73,11 +73,6 @@ export function createRendererStoreFixture(options: RendererStoreFixtureOptions 
     inlineWidgets: { release: async () => {}, ...options.client?.inlineWidgets },
     nonChatModels: { list: async () => [], ...options.client?.nonChatModels },
     piSettings: { extensions: async () => [], ...options.client?.piSettings },
-    // The real Session Registry refreshes its main-owned Saved Draft snapshot when mounted.
-    savedDrafts: {
-      list: async () => [],
-      ...options.client?.savedDrafts,
-    },
   });
   const root = mountRootStore(
     client,

@@ -30,7 +30,6 @@ import { ProjectSessionConfiguration } from "../../src/services/project-sessions
 import { SessionCatalogChanges } from "../../src/services/session-catalogs/SessionCatalogChanges";
 import { ApplicationState } from "../../src/services/storage/ApplicationState";
 import { makeArtifactStorageLive } from "../../src/services/storage/ArtifactStorageLive";
-import { SavedDraftStorage } from "../../src/services/storage/SavedDraftStorage";
 import { SessionArchiveStorage } from "../../src/services/storage/SessionArchiveStorage";
 import { makeSessionArchiveStorageLive } from "../../src/services/storage/SessionArchiveStorageLive";
 import { makeSessionFamilyStorageLive } from "../../src/services/storage/SessionFamilyStorage";
@@ -289,7 +288,6 @@ async function sessionCases() {
       Layer.mock(ManagedWorktrees, {
         records: () => measured("worktreeReads", Effect.succeed(records)),
       }),
-      Layer.mock(SavedDraftStorage, { list: () => Effect.succeed([]) }),
       Layer.mock(SessionCatalogChanges, { initialThenProjectChanges: (initial) => initial }),
       Layer.mock(CakeSessionRuntimes, {
         sessionIds: (query) =>

@@ -17,8 +17,6 @@ export const RendererStartupPhase = Schema.Literals([
   "model-provider-hydration-start",
   "model-provider-hydration-scheduled",
   "model-provider-hydration-settled",
-  "saved-drafts-observe-start",
-  "saved-drafts-initial-received",
   "app-controls-start",
   "app-controls-end",
   "app-controls-failed",

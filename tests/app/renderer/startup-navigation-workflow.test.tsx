@@ -168,7 +168,6 @@ describe("unconditional global startup navigation", () => {
           loaded: true,
           sessions: fixture.models.cakeChatCatalog.sessions.map((session) => toSnapshot(session)),
         });
-        await fixture.root.sessionRegistry.pendingSessions.refreshSavedDrafts();
         await fixture.root.initialize();
         await fixture.root.cakeChatCollectionStore.initialize();
       });
@@ -185,6 +184,32 @@ describe("unconditional global startup navigation", () => {
       expect(await screen.findByRole("combobox", { name: "Message Cake Chat" })).toBeDefined();
     },
   );
+
+  it("starts normally when the last window still lists a saved draft from an older Cake", async () => {
+    const saved = savedDestination("alpha");
+    const children = saved.children!;
+    const old = "10000000-0000-4000-8000-0000000000dd";
+    Object.assign(
+      children.sessionLayoutStore!,
+      node({ history: ["alpha", old], historyCursor: 1 }),
+    );
+    const registry = children.sessionRegistry as StoreSnapshot;
+    registry.state = {
+      targets: [
+        { sessionId: "alpha", workspacePath: "/alpha" },
+        { sessionId: old, workspacePath: "/alpha" },
+      ],
+    };
+    using fixture = renderAppShellNavigation({}, { snapshot: saved });
+    await act(async () => fixture.root.initialize());
+    expect(globalComposer()).toBeDefined();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await fixture.selectSession("alpha");
+    expect(await screen.findByPlaceholderText("Ask Cake to work in alpha…")).toHaveProperty(
+      "value",
+      "Only for alpha",
+    );
+  });
 
   it("missing global catalog entry never selects another pending chat or sends its input", async () => {
     const saved = savedDestination(sideChatId);

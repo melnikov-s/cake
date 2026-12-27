@@ -15,7 +15,7 @@ import { AvatarLabelPicker } from "./avatar-label-picker";
 import { Badge } from "./badge";
 import { DepthRails } from "./depth-rails";
 import { IconButton } from "./icon-button";
-import { CakeIcon, ChevronIcon, ResolveIcon, RestoreIcon, TrashIcon } from "./icons";
+import { CakeIcon, ChevronIcon, ResolveIcon, RestoreIcon } from "./icons";
 import { IntegrationIcon } from "./integration-icon";
 import { LabelSwatch } from "./label-swatch";
 import { associationHighlightClassName, NavItem, type NavItemProps } from "./nav-item";
@@ -30,7 +30,6 @@ export interface SessionListItemProps {
     title: string;
     modifiedAt: string;
     workingStartedAt?: number;
-    draft?: boolean;
     worktreeName?: string;
     familyParentSessionId?: string;
     familyChildSessionIds?: readonly string[];
@@ -190,15 +189,11 @@ export const SessionListItem = observer(function SessionListItem({
   // distinguish an executing turn from queued input at the point of Resolve.
   const canResolve = !isFamilyChild && Boolean(onResolve) && !phoneMenu;
   const familyResolveHint =
-    !resolved &&
-    !session.draft &&
-    (isFamilyParent || session.familyParentSessionId === session.sessionId)
+    !resolved && (isFamilyParent || session.familyParentSessionId === session.sessionId)
       ? "Resolve this family when no session is working. Pending inputs won’t run on restore."
       : undefined;
-  const canSetLabels = !session.draft && !resolved && Boolean(onSetLabels);
-  const branch = session.draft
-    ? undefined
-    : (session.worktreeName ?? managedWorktree?.branch.replace(/^agent\//, ""));
+  const canSetLabels = !resolved && Boolean(onSetLabels);
+  const branch = session.worktreeName ?? managedWorktree?.branch.replace(/^agent\//, "");
   const baseBranch = managedWorktree?.baseBranch.replace(/^agent\//, "");
   const defaultBranch = managedWorktree?.defaultBranch;
   const showBaseBranch =
@@ -207,7 +202,7 @@ export const SessionListItem = observer(function SessionListItem({
       ? managedWorktree?.baseBranch !== defaultBranch
       : managedWorktree?.baseBranch !== "main" && managedWorktree?.baseBranch !== "master");
   const hasActivityTime = isActiveSessionActivity(activity) || Boolean(activityTime.trim());
-  const contributionStats = session.draft ? undefined : managedWorktree?.contributionStats;
+  const contributionStats = managedWorktree?.contributionStats;
   const hasStats = Boolean(contributionStats?.additions || contributionStats?.deletions);
   const titleSource =
     source?.kind === "project" && source.placement === "title" ? source : undefined;
@@ -345,17 +340,6 @@ export const SessionListItem = observer(function SessionListItem({
               {session.purpose && <SessionPurposeIndicator purpose={session.purpose} />}
             </span>
           }
-          badge={
-            session.draft && (
-              <span className="flex items-center gap-1">
-                {session.draft && (
-                  <Badge variant="outline" size="xs" className="text-muted-foreground">
-                    Draft
-                  </Badge>
-                )}
-              </span>
-            )
-          }
           description={
             hasDescription && (
               <span
@@ -453,25 +437,16 @@ export const SessionListItem = observer(function SessionListItem({
                             ? "text-sidebar-selection-foreground/80 opacity-100 hover:bg-sidebar-hover hover:text-sidebar-selection-foreground"
                             : "text-muted-foreground opacity-0 hover:bg-sidebar-hover hover:text-foreground group-hover/session:opacity-100 group-focus-within/session:opacity-100",
                         )}
-                        tooltip={
-                          familyResolveHint ??
-                          (session.draft ? "Delete" : resolved ? "Restore" : "Resolve")
-                        }
+                        tooltip={familyResolveHint ?? (resolved ? "Restore" : "Resolve")}
                         wrapTooltip={Boolean(familyResolveHint)}
                         aria-description={familyResolveHint}
-                        ariaLabel={`${session.draft ? "Delete" : resolved ? "Restore" : "Resolve"} ${session.title}`}
+                        ariaLabel={`${resolved ? "Restore" : "Resolve"} ${session.title}`}
                         onClick={(event) => {
                           event.stopPropagation();
-                          onResolve?.(session.sessionId, session.draft || !resolved);
+                          onResolve?.(session.sessionId, !resolved);
                         }}
                       >
-                        {session.draft ? (
-                          <TrashIcon />
-                        ) : resolved ? (
-                          <RestoreIcon />
-                        ) : (
-                          <ResolveIcon />
-                        )}
+                        {resolved ? <RestoreIcon /> : <ResolveIcon />}
                       </IconButton>
                     )}
                   </div>

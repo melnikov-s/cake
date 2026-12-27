@@ -138,11 +138,6 @@ export const ProjectSessionControlInvocation = Schema.TaggedUnion({
     ),
     model: CreationModel,
   },
-  CreateDraft: {
-    name: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)),
-    initialPrompt: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100_000)),
-    model: Schema.optionalKey(CreationModel),
-  },
   ForkSession: {
     entryId: boundedId,
     prompt: Schema.optionalKey(

@@ -12,9 +12,8 @@ import { store } from "../fixtures/window-state";
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 const originalInput = "Recover this unsent composer input";
 const localDraft = "Recover this legacy localDraft too";
-const savedId = "00000000-0000-4000-8000-000000000001";
 
-function snapshot(project: string) {
+function snapshot() {
   return store(
     {},
     {
@@ -48,24 +47,6 @@ function snapshot(project: string) {
                       ),
                     },
                   ),
-                },
-              ],
-            },
-          ),
-        },
-      ),
-      // A valid legacy saved record would trigger a migration write before renderer decode
-      // in the regression. It must not be imported/stripped from a malformed snapshot.
-      sessionRegistry: store(
-        { targets: [{ sessionId: savedId, workspacePath: project }] },
-        {
-          pendingSessions: store(
-            { conversationIds: [savedId], temporarySessionIds: [savedId] },
-            {
-              conversations: [
-                {
-                  key: savedId,
-                  ...store({ name: "Saved", draftPrompt: { text: "Saved task", attachments: [] } }),
                 },
               ],
             },
@@ -184,7 +165,7 @@ test("late Cake Chat catalog hydration preserves the mounted draft, focus and ca
 for (const failure of ["malformed JSON", "unsupported version", "invalid snapshot"] as const) {
   test(`preserves the original unsent input after ${failure}, UI edits, and shutdown flush`, async () => {
     const f = await fixture();
-    const data = snapshot(join(f.directory, "project"));
+    const data = snapshot();
     const original =
       failure === "malformed JSON"
         ? JSON.stringify({ version: WINDOW_STATE_DOCUMENT_VERSION, data }).slice(0, -1)
@@ -213,9 +194,6 @@ for (const failure of ["malformed JSON", "unsupported version", "invalid snapsho
       await application.close();
       closed = true;
       expect(await readFile(f.document, "utf8")).toBe(original);
-      await expect(
-        readFile(join(f.cakeHome, "state", "saved-drafts.json"), "utf8"),
-      ).rejects.toMatchObject({ code: "ENOENT" });
       expect(original).toContain(originalInput);
       expect(original).toContain(localDraft);
     } finally {
@@ -229,12 +207,15 @@ for (const existing of [false, true]) {
   test(`${existing ? "successfully hydrated" : "missing"} window document persists unsent input and restores it on restart`, async () => {
     test.setTimeout(60_000);
     const f = await fixture();
+    // Older versions kept saved drafts here. Cake no longer reads the file, and leaves it alone.
+    const oldDrafts = join(f.cakeHome, "state", "saved-drafts.json");
+    await writeFile(oldDrafts, "not even JSON");
     if (existing)
       await writeFile(
         f.document,
         JSON.stringify({
           version: WINDOW_STATE_DOCUMENT_VERSION,
-          data: snapshot(join(f.directory, "project")),
+          data: snapshot(),
         }),
       );
     let application = await f.launch();
@@ -262,6 +243,7 @@ for (const existing of [false, true]) {
       await expect(
         page.getByText("Window state could not be restored", { exact: true }),
       ).toHaveCount(0);
+      expect(await readFile(oldDrafts, "utf8")).toBe("not even JSON");
     } finally {
       await application.close();
       await rm(f.directory, { recursive: true, force: true });

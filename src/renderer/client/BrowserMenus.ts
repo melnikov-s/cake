@@ -126,36 +126,27 @@ export function browserMenus(
             { label: "Mark as Unread", action: "mark-unread", disabled: input.unread !== false },
             copyId,
           ]
-        : input.draft
+        : input.resolved
           ? [
+              { label: "Unresolve", action: "unresolve" },
+              copyId,
+              ...(!input.familyChild ? [{ label: "Delete", action: "delete" }] : []),
+            ]
+          : [
               ...(input.unread === false
                 ? [{ label: "Mark as Unread", action: "mark-unread" }]
                 : []),
               { label: "Rename", action: "rename" },
               copyId,
-              ...(!input.familyChild ? [{ label: "Delete", action: "delete" }] : []),
-            ]
-          : input.resolved
-            ? [
-                { label: "Unresolve", action: "unresolve" },
-                copyId,
-                ...(!input.familyChild ? [{ label: "Delete", action: "delete" }] : []),
-              ]
-            : [
-                ...(input.unread === false
-                  ? [{ label: "Mark as Unread", action: "mark-unread" }]
-                  : []),
-                { label: "Rename", action: "rename" },
-                copyId,
-                { label: "Resolve", action: "resolve" },
-              ];
-      if (!input.permanent && !input.draft)
+              { label: "Resolve", action: "resolve" },
+            ];
+      if (!input.permanent)
         items.unshift(
           input.delegated
             ? { label: "Move to My sessions", action: "move-to-user" }
             : { label: "Move to Delegated", action: "move-to-delegated" },
         );
-      if (input.canReview && !input.permanent && !input.draft && !input.resolved)
+      if (input.canReview && !input.permanent && !input.resolved)
         items.unshift(...sessionReviewMenuItems);
       const action = await store.show("Session actions", items);
       return action === "rename" ||

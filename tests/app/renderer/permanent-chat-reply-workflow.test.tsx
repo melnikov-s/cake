@@ -134,13 +134,13 @@ it.each([
     ]);
     expectReplies(["answer"]);
 
-    // A newly arriving user message (including its pending draft projection)
+    // A newly arriving user message (before its entry is saved)
     // takes the newest slot without gaining a redundant reply action.
-    const draft = { ...question, id: "draft", entryId: undefined, draft: true };
+    const pending = { ...question, id: "pending", entryId: undefined };
     const settled = { ...answer, id: "settled", entryId: "settled-entry" };
-    publish([question, answer, nextQuestion, settled, draft, ...utilities]);
+    publish([question, answer, nextQuestion, settled, pending, ...utilities]);
     expectReplies(["answer", "settled"]);
-    publish([question, answer, nextQuestion, settled, { ...draft, draft: false, entryId: "sent" }]);
+    publish([question, answer, nextQuestion, settled, { ...pending, entryId: "sent" }]);
     expectReplies(["answer", "settled"]);
   } finally {
     view.unmount();

@@ -17,7 +17,6 @@ import {
 import type { ProjectSessionLocation } from "../../contracts/project-sessions/project-session-data";
 import * as projectSessionLocations from "./projectSessionLocations";
 import type { discover } from "./sessionReferences";
-import type { SavedDraft } from "../../contracts/project-sessions/saved-draft-data";
 import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
 import { resolutionNamespace } from "./projectSessionResolution";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
@@ -620,11 +619,6 @@ export const listing = Effect.fn("ProjectSessions.listing")(function* (
   const spawns = new Map(
     discovery.familyState.spawnedSessions.map((spawn) => [spawn.sessionId, spawn]),
   );
-  const drafts = new Map(
-    discovery.drafts
-      .filter((draft) => draft.status !== "activated")
-      .map((draft) => [draft.sessionId, draft]),
-  );
   const key = (location: ProjectSessionLocation) =>
     JSON.stringify([
       location.projectPath,
@@ -643,7 +637,6 @@ export const listing = Effect.fn("ProjectSessions.listing")(function* (
   const groups = new Map<string, { location: ProjectSessionLocation; ids: Set<string> }>();
   const resolutionLocations = new Map<string, ProjectSessionLocation>();
   const routes = new Map<string, ProjectSessionLocation>();
-  const fallbackDrafts: SavedDraft[] = [];
   for (const { sessionId } of discovery.roster) {
     if (isCakeChatSessionId(sessionId)) continue;
     const entry = discovery.archives.get(sessionId);
@@ -665,9 +658,6 @@ export const listing = Effect.fn("ProjectSessions.listing")(function* (
         : candidates.length === 1
           ? candidates[0]
           : undefined;
-    const draft = drafts.get(sessionId);
-    if (draft && inScope(draft.projectPath) && (!location || inScope(location.projectPath)))
-      fallbackDrafts.push(draft);
     if (!location || !inScope(location.projectPath)) continue;
     const routeKey = key(location);
     routes.set(sessionId, location);
@@ -700,7 +690,7 @@ export const listing = Effect.fn("ProjectSessions.listing")(function* (
           );
     if (present) resolutions.set(routeKey, new Set([...resolved].filter((id) => present.has(id))));
   }
-  const sessions: Array<ProjectSessionSummary & { readonly savedDraft?: SavedDraft }> = [];
+  const sessions: ProjectSessionSummary[] = [];
   const contexts = new Map<string, PiSessionSummary["contextMetadata"]>();
   const sessionFiles = new Map<string, string>();
   const resolvedSessionIds = new Set<string>();
@@ -822,32 +812,6 @@ export const listing = Effect.fn("ProjectSessions.listing")(function* (
         if (projected) sessions.push(projected);
       }
     }
-  }
-  const found = new Set(sessions.map((session) => session.sessionId));
-  for (const draft of fallbackDrafts) {
-    const project = state.projects.find((project) => project.path === draft.projectPath);
-    // Old resolved Draft records are retained, not exposed as resolved sessions.
-    if (
-      draft.resolved ||
-      found.has(draft.sessionId) ||
-      resolvedSessionIds.has(draft.sessionId) ||
-      !project
-    )
-      continue;
-    sessions.push({
-      sessionId: draft.sessionId,
-      title: draft.title,
-      createdAt: draft.createdAt,
-      modifiedAt: draft.modifiedAt,
-      messageCount: 0,
-      resolved: draft.resolved,
-      unread: false,
-      running: false,
-      projectPath: draft.projectPath,
-      projectName: project.name,
-      workingDirectory: draft.workingDirectory,
-      savedDraft: draft,
-    });
   }
   return { sessions, routes, contexts, sessionFiles };
 });

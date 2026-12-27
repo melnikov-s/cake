@@ -323,7 +323,7 @@ const isNewObservation = Effect.fn("ProjectSessions.isNewObservation")(function*
   return true;
 });
 
-export function ensureStartedSessionTodo(
+function ensureStartedSessionTodo(
   projectPath: string,
   input: Pick<ProjectSessionStartInput, "sessionId" | "name" | "purpose" | "text" | "attachments">,
 ) {

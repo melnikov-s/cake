@@ -69,9 +69,8 @@ export const RendererConnectionMiddlewareLive = Layer.effect(
   RendererConnectionMiddleware,
   Effect.gen(function* () {
     // Remote native hosts have no backend. Their native RPCs remain independent.
-    // Only host discovery/build handshake, native snapshot hydration/persistence,
-    // legacy draft import and the flush stream bypass reconciliation locally.
-    // These cannot execute a session. Draft activation stays gated.
+    // Only host discovery/build handshake, native snapshot hydration/persistence
+    // and the flush stream bypass reconciliation locally. These cannot execute a session.
     const recovery = yield* Effect.serviceOption(BackendRecovery);
     return RendererConnectionMiddleware.of((effect, options) =>
       rendererConnectionMiddleware(
@@ -79,7 +78,6 @@ export const RendererConnectionMiddlewareLive = Layer.effect(
           ![
             "desktopHost.current",
             "backendConnection.connect",
-            "savedDrafts.create",
             "windowState.load",
             "windowState.save",
             "windowState.respondFlush",

@@ -7,7 +7,6 @@ import {
   ProjectSessionControlInvocation,
   ProjectSessionPreview,
 } from "../../../../src/contracts/project-sessions/project-session-data";
-import { SavedDraftConfiguration } from "../../../../src/contracts/project-sessions/saved-draft-data";
 import { archivedSummary } from "../../../../src/domain/project-sessions/projectSessionSummary";
 import {
   IntegrationRegistry,
@@ -241,7 +240,7 @@ it.effect(
     }).pipe(Effect.provide(platform)),
 );
 
-it("preserves integration defaults and options through draft and creation contracts", () => {
+it("preserves integration defaults and options through the creation contract", () => {
   const model = {
     integration,
     provider: "",
@@ -252,7 +251,6 @@ it("preserves integration defaults and options through draft and creation contra
   };
   const create = { _tag: "CreateSession", name: "Task", initialPrompt: "Start", model };
   expect(Schema.decodeUnknownSync(ProjectSessionControlInvocation)(create)).toEqual(create);
-  expect(Schema.decodeUnknownSync(SavedDraftConfiguration)(model)).toEqual(model);
   const preview = {
     sessionId,
     projectPath: "/p",

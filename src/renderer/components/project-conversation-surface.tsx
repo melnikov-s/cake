@@ -33,7 +33,6 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
   const settings = root.settingsStore;
   const projectChatProps = (paneSession: ProjectSessionStore) => {
     const temporary = store.sessionRegistry.pendingSessions.isTemporary(paneSession.sessionId);
-    const draft = store.sessionRegistry.pendingSessions.isDraft(paneSession.sessionId);
     const paneError =
       store.contextError(paneSession.sessionId) ??
       (paneSession.workspacePath === projectOpen.projectPath && projectOpen.error
@@ -63,7 +62,7 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
           store.openingSession?.sourceSessionId === paneSession.sessionId
             ? store.openingSession.sessionId
             : undefined,
-        ready: paneSession.hydrated || temporary || draft || Boolean(paneError),
+        ready: paneSession.hydrated || temporary || Boolean(paneError),
       },
       transcriptBehavior: projectTranscriptBehaviorFor(root, paneSession),
       empty: paneSession.hydrated ? (

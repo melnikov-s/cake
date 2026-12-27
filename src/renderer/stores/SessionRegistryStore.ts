@@ -16,7 +16,7 @@ import type { ArtifactCatalog } from "../models/ArtifactCatalog";
 import type { DiscussionCatalog } from "../models/DiscussionCatalog";
 import type { SubagentCatalog } from "../models/SubagentCatalog";
 import type { ScheduledMessageCatalog } from "../models/ScheduledMessageCatalog";
-import { ProjectPendingSessionsStore, type SavedDraftClient } from "./ProjectPendingSessionsStore";
+import { ProjectPendingSessionsStore } from "./ProjectPendingSessionsStore";
 import { ProjectSessionStore, type SessionTarget } from "./ProjectSessionStore";
 import type { ReviewsStore } from "./ReviewsStore";
 import type { SessionCatalogStore } from "./SessionCatalogStore";
@@ -29,7 +29,6 @@ import { projectSessionForkPreview } from "../lib/session-fork-preview";
 
 export interface SessionRegistryStoreProps {
   catalog?: SessionCatalogStore;
-  savedDrafts?: SavedDraftClient;
   sessionModel(sessionId: string, workingDirectory: string): Conversation;
   discussionCatalog(sessionId: string): DiscussionCatalog;
   subagentCatalog(sessionId: string): SubagentCatalog;
@@ -66,11 +65,8 @@ export class SessionRegistryStore extends Store<SessionRegistryStoreProps> {
   get pendingSessions(): ProjectPendingSessionsStore {
     return createStore(ProjectPendingSessionsStore, {
       catalog: this.props.catalog,
-      savedDrafts: this.props.savedDrafts,
       session: (sessionId) => this.findSession(sessionId),
       target: (sessionId) => this.findTarget(sessionId),
-      registerIdentity: (sessionId, workingDirectory) =>
-        this.registerIdentity(sessionId, workingDirectory),
       prepareIdentity: (sessionId, workingDirectory) =>
         this.prepareIdentity(sessionId, workingDirectory),
       relocateIdentity: (sessionId, workingDirectory) =>
@@ -282,7 +278,7 @@ export class SessionRegistryStore extends Store<SessionRegistryStoreProps> {
   private relocateIdentity(sessionId: string, workingDirectory: string) {
     const session = this.findSession(sessionId);
     const index = this.targets.findIndex((target) => target.sessionId === sessionId);
-    if (!session || index < 0) throw new Error("Cake could not find that draft session.");
+    if (!session || index < 0) throw new Error("Cake could not find that unsent session.");
     if (session.workspacePath === workingDirectory) return session;
     const target = { sessionId, workspacePath: workingDirectory };
     return batch(() => {

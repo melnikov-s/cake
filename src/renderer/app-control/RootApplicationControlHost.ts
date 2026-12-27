@@ -82,10 +82,7 @@ export function createRootApplicationControlHost(
             };
         }
         if (selection.kind === "project-session") {
-          if (
-            capabilities.sessionRegistry.pendingSessions.isTemporary(selection.sessionId) &&
-            !capabilities.sessionRegistry.pendingSessions.isDraft(selection.sessionId)
-          )
+          if (capabilities.sessionRegistry.pendingSessions.isTemporary(selection.sessionId))
             return { kind: "new-project-chat" as const };
           const summary = capabilities.sessionCatalogStore.find(selection.sessionId);
           const workspacePath =
@@ -102,10 +99,7 @@ export function createRootApplicationControlHost(
         if (selection.kind === "cake-chat") {
           if (
             !selection.sessionId ||
-            (capabilities.cakeChatCollectionStore.pendingSessions.isPending(selection.sessionId) &&
-              !capabilities.cakeChatCollectionStore.pendingSessions.conversation(
-                selection.sessionId,
-              )?.isDraft)
+            capabilities.cakeChatCollectionStore.pendingSessions.isPending(selection.sessionId)
           )
             return { kind: "new-cake-chat" as const };
           return {
@@ -280,7 +274,6 @@ export function createRootApplicationControlHost(
       openReview: capabilities.openReview,
       create: (input) => capabilities.projectSessionCreationStore.createPromptedSession(input),
       attach: (input) => capabilities.projectSessionAttachStore.attach(input),
-      createDraft: (input) => capabilities.projectSessionCreationStore.createDraftSession(input),
       query: (sessionId, query) =>
         capabilities.client.sessionChats.inspect(
           { sessionId, ...query },

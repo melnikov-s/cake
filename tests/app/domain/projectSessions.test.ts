@@ -21,8 +21,6 @@ import {
 import { IntegrationSessionsLive } from "../../../src/layers/IntegrationSessions";
 import type { CakeIntegration, IntegrationSession } from "../../../src/integration-sdk";
 import { IntegrationRegistry } from "../../../src/services/integrations/IntegrationRegistry";
-import { SavedDraftStorage } from "../../../src/services/storage/SavedDraftStorage";
-import * as savedDrafts from "../../../src/domain/project-sessions/savedDrafts";
 import {
   RuntimeRecoveryStorage,
   RuntimeRecoveryStorageError,
@@ -8829,35 +8827,6 @@ describe("Project Sessions domain", () => {
           Effect.flip,
         );
         assert.equal(refused.message, message);
-        const sessionId = crypto.randomUUID();
-        const draft = yield* savedDrafts
-          .activate({ sessionId, expectedRevision: 1, worktreeName: "test" })
-          .pipe(
-            Effect.provide(
-              Layer.mock(SavedDraftStorage, {
-                list: () =>
-                  Effect.succeed([
-                    {
-                      sessionId,
-                      projectPath: "/project",
-                      workingDirectory: "/project",
-                      title: "Draft",
-                      text: "Hello",
-                      attachments: [],
-                      labelIds: [],
-                      resolved: false,
-                      status: "saved" as const,
-                      revision: 1,
-                      createdAt: "",
-                      modifiedAt: "",
-                    },
-                  ]),
-                claim: () => Effect.die("a withdrawn default must not claim the draft"),
-              }),
-            ),
-            Effect.flip,
-          );
-        assert.equal(draft.message, message);
       }).pipe(
         Effect.provide(
           makeLayer({
@@ -8876,46 +8845,6 @@ describe("Project Sessions domain", () => {
         ),
       );
     },
-  );
-
-  it.effect("missing integration leaves a draft unclaimed before worktree creation", () =>
-    Effect.gen(function* () {
-      const sessionId = crypto.randomUUID();
-      const error = yield* Effect.flip(
-        savedDrafts.activate({ sessionId, expectedRevision: 1, worktreeName: "test" }).pipe(
-          Effect.provide(
-            Layer.mock(SavedDraftStorage, {
-              list: () =>
-                Effect.succeed([
-                  {
-                    sessionId,
-                    projectPath: "/project",
-                    workingDirectory: "/project",
-                    title: "Draft",
-                    text: "Hello",
-                    attachments: [],
-                    labelIds: [],
-                    resolved: false,
-                    status: "saved" as const,
-                    revision: 1,
-                    createdAt: "",
-                    modifiedAt: "",
-                    configuration: {
-                      integration: "missing",
-                      provider: "",
-                      modelId: "",
-                      thinkingLevel: "off" as const,
-                      fastMode: false,
-                    },
-                  },
-                ]),
-              claim: () => Effect.die("missing owner must not claim the draft"),
-            }),
-          ),
-        ),
-      );
-      assert.match(error.message, /Integration unavailable: missing/);
-    }).pipe(Effect.provide(makeLayer())),
   );
 
   it.effect("does not open or replay named or blocked unpersisted sessions at startup", () =>

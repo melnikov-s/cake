@@ -231,11 +231,10 @@ export const Chat = observer(function Chat({
     Boolean(header) &&
     !(isCakeChatSessionId(store.id) && transcriptBehavior?.todos?.focusedItems.length);
   const composerConfiguration = store.composerConfiguration;
-  const activatingDraft = store.isDraftSession && !store.editingMessage;
-  const recordedDictation = activatingDraft ? undefined : root?.recordedDictationStore;
+  const recordedDictation = root?.recordedDictationStore;
   useComposerEnterContinuation(
     store,
-    composerVisible && !activatingDraft && composerFocusEnabled,
+    composerVisible && composerFocusEnabled,
     composerInputRef,
     composerFocusRef,
   );
@@ -346,8 +345,8 @@ export const Chat = observer(function Chat({
         composerFocusRef.current?.requestFocus();
     }
   };
-  const composerAnnotations = composerVisible && !activatingDraft ? store.annotations : [];
-  const composerAttachments = composerVisible && !activatingDraft ? store.attachments : [];
+  const composerAnnotations = composerVisible ? store.annotations : [];
+  const composerAttachments = composerVisible ? store.attachments : [];
   const composer = composerVisible && (
     <div
       ref={composerDockRef}
@@ -378,22 +377,19 @@ export const Chat = observer(function Chat({
           header={composerHeader ?? <IncomingMessagesBar store={store} />}
           onSubmit={(event) => {
             event.preventDefault();
-            if (activatingDraft) void store.activateDraft();
-            else void submitMessage();
+            void submitMessage();
           }}
           input={
-            activatingDraft ? undefined : (
-              <ChatComposerInput
-                key={store.id}
-                store={store}
-                inputRef={composerInputRef}
-                focusRef={composerFocusRef}
-                menuRef={composerMenuRef}
-                focusEnabled={composerFocusEnabled}
-                parkFocusWhileDictating={parkComposerFocusWhileDictating}
-                onSubmit={submitMessage}
-              />
-            )
+            <ChatComposerInput
+              key={store.id}
+              store={store}
+              inputRef={composerInputRef}
+              focusRef={composerFocusRef}
+              menuRef={composerMenuRef}
+              focusEnabled={composerFocusEnabled}
+              parkFocusWhileDictating={parkComposerFocusWhileDictating}
+              onSubmit={submitMessage}
+            />
           }
           toolbarSeparated={false}
           toolbarOverride={
@@ -404,24 +400,21 @@ export const Chat = observer(function Chat({
           leadingAccessory={composerLeadingAccessory?.content}
           leadingAccessoryVisible={composerLeadingAccessory?.visible}
           toolbarLeading={
-            !activatingDraft && (
-              <>
-                {store.conversationMode && (
-                  <ChatConversationControls
-                    conversation={store.conversationMode.workflow}
-                    target={store.conversationMode.target}
-                  />
-                )}
-                {store.conversationMode?.workflow.enabled && composerConfiguration && (
-                  <div className="mx-0.5 h-4 w-px bg-border/60" aria-hidden="true" />
-                )}
-              </>
-            )
+            <>
+              {store.conversationMode && (
+                <ChatConversationControls
+                  conversation={store.conversationMode.workflow}
+                  target={store.conversationMode.target}
+                />
+              )}
+              {store.conversationMode?.workflow.enabled && composerConfiguration && (
+                <div className="mx-0.5 h-4 w-px bg-border/60" aria-hidden="true" />
+              )}
+            </>
           }
           toolbarActions={
             <>
               {showContextUsage &&
-                !activatingDraft &&
                 (store.contextInspector ? (
                   <ContextInspector store={store.contextInspector} usage />
                 ) : (
@@ -456,14 +449,14 @@ export const Chat = observer(function Chat({
             </>
           }
         >
-          {!activatingDraft && <QueuedPrompts store={store} />}
-          {!activatingDraft && store.conversationMode && (
+          <QueuedPrompts store={store} />
+          {store.conversationMode && (
             <VoiceStopNotice
               conversation={store.conversationMode.workflow}
               target={store.conversationMode.target}
             />
           )}
-          {!activatingDraft && store.sendStalled && (
+          {store.sendStalled && (
             <div
               className="flex items-center gap-2 px-2 pb-2 text-xs text-muted-foreground"
               role="status"
@@ -480,11 +473,11 @@ export const Chat = observer(function Chat({
               </Button>
             </div>
           )}
-          {!activatingDraft && <SubmitProblemNotice store={store} />}
+          <SubmitProblemNotice store={store} />
           {recordedDictation && (
             <RecordingNotice dictation={recordedDictation} targetId={store.id} />
           )}
-          {!activatingDraft && composerContent}
+          {composerContent}
           {(composerAnnotations.length > 0 ||
             composerAttachments.some((attachment) => attachment.kind !== "annotation")) && (
             <div
@@ -567,7 +560,7 @@ export const Chat = observer(function Chat({
         <div
           ref={layoutRef}
           data-slot="chat"
-          data-composer-focus-enabled={composerVisible && !activatingDraft && composerFocusEnabled}
+          data-composer-focus-enabled={composerVisible && composerFocusEnabled}
           onKeyDownCapture={handleMessageSelectionKey}
           // Promoting re-renders the composer, so let the field take the typed text first.
           onInput={() => queueMicrotask(promoteConversation)}

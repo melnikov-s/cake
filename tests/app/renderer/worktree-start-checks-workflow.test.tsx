@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorktreeRecord } from "../../../src/contracts/worktrees/managed-worktree-data";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { Client } from "../../../src/renderer/client/Client";
-import { fakeSavedDrafts } from "./fakes/saved-drafts";
 import { projectRecord } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { identityProjectPath, renderSessionIdentity } from "./session-identity-workflow-fixture";
@@ -109,42 +108,5 @@ describe("Git checks of a new worktree", () => {
     await act(() => vi.advanceTimersByTimeAsync(1_500));
     expect([...f.order].sort()).toEqual([...reads, "start"].sort());
     await act(async () => f.succeed());
-  });
-
-  it("wait for a saved Draft to activate", async () => {
-    const { order, note, ...managedWorktrees } = recordedClient();
-    const drafts = fakeSavedDrafts();
-    await drafts.client.create({
-      sessionId: "draft",
-      projectPath: identityProjectPath,
-      title: "Prepare",
-      text: "Prepare",
-      attachments: [],
-    });
-    using fixture = createRendererStoreFixture({
-      projects: [projectRecord({ path: identityProjectPath, name: "Project" })],
-      client: {
-        savedDrafts: drafts.client,
-        managedWorktrees,
-        workspaces: { loadStagedSlashCommands: async () => [] },
-      },
-    });
-    const { root } = fixture;
-    await root.sessionRegistry.pendingSessions.refreshSavedDrafts();
-    root.navigationStore.selectProjectSession("draft");
-    root.projectWorkbenchStore.showLoadedSession("draft");
-    // The session header creates both Stores by reading them.
-    const session = root.sessionRegistry.findSession("draft")!;
-    expect([session.changesStore.open, session.worktreeStore.isBusy]).toEqual([false, false]);
-    await vi.waitFor(() => expect(managedWorktrees.inspectChanges).toHaveBeenCalledOnce());
-    const activation = drafts.holdActivation();
-    const activated = root.projectSessionCreationStore.activateSavedDraft("draft", {
-      kind: "new",
-    });
-    note("start", (await activation.claimed).workingDirectory);
-    expect(order).toEqual(["start"]);
-    activation.release();
-    expect(await activated).toBe(true);
-    await vi.waitFor(() => expect([...order].sort()).toEqual([...reads, "start"].sort()));
   });
 });

@@ -187,8 +187,8 @@ and scoped helpers. `SessionReferenceEntry` contains `sessionId` and optional
 `title`. `resolveIn(reference, roster)` returns a canonical ID or a typed
 `ProjectSessionError`; `projectIn(value, roster)` projects JSON; `labelIn(id, roster)`
 adds a readable title. `catalog()` and short-reference `resolve(reference)` use
-registered Project roots, Managed Worktrees, retained family membership, archived
-sessions, and available saved Drafts. Canonical resolution bypasses that discovery;
+registered Project roots, Managed Worktrees, retained family membership and archived
+sessions. Canonical resolution bypasses that discovery;
 `project(value)` is storage-free and preserves canonical IDs except for Cake Chat's
 fixed label.
 

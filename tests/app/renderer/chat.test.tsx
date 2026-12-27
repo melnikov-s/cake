@@ -24,8 +24,8 @@ afterEach(() => {
   Reflect.deleteProperty(document, "execCommand");
 });
 
-// Complements chat-surface/configuration, conversation-delivery/session, saved-draft,
-// scheduled-message and embedded-editor workflows rather than repeating their cases.
+// Complements chat-surface/configuration, conversation-delivery/session, scheduled-message
+// and embedded-editor workflows rather than repeating their cases.
 // These prove real renderer policy, payloads and content. Native Escape, selection,
 // image paste and fullscreen/focus remain covered by the existing Electron suites.
 describe("Chat composition", () => {
@@ -257,7 +257,6 @@ describe("Sent message transcript signal", () => {
   function chatStore(options: {
     canSubmit: boolean;
     editing?: boolean;
-    saved?: boolean;
     result?: "void" | "false";
   }) {
     return mount(
@@ -272,7 +271,6 @@ describe("Sent message transcript signal", () => {
         inputLabel: () => "Message",
         canSubmit: () => options.canSubmit,
         submit: async () => (options.result === "void" ? undefined : options.result !== "false"),
-        sessionCreationChoice: () => ({ kind: options.saved ? "draft" : "current" }),
         editingMessage: () => options.editing ?? false,
       }),
     );
@@ -289,13 +287,12 @@ describe("Sent message transcript signal", () => {
     expect(store.transcriptInteraction.composerEnterRequestRevision).toBe(0);
   });
 
-  it.each(["empty", "edit", "aborted", "slash", "saved", "void", "false"] as const)(
+  it.each(["empty", "edit", "aborted", "slash", "void", "false"] as const)(
     "does not consume an Enter intent for %s submission",
     async (kind) => {
       using store = chatStore({
         canSubmit: true,
         editing: kind === "edit",
-        saved: kind === "saved",
         result: kind === "void" || kind === "false" ? kind : undefined,
       });
       const lifetime = new AbortController();

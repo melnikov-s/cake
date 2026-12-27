@@ -144,10 +144,7 @@ ${bootstrap.replace(
     await closed;
     application = undefined;
     const log = await readFile(join(cakeHome, "logs/desktop.log"), "utf8");
-    if (seed) {
-      await cp(join(cakeHome, "state/saved-drafts.json"), join(output, "saved-drafts.json"));
-      await cp(join(userData, "window-state.json"), join(output, "window-state.json"));
-    }
+    if (seed) await cp(join(userData, "window-state.json"), join(output, "window-state.json"));
     await writeFile(join(output, "desktop.log"), log);
     await writeFile(join(output, "stderr.log"), errors.join(""));
     await writeFile(join(output, "stdout.log"), stdout.join(""));

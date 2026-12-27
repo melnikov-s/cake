@@ -73,7 +73,6 @@ export function renderSidebarNavigation(
       },
     },
   });
-  void fixture.root.sessionRegistry.pendingSessions.refreshSavedDrafts();
   applySnapshot(fixture.models.worktrees, { worktrees: [...(options.worktrees ?? [])] });
   let revision = 1;
   for (const sessionId of options.loadedIds ?? []) {

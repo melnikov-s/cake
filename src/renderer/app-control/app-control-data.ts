@@ -73,7 +73,6 @@ export type SessionSummaryView = Pick<
   | "modifiedAt"
   | "messageCount"
   | "resolved"
-  | "draft"
 > &
   Partial<
     Pick<
@@ -208,13 +207,6 @@ export interface AppControlHost {
     }): Promise<{ workspacePath: string; sessionId: string; managedWorktree?: WorktreeRecord }>;
     /** Attach an existing external integration session to a Project root by its native ID. */
     attach(input: ProjectSessionAttachInput): Promise<ProjectSessionAttachResult>;
-    createDraft(input: {
-      workspacePath: string;
-      name: string;
-      initialPrompt: string;
-      model?: ChatConfiguration;
-    }): Promise<{ workspacePath: string; sessionId: string }>;
-
     query(sessionId: string, query: SessionInspectionQuery): Promise<JsonValue>;
     queueCommand(sessionId: string, command: string): Promise<QueuedSessionCommandReceipt>;
     reorderQueuedMessage(
@@ -272,7 +264,6 @@ interface AppControlSession {
   modified: string;
   messageCount: number;
   resolved: boolean;
-  draft: boolean;
   sessionFile?: string;
   firstUserMessage?: string;
   managedWorktree?: WorktreeRecord;
@@ -414,14 +405,6 @@ type AppControlSuccess =
       sessionId: string;
       attached: boolean;
       opened: boolean;
-    }
-  | {
-      ok: true;
-      command: "sessions.create-draft";
-      workspacePath: string;
-      sessionId: string;
-      title: string;
-      status: "saved-draft";
     }
   | {
       ok: true;

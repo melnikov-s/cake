@@ -417,14 +417,13 @@ const clip = (text: string, limit: number) => {
     : `${trimmed.slice(0, limit)}\n… [${trimmed.length - limit} characters omitted]`;
 };
 
-/** One Cake transcript part as a parent-projection section; drafts and undelivered input are skipped. */
+/** One Cake transcript part as a parent-projection section; undelivered input is skipped. */
 function projectedSection(part: UiPart): string | undefined {
   const section = (label: string, id: string, body: string) =>
     body.trim() ? `## ${label} · ${id}\n\n${clip(body, MAX_PROJECTED_SECTION_LENGTH)}` : undefined;
   switch (part.kind) {
     case "text":
       if (
-        part.draft ||
         part.pendingIncoming ||
         part.deliveryState === "queued" ||
         part.deliveryState === "steering"

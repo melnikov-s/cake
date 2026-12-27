@@ -427,8 +427,6 @@ it("renders typed parts once and reserves Cake actions and companion registratio
   expect(integrationMessages({ ...state, messages: [] })).toEqual([
     { id: "out", role: "assistant", text: "ready", turnId: "input" },
   ]);
-  const draft = { ...text, draft: true };
-  expect(integrationMessages({ streaming: false, messages: [], parts: [draft] })).toEqual([]);
 });
 
 it.effect(

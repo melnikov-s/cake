@@ -40,7 +40,6 @@ import { projectSessionHandlers } from "./ProjectSessionHandlers";
 import { projectTodoHandlers } from "./ProjectTodoHandlers";
 import { projectWorkflowHandlers } from "./ProjectWorkflowHandlers";
 import { scheduledMessageHandlers } from "./ScheduledMessageHandlers";
-import { savedDraftHandlers } from "./SavedDraftHandlers";
 import { signedInBrowsersHandlers } from "./SignedInBrowsersHandlers";
 import { sessionChatHandlers } from "./SessionChatHandlers";
 import { workspaceHandlers } from "./WorkspaceHandlers";
@@ -84,7 +83,6 @@ export const makeBackendRpcHandlersLive = (
     ...providerAuthHandlers,
     ...projectWorkflowHandlers,
     ...scheduledMessageHandlers,
-    ...savedDraftHandlers,
     ...sessionChatHandlers,
     ...signedInBrowsersHandlers,
     ...workspaceHandlers,

@@ -1256,8 +1256,8 @@ choose when to use prompts remain in `domain/application/cake-prompts.ts` and
 other domain modules. Storage migrations recognize a frozen snapshot of
 historical wording; they never follow current prompt defaults. Pi consumes
 preference references without owning their persistence or application mutation
-policy. Pure Saved Draft extraction from a legacy window snapshot is shared;
-filesystem persistence and versioned window migrations remain in storage Services.
+policy. Filesystem persistence and versioned window migrations remain in storage
+Services.
 
 `resolveCakePaths` accepts the already-resolved Pi agent directory. Host composition
 calls the Pi adapter, keeping process configuration independent of Service code.

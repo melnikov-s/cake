@@ -1,5 +1,5 @@
 import { Store, child, computed, createStore } from "r-state-tree";
-import type { Attachment, UiPart } from "../../contracts/conversations/session-contract";
+import type { UiPart } from "../../contracts/conversations/session-contract";
 import { parseBuiltinCommand } from "../../contracts/conversations/session-contract";
 import { toolPruneUnsupportedMessage } from "../../contracts/project-sessions/session-compaction";
 import { shouldRenderMarkdown } from "../../utils/markdown";
@@ -11,9 +11,7 @@ import {
   type ConversationDeliveryInput,
   type ConversationDeliveryStoreProps,
 } from "./ConversationDeliveryStore";
-import { PendingSessionDraftStore, type PendingSessionPrompt } from "./PendingSessionDraftStore";
 import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordinatorStore";
-import type { WorktreeDraftChoice } from "./WorktreeCreationStore";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
 import { PromptPostProcessingContext } from "./context/PromptPostProcessingContext";
@@ -43,29 +41,13 @@ export interface ConversationComposerStoreProps extends Pick<
   scheduleMessage?(args: string): Promise<boolean>;
   operations: SessionOperationCoordinatorStore;
   operationOwner: string;
-  draftSessionPrompt?(sessionId: string): PendingSessionPrompt | undefined;
   isDeferredSession?(sessionId: string): boolean;
-  createDraftSession?(
-    sessionId: string,
-    text: string,
-    attachments: Attachment[],
-  ): boolean | Promise<boolean | void>;
-  updateDraftSession?(
-    sessionId: string,
-    text: string,
-    attachments: Attachment[],
-  ): boolean | Promise<boolean | void>;
-  activateDraftSession?(sessionId: string): PendingSessionPrompt | undefined;
-  activateSavedDraftSession?(choice?: WorktreeDraftChoice): Promise<boolean>;
-  applyGeneratedDraftName?(sessionId: string, title: string): void;
-  configureDraftActivation?(choice: WorktreeDraftChoice): void;
-  sessionCreationChoice?(): WorktreeDraftChoice;
   editorText?(entryId: string): string | undefined;
   presentationMode?(): ProjectSessionPresentationMode;
   responseMode?(edit?: boolean): ConversationResponseMode;
 }
 
-/** Coordinates draft, queue, pending-session, command, and delivery composer capabilities. */
+/** Coordinates draft, queue, command, and delivery composer capabilities. */
 export class ConversationComposerStore extends Store<ConversationComposerStoreProps> {
   private commandError: string | undefined;
   private commandErrorDetails: string | undefined;
@@ -102,24 +84,9 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
     });
   }
 
-  @child
-  get pendingSessionDraftStore(): PendingSessionDraftStore {
-    return createStore(PendingSessionDraftStore, {
-      sessionId: this.props.sessionId,
-      prompt: this.props.draftSessionPrompt,
-      isDeferred: this.props.isDeferredSession,
-      create: this.props.createDraftSession,
-      update: this.props.updateDraftSession,
-      activate: this.props.activateDraftSession,
-      applyGeneratedName: this.props.applyGeneratedDraftName,
-      configureActivation: this.props.configureDraftActivation,
-      creationChoice: this.props.sessionCreationChoice,
-    });
-  }
-
   @computed
   get parts() {
-    return this.pendingSessionDraftStore.parts() ?? this.deliveryStore.parts;
+    return this.deliveryStore.parts;
   }
 
   get error() {
@@ -133,7 +100,7 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
   }
 
   get editingMessage() {
-    return Boolean(this.deliveryStore.editingEntryId || this.pendingSessionDraftStore.editing);
+    return Boolean(this.deliveryStore.editingEntryId);
   }
 
   async submit(
@@ -150,26 +117,13 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
     const text = this.draftStore.text.trim();
     const attachments = this.draftStore.submissionAttachments;
 
-    // Side-chat commands must never become a saved draft or an assistant prompt,
+    // Side-chat commands must never become an assistant prompt,
     // including in staged or unsupported conversations.
     if (this.builtinCommand(text)?.name === "sidechat") {
       const commandResult = await this.dispatchApplicationCommand(text);
       if (commandResult.handled) return commandResult.result;
     }
 
-    if (this.pendingSessionDraftStore.editing) {
-      if (!(await this.pendingSessionDraftStore.update(text, attachments))) return false;
-      const choice = this.props.sessionCreationChoice?.() ?? { kind: "draft" as const };
-      if (choice.kind !== "draft") return this.activateDraftSession(choice);
-      this.draftStore.clear();
-      this.props.configureDraftActivation?.({ kind: "current" });
-      return true;
-    }
-    if (this.pendingSessionDraftStore.shouldCreate) {
-      const created = await this.pendingSessionDraftStore.create(text, attachments);
-      if (created) this.draftStore.clear();
-      return created;
-    }
     if (this.isApplicationCommand(text)) {
       const commandResult = await this.dispatchApplicationCommand(text);
       if (commandResult.handled) return commandResult.result;
@@ -210,29 +164,7 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
     }
   }
 
-  async activateDraftSession(choice?: WorktreeDraftChoice): Promise<boolean> {
-    if (this.props.activateSavedDraftSession && this.pendingSessionDraftStore.prompt) {
-      this.clearError();
-      return this.props.activateSavedDraftSession(choice);
-    }
-    const staged = this.pendingSessionDraftStore.takeForActivation(choice);
-    if (!staged) return false;
-    this.draftStore.restore(staged.text, staged.attachments);
-    return (await this.submit(undefined, shouldRenderMarkdown(staged.text))) !== false;
-  }
-
-  cancelDraftEdit() {
-    if (!this.pendingSessionDraftStore.cancelEdit()) return;
-    this.draftStore.clear();
-  }
-
   beginEditMessage(entryId: string) {
-    const staged = this.pendingSessionDraftStore.beginEdit(entryId);
-    if (staged) {
-      this.draftStore.restore(staged.text, staged.attachments);
-      this.draftStore.requestFocus();
-      return false;
-    }
     return this.deliveryStore.beginEditMessage(entryId);
   }
 

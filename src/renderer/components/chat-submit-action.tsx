@@ -7,13 +7,12 @@ import { Popover, PopoverContent } from "@/components/ui/popover";
 import { ComposerSubmitButton } from "@/components/ui/composer-submit-button";
 import type { ChatStore } from "../stores/ChatStore";
 
-/** Draft-bound send, activate, and stop control, isolated from the surrounding chat render. */
+/** Draft-bound send and stop control, isolated from the surrounding chat render. */
 export const ChatSubmitAction = observer(function ChatSubmitAction({
   store,
 }: {
   store: ChatStore;
 }) {
-  const activatingDraft = store.isDraftSession && !store.editingMessage;
   const stopOnly = store.canStop && store.configuration?.supportsQueue === false;
   const hasInput =
     store.draft.trim().length > 0 ||
@@ -23,7 +22,7 @@ export const ChatSubmitAction = observer(function ChatSubmitAction({
 
   return (
     <>
-      {store.queuePaused && store.canChangeQueuePause && !activatingDraft && (
+      {store.queuePaused && store.canChangeQueuePause && (
         <IconButton
           className="size-7 rounded-full"
           tooltip="Resume queue"
@@ -43,30 +42,14 @@ export const ChatSubmitAction = observer(function ChatSubmitAction({
           Steer
         </Button>
       )}
-      {!stopOnly &&
-        (activatingDraft || !store.loading || hasInput) &&
-        (!store.queuePaused || hasInput) && (
-          <ComposerSubmitButton
-            data-cake-hint-key="u"
-            tooltip={
-              activatingDraft
-                ? "Activate draft"
-                : store.submitsAsDraft
-                  ? store.isDraftSession
-                    ? "Save draft"
-                    : "Create draft"
-                  : store.editingMessage && !store.isDraftSession
-                    ? "Save and regenerate"
-                    : store.isDraftSession
-                      ? "Activate draft"
-                      : "Send"
-            }
-            disabled={
-              activatingDraft ? !store.canActivateDraft : !store.canSubmitDraft(store.draft)
-            }
-          />
-        )}
-      {store.canStop && (stopOnly || !hasInput || store.queuePaused) && !activatingDraft && (
+      {!stopOnly && (!store.loading || hasInput) && (!store.queuePaused || hasInput) && (
+        <ComposerSubmitButton
+          data-cake-hint-key="u"
+          tooltip={store.editingMessage ? "Save and regenerate" : "Send"}
+          disabled={!store.canSubmitDraft(store.draft)}
+        />
+      )}
+      {store.canStop && (stopOnly || !hasInput || store.queuePaused) && (
         <StopAction key={store.id} store={store} />
       )}
     </>

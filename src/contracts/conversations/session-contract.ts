@@ -358,7 +358,6 @@ export const uiPartSchema = Schema.Union([
     deliveryState: Schema.optional(
       Schema.Literals(["processing", "sending", "waiting", "taking-back", "queued", "steering"]),
     ),
-    draft: Schema.optional(Schema.Boolean),
     crossSession: Schema.optional(CrossSessionMessageMetadata),
     subagentReport: Schema.optionalKey(SubagentReportOrigin),
     agentSource: Schema.optionalKey(AgentUpdateSource),

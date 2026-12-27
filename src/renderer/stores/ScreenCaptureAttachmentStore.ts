@@ -151,7 +151,6 @@ export class ScreenCaptureAttachmentStore extends Store<{
               modifiedAt: session.modifiedAt,
               activityTime: sidebar.sessionActivityTime(session.modifiedAt),
               labels: this.props.metadata().sessionLabels(session.sessionId),
-              draft: "draft" in session && session.draft === true,
             };
             if (activity !== undefined) Object.assign(option, { activity });
             if (worktreeName !== undefined) Object.assign(option, { worktreeName });

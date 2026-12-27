@@ -494,12 +494,8 @@ Typical persisted values include:
 - selected Project and Cake Session references;
 - sidebar, panel, and workbench state;
 - staged unsent chat;
-- composer drafts and selected settings;
+- composer drafts ([unsent input](./README.md#unsent-input)) and selected settings;
 - loaded-session references where needed for restoration.
-
-Explicitly saved Draft records are shared backend data, distinct from client-owned
-[unsent composer input](./README.md#saved-drafts-and-unsent-input). They are not
-window snapshots; this distinction does not prescribe a new storage migration.
 
 Do not persist:
 

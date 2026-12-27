@@ -57,14 +57,6 @@ export interface CurrentSessionControl extends ProjectSessionLivePolicyControl {
     input: Omit<ProjectSessionCreateInput, "model"> & { model: ChatConfiguration },
     signal: AbortSignal,
   ): Promise<JsonValue>;
-  createDraftSession?(
-    input: {
-      name: string;
-      initialPrompt: string;
-      model?: ChatConfiguration;
-    },
-    signal: AbortSignal,
-  ): Promise<JsonValue>;
   createChildSession?(
     input: {
       requestId: string;

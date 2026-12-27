@@ -42,11 +42,8 @@ canonical routing, collision handling, and typed output projection boundaries.
 [VS Code tools](./vscode-tools.md) separates file navigation from session-owned
 source selection management, including batch replacement and diff context.
 
-## Saved drafts and unsent input
+## Unsent input
 
-Unsent composer input and explicitly saved Draft records are different concepts.
-The former is client-owned presentation state; the latter is shared backend data,
-as described in the maintained [host guide](../development/headless-backend.md#browser-access).
-Do not infer saved-record ownership from composer persistence or restore the
-removed window-owned account. This distinction does not prescribe a new storage
-migration or redesign the activation workflow.
+Unsent composer input belongs to the client, which saves it with its window state, also for a
+session that has not been sent. The backend does not store it. See the
+[host guide](../development/headless-backend.md#browser-access) for browser tabs.

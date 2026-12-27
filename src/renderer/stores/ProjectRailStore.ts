@@ -57,7 +57,7 @@ export class ProjectRailStore extends Store<{
   /** Session tiles have no other rail action; the session list owns the session's own menu. */
   async showRecentSessionMenu(sessionId: string, x: number, y: number) {
     const result = await ClientContext.consume(this)!.electron.showSessionContextMenu(
-      { sessionId, x, y, resolved: false, draft: false, recent: true },
+      { sessionId, x, y, resolved: false, recent: true },
       { signal: this.signal },
     );
     if (result?.action === "remove-from-recents") this.props.shell.removeRecent(sessionId);

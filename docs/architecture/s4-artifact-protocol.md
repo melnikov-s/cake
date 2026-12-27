@@ -175,7 +175,7 @@ user-authorized unattended artifact may tool-prune idle Project Sessions across
 registered projects permitted by `ProjectAccess`, using its trusted host authority.
 It never impersonates a creator or infers a parent; genuine session callers retain
 their existing project scope. Busy/pending/recovery-blocked targets are skipped;
-permanent chats, drafts and retired/missing checkouts remain unavailable. It neither
+permanent chats and retired/missing checkouts remain unavailable. It neither
 admits an agent turn nor aborts, queues, restores or changes session lifecycle.
 Normal compaction and other caller-only operations still require a real session.
 This is Cake command coverage, not arbitrary access to Pi tools. See

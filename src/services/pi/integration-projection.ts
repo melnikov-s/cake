@@ -19,7 +19,7 @@ export function piMessages(parts: readonly UiPart[]): readonly IntegrationMessag
   const messages: IntegrationMessage[] = [];
   for (const part of parts) {
     if (part.kind === "text") {
-      if (part.pendingIncoming || part.draft || part.deliveryState) continue;
+      if (part.pendingIncoming || part.deliveryState) continue;
       const turnId = part.responseToTurnIds?.length === 1 ? part.responseToTurnIds[0] : undefined;
       messages.push({
         id: part.entryId ?? part.id,

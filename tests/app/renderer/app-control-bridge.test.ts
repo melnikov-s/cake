@@ -12,7 +12,6 @@ import {
 } from "../../../src/renderer/app-control/control-definition";
 import type { Client } from "../../../src/renderer/client/Client";
 import { createCommandClientFinishFixture } from "./command-client-finish-fixture";
-import { fakeSavedDrafts } from "./fakes/saved-drafts";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { ReviewThread } from "../../../src/renderer/models/ReviewThread";
 import { SubagentHandleId } from "../../../src/contracts/subagents/subagent-data";
@@ -261,7 +260,6 @@ describe("Application controls over the real Root host", () => {
   it("offers permanent chats Cake's global controls", () => {
     const tools = cakeChatControlTools();
     expect(tools.some((tool) => tool.command === "app.home")).toBe(true);
-    expect(tools.some((tool) => tool.command === "sessions.create-draft")).toBe(true);
     expect(tools.some((tool) => tool.command === "notifications.send")).toBe(true);
     for (const command of [
       "settings.list",
@@ -455,33 +453,13 @@ describe("Application controls over the real Root host", () => {
     expect(attach).toHaveBeenCalledTimes(3);
   });
 
-  it("creates drafts through the external saved authority without starting Pi, and removes only exact registered Projects", async () => {
-    const drafts = fakeSavedDrafts();
-    const start = vi.fn<Client["projectSessions"]["start"]>();
+  it("removes only exact registered Projects", async () => {
     const remove = vi.fn<Client["workspaces"]["removeProject"]>(async () =>
       defaultApplicationState(),
     );
     using fixture = createCommandClientFinishFixture({
-      savedDrafts: drafts.client,
-      projectSessions: { start },
       workspaces: { removeProject: remove },
     });
-    expect(
-      await fixture.invoke("sessions.create-draft", {
-        workspacePath: "/project",
-        name: "Draft session",
-        initialPrompt: "Implement this later",
-      }),
-    ).toMatchObject({ ok: true, title: "Draft session", status: "saved-draft" });
-    expect(drafts.snapshot()).toMatchObject([
-      {
-        projectPath: "/project",
-        title: "Draft session",
-        text: "Implement this later",
-        status: "saved",
-      },
-    ]);
-    expect(start).not.toHaveBeenCalled();
     expect(await fixture.invoke("projects.remove", { path: "/missing" })).toMatchObject({
       ok: false,
     });
@@ -493,33 +471,6 @@ describe("Application controls over the real Root host", () => {
       signal: expect.any(AbortSignal),
     });
     expect(cakeChatControlTools().map(({ command }) => command)).not.toContain("projects.remove");
-  });
-
-  it("keeps the chosen integration, options and default model on an agent's saved draft", async () => {
-    const drafts = fakeSavedDrafts();
-    using fixture = createCommandClientFinishFixture({ savedDrafts: drafts.client });
-    const chosen = {
-      integration: "harbor",
-      provider: "fixture",
-      modelId: "harbor-deep",
-      options: { effort: "high" },
-      thinkingLevel: "off",
-      fastMode: false,
-    };
-    // An empty model leaves the choice to the integration. Neither draft may become a Pi draft.
-    for (const model of [chosen, { ...chosen, provider: "", modelId: "" }])
-      expect(
-        await fixture.invoke("sessions.create-draft", {
-          workspacePath: "/project",
-          name: "Harbor draft",
-          initialPrompt: "Implement this later",
-          model,
-        }),
-      ).toMatchObject({ ok: true, status: "saved-draft" });
-    expect(drafts.snapshot().map((draft) => draft.configuration)).toEqual([
-      chosen,
-      { ...chosen, provider: "", modelId: "" },
-    ]);
   });
 
   it("keeps command targets in another project independent of focused selection and attributes agent stop reasons", async () => {

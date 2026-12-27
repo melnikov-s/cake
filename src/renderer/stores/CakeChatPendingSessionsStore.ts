@@ -3,8 +3,6 @@ import type { ChatConfiguration } from "../../contracts/conversations/session-co
 import type { CakeChatSummary } from "../../contracts/cake-chats/cake-chat-data";
 import { PendingConversationStore } from "./PendingConversationStore";
 
-export type CakeChatSummaryProjection = CakeChatSummary & { draft?: boolean };
-
 interface NewCakeChatSessionRequest {
   configuration?: ChatConfiguration;
 }
@@ -29,16 +27,15 @@ export class CakeChatPendingSessionsStore extends Store<CakeChatPendingSessionsS
     return this.conversations.find((conversation) => conversation.sessionId === sessionId);
   }
 
-  get summaries(): readonly CakeChatSummaryProjection[] {
+  get summaries(): readonly CakeChatSummary[] {
     return this.conversations.map((conversation) => ({
       sessionId: conversation.sessionId,
       title: conversation.title,
       createdAt: conversation.createdAt,
       modifiedAt: conversation.modifiedAt,
       messageCount: conversation.messageCount,
-      resolved: conversation.resolved,
+      resolved: false,
       unread: false,
-      draft: conversation.isDraft,
     }));
   }
 
@@ -90,10 +87,6 @@ export class CakeChatPendingSessionsStore extends Store<CakeChatPendingSessionsS
     if (!this.isPending(sessionId)) return;
     removeValue(this.pendingSessionIds, sessionId);
     this.conversation(sessionId)?.markMaterialized();
-  }
-
-  isResolved(sessionId: string) {
-    return this.conversation(sessionId)?.resolved ?? false;
   }
 }
 

@@ -117,18 +117,15 @@ export function defineSessionControl<
         context.host.state.sessions().map((session) => session.sessionId),
       );
       if (!resolved.ok) return { ok: false, command, error: resolved.error };
-      const cached = knownSession(context.host, resolved.sessionId);
-      let session = cached;
-      if (!cached?.draft) {
-        try {
-          session = await context.host.sessions.lookup(resolved.sessionId);
-        } catch (error) {
-          return {
-            ok: false,
-            command,
-            error: error instanceof Error ? error.message : String(error),
-          };
-        }
+      let session: SessionSummaryView | undefined;
+      try {
+        session = await context.host.sessions.lookup(resolved.sessionId);
+      } catch (error) {
+        return {
+          ok: false,
+          command,
+          error: error instanceof Error ? error.message : String(error),
+        };
       }
       if (!session) return { ok: false, command, error: "Cake could not find that session." };
       return definition.run({ ...input, sessionId: resolved.sessionId }, context, command, session);

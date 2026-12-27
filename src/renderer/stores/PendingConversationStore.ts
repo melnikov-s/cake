@@ -1,15 +1,8 @@
 import { Store, snapshot } from "r-state-tree";
 import {
   SESSION_TITLE_MAX_LENGTH,
-  type Attachment,
   type ChatConfiguration,
 } from "../../contracts/conversations/session-contract";
-
-export interface PendingConversationPrompt {
-  text: string;
-  attachments: Attachment[];
-  resolved: boolean;
-}
 
 export interface PendingConversationStoreProps {
   sessionId: string;
@@ -19,7 +12,6 @@ export interface PendingConversationStoreProps {
 export class PendingConversationStore extends Store<PendingConversationStoreProps> {
   @snapshot name: string | undefined;
   @snapshot configuration: ChatConfiguration | undefined;
-  @snapshot draftPrompt: PendingConversationPrompt | undefined;
   @snapshot labelIds: readonly string[] = [];
   @snapshot fallbackTitle: string | undefined;
   @snapshot createdAt = new Date().toISOString();
@@ -28,14 +20,6 @@ export class PendingConversationStore extends Store<PendingConversationStoreProp
 
   get sessionId() {
     return this.props.sessionId;
-  }
-
-  get isDraft() {
-    return this.draftPrompt !== undefined;
-  }
-
-  get resolved() {
-    return this.draftPrompt?.resolved ?? false;
   }
 
   get title() {
@@ -61,42 +45,8 @@ export class PendingConversationStore extends Store<PendingConversationStoreProp
     this.touch();
   }
 
-  applyGeneratedDraftName(name: string) {
-    if (!this.isDraft || this.name || !name.trim()) return;
-    this.setName(name);
-  }
-
-  createDraft(text: string, attachments: Attachment[]) {
-    this.draftPrompt = {
-      text,
-      attachments: attachments.map((attachment) => ({ ...attachment })),
-      resolved: false,
-    };
-    this.touch();
-  }
-
-  updateDraft(text: string, attachments: Attachment[]) {
-    if (!this.draftPrompt) return false;
-    this.draftPrompt = {
-      text,
-      attachments: attachments.map((attachment) => ({ ...attachment })),
-      resolved: this.draftPrompt.resolved,
-    };
-    this.touch();
-    return true;
-  }
-
-  activateDraft() {
-    const prompt = this.draftPrompt;
-    if (!prompt) return undefined;
-    this.draftPrompt = undefined;
-    this.touch();
-    return prompt;
-  }
-
   markMaterialized() {
     this.configuration = undefined;
-    this.draftPrompt = undefined;
     this.messageCount = Math.max(1, this.messageCount);
     this.touch();
   }

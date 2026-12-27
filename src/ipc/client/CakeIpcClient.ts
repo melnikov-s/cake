@@ -50,25 +50,6 @@ export const cakeIpcAdapters = {
       result: Payload<"cakeChats.respondControl">["result"],
     ) => rpc.respondControl({ controlRequestId, result }),
   },
-  savedDrafts: {
-    list: (rpc: Generated["savedDrafts"]) => rpc.list({}),
-    observe: (rpc: Generated["savedDrafts"]) => rpc.observe({}),
-    update: (
-      rpc: Generated["savedDrafts"],
-      record: Payload<"savedDrafts.update">["record"],
-      expectedRevision: Payload<"savedDrafts.update">["expectedRevision"],
-    ) => rpc.update({ record, expectedRevision }),
-    remove: (
-      rpc: Generated["savedDrafts"],
-      sessionId: Payload<"savedDrafts.remove">["sessionId"],
-      expectedRevision: Payload<"savedDrafts.remove">["expectedRevision"],
-    ) => rpc.remove({ sessionId, expectedRevision }),
-    recoverUncertain: (
-      rpc: Generated["savedDrafts"],
-      sessionId: Payload<"savedDrafts.recoverUncertain">["sessionId"],
-      expectedRevision: Payload<"savedDrafts.recoverUncertain">["expectedRevision"],
-    ) => rpc.recoverUncertain({ sessionId, expectedRevision, confirmedNoTurn: true }),
-  },
   scheduledMessages: {
     observe: (
       rpc: Generated["scheduledMessages"],
@@ -151,10 +132,6 @@ function makeCakeIpcClient(client: RpcClient.RpcClient.Flat<Rpcs, RpcClientError
       ...bindRpcAdapters(rpc.modelPresets, cakeIpcAdapters.modelPresets),
     },
     cakeChats: { ...rpc.cakeChats, ...bindRpcAdapters(rpc.cakeChats, cakeIpcAdapters.cakeChats) },
-    savedDrafts: {
-      ...rpc.savedDrafts,
-      ...bindRpcAdapters(rpc.savedDrafts, cakeIpcAdapters.savedDrafts),
-    },
     scheduledMessages: {
       ...rpc.scheduledMessages,
       ...bindRpcAdapters(rpc.scheduledMessages, cakeIpcAdapters.scheduledMessages),

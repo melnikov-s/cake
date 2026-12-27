@@ -6,7 +6,6 @@ import type { CakeEvent } from "../../src/contracts/application/cake-rpc-contrac
 import * as cakeChatLocations from "../../src/domain/cake-chats/cakeChatLocations";
 import { openNetworkListener } from "../../src/server/NetworkListener";
 import { makePiModels } from "../../src/services/pi/PiModels";
-import { SavedDraftStorage } from "../../src/services/storage/SavedDraftStorage";
 import { ApplicationState } from "../../src/services/storage/ApplicationState";
 import { connectClient } from "./fixtures/network-client";
 import { observeNetworkEvents as observe } from "./fixtures/network-events";
@@ -52,11 +51,7 @@ it.live(
       const listener = yield* openNetworkListener(
         { port: 0, allowMissingOrigin: true },
         configuration,
-      ).pipe(
-        Effect.provide(Layer.mock(SavedDraftStorage, {})),
-
-        Effect.provideContext(context),
-      );
+      ).pipe(Effect.provideContext(context));
       assert.equal(listener.address._tag, "InetAddressV4");
       const url = `ws://127.0.0.1:${listener.address.port}${listener.path}`;
       const a = yield* connectClient(url);
@@ -123,11 +118,7 @@ it.live("disconnecting during device authorization aborts the server's provider 
     const listener = yield* openNetworkListener(
       { port: 0, allowMissingOrigin: true },
       configuration,
-    ).pipe(
-      Effect.provide(Layer.mock(SavedDraftStorage, {})),
-
-      Effect.provideContext(context),
-    );
+    ).pipe(Effect.provideContext(context));
     assert.equal(listener.address._tag, "InetAddressV4");
     const a = yield* connectClient(`ws://127.0.0.1:${listener.address.port}${listener.path}`);
     const notices = yield* Queue.unbounded<CakeEvent>();
@@ -189,11 +180,7 @@ it.live(
       const listener = yield* openNetworkListener(
         { port: 0, allowMissingOrigin: true },
         configuration,
-      ).pipe(
-        Effect.provide(Layer.mock(SavedDraftStorage, {})),
-
-        Effect.provideContext(context),
-      );
+      ).pipe(Effect.provideContext(context));
       assert.equal(listener.address._tag, "InetAddressV4");
       const url = `ws://127.0.0.1:${listener.address.port}${listener.path}`;
       const a = yield* connectClient(url);

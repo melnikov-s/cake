@@ -12,7 +12,6 @@ const crossSessionCommands = new Set<SuccessfulResult["command"]>([
   "sessions.open",
   "sessions.create",
   "sessions.attach",
-  "sessions.create-draft",
   "sessions.send",
   "sessions.reply",
   "sessions.close-thread",
@@ -109,12 +108,6 @@ export function agentActionReceipt(
       message: `${result.attached ? "Attached" : "Found already attached"} “${projectTitle(result.sessionId)}”`,
       ...projectTarget(result.sessionId),
       coalesceKey: `attach:${result.sessionId}`,
-    };
-  if (result.command === "sessions.create-draft")
-    return {
-      message: `Created draft “${result.title}”`,
-      ...projectTarget(result.sessionId),
-      coalesceKey: `draft:${result.sessionId}`,
     };
   if (result.command === "sessions.send" || result.command === "sessions.reply")
     return {

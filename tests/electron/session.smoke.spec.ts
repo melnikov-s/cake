@@ -179,34 +179,13 @@ test("opens a durable Pi session in the sandboxed desktop and survives a Pi runt
     await expect(newChatComposer).toBeFocused();
     await expect(page.locator(".session-item")).toHaveCount(sessionCountBeforeNewChat);
 
-    const draftChoice = page.getByRole("button", { name: "Draft", exact: true });
-    await draftChoice.click();
-    await expect(draftChoice).toHaveAttribute("aria-pressed", "true");
-    const draftSendButton = page.getByRole("button", { name: "Create draft" });
-    await expect(draftSendButton).toBeEnabled();
-    await draftSendButton.click();
-    await expect(
-      page
-        .getByText("Immediate draft", { exact: true })
-        .and(page.locator('[data-slot="message-content"]')),
-    ).toBeVisible();
-    await expect(page.getByText("Draft", { exact: true })).toBeVisible();
-    await expect(page.getByRole("combobox", { name: "Message", exact: true })).toHaveCount(0);
-    // The compact draft retains the model picker without an empty avatar slot.
     await application.evaluate(({ BrowserWindow }) => {
       BrowserWindow.getAllWindows()[0]!.setContentSize(840, 600);
     });
     const modelPicker = page.getByRole("button", { name: "Model configuration" });
-    await expect(modelPicker).toBeVisible();
-    await expect(page.locator('[data-slot="composer-leading-accessory"]')).toHaveCount(0);
     await modelPicker.click();
     await expect(page.getByRole("dialog", { name: "Model configuration" })).toBeVisible();
     await modelPicker.click();
-    // An explicitly saved draft is the pseudo-session that belongs in the sidebar.
-    await expect(page.locator(".session-item")).toHaveCount(sessionCountBeforeNewChat + 1);
-    await expect(page.getByRole("navigation", { name: "Conversation identity" })).toContainText(
-      "New chat",
-    );
     await expect(page.getByLabel("Back to chat")).toHaveCount(0);
     const fitsCentered = () =>
       page.evaluate(() => {

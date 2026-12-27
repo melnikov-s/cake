@@ -10,7 +10,6 @@ import { resolveCakePaths } from "../../../src/config/CakePaths";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { acquireOptions } from "../../../src/domain/project-sessions/projectSessionRuntime";
 import { start } from "../../../src/domain/project-sessions/projectSessionOperations";
-import * as drafts from "../../../src/domain/project-sessions/savedDrafts";
 import * as todos from "../../../src/domain/projects/projectTodos";
 import {
   CAKE_CHAT_TODO_SCOPE,
@@ -155,24 +154,16 @@ const checkMySessions = Effect.fn("fixture.checkMySessions")(function* () {
   const signal = new AbortController().signal;
   const list = (offset = 0) =>
     Effect.promise(() => control.list({ state: "open", view: "reconciliation", offset }, signal));
-  const empty = yield* drafts.create({
-    projectPath: project,
+  const pluginStart = {
     sessionId,
-    title: "New session",
-    text: "  ",
-    attachments: [],
+    workingDirectory: project,
     configuration: scripted,
-  });
-  const before = yield* drafts.list();
-  const rejected = yield* drafts
-    .activate({ sessionId, expectedRevision: empty.revision })
-    .pipe(Effect.flip);
+    text: "Review plugin imports.\nKeep this detail in the session.",
+    attachments: [],
+    renderUserMessageAsMarkdown: false,
+  };
+  const rejected = yield* start({ ...pluginStart, text: "  " }).pipe(Effect.flip);
   assert.match(rejected.message, /message or attachment/);
-  assert.deepEqual(yield* drafts.list(), before);
-  const saved = yield* drafts.update(
-    { ...empty, text: "Review plugin imports.\nKeep this detail in the session." },
-    empty.revision,
-  );
   assert.equal((yield* list()).total, 0);
   const piId = crypto.randomUUID();
   const emptyStart = yield* start({
@@ -199,9 +190,7 @@ const checkMySessions = Effect.fn("fixture.checkMySessions")(function* () {
   assert.ok(preview.includes("Check startup latency"));
   for (let i = 1; i < 20; i++)
     yield* todos.create(project, { title: `Older item ${i}`, description: "Existing work" });
-  const activation = { sessionId, expectedRevision: saved.revision };
-  yield* drafts.activate(activation);
-  assert.equal((yield* Effect.result(drafts.activate(activation)))._tag, "Failure");
+  yield* start(pluginStart);
   const directId = crypto.randomUUID();
   yield* start({
     sessionId: directId,
@@ -239,7 +228,7 @@ const checkMySessions = Effect.fn("fixture.checkMySessions")(function* () {
       handle,
       id === piId
         ? "Pi reply"
-        : `Scripted answer: ${id === sessionId ? saved.text : "Review caches"}`,
+        : `Scripted answer: ${id === sessionId ? pluginStart.text : "Review caches"}`,
     );
   }
   assert.equal((yield* list()).total, 22);

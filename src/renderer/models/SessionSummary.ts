@@ -29,5 +29,4 @@ export class SessionSummary extends Model {
   familyDepth: number | undefined;
   cakeChatLaunch: ProjectSessionSummary["cakeChatLaunch"];
   pending = false;
-  draft = false;
 }

@@ -50,16 +50,17 @@ export function createGlobalControlOperations(
         limitations: tool.limitations,
         async execute(input, context) {
           const decodedInput = Schema.decodeUnknownSync(jsonObjectSchema)(input);
-          const argumentsValue = ["sessions.create", "sessions.create-draft"].includes(tool.command)
-            ? {
-                ...decodedInput,
-                model: resolveModel(
-                  decodedInput.model === undefined
-                    ? undefined
-                    : Schema.decodeUnknownSync(CakeModelSelection)(decodedInput.model),
-                ),
-              }
-            : decodedInput;
+          const argumentsValue =
+            tool.command === "sessions.create"
+              ? {
+                  ...decodedInput,
+                  model: resolveModel(
+                    decodedInput.model === undefined
+                      ? undefined
+                      : Schema.decodeUnknownSync(CakeModelSelection)(decodedInput.model),
+                  ),
+                }
+              : decodedInput;
           return control.invoke(
             {
               name: tool.command,

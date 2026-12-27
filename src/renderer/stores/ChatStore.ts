@@ -33,7 +33,6 @@ import type {
   UiPart,
 } from "../../contracts/conversations/session-contract";
 import type { ChatConfigurationStore } from "./ChatConfigurationStore";
-import type { ExistingWorktreeCandidate, WorktreeDraftChoice } from "./WorktreeCreationStore";
 import {
   ScheduledMessageInteractionStore,
   type ScheduledMessageCapabilities,
@@ -160,11 +159,7 @@ export interface ChatStoreProps {
   ): Promise<boolean | void | { turnId: string }>;
   sendQueuedToSideChat?(id: string): Promise<void>;
   userMessagePresentation?: UserMessagePresentationCapabilities;
-  activateDraft?(choice?: WorktreeDraftChoice): Promise<boolean>;
-  sessionCreationChoice?(): WorktreeDraftChoice;
-  draftActivationCandidates?(): ExistingWorktreeCandidate[];
   editLastUserMessage?(entryId: string): boolean | undefined;
-  isDraftSession?(): boolean;
   editingMessage?(): boolean;
   /** Throws only the backend's refusal to end other people's work; see SharedRunPromptStore. */
   abort?(confirmSharedRun?: string): Promise<void>;
@@ -520,30 +515,11 @@ export class ChatStore extends Store<ChatStoreProps> {
   canSubmitValue(value = this.draft) {
     return !this.submittingLocally && this.pendingImagePastes === 0 && this.props.canSubmit(value);
   }
-  get canActivateDraft() {
-    return (
-      !this.configuration?.needsModelSelection &&
-      !this.configuration?.integrationStatus &&
-      Boolean(this.props.activateDraft) &&
-      !this.submittingLocally &&
-      this.pendingImagePastes === 0
-    );
-  }
-  get submitsAsDraft() {
-    return this.props.sessionCreationChoice?.().kind === "draft";
-  }
-  get isDraftSession() {
-    return this.props.isDraftSession?.() ?? false;
-  }
   get editingMessage() {
     return this.props.editingMessage?.() ?? false;
   }
   get canEditLastUserMessage() {
-    return (
-      Boolean(this.props.editLastUserMessage) &&
-      !this.liveWorkPossible &&
-      (this.nativeControls || Boolean(this.configuration?.deferred))
-    );
+    return Boolean(this.props.editLastUserMessage) && !this.liveWorkPossible && this.nativeControls;
   }
   @computed
   get lastEditableUserEntryId() {
@@ -1009,7 +985,7 @@ export class ChatStore extends Store<ChatStoreProps> {
       };
       return true;
     }
-    const composerSubmission = options?.composer && !this.editingMessage && !this.submitsAsDraft;
+    const composerSubmission = options?.composer && !this.editingMessage;
     const pausedSubmission = composerSubmission && this.queuePaused;
     if (pausedSubmission) this.cancelEnterContinuation();
     if (composerSubmission) this.lastComposerTurnId = undefined;
@@ -1051,7 +1027,6 @@ export class ChatStore extends Store<ChatStoreProps> {
         options?.composerEnter &&
         (value.trim() || this.attachments.length || this.annotations.length) &&
         !this.editingMessage &&
-        !this.submitsAsDraft &&
         // Slash commands can succeed without submitting a user message.
         !value.trimStart().startsWith("/");
       // Record composer sends without changing the reader's transcript position.
@@ -1080,9 +1055,7 @@ export class ChatStore extends Store<ChatStoreProps> {
         ...(options?.unselected ? { unselected: true } : null),
         onSubmitted: revealSubmission,
         ...(selectedTodoId === undefined ? null : { selectedTodoId }),
-        postProcessPrompt: Boolean(
-          composerSubmission && options?.composer !== "voice" && !this.isDraftSession,
-        ),
+        postProcessPrompt: Boolean(composerSubmission && options?.composer !== "voice"),
         ...(composerSubmission ? { resumeQueue: true } : null),
       });
       accepted = submitted !== false;
@@ -1169,12 +1142,6 @@ export class ChatStore extends Store<ChatStoreProps> {
     if (turnId && this.transcriptInteraction.resultReveal?.responseTurnId === turnId)
       this.transcriptInteraction.cancelResultReveal();
     this.props.removeQueuedPrompt?.(id);
-  }
-  get draftActivationCandidates() {
-    return this.props.draftActivationCandidates?.();
-  }
-  activateDraft(choice?: WorktreeDraftChoice) {
-    return this.props.activateDraft?.(choice) ?? Promise.resolve(false);
   }
   editLastUserMessage(entryId: string) {
     this.props.editLastUserMessage?.(entryId);

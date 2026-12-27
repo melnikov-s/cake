@@ -128,49 +128,6 @@ export function createProjectSessionOperations(
       },
     },
     {
-      command: "session.create-draft",
-      requires: "createDraftSession",
-      topic: "sessions",
-      summary: "Save unstarted draft",
-      guidance: [
-        "This operation derives the project from the calling session and never accepts a workspacePath or sessionId.",
-        "Omit model unless the user explicitly asks for a specific model. When omitted, the draft uses the configured default model preset's complete settings (provider, model, thinking level, and Fast mode; see models.list), not the calling session's current model. Only when no default preset is configured does it use the calling session's current settings.",
-      ],
-      inputSchema: Schema.Struct({
-        name: Schema.Trim.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(500))),
-        initialPrompt: Schema.Trim.pipe(
-          Schema.check(Schema.isMinLength(1), Schema.isMaxLength(100_000)),
-        ),
-        model: Schema.optionalKey(CakeModelSelection),
-      }),
-      examples: [
-        {
-          input: {
-            name: "Authentication follow-up",
-            initialPrompt: "Review the authentication flow and propose the next changes.",
-          },
-          description: "Use the configured default model.",
-        },
-        {
-          input: {
-            name: "Authentication review",
-            initialPrompt: "Review the authentication flow.",
-            model: "Sol",
-          },
-          description:
-            "Only when the user asks for a specific model: select a configured preset by name.",
-        },
-      ],
-      result: "The saved draft session ID and confirmation that renderer persistence completed.",
-      execute: (input, context) => {
-        // SAFETY: CakeOperationRegistry parsed input with this operation's schema.
-        return api().createDraftSession(
-          input as { name: string; initialPrompt: string; model?: CakeModelSelection },
-          context.signal,
-        );
-      },
-    },
-    {
       command: "session.resolve",
       requires: "setResolved",
       topic: "sessions",

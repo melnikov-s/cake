@@ -558,8 +558,8 @@ export class SidebarSessionListStore extends Store<{
         : activityPriorities.get(left.sessionId) === 1
           ? compareSessionSummariesByCreation(left, right)
           : compareSessionSummariesForSidebar(
-              { modifiedAt: latestActivity(left), draft: left.draft },
-              { modifiedAt: latestActivity(right), draft: right.draft },
+              { modifiedAt: latestActivity(left) },
+              { modifiedAt: latestActivity(right) },
             ) || compareSessionSummariesByCreation(left, right);
     const labelOrder =
       this.projectSessionSort(projectPath) === "label"

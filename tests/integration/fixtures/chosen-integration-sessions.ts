@@ -82,18 +82,6 @@ export function chosenIntegrationSessions(home: string, project: string) {
         // The project is not a Git repository, so reaching the checkout is itself a failure.
         ...(name.startsWith("worktree") ? { worktreeName: name } : null),
       });
-    /** Drafts are not among a chat's own commands, but its MCP clients have them. */
-    const draft = Effect.fn("fixture.draft")(function* (name: string, model: object) {
-      const parent = yield* acquireAvailable(chat);
-      return yield* parent
-        .callCakeTool("sessions.create-draft", {
-          workspacePath: project,
-          name,
-          initialPrompt: `WORK ${name}`,
-          model: Schema.decodeUnknownSync(Schema.Json)(model),
-        })
-        .pipe(Effect.match({ onSuccess: ({ text }) => text, onFailure: (error) => error.message }));
-    });
     /** Launches a session, and returns what the integration was asked to run. */
     const launched = Effect.fn("fixture.launched")(function* (name: string, model: object) {
       const before = (yield* calls).length;
@@ -110,7 +98,7 @@ export function chosenIntegrationSessions(home: string, project: string) {
       assert.equal(row?.integration, "harbor");
       return created?.model;
     });
-    return { label, call, create, draft, launched };
+    return { label, call, create, launched };
   };
   const agents = [
     agent("global", CAKE_CHAT_SESSION_ID),
@@ -206,11 +194,10 @@ export function chosenIntegrationSessions(home: string, project: string) {
         rows: yield* bindings.list(),
         log: yield* calls,
       };
-      for (const { label, call, create, draft } of agents) {
+      for (const { label, call, create } of agents) {
         for (const result of [
           yield* create(`worktree-${label}-${name}`, model),
           yield* create(`${label}-${name}`, model),
-          yield* draft(`${label}-${name}`, model),
           yield* call("models.reference", { model }),
         ]) {
           assert.match(result, reason);

@@ -58,7 +58,7 @@ virtualization, remounting, and selecting another Cake Session do not remove the
 owning Project Session Store or its interview children.
 
 These editable values are in-memory renderer workflow state, not snapshot-marked
-composer drafts or Draft Sessions. They do not survive restarting Cake. Completed
+composer drafts. They do not survive restarting Cake. Completed
 answers are restored from Pi tool results, not a new Cake persistence mechanism.
 
 ## Retention and cleanup

@@ -7,7 +7,7 @@ Project Chat/Project Sessions stay in their project; authorized global Cake Chat
 
 Results preserve input order: compacted = Pi completed/persisted; unchanged = already compacted/too small; busy/invalid/unauthorized/unavailable/failed explain non-completion.
 Batch continues after failures; aliases canonicalize/deduplicate and duplicateOf points to the first zero-based result. Inspect every outcome.
-Busy targets are not aborted or queued. Resolved history can work if its checkout exists; drafts/retired or missing worktrees are unavailable, never restored implicitly.
+Busy targets are not aborted or queued. Resolved history can work if its checkout exists; retired or missing worktrees are unavailable, never restored implicitly.
 Started compaction retains runtime ownership until Pi settles even after caller disconnect. No durable request replay/automatic retry. New history can be compacted on another explicit request.
 sessions.queue-command is a separate window-scoped queued workflow, unavailable in permanent chats; admission is not compaction completion.
 

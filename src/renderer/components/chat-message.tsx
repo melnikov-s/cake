@@ -142,7 +142,7 @@ export const ChatTextMessage = forwardRef<
   const agentMessage =
     part.role === "assistant" || part.crossSession || part.subagentReport || part.agentSource;
   const replyAction =
-    agentMessage && onReply && part.entryId && !part.draft && part.status !== "streaming" ? (
+    agentMessage && onReply && part.entryId && part.status !== "streaming" ? (
       <IconButton
         tooltip="Reply to message"
         ariaLabel="Reply to message"
@@ -192,9 +192,7 @@ export const ChatTextMessage = forwardRef<
           ? "Waiting to send"
           : part.deliveryState === "taking-back"
             ? "Taking back, unless it already arrived"
-            : part.draft
-              ? "You, draft"
-              : "You";
+            : "You";
   if (!agentMessage && !text.trim() && !beforeContent) return null;
   const BodyMarkdown = report || part.crossSession || agentSource ? ReportMessageBody : Markdown;
   const content = (agentMessage ? text : text.trim()) ? (

@@ -43,7 +43,7 @@ function observe(
 // family registration enters through agent control, not a user-facing creation control.
 // Startup/selected/archive demand and visible/running LRU transitions now enter through real
 // App navigation in session-observation-workflow. Visible identity persistence and authority
-// precedence/removal are in session-identity-workflow; navigation/layout, saved-draft,
+// precedence/removal are in session-identity-workflow; navigation/layout,
 // staged-command, session-management, assistant, and catalog workflows own the replaced journeys.
 describe("Session Registry identity and observation integration", () => {
   it("preserves keyed identity and rejects a conflicting Working Directory", () => {

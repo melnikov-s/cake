@@ -31,11 +31,9 @@ import {
 import { observeApplicationEvents } from "./observers/application-events";
 import { observeArtifactEvents } from "./observers/artifact-events";
 import { observeSignedInBrowsers } from "./observers/signed-in-browsers";
-import { observeSavedDrafts } from "./observers/saved-drafts";
 import { observeRecordedDictation } from "./observers/recorded-dictation";
 import { observeTerminalEvents } from "./observers/terminal-events";
 import { storeSnapshotSchema } from "./persistence/StoreSnapshot";
-import { extractSavedDrafts } from "../contracts/project-sessions/saved-draft-extraction";
 import "streamdown/styles.css";
 import "./styles.css";
 
@@ -183,12 +181,7 @@ if (import.meta.hot && !import.meta.env.SSR && import.meta.env.MODE !== "test")
 function persist() {
   try {
     // Browser navigation and drafts are tab-local; never write the desktop window record.
-    sessionStorage.setItem(
-      snapshotKey,
-      JSON.stringify(
-        extractSavedDrafts(JSON.parse(JSON.stringify(toSnapshot(rootStore) ?? {}))).windowSnapshot,
-      ),
-    );
+    sessionStorage.setItem(snapshotKey, JSON.stringify(toSnapshot(rootStore) ?? {}));
   } catch (error) {
     rootStore.toastStore.show({
       tone: "warning",
@@ -219,30 +212,8 @@ const stopTerminalEvents = observeTerminalEvents(runtime, rootStore);
 const stopRecordedDictation = rootStore.recordedDictationStore
   ? observeRecordedDictation(runtime, rootStore.recordedDictationStore)
   : () => {};
-const stopSavedDrafts = observeSavedDrafts(
-  runtime,
-  (records) => rootStore.sessionRegistry.pendingSessions.applySavedDraftSnapshot(records),
-  (error) => {
-    rootStore.toastStore.show({
-      tone: "warning",
-      title: "Saved Draft updates disconnected",
-      message: error instanceof Error ? error.message : String(error),
-    });
-  },
-);
 async function initialize(rootStore: ReturnType<typeof mountRootStore>) {
   history.start();
-  try {
-    await rootStore.sessionRegistry.pendingSessions.refreshSavedDrafts();
-  } catch (error) {
-    // The Saved Draft observer delivers them after reconnecting.
-    if (connection.connected)
-      rootStore.toastStore.show({
-        tone: "warning",
-        title: "Saved Drafts could not be loaded",
-        message: error instanceof Error ? error.message : String(error),
-      });
-  }
   try {
     await rootStore.initialize();
   } catch (error) {
@@ -310,7 +281,6 @@ const stopPageLifecycle = observeBrowserPageLifecycle(rootElement, {
     stopApplicationEvents();
     stopArtifactEvents();
     stopTerminalEvents();
-    stopSavedDrafts();
     stopRecordedDictation();
     document.removeEventListener("fullscreenchange", onFullscreenChange);
     root.unmount();

@@ -3,8 +3,8 @@ import { StoreProvider } from "r-state-tree/react";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { Client } from "../../../src/renderer/client/Client";
-import { fakeSavedDrafts } from "./fakes/saved-drafts";
 import { ProjectComposerHeader } from "../../../src/renderer/components/project-composer-header";
 import { ProjectPaneHeader } from "../../../src/renderer/components/project-pane-header";
 import { MarkdownLinkProvider } from "../../../src/renderer/components/ai-elements/markdown";
@@ -173,7 +173,7 @@ describe("WorktreePill", () => {
       {},
       local,
       { ...local, record: undefined },
-      { ...local, configurationMode: "new-session" },
+      { ...local, configuring: true },
       { ...local, resolved: true },
     ] as const) {
       using view = unmountOnDispose(render(pill({ ...props, integration: aquifer })));
@@ -221,12 +221,11 @@ describe("WorktreePill", () => {
     expect(screen.getByRole("button", { name: "Copied session link" })).toBeTruthy();
   });
 
-  it("offers no checkout choices at session start, only Draft", () => {
-    using _view = unmountOnDispose(render(pill({ configurationMode: "new-session" })));
+  it("offers no checkout choices at session start", () => {
+    using _view = unmountOnDispose(render(pill({ configuring: true })));
     expect(screen.queryByRole("button", { name: "Current checkout" })).toBeNull();
     expect(screen.queryByRole("button", { name: "New worktree" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Choose existing worktree" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Draft" })).toBeTruthy();
   });
 
   it("keeps the Resolved session banner and activity strip", () => {
@@ -245,28 +244,21 @@ describe("Renderer session creation for a cloud workspace", () => {
     fastMode: false,
   };
   async function creationFixture() {
-    const drafts = fakeSavedDrafts();
-    await drafts.client.create({
-      sessionId: "draft",
-      projectPath: project.path,
-      title: "Cloud work",
-      text: "Work in the cloud",
-      attachments: [],
-      configuration,
-    });
-    const activate = vi.fn(drafts.client.activate);
+    const start = vi.fn<Client["projectSessions"]["start"]>(async () =>
+      TurnId.make("10000000-0000-4000-8000-000000000001"),
+    );
     const create = vi.fn<Client["managedWorktrees"]["create"]>();
     const fixture = createRendererStoreFixture({
       projects: [project],
       client: {
-        savedDrafts: { ...drafts.client, activate },
+        projectSessions: { start },
+        workspaces: { generateSessionTitle: async () => undefined },
         managedWorktrees: { create },
         integrationPlugins: { list: async () => [pi, cloud] },
       },
     });
     await act(async () => fixture.root.modelCatalogStore.integrations.load());
-    await fixture.root.sessionRegistry.pendingSessions.refreshSavedDrafts();
-    return { fixture, create, activate };
+    return { fixture, create, start };
   }
 
   it("rejects a requested worktree before creating any local checkout", async () => {
@@ -284,14 +276,26 @@ describe("Renderer session creation for a cloud workspace", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it("activates in the Project without preparing a stale new-worktree choice", async () => {
-    const { fixture, create, activate } = await creationFixture();
+  it("starts in the Project without preparing a stale new-worktree choice", async () => {
+    const { fixture, create, start } = await creationFixture();
     using _fixture = fixture;
     const creation = fixture.root.projectSessionCreationStore;
-    expect(await creation.activateSavedDraft("draft", { kind: "new" })).toBe(true);
+    const { pendingSessions } = fixture.root.sessionRegistry;
+    pendingSessions.prepareStaged(project.path, "unsent");
+    creation.worktrees.select("unsent", { kind: "new" });
+    pendingSessions.conversation("unsent")!.setConfiguration(configuration);
+    expect(
+      await creation.start("unsent", {
+        sessionId: "unsent",
+        delivery: "prompt",
+        text: "Work in the cloud",
+        attachments: [],
+        renderUserMessageAsMarkdown: false,
+      }),
+    ).toBe(true);
     expect(create).not.toHaveBeenCalled();
-    expect(activate).toHaveBeenCalledWith(
-      expect.objectContaining({ sessionId: "draft", workingDirectory: project.path }),
+    expect(start).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: "unsent", workingDirectory: project.path }),
       expect.anything(),
     );
   });

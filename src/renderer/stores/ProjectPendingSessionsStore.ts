@@ -10,24 +10,17 @@ import {
 } from "r-state-tree";
 import {
   SESSION_TITLE_MAX_LENGTH,
-  type Attachment,
   type ChatConfiguration,
 } from "../../contracts/conversations/session-contract";
 import type { ProjectSessionStore } from "./ProjectSessionStore";
-import type { SavedDraft } from "../../contracts/project-sessions/saved-draft-data";
-import type { Client } from "../client/Client";
 import type { SessionCatalogStore, PendingSessionSummary } from "./SessionCatalogStore";
 import { PendingConversationStore } from "./PendingConversationStore";
 import { ClientContext } from "./context/ClientContext";
 
-export type SavedDraftClient = Client["savedDrafts"];
-
 export interface ProjectPendingSessionsStoreProps {
   catalog?: SessionCatalogStore;
-  savedDrafts?: SavedDraftClient;
   session(sessionId: string): ProjectSessionStore | undefined;
   target(sessionId: string): { workspacePath: string } | undefined;
-  registerIdentity(sessionId: string, workingDirectory: string): void;
   prepareIdentity(sessionId: string, workingDirectory: string): ProjectSessionStore;
   relocateIdentity(sessionId: string, workingDirectory: string): ProjectSessionStore;
   materializeIdentity(sessionId: string, workingDirectory: string): ProjectSessionStore;
@@ -53,7 +46,7 @@ type PendingSessionPhase =
   // Pi may take time to include a newly started session in its disk-backed listing.
   | { phase: "unlisted"; summary: UnlistedSummary };
 
-/** Owns window-persisted unsaved workflows and the shared Saved Draft projection. */
+/** Owns window-persisted sessions whose first message has not reached the catalog yet. */
 export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsStoreProps> {
   @snapshot private readonly lifecycleVersion = 1;
   @snapshot private readonly sessionsById: Record<string, PendingSessionPhase> = observable({});
@@ -61,7 +54,6 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
     string,
     ProjectPendingSummaryMetadata
   > = observable({});
-  private readonly savedRecords: Record<string, SavedDraft> = observable({});
   /**
    * Identities this window started, with the configuration their first runtime used. A
    * command-only first turn writes no transcript, and its live runtime makes the catalog
@@ -71,7 +63,6 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
     observable({});
   /** Unlisted sessions that background signals have reported at least once. */
   private readonly signalledSessions = observable(new Set<string>());
-  private loadRevision = 0;
 
   private get conversationIds() {
     return Object.keys(this.sessionsById).filter(
@@ -100,42 +91,25 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
   }
 
   get summaries(): readonly PendingSessionSummary[] {
-    const visibleIds = new Set([
-      ...Object.keys(this.savedRecords).filter(
-        (id) => this.savedRecords[id]?.status !== "activated",
-      ),
-      ...Object.keys(this.sessionsById).filter((id) => {
-        const phase = this.sessionsById[id]?.phase;
-        return phase === "submitting" || phase === "unlisted";
-      }),
-    ]);
-    return [...visibleIds].flatMap((sessionId) => {
+    return Object.entries(this.sessionsById).flatMap(([sessionId, entry]) => {
+      if (entry.phase !== "submitting" && entry.phase !== "unlisted") return [];
       const session = this.props.target(sessionId);
-      const record = this.savedRecords[sessionId];
-      const entry = this.sessionsById[sessionId];
-      const saved = record && record.status !== "activated" ? record : undefined;
-      const facts =
-        saved ?? (entry?.phase === "unlisted" ? entry.summary : this.conversation(sessionId));
-      // Retain historical resolved drafts on disk, but never list them as sessions.
-      if (!session || !facts || saved?.resolved) return [];
+      const facts = entry.phase === "unlisted" ? entry.summary : this.conversation(sessionId);
+      if (!session || !facts) return [];
       const metadata = this.summaryMetadataBySession[sessionId];
       const projectPath =
-        record?.projectPath ??
-        this.props.catalog?.projectPathFor(session.workspacePath) ??
-        session.workspacePath;
+        this.props.catalog?.projectPathFor(session.workspacePath) ?? session.workspacePath;
       return [
         {
           sessionId,
           title: facts.title,
           integration: (
-            saved?.configuration ??
-            this.startedConfiguration(sessionId) ??
-            this.conversation(sessionId)?.configuration
+            this.startedConfiguration(sessionId) ?? this.conversation(sessionId)?.configuration
           )?.integration,
           createdAt: facts.createdAt,
           modifiedAt: facts.modifiedAt,
-          messageCount: saved ? 0 : "messageCount" in facts ? facts.messageCount : 0,
-          resolved: facts.resolved,
+          messageCount: facts.messageCount,
+          resolved: false,
           unread: false,
           running: false,
           projectPath,
@@ -143,7 +117,6 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
           workingDirectory: session.workspacePath,
           ...metadata,
           pending: true as const,
-          draft: saved !== undefined,
         },
       ];
     });
@@ -151,7 +124,7 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
 
   prepare(workingDirectory: string, sessionId: string) {
     const session = this.props.prepareIdentity(sessionId, workingDirectory);
-    if (!this.sessionsById[sessionId] && !this.savedRecords[sessionId]) {
+    if (!this.sessionsById[sessionId]) {
       this.sessionsById[sessionId] = { phase: "prepared" };
       this.conversation(sessionId);
     }
@@ -210,7 +183,7 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
         ...entry,
         summary: { ...entry.summary, title, modifiedAt: new Date().toISOString() },
       };
-    else if (!this.savedRecords[sessionId]) this.conversation(sessionId)?.setName(title);
+    else this.conversation(sessionId)?.setName(title);
   }
 
   materialize(sessionId: string, workingDirectory: string, configuration?: ChatConfiguration) {
@@ -219,20 +192,20 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
     return batch(() => {
       this.props.session(sessionId)?.stagedCommandStore.invalidate();
       const session = this.props.materializeIdentity(sessionId, workingDirectory);
-      const facts = this.conversation(sessionId) ?? this.savedRecords[sessionId]!;
+      const facts = this.conversation(sessionId)!;
       const startedConfiguration = configuration ?? facts.configuration;
       this.startedSessions[sessionId] = startedConfiguration
         ? { configuration: startedConfiguration }
         : {};
       // Once started, this is only a temporary Pi catalog summary, never pending
-      // conversation data or a second writable representation of a saved Draft.
+      // conversation data.
       this.sessionsById[sessionId] = {
         phase: "unlisted",
         summary: {
           title: facts.title,
           createdAt: facts.createdAt,
           modifiedAt: new Date().toISOString(),
-          messageCount: "messageCount" in facts ? Math.max(1, facts.messageCount) : 1,
+          messageCount: Math.max(1, facts.messageCount),
           resolved: false,
         },
       };
@@ -282,161 +255,14 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
 
   isTemporary(sessionId: string) {
     const entry = this.sessionsById[sessionId];
-    if (entry) return entry.phase !== "unlisted";
-    const saved = this.savedRecords[sessionId];
-    return saved !== undefined && saved.status !== "activated";
+    return entry !== undefined && entry.phase !== "unlisted";
   }
 
-  isDraft(sessionId: string) {
-    return this.savedRecords[sessionId]?.status === "saved";
-  }
-
-  async setConfiguration(sessionId: string, configuration: ChatConfiguration) {
-    if (this.savedRecords[sessionId]) await this.updateSavedMetadata(sessionId, { configuration });
-    else this.conversation(sessionId)?.setConfiguration(configuration);
-  }
-
-  async createDraft(sessionId: string, text: string, attachments: Attachment[]) {
-    const conversation = this.conversation(sessionId);
-    if (!conversation || !this.isTemporary(sessionId))
-      throw new Error("Only a new session can be saved as a draft");
-    const session = this.props.session(sessionId);
-    if (!session) throw new Error("Cake could not find that new session");
-    const projectPath =
-      this.props.catalog?.projectPathFor(session.workspacePath) ?? session.workspacePath;
-    const automaticTitle = !conversation.name && Boolean(text.trim());
-    const record = await this.authority.create(
-      {
-        sessionId,
-        projectPath,
-        title: conversation.title,
-        text,
-        attachments,
-        ...(conversation.configuration ? { configuration: conversation.configuration } : null),
-        labelIds: [...conversation.labelIds],
-      },
-      { signal: this.signal },
-    );
-    if (this.signal.aborted) return;
-    this.relocate(sessionId, projectPath);
-    this.applySavedRecord(record);
-    if (automaticTitle)
-      void ClientContext.consume(this)!
-        .workspaces.generateSessionTitle(text, { signal: this.signal })
-        .then(async (title) => {
-          const current = this.savedRecords[sessionId];
-          // Never overwrite a manual rename, edited prompt, or activation while naming ran.
-          if (
-            !title?.trim() ||
-            this.signal.aborted ||
-            current?.status !== "saved" ||
-            current.revision !== record.revision
-          )
-            return;
-          await this.updateSavedMetadata(sessionId, {
-            title: title.trim().slice(0, SESSION_TITLE_MAX_LENGTH),
-          });
-        })
-        // Naming is advisory: a failed request or revision conflict must not undo saving.
-        .catch(() => undefined);
-  }
-
-  async updateSavedMetadata(
-    sessionId: string,
-    changes: Partial<Pick<SavedDraft, "title" | "labelIds" | "configuration">>,
-  ) {
-    const record = this.savedRecords[sessionId];
-    if (record?.status !== "saved") throw new Error("Cake could not find that saved Draft");
-    try {
-      const updated = await this.authority.update({ ...record, ...changes }, record.revision, {
-        signal: this.signal,
-      });
-      if (!this.signal.aborted) this.applySavedRecord(updated);
-    } catch (error) {
-      await this.refreshSavedDrafts();
-      throw error;
-    }
-  }
-
-  async updateDraft(sessionId: string, text: string, attachments: Attachment[]) {
-    const record = this.savedRecords[sessionId];
-    if (!record) throw new Error("Cake could not find that saved Draft");
-    const updated = await this.authority.update({ ...record, text, attachments }, record.revision, {
-      signal: this.signal,
-    });
-    if (!this.signal.aborted) this.applySavedRecord(updated);
-  }
-
-  savedRecord(sessionId: string) {
-    return this.savedRecords[sessionId];
-  }
-
-  markActivated(record: SavedDraft) {
-    this.applySavedRecord(record);
-  }
-
-  async recoverUncertain(sessionId: string) {
-    const record = this.savedRecords[sessionId];
-    if (record?.status !== "activating") return;
-    const recovered = await this.authority.recoverUncertain(sessionId, record.revision, {
-      signal: this.signal,
-    });
-    if (!this.signal.aborted) this.applySavedRecord(recovered);
-  }
-
-  async refreshSavedDrafts() {
-    if (!this.props.savedDrafts) return;
-    const revision = ++this.loadRevision;
-    const records = await this.authority.list({ signal: this.signal });
-    if (this.signal.aborted || revision !== this.loadRevision) return;
-    this.applySavedDraftSnapshot(records);
-  }
-
-  applySavedDraftSnapshot(records: ReadonlyArray<SavedDraft>) {
-    // In-flight list requests cannot overwrite a newer pushed snapshot.
-    ++this.loadRevision;
-    batch(() => {
-      for (const record of records) this.applySavedRecord(record);
-      const ids = new Set(records.map((record) => record.sessionId));
-      for (const id of Object.keys(this.savedRecords)) if (!ids.has(id)) this.removeSavedRecord(id);
-    });
-  }
-
-  private get authority() {
-    if (!this.props.savedDrafts) throw new Error("Saved Draft authority is unavailable");
-    return this.props.savedDrafts;
-  }
-
-  private applySavedRecord(record: SavedDraft) {
-    const existing = this.savedRecords[record.sessionId];
-    if (existing && existing.revision > record.revision) return;
-    batch(() => {
-      if (record.status === "activated") {
-        if (this.isTemporary(record.sessionId))
-          this.materialize(record.sessionId, record.workingDirectory);
-        this.savedRecords[record.sessionId] = record;
-        return;
-      }
-      this.savedRecords[record.sessionId] = record;
-      if (!this.props.target(record.sessionId))
-        this.props.registerIdentity(record.sessionId, record.projectPath);
-      // Saving transfers facts to the shared authority, disposing only unsaved data,
-      // not the stable ProjectSessionStore or its composer/pane presentation.
-      delete this.sessionsById[record.sessionId];
-    });
-  }
-
-  private removeSavedRecord(sessionId: string) {
-    const temporary = this.isTemporary(sessionId);
-    delete this.savedRecords[sessionId];
-    if (temporary) this.props.removeSession(sessionId);
+  setConfiguration(sessionId: string, configuration: ChatConfiguration) {
+    this.conversation(sessionId)?.setConfiguration(configuration);
   }
 
   async setLabels(sessionId: string, labelIds: readonly string[]) {
-    if (this.isDraft(sessionId)) {
-      await this.updateSavedMetadata(sessionId, { labelIds: [...new Set(labelIds)] });
-      return;
-    }
     const conversation = this.conversation(sessionId);
     if (!conversation || !this.isTemporary(sessionId))
       throw new Error("Cake could not find that pending session");
@@ -444,25 +270,11 @@ export class ProjectPendingSessionsStore extends Store<ProjectPendingSessionsSto
     await this.props.persistNow();
   }
 
-  async deleteDraft(sessionId: string) {
-    const record = this.savedRecords[sessionId];
-    if (record?.status !== "saved" || this.signal.aborted) return false;
-    try {
-      await this.authority.remove(sessionId, record.revision, { signal: this.signal });
-      if (this.signal.aborted) return false;
-      this.removeSavedRecord(sessionId);
-      return true;
-    } catch (error) {
-      await this.refreshSavedDrafts();
-      throw error;
-    }
-  }
-
   relocate(sessionId: string, workingDirectory: string) {
     if (!this.isTemporary(sessionId))
       throw new Error("Only an unsent session can choose another worktree.");
     const session = this.props.session(sessionId);
-    if (!session) throw new Error("Cake could not find that draft session.");
+    if (!session) throw new Error("Cake could not find that unsent session.");
     if (session.workspacePath === workingDirectory) return;
     this.props.relocateIdentity(sessionId, workingDirectory);
     const config = session.conversationSessionStore.configurationStore;

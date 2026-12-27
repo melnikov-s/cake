@@ -19,7 +19,6 @@ import {
 import { ProjectSessionConfiguration } from "../../src/services/project-sessions/ProjectSessionConfiguration";
 import { ApplicationState } from "../../src/services/storage/ApplicationState";
 import { sessionFileIdsAt } from "../../src/services/storage/session-files";
-import { SavedDraftStorage } from "../../src/services/storage/SavedDraftStorage";
 import { SessionArchiveStorage } from "../../src/services/storage/SessionArchiveStorage";
 import { SessionFamilyStorage } from "../../src/services/storage/SessionFamilyStorage";
 import { ManagedWorktrees } from "../../src/services/worktrees/ManagedWorktrees";
@@ -91,7 +90,6 @@ try {
       list: () => Effect.succeed([]),
       state: () => Effect.succeed({ families: [], turns: [], spawnedSessions: [] }),
     }),
-    Layer.mock(SavedDraftStorage, { list: () => Effect.succeed([]) }),
     Layer.mock(SessionArchiveStorage, {
       resolvedProjects: () => Stream.empty,
       resolved: () => Stream.empty,

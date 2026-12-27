@@ -7,7 +7,7 @@ import { largeStateSession, seedLargeState } from "./fixtures/large-state";
 import { showSessions } from "./fixtures/workspace-navigation";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
-const savedDraft = "Draft saved by an earlier release";
+const earlierText = "Unsent text from an earlier release";
 const first = largeStateSession(0);
 const composerFor = (page: Page, sessionId: string) =>
   page.locator(`textarea[aria-label="Message"][data-dictation-submission-owner="${sessionId}"]`);
@@ -24,7 +24,7 @@ async function openFixture() {
       completions: 200,
       boardDeliveries: 200,
     },
-    { baseUrl: "http://127.0.0.1:1/v1", draft: savedDraft },
+    { baseUrl: "http://127.0.0.1:1/v1", draft: earlierText },
   );
   const launch = () =>
     electron.launch({ args: [repositoryRoot], cwd: repositoryRoot, env: profile.env });
@@ -113,8 +113,8 @@ for (const ending of ["quit", "window close", "reload", "crash"] as const) {
       application = await f.launch();
       const reopened = await f.open(application, first.id);
       await expect(reopened.composer).toHaveValue(`Unsent before ${ending}`);
-      // The draft an earlier release saved survives the smaller format too.
-      expect(await f.savedText()).toContain(savedDraft);
+      // Unsent text from an earlier release survives the smaller format too.
+      expect(await f.savedText()).toContain(earlierText);
     } finally {
       await application.close().catch(() => undefined);
       await f.remove();

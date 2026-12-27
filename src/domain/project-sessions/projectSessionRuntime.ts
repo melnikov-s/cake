@@ -40,8 +40,6 @@ import { WorktreeLandingCoordinator } from "../../services/worktrees/WorktreeLan
 import { WorktreeLandingAgent } from "../../services/worktrees/WorktreeLandingAgent";
 import { WorktreeLandingCompletion } from "../../services/worktrees/WorktreeLandingCompletion";
 import * as projectSessionCreation from "./projectSessionCreation";
-import * as savedDrafts from "./savedDrafts";
-import { SavedDraftStorage } from "../../services/storage/SavedDraftStorage";
 import type { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { snapshotPromptFiles } from "../../services/filesystem/prompt-files";
 import * as projectSessionContinuations from "./projectSessionContinuations";
@@ -183,7 +181,6 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
   const artifactStorage = yield* Effect.serviceOption(ArtifactStorage);
   const messageBoardStorage = yield* Effect.serviceOption(MessageBoardStorage);
   const recoveryStorage = yield* Effect.serviceOption(RuntimeRecoveryStorage);
-  const savedDraftStorage = yield* Effect.serviceOption(SavedDraftStorage);
   const landingCoordinator = yield* Effect.serviceOption(WorktreeLandingCoordinator);
   const landingAgent = yield* Effect.serviceOption(WorktreeLandingAgent);
   const landingCompletion = yield* Effect.serviceOption(WorktreeLandingCompletion);
@@ -240,11 +237,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
   const configuredContext = Option.isSome(chatConfiguration)
     ? Context.add(reportContext, CakeChatConfiguration, chatConfiguration.value)
     : reportContext;
-  const run = makePiCallbackExecutor(
-    Option.isSome(savedDraftStorage)
-      ? Context.add(configuredContext, SavedDraftStorage, savedDraftStorage.value)
-      : configuredContext,
-  );
+  const run = makePiCallbackExecutor(configuredContext);
   // Every model request whose context holds a cross-session message shortens its references
   // against all known sessions. Share one discovery per minute; the full ID always resolves.
   const sessionReferenceIds = reuseRecent(60_000, () =>
@@ -577,41 +570,6 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
               signal,
             },
           ).then(toJsonValue),
-        createDraftSession: async (input, signal) => {
-          if (Option.isNone(savedDraftStorage))
-            throw new Error("Saved Draft storage is unavailable");
-          if (input.model)
-            await run(requireIntegrationModel(input.model, modelPresets()), { signal });
-          const record = await run(
-            savedDrafts
-              .create({
-                projectPath: location.projectPath,
-                title: input.name,
-                text: input.initialPrompt,
-                attachments: [],
-                configuration: input.model,
-              })
-              .pipe(Effect.provideService(SavedDraftStorage, savedDraftStorage.value)),
-            { signal },
-          );
-          await run(
-            families.registerParent({
-              sessionId: record.sessionId,
-              parentSessionId: sideChatSessionId ?? sessionId,
-              projectPath: location.projectPath,
-            }),
-            { signal },
-          );
-          await run(inheritTaskInputProtection(sessionId, record.sessionId), { signal });
-          return toJsonValue({
-            ok: true,
-            command: "sessions.create-draft",
-            workspacePath: record.projectPath,
-            sessionId: record.sessionId,
-            title: record.title,
-            status: "saved-draft",
-          });
-        },
         createChildSession: async (input, signal) => {
           if (
             Option.isNone(artifactStorage) ||

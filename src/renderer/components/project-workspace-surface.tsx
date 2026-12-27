@@ -28,7 +28,7 @@ export const ProjectWorkspaceSurface = observer(function ProjectWorkspaceSurface
         headerActions={
           <ProjectWorkspaceControls session={session} mode={mode} browserMode={browserMode} />
         }
-        projectComposerHeader={<ProjectComposerHeader session={session} recoverSavedDraft />}
+        projectComposerHeader={<ProjectComposerHeader session={session} />}
         projectComposerContent={
           <BlockingInterviews
             interviews={session.conversationSessionStore.interviewStore.interviews}

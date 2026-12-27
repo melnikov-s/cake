@@ -51,18 +51,8 @@ const checkLimits = (attachments: readonly Attachment[]) => {
     );
 };
 
-const mergeAttachments = (combined: readonly Attachment[]): Attachment[] => {
-  const annotations = combined.flatMap((item) =>
-    item.kind === "annotation" ? item.annotations : [],
-  );
-  return [
-    ...combined.filter((item) => item.kind !== "annotation"),
-    ...(annotations.length ? [{ kind: "annotation" as const, annotations }] : []),
-  ];
-};
-
 /** One window's move/Undo workflow. Unsent content stays in the existing composer
- * snapshot; explicit Saved Drafts keep their existing revision-checked authority.
+ * snapshot, also for a new session that has not been sent.
  * Every destructive step follows a successful save and rechecks both live drafts.
  */
 export class DraftMoveStore extends Store<{
@@ -71,7 +61,8 @@ export class DraftMoveStore extends Store<{
   navigation(): NavigationStore;
   routing(): Omit<CapturePreferences, "defaultDestination">;
   persist(): Promise<void>;
-  createDraft(projectPath: string, text: string, attachments: Attachment[]): Promise<string>;
+  /** Adds an unsent session without opening it. */
+  createSession(projectPath: string): string;
   workingDirectory(sessionId: string): string | undefined;
 }> {
   busy = false;
@@ -125,22 +116,11 @@ export class DraftMoveStore extends Store<{
       const conversation = this.load(destination);
       const composer = conversation.composerStore;
       const target = composer.draftStore;
-      const pending = this.props.registry.pendingSessions;
-      const saved =
-        destination.kind === "project-session"
-          ? pending.savedRecord(destination.sessionId)
-          : undefined;
       if (composer.editingMessage)
         throw new Error("Finish editing the destination message before moving a draft.");
       if (target.pendingImageImports)
         throw new Error("Wait for the destination images to finish loading, then try again.");
-      if (saved && saved.status !== "saved")
-        throw new Error("The destination draft is being activated.");
-      checkLimits([
-        ...(saved?.attachments ?? []),
-        ...target.submissionAttachments,
-        ...content.attachments,
-      ]);
+      checkLimits([...target.submissionAttachments, ...content.attachments]);
       await withdraw();
 
       // No await between confirmed withdrawal and retaining the edited payload.
@@ -149,17 +129,6 @@ export class DraftMoveStore extends Store<{
       target.appendAttachments(content.attachments);
       let warning: string | undefined;
       try {
-        if (saved) {
-          // Saved Drafts retain their revision-checked persistence authority. Keep
-          // the live copy until that save succeeds, so rejection cannot lose input.
-          const after = capture(target);
-          await pending.updateDraft(
-            destination.sessionId,
-            joinText(saved.text, after.text),
-            mergeAttachments([...saved.attachments, ...after.attachments]),
-          );
-          if (unchanged(target, after)) target.clearForSubmit();
-        }
         await this.props.persist();
       } catch (error) {
         warning = `Message removed from the source queue and kept in the destination draft, but could not be saved: ${error instanceof Error ? error.message : String(error)}. Keep this window open and save the draft before closing.`;
@@ -213,36 +182,26 @@ export class DraftMoveStore extends Store<{
     }
     this.busy = true;
     const from = capture(source);
+    let createdSessionId: string | undefined;
     try {
-      const fresh = selection.kind === "new-project-session";
-      const pending = this.props.registry.pendingSessions;
       let destination: CaptureDestination;
-      let createdRevision: number | undefined;
-      if (fresh) {
+      if (selection.kind === "new-project-session") {
         if (
           !this.props.routing().projects.some((project) => project.path === selection.projectPath)
         )
           throw new Error("The destination project is no longer available.");
-        const attachments = mergeAttachments(from.attachments);
-        checkLimits(attachments);
-        const sessionId = await this.props.createDraft(
-          selection.projectPath,
-          from.text,
-          attachments,
-        );
-        destination = { kind: "project-session", sessionId };
-        createdRevision = pending.savedRecord(sessionId)?.revision;
-        if (createdRevision !== 1)
-          throw new Error("The new destination could not be verified. The source draft was kept.");
+        checkLimits(from.attachments);
+        createdSessionId = this.props.createSession(selection.projectPath);
+        destination = { kind: "project-session", sessionId: createdSessionId };
       } else {
         destination = selection;
         if (!this.available(destination, sourceId))
           throw new Error("Choose another editable session.");
       }
-      const destinationAvailable = () =>
-        fresh ? pending.isDraft(destination.sessionId) : this.available(destination, sourceId);
-      const conversation = await this.open(destination);
-      if (!conversation || !destinationAvailable())
+      // A new session opens only after its draft is saved, so a failure leaves nothing behind.
+      const conversation =
+        createdSessionId === undefined ? await this.open(destination) : this.load(destination);
+      if (!conversation || !this.available(destination, sourceId))
         throw new Error("The destination session is no longer editable.");
       if (!unchanged(source, from))
         throw new Error("The source draft changed. Nothing was moved; try again.");
@@ -254,62 +213,23 @@ export class DraftMoveStore extends Store<{
         throw new Error("Wait for the destination images to finish loading, then try again.");
       if (target === source) throw new Error("Choose another session.");
       const before = capture(target);
-      const saved =
-        destination.kind === "project-session"
-          ? pending.savedRecord(destination.sessionId)
-          : undefined;
-      if (saved && saved.status !== "saved")
-        throw new Error("The destination draft is being activated.");
-      // The fresh destination already contains the payload in its first durable revision.
-      // Never merge into it or clear the source if someone else edited it after creation.
-      let savedRevision: number | undefined;
-      let after: DraftCheckpoint;
-      if (fresh) {
-        if (!saved || saved.revision !== createdRevision || target.hasContent)
-          throw new Error("The new destination changed. The source draft was kept.");
-        savedRevision = createdRevision;
-        after = before;
-      } else if (saved) {
-        const text = joinText(joinText(saved.text, before.text), from.text);
-        const attachments = mergeAttachments([
-          ...saved.attachments,
-          ...before.attachments,
-          ...from.attachments,
-        ]);
-        checkLimits(attachments);
-        await pending.updateDraft(destination.sessionId, text, attachments);
-        savedRevision = saved.revision + 1;
-        if (
-          !unchanged(target, before) ||
-          pending.savedRecord(destination.sessionId)?.revision !== savedRevision
-        ) {
-          this.notify(
-            "The destination changed while saving. The source was kept; review both drafts.",
-            "warning",
-          );
-          return;
-        }
-        target.clearForSubmit();
-        after = capture(target);
+      // Append via the ordinary attachment owner, including annotation bundles.
+      checkLimits([...before.attachments, ...from.attachments]);
+      target.setText(joinText(before.text, from.text));
+      target.appendAttachments(from.attachments);
+      const after = capture(target);
+      try {
         await this.props.persist();
-      } else {
-        // Append via the ordinary attachment owner, including annotation bundles.
-        checkLimits([...before.attachments, ...from.attachments]);
-        target.setText(joinText(before.text, from.text));
-        target.appendAttachments(from.attachments);
-        after = capture(target);
-        try {
-          await this.props.persist();
-        } catch (error) {
-          if (unchanged(target, after)) restore(target, before);
-          throw error;
-        }
+      } catch (error) {
+        if (unchanged(target, after)) restore(target, before);
+        throw error;
+      }
+      if (createdSessionId !== undefined) {
+        createdSessionId = undefined;
+        await this.open(destination);
       }
       const destinationUnchanged = () =>
-        destinationAvailable() &&
-        unchanged(target, after) &&
-        (savedRevision === undefined ||
-          pending.savedRecord(destination.sessionId)?.revision === savedRevision);
+        this.available(destination, sourceId) && unchanged(target, after);
       if (!unchanged(source, from) || !destinationUnchanged()) {
         this.notify(
           "A draft changed while saving. The destination was saved and the source was kept; review both drafts.",
@@ -326,10 +246,6 @@ export class DraftMoveStore extends Store<{
         // Destination is durable. A failed source cleanup may leave a duplicate
         // after reload, never the only copy erased before its destination exists.
         cleanupFailed = true;
-      }
-      if (fresh && destinationUnchanged()) {
-        composer.beginEditMessage(`draft:${destination.sessionId}`);
-        after = capture(target);
       }
       target.requestFocus({ explicit: true });
       ToastContext.consume(this)!.show({
@@ -356,16 +272,6 @@ export class DraftMoveStore extends Store<{
                 throw new Error(
                   "A draft changed during Undo. The source copy was restored; the destination was kept.",
                 );
-              if (saved) {
-                await pending.updateDraft(
-                  destination.sessionId,
-                  fresh ? "" : saved.text,
-                  fresh ? [] : [...saved.attachments],
-                );
-                if (!unchanged(target, after))
-                  throw new Error("The destination changed during Undo. Its new edits were kept.");
-                if (fresh) composer.cancelDraftEdit();
-              }
               restore(target, before);
               await this.props.persist();
               source.requestFocus({ explicit: true });
@@ -379,6 +285,7 @@ export class DraftMoveStore extends Store<{
         },
       });
     } catch (error) {
+      if (createdSessionId !== undefined) this.props.registry.removeSession(createdSessionId);
       this.notify(error instanceof Error ? error.message : String(error));
     } finally {
       this.busy = false;

@@ -35,7 +35,6 @@ import type {
 import type { SessionContextMetadata } from "../../contracts/conversations/session-context-metadata";
 import type { ConversationLifecycle } from "../../contracts/conversations/conversation-data";
 import type { WorkspacePiSessionPreviewOptions } from "../pi/runtime/session-discovery";
-import type { ClaimedInput, FirstTurnEvidence } from "../pi/runtime/first-turn-evidence";
 import type { ReviewParentContext } from "../pi/runtime/sidecar-runtime";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
 import type { ConversationResponseMode } from "../../contracts/conversations/response-mode-reminders";
@@ -460,11 +459,6 @@ export class CakeSessionRuntimes extends Context.Service<
         "workingDirectory" | "sessionDirectory" | "sessionId" | "direct"
       >,
     ) => Effect.Effect<boolean, SessionRuntimeError>;
-    /** Targeted cold first-turn evidence for a claimed saved Draft, not catalog metadata. */
-    readonly firstTurnEvidence: (
-      target: SessionRuntimeTarget,
-      expected: ClaimedInput,
-    ) => Effect.Effect<FirstTurnEvidence, SessionRuntimeError>;
     readonly inspect: (
       target: SessionRuntimeTarget,
       options?: WorkspacePiSessionPreviewOptions,

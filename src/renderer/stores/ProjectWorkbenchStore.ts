@@ -199,7 +199,7 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
     return this.activeSession?.model;
   }
 
-  /** False for a staged or explicit draft session; Pi lists it only after activation. */
+  /** False for an unsent session; Pi lists it only after its first message. */
   get activeSessionExists(): boolean {
     const sessionId = this.activeSessionId;
     return sessionId !== undefined && !this.sessionRegistry.pendingSessions.isTemporary(sessionId);
@@ -252,8 +252,6 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
       return { message: "This fork is still being created.", shown: true };
     const session = this.sessionRegistry.findSession(sessionId);
     if (!session) return { message: "This session is still loading." };
-    if (this.sessionRegistry.pendingSessions.savedRecord(sessionId)?.status === "activating")
-      return { message: "This draft is still being started." };
     if (this.sessionRegistry.pendingSessions.isTemporary(sessionId)) return undefined;
     const command = session.conversationSessionStore.composerStore.draftStore.text
       .trim()
@@ -358,10 +356,7 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
       path,
       newSession: temporary,
       sessionId,
-      stagedSession:
-        temporary &&
-        sessionId !== undefined &&
-        !this.sessionRegistry.pendingSessions.isDraft(sessionId),
+      stagedSession: temporary && sessionId !== undefined,
     });
   }
 

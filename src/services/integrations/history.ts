@@ -27,7 +27,6 @@ type ColdHistory = Pick<
   | "inspect"
   | "contextMetadata"
   | "catalogSnapshot"
-  | "firstTurnEvidence"
   | "hasTranscript"
   | "durableArtifactReferences"
 >;
@@ -512,16 +511,6 @@ export const makeIntegrationHistory = Effect.fn("Integrations.makeHistory")(func
         return snapshot !== undefined;
       },
       Effect.mapError(historyError("hasTranscript")),
-    ),
-    firstTurnEvidence: Effect.fn("Integrations.history.firstTurnEvidence")(
-      function* (target: HistoryTarget, expected: Parameters<ColdHistory["firstTurnEvidence"]>[1]) {
-        const owner = yield* historyBinding(storage, target);
-        // A binding alone proves neither admission nor non-submission. Do not retry it.
-        return owner.integrationId === "pi"
-          ? yield* native.firstTurnEvidence(target, expected)
-          : ("uncertain" as const);
-      },
-      Effect.mapError(historyError("firstTurnEvidence")),
     ),
   };
   return result;

@@ -1,13 +1,11 @@
-import { Effect, Option } from "effect";
+import { Effect } from "effect";
 import type { SessionResolveInput } from "../../contracts/project-sessions/session-resolve-control";
 import { ProjectSessionError } from "../../contracts/project-sessions/project-session-data";
 import type { ResolutionCleanupFailure } from "../../contracts/project-sessions/project-session-resolution";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
-import { SavedDraftStorage } from "../../services/storage/SavedDraftStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import * as lifecycle from "./projectSessionLifecycle";
 import { findLocation } from "./projectSessionMetadata";
-import * as savedDrafts from "./savedDrafts";
 import * as sessionReferences from "./sessionReferences";
 
 interface ResolutionScope {
@@ -34,22 +32,6 @@ const transitionOne = Effect.fn("AgentSessionResolution.transitionOne")(function
   resolved: boolean,
   scope: ResolutionScope,
 ) {
-  const storage = yield* Effect.serviceOption(SavedDraftStorage);
-  const draft = Option.isSome(storage)
-    ? (yield* storage.value.list()).find(
-        (record) => record.sessionId === sessionId && record.status !== "activated",
-      )
-    : undefined;
-  if (draft && Option.isSome(storage)) {
-    yield* requireScope(draft.projectPath, scope);
-    if (!resolved || draft.resolved || draft.status !== "saved")
-      return yield* rejected("This saved Draft cannot be resolved or restored.");
-    // An unsent Draft has no history to archive; resolving it discards it.
-    yield* savedDrafts
-      .remove(sessionId, draft.revision)
-      .pipe(Effect.provideService(SavedDraftStorage, storage.value));
-    return [];
-  }
   const location = yield* findLocation({ sessionId });
   yield* requireScope(location.projectPath, scope);
   const target = { sessionId, workingDirectory: location.workingDirectory };

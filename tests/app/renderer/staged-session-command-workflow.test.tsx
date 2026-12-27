@@ -92,11 +92,9 @@ async function renderStaged(load: Client["workspaces"]["loadStagedSlashCommands"
             actions={session!.worktreeStore}
             sessionId={session!.sessionId}
             projectPath="/project"
-            configurationMode={
-              fixture.root.sessionRegistry.pendingSessions.isTemporary(session!.sessionId)
-                ? "new-session"
-                : undefined
-            }
+            configuring={fixture.root.sessionRegistry.pendingSessions.isTemporary(
+              session!.sessionId,
+            )}
             record={fixture.root.sessionCatalogStore.managedWorktree(session!.workspacePath)}
             onConfigured={() =>
               session!.conversationSessionStore.composerStore.draftStore.requestFocus()

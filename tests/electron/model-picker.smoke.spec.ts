@@ -5,6 +5,7 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test, type Locator } from "@playwright/test";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { windowState } from "../fixtures/window-state";
+import { createSessionInProject } from "./fixtures/workspace-navigation";
 import { chooseNextNativeMenuItem, chosenNativeMenuLabels } from "./fixtures/native-menu";
 import type { ComposerInputElement } from "../../src/renderer/lib/composer-input-element";
 
@@ -625,37 +626,33 @@ test("shared model and session reference pickers preserve composer input and foc
     await expect(
       page
         .getByRole("navigation", { name: "Conversation identity" })
-        .getByRole("button", { name: "New session", exact: true }),
+        .getByRole("button", { name: "New chat", exact: true }),
     ).toBeVisible();
     await expect(movingInput).toHaveValue("A draft to move, not send and review");
     await expect(movingInput).toBeFocused();
-    await expect
-      .poll(async () => {
-        const saved = JSON.parse(
-          await readFile(join(cakeHome, "state", "saved-drafts.json"), "utf8"),
-        );
-        const found = JSON.stringify(saved);
-        return found.includes("A draft to move, not send and review");
-      })
-      .toBe(true);
-    const saved = JSON.parse(await readFile(join(cakeHome, "state", "saved-drafts.json"), "utf8"));
-    const record = saved.records.find((draft: { title: string }) => draft.title === "New session");
-    expect(record).toMatchObject({ projectPath: project, status: "saved" });
+    const windowStatePath = join(userData, "window-state.json");
+    const newSessionId = async () => {
+      const { data } = JSON.parse(await readFile(windowStatePath, "utf8"));
+      const pending = data.children.sessionRegistry.children.pendingSessions;
+      return Object.keys(pending?.state?.sessionsById ?? {}).at(-1);
+    };
+    await expect.poll(newSessionId).toBeTruthy();
+    const created = (await newSessionId())!;
     const state = JSON.parse(await readFile(join(cakeHome, "state", "application.json"), "utf8"));
     const [owner] = (state.data ?? state).projects;
     expect(owner.path).toBe(project);
-    expect(JSON.stringify(owner.todos ?? {})).not.toContain(record.sessionId);
+    expect(JSON.stringify(owner.todos ?? {})).not.toContain(created);
     const files = await readdir(join(cakeHome, "state"));
     if (files.includes("session-families.json")) {
       const family = JSON.parse(
         await readFile(join(cakeHome, "state", "session-families.json"), "utf8"),
       );
-      expect(JSON.stringify(family.data.passiveNotices ?? [])).not.toContain(record.sessionId);
+      expect(JSON.stringify(family.data.passiveNotices ?? [])).not.toContain(created);
     }
     expect(await readdir(sessionDirectory)).toEqual(sessionFiles);
     await page.reload();
-    await openSession("New session");
-    await expect(page.locator(".transcript")).toContainText("A draft to move, not send and review");
+    await createSessionInProject(page, /^project(?: |$)/i);
+    await expect(movingInput).toHaveValue("A draft to move, not send and review");
   } finally {
     await application.close();
     await rm(temporaryRoot, { recursive: true, force: true });

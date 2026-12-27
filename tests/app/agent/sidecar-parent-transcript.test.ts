@@ -64,7 +64,6 @@ describe("snapshot-projected parent transcript", () => {
         { id: "k1", kind: "compaction", summary: "Earlier work summarized", tokensBefore: 10 },
         text("a2", "assistant", "The token expired."),
         text("q1", "user", "Queued follow-up", { deliveryState: "queued" }),
-        text("d1", "user", "Unsent draft", { draft: true }),
       ],
     });
 
@@ -80,13 +79,7 @@ describe("snapshot-projected parent transcript", () => {
     expect(projection).toContain("## compaction · k1\n\nEarlier work summarized");
     expect(projection).toContain("## assistant · a2\n\nThe token expired.");
     expect(projection.indexOf("entry-u1")).toBeLessThan(projection.indexOf("## assistant · a2"));
-    for (const omitted of [
-      "private reasoning",
-      "hidden",
-      "BASE64-DATA",
-      "Queued follow-up",
-      "Unsent draft",
-    ])
+    for (const omitted of ["private reasoning", "hidden", "BASE64-DATA", "Queued follow-up"])
       expect(projection).not.toContain(omitted);
   });
 

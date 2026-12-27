@@ -489,8 +489,7 @@ refreshes; closing the tab, or an app opened from the Home Screen, ends that sta
 place is also kept in `localStorage`, so opening `/` returns to it. Messages that
 Cake does not have yet are kept in `localStorage`, and their files in IndexedDB. An open page sends
 its own; when it closes, the page the person looks at next continues with them. On plain HTTP they
-are lost with the page. Explicitly saved Draft records are shared
-backend data. Native-only capabilities such as embedded Browser/CDP remain desktop-only.
+are lost with the page. Native-only capabilities such as embedded Browser/CDP remain desktop-only.
 
 ### Page addresses
 
@@ -617,8 +616,6 @@ paths do not. The editor listener serves only active editor leases, not app asse
 - Sending to a resolved session restores it. Checking or taking back a message does not.
 - Other changes, such as deleting or merging, wait up to 15 seconds for a connection and are
   never repeated. One whose answer was lost says so where it was started. Nothing else is blocked.
-- An uncertain saved-Draft activation requires transcript inspection and explicit recovery, not
-  an automatic second activation.
 - One notice reports the connection: reconnecting, offline or signed out. It appears after
   4 seconds. An expired sign-in keeps waiting messages for the same Google account and offers
   **Sign in**. **Sign out of Cake** deletes them, and asks first.

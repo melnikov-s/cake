@@ -457,29 +457,6 @@ describe("Client transport and device integration", () => {
     expect(transport.requests()).toEqual([]);
   });
 
-  it.each([false, true])(
-    "offers Delete, never Resolve/Restore for a draft browser menu (resolved=%s)",
-    async (resolved) => {
-      using devices = browserDevices();
-      const showing = browserMenus(devices.menus).showSessionContextMenu({
-        sessionId: "draft",
-        x: 0,
-        y: 0,
-        resolved,
-        draft: true,
-      });
-      expect(devices.menus.items.map((item) => item.label)).toEqual([
-        "Rename",
-        "Copy Session ID",
-        "Delete",
-      ]);
-      const remove = devices.menus.items.find((item) => item.label === "Delete");
-      if (!remove) throw new Error("Missing Delete action");
-      await devices.menus.choose(remove);
-      expect(await showing).toEqual({ action: "delete" });
-    },
-  );
-
   it("offers Remove from Recents only for recent browser rail items", async () => {
     using devices = browserDevices();
     const menus = browserMenus(devices.menus);
@@ -506,7 +483,6 @@ describe("Client transport and device integration", () => {
       x: 0,
       y: 0,
       resolved: false,
-      draft: false,
       recent: true,
     });
     expect(devices.menus.items.map((item) => item.label)).toEqual(["Remove from Recents"]);
@@ -521,7 +497,6 @@ describe("Client transport and device integration", () => {
       x: 0,
       y: 0,
       resolved: false,
-      draft: false,
       canReview: true,
     });
     const reviewActions = devices.menus.items.filter((item) => item.label?.startsWith("Review "));
@@ -542,7 +517,6 @@ describe("Client transport and device integration", () => {
         x: 0,
         y: 0,
         resolved: false,
-        draft: false,
         delegated,
       });
       expect(devices.menus.items[0]?.label).toBe(label);

@@ -29,12 +29,6 @@ import {
   setPurpose,
   start as startProjectSession,
 } from "../../../src/domain/project-sessions/projectSessionOperations";
-import {
-  activate as activateDraft,
-  create as saveDraft,
-} from "../../../src/domain/project-sessions/savedDrafts";
-import { makeSavedDraftStorageLive } from "../../../src/services/storage/SavedDraftStorage";
-import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { acquireOptions as projectOptions } from "../../../src/domain/project-sessions/projectSessionRuntime";
 import { acquireOptions as chatOptions } from "../../../src/domain/cake-chats/cakeChatRuntime";
 import { createPrompted } from "../../../src/domain/project-sessions/projectSessionCreation";
@@ -1284,49 +1278,24 @@ describe("to-do view focus on admission", () => {
 });
 
 describe("Project Session creation", () => {
-  it.effect.each(["ordinary", "saved-draft", "delegated"] as const)(
+  it.effect.each(["ordinary", "delegated"] as const)(
     "tracks only admitted work without a separate creation FYI (%s)",
     (kind) =>
       Effect.gen(function* () {
         const f = yield* fixture();
-        const directory = yield* Effect.acquireRelease(
-          Effect.promise(() => mkdtemp(join(tmpdir(), "cake-session-todo-"))),
-          (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
-        );
-        const draftStorage = makeSavedDraftStorageLive(directory).pipe(
-          Layer.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer)),
-        );
         const sessionId = crypto.randomUUID();
         yield* f.run(
           Effect.gen(function* () {
             const text = "Check imports.\nConfidential instructions";
             const name = "Module imports";
-            if (kind === "saved-draft") {
-              const save = saveDraft({
-                sessionId,
-                projectPath: "/project",
-                title: name,
-                text,
-                attachments: [],
-              });
-              const record = yield* save;
-              yield* save;
-              assert.equal(record.status, "saved");
-              assert.equal(f.inputs.length, 0);
-              assert.equal(f.runtimeOptionsById.size, 0);
-              assert.deepEqual((yield* f.storage.state()).passiveNotices ?? [], []);
-              assert.deepEqual((yield* projectTodos.list("/project")).items, []);
-              yield* activateDraft({ sessionId, expectedRevision: record.revision });
-            } else {
-              yield* startProjectSession({
-                sessionId,
-                workingDirectory: "/project",
-                text,
-                attachments: [],
-                renderUserMessageAsMarkdown: false,
-                ...(kind === "delegated" ? { purpose: "delegated" as const, name } : {}),
-              });
-            }
+            yield* startProjectSession({
+              sessionId,
+              workingDirectory: "/project",
+              text,
+              attachments: [],
+              renderUserMessageAsMarkdown: false,
+              ...(kind === "delegated" ? { purpose: "delegated" as const, name } : {}),
+            });
             yield* Deferred.await(f.entered);
             yield* Deferred.succeed(f.finish, { stopReason: "stop", text: resultText });
             yield* Deferred.await(f.settled);
@@ -1341,7 +1310,7 @@ describe("Project Session creation", () => {
             assert.deepEqual(tasks.items[0]?.associations, [{ kind: "session", sessionId, title }]);
             assert.doesNotMatch(JSON.stringify(tasks), /Confidential/);
             assert.deepEqual(tasks.pending, []);
-          }).pipe(Effect.provide(draftStorage)),
+          }),
         );
       }),
   );

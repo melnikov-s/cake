@@ -296,7 +296,6 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
 
   depart() {
     this.markRead();
-    this.conversationSessionStore.composerStore.cancelDraftEdit();
   }
 
   @computed
@@ -594,31 +593,7 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
         renameSession: (name) => management.renameSession(this.sessionId, name),
         toolPruneSession: (entryId) =>
           SessionContinuationContext.consume(this)!.toolPruneAt(entryId),
-        draftSessionPrompt: (sessionId) => {
-          const record = pending.savedRecord(sessionId);
-          return record && record.status !== "activated"
-            ? { text: record.text, attachments: [...record.attachments], resolved: record.resolved }
-            : undefined;
-        },
         isDeferredSession: (sessionId) => pending.isTemporary(sessionId),
-        createDraftSession: async (sessionId, text, attachments) => {
-          await pending.createDraft(sessionId, text, attachments);
-          return true;
-        },
-        updateDraftSession: async (sessionId, text, attachments) => {
-          await pending.updateDraft(sessionId, text, attachments);
-          return true;
-        },
-        activateSavedDraftSession: (choice) => creation.activateSavedDraft(this.sessionId, choice),
-        activateDraftSession: (sessionId) => {
-          const record = pending.savedRecord(sessionId);
-          return record?.status === "saved"
-            ? { text: record.text, attachments: [...record.attachments], resolved: record.resolved }
-            : undefined;
-        },
-        configureDraftActivation: (choice) =>
-          creation.configureDraftActivation(this.sessionId, choice),
-        sessionCreationChoice: () => creation.choice(this.sessionId),
         editorText: (entryId) =>
           this.model.tree.find((entry) => entry.piId === entryId)?.editorText,
       },
@@ -650,9 +625,6 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
             ? "Add the next instruction…"
             : `Ask Cake to work in ${this.props.projectName()}…`,
         inputLabel: () => "Message",
-        sessionCreationChoice: () => creation.choice(this.sessionId),
-        draftActivationCandidates: () => creation.candidates(this.sessionId),
-        isDraftSession: () => pending.isDraft(this.sessionId),
         suggestFiles: (prefix) =>
           this.conversationSessionStore.composerStore.draftStore.suggestFiles(prefix),
         scheduledMessages: {

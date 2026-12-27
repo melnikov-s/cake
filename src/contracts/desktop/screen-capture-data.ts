@@ -39,7 +39,6 @@ export const CaptureSessionOption = Schema.Struct({
   activity: Schema.optionalKey(
     Schema.Literals(["waiting", "running", "blocked", "unread", "stopped"]),
   ),
-  draft: Schema.optionalKey(Schema.Boolean),
   worktreeName: Schema.optionalKey(Schema.String),
   /** A key of `integrations`, when the session does not run on Pi. */
   integration: Schema.optionalKey(Schema.String),

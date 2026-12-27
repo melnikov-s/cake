@@ -14,4 +14,4 @@ Existing Pi originals retain exact text, filename, requested/canonical paths, se
 
 At most 20 UTF-8 regular files; 100000 bytes each and 100000 combined characters including provenance. Missing/unreadable/binary/invalid UTF-8/unauthorized/oversized input fails without silent truncation.
 This reduces tool-argument size, not model context.
-Not supported for Drafts, family assignments, forks, batch sends, schedules or private workers. Their existing contracts remain. Delivery/result modes do not change.
+Not supported for family assignments, forks, batch sends, schedules or private workers. Their existing contracts remain. Delivery/result modes do not change.

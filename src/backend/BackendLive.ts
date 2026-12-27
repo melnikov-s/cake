@@ -80,7 +80,6 @@ import { makeModelPresetPromptsLive } from "../services/storage/ModelPresetPromp
 import { ApplicationState } from "../services/storage/ApplicationState";
 import { makeReviewStorageLive } from "../services/storage/ReviewStorageLive";
 import { makeScheduledMessageStorageLive } from "../services/storage/ScheduledMessageStorage";
-import { makeSavedDraftStorageLive } from "../services/storage/SavedDraftStorage";
 import { makeSessionArchiveStorageLive } from "../services/storage/SessionArchiveStorageLive";
 import { makeSessionFamilyStorageLive } from "../services/storage/SessionFamilyStorage";
 import { CakeChatComposerPresence } from "../services/session-catalogs/CakeChatComposerPresence";
@@ -218,7 +217,6 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     makeRuntimeRecoveryStorageLive(paths.state),
     makeSubagentStorageLive(paths.state),
     makeSessionCoordinationStorageLive(join(paths.state, "session-coordination.json")),
-    makeSavedDraftStorageLive(paths.state),
     ScheduledMessages.layer.pipe(Layer.provide(scheduledMessageStorage)),
     CheckRunner.layer,
     PlanLimits.layer.pipe(Layer.provide(makePlanLimitStorageLive(paths.state))),

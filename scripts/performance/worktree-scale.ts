@@ -32,7 +32,6 @@ import { makeApplicationStorageLive } from "../../src/services/storage/Applicati
 import { makeArtifactStorageLive } from "../../src/services/storage/ArtifactStorageLive";
 import { makeMessageBoardStorageLive } from "../../src/services/storage/MessageBoardStorageLive";
 import { RuntimeRecoveryStorage } from "../../src/services/storage/RuntimeRecoveryStorage";
-import { SavedDraftStorage } from "../../src/services/storage/SavedDraftStorage";
 import { SubagentStorage } from "../../src/services/storage/SubagentStorage";
 import { SessionArchiveStorage } from "../../src/services/storage/SessionArchiveStorage";
 import { makeSessionArchiveStorageLive } from "../../src/services/storage/SessionArchiveStorageLive";
@@ -349,7 +348,6 @@ try {
           remove: () => Effect.void,
         },
       }),
-      Layer.mock(SavedDraftStorage, { list: () => Effect.succeed([]) }),
     ),
   );
   try {

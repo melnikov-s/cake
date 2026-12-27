@@ -10,7 +10,6 @@ import type { CakeArtifactV1 } from "../../../src/contracts/artifacts/artifact-c
 import { decodeArtifactLineageId } from "../../../src/contracts/artifacts/artifact-lineage";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import type { Attachment } from "../../../src/contracts/conversations/session-contract";
-import type { SavedDraft } from "../../../src/contracts/project-sessions/saved-draft-data";
 import {
   WIDGET_ITEM_DATA_MAX_BYTES,
   WIDGET_ITEM_LABEL_MAX,
@@ -27,7 +26,6 @@ import { createRendererStoreFixture } from "./renderer-store-fixture";
 
 const currentId = "10000000-0000-4000-8000-000000000001";
 const otherId = "10000000-0000-4000-8000-000000000002";
-const savedId = "10000000-0000-4000-8000-000000000003";
 const resolvedId = "10000000-0000-4000-8000-000000000004";
 const lineageId = decodeArtifactLineageId("delta-pr-tracker");
 const origin = { lineageId, revision: 5, title: "Delta PRs" };
@@ -37,18 +35,12 @@ const token = "00000000-0000-4000-8000-000000000010";
 
 afterEach(cleanup);
 
-function setup(
-  options: { saved?: SavedDraft; flush?: () => Promise<void>; allowSend?: boolean } = {},
-) {
+function setup(options: { flush?: () => Promise<void>; allowSend?: boolean } = {}) {
   const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () => {
     if (options.allowSend) return TurnId.make("10000000-0000-4000-8000-0000000000aa");
     throw new Error("Attaching must never send");
   });
   const flushes = vi.fn(options.flush ?? (async () => undefined));
-  const updateSaved = vi.fn(async (record: SavedDraft) => ({
-    ...record,
-    revision: record.revision + 1,
-  }));
   const fixture = createRendererStoreFixture({
     projects: [projectRecord({ path: "/project", name: "Project" })],
     sessions: [
@@ -60,10 +52,6 @@ function setup(
     client: {
       sessionChats: { prompt },
       inlineWidgets: { open: async () => ({ token, url: `cake-widget://document/${token}` }) },
-      savedDrafts: {
-        list: async () => (options.saved ? [options.saved] : []),
-        update: updateSaved,
-      },
     },
   });
   const root = fixture.root;
@@ -83,7 +71,6 @@ function setup(
       },
     ],
   });
-  if (options.saved) root.sessionRegistry.pendingSessions.applySavedDraftSnapshot([options.saved]);
   const session = root.sessionRegistry.load(currentId, "/project");
   applyConversationUpdate(fixture.models.projectConversation(currentId, "/project"), {
     _tag: "Snapshot",
@@ -106,7 +93,7 @@ function setup(
     (root.sessionRegistry.findSession(sessionId) ??
       root.cakeChatCollectionStore.registry.find(sessionId))!.conversationSessionStore.composerStore
       .draftStore;
-  return { fixture, root, session, composer, attach, draft, prompt, flushes, updateSaved };
+  return { fixture, root, session, composer, attach, draft, prompt, flushes };
 }
 
 const widgetItems = (attachments: readonly Attachment[]) =>
@@ -258,49 +245,6 @@ describe("cake.composer.attach", () => {
       expect.objectContaining({ widget: otherWidget }),
     ]);
     expect(draft(currentId).attachments.some((item) => item.kind === "text")).toBe(false);
-    fixture[Symbol.dispose]();
-  });
-
-  it("appends to a Saved Draft through its revision-checked record", async () => {
-    const saved: SavedDraft = {
-      sessionId: savedId,
-      projectPath: "/project",
-      workingDirectory: "/project",
-      title: "Saved",
-      text: "Saved text",
-      attachments: [],
-      labelIds: [],
-      resolved: false,
-      revision: 1,
-      createdAt: "2026-01-01T00:00:00.000Z",
-      modifiedAt: "2026-01-01T00:00:00.000Z",
-      status: "saved",
-      configuration: {
-        provider: "openai",
-        modelId: "gpt-5",
-        thinkingLevel: "high",
-        fastMode: false,
-      },
-    };
-    const { fixture, root, composer, attach, updateSaved } = setup({ saved });
-    await waitFor(() =>
-      expect(composer.targets(current).some((target) => target.sessionId === savedId)).toBe(true),
-    );
-    expect(await attach(origin, { ...pr, sessionId: savedId }, current)).toMatchObject({
-      ok: true,
-    });
-    expect(updateSaved).toHaveBeenCalledWith(
-      expect.objectContaining({
-        text: "Saved text",
-        attachments: [expect.objectContaining({ kind: "widget-item", itemId: "123" })],
-      }),
-      1,
-      expect.anything(),
-    );
-    expect(root.sessionRegistry.pendingSessions.savedRecord(savedId)?.revision).toBe(2);
-    expect(await attach(origin, { ...pr, sessionId: savedId }, current)).toMatchObject({
-      duplicate: true,
-    });
     fixture[Symbol.dispose]();
   });
 

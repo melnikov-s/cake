@@ -566,7 +566,6 @@ export function makeClient(
     widgetPackages: commands("widgetPackages"),
     piSettings: commands("piSettings"),
     modelPresets: commands("modelPresets"),
-    savedDrafts: commands("savedDrafts"),
     scheduledMessages: commands("scheduledMessages"),
     automations: {
       ...commands("automations"),

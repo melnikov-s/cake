@@ -67,22 +67,6 @@ export const sessionLifecycleControls = [
       };
     },
   }),
-  defineControl({
-    ...windowControlDefinitions["sessions.create-draft"],
-    run: async (input, { host }, command): Promise<AppControlResult> => {
-      if (!host.state.projects().some((project) => project.path === input.workspacePath))
-        return { ok: false, command, error: "Cake could not find that project." };
-      const created = await host.sessions.createDraft(input);
-      return {
-        ok: true,
-        command,
-        workspacePath: created.workspacePath,
-        sessionId: created.sessionId,
-        title: input.name,
-        status: "saved-draft",
-      };
-    },
-  }),
   defineSessionControl({
     ...windowControlDefinitions["sessions.abort"],
     run: async (input, { host, source }, command, known): Promise<AppControlResult> => {

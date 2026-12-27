@@ -22,7 +22,6 @@ import { ConversationInterviewStore } from "./ConversationInterviewStore";
 import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordinatorStore";
 import { SideChatStore, type SideChatTabNavigation } from "./SideChatStore";
 import { ContextInspectorStore } from "./ContextInspectorStore";
-import type { ExistingWorktreeCandidate, WorktreeDraftChoice } from "./WorktreeCreationStore";
 import { ScheduleMessageStore } from "./ScheduleMessageStore";
 import type { ScheduledMessageCapabilities } from "./ScheduledMessageInteractionStore";
 import { ClientContext } from "./context/ClientContext";
@@ -79,9 +78,6 @@ interface ConversationChatCapabilities {
   /** Kind-specific context shown ahead of the transcript, such as a Discussion anchor. */
   leadingParts?(): UiPart[];
   suggestFiles?(prefix: string): ReturnType<NonNullable<ChatStoreProps["suggestFiles"]>>;
-  sessionCreationChoice?(): WorktreeDraftChoice;
-  draftActivationCandidates?(): ExistingWorktreeCandidate[];
-  isDraftSession?(): boolean;
   scheduledMessages?: ScheduledMessageCapabilities;
   conversationMode?: ChatStoreProps["conversationMode"];
   /** Hidden for a conversation whose model is fixed by its kind. */
@@ -407,16 +403,10 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
             { signal: this.signal },
           ),
       },
-      activateDraft: (choice) => this.composerStore.activateDraftSession(choice),
-      sessionCreationChoice: capabilities.sessionCreationChoice,
-      draftActivationCandidates: capabilities.draftActivationCandidates,
       // Durable supports saved display preferences, not transcript rewriting.
-      // Unsent Cake Chat drafts still use the shared draft editor.
-      editLastUserMessage:
-        !durable || this.props.configuration.deferredNewSession?.()
-          ? (entryId) => this.composerStore.beginEditMessage(entryId)
-          : undefined,
-      isDraftSession: capabilities.isDraftSession,
+      editLastUserMessage: durable
+        ? undefined
+        : (entryId) => this.composerStore.beginEditMessage(entryId),
       sendQueuedToSideChat: capabilities.sendQueuedToSideChat
         ? async (partId) => {
             try {

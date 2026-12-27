@@ -74,8 +74,6 @@ import * as sessionChats from "../../../src/domain/conversations/sessionChats";
 import { parseCrossSessionMessage } from "../../../src/contracts/conversations/cross-session-message";
 import type { WorktreeRecord } from "../../../src/contracts/worktrees/managed-worktree-data";
 import { ManagedWorktreeError } from "../../../src/contracts/worktrees/managed-worktrees-errors";
-import type { SavedDraft } from "../../../src/contracts/project-sessions/saved-draft-data";
-import { SavedDraftStorage } from "../../../src/services/storage/SavedDraftStorage";
 import { backendAgentTools } from "../../../src/contracts/application/backend-agent-tools";
 import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import {
@@ -207,7 +205,7 @@ const fixture = Effect.fn("BackendAgentControlTest.fixture")(function* (withChat
   let restored = 0;
   let resolved = false;
   let protectedTarget = false;
-  const drafts: SavedDraft[] = [];
+  const titles = new Map<string, string>();
   const deniedPaths = new Set<string>();
   const promptRoots = new Set<string>();
   const active = new Set<string>();
@@ -242,7 +240,6 @@ const fixture = Effect.fn("BackendAgentControlTest.fixture")(function* (withChat
     entries: [] as string[],
     locate: 0,
     resolutions: [] as string[],
-    drafts: 0,
     records: 0,
     inspectionFiles: [] as Array<string | undefined>,
   };
@@ -302,6 +299,7 @@ const fixture = Effect.fn("BackendAgentControlTest.fixture")(function* (withChat
       return Stream.fromIterable(
         ids.map((id) => ({
           ...summary(id),
+          title: titles.get(id) ?? summary(id).title,
           contextMetadata: contextBySession.get(id),
           sessionFile: `/cake/sessions/${id}.jsonl`,
         })),
@@ -507,27 +505,6 @@ const fixture = Effect.fn("BackendAgentControlTest.fixture")(function* (withChat
           agentDirectory: "/agent",
         })
       : Layer.empty,
-    Layer.mock(SavedDraftStorage, {
-      list: () =>
-        Effect.sync(() => {
-          listReads.drafts++;
-          return drafts;
-        }),
-      update: (record, revision) =>
-        Effect.sync(() => {
-          const index = drafts.findIndex((item) => item.sessionId === record.sessionId);
-          expect(drafts[index]?.revision).toBe(revision);
-          const updated = { ...record, revision: revision + 1 };
-          drafts[index] = updated;
-          return updated;
-        }),
-      remove: (sessionId, revision) =>
-        Effect.sync(() => {
-          const index = drafts.findIndex((item) => item.sessionId === sessionId);
-          expect(drafts[index]?.revision).toBe(revision);
-          drafts.splice(index, 1);
-        }),
-    }),
     makeHeadlessProjectSessionRuntimeMechanismTestLayer({
       requestUi: async () => undefined,
       requestInterview: async () => undefined,
@@ -726,7 +703,7 @@ const fixture = Effect.fn("BackendAgentControlTest.fixture")(function* (withChat
     pauseCompaction: () => {
       pauseCompaction = true;
     },
-    drafts,
+    titles,
     deny: (path: string) => deniedPaths.add(path),
     allowPromptRoot: (path: string) => promptRoots.add(path),
     active,
@@ -1842,78 +1819,60 @@ it.effect("compacts resolved family child history without migrating its resoluti
   }),
 );
 
-it.effect(
-  "retired worktrees and saved drafts are unavailable without any runtime acquisition",
-  () =>
-    Effect.gen(function* () {
-      const f = yield* fixture();
-      f.worktreeRecords.push({
-        worktreePath: "/retired",
-        projectPath: "/project",
-        branch: "agent/retired",
-        baseBranch: "main",
-        createdAt: "2026-01-01",
-        state: "resolved",
-      });
-      f.sessionsByDirectory.set("/project", [source, third]);
-      f.sessionsByDirectory.set("/retired", [target]);
-      f.archivedEntries.set(target, {
-        version: 2,
-        sessionId: target,
-        projectPath: "/project",
-        projectName: "Project",
-        workingDirectory: "/retired",
-        activeRoot: "/cake/sessions",
-        resolvedRoot: "/cake/resolved",
-        createdAt: "2026-01-01",
-        modifiedAt: "2026-01-01",
-        worktreeName: "retired",
-      });
-      f.drafts.push({
-        sessionId: "00000000-0000-4000-8000-00000000abcd",
-        projectPath: "/project",
-        workingDirectory: "/project",
-        title: "Saved",
-        text: "Not activated",
-        attachments: [],
-        labelIds: [],
-        resolved: false,
-        createdAt: "2026-01-01",
-        modifiedAt: "2026-01-01",
-        revision: 1,
-        status: "saved",
-      });
-      expect(
-        yield* f.call("sessions.compact-batch", {
-          sessionIds: [target, "0000abcd", "00000000-0000-4000-8000-00000000ffff"],
-        }),
-      ).toMatchObject({
+it.effect("retired worktrees are unavailable without any runtime acquisition", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture();
+    f.worktreeRecords.push({
+      worktreePath: "/retired",
+      projectPath: "/project",
+      branch: "agent/retired",
+      baseBranch: "main",
+      createdAt: "2026-01-01",
+      state: "resolved",
+    });
+    f.sessionsByDirectory.set("/project", [source, third]);
+    f.sessionsByDirectory.set("/retired", [target]);
+    f.archivedEntries.set(target, {
+      version: 2,
+      sessionId: target,
+      projectPath: "/project",
+      projectName: "Project",
+      workingDirectory: "/retired",
+      activeRoot: "/cake/sessions",
+      resolvedRoot: "/cake/resolved",
+      createdAt: "2026-01-01",
+      modifiedAt: "2026-01-01",
+      worktreeName: "retired",
+    });
+    expect(
+      yield* f.call("sessions.compact-batch", {
+        sessionIds: [target, "00000000-0000-4000-8000-00000000ffff"],
+      }),
+    ).toMatchObject({
+      ok: false,
+      results: [{ status: "unavailable" }, { status: "invalid" }],
+    });
+    expect(yield* f.artifact("sessions.tool-prune", { sessionId: target })).toMatchObject({
+      ok: false,
+      results: [{ status: "unavailable" }],
+    });
+    f.worktreeRecords.splice(0);
+    f.sessionsByDirectory.delete("/retired");
+    expect(yield* f.artifact("sessions.tool-prune", { sessionId: target })).toMatchObject({
+      ok: false,
+      results: [{ status: "unavailable" }],
+    });
+    for (const sessionId of [CAKE_CHAT_SESSION_ID, projectChatSessionId("/project")]) {
+      expect(yield* f.artifact("sessions.tool-prune", { sessionId })).toMatchObject({
         ok: false,
-        results: [{ status: "unavailable" }, { status: "unavailable" }, { status: "invalid" }],
       });
-      for (const sessionId of [target, "0000abcd"]) {
-        expect(yield* f.artifact("sessions.tool-prune", { sessionId })).toMatchObject({
-          ok: false,
-          results: [{ status: "unavailable" }],
-        });
-      }
-      f.worktreeRecords.splice(0);
-      f.sessionsByDirectory.delete("/retired");
-      expect(yield* f.artifact("sessions.tool-prune", { sessionId: target })).toMatchObject({
-        ok: false,
-        results: [{ status: "unavailable" }],
-      });
-      for (const sessionId of [CAKE_CHAT_SESSION_ID, projectChatSessionId("/project")]) {
-        expect(yield* f.artifact("sessions.tool-prune", { sessionId })).toMatchObject({
-          ok: false,
-        });
-      }
-      expect(f.runtimeCreates).toEqual([source]);
-      expect(f.compactions).toEqual([]);
-      expect(f.toolPrunings).toEqual([]);
-      expect(f.restored()).toBe(0);
-      expect(f.saveCount()).toBe(0);
-    }),
+    }
+    expect(f.runtimeCreates).toEqual([source]);
+    expect(f.compactions).toEqual([]);
+    expect(f.toolPrunings).toEqual([]);
+    expect(f.restored()).toBe(0);
+    expect(f.saveCount()).toBe(0);
+  }),
 );
 
 it.effect(
@@ -3564,56 +3523,6 @@ it.effect(
     }),
 );
 
-it.effect(
-  "backend inspection includes saved Drafts without starting Pi or requiring a window",
-  () =>
-    Effect.gen(function* () {
-      const f = yield* fixture();
-      const draftId = "00000000-0000-4000-8000-000000000044";
-      f.drafts.push({
-        sessionId: draftId,
-        projectPath: "/project",
-        workingDirectory: "/project",
-        title: "Unsent",
-        text: "Do not execute",
-        attachments: [],
-        labelIds: [],
-        resolved: false,
-        createdAt: "2026-01-05",
-        modifiedAt: "2026-01-05",
-        revision: 1,
-        status: "saved",
-      });
-      expect(yield* f.callText("sessions.list")).toContain(
-        "draft draft - ? ? ? ? user | /project | Unsent",
-      );
-      expect(yield* f.call("sessions.info", { sessionId: draftId })).toMatchObject({
-        ok: true,
-        session: { sessionId: draftId, draft: true, lifecycle: "draft", resolved: false },
-        status: "idle",
-      });
-      const added = yield* f.call("session-labels.add", { name: "Draft label", color: "cyan" });
-      const { label } = yield* Schema.decodeUnknownEffect(
-        Schema.Struct({ label: Schema.Struct({ id: Schema.String }) }),
-      )(added);
-      expect(
-        yield* f.call("sessions.set-labels", { sessionId: draftId, labelIds: [label.id] }),
-      ).toMatchObject({ ok: true });
-      expect(f.drafts[0]?.labelIds).toEqual([label.id]);
-      expect(f.drafts[0]?.revision).toBe(2);
-      expect(f.state().projects[0]?.workflow?.assignments ?? []).toEqual([]);
-      const current = f.drafts[0];
-      assert.ok(current);
-      f.drafts[0] = { ...current, status: "activating" };
-      expect(
-        yield* f.call("sessions.set-labels", { sessionId: draftId, labelIds: [] }),
-      ).toMatchObject({ ok: false });
-      expect(f.drafts[0]?.labelIds).toEqual([label.id]);
-      expect(f.runtimeCreates).not.toContain(draftId);
-      expect(yield* Queue.size(f.prompts)).toBe(0);
-    }),
-);
-
 it.effect("compact roster identities route follow-up inspections without global enumeration", () =>
   Effect.gen(function* () {
     const f = yield* fixture();
@@ -3728,28 +3637,20 @@ it.effect(
           projects: [...state.projects, { ...project, path: "/other", name: "Other" }],
         }),
       );
-      f.drafts.push({
-        sessionId: "00000000-0000-4000-8000-00000000abcd",
+      const foreignId = "00000000-0000-4000-8000-00000000abcd";
+      const resolvedForeignId = "00000000-0000-4000-8000-00000000abce";
+      f.sessionsByDirectory.set("/other", [foreignId, resolvedForeignId]);
+      f.titles.set(foreignId, "Foreign task").set(resolvedForeignId, "Resolved foreign");
+      f.archivedEntries.set(resolvedForeignId, {
+        version: 2,
+        sessionId: resolvedForeignId,
         projectPath: "/other",
-        workingDirectory: "/other-worktree",
-        title: "Foreign task",
-        text: "Private draft body",
-        attachments: [],
-        labelIds: [],
-        resolved: false,
+        projectName: "Other",
+        workingDirectory: "/other",
+        activeRoot: "/cake/sessions",
+        resolvedRoot: "/cake/resolved",
         createdAt: "2026-02-01",
         modifiedAt: "2026-02-01",
-        revision: 1,
-        status: "saved",
-      });
-      const foreign = f.drafts[0];
-      assert.ok(foreign);
-      const resolvedForeignId = "00000000-0000-4000-8000-00000000abce";
-      f.drafts.push({
-        ...foreign,
-        sessionId: resolvedForeignId,
-        title: "Resolved foreign",
-        resolved: true,
       });
       f.resolve();
       const historicalListing = yield* Effect.gen(function* () {
@@ -3761,9 +3662,6 @@ it.effect(
       expect(
         historicalListing.sessions.some((session) => session.sessionId === resolvedForeignId),
       ).toBe(false);
-      expect(f.drafts.find((draft) => draft.sessionId === resolvedForeignId)?.text).toBe(
-        "Private draft body",
-      );
       const global = {
         kind: "cake-chat" as const,
         sessionId: CAKE_CHAT_SESSION_ID,
@@ -3775,11 +3673,11 @@ it.effect(
       expect(allProjects).not.toContain(target);
       expect(allProjects).not.toContain(resolvedForeignId);
       expect(yield* f.directText("sessions.list", { query: "Foreign" }, global)).toContain(
-        "0000abcd draft draft - ? ? ? ? user | /other | Foreign task",
+        "0000abcd idle active - ? ? ? ? user | /other | Foreign task",
       );
       expect(
         yield* f.directText("sessions.list", { query: "Foreign", projectPath: "/other" }, global),
-      ).toContain("0000abcd draft draft - ? ? ? ? user | /other | Foreign task");
+      ).toContain("0000abcd idle active - ? ? ? ? user | /other | Foreign task");
       const projectChat = {
         kind: "cake-chat" as const,
         sessionId: projectChatSessionId("/project"),
@@ -3795,7 +3693,7 @@ it.effect(
           "0 sessions",
         );
         expect(yield* f.directText("sessions.list", { projectPath: "/other" }, sender)).toContain(
-          "0000abcd draft draft - ? ? ? ? user | /other | Foreign task",
+          "0000abcd idle active - ? ? ? ? user | /other | Foreign task",
         );
         const local = yield* f.directText("sessions.list", { query: "Same" }, sender);
         expect(local).toContain(`${third} idle active - ? ? ? ? user | /project | Same title`);
@@ -3805,7 +3703,7 @@ it.effect(
           { projectPath: "/other", limit: 1 },
           sender,
         );
-        expect(overridden).toContain("2 sessions; next=1"); // Project Chat and unresolved Draft.
+        expect(overridden).toContain("2 sessions; next=1"); // Project Chat and unresolved session.
         expect(overridden).not.toContain(resolvedForeignId);
         expect(overridden).not.toContain("/project |");
       }
@@ -4062,7 +3960,6 @@ it.effect("scopes a 699-location roster before directory scans and retains page 
     const before = {
       locate: f.listReads.locate,
       records: f.listReads.records,
-      drafts: f.listReads.drafts,
     };
     f.listReads.ids.length = 0;
     f.listReads.titles.length = 0;
@@ -4088,7 +3985,6 @@ it.effect("scopes a 699-location roster before directory scans and retains page 
     expect(f.listReads.entries).toEqual([]);
     expect(f.listReads.locate - before.locate).toBe(0);
     expect(f.listReads.records - before.records).toBe(1);
-    expect(f.listReads.drafts - before.drafts).toBe(1);
     expect(f.listReads.resolutions).toEqual(["/project"]);
     expect(familyReads).toBe(1);
     expect(f.inspections).toHaveLength(2);
@@ -4213,7 +4109,6 @@ it.effect.each([
   "stopped",
   "done",
   "unread",
-  "draft",
 ] as const)(
   "sessions.list includes non-resolved %s sessions while excluding resolved rows before pagination",
   (status) =>
@@ -4242,23 +4137,6 @@ it.effect.each([
         yield* Context.get(f.context, ApplicationState).transact((state) =>
           Effect.succeed({ ...state, unreadSessionIds: [third] }),
         );
-      if (status === "draft") {
-        f.sessionsByDirectory.set("/project", [source, target]);
-        f.drafts.push({
-          sessionId: third,
-          projectPath: "/project",
-          workingDirectory: "/project",
-          title: "Unsent",
-          text: "",
-          attachments: [],
-          labelIds: [],
-          resolved: false,
-          createdAt: "2026-01-02",
-          modifiedAt: "2026-01-02",
-          revision: 1,
-          status: "saved",
-        });
-      }
       const runtimes = Context.get(f.context, CakeSessionRuntimes);
       const context = Context.add(f.context, CakeSessionRuntimes, {
         ...runtimes,
@@ -4283,7 +4161,7 @@ it.effect.each([
         );
       const listing = yield* call();
       expect(listing).toContain("2 sessions");
-      expect(listing).toContain(`${third} ${status} ${status === "draft" ? "draft" : "active"}`);
+      expect(listing).toContain(`${third} ${status} active`);
       expect(listing).not.toContain(target);
       expect(f.listReads.titles).not.toContain(target);
       expect(yield* call({ limit: 1 })).toContain("2 sessions; next=1");
@@ -4295,32 +4173,6 @@ it.effect.each([
         status === "idle" ? "2 sessions; next=1" : "1 sessions\n",
       );
     }),
-);
-
-it.effect("does not revive a resolved transcript through an unresolved draft fallback", () =>
-  Effect.gen(function* () {
-    const f = yield* fixture();
-    f.resolve();
-    f.drafts.push({
-      sessionId: target,
-      projectPath: "/project",
-      workingDirectory: "/project",
-      title: "Stale draft",
-      text: "Private request",
-      attachments: [],
-      labelIds: [],
-      resolved: false,
-      createdAt: "2026-01-01",
-      modifiedAt: "2026-01-04",
-      revision: 1,
-      status: "saved",
-    });
-    const result = yield* f.directText("sessions.list", {});
-    expect(result).toContain("2 sessions");
-    expect(result).not.toContain(target);
-    expect(result).not.toContain("Stale draft");
-    expect(f.listReads.titles).not.toContain(target);
-  }),
 );
 
 const historicalSessionListInputs: JsonObject[] = [
@@ -4346,36 +4198,27 @@ it.effect.each(historicalSessionListInputs)(
 it.effect("paginates a minimal session roster and filters before selecting a page", () =>
   Effect.gen(function* () {
     const f = yield* fixture();
-    for (let index = 0; index < 61; index++)
-      f.drafts.push({
-        sessionId: `00000000-0000-4000-8000-${String(index + 100).padStart(12, "0")}`,
-        projectPath: "/project",
-        workingDirectory: "/project",
-        title: `Paging ${index}`,
-        text: "This request must not appear in a roster.",
-        attachments: [],
-        labelIds: [],
-        resolved: false,
-        createdAt: "2026-02-01",
-        modifiedAt: "2026-02-01",
-        revision: 1,
-        status: "saved",
-      });
+    const paging = Array.from(
+      { length: 61 },
+      (_, index) => `00000000-0000-4000-8000-${String(index + 100).padStart(12, "0")}`,
+    );
+    for (const [index, id] of paging.entries()) f.titles.set(id, `Paging ${index}`);
+    f.sessionsByDirectory.set("/project", [source, target, third, ...paging]);
     const first = yield* f.callText("sessions.list");
     assert.ok(typeof first === "string");
     expect(first).toContain("64 sessions; next=20\n");
     expect(first.split("\n")).toHaveLength(22);
     const filtered = yield* f.callText("sessions.list", {
-      status: "draft",
+      status: "idle",
       query: "Paging 1",
       offset: 9,
       limit: 2,
       projectPath: "/project",
     });
     expect(filtered).toBe(
-      "11 sessions\nid status lifecycle outcome tokens cache age ttl purpose | project | title\n00000000-0000-4000-8000-000000000118 draft draft - ? ? ? ? user | /project | Paging 18\n00000000-0000-4000-8000-000000000119 draft draft - ? ? ? ? user | /project | Paging 19",
+      "11 sessions\nid status lifecycle outcome tokens cache age ttl purpose | project | title\n00000000-0000-4000-8000-000000000118 idle active - ? ? ? ? user | /project | Paging 18\n00000000-0000-4000-8000-000000000119 idle active - ? ? ? ? user | /project | Paging 19",
     );
-    const last = yield* f.callText("sessions.list", { status: "draft", limit: 50, offset: 50 });
+    const last = yield* f.callText("sessions.list", { query: "Paging", limit: 50, offset: 50 });
     assert.ok(typeof last === "string");
     expect(last.split("\n")).toHaveLength(13);
     expect(last).toContain("61 sessions\n");
@@ -6609,36 +6452,5 @@ it.effect("agent resolution addresses the family root and reports retained check
     });
     expect([...f.archivedEntries.keys()]).toEqual([target]);
     expect(f.cleanups).toEqual(["/tree"]);
-  }),
-);
-
-it.effect("agent resolution discards an unsent Draft but never one being started", () =>
-  Effect.gen(function* () {
-    const f = yield* fixture(true);
-    const call = yield* chatControl(f, projectChatSessionId("/project"));
-    const draft = (sessionId: string, status: "saved" | "activating"): SavedDraft => ({
-      sessionId,
-      projectPath: "/project",
-      workingDirectory: "/project",
-      title: "Unsent plan",
-      text: "Keep this unsent",
-      attachments: [],
-      labelIds: [],
-      resolved: false,
-      createdAt: "2026-01-01T00:00:00.000Z",
-      modifiedAt: "2026-01-01T00:00:00.000Z",
-      revision: 1,
-      status,
-    });
-    const saved = "00000000-0000-4000-8000-000000000044";
-    const starting = "00000000-0000-4000-8000-000000000055";
-    f.drafts.push(draft(saved, "saved"), draft(starting, "activating"));
-    expect(yield* call("sessions.resolve", resolution(true, saved, starting))).toMatchObject({
-      ok: true,
-      sessionCount: 1,
-      failures: [{ sessionId: starting }],
-    });
-    expect(f.drafts.map((item) => item.sessionId)).toEqual([starting]);
-    expect(f.archivedEntries.size).toBe(0);
   }),
 );

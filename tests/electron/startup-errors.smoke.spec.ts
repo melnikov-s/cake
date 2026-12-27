@@ -35,46 +35,10 @@ test("safe shell commits before slow required recovery; shutdown during recovery
         );
         await writeFile(
           join(userData, "window-state.json"),
-          windowStateDocument({
-            ...windowStateChildren({ project, sessionId }),
-            sessionRegistry: store(
-              { targets: [{ sessionId, workspacePath: project }] },
-              {
-                pendingSessions: store(
-                  { temporarySessionIds: [sessionId], conversationIds: [sessionId] },
-                  {
-                    conversations: [
-                      {
-                        key: sessionId,
-                        state: {
-                          name: "Legacy draft",
-                          draftPrompt: {
-                            text: "Preserve this draft",
-                            attachments: [],
-                            resolved: false,
-                          },
-                          fallbackTitle: "Legacy draft",
-                          createdAt: timestamp,
-                          modifiedAt: timestamp,
-                          messageCount: 0,
-                        },
-                        children: {},
-                      },
-                    ],
-                  },
-                ),
-              },
-            ),
-          }),
+          windowStateDocument(windowStateChildren({ project, sessionId })),
         );
       },
     });
-    expect(JSON.parse(await readFile(join(output, "saved-drafts.json"), "utf8"))).toMatchObject({
-      records: [expect.objectContaining({ sessionId, text: "Preserve this draft" })],
-    });
-    expect(await readFile(join(output, "window-state.json"), "utf8")).not.toContain(
-      "Preserve this draft",
-    );
     const shutdown = (await readFile(join(output, "desktop-shutdown.log"), "utf8"))
       .trim()
       .split("\n")

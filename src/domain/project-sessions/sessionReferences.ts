@@ -14,7 +14,6 @@ import { ProjectSessionError } from "../../contracts/project-sessions/project-se
 import type { JsonValue } from "../../contracts/serialization/json-contract";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { ApplicationState } from "../../services/storage/ApplicationState";
-import { SavedDraftStorage } from "../../services/storage/SavedDraftStorage";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import {
@@ -121,13 +120,6 @@ export const discover = Effect.fn("SessionReferences.discover")(
             routes.set(sessionId, candidates);
           }
         }
-        timer.enter("drafts");
-        const storage = yield* Effect.serviceOption(SavedDraftStorage);
-        const drafts = (Option.isSome(storage) ? yield* storage.value.list() : []).filter(
-          (draft) => projectPath === undefined || draft.projectPath === projectPath,
-        );
-        for (const draft of drafts)
-          roster.set(draft.sessionId, { sessionId: draft.sessionId, title: draft.title });
         timer.count({
           locations: locations.length,
           archives: archives.size,
@@ -140,7 +132,6 @@ export const discover = Effect.fn("SessionReferences.discover")(
           archives,
           routes,
           idsByLocation,
-          drafts,
         };
       }),
     ),

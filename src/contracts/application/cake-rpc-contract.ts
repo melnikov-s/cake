@@ -556,7 +556,6 @@ export const cakeRpcPayloadSchemas = {
     x: coordinate,
     y: coordinate,
     resolved: Schema.Boolean,
-    draft: Schema.Boolean,
     unread: Schema.optional(Schema.Boolean),
     familyChild: Schema.optional(Schema.Boolean),
     delegated: Schema.optionalKey(Schema.Boolean),

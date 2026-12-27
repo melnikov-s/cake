@@ -58,10 +58,11 @@ const closedInterview = (request: Extract<CakeEvent, { type: "interview-requeste
   interviewRequestId: request.interviewRequestId,
 });
 
-const createDraft = {
-  _tag: "CreateDraft" as const,
+const createSession = {
+  _tag: "CreateSession" as const,
   name: "Focused request",
   initialPrompt: "Implement the focused request.",
+  model: { provider: "openai", modelId: "gpt-5", thinkingLevel: "off" as const, fastMode: false },
 };
 
 describe("RendererRequestCoordinator", () => {
@@ -430,7 +431,7 @@ describe("RendererRequestCoordinator", () => {
       yield* coordinator.bind({ _tag: "ProjectSession", sessionId: "project-1" }, 11);
 
       const fiber = yield* coordinator
-        .requestProjectControl("project-1", createDraft, new AbortController().signal)
+        .requestProjectControl("project-1", createSession, new AbortController().signal)
         .pipe(Effect.forkChild);
       const event = yield* Queue.take(events);
       assert.equal(event.type, "project-session-control-requested");
@@ -508,7 +509,7 @@ describe("RendererRequestCoordinator", () => {
       yield* coordinator.bind({ _tag: "ProjectSession", sessionId: "project-1" }, 22);
       const projectController = new AbortController();
       const projectCancelled = yield* coordinator
-        .requestProjectControl("project-1", createDraft, projectController.signal)
+        .requestProjectControl("project-1", createSession, projectController.signal)
         .pipe(Effect.forkChild);
       projectController.abort();
       expect(yield* Fiber.join(projectCancelled)).toEqual({
@@ -700,7 +701,7 @@ describe("RendererRequestCoordinator", () => {
         const { coordinator } = yield* makeFixture;
         yield* coordinator.bind({ _tag: "ProjectSession", sessionId: "project-1" }, 99);
         const failed = yield* coordinator
-          .requestProjectControl("project-1", createDraft, new AbortController().signal)
+          .requestProjectControl("project-1", createSession, new AbortController().signal)
           .pipe(Effect.exit);
         expect(Exit.isFailure(failed)).toBe(true);
         yield* coordinator.releaseConnection(99);
@@ -727,7 +728,7 @@ describe("RendererRequestCoordinator", () => {
       });
       yield* coordinator.bind({ _tag: "ProjectSession", sessionId: "project-1" }, 99);
       const failure = yield* coordinator
-        .requestProjectControl("project-1", createDraft, new AbortController().signal)
+        .requestProjectControl("project-1", createSession, new AbortController().signal)
         .pipe(Effect.flip);
       expect(failure.operation).toBe("publishProjectEvent");
       yield* coordinator.releaseConnection(99);
@@ -745,7 +746,7 @@ describe("RendererRequestCoordinator", () => {
           const responding = yield* coordinator
             .requestProjectControl(
               "project-1",
-              createDraft,
+              createSession,
               new AbortController().signal,
               "discussion-session",
             )
@@ -764,7 +765,12 @@ describe("RendererRequestCoordinator", () => {
         yield* coordinator.bind({ _tag: "ProjectSession", sessionId: "project-1" }, 41);
         const controller = new AbortController();
         const cancelled = yield* coordinator
-          .requestProjectControl("project-1", createDraft, controller.signal, "discussion-session")
+          .requestProjectControl(
+            "project-1",
+            createSession,
+            controller.signal,
+            "discussion-session",
+          )
           .pipe(Effect.forkChild);
         yield* Queue.take(events);
         yield* coordinator.releaseSession({ _tag: "ProjectSession", sessionId: "project-1" });
@@ -777,7 +783,7 @@ describe("RendererRequestCoordinator", () => {
         const disconnected = yield* coordinator
           .requestProjectControl(
             "project-1",
-            createDraft,
+            createSession,
             new AbortController().signal,
             "discussion-session",
           )
@@ -802,7 +808,7 @@ describe("RendererRequestCoordinator", () => {
       clients.release(41);
       yield* coordinator.bind(target, 41);
       yield* coordinator
-        .requestProjectControl("project-1", createDraft, new AbortController().signal)
+        .requestProjectControl("project-1", createSession, new AbortController().signal)
         .pipe(Effect.forkChild);
       expect(yield* Queue.take(events)).toMatchObject({
         type: "project-session-control-requested",
@@ -813,7 +819,7 @@ describe("RendererRequestCoordinator", () => {
       clients.release(42);
       yield* coordinator.bind(target, 41);
       const unbound = yield* coordinator
-        .requestProjectControl("project-1", createDraft, new AbortController().signal)
+        .requestProjectControl("project-1", createSession, new AbortController().signal)
         .pipe(Effect.exit);
       expect(Exit.isFailure(unbound)).toBe(true);
     }),
@@ -825,7 +831,7 @@ describe("RendererRequestCoordinator", () => {
       yield* coordinator.registerProjectSession("project-1", "/projects/cake");
       yield* coordinator.bind({ _tag: "ProjectSession", sessionId: "project-1" }, 41);
       const disconnected = yield* coordinator
-        .requestProjectControl("project-1", createDraft, new AbortController().signal)
+        .requestProjectControl("project-1", createSession, new AbortController().signal)
         .pipe(Effect.forkChild);
       yield* Queue.take(events);
       yield* coordinator.releaseConnection(41);
@@ -835,13 +841,13 @@ describe("RendererRequestCoordinator", () => {
       });
 
       const unbound = yield* coordinator
-        .requestProjectControl("project-1", createDraft, new AbortController().signal)
+        .requestProjectControl("project-1", createSession, new AbortController().signal)
         .pipe(Effect.exit);
       expect(Exit.isFailure(unbound)).toBe(true);
 
       yield* coordinator.bind({ _tag: "ProjectSession", sessionId: "project-1" }, 42);
       const stopped = yield* coordinator
-        .requestProjectControl("project-1", createDraft, new AbortController().signal)
+        .requestProjectControl("project-1", createSession, new AbortController().signal)
         .pipe(Effect.forkChild);
       yield* Queue.take(events);
       yield* coordinator.releaseSession({ _tag: "ProjectSession", sessionId: "project-1" });
