@@ -54,12 +54,12 @@ const PlanUsagePanel = observer(function PlanUsagePanel({ store }: { store: Plan
             <section key={id} aria-label={name} className="grid gap-2">
               <div className="flex min-h-5 items-center justify-between gap-3 text-xs">
                 <h3 className="font-medium">{name}</h3>
-                {page ? (
+                {reading || !usage ? (
+                  <LoadingSpinner label={`Reading ${name} usage`} />
+                ) : page && usage.status === "unavailable" ? (
                   <Link href={page} target="_blank" rel="noreferrer" className="font-normal">
                     Manage usage
                   </Link>
-                ) : reading || !usage ? (
-                  <LoadingSpinner label={`Reading ${name} usage`} />
                 ) : (
                   <span className="text-muted-foreground tabular-nums">
                     {usage.status === "read" ? "Updated" : "Checked"}{" "}
@@ -68,11 +68,21 @@ const PlanUsagePanel = observer(function PlanUsagePanel({ store }: { store: Plan
                 )}
               </div>
               {usage?.status === "read" && (
-                <ul className="grid gap-2">
-                  {usage.limits.map((limit, index) => (
-                    <LimitRow key={index} limit={limit} />
-                  ))}
-                </ul>
+                <>
+                  <ul className="grid gap-2">
+                    {usage.limits.map((limit, index) => (
+                      <LimitRow key={index} limit={limit} />
+                    ))}
+                  </ul>
+                  {usage.account && (
+                    <div className="grid gap-0.5 text-xs text-muted-foreground">
+                      {usage.account.name && (
+                        <p className="select-text break-words">{usage.account.name}</p>
+                      )}
+                      <p>{usage.account.note}</p>
+                    </div>
+                  )}
+                </>
               )}
               {usage?.status === "unavailable" && (
                 <div className="grid gap-0.5 text-xs">

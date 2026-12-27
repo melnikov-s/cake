@@ -80,6 +80,7 @@ export const affectedTestRules: AffectedTestRule[] = [
   },
   { files: ["tests/fixtures/fake-claude.ts"], affects: ["tests/helpers/fakeClaude.ts"] },
   { files: ["tests/fixtures/fake-agy.ts"], affects: ["tests/helpers/fakeAgy.ts"] },
+  { files: ["tests/fixtures/fake-codex.ts"], affects: ["tests/helpers/fakeCodex.ts"] },
   {
     files: ["src/services/storage/chat-memory-sql-program.ts"],
     affects: ["tests/app/domain/chatMemoryQuery.test.ts"],

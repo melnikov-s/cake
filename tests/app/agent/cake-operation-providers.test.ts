@@ -132,6 +132,40 @@ describe("Backend-owned Cake operation composition", () => {
     );
   });
 
+  it("gives sessions and permanent chats the usage of every plan", async () => {
+    const plans = [
+      {
+        id: "openai-codex",
+        name: "Codex",
+        readAt: "2026-12-27T03:00:00.000Z",
+        status: "read" as const,
+        limits: [{ name: "Week", usedPercent: 64 }],
+      },
+    ];
+    const planUsage = vi.fn(async () => plans);
+    const session = projectCakeOperations({ cwd: "/workspace", planUsage })(bridge());
+    const chat = coordinatorCakeOperations({
+      cwd: "/home/user",
+      planUsage,
+      globalControl: { tools: [], invoke: async () => ({}) },
+    })({
+      sessionId: "cake-chat",
+      resolveModel: () => ({ provider: "p", modelId: "m", thinkingLevel: "off", fastMode: false }),
+      setModel: async () => {},
+      info: async () => ({}),
+      usage: async () => ({}),
+      contextStatus: async () => ({}),
+    });
+    for (const operations of [session, chat]) {
+      const result = await new CakeOperationRegistry(operations).invoke(
+        { command: "models.plan-usage" },
+        context,
+      );
+      expect(result.details).toMatchObject({ result: { plans } });
+    }
+    expect(planUsage).toHaveBeenCalledTimes(2);
+  });
+
   it("preserves read-only auxiliary trimming and separately granted parent controls", () => {
     const registry = new CakeOperationRegistry(
       projectCakeOperations({

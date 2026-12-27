@@ -3,6 +3,7 @@ import {
   IntegrationRegistry,
   makeIntegrationRegistry,
 } from "../../../src/services/integrations/IntegrationRegistry";
+import { PlanUsages } from "../../../src/services/integrations/PlanUsages";
 import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { makePiHistory } from "../../../src/services/pi/integration-history";
 import { makePiModels as makeModelApi } from "../../../src/services/pi/integration-models";
@@ -42,7 +43,11 @@ export const piModelRegistry = Layer.effect(
 
 export const withPiModelRegistry = <R, E, I>(layer: Layer.Layer<R | PiModels, E, I>) =>
   // Each fixture must capture its own model overrides, even when composed with a default fake.
-  Layer.fresh(piModelRegistry).pipe(Layer.provideMerge(layer));
+  Layer.fresh(piModelRegistry).pipe(
+    // No fixture reads the plan usage of the person who runs the tests.
+    Layer.merge(Layer.mock(PlanUsages, {})),
+    Layer.provideMerge(layer),
+  );
 
 export const fakePiModels = (overrides: Partial<Service> = {}) =>
   withPiModelRegistry(

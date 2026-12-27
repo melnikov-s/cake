@@ -2,7 +2,10 @@ import { assert, it } from "@effect/vitest";
 import { Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import type { PlanUsageRequest } from "../../../../src/contracts/models/plan-usage";
-import { planUsageSources } from "../../../../src/domain/model-preferences/plan-usage";
+import {
+  planUsageSources,
+  readPlanUsages,
+} from "../../../../src/domain/model-preferences/plan-usage";
 import type { CakeIntegration, PlanLimit } from "../../../../src/integration-sdk";
 import {
   IntegrationRegistry,
@@ -152,7 +155,79 @@ const model = (provider: string, authenticated: boolean) =>
     authTypes: ["oauth"],
   }) as const;
 
-it.effect("lists integrations that are on and can tell, and links to Codex only when in use", () =>
+it.effect(
+  "answers an agent for every plan from the same cache as the view, without the account",
+  () => {
+    const asked: string[] = [];
+    const codex = async () => {
+      asked.push("codex");
+      if (asked.length > 2) throw new Error("Codex is signed out.");
+      return {
+        limits: week(30),
+        account: { name: "ada@example.com · Plus", note: "Another sign-in." },
+      };
+    };
+    const on = integration("agent", async () => {
+      asked.push("agent");
+      throw new Error("Signed out.");
+    });
+    return Effect.gen(function* () {
+      const registry = yield* IntegrationRegistry;
+      yield* registry.register(on);
+      yield* registry.register(integration("no-plan", async () => undefined));
+      const failed = {
+        id: "agent",
+        name: "AGENT",
+        readAt: "1970-01-01T00:00:00.000Z",
+        status: "unavailable",
+        reason: "Signed out.",
+      } as const;
+      const first = yield* readPlanUsages();
+      assert.deepStrictEqual(first, [
+        failed,
+        {
+          id: "openai-codex",
+          name: "Codex",
+          readAt: "1970-01-01T00:00:00.000Z",
+          status: "read",
+          limits: week(30),
+          note: "Another sign-in.",
+        },
+      ]);
+      yield* TestClock.adjust("1 minute");
+      // The view, which does show the account, gets the answer that the agent caused.
+      const seen = yield* read({ id: "openai-codex" });
+      assert.strictEqual(seen.status === "read" && seen.account?.name, "ada@example.com · Plus");
+      assert.deepStrictEqual(yield* readPlanUsages(), first);
+      assert.deepStrictEqual([...asked].sort(), ["agent", "codex"]);
+
+      yield* TestClock.adjust("2 minutes");
+      assert.deepStrictEqual((yield* readPlanUsages()).at(-1), {
+        id: "openai-codex",
+        name: "Codex",
+        readAt: "1970-01-01T00:03:00.000Z",
+        status: "unavailable",
+        reason: "Codex is signed out.",
+        page: "https://chatgpt.com/settings/usage",
+      });
+      yield* registry.remove("agent");
+      assert.deepStrictEqual(
+        (yield* readPlanUsages()).map(({ id }) => id),
+        ["openai-codex"],
+      );
+    }).pipe(
+      Effect.provide(
+        PlanUsages.layerWith(codex).pipe(
+          Layer.provideMerge(
+            fakePiModels({ list: () => Effect.succeed([model("openai-codex", true)]) }),
+          ),
+        ),
+      ),
+    );
+  },
+);
+
+it.effect("lists integrations that are on and can tell, and Codex only when in use", () =>
   Effect.gen(function* () {
     const registry = yield* IntegrationRegistry;
     yield* registry.register(

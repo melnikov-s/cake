@@ -974,8 +974,8 @@ export interface CakeIntegration extends IntegrationDescriptor {
   workspace?(workingDirectory: string): Promise<IntegrationWorkspace>;
   /**
    * How much of the user's plan is used, from the provider's official interface only. Cake asks
-   * when the user looks, never in the background. Answer `undefined` when no plan applies, such
-   * as with an API key. Throw a short, plain reason when it can't be read; never guess.
+   * when the user looks or an agent asks, never in the background. Answer `undefined` when no plan
+   * applies, such as with an API key. Throw a short, plain reason when it can't be read; never guess.
    */
   planUsage?(request?: {
     readonly signal?: AbortSignal;

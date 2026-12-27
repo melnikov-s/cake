@@ -36,6 +36,7 @@ import {
   runNotesToolDescriptions,
 } from "../../contracts/automations/agent-automations";
 import { cakeModelCatalog, resolveCakeModelSelection } from "../model-presets/cake-model-selection";
+import { readPlanUsages } from "../model-preferences/plan-usage";
 import { makeIntegrationModelControl } from "../model-presets/integration-model-control";
 import { AutomationRecords } from "../../services/automations/AutomationRecords";
 import type { AutomationLedger } from "../../services/storage/AutomationStorage";
@@ -49,6 +50,8 @@ import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStor
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { AutomationConfiguration } from "../../services/automations/AutomationConfiguration";
+import type { PlanUsages } from "../../services/integrations/PlanUsages";
+import type { PiModels } from "../../services/pi/PiModels";
 import { makePiCallbackExecutor } from "../../services/pi/PiCallbackAdapter";
 import * as conversations from "../conversations/conversations";
 import type * as projectSessionCreation from "../project-sessions/projectSessionCreation";
@@ -68,6 +71,8 @@ import {
 
 export type AutomationRunServices =
   | AutomationNotes
+  | PlanUsages
+  | PiModels
   | Exclude<Effect.Services<ReturnType<typeof projectSessionCreation.createPrompted>>, Scope.Scope>
   | AutomationRecords
   | CakeSessionRuntimes
@@ -334,11 +339,13 @@ const acquireOptions = Effect.fn("Automations.acquireOptions")(function* (
         "models.list",
         "models.info",
         "models.reference",
+        "models.plan-usage",
       ],
       modelPresets: () => cakeModelCatalog(application.snapshot()),
       integrationModels: makeIntegrationModelControl(execute, () =>
         cakeModelCatalog(application.snapshot()),
       ),
+      planUsage: (signal) => execute(readPlanUsages(), signal),
       resolveModelSelection: (selection, caller) =>
         resolveCakeModelSelection(selection, cakeModelCatalog(application.snapshot()), caller),
       fastMode: {

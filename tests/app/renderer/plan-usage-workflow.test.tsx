@@ -15,8 +15,8 @@ type Read = Client["planUsage"]["read"];
 const claude = { id: "cake.claude", name: "Claude" };
 const antigravity = { id: "cake.antigravity", name: "Antigravity" };
 const codex = { id: "openai-codex", name: "Codex", page: "https://chatgpt.com/settings/usage" };
-const limits = (usedPercent: number, age = 0): PlanUsage => ({
-  status: "read",
+const limits = (usedPercent: number, age = 0) => ({
+  status: "read" as const,
   readAt: Date.now() - age,
   limits: [
     { name: "Week", scope: "Fable", usedPercent, resetsAt: "2030-01-02T09:00:00Z" },
@@ -49,13 +49,13 @@ function open(sources: readonly PlanUsageSource[], read: Read) {
   };
 }
 
-it("reads only when opened, shows each provider as it answers, and links to Codex", async () => {
+it("reads only when opened, and shows each provider as it answers", async () => {
   let answer!: (usage: PlanUsage) => void;
   const slow = new Promise<PlanUsage>((resolve) => (answer = resolve));
   const read = vi.fn<Read>(({ id }) =>
     id === claude.id ? slow : Promise.resolve(limits(24.6, 5 * 60_000)),
   );
-  using view = open([claude, antigravity, codex], read);
+  using view = open([claude, antigravity], read);
   expect(read).not.toHaveBeenCalled();
   const dialog = await view.show();
   const second = within(await dialog.findByRole("region", { name: "Antigravity" }));
@@ -73,10 +73,30 @@ it("reads only when opened, shows each provider as it answers, and links to Code
   answer(limits(60));
   expect(await again.findByText("60% used")).toBeTruthy();
   expect(read.mock.calls.filter(([{ id }]) => id === claude.id)).toHaveLength(1);
+});
 
-  const link = again.getByRole("link", { name: "Manage usage" });
+it("says whose limits Codex's are, and links to OpenAI's page when it can't tell", async () => {
+  const account = { name: "ada@example.com · Plus", note: "Codex’s own sign-in." };
+  const read = vi
+    .fn<Read>()
+    .mockResolvedValueOnce({ ...limits(30), account })
+    .mockResolvedValueOnce({
+      status: "unavailable",
+      readAt: Date.now(),
+      reason: "Codex is signed out.",
+    });
+  using view = open([codex], read);
+  const dialog = await view.show();
+  expect(await dialog.findByText("30% used")).toBeTruthy();
+  expect(dialog.getByText(account.name)).toBeTruthy();
+  expect(dialog.getByText(account.note)).toBeTruthy();
+  expect(dialog.queryByRole("link")).toBeNull();
+
+  await view.user.click(dialog.getByRole("button", { name: "Refresh" }));
+  const link = await dialog.findByRole("link", { name: "Manage usage" });
   expect(link.getAttribute("href")).toBe(codex.page);
-  expect(read.mock.calls.some(([{ id }]) => id === codex.id)).toBe(false);
+  expect(dialog.getByText("Codex is signed out.")).toBeTruthy();
+  expect(dialog.queryByText(account.name)).toBeNull();
 });
 
 it("replaces old numbers when a refresh fails, and says why", async () => {

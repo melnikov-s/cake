@@ -13,7 +13,7 @@ import {
 import { captureHomeScreen, homeScreenViewport, simulateHomeScreen } from "./home-screen.ts";
 import type { VisualCaptureOptions } from "./arguments.ts";
 import { phoneScreensScenario, seedPhoneScreens } from "./phone-screens.ts";
-import { browserPlanUsageScenario, seedPlanUsage } from "./plan-usage.ts";
+import { browserPlanUsageScenario, planUsageEnvironment, seedPlanUsage } from "./plan-usage.ts";
 import { parsePngDimensions, type VisualCaptureResult } from "./result.ts";
 import { findVisualCaptureScenario } from "./scenarios.ts";
 
@@ -245,6 +245,7 @@ async function captureBrowserPage(
     cwd: repositoryRoot,
     env: {
       ...process.env,
+      ...planUsageEnvironment(paths),
       HOME: paths.cakeHome,
       CAKE_HOME: paths.cakeHome,
       PI_CODING_AGENT_DIR: join(paths.cakeHome, "pi"),

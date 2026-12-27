@@ -1,10 +1,10 @@
 import { Schema } from "effect";
 
-/** Something whose plan usage Cake can show, or only link to. */
+/** Something whose plan usage Cake can show. */
 export const PlanUsageSource = Schema.Struct({
   id: Schema.NonEmptyString,
   name: Schema.NonEmptyString,
-  /** The provider's own page. Cake reads nothing for it. */
+  /** The provider's own page, for when Cake can't read the usage. */
   page: Schema.optionalKey(Schema.String),
 });
 export interface PlanUsageSource extends Schema.Schema.Type<typeof PlanUsageSource> {}
@@ -30,11 +30,20 @@ export const PlanLimit = Schema.Struct({
 });
 export interface PlanLimit extends Schema.Schema.Type<typeof PlanLimit> {}
 
+/** Whose plan it is, where that isn't sure to be the account that Cake's models run on. */
+export const PlanAccount = Schema.Struct({
+  /** Can hold an email address. Only for the user's own view: never log it or give it to an agent. */
+  name: Schema.optionalKey(Schema.NonEmptyString),
+  note: Schema.NonEmptyString,
+});
+export interface PlanAccount extends Schema.Schema.Type<typeof PlanAccount> {}
+
 export const PlanUsage = Schema.Union([
   Schema.Struct({
     status: Schema.Literal("read"),
     readAt: Schema.Finite,
     limits: Schema.Array(PlanLimit),
+    account: Schema.optionalKey(PlanAccount),
   }),
   Schema.Struct({
     status: Schema.Literal("unavailable"),
@@ -45,3 +54,25 @@ export const PlanUsage = Schema.Union([
   Schema.Struct({ status: Schema.Literal("none") }),
 ]);
 export type PlanUsage = typeof PlanUsage.Type;
+
+const plan = {
+  id: Schema.NonEmptyString,
+  name: Schema.NonEmptyString,
+  readAt: Schema.String,
+};
+/** What an agent may learn about a plan, never whose it is. */
+export const AgentPlanUsage = Schema.Union([
+  Schema.Struct({
+    ...plan,
+    status: Schema.Literal("read"),
+    limits: Schema.Array(PlanLimit),
+    note: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    ...plan,
+    status: Schema.Literal("unavailable"),
+    reason: Schema.String,
+    page: Schema.optionalKey(Schema.String),
+  }),
+]);
+export type AgentPlanUsage = typeof AgentPlanUsage.Type;

@@ -29,7 +29,7 @@ The command builds Cake before launching it. **Electron captures default to slim
 lists: long titles, every state, failures and a second page. Use them to compare list layouts.
 
 `plan-usage`, and `browser-plan-usage` for the browser app and phones, show the limits of two offline
-integrations. `unavailable` refreshes them, and one then fails.
+integrations and a fake Codex. `unavailable` refreshes them. One integration then fails, and Codex is signed out.
 
 `model-picker` covers the default for new sessions in `default-menu`, `temporary-default` and
 `stacked-defaults`. Capture `default-menu` with `--capture window`, because the menu extends past the picker.

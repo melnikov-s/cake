@@ -234,19 +234,32 @@ Cake looks for `agy` on `PATH`, then in `~/.local/bin`. To use one exact program
 
 **Only official channels.** People have been banned for reading usage through unofficial ones. Cake never reads or passes on a sign-in token for this, and calls no usage endpoint itself. It asks the provider's own program:
 
-| Provider    | Source                                                                                                                               |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Claude      | `/usage` in the user's Claude Code                                                                                                   |
-| Antigravity | `agy usage --json`                                                                                                                   |
-| Codex       | None. It runs through Pi, so Cake only [links to OpenAI's page](https://developers.openai.com/siwc/ui-ux-guidelines) while signed in |
+| Provider    | Source                                                                                                                                    |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude      | `/usage` in the user's Claude Code                                                                                                        |
+| Antigravity | `agy usage --json`                                                                                                                        |
+| Codex       | `account/read` and `account/rateLimits/read` of [`codex app-server`](https://developers.openai.com/codex/app-server), see [below](#codex) |
 
-- **Cake reads when the user opens the view or refreshes it**, never in the background. For two minutes every window gets the same answer, also when it was a failure. The view says how old it is.
+- **Cake reads when the user opens the view or refreshes it, or when an agent asks**, never in the background. For two minutes every window and agent gets the same answer, also when it was a failure. Only the user's refresh asks sooner. The view says how old the answer is.
 - **Each provider answers on its own.** A slow one doesn't hold up another, a chat or a session. After 90 seconds Cake gives up and stops the program.
 - **Nothing is guessed.** A failed read replaces the old numbers with the reason. An integration that is off, Claude with an API key and a plan without limits show nothing.
+
+**Agents** read every plan at once with `models.plan-usage`, in sessions, permanent chats and automations. It gives them the same answers as the view, with the reason when a plan is unavailable, but never whose account it is.
 
 An integration takes part by supplying `planUsage()`. It returns the limits, `undefined` when no plan applies, or throws a short reason. `PlanUsages` in `src/services/integrations/PlanUsages.ts` keeps the recent answers.
 
 To check the real numbers, use `scripts/guarded-claude` in an isolated Cake, once. Compare with `/usage` in Claude Code and `agy usage`.
+
+### Codex
+
+Codex's models run through Pi, which has no official way to read their usage. OpenAI's own program does, with its own sign-in. The view shows Codex while Pi is signed in to it. `readCodexUsage` in `src/services/integrations/codex-usage.ts` does the read:
+
+- **Program.** Cake looks for `codex` on `PATH`, then in `~/.local/bin`, then in the ChatGPT app (`Contents/Resources/codex-cli/bin/codex`). OpenAI doesn't document that last place, so an update can move it. To use one exact program, set `CAKE_CODEX_EXECUTABLE` to its path.
+- **One read, one process.** Cake starts it, asks both questions and closes its input. It stops what is left of the process group. After 30 seconds without an answer it gives up. It starts no conversation and changes no setting. Codex can renew its own sign-in, as it always does.
+- **Whose numbers.** Codex and Pi sign in separately, so these can be two accounts. The view names Codex's account and says so. Cake can't compare them: Pi gives out its account only together with the sign-in token, which Cake must not read for this.
+- **When it can't tell**, the view says why and [links to OpenAI's page](https://developers.openai.com/siwc/ui-ux-guidelines). The reason is always in Cake's words, because Codex's own can name the account.
+
+**Testing it.** Never run the real `codex` in a test. `installFakeCodex` in `tests/helpers/fakeCodex.ts` installs `tests/fixtures/fake-codex.ts`. After a Codex update, compare it with `codex app-server generate-ts --out <folder>`, run with an empty `CODEX_HOME`.
 
 ## Install a trusted integration
 

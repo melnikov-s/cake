@@ -1,14 +1,22 @@
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import type { PlanLimit } from "../../src/integration-sdk";
 import { browserRail } from "../../tests/integration/fixtures/browser-navigation";
+import { codexAccount, codexUsage, installFakeCodex } from "../../tests/helpers/fakeCodex";
 import { seedAutomationVisualFixture } from "../../tests/fixtures/automations";
 import type { VisualCaptureScenario } from "./scenarios";
 
 const states = ["default", "unavailable"];
 const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+
+const fakeCodex = resolve(import.meta.dirname, "../../tests/fixtures/fake-codex.ts");
+const codexProgram = (cakeHome: string) => join(cakeHome, "bin", "codex");
+/** Never the Codex installed on this computer, which would show the user's own account. */
+export const planUsageEnvironment = ({ cakeHome }: { cakeHome: string }) => ({
+  CAKE_CODEX_EXECUTABLE: codexProgram(cakeHome),
+});
 
 /** Offline agents that answer like the built-in ones. Claude's second answer is a failure. */
 const agents = (): { id: string; name: string; limits: PlanLimit[]; failure?: string }[] => [
@@ -65,6 +73,22 @@ export default {
       }),
     );
   }
+  const seconds = (hours: number) => Math.round(Date.now() / 1000 + hours * 3600);
+  installFakeCodex(
+    codexProgram(cakeHome),
+    {
+      account: codexAccount,
+      usage: {
+        rateLimits: {
+          ...codexUsage.rateLimits,
+          primary: { usedPercent: 37, windowDurationMins: 300, resetsAt: seconds(2) },
+          secondary: { usedPercent: 64, windowDurationMins: 10_080, resetsAt: seconds(100) },
+        },
+      },
+      signsOut: true,
+    },
+    fakeCodex,
+  );
   // Signed in to Codex, as far as the model list can tell. Nothing uses this.
   await writeFile(
     join(cakeHome, "pi", "auth.json"),
@@ -80,10 +104,13 @@ export async function preparePlanUsage(page: Page, state: string) {
   const dialog = page.getByRole("dialog", { name: "Plan usage", exact: true });
   await expect(dialog.getByText("42% used")).toBeVisible();
   await expect(dialog.getByText("91% used")).toBeVisible();
-  await expect(dialog.getByRole("link", { name: "Manage usage" })).toBeVisible();
+  await expect(dialog.getByText("64% used")).toBeVisible();
+  await expect(dialog.getByText("ada@example.com · Plus")).toBeVisible();
   if (state === "unavailable") {
     await dialog.getByRole("button", { name: "Refresh", exact: true }).click();
-    await expect(dialog.getByText("Usage unavailable")).toBeVisible();
+    await expect(dialog.getByText("Usage unavailable")).toHaveCount(2);
+    await expect(dialog.getByText("Codex is signed out.")).toBeVisible();
+    await expect(dialog.getByRole("link", { name: "Manage usage" })).toBeVisible();
     await expect(dialog.getByText(/^Updated/)).toBeVisible();
   }
   await page.mouse.move(1, 1);
@@ -92,8 +119,9 @@ export async function preparePlanUsage(page: Page, state: string) {
 
 export const planUsageScenario: VisualCaptureScenario = {
   name: "plan-usage",
-  description: "Plan usage of two offline integrations and the link for Codex",
+  description: "Plan usage of two offline integrations and an offline Codex",
   states,
+  environment: planUsageEnvironment,
   async seed(paths, theme) {
     const close = await seedAutomationVisualFixture(paths, theme);
     await seedPlanUsage(paths);

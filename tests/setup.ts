@@ -3,9 +3,10 @@ import { afterAll, vi } from "vitest";
 // React's test-only `act` export is absent from the production build.
 process.env.NODE_ENV = "test";
 
-// Never start the `claude` or `agy` installed on this computer. A test that needs one names the fake.
+// Never start the `claude`, `agy` or `codex` installed on this computer. A test that needs one names the fake.
 process.env.CAKE_CLAUDE_EXECUTABLE = "/nowhere/claude";
 process.env.CAKE_ANTIGRAVITY_EXECUTABLE = "/nowhere/agy";
+process.env.CAKE_CODEX_EXECUTABLE = "/nowhere/codex";
 
 // Most files share a worker (scripts/vitest-unit-projects.ts), so whatever a file
 // changes in the process or the page is undone before the next one starts.

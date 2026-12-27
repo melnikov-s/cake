@@ -18,6 +18,7 @@ import type { VscodeControl } from "../editor/vscode-agent-control";
 import type { InterviewRecord } from "../interviews/interview";
 import type { CakeModelPresetCatalog } from "../model-presets/cake-model-selection";
 import type { IntegrationModelControl } from "../models/integration-model-control";
+import type { AgentPlanUsage } from "../models/plan-usage";
 import type { NonChatModelPreferences } from "../models/non-chat-model-data";
 import type { ParallelSubagentInput, SubagentTaskInput } from "../subagents/subagent-data";
 import type { ProjectSessionAgentPolicy } from "../project-sessions/project-session-agent-policy";
@@ -188,6 +189,7 @@ export interface CakeOperationOptions extends Partial<CakeArtifactOperationOptio
   requestInterview?(record: InterviewRecord, signal: AbortSignal): Promise<JsonValue | undefined>;
   modelPresets?(): CakeModelPresetCatalog;
   integrationModels?: IntegrationModelControl;
+  planUsage?(signal: AbortSignal): Promise<readonly AgentPlanUsage[]>;
   nonChatModelPreferences?(): NonChatModelPreferences;
   currentSessionControl?: CurrentSessionControl;
   vscodeControl?: VscodeControl;

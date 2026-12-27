@@ -48,7 +48,7 @@ export class PlanUsageStore extends Store<{ client: Client["planUsage"] }> {
       const sources = await this.props.client.list({ signal: this.signal });
       if (this.signal.aborted) return;
       this.sources = sources;
-      for (const { id, page } of sources) if (!page) void this.read(id, refresh);
+      for (const { id } of sources) void this.read(id, refresh);
     } catch (error) {
       if (!this.signal.aborted) this.error = describeError(error).message;
     } finally {

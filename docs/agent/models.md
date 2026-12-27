@@ -21,6 +21,10 @@ sessions.create-child, session.create, drafts and subagents.start take the same 
 Not listed: settings.integrations.list says whether it is off, failed or missing. A refused launch creates nothing and says why. Report either; never fall back to Pi, a preset or another integration.
 Options that hold credentials are never listed. Only users set them, in a preset; a reference names them in withheldOptions and the launch reads them from that preset.
 
+## Plan usage
+
+`models.plan-usage {}`: for each subscription plan, the share used and reset time of every limit, when it was read, or why it is unavailable. Use it to plan long work or choose between plans the user allows; it is no permission to switch models. Answers are reused for two minutes, so don't poll. unavailable means unknown, not used up. Codex's numbers come from the Codex program's own sign-in, which can be another account than Pi's: say so when you rely on them.
+
 ## Switch an existing session
 
 `sessions.set-model {sessionId, model}` accepts a preset name or explicit settings. Validate the receipt: idle targets change only; active targets stop, await provider/tool termination, set the model, and receive exactly one Continue. Do not send another Continue. History and queued human input survive; no settings are edited.

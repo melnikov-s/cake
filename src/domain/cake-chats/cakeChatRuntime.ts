@@ -104,6 +104,8 @@ import { ApplicationState } from "../../services/storage/ApplicationState";
 import type { ModelPresetPrompts } from "../../services/storage/ModelPresetPrompts";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
 import type { CakeSessionRuntimeAcquireOptions } from "../../services/integrations/CakeSessionRuntimes";
+import type { PlanUsages } from "../../services/integrations/PlanUsages";
+import type { PiModels } from "../../services/pi/PiModels";
 import { makePiCallbackExecutor } from "../../services/pi/PiCallbackAdapter";
 import * as worktreeMerges from "../worktrees/worktreeMerges";
 import { WorktreeLandingCoordinator } from "../../services/worktrees/WorktreeLandingCoordinator";
@@ -117,6 +119,7 @@ import { ClientEvents } from "../../services/clients/ClientEvents";
 import * as agentArtifactAccess from "../artifacts/agentArtifactAccess";
 import * as artifactWorkflows from "../artifacts/artifactWorkflows";
 import { artifactRevisionToRecord } from "../../contracts/artifacts/artifact-lineage";
+import { readPlanUsages } from "../model-preferences/plan-usage";
 import * as artifactState from "../artifacts/artifactState";
 import {
   ArtifactLineageId,
@@ -189,6 +192,7 @@ const CAKE_CHAT_OPERATIONS = [
   "models.list",
   "models.info",
   "models.reference",
+  "models.plan-usage",
   "session.info",
   "session.usage",
   "session.set-model",
@@ -263,6 +267,8 @@ export type CakeChatRuntimeServices =
   | ModelPresetPrompts
   | ProjectSessionRuntimeHost
   | IntegrationRegistry
+  | PlanUsages
+  | PiModels
   | CakeSessionRuntimes
   | RendererRequestCoordinator
   | SessionArchiveStorage
@@ -886,6 +892,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
       requestUi: async () => undefined,
       modelPresets,
       integrationModels: makeIntegrationModelControl(run, modelPresets),
+      planUsage: (signal) => run(readPlanUsages(), signal),
       resolveModelSelection: (selection, caller, launch) =>
         resolveCakeModelSelection(selection, modelPresets(), caller, launch),
       fastMode: {

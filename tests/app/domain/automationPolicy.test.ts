@@ -57,6 +57,23 @@ describe("automation admission", () => {
       }).pipe(Effect.provide(f.context));
     }),
   );
+  it.effect("lets an automation read plan usage", () =>
+    Effect.gen(function* () {
+      const f = yield* automationFixture();
+      yield* Effect.gen(function* () {
+        const a = yield* definitions.create({
+          definition: automationDefinition(),
+          initialState: "active",
+        });
+        yield* runs.trigger(a.id);
+        const { sessionId } = yield* Queue.take(f.started);
+        const runtime = f.captured[0];
+        expect(runtime?.allowedCakeOperations).toContain("models.plan-usage");
+        expect(runtime?.planUsage).toBeTypeOf("function");
+        yield* finish(f, sessionId);
+      }).pipe(Effect.provide(f.context));
+    }),
+  );
   it.effect("skips a busy automation without replay when overlap is skip", () =>
     Effect.gen(function* () {
       const f = yield* automationFixture();

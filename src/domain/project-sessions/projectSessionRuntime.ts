@@ -72,12 +72,14 @@ import {
   utilityModelSelection,
 } from "../utility-work/utilityWork";
 import type { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
+import type { PlanUsages } from "../../services/integrations/PlanUsages";
 import type { PiModels } from "../../services/pi/PiModels";
 import {
   CakeSessionRuntimes,
   type CakeSessionRuntimeAcquireOptions,
 } from "../../services/integrations/CakeSessionRuntimes";
 import { ProjectSessionRuntimeHost } from "../../services/pi/ProjectSessionRuntimeHost";
+import { readPlanUsages } from "../model-preferences/plan-usage";
 import { makePiCallbackExecutor } from "../../services/pi/PiCallbackAdapter";
 import childSessionFamilyPromptTemplate from "./prompts/child-session-family.md?raw";
 import parentSessionFamilyPromptTemplate from "./prompts/parent-session-family.md?raw";
@@ -152,6 +154,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
   | DiscussionTitleRequests
   | PiModels
   | IntegrationRegistry
+  | PlanUsages
   | CakeSessionRuntimes
   | ProjectAccess
   | ProjectSessionConfiguration
@@ -205,6 +208,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
     | DiscussionTitleRequests
     | PiModels
     | IntegrationRegistry
+    | PlanUsages
     | CakeSessionRuntimes
     | ProjectAccess
     | ProjectSessionConfiguration
@@ -511,6 +515,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
       },
       modelPresets,
       integrationModels: makeIntegrationModelControl(run, modelPresets),
+      planUsage: (signal) => run(readPlanUsages(), signal),
       // The Subagent default model setting is Cake Chat-only: Project Session subagents
       // resolve an omitted model exactly like session launches (the default preset).
       resolveModelSelection: (selection, caller) =>
