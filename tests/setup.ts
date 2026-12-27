@@ -31,12 +31,16 @@ worker.cakeTestTimers ??= Object.fromEntries(
 );
 for (const name of timers) Reflect.set(globalThis, name, worker.cakeTestTimers[name]);
 const environment = { ...process.env };
-afterAll(() => {
+afterAll(async () => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   for (const name of Object.keys(process.env)) if (!(name in environment)) delete process.env[name];
   Object.assign(process.env, environment);
+  // A window keeps its problems until a client can send them. The next file's client would.
+  const { problemReports } = await import("../src/renderer/diagnostics/problem-reports");
+  problemReports.connect(async () => true);
+  await new Promise((resolve) => setTimeout(resolve));
 });
 if (typeof document !== "undefined") {
   const { cleanup } = await import("@testing-library/react");

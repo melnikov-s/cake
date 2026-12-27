@@ -896,9 +896,10 @@ describe("subagent exact message references", () => {
             );
           const intended = yield* start("Intended investigator");
           const sibling = yield* start("Independent investigator");
-          const initial = status === "running" ? yield* Queue.take(fixture.childTurns) : undefined;
-          const siblingTurn =
-            status === "running" ? yield* Queue.take(fixture.childTurns) : undefined;
+          const started =
+            status === "running"
+              ? [yield* Queue.take(fixture.childTurns), yield* Queue.take(fixture.childTurns)]
+              : [];
           const coordinator = yield* SubagentCoordinator;
           const before = (yield* SubscriptionRef.get(coordinator.state)).handles.get(
             intended.handleId,
@@ -906,6 +907,10 @@ describe("subagent exact message references", () => {
           assert.ok(before);
           const workerId = before.recovery.privateSessionId;
           const completionId = before.recovery.completionId;
+          // Independent workers may begin in either order.
+          const initial = started.find((turn) => turn.sessionId === workerId);
+          const siblingTurn = started.find((turn) => turn.sessionId !== workerId);
+          assert.equal(Boolean(initial && siblingTurn), status === "running");
           const followUp = (input: object) =>
             Effect.promise(() =>
               invokeWorker(registry, "subagents.follow-up", {
