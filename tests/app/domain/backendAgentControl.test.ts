@@ -246,7 +246,6 @@ const fixture = Effect.fn("BackendAgentControlTest.fixture")(function* (withChat
     records: 0,
     inspectionFiles: [] as Array<string | undefined>,
   };
-  const redactionReads = { inventories: 0, entries: 0 };
   const sessionsByDirectory = new Map<string, string[]>([["/project", [source, target, third]]]);
   const archivedEntries = new Map<string, ProjectSessionArchiveMetadata>();
   const worktreeRecords: WorktreeRecord[] = [];
@@ -644,16 +643,8 @@ const fixture = Effect.fn("BackendAgentControlTest.fixture")(function* (withChat
         }),
     }),
     fakeTaskInputStorage({
-      recipients: () =>
-        Effect.sync(() => {
-          redactionReads.inventories++;
-          return new Set([...protectedSessions, ...(protectedTarget ? [target] : [])]);
-        }),
       isRecipient: (id) =>
-        Effect.sync(() => {
-          redactionReads.entries++;
-          return (id === target && protectedTarget) || protectedSessions.has(id);
-        }),
+        Effect.sync(() => (id === target && protectedTarget) || protectedSessions.has(id)),
       protectRecipient: (id) =>
         Effect.sync(() => {
           protectedSessions.add(id);
@@ -764,7 +755,6 @@ const fixture = Effect.fn("BackendAgentControlTest.fixture")(function* (withChat
     inspections,
     contextBySession,
     listReads,
-    redactionReads,
     sessionsByDirectory,
     archivedEntries,
     worktreeRecords,
@@ -3834,14 +3824,14 @@ it.effect(
 );
 
 it.effect(
-  "a permanent chat sees the size, project and name of its sessions, but no derived title",
+  "a permanent chat sees the size, project and name of its sessions, also of those with attachments",
   () =>
     Effect.gen(function* () {
       const f = yield* fixture(true);
       const now = Date.parse("2026-01-04T00:10:00.000Z");
       yield* TestClock.setTime(now);
       const fourth = "00000000-0000-4000-8000-000000000044";
-      const derived = "PRIVATE title from an attachment";
+      const derived = "Title from an attachment";
       const chat = { kind: "cake-chat" as const, sessionId: CAKE_CHAT_SESSION_ID, title: "Cake" };
       const storage = Context.get(f.context, SessionFamilyStorage);
       f.sessionsByDirectory.set("/project", [source, target, third, fourth]);
@@ -3866,7 +3856,7 @@ it.effect(
       yield* spawn(fourth, derived);
       yield* storage.recordLaunchReport(fourth, {
         status: "completed",
-        summary: "PRIVATE summary",
+        summary: "The header is fixed",
         reportedAt: "2026-01-04",
       });
       f.protectedSessions.add(target);
@@ -3930,7 +3920,7 @@ it.effect(
         `${target} idle active - 145.7K warm 10m 50m user | /project | Fix the login page`,
         `${source} idle active - ? ? ? ? user | /project | Source`,
         `${third} idle active - 62K ? 10m ? user | /project | Same title`,
-        `${fourth} done active completed 31.4K ? ? ? user | /project | Task session`,
+        `${fourth} done active completed 31.4K ? ? ? user | /project | ${derived}`,
         "cake-chat idle active - 9K ? ? ? - | — | Cake Chat",
         `${projectChatSessionId("/project")} idle active - 88K ? ? ? - | /project | Project Chat`,
       ]);
@@ -3948,26 +3938,24 @@ it.effect(
         `working\tFix the login page\tcake://session/${target}\topen\tunknown\t-\t-\tunknown\tunknown\tnone\tunknown\tinspect; readiness unknown\t/project\t`,
       );
       expect(workflow.text).toContain(
-        `working\tTask session\tcake://session/${fourth}\topen\tcompleted\t-\t-\thidden\t`,
+        `working\t${derived}\tcake://session/${fourth}\topen\tcompleted\t-\t-\tThe header is fixed\t`,
       );
-      // A query must not tell what a hidden title contains.
       for (const { text } of [
-        yield* invoke("sessions.list", { query: "PRIVATE" }),
-        yield* invoke("sessions.list", { query: "PRIVATE", projection: "workflow" }),
+        yield* invoke("sessions.list", { query: "from an attachment" }),
+        yield* invoke("sessions.list", { query: "from an attachment", projection: "workflow" }),
       ])
-        expect(text).toMatch(/^0 /);
+        expect(text).toMatch(/^1 /);
       const info = yield* invoke("sessions.info", { sessionId: fourth });
       expect(info.details).toMatchObject({
         result: {
-          session: { title: "Task session", contextMetadata: { estimatedTokens: 31_400 } },
+          session: { title: derived, contextMetadata: { estimatedTokens: 31_400 } },
         },
       });
-      expect(JSON.stringify([list, workflow, info])).not.toContain("PRIVATE");
       expect(f.runtimeCreates).toEqual([source]);
     }),
 );
 
-it.effect("keeps task-input metadata redacted in session and report text catalogs", () =>
+it.effect("lists sessions with attachments and their reports like any other", () =>
   Effect.gen(function* () {
     const f = yield* fixture();
     f.protectedSessions.add(target);
@@ -3976,61 +3964,56 @@ it.effect("keeps task-input metadata redacted in session and report text catalog
       sessionId: CAKE_CHAT_SESSION_ID,
       title: "Cake Chat",
     };
-    expect(yield* f.directText("sessions.list", { query: "Task" }, global)).toBe(
-      "1 sessions\nid status lifecycle outcome tokens cache age ttl purpose | project | title\n00000000-0000-4000-8000-000000000022 idle active - ? ? ? ? user | /project | Task session",
-    );
-    expect(f.redactionReads.inventories).toBe(1);
-    expect(f.redactionReads.entries).toBe(0);
+    const expected = [
+      "2 sessions",
+      "id status lifecycle outcome tokens cache age ttl purpose | project | title",
+      `${target} idle active - ? ? ? ? user | /project | Same title`,
+      `${third} idle active - ? ? ? ? user | /project | Same title`,
+    ].join("\n");
+    expect(yield* f.directText("sessions.list", { query: "Same" }, global)).toBe(expected);
     const invoke = yield* batchRegistry(f);
-    const expected =
-      "1 sessions\nid status lifecycle outcome tokens cache age ttl purpose | project | title\n00000000-0000-4000-8000-000000000022 idle active - ? ? ? ? user | /project | Task session";
-    expect(yield* invoke("sessions.list", { query: "Task" })).toMatchObject({
-      text: expected,
-      structuredContent: {
-        command: "sessions.list",
-        result: expect.objectContaining({
-          total: 1,
-          sessions: [expect.objectContaining({ title: "Task session" })],
-        }),
-      },
-      details: {
-        result: expect.objectContaining({
-          total: 1,
-          sessions: [expect.objectContaining({ title: "Task session" })],
-        }),
-      },
+    const result = expect.objectContaining({
+      total: 2,
+      sessions: [
+        expect.objectContaining({ sessionId: target, title: "Same title" }),
+        expect.objectContaining({ sessionId: third, title: "Same title" }),
+      ],
     });
-    const unprotected = yield* f.directText("sessions.list", { query: "Same" }, global);
-    expect(unprotected).toContain("00000033");
-    expect(unprotected).not.toContain("00000022");
+    expect(yield* invoke("sessions.list", { query: "Same" })).toMatchObject({
+      text: expected,
+      structuredContent: { command: "sessions.list", result },
+      details: { result },
+    });
     const storage = Context.get(f.context, SessionFamilyStorage);
     yield* storage.deferReferenceNotice({
       id: "protected-report",
       recipientSessionId: CAKE_CHAT_SESSION_ID,
-      text: "PRIVATE_REPORT_BODY",
+      text: "The report body",
       source: {
         kind: "subagent",
         handleId: "00000000-0000-4000-8000-000000000044",
         sessionId: target,
-        task: "PRIVATE_TASK",
+        task: "Compare the icons",
         status: "done",
       },
     });
     const report = yield* invoke("sessions.reports", {});
     expect(report.text).toBe(
-      `1 pending reports\nid\tadmissions\tsession\thandle\tstatus\ttask\nprotected-report\t0\t${target}\t-\tdone\tTask session`,
+      `1 pending reports\nid\tadmissions\tsession\thandle\tstatus\ttask\nprotected-report\t0\t${target}\t00000000-0000-4000-8000-000000000044\tdone\tCompare the icons`,
     );
     expect(report.details).toMatchObject({
       result: {
         items: [
           {
             ref: `cake://subagent/${CAKE_CHAT_SESSION_ID}/00000000-0000-4000-8000-000000000044`,
-            source: { sessionId: target, title: "Task session" },
+            source: { sessionId: target, task: "Compare the icons" },
           },
         ],
       },
     });
-    expect(JSON.stringify(report)).not.toContain("PRIVATE_");
+    expect((yield* invoke("sessions.reports.read", { id: "protected-report" })).text).toContain(
+      "The report body",
+    );
     expect((yield* storage.state()).deferredReferences).toHaveLength(1);
     expect(f.runtimeCreates).toEqual([source]);
   }),
@@ -4644,7 +4627,7 @@ it.effect(
 );
 
 it.effect(
-  "workflow roster preserves unprotected names, redacts protected records, deduplicates results and never loads content or wakes",
+  "workflow roster names every session, also with attachments, deduplicates results and never loads content or wakes",
   () =>
     Effect.gen(function* () {
       const f = yield* fixture();
@@ -4708,13 +4691,11 @@ it.effect(
       expect(text).toContain("Retained launch label");
       expect(text).toContain("Unnamed task (title unknown)");
       expect(text).toContain(
-        `working\tTask session\tcake://session/${third}\topen\tcompleted\t-\thidden\thidden\tpending`,
+        `working\tInspect auth routing\tcake://session/${third}\topen\tcompleted\t-\t${messageReference(third, "result")}\tInvestigation finished\tpending`,
       );
       expect(text).not.toContain("New session");
-      expect(text).not.toContain("Investigation finished");
-      expect(text).not.toContain("Repair launch roster");
-      expect(text).not.toContain("Inspect auth routing");
-      expect(text).not.toContain(messageReference(third, "result"));
+      expect(text).toContain("Repair launch roster");
+      expect(text).not.toContain("Old result");
       expect(text).toContain(`cake://session/${target}`);
       expect(text).toContain("readiness unknown");
       expect(yield* storage.state()).toEqual(before);
@@ -5527,87 +5508,97 @@ it.effect("backend batches retain failures alongside subsequent successes", () =
   }),
 );
 
-it.effect("Cake Chat keeps report policy and protected-task redaction without a renderer", () =>
-  Effect.gen(function* () {
-    const f = yield* fixture();
-    const global = yield* cakeChatRuntime
-      .acquireOptions({
-        configuration: {
-          location: { workingDirectory: "/home", sessionDirectory: "/cake/global" },
-          agentDirectory: "/cake",
+it.effect(
+  "Cake Chat keeps report policy, and the queue of a session with attachments closed, without a renderer",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      const global = yield* cakeChatRuntime
+        .acquireOptions({
+          configuration: {
+            location: { workingDirectory: "/home", sessionDirectory: "/cake/global" },
+            agentDirectory: "/cake",
+          },
+          target: { sessionId: CAKE_CHAT_SESSION_ID },
+          newSession: false,
+        })
+        .pipe(Effect.provide(f.context));
+      const control = global.runtime.globalControl;
+      assert.ok(control);
+      const call = (name: string, input: JsonObject) =>
+        Effect.promise(() => control.invoke({ name, arguments: input }, signal()));
+      expect(
+        yield* call("settings.update", { key: "instructions.global", value: "Coordinator-owned" }),
+      ).toMatchObject({ ok: true, value: { value: "Coordinator-owned" } });
+      f.protect();
+      expect(yield* call("sessions.info", { sessionId: target })).toMatchObject({
+        ok: true,
+        session: {
+          sessionId: target,
+          title: "Same title",
+          deepLink: `cake://session/${target}`,
+          resolved: false,
+          lifecycle: "active",
         },
-        target: { sessionId: CAKE_CHAT_SESSION_ID },
-        newSession: false,
-      })
-      .pipe(Effect.provide(f.context));
-    const control = global.runtime.globalControl;
-    assert.ok(control);
-    const call = (name: string, input: JsonObject) =>
-      Effect.promise(() => control.invoke({ name, arguments: input }, signal()));
-    expect(
-      yield* call("settings.update", { key: "instructions.global", value: "Coordinator-owned" }),
-    ).toMatchObject({ ok: true, value: { value: "Coordinator-owned" } });
-    f.protect();
-    expect(yield* call("sessions.info", { sessionId: target })).toMatchObject({
-      ok: true,
-      session: {
+      });
+      // The current name, whoever gave it.
+      const families = Context.get(f.context, SessionFamilyStorage);
+      for (const [sessionId, given, shown] of [
+        [third, "Same title", "Same title"],
+        [source, "Name before a rename", "Source"],
+      ] as const) {
+        f.protectedSessions.add(sessionId);
+        yield* families.registerParent({ sessionId, parentSessionId: CAKE_CHAT_SESSION_ID });
+        yield* families.registerSpawn({
+          sessionId,
+          title: given,
+          projectPath: "/project",
+          workingDirectory: "/project",
+          requester: { sessionId: CAKE_CHAT_SESSION_ID, kind: "cake-chat", title: "Cake Chat" },
+          reportDelivered: true,
+          handoffSettled: true,
+        });
+        expect(yield* call("sessions.info", { sessionId })).toMatchObject({
+          session: { sessionId, title: shown },
+        });
+      }
+      expect(f.inspections).toEqual([target, third, source]);
+      expect(yield* call("sessions.history", { sessionId: target })).toMatchObject({
+        ok: false,
+        error: expect.stringContaining("task inputs"),
+      });
+      const receipt = yield* call("sessions.send", {
         sessionId: target,
-        title: "Task session",
-        deepLink: `cake://session/${target}`,
-        resolved: false,
-        lifecycle: "active",
-      },
-    });
-    // A name that this chat gave tells it nothing new, unless someone else renamed the session.
-    const families = Context.get(f.context, SessionFamilyStorage);
-    for (const [sessionId, given, shown] of [
-      [third, "Same title", "Same title"],
-      [source, "Name before a rename", "Task session"],
-    ] as const) {
-      f.protectedSessions.add(sessionId);
-      yield* families.registerParent({ sessionId, parentSessionId: CAKE_CHAT_SESSION_ID });
-      yield* families.registerSpawn({
-        sessionId,
-        title: given,
-        projectPath: "/project",
-        workingDirectory: "/project",
-        requester: { sessionId: CAKE_CHAT_SESSION_ID, kind: "cake-chat", title: "Cake Chat" },
-        reportDelivered: true,
-        handoffSettled: true,
+        text: "Status?",
+        resultDelivery: "notification",
       });
-      expect(yield* call("sessions.info", { sessionId })).toMatchObject({
-        session: { sessionId, title: shown },
+      expect(receipt).toMatchObject({
+        ok: true,
+        resultDelivery: "notification",
+        expectsResponse: true,
       });
-    }
-    expect(f.inspections).toEqual([target, third, source]);
-    expect(yield* call("sessions.history", { sessionId: target })).toMatchObject({
-      ok: false,
-      error: expect.stringContaining("task inputs"),
-    });
-    const receipt = yield* call("sessions.send", {
-      sessionId: target,
-      text: "Status?",
-      resultDelivery: "notification",
-    });
-    expect(receipt).toMatchObject({
-      ok: true,
-      resultDelivery: "notification",
-      expectsResponse: true,
-    });
-    expect(receipt).not.toHaveProperty("targetTitle");
-    expect(parseCrossSessionMessage((yield* Queue.take(f.prompts)).text)?.metadata).toMatchObject({
-      sender: { kind: "cake-chat", sessionId: CAKE_CHAT_SESSION_ID },
-      resultDelivery: "notification",
-      expectsResponse: true,
-    });
-    expect(
-      yield* call("sessions.send", { sessionId: target, text: "Quiet", resultDelivery: "ignore" }),
-    ).toMatchObject({ ok: true, resultDelivery: "ignore", expectsResponse: false });
-    expect(parseCrossSessionMessage((yield* Queue.take(f.prompts)).text)?.metadata).toMatchObject({
-      expectsResponse: false,
-    });
-    expect(f.requestCalls).toEqual([]);
-  }),
+      expect(receipt).toHaveProperty("targetTitle", "Same title");
+      expect(parseCrossSessionMessage((yield* Queue.take(f.prompts)).text)?.metadata).toMatchObject(
+        {
+          sender: { kind: "cake-chat", sessionId: CAKE_CHAT_SESSION_ID },
+          resultDelivery: "notification",
+          expectsResponse: true,
+        },
+      );
+      expect(
+        yield* call("sessions.send", {
+          sessionId: target,
+          text: "Quiet",
+          resultDelivery: "ignore",
+        }),
+      ).toMatchObject({ ok: true, resultDelivery: "ignore", expectsResponse: false });
+      expect(parseCrossSessionMessage((yield* Queue.take(f.prompts)).text)?.metadata).toMatchObject(
+        {
+          expectsResponse: false,
+        },
+      );
+      expect(f.requestCalls).toEqual([]);
+    }),
 );
 
 it.effect(
@@ -6458,6 +6449,45 @@ const resolution = (resolved: boolean, ...ids: string[]) => ({
   targets: ids.map((sessionId) => ({ kind: "project", sessionId })),
   resolved,
 });
+
+it.effect("a permanent chat sees a selected session with attachments as the window shows it", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture();
+    f.protectedSessions.add(target);
+    const answer = {
+      ok: true,
+      command: "app.state",
+      state: {
+        selection: {
+          kind: "project-session",
+          sessionId: target,
+          title: "Same title",
+          workspacePath: "/project",
+          workspaceName: "Project",
+        },
+        workspaceView: {
+          kind: "vscode",
+          sessionId: target,
+          status: "ready",
+          editors: [{ path: "src/main.ts", group: 2, active: true }],
+        },
+        projectCount: 1,
+        sessionCount: 3,
+      },
+    };
+    const context = Context.add(f.context, RendererRequestCoordinator, {
+      ...f.requests,
+      requestCakeChatControl: () => Effect.succeed(answer),
+    });
+    const call = yield* chatControl({ ...f, context }, CAKE_CHAT_SESSION_ID);
+    expect(yield* call("app.state", {})).toEqual(answer);
+    // Its waiting prompts name the files, so those stay closed.
+    expect(yield* call("sessions.pending", { sessionId: target })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("task inputs"),
+    });
+  }).pipe(Effect.scoped),
+);
 
 it.effect("Project Chat resolves a finished session with no desktop bound to the chat", () =>
   Effect.gen(function* () {

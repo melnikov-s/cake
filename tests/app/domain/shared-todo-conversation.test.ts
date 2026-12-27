@@ -29,7 +29,6 @@ import { SessionArchiveStorage } from "../../../src/services/storage/SessionArch
 import { SessionBindingStorage } from "../../../src/services/storage/SessionBindingStorage";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import { SubagentStorage } from "../../../src/services/storage/SubagentStorage";
-import { TaskInputStorage } from "../../../src/services/storage/TaskInputStorage";
 import { user, writeDurableChat } from "../../helpers/durableChatDatabase";
 
 const scope = "/fixture/owner";
@@ -56,7 +55,6 @@ const noLinkedSessions = Layer.mergeAll(
       remove: () => Effect.die("Unexpected worker write"),
     },
   }),
-  Layer.mock(TaskInputStorage, {}),
 );
 
 it("pages what both chats said about a to-do, and checks access for every page", async () => {

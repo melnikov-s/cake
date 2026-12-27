@@ -40,6 +40,7 @@ function fromSession(
   if (metadata.generatedNotice) return undefined;
   const { messageId, sender, sourceMessageRef } = metadata;
   const { body } = describeCrossSessionMessage(text, metadata);
+  // Only a report that was already waiting when Cake still withheld such texts.
   const withheld = body.startsWith(protectedResponseNotice);
   const source = sourceMessageRef ?? (withheld ? messageReferencesInText(body)[0] : undefined);
   const ownLink = source ? appendMessageReferences("", [source]) : "";
@@ -219,8 +220,9 @@ const sentText = new Map([
 ]);
 export const sentTextField = (command: string) => sentText.get(command);
 
-/** An automatic report names its session only by ID. */
-const isGenericTitle = (title: string) => !title || /^Session \S+$/.test(title);
+/** Some reports name their session only by ID. Rows from before December 2026 can have "Task session". */
+const isGenericTitle = (title: string) =>
+  !title || title === "Task session" || /^Session \S+$/.test(title);
 
 const save = Effect.fn("ChatMemory.saveAgentMessages")(function* (
   scope: ChatScope,
@@ -249,11 +251,13 @@ const save = Effect.fn("ChatMemory.saveAgentMessages")(function* (
             ? link.sessionId === sessionId
             : link.kind === "subagent" && link.handleId === worker?.handleId,
         )?.title;
-        const agentTitle = isGenericTitle(message.agentTitle)
-          ? ((yield* memory.agentTitle(scope.chatId, message.agent)) ??
-            linked ??
-            (message.agentTitle || (worker ? "Subagent" : `Session ${sessionId}`)))
+        const known = isGenericTitle(message.agentTitle)
+          ? yield* memory.agentTitle(scope.chatId, message.agent)
           : message.agentTitle;
+        const agentTitle =
+          known && !isGenericTitle(known)
+            ? known
+            : (linked ?? (message.agentTitle || (worker ? "Subagent" : `Session ${sessionId}`)));
         return {
           ...scope,
           ...carried,

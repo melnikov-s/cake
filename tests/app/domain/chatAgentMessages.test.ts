@@ -242,7 +242,7 @@ describe("what other agents say to a permanent chat", () => {
     ),
   );
 
-  it.effect("keeps sender, time and link of a text that Cake withheld", () =>
+  it.effect("keeps sender, time and link of a report from when Cake withheld its text", () =>
     withPermanentChats(
       Effect.gen(function* () {
         yield* TestClock.setTime(Date.parse("2026-12-23T10:00:00Z"));
@@ -260,7 +260,7 @@ describe("what other agents say to a permanent chat", () => {
         expect(page.messages).toMatchObject([
           {
             role: "agent",
-            from: { title: "Task session", link: `cake://session/${worker}` },
+            from: { title: "Toolbar worker", link: `cake://session/${worker}` },
             at: "Wed 2026-12-23 10:00",
             ref: original,
             missing: "withheld",

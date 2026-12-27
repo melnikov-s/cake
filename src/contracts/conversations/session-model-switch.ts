@@ -22,13 +22,6 @@ export interface SessionModelSwitchStatus extends Schema.Schema.Type<
   typeof SessionModelSwitchStatus
 > {}
 
-export const SessionModelSwitchOutput = Schema.Struct({
-  ok: Schema.Boolean,
-  command: Schema.Literals(["sessions.set-model", "sessions.model-switch-status"]),
-  sessionId: Schema.String,
-  receipt: Schema.NullOr(SessionModelSwitchStatus),
-});
-
 export const sessionModelSwitchDefinitions = [
   {
     command: "sessions.set-model",

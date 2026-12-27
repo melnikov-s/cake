@@ -8,7 +8,7 @@ export const workflowRosterGroups = [
   "blocked/stopped",
 ] as const;
 const group = Schema.Literals(workflowRosterGroups);
-export const WorkflowRosterRow = Schema.Struct({
+const WorkflowRosterRow = Schema.Struct({
   sessionId: Schema.String,
   purpose: SessionPurpose,
   projectPath: Schema.String,

@@ -9,7 +9,7 @@ import {
 } from "../../../src/contracts/conversations/reference-notification";
 import { pendingReportRef } from "../../../src/contracts/conversations/pending-report";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
-import { prepareCoordinatorNotice } from "../../../src/domain/conversations/taskInputs";
+import { prepareCoordinatorMessage } from "../../../src/domain/conversations/taskInputs";
 import { familyStorageHarness } from "../helpers/familyStorageHarness";
 import { originalRef, producer } from "../helpers/heldAttentionHarness";
 import { fakeTaskInputStorage } from "../../helpers/fakes/taskInputStorage";
@@ -153,10 +153,16 @@ it("preserves truthful generated lifecycle status rather than fabricating an unr
     generatedNotice: true,
     sender: { sessionId: producer, title: "Worker", kind: "project-session" as const },
   };
-  const notice = encodeCrossSessionMessage(`Session ${producer} — no result`, metadata);
+  const notice = {
+    sessionId: recipient,
+    text: `Session ${producer} — no result`,
+    attachments: [],
+    renderUserMessageAsMarkdown: false,
+    crossSession: metadata,
+  };
   expect(
     await Effect.runPromise(
-      prepareCoordinatorNotice(recipient, notice).pipe(
+      prepareCoordinatorMessage(notice).pipe(
         Effect.provide(
           fakeTaskInputStorage({
             isRecipient: () => Effect.succeed(true),
@@ -164,5 +170,5 @@ it("preserves truthful generated lifecycle status rather than fabricating an unr
         ),
       ),
     ),
-  ).toBe(notice);
+  ).toEqual(notice);
 });

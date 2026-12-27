@@ -154,8 +154,9 @@ a chain of ordinary, replaceable sessions, and their files can be deleted by the
 - One communication has one `key`: its message ID, which a report has both alone and in a digest.
   A record goes under the to-do of the other session or subagent (`follows_turn = 0`), else it
   stays with its turn.
-- `missing: withheld` marks a text that Cake may not give the chat automatically, because the
-  session has files the user attached (`prepareCoordinatorMessage`). Sender, time and link are kept.
+- A report is saved in full, also when its session has files the user attached. `missing: withheld`
+  marks older rows, from when Cake left that text out. Sender, time and link are kept, and `ref`
+  still opens the original.
   `missing: summary` is a digest line from before Cake kept the report with it.
 - A digest line carries the whole report (`CoordinatorDigestItem.report`) until the chat has it.
   `withoutSessionReports` removes it before the session gets the message.

@@ -148,7 +148,7 @@ export const AgentMessage = Schema.Struct({
   agent: identity,
   agentTitle: Schema.NonEmptyString,
   text: Schema.String,
-  /** `withheld`: Cake may not hand this chat the text. `summary`: `text` is only its beginning. */
+  /** `withheld`: saved without its text, which is still at `ref`. `summary`: `text` is only its beginning. */
   missing: Schema.optionalKey(Schema.Literals(["withheld", "summary"])),
   createdAt: epochMillis,
   /** The turn of the permanent chat that sent or received it. */

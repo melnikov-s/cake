@@ -132,7 +132,8 @@ export const memoryTables = {
     direction: "sent or received, for role agent",
     agent: "title of the other agent",
     agent_link: "link to the other agent",
-    missing: "withheld if Cake may not show the text, summary if it is only its beginning",
+    missing:
+      "withheld if saved without its text, which is at ref, summary if it is only its beginning",
   },
   subjects: { id: "", kind: "todo or topic", title: "", state: "open or done, for a to-do" },
   messages_fts: { text: "", attached: "" },

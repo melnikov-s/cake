@@ -8,8 +8,6 @@ import { workflowRosterGroups as groups } from "../../contracts/project-sessions
 import { toJsonValue } from "../../utils/to-json-value";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
-import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
-import { namedByChat, protectedTitle } from "../cake-chats/taskInputControls";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
@@ -114,8 +112,6 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
   const archive = yield* SessionArchiveStorage;
   const runtimes = yield* CakeSessionRuntimes;
   const worktrees = yield* (yield* ManagedWorktrees).records();
-  // Before matching, so that a query cannot probe a title it may not see.
-  const protectedSessions = yield* (yield* TaskInputStorage).recipients();
   const waits = yield* (yield* RendererRequestCoordinator).pendingUserInputs();
   const resolvedByDirectory = new Map<string, ReadonlySet<string>>();
   enter("rows");
@@ -171,16 +167,13 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
             (link) => link.kind === "session" && link.sessionId === spawn.sessionId,
           ),
         );
-      const title = protectedSessions.has(spawn.sessionId)
-        ? spawn.title && namedByChat(state, caller.sessionId, spawn.sessionId, spawn.title)
-          ? (meaningful(spawn.title) ?? protectedTitle)
-          : protectedTitle
-        : (meaningful(todo?.title) ??
-          meaningful(spawn.title) ??
-          meaningful(completion?.title) ??
-          (worktree
-            ? `Worktree: ${brief(worktree.branch.replace(/^agent\//, ""), 80)}`
-            : "Unnamed task (title unknown)"));
+      const title =
+        meaningful(todo?.title) ??
+        meaningful(spawn.title) ??
+        meaningful(completion?.title) ??
+        (worktree
+          ? `Worktree: ${brief(worktree.branch.replace(/^agent\//, ""), 80)}`
+          : "Unnamed task (title unknown)");
       const wait = waits.find((item) => item.sessionId === spawn.sessionId);
       const currentOutcome = currentSessionOutcome(
         runtime?.latestTurnOutcome,

@@ -9,7 +9,7 @@ import {
   isPermanentChatId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { reportMessageId } from "../conversations/reportMessageId";
-import { inheritTaskInputProtection, prepareCoordinatorNotice } from "../conversations/taskInputs";
+import { inheritTaskInputProtection } from "../conversations/taskInputs";
 import type {
   CakeChatLaunchStatus,
   SessionCompletionReport,
@@ -26,7 +26,6 @@ import {
 import { resolutionNamespace } from "../project-sessions/projectSessionResolution";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
-import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import {
   familyMember,
   type FamilyTurn,
@@ -273,11 +272,7 @@ const deliverOutcome = Effect.fn("SessionFamilies.deliverOutcome")(function* (
         return;
       }
       if (inputReceipt === "pending") return;
-      if (isCakeChatSessionId(turn.senderSessionId))
-        text = yield* prepareCoordinatorNotice(turn.senderSessionId, text).pipe(
-          Effect.mapError((error) => failure(error.message)),
-        );
-      else
+      if (!isCakeChatSessionId(turn.senderSessionId))
         yield* inheritTaskInputProtection(turn.sessionId, turn.senderSessionId).pipe(
           Effect.mapError((error) => failure(error.message)),
         );
@@ -409,15 +404,8 @@ const boundedReferences = (text: string) => {
 };
 
 /** What a permanent chat remembers of a report that reaches it only as a digest line. */
-const digestReport = Effect.fnUntraced(function* (
-  turn: FamilyTurn,
-  report: SessionCompletionReport | undefined,
-) {
-  if (!report || !isPermanentChatId(turn.senderSessionId)) return undefined;
-  return (yield* (yield* TaskInputStorage).isRecipient(turn.sessionId))
-    ? { text: "", missing: "withheld" as const }
-    : { text: report.text };
-});
+const digestReport = (turn: FamilyTurn, report: SessionCompletionReport | undefined) =>
+  report && isPermanentChatId(turn.senderSessionId) ? { text: report.text } : undefined;
 
 const queueTurnCompletion = Effect.fn("SessionFamilies.queueTurnCompletion")(function* (
   turn: FamilyTurn,
@@ -428,7 +416,7 @@ const queueTurnCompletion = Effect.fn("SessionFamilies.queueTurnCompletion")(fun
 ) {
   const report = reportForTurn(turn);
   const status = launchStatus(turn, report);
-  const remembered = yield* digestReport(turn, report);
+  const remembered = digestReport(turn, report);
   yield* completionInbox.queue({
     ...(remembered ? { report: remembered } : null),
     id: turn.turnId,
@@ -471,7 +459,7 @@ export const retainNotification = Effect.fn("SessionFamilies.retainNotification"
   turn = current;
   yield* queueTurnCompletion(turn, spawn, undefined, false, true);
   const report = reportForTurn(turn);
-  const remembered = yield* digestReport(turn, report);
+  const remembered = digestReport(turn, report);
   yield* storage.digestNotice(turn.turnId, {
     ...(remembered ? { report: remembered } : null),
     id: turn.turnId,
@@ -546,7 +534,7 @@ const deliverRequesterNotice = Effect.fn("SessionFamilies.deliverRequesterNotice
       ...(report ? { replyToMessageId: reportCorrelationId(turn.requestMessageId) } : null),
       sender: {
         sessionId: turn.sessionId,
-        title: `Session ${turn.sessionId}`,
+        title: spawn?.title ?? `Session ${turn.sessionId}`,
         kind: isCakeChatSessionId(turn.sessionId) ? "cake-chat" : "project-session",
         ...(spawn ? { workingDirectory: spawn.workingDirectory } : null),
       },

@@ -15,7 +15,6 @@ import {
   isProjectChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { registeredProjectChat } from "../cake-chats/cakeChatLocations";
-import { prepareCoordinatorNotice } from "../conversations/taskInputs";
 import type { SessionCompletionReport } from "../../contracts/project-sessions/session-reporting";
 import { toJsonValue } from "../../utils/to-json-value";
 import { crossSessionContextSnapshot } from "../../contracts/conversations/cross-session-message";
@@ -28,7 +27,6 @@ import * as chatTargets from "../cake-chats/cakeChatTargets";
 import { SessionFamilyStorageError } from "../../contracts/storage/session-family-storage-errors";
 import {
   encodeCrossSessionMessage,
-  parseCrossSessionMessage,
   type CrossSessionContextSnapshot,
 } from "../../contracts/conversations/cross-session-message";
 const failure = (message: string) =>
@@ -165,16 +163,13 @@ export const routeCoordinatorMessage = Effect.fn("SessionFamilies.routeCoordinat
       ...(senderContext ? { context: senderContext } : null),
       sender: {
         sessionId,
-        title: `Session ${sessionId}`,
+        title: spawn?.title ?? `Session ${sessionId}`,
         kind: "project-session" as const,
         projectName: location.projectName,
         workingDirectory: location.workingDirectory,
       },
     };
-    const encoded = yield* prepareCoordinatorNotice(
-      targetId,
-      encodeCrossSessionMessage(messageText, metadata),
-    ).pipe(Effect.mapError((error) => failure(error.message)));
+    const encoded = encodeCrossSessionMessage(messageText, metadata);
     if (input.delivery === "fyi") {
       if (isProjectChatSessionId(targetId))
         yield* registeredProjectChat(targetId).pipe(
@@ -183,7 +178,7 @@ export const routeCoordinatorMessage = Effect.fn("SessionFamilies.routeCoordinat
       yield* storage.deferPassiveNotice({
         id: messageId,
         recipientSessionId: targetId,
-        text: parseCrossSessionMessage(encoded)?.text ?? messageText,
+        text: messageText,
         crossSession: metadata,
       });
       return toJsonValue({

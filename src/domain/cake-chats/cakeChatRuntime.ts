@@ -55,11 +55,7 @@ import { inputRefsSchema } from "../../contracts/conversations/task-input";
 import { toJsonValue } from "../../utils/to-json-value";
 import { chatMemoryCommands } from "./cake-chat-memory-operations";
 import * as sharedTodos from "./sharedTodoConversation";
-import {
-  forwardTaskInputControl,
-  namedByChat,
-  safeCoordinatorProjection,
-} from "./taskInputControls";
+import { forwardTaskInputControl } from "./taskInputControls";
 import { ProjectError } from "../../contracts/projects/project-error";
 import { snapshotPromptFiles } from "../../services/filesystem/prompt-files";
 import type { ProjectAccess } from "../../services/projects/ProjectAccess";
@@ -1041,89 +1037,81 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                   error:
                     "This session contains task inputs. Open the Project Session to inspect its content.",
                 };
-              const result =
-                invocation.name === "sessions.fork"
-                  ? sideChatSessionId
-                    ? {
-                        ok: false,
-                        error:
-                          "Task forks originate from permanent Project Chat or global Cake Chat, not a Side Session",
-                      }
-                    : toJsonValue(
-                        yield* forkAgentContext(
-                          yield* Schema.decodeUnknownEffect(AgentContextFork)(forwarded.arguments),
-                          makeSubagentParent(
-                            getRuntimeOptions(),
-                            target.sessionId,
-                            configuration.location.workingDirectory,
-                            (effect, signal) => run(effect, { signal }),
-                          ),
-                          project?.path,
-                          invocation.anchorPartId,
+              return invocation.name === "sessions.fork"
+                ? sideChatSessionId
+                  ? {
+                      ok: false,
+                      error:
+                        "Task forks originate from permanent Project Chat or global Cake Chat, not a Side Session",
+                    }
+                  : toJsonValue(
+                      yield* forkAgentContext(
+                        yield* Schema.decodeUnknownEffect(AgentContextFork)(forwarded.arguments),
+                        makeSubagentParent(
+                          getRuntimeOptions(),
+                          target.sessionId,
+                          configuration.location.workingDirectory,
+                          (effect, signal) => run(effect, { signal }),
                         ),
-                      )
-                  : invocation.name === "sessions.create"
-                    ? yield* Effect.scoped(
-                        Effect.gen(function* () {
-                          const input = yield* Schema.decodeUnknownEffect(
-                            AgentProjectSessionCreate,
-                          )(forwarded.arguments);
-                          const selected = yield* Schema.decodeUnknownEffect(
-                            Schema.Struct({ inputRefs: inputRefsSchema }),
-                          )(forwarded.arguments);
-                          return toJsonValue(
-                            yield* projectSessionCreation.createPrompted({
-                              ...input,
-                              projectPath: input.workspacePath,
-                              source: { sessionId: senderSessionId, kind: "cake-chat", title },
-                              senderWorkingDirectory: project?.path,
-                              attachments: selected.inputRefs.map((reference) => ({
-                                kind: "forwarded-input" as const,
-                                name: "Attachment",
-                                reference,
-                              })),
-                              requester: {
-                                sessionId: target.sessionId,
-                                kind: "cake-chat",
-                                title,
-                              },
-                            }),
-                          );
-                        }),
-                      )
-                    : ((yield* Effect.scoped(
-                        backendAgentControl.invoke(forwarded.name, forwarded.arguments, {
-                          kind: "cake-chat",
-                          sourceEntryId: forwarded.sourceEntryId,
-                          toolCallId: forwarded.toolCallId,
-                          sessionId: [
-                            "sessions.info",
-                            "sessions.send",
-                            "sessions.reply",
-                            "sessions.thread",
-                            "sessions.close-thread",
-                            "sessions.release-review",
-                            "sessions.set-model",
-                            "sessions.abort",
-                          ].includes(forwarded.name)
-                            ? senderSessionId
-                            : target.sessionId,
-                          title: sideChatSessionId ? `Side chat of ${title}` : title,
-                          ...(project ? { projectPath: project.path } : null),
-                        }),
-                      )) ??
-                      (yield* rendererRequests.requestCakeChatControl(
-                        target.sessionId,
-                        forwarded,
-                        signal,
-                      )));
-              const familyState = yield* Effect.cached(families.state());
-              return yield* safeCoordinatorProjection(result, (id, title) =>
-                familyState.pipe(
-                  Effect.map((state) => namedByChat(state, target.sessionId, id, title)),
-                  Effect.orElseSucceed(() => false),
-                ),
-              );
+                        project?.path,
+                        invocation.anchorPartId,
+                      ),
+                    )
+                : invocation.name === "sessions.create"
+                  ? yield* Effect.scoped(
+                      Effect.gen(function* () {
+                        const input = yield* Schema.decodeUnknownEffect(AgentProjectSessionCreate)(
+                          forwarded.arguments,
+                        );
+                        const selected = yield* Schema.decodeUnknownEffect(
+                          Schema.Struct({ inputRefs: inputRefsSchema }),
+                        )(forwarded.arguments);
+                        return toJsonValue(
+                          yield* projectSessionCreation.createPrompted({
+                            ...input,
+                            projectPath: input.workspacePath,
+                            source: { sessionId: senderSessionId, kind: "cake-chat", title },
+                            senderWorkingDirectory: project?.path,
+                            attachments: selected.inputRefs.map((reference) => ({
+                              kind: "forwarded-input" as const,
+                              name: "Attachment",
+                              reference,
+                            })),
+                            requester: {
+                              sessionId: target.sessionId,
+                              kind: "cake-chat",
+                              title,
+                            },
+                          }),
+                        );
+                      }),
+                    )
+                  : ((yield* Effect.scoped(
+                      backendAgentControl.invoke(forwarded.name, forwarded.arguments, {
+                        kind: "cake-chat",
+                        sourceEntryId: forwarded.sourceEntryId,
+                        toolCallId: forwarded.toolCallId,
+                        sessionId: [
+                          "sessions.info",
+                          "sessions.send",
+                          "sessions.reply",
+                          "sessions.thread",
+                          "sessions.close-thread",
+                          "sessions.release-review",
+                          "sessions.set-model",
+                          "sessions.abort",
+                        ].includes(forwarded.name)
+                          ? senderSessionId
+                          : target.sessionId,
+                        title: sideChatSessionId ? `Side chat of ${title}` : title,
+                        ...(project ? { projectPath: project.path } : null),
+                      }),
+                    )) ??
+                    (yield* rendererRequests.requestCakeChatControl(
+                      target.sessionId,
+                      forwarded,
+                      signal,
+                    )));
             }).pipe(Effect.orDie),
             { signal },
           ),

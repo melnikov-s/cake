@@ -37,20 +37,22 @@ Retries to that recipient resolve the same originals; another recipient cannot
 reuse that grant. This is Cake's single-user backend security boundary, not a
 multi-tenant or hostile-shell sandbox.
 
-Default global tool projections redact protected recipient titles/content and block
-content-bearing inspection/queue operations. `sessions.info` keeps the title of a session that
-the asking chat created and named, while that is still its name. It also returns where the
-transcript is: integration, native ID and file. Explicit `messages.read`, `sessions.read`,
-`attachments.read` and `app.user-selection` are deliberate reads, not default projections. Reports from a
-protected recipient entering Cake Chat through shared cross-session delivery,
-backend completion outboxes, or explicit coordinator replies are replaced with an
-application-generated notice. Exact message links survive as bounded reference metadata,
-not surrounding report text. Read the actual response explicitly through its reference or Project Session.
-Linked-response rendering is a separate follow-up; routing, correlation and durable
-report receipts are preserved. Backend session creation passes selected input grants
+What a session says is not one of its inputs. A permanent chat gets the full text of its reports and
+its real title in the transcript, chat memory and every tool result, as the data of another agent.
+The inputs themselves stay private: `prepareCoordinatorMessage` drops attachments that come with such
+a report, and `attachments.read` opens one only for its owner or a session with a grant. A report
+grants nothing, also when it links to one.
+
+A session that received inputs is marked in storage (`isRecipient`), for two things that carry more
+than its words. A permanent chat cannot use the queue and schedule operations on it, because a
+waiting prompt includes its attachments. Cross-session delivery drops attachments, as above.
+Until December 2026 Cake also replaced the text and title of its reports with a notice. Messages
+saved then still show it. Those with an exact source load the original from there.
+
+Routing, correlation and durable report receipts are the same for every session. Backend session
+creation passes selected input grants
 directly to recipient admission without depending on a renderer lookup. Protection follows supported cross-session sends,
-Project-local independent sessions, drafts, family children and forks so derived
-reports from those descendants cannot bypass the direct-recipient boundary.
+Project-local independent sessions, drafts, family children and forks, which can name the files.
 This does not automatically grant descendants access to the original references.
 
 ## Discovery and explicit inspection

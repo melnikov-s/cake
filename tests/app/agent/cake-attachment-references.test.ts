@@ -90,8 +90,8 @@ describe("scoped attachment references", () => {
           ).toBe("Failure");
           const notice = yield* prepareCoordinatorMessage({
             sessionId: owner,
-            text: `PRIVATE_REPORT\n[Source](${ref})`,
-            attachments: [],
+            text: `The report\n[Source](${ref})`,
+            attachments: [{ kind: "text", name: "copy.txt", text: "UNRELATED_CONTENT" }],
             renderUserMessageAsMarkdown: false,
             crossSession: {
               version: 1,
@@ -102,8 +102,8 @@ describe("scoped attachment references", () => {
               sender: { sessionId: recipient, kind: "project-session", title: "Worker" },
             },
           });
-          expect(notice.text).toContain(ref);
-          expect(notice.text).not.toContain("PRIVATE_REPORT");
+          expect(notice.text).toBe(`The report\n[Source](${ref})`);
+          expect(notice.attachments).toEqual([]);
         }),
       ),
   );

@@ -6,7 +6,7 @@ For widget code calling Cake, following sessions/events, polling or adding compo
 
 Programmatic Cake tool calls return `{command,result}` JSON for every data operation, not only operations declaring an exact output schema. Native agent-facing text remains compact; both come from the same execution. Widget `cake.tools.call` unwraps the result. Image results carry JSON metadata and an explicit warning that pixels require a native image-capable call. Oversized results return a JSON truncation receipt; narrow or paginate instead of parsing a partial preview.
 
-Session lists—including workflow rosters—are structured backend data; their text tables are agent-only projections. Existing task-input redaction still applies before agent presentation; a protected workflow row may contain only its safe session identity/title.
+Session lists—including workflow rosters—are structured backend data; their text tables are agent-only projections.
 
 ## Cake SDK and updates
 

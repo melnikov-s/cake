@@ -14,10 +14,7 @@ import {
   prepareTaskInputs,
 } from "../../../../src/domain/conversations/taskInputs";
 import type { SessionChatPromptInput } from "../../../../src/contracts/conversations/conversation-data";
-import {
-  forwardTaskInputControl,
-  safeCoordinatorProjection,
-} from "../../../../src/domain/cake-chats/taskInputControls";
+import { forwardTaskInputControl } from "../../../../src/domain/cake-chats/taskInputControls";
 import {
   imageContent,
   promptText,
@@ -49,39 +46,29 @@ const fixture = <A, E>(work: (root: string) => Effect.Effect<A, E, TaskInputStor
   );
 
 describe("task-input isolation", () => {
-  it.effect(
-    "inventories protection without reading markers or inputs and refreshes each request",
-    () =>
-      fixture((root) =>
-        Effect.gen(function* () {
-          const storage = yield* TaskInputStorage;
-          expect(yield* storage.recipients()).toEqual(new Set());
-          const chat = projectChatSessionId("/project");
-          yield* storage.protectRecipient(target);
-          yield* storage.protectRecipient(chat);
-          // Marker existence is protection: content is neither a grant nor an input payload.
-          yield* Effect.promise(() =>
-            writeFile(join(root, "task-inputs", "recipients", `${target}.json`), "not JSON"),
-          );
-          yield* Effect.promise(() =>
-            writeFile(join(root, "task-inputs", "recipients", `${other}.json.tmp`), "true"),
-          );
-          const first = yield* storage.recipients();
-          expect(first).toEqual(new Set([target, chat]));
-          yield* storage.protectRecipient(other);
-          expect(yield* storage.recipients()).toEqual(new Set([target, chat, other]));
-          expect(first.has(other)).toBe(false);
-          expect(
-            yield* storage.inspect(owner, { reference: target }).pipe(Effect.result),
-          ).toMatchObject({ _tag: "Failure" });
-          yield* Effect.promise(() =>
-            rm(join(root, "task-inputs", "recipients"), { recursive: true }),
-          );
-          expect(yield* storage.recipients().pipe(Effect.result)).toMatchObject({
-            _tag: "Failure",
-          });
-        }),
-      ),
+  it.effect("marks a session by the marker's existence, not its content", () =>
+    fixture((root) =>
+      Effect.gen(function* () {
+        const storage = yield* TaskInputStorage;
+        const recipients = join(root, "task-inputs", "recipients");
+        const chat = projectChatSessionId("/project");
+        for (const id of [target, chat]) {
+          expect(yield* storage.isRecipient(id)).toBe(false);
+          yield* storage.protectRecipient(id);
+          expect(yield* storage.isRecipient(id)).toBe(true);
+        }
+        yield* Effect.promise(() => writeFile(join(recipients, `${target}.json`), "not JSON"));
+        yield* Effect.promise(() => writeFile(join(recipients, `${other}.json.tmp`), "true"));
+        expect(yield* storage.isRecipient(target)).toBe(true);
+        expect(yield* storage.isRecipient(other)).toBe(false);
+        // A marker gives no access to an input.
+        expect(
+          yield* storage.inspect(owner, { reference: target }).pipe(Effect.result),
+        ).toMatchObject({
+          _tag: "Failure",
+        });
+      }),
+    ),
   );
   it.effect(
     "keeps captures with the same short name in separate durable identities without overwriting pixels",
@@ -376,105 +363,37 @@ describe("task-input isolation", () => {
             );
           }
           expect(yield* storage.isRecipient(target)).toBe(true);
-          const projection = yield* safeCoordinatorProjection({
-            sessions: [
-              {
-                sessionId: target,
-                title: "PRIVATE_DERIVED_SUMMARY",
-                firstUserMessage: log,
-                deepLink: `cake://session/${target}`,
-                resolved: true,
-                lifecycle: "resolved",
-                outcome: "stopped",
-              },
-              { sessionId: other, title: "Unrelated session" },
-            ],
-          });
-          expect(JSON.stringify(projection)).not.toContain("PRIVATE_");
-          expect(projection).toMatchObject({
-            sessions: [
-              {
-                sessionId: target,
-                title: "Task session",
-                deepLink: `cake://session/${target}`,
-                resolved: true,
-                lifecycle: "resolved",
-                outcome: "stopped",
-              },
-              { title: "Unrelated session" },
-            ],
-          });
-          expect(JSON.stringify(projection)).toContain("Unrelated session");
-          expect(
-            JSON.stringify(
-              yield* safeCoordinatorProjection({
-                sessionId: target,
-                status: "PRIVATE_DERIVED_STATUS",
-                resolved: null,
-                text: log,
-              }),
-            ),
-          ).not.toContain("PRIVATE_");
-          expect(
-            JSON.stringify(
-              yield* safeCoordinatorProjection({
-                target: { sessionId: target },
-                targetTitle: "PRIVATE_DERIVED_TITLE",
-                status: "accepted",
-              }),
-            ),
-          ).not.toContain("PRIVATE_");
           const report: SessionChatPromptInput = {
             sessionId: owner,
-            text: "PRIVATE_DERIVED_REPORT",
+            text: "The log shows a timeout.",
             renderUserMessageAsMarkdown: false,
-            attachments: [
-              { kind: "text", name: "PRIVATE_DERIVED_LABEL", text: "PRIVATE_DERIVED_ATTACHMENT" },
-            ],
+            attachments: [{ kind: "text", name: "build.log", text: "PRIVATE_ATTACHMENT" }],
             crossSession: {
               version: 1,
               messageId: other,
               threadId: owner,
               sequence: 1,
               expectsResponse: false,
-              sender: {
-                sessionId: target,
-                title: "PRIVATE_DERIVED_TITLE",
-                kind: "project-session",
-              },
+              sender: { sessionId: target, title: "Read the log", kind: "project-session" },
             },
           };
-          const safeReport = yield* prepareCoordinatorMessage(report);
-          expect(JSON.stringify(safeReport)).not.toContain("PRIVATE_");
-          expect(safeReport.attachments).toEqual([]);
-          expect(safeReport.text).toContain("Open the Project Session");
+          expect(yield* prepareCoordinatorMessage(report)).toEqual({ ...report, attachments: [] });
           if (!report.crossSession) throw new Error("Expected cross-session report");
-          expect(
-            yield* prepareCoordinatorMessage({
-              ...report,
-              crossSession: {
-                ...report.crossSession,
-                sender: { sessionId: other, title: "Ordinary session", kind: "project-session" },
-              },
-            }),
-          ).toMatchObject({ text: "PRIVATE_DERIVED_REPORT" });
+          const fromOther: SessionChatPromptInput = {
+            ...report,
+            crossSession: {
+              ...report.crossSession,
+              sender: { sessionId: other, title: "Second reader", kind: "project-session" },
+            },
+          };
+          expect(yield* prepareCoordinatorMessage(fromOther)).toEqual(fromOther);
+          // What a session heard from one with inputs can name them too.
           yield* inheritTaskInputProtection(target, other);
           expect(yield* storage.isRecipient(other)).toBe(true);
-          expect(
-            JSON.stringify(
-              yield* prepareCoordinatorMessage({
-                ...report,
-                crossSession: {
-                  ...report.crossSession,
-                  sender: {
-                    sessionId: other,
-                    title: "PRIVATE_CHILD_TITLE",
-                    kind: "project-session",
-                  },
-                },
-              }),
-            ),
-          ).not.toContain("PRIVATE_");
+          expect(yield* prepareCoordinatorMessage(fromOther)).toEqual({
+            ...fromOther,
+            attachments: [],
+          });
           expect((yield* Effect.result(storage.resolve(other, refs)))._tag).toBe("Failure");
         }),
       ),

@@ -25,7 +25,6 @@ const neutralTaskInputStorage = (): Service => ({
     Effect.fail(new AttachmentUploadError({ operation: "inspect", message: "Unknown task input" })),
   readForDisplay: () =>
     Effect.fail(new AttachmentUploadError({ operation: "inspect", message: "Unknown task input" })),
-  recipients: () => Effect.succeed(new Set<string>()),
   isRecipient: () => Effect.succeed(false),
   protectRecipient: () => Effect.void,
 });

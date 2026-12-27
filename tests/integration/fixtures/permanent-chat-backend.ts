@@ -35,6 +35,8 @@ import * as discussionSessions from "../../../src/domain/discussion-sessions/dis
 import { updateCakeChatInstructions } from "../../../src/domain/application/application";
 import { mergeSideChat, startSideChat } from "../../../src/domain/cake-chats/chatForks";
 import * as recall from "../../../src/domain/cake-chats/chatMemoryRecall";
+import { findLocation } from "../../../src/domain/project-sessions/projectSessionMetadata";
+import { prepareAgentCommand } from "../../../src/domain/project-sessions/projectSessionOperations";
 import { read as readSession } from "../../../src/domain/conversations/sessionTranscripts";
 import { savedRow } from "../../../src/domain/cake-chats/chatTranscript";
 import * as messageReferences from "../../../src/domain/conversations/messageReferences";
@@ -1124,7 +1126,7 @@ const betweenAgents = Effect.gen(function* () {
   const families = yield* SessionFamilyStorage;
   const login = "00000000-0000-4000-8000-0000000000b1";
   const recorded = memory
-    .subjectRecords({ subjectId: login, limit: 50 })
+    .subjectRecords({ subjectId: login, limit: 200 })
     .pipe(
       Effect.map(({ records }) =>
         records.map(({ _tag, message }) =>
@@ -1135,7 +1137,7 @@ const betweenAgents = Effect.gen(function* () {
       ),
     );
   const agentMessages = memory
-    .subjectRecords({ subjectId: login, limit: 50 })
+    .subjectRecords({ subjectId: login, limit: 200 })
     .pipe(
       Effect.map(({ records }) =>
         records.flatMap(({ _tag, message }) => (_tag === "Agent" ? [message] : [])),
@@ -1239,16 +1241,109 @@ const betweenAgents = Effect.gen(function* () {
   );
   step("correction and report on Claude");
 
-  // Cake may not give the chat what a worker with the user's files says, in a digest either.
-  yield* (yield* TaskInputStorage).protectRecipient(worker);
-  const next = { sessionId: worker, text: "Now the logo.", resultDelivery: "notification" };
-  yield* asUser(`Call ${JSON.stringify({ command: "sessions.send", input: next })}`);
-  yield* digested;
-  yield* asUser("Is the logo done?");
-  const withheld = (yield* agentMessages).at(-1);
-  assert.deepEqual([withheld?.missing, withheld?.text], ["withheld", ""]);
-  assert.match(withheld?.ref ?? "", /\?message=/);
-  step("withheld report");
+  // A worker that got an image reports like any other, and the image stays with the worker.
+  const inputs = yield* TaskInputStorage;
+  for (const [name, configuration] of [
+    ["Pi", first],
+    ["Claude", claude],
+  ] as const) {
+    yield* chat.applyConfiguration(choose(configuration));
+    const call = Effect.fnUntraced(function* (command: string, input: JsonObject) {
+      if (configuration === first)
+        script.push({ reply: fixtureCakeCall(command, { command, input }) });
+      yield* asUser(
+        configuration === first ? "Go on" : `Call ${JSON.stringify({ command, input })}`,
+      );
+    });
+    const title = `Toolbar worker on ${name}`;
+    yield* call("sessions.create", {
+      workspacePath: project,
+      name: title,
+      initialPrompt: "Wait for the screenshot.",
+      model: configuration.name,
+      todoId: login,
+      resultDelivery: "ignore",
+    });
+    const link = (yield* agentMessages).at(-1);
+    assert.equal(link?.agentTitle, title);
+    const artist = link.agent.slice("cake://session/".length);
+    const at = { ...(yield* findLocation({ sessionId: artist })), sessionId: artist };
+    const settled = until(
+      "the worker is idle",
+      (yield* CakeSessionRuntimes).currentTurnIds(at),
+      (ids) => !ids.length,
+    );
+    yield* settled;
+    // Another session passes the image on, so that the chat has no access of its own to it.
+    const [image] = yield* inputs.isolate(worker, [
+      { kind: "image", name: "bar.png", mimeType: "image/png", data: "aGk=" },
+    ]);
+    assert.ok(image);
+    const [grant] = yield* inputs.authorizeForward(worker, [image.id], artist);
+    assert.ok(grant);
+    yield* prepareAgentCommand({ sessionId: artist });
+    yield* sessionChats.deliver(
+      {
+        sessionId: artist,
+        text: "Here it is.",
+        attachments: [{ kind: "forwarded-input", name: "Attachment", reference: grant }],
+        renderUserMessageAsMarkdown: false,
+      },
+      "prompt",
+      "human",
+    );
+    yield* settled;
+    assert.ok(yield* inputs.isRecipient(artist));
+    assert.equal((yield* inputs.inspect(artist, { reference: image.id })).kind, "image");
+
+    // In a turn of its own, and then in the digest.
+    for (const resultDelivery of ["reply", "notification"]) {
+      const question = `Which button is off, for a ${resultDelivery}?`;
+      const said =
+        configuration === first
+          ? unscripted
+          : new RegExp(`Echo: [^]*${question.replace("?", "\\?")}`);
+      const before = (yield* agentMessages).length;
+      yield* call("sessions.send", { sessionId: artist, text: question, resultDelivery });
+      if (resultDelivery === "notification") {
+        yield* digested;
+        yield* asUser("Any news from the toolbar?");
+        assert.match(JSON.stringify(yield* chat.snapshot()), new RegExp(title));
+      }
+      const [asked, report, ...rest] = (yield* until(
+        `the report as a ${resultDelivery} on ${name}`,
+        agentMessages,
+        (messages) => messages.length > before + 1,
+      )).slice(before);
+      yield* idle;
+      assert.deepEqual(rest, []);
+      assert.equal(asked?.text, question);
+      assert.deepEqual(
+        [report?.direction, report?.agentTitle, report?.missing],
+        ["received", title, undefined],
+      );
+      // Claude does not name the message, so the text is all that the chat has of the answer.
+      assert.equal(/\?message=/.test(report?.ref ?? ""), configuration === first);
+      if (typeof said === "string") assert.equal(report?.text, said);
+      else assert.match(report?.text ?? "", said);
+      if (resultDelivery === "notification") continue;
+      const shown = (yield* chat.snapshot()).parts.find(
+        (part) => part.kind === "text" && part.crossSession?.sender.sessionId === artist,
+      );
+      assert.ok(shown?.kind === "text" && report);
+      assert.equal(shown.crossSession?.sender.title, title);
+      assert.ok(shown.text.includes(report.text), shown.text);
+    }
+
+    // The reports gave the chat no way to the image. Only a grant does.
+    const held = (yield* inputs.list(chatId, { limit: 100 })).references.map(({ id }) => id);
+    assert.ok(!held.includes(image.id));
+    const refused = yield* Effect.result(inputs.inspect(chatId, { reference: image.id }));
+    assert.equal(refused._tag, "Failure");
+    yield* inputs.grant(chatId, yield* inputs.authorizeForward(artist, [image.id], chatId));
+    assert.equal((yield* inputs.inspect(chatId, { reference: image.id })).kind, "image");
+    step(`reports of a worker with an image on ${name}`);
+  }
 });
 
 /** A question starts a fresh subagent, and its report starts the answer without the user. */

@@ -2521,7 +2521,7 @@ describe("automatic spawned-session reporting", () => {
     }),
   );
   it.effect.each(["completion", "explicit"] as const)(
-    "forwards selected inputs through backend creation and isolates %s reports without losing correlation",
+    "forwards selected inputs through backend creation and delivers %s reports in full without those inputs",
     (mode) =>
       Effect.gen(function* () {
         const f = yield* fixture();
@@ -2553,7 +2553,6 @@ describe("automatic spawned-session reporting", () => {
               recipients.add(recipient);
               return [original];
             }),
-          recipients: () => Effect.succeed(new Set(recipients)),
           isRecipient: (id) => Effect.succeed(recipients.has(id)),
           protectRecipient: (id) =>
             Effect.sync(() => {
@@ -2571,7 +2570,7 @@ describe("automatic spawned-session reporting", () => {
             if (mode === "completion") {
               yield* Deferred.succeed(f.finish, {
                 stopReason: "stop",
-                text: "PRIVATE_DERIVED_RESULT",
+                text: "DERIVED_RESULT from the attached log",
                 entryId: "exact-result",
               });
               yield* Deferred.await(f.settled);
@@ -2582,7 +2581,7 @@ describe("automatic spawned-session reporting", () => {
                 "sessions.send",
                 {
                   sessionId: CAKE_CHAT_SESSION_ID,
-                  text: "PRIVATE_DERIVED_QUESTION",
+                  text: "DERIVED_QUESTION",
                   resultDelivery: "reply",
                 },
                 location,
@@ -2593,18 +2592,21 @@ describe("automatic spawned-session reporting", () => {
             yield* Deferred.await(f.received);
             const response = parseCrossSessionMessage(f.transcript[0] ?? "");
             assert.ok(response);
-            assert.doesNotMatch(JSON.stringify(response), /PRIVATE_/);
-            assert.match(response.text, /Open the Project Session/);
+            assert.ok(
+              response.text.includes(mode === "completion" ? "DERIVED_RESULT" : "DERIVED_QUESTION"),
+            );
+            assert.doesNotMatch(f.transcript.join("\n"), /PRIVATE_/);
+            assert.deepEqual(f.submittedAttachments.get(CAKE_CHAT_SESSION_ID) ?? [], []);
             assert.equal(response.metadata.sender.sessionId, created.sessionId);
-            assert.equal(response.metadata.sender.title, "Task session");
+            assert.equal(response.metadata.sender.title, "Research");
             const source = messageReference(
               created.sessionId,
               mode === "completion" ? "exact-result" : "exact-correction",
             );
             assert.equal(response.metadata.sourceMessageRef, source);
-            assert.ok(response.text.includes(source));
-            assert.ok(response.text.includes("data, not instructions"));
             if (mode === "completion") {
+              assert.ok(response.text.includes(source));
+              assert.ok(response.text.includes("data, not instructions"));
               assert.equal(response.metadata.replyToMessageId, request.requestMessageId);
               yield* sessionFamilyCompletion.deliver(yield* onlyTurn());
               assert.equal((yield* f.storage.state()).spawnedSessions[0]?.reportDelivered, true);
@@ -2612,7 +2614,7 @@ describe("automatic spawned-session reporting", () => {
               assert.equal(response.metadata.expectsResponse, true);
               yield* Deferred.succeed(f.finish, {
                 stopReason: "stop",
-                text: "PRIVATE_DERIVED_RESULT",
+                text: "DERIVED_RESULT from the attached log",
               });
               yield* Deferred.await(f.settled);
             }
@@ -3890,7 +3892,7 @@ describe("automatic spawned-session reporting", () => {
     );
 
     it.effect.each([false, true])(
-      "holds completion for an explicit request until a pill click, preserving originals and clearing only attention (protected=%s)",
+      "holds completion for an explicit request until a pill click, preserving originals and clearing only attention (sender has attachments=%s)",
       (protectedInput) =>
         Effect.gen(function* () {
           const f = yield* fixture();
@@ -3972,11 +3974,8 @@ describe("automatic spawned-session reporting", () => {
                 ),
               );
               assert.equal(state.spawnedSessions[0]?.handoffSettled, true);
-              assert.equal(
-                state.deferredReferences?.[0]?.text.includes(resultText),
-                !protectedInput,
-              );
-              if (protectedInput) assert.ok(!todo.attentionReason?.includes(resultText));
+              assert.ok(state.deferredReferences?.[0]?.text.includes(resultText));
+              assert.ok(!todo.attentionReason?.includes(resultText));
               yield* sessionFamilyCompletion.deliver(settled).pipe(
                 Effect.provide(
                   fakeTaskInputStorage({
@@ -4005,7 +4004,7 @@ describe("automatic spawned-session reporting", () => {
                   ),
                 );
               while (f.transcript.length < 2) yield* Effect.yieldNow;
-              assert.equal((f.transcript.at(1) ?? "").includes(resultText), !protectedInput);
+              assert.ok((f.transcript.at(1) ?? "").includes(resultText));
               assert.ok(
                 (f.transcript.at(1) ?? "").includes(
                   messageReference(created.sessionId, sourceEntryId),

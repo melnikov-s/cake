@@ -8,7 +8,6 @@ import { SessionBindingStorage } from "../../services/storage/SessionBindingStor
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { SubagentStorage } from "../../services/storage/SubagentStorage";
 import { ApplicationState } from "../../services/storage/ApplicationState";
-import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { findLocation } from "../project-sessions/projectSessionMetadata";
 
 const sourceLocation = Effect.fn("ProjectTopics.sourceLocation")(function* (
@@ -32,7 +31,7 @@ const sourceLocation = Effect.fn("ProjectTopics.sourceLocation")(function* (
 });
 
 /** Topic membership grants nothing. Resolve against the registered owner and the same
- * private-input/worker identities the application owns, before admitting any external ID. */
+ * private worker identities the application owns, before admitting any external ID. */
 export const accessibleTopicSessions = Effect.fn("ProjectTopics.accessibleSessions")(function* (
   projectPath: string,
   sessionIds: readonly string[],
@@ -44,7 +43,7 @@ export const accessibleTopicSessions = Effect.fn("ProjectTopics.accessibleSessio
   )
     return [];
   const workers = yield* SubagentStorage;
-  const denied = new Set(yield* (yield* TaskInputStorage).recipients());
+  const denied = new Set<string>();
   for (const worker of yield* workers.list()) denied.add(worker.privateSessionId);
   for (const worker of yield* workers.history.list()) denied.add(worker.privateSessionId);
   const families = yield* SessionFamilyStorage;

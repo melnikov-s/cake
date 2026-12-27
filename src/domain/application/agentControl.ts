@@ -31,9 +31,7 @@ import {
   projectLocation,
   resolve as resolveChat,
 } from "../cake-chats/cakeChatLocations";
-import { namedByChat, protectedTitle } from "../cake-chats/taskInputControls";
 import { launchWorkflowRoster } from "./launchWorkflowRoster";
-import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { CakeChatConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
 import * as chatMetadata from "../cake-chats/cakeChatMetadata";
 import * as chatTargets from "../cake-chats/cakeChatTargets";
@@ -722,23 +720,7 @@ export const invoke: (
                   status: chat.unread ? ("unread" as const) : ("idle" as const),
                 }))
               : [];
-          // Redact before query matching/counting, including text rosters. One request-local
-          // inventory replaces a serial file read per row without opening any task inputs.
-          const protectedSessions =
-            caller?.kind === "cake-chat"
-              ? yield* (yield* TaskInputStorage)
-                  .recipients()
-                  .pipe(Effect.withSpan("sessions.list.redaction"))
-              : new Set<string>();
-          const entries = [...projectEntries, ...chatEntries].map((entry) =>
-            protectedSessions.has(entry.sessionId) &&
-            !(
-              caller &&
-              namedByChat(discovery.familyState, caller.sessionId, entry.sessionId, entry.title)
-            )
-              ? { ...entry, title: protectedTitle }
-              : entry,
-          );
+          const entries = [...projectEntries, ...chatEntries];
           const selectingAt = yield* Clock.currentTimeMillis;
           const query = input.query?.toLowerCase();
           const selected = entries
@@ -790,7 +772,7 @@ export const invoke: (
           yield* log("Session list timings", {
             scopeAndDiscoveryMs: discoveredAt - startedAt,
             summariesMs: summarizedAt - discoveredAt,
-            chatsAndRedactionMs: selectingAt - summarizedAt,
+            chatsMs: selectingAt - summarizedAt,
             selectionMs: now - selectingAt,
             contextMs: finishedAt - now,
             locations: discovery.locations.length,

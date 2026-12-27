@@ -14,7 +14,6 @@ import { SessionArchiveStorage } from "../../../src/services/storage/SessionArch
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import { SubagentStorage } from "../../../src/services/storage/SubagentStorage";
-import { TaskInputStorage } from "../../../src/services/storage/TaskInputStorage";
 
 vi.mock(import("../../../src/domain/project-sessions/projectSessionMetadata"), () => ({
   findLocation: vi.fn(),
@@ -36,7 +35,6 @@ it("checks project ownership, registration and task input protection before expo
     }),
   );
   let allowed = true;
-  const protectedSessions = new Set(["protected"]);
   const authority = Layer.mergeAll(
     // The location stub stands in for these location-discovery dependencies.
     Layer.mock(ManagedWorktrees, {}),
@@ -63,10 +61,6 @@ it("checks project ownership, registration and task input protection before expo
         remove: () => Effect.void,
       },
     }),
-    Layer.mock(TaskInputStorage, {
-      recipients: () => Effect.succeed(protectedSessions),
-      isRecipient: (id) => Effect.succeed(protectedSessions.has(id)),
-    }),
     Layer.mock(SessionFamilyStorage, {
       state: () =>
         Effect.succeed({
@@ -82,7 +76,6 @@ it("checks project ownership, registration and task input protection before expo
   const candidateIds = [
     "same-project",
     "foreign",
-    "protected",
     "private-discussion",
     CAKE_CHAT_SESSION_ID,
     cakeChatSideChatSessionId(4),
@@ -98,8 +91,6 @@ it("checks project ownership, registration and task input protection before expo
       .mock.calls.map(([target]) => target.sessionId)
       .sort(),
   ).toEqual(["foreign", "same-project"]);
-  protectedSessions.add("same-project");
-  expect(await access()).toEqual([]);
   allowed = false;
   vi.mocked(findLocation).mockClear();
   expect(await access()).toEqual([]);

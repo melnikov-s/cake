@@ -179,7 +179,7 @@ returns. Only consumed input IDs count when correlating a child's reply.
 - **Ignore** (`ignore`): no obligation, result notification or parent turn.
 
 Pi's settled final assistant entry supplies the source entry ID, including restart reconciliation.
-Cake generates the exact message reference and preserves it through privacy redaction, classification,
+Cake generates the exact message reference and preserves it through classification,
 decision retention and notification admission. Artifact/link-only output never selects delivery mode.
 Workers need not call sessions.reply to complete an obligation. A manual outcome can classify it;
 the application still supplies its final entry link. A legacy already-settled result with no captured
