@@ -22,6 +22,12 @@ export interface MergeBatchState {
     readonly requestIds: ReadonlySet<string>;
     readonly problem: NonNullable<MergeQueue["problem"]>;
   };
+  /** An interrupted merge that Cake can neither finish nor undo. It tries again on every pass, and
+   * nothing else merges before. */
+  readonly unfinished?: {
+    readonly projectPaths: ReadonlyArray<string>;
+    readonly problem: NonNullable<MergeQueue["problem"]>;
+  };
 }
 
 export interface WorktreeLandingCoordinatorState {

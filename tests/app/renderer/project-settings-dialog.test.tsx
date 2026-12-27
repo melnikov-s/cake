@@ -255,21 +255,22 @@ describe("Project settings workflow", () => {
     const field = (name: string) => screen.getByRole("textbox", { name });
     const submit = screen.getByRole("button", { name: "Save settings" });
     expect(field("Minutes to collect sessions")).toHaveProperty("value", "30");
+    expect(field("Check time limit in minutes")).toHaveProperty("value", "60");
     await fixture.user.type(field("Check command"), "pnpm test");
     await fixture.user.clear(field("Minutes to collect sessions"));
     await fixture.user.type(field("Minutes to collect sessions"), "10");
     for (const invalid of ["0", "x"]) {
-      await fixture.user.clear(field("Check time limit in seconds"));
+      await fixture.user.clear(field("Check time limit in minutes"));
       expect(submit).toHaveProperty("disabled", true);
-      await fixture.user.type(field("Check time limit in seconds"), invalid);
+      await fixture.user.type(field("Check time limit in minutes"), invalid);
       expect(submit).toHaveProperty("disabled", true);
     }
     await fixture.user.click(screen.getByRole("radio", { name: "Merge outside Cake" }));
     expect(screen.queryByRole("textbox", { name: "Check command" })).toBeNull();
     expect(submit).toHaveProperty("disabled", false);
     await fixture.user.click(screen.getByRole("radio", { name: "Merge with Cake" }));
-    await fixture.user.clear(field("Check time limit in seconds"));
-    await fixture.user.type(field("Check time limit in seconds"), "900");
+    await fixture.user.clear(field("Check time limit in minutes"));
+    await fixture.user.type(field("Check time limit in minutes"), "15");
     await fixture.user.click(submit);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(save.mock.calls[0]?.[1]).toMatchObject({

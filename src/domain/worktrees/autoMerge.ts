@@ -249,6 +249,10 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
     const project = current.autoMergeProjects?.find(
       (item) => item.projectPath === request.projectPath,
     );
+    const queued = joinsMergeQueue(
+      application.snapshot().projects.find((item) => item.path === request.projectPath),
+      owner,
+    );
     const document = yield* storage.state();
     // The task's own settlement authorizes readiness; delivery to the requester is independent.
     const reason =
@@ -262,7 +266,9 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
               ? "Auto-merge is off; ready for manual landing"
               : (yield* workIn(request.workspacePath)) !== undefined
                 ? waitingForIdle
-                : undefined;
+                : request.needsQueueCheck && !queued
+                  ? "Nothing checked this work, and the project has no check command any more; fresh validated readiness required"
+                  : undefined;
     if (reason) {
       yield* storage.updateAutoMerge(request.id, request.state, reason, undefined, request);
       continue;
@@ -276,10 +282,6 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
       );
       continue;
     }
-    const queued = joinsMergeQueue(
-      application.snapshot().projects.find((item) => item.path === request.projectPath),
-      owner,
-    );
     if (
       queued &&
       (!operation || ["landed", "complete", "failed", "stalled"].includes(operation.phase))

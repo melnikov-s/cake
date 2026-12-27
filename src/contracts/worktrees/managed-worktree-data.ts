@@ -16,6 +16,8 @@ export const MergePublication = Schema.Struct({
       sessionId: bounded(1, 512),
       /** The declared commit. */
       source: bounded(1, 256),
+      /** The command whose check this merge relies on. Another one checks again. */
+      check: Schema.String,
       /** The session's last commit on the target branch. */
       landed: bounded(1, 256),
       /** Its changes against the target, which cannot be counted once they are merged. */

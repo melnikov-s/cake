@@ -32,7 +32,7 @@ export class ProjectSettingsStore extends Store {
   worktreeCommandTimeout = "";
   worktreeLanding: ProjectSettings["worktreeLanding"] = "merge";
   mergeCheckCommand = "";
-  /** Text-field drafts of whole numbers. */
+  /** Text-field drafts in minutes. */
   mergeBatchMinutesDraft = "";
   mergeCheckTimeoutDraft = "";
   customInstructions = "";
@@ -67,7 +67,8 @@ export class ProjectSettingsStore extends Store {
   }
 
   get mergeCheckTimeoutSeconds() {
-    return wholeNumber(this.mergeCheckTimeoutDraft, 1, 86_400);
+    const seconds = Math.round(Number(this.mergeCheckTimeoutDraft) * 60);
+    return seconds >= 1 && seconds <= 86_400 ? seconds : undefined;
   }
 
   /** The queue's fields only show for projects that merge with Cake. */
@@ -125,7 +126,10 @@ export class ProjectSettingsStore extends Store {
     this.applyWorktreeLifecycle(settings);
     this.mergeCheckCommand = settings.mergeCheckCommand;
     this.mergeBatchMinutesDraft = String(settings.mergeBatchMinutes);
-    this.mergeCheckTimeoutDraft = String(settings.mergeCheckTimeoutSeconds);
+    this.mergeCheckTimeoutDraft = String(
+      // Two decimals are enough to get back any whole number of seconds that an agent set.
+      Number((settings.mergeCheckTimeoutSeconds / 60).toFixed(2)),
+    );
     this.customInstructions = settings.customInstructions;
     this.projectChatInstructions = settings.projectChatInstructions;
     this.browserDefaultUrl = settings.browserDefaultUrl ?? "";
@@ -172,8 +176,8 @@ export class ProjectSettingsStore extends Store {
     this.mergeBatchMinutesDraft = minutes;
   }
 
-  setMergeCheckTimeout(seconds: string) {
-    this.mergeCheckTimeoutDraft = seconds;
+  setMergeCheckTimeout(minutes: string) {
+    this.mergeCheckTimeoutDraft = minutes;
   }
 
   private applyWorktreeLifecycle(settings: ProjectSettings) {

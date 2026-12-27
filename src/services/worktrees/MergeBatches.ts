@@ -67,7 +67,20 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
       .filter(Boolean)
       .map((entry) => ({ unstaged: entry[1] !== " ", file: entry.slice(3) }));
   });
+  const headBranch = (cwd: string) =>
+    git(cwd, "rev-parse", "--abbrev-ref", "HEAD").pipe(Effect.map((value) => value.trim()));
+  /** The index as `mode blob` by file, like the two sides of a change. */
+  const indexEntries = Effect.fn("MergeBatches.indexEntries")(function* (cwd: string) {
+    const entries = (yield* git(cwd, "ls-files", "--stage", "-z")).split("\0").filter(Boolean);
+    return new Map(
+      entries.map((entry) => {
+        const tab = entry.indexOf("\t");
+        return [entry.slice(tab + 1), entry.slice(0, tab).replace(/ 0$/, "")] as const;
+      }),
+    );
+  });
 
+  /** What changed from one commit to another. A side without the file is undefined. */
   const changesBetween = Effect.fn("MergeBatches.changesBetween")(function* (
     cwd: string,
     from: string,
@@ -76,8 +89,14 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     const fields = (yield* git(cwd, "diff-tree", "-r", "-z", "--no-renames", from, to)).split("\0");
     const changes = [];
     for (let index = 0; index + 1 < fields.length; index += 2) {
-      const [, mode = "", , blob = "", status = ""] = (fields[index] ?? "").split(" ");
-      changes.push({ mode, blob, status, file: fields[index + 1] ?? "" });
+      const [oldMode = "", mode = "", oldBlob = "", blob = "", status] = (fields[index] ?? "")
+        .slice(1)
+        .split(" ");
+      changes.push({
+        file: fields[index + 1] ?? "",
+        before: status === "A" ? undefined : `${oldMode} ${oldBlob}`,
+        after: status === "D" ? undefined : `${mode} ${blob}`,
+      });
     }
     return changes;
   });
@@ -100,6 +119,24 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     yield* gitMutation(cwd, "checkout", "--quiet", "--detach", commit);
   });
 
+  /**
+   * Replaying drops merge commits, with any change made in them. The result of a merge has them, so
+   * the two must match, like for a single landing. A replay that added nothing must prove the same.
+   */
+  const keepsChanges = Effect.fn("MergeBatches.keepsChanges")(function* (
+    cwd: string,
+    [base, source]: readonly [string, string],
+    onto: string,
+    tip: string,
+  ) {
+    const range = ["--max-count=1", source, `^${base}`, `^${onto}`];
+    const merges = yield* git(cwd, "rev-list", "--merges", ...range);
+    if (!merges.trim() && tip !== onto) return true;
+    const merged = yield* gitOptional(cwd, ["merge-tree", "--write-tree", onto, source]);
+    const tree = (yield* git(cwd, "rev-parse", `${tip}^{tree}`)).trim();
+    return merged._tag === "Some" && merged.value === tree;
+  });
+
   const replay = Effect.fn("MergeBatches.replay")(function* (
     batchPath: string,
     source: { readonly worktreePath: string; readonly commit: string },
@@ -107,6 +144,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
   ): Effect.fn.Return<BranchReplay, unknown> {
     const cwd = cwdOf(yield* find(batchPath));
     const record = yield* withLandingCheckpoint(yield* find(source.worktreePath));
+    const base = record.landedSourceCommit ?? onto;
     yield* checkOut(cwd, onto);
     // The user's Git preferences must not keep merge commits or move other branches.
     const result = yield* Effect.result(
@@ -119,13 +157,18 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
         "-c",
         "rebase.autoStash=false",
         "rebase",
+        // A commit that the target once had and took back is still this session's work.
+        "--reapply-cherry-picks",
         "--onto",
         onto,
-        record.landedSourceCommit ?? onto,
+        base,
         source.commit,
       ),
     );
-    if (result._tag === "Success") return { tip: yield* commitOf(cwd, "HEAD") };
+    if (result._tag === "Success") {
+      const tip = yield* commitOf(cwd, "HEAD");
+      return (yield* keepsChanges(cwd, [base, source.commit], onto, tip)) ? { tip } : {};
+    }
     if (!(yield* repository.rebaseInProgress(cwd))) return yield* Effect.fail(result.failure);
     return { conflicts: yield* repository.unmergedFiles(cwd) };
   });
@@ -142,7 +185,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
         label: "check",
         script: command.script,
         workingDirectory: record.worktreePath,
-        logName: `merge-check-${commit.slice(0, 12)}`,
+        logName: `merge-check-${commit.slice(0, 12)}-${crypto.randomUUID().slice(0, 8)}`,
         timeout: `${command.timeoutSeconds} seconds`,
       })
       .pipe(Effect.result);
@@ -191,45 +234,67 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
 
   /**
    * Undoes what an unfinished fast-forward wrote. Git writes the files, then the index, then moves
-   * the branch. Only files with exactly the content of `commit` count as Git's. A file with other
-   * content is the user's: it stays, and only its index entry goes back. The two-tree read-tree
-   * leaves all other staged, changed and untracked files alone, or refuses.
+   * the branch. Only what is exactly the content of `commit` counts as Git's. A file with other
+   * content is the user's: it stays, and only its index entry goes back. Something else in the
+   * index is what the user staged, and nothing is undone around it. The two-tree read-tree leaves
+   * all other staged, changed and untracked files alone, or refuses.
    */
-  const undoFastForward = Effect.fn("MergeBatches.undoFastForward")(
-    function* (root: string, { from, commit }: MergePublication) {
-      yield* adoptWrittenFiles(root, from, commit);
-      const written = new Set((yield* changesBetween(root, from, commit)).map((item) => item.file));
-      const edited = (yield* changedFiles(root)).flatMap((item) =>
-        item.unstaged && written.has(item.file) ? [item.file] : [],
+  const undoFastForward = Effect.fn("MergeBatches.undoFastForward")(function* (
+    root: string,
+    branch: string,
+    { from, commit }: MergePublication,
+  ) {
+    const head = yield* headBranch(root);
+    if (head !== branch)
+      return yield* internalError(
+        `${root} is on ${head}. Switch it back to ${branch}, so that Cake can take back the unfinished merge.`,
       );
-      if (edited.length)
-        yield* gitMutation(root, "--literal-pathspecs", "reset", "-q", "HEAD", "--", ...edited);
-      yield* gitOptional(root, ["update-index", "-q", "--refresh"]);
-      yield* gitMutation(root, "read-tree", "-m", "-u", commit, "HEAD");
-    },
-    Effect.catch((error) =>
-      Effect.logWarning("Cake could not undo an unfinished merge in the target checkout", {
-        message: messageOf(error),
-      }),
-    ),
-  );
-  /** Git refuses files it finds without an index entry for them, even the ones it wrote itself. */
+    const written = new Map(
+      (yield* changesBetween(root, from, commit)).map((change) => [change.file, change]),
+    );
+    const index = yield* indexEntries(root);
+    const staged = (yield* git(root, "diff", "--cached", "--name-only", "--no-renames", "-z"))
+      .split("\0")
+      .filter((file) => {
+        const change = written.get(file);
+        return change && ![change.before, change.after].includes(index.get(file));
+      });
+    if (staged.length)
+      return yield* internalError(
+        `${root} has staged changes in files of the unfinished merge: ${named(staged)}. Commit or unstage them, so that Cake can take back the rest.`,
+      );
+    yield* adoptWrittenFiles(root, from, commit);
+    const edited = (yield* changedFiles(root)).flatMap(({ file, unstaged }) =>
+      unstaged && written.has(file) ? [file] : [],
+    );
+    if (edited.length)
+      yield* gitMutation(root, "--literal-pathspecs", "reset", "-q", "HEAD", "--", ...edited);
+    yield* gitOptional(root, ["update-index", "-q", "--refresh"]);
+    yield* gitMutation(root, "read-tree", "-m", "-u", commit, "HEAD");
+  });
+  /**
+   * Git refuses files it finds without an index entry for them, even the ones it wrote itself. An
+   * entry that is not the old one is already Git's, or what the user staged.
+   */
   const adoptWrittenFiles = Effect.fn("MergeBatches.adoptWrittenFiles")(function* (
     root: string,
     from: string,
     commit: string,
   ) {
+    const index = yield* indexEntries(root);
     const unstaged = new Set(
       (yield* changedFiles(root)).flatMap((item) => (item.unstaged ? [item.file] : [])),
     );
-    for (const { file, status, mode, blob } of yield* changesBetween(root, from, commit)) {
+    for (const { file, before, after } of yield* changesBetween(root, from, commit)) {
+      if (index.get(file) !== before) continue;
       // An added file that Git ignores is missing from the status.
-      if (!unstaged.has(file) && status !== "A") continue;
-      if (status === "D") {
+      if (!unstaged.has(file) && before) continue;
+      if (!after) {
         if (!(yield* repository.exists(path.join(root, file))))
           yield* gitMutation(root, "update-index", "--force-remove", "--", file);
-      } else if (mode.startsWith("100")) {
+      } else if (after.startsWith("100")) {
         const written = yield* gitOptional(root, ["hash-object", "--", file]);
+        const [mode, blob] = after.split(" ");
         if (written._tag === "Some" && written.value === blob)
           yield* gitMutation(
             root,
@@ -241,16 +306,29 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
       }
     }
   });
-  const fastForward = (root: string, commit: string) =>
-    gitMutation(root, "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", commit).pipe(
-      // A failing post-merge hook does not undo the merge.
-      Effect.catch((error) =>
-        isAncestor(root, commit, "HEAD").pipe(
-          Effect.flatMap((merged) => (merged ? Effect.void : Effect.fail(error))),
-        ),
-      ),
-      Effect.result,
-    );
+  /**
+   * Moves the branch to the checked commit. Returns why it did not. Only the branch itself tells:
+   * a hook can fail after the merge, and a Git setting can make a merge succeed without moving it.
+   */
+  const fastForward = Effect.fn("MergeBatches.fastForward")(function* (
+    root: string,
+    branch: string,
+    commit: string,
+  ) {
+    const result = yield* gitMutation(
+      root,
+      "merge",
+      "--ff-only",
+      "--no-squash",
+      "--no-autostash",
+      "--no-overwrite-ignore",
+      commit,
+    ).pipe(Effect.result);
+    if (yield* isAncestor(root, commit, `refs/heads/${branch}`)) return undefined;
+    return result._tag === "Failure"
+      ? messageOf(result.failure)
+      : `Git reported success, but ${branch} is not at ${commit.slice(0, 12)}.`;
+  });
 
   /** Same admission and locks as every other landing in the repository. */
   const admitted = <A>(
@@ -293,7 +371,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
       members,
       Effect.gen(function* (): Effect.fn.Return<PublishResult, unknown> {
         const target = yield* targetOf(record);
-        if (target.commit !== from || !(yield* authorize)) return { outcome: "changed" };
+        if (target.commit !== from) return { outcome: "changed" };
         const publication = {
           from,
           commit,
@@ -306,7 +384,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
           ),
         };
         if (commit !== from) {
-          const head = (yield* git(target.path, "rev-parse", "--abbrev-ref", "HEAD")).trim();
+          const head = yield* headBranch(target.path);
           if (head !== target.branch)
             return {
               outcome: "blocked",
@@ -315,11 +393,11 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
             };
           const local = new Set((yield* changedFiles(target.path)).map((item) => item.file));
           const files: string[] = [];
-          for (const { file, status } of yield* changesBetween(target.path, from, commit))
+          for (const { file, before } of yield* changesBetween(target.path, from, commit))
             // Git does not list a file that it ignores, but merging would write over it.
             if (
               local.has(file) ||
-              (status === "A" && (yield* repository.exists(path.join(target.path, file))))
+              (!before && (yield* repository.exists(path.join(target.path, file))))
             )
               files.push(file);
           if (files.length)
@@ -330,18 +408,26 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
             };
         }
         return yield* Effect.gen(function* (): Effect.fn.Return<PublishResult, unknown> {
-          if (commit !== from) {
-            yield* setPublishing(batchPath, publication);
-            const merged = yield* fastForward(target.path, commit);
-            if (merged._tag === "Failure") {
-              yield* undoFastForward(target.path, publication);
-              yield* setPublishing(batchPath, undefined);
-              return {
-                outcome: "blocked",
-                summary: "Waiting for the main checkout",
-                detail: `Git could not merge into ${target.path}: ${messageOf(merged.failure)}`,
-              };
-            }
+          if (commit !== from) yield* setPublishing(batchPath, publication);
+          // Last, because a session, a setting or the target can change while Cake reads and saves.
+          const unchanged =
+            (yield* targetOf(record)).commit === from &&
+            (commit === from || (yield* headBranch(target.path)) === target.branch) &&
+            (yield* authorize);
+          if (!unchanged) {
+            if (commit !== from) yield* setPublishing(batchPath, undefined);
+            return { outcome: "changed" };
+          }
+          const problem =
+            commit === from ? undefined : yield* fastForward(target.path, target.branch, commit);
+          if (problem !== undefined) {
+            yield* undoFastForward(target.path, target.branch, publication);
+            yield* setPublishing(batchPath, undefined);
+            return {
+              outcome: "blocked",
+              summary: "Waiting for the main checkout",
+              detail: `Git could not merge into ${target.path}: ${problem}`,
+            };
           }
           yield* writeReceipts(batchPath, publication);
           return { outcome: "landed" };
@@ -363,15 +449,15 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
       Effect.gen(function* () {
         const { from, commit } = publication;
         const target = yield* targetOf(record);
-        const onBranch =
-          (yield* git(target.path, "rev-parse", "--abbrev-ref", "HEAD")).trim() === target.branch;
+        const onBranch = (yield* headBranch(target.path)) === target.branch;
         let landed = yield* isAncestor(target.path, commit, target.commit);
-        if (!landed && onBranch && target.commit === from && (yield* authorize)) {
+        if (!landed && onBranch && target.commit === from) {
           yield* adoptWrittenFiles(target.path, from, commit);
-          landed = (yield* fastForward(target.path, commit))._tag === "Success";
+          if (yield* authorize)
+            landed = (yield* fastForward(target.path, target.branch, commit)) === undefined;
         }
         if (landed) return yield* writeReceipts(batchPath, publication);
-        yield* undoFastForward(target.path, publication);
+        yield* undoFastForward(target.path, target.branch, publication);
         yield* setPublishing(batchPath, undefined);
       }).pipe(Effect.uninterruptible),
     );

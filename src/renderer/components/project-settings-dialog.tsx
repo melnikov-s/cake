@@ -123,14 +123,14 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                     <div className="grid gap-0.5">
                       <span className="text-xs font-medium text-foreground">Check time limit</span>
                       <span id="merge-timeout-help" className="text-xs text-muted-foreground">
-                        Seconds before the check is stopped. Nothing merges then.
+                        Minutes before the check is stopped. Nothing merges then.
                       </span>
                     </div>
                     <Input
                       dictation={false}
-                      aria-label="Check time limit in seconds"
+                      aria-label="Check time limit in minutes"
                       className="w-28 shrink-0 tabular-nums"
-                      inputMode="numeric"
+                      inputMode="decimal"
                       value={store.mergeCheckTimeoutDraft}
                       onChange={(event) => store.setMergeCheckTimeout(event.target.value)}
                       aria-invalid={store.mergeCheckTimeoutSeconds === undefined}

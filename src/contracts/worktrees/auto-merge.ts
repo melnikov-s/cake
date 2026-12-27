@@ -69,6 +69,9 @@ export const AutoMergeRequest = Schema.Struct({
   /** When it joined the merge queue, in epoch milliseconds. It waits there while it is `ready`,
    * also across restarts, so new input takes it out like any other readiness. */
   queuedAt: Schema.optionalKey(Schema.Number),
+  /** Declared without `validationPassed`, because the merge queue checks it. Nothing else may merge
+   * it, also when the project has no check command any more. */
+  needsQueueCheck: Schema.optionalKey(Schema.Literal(true)),
 });
 export interface AutoMergeRequest extends Schema.Schema.Type<typeof AutoMergeRequest> {}
 

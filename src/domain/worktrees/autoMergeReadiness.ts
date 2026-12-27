@@ -315,6 +315,7 @@ export const report = Effect.fn("AutoMerge.reportReadiness")(function* (
         state: "pending",
         message: "Waiting for task completion",
         readyToMerge: true,
+        ...(readiness.validationPassed ? null : { needsQueueCheck: true as const }),
       };
       const coordinatorSessionId = projectChatSessionId(projectPath);
       if (isDirectProjectChatDelegation(document, request, coordinatorSessionId))
@@ -359,6 +360,12 @@ export const report = Effect.fn("AutoMerge.reportReadiness")(function* (
         return {
           eligible: false as const,
           reason: `This run already declared readiness for ${stored.commit}, but HEAD is now ${head}. A run's declaration is not replaced; landing will reject the earlier commit as stale.`,
+        };
+      if (stored.needsQueueCheck && !checkedByQueue)
+        return {
+          eligible: false as const,
+          reason:
+            "This run already declared readiness that relies on the project's check command, which is gone. Validate and declare readiness in a new turn.",
         };
       if (!stored.readyToMerge || (stored.state !== "pending" && stored.state !== "ready"))
         return {

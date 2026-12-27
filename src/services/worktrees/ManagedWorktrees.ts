@@ -58,7 +58,9 @@ export interface WorktreeCheckoutPlan {
 /** The last commit of the branch on its new base, or the files in conflict. */
 export type BranchReplay =
   | { readonly tip: string }
-  | { readonly tip?: undefined; readonly conflicts: ReadonlyArray<string> };
+  | { readonly tip?: undefined; readonly conflicts: ReadonlyArray<string> }
+  /** Replaying the commits would lose changes that only a merge commit makes. */
+  | { readonly tip?: undefined; readonly conflicts?: undefined };
 
 export type MergeCheckResult =
   | { readonly passed: true }
@@ -95,18 +97,19 @@ interface MergeBatchesService {
     command: { readonly script: string; readonly timeoutSeconds: number },
   ) => Effect.Effect<MergeCheckResult, ManagedWorktreeError>;
   /** Moves the target to exactly the checked commit and writes every receipt at once.
-   * `authorize` runs under the final locks. */
+   * `authorize` runs under the final locks, right before Git moves the target. A failure keeps the
+   * publication for `recoverBatch`. */
   readonly publishBatch: (
     batchPath: string,
     publication: MergePublication,
     authorize: Effect.Effect<boolean, unknown>,
   ) => Effect.Effect<PublishResult, ManagedWorktreeError>;
-  /** Finishes or undoes a publication that a crash interrupted. */
+  /** Finishes or undoes an interrupted publication. Fails, and keeps it, if it can do neither. */
   readonly recoverBatch: (
     batchPath: string,
     authorize: Effect.Effect<boolean, unknown>,
   ) => Effect.Effect<void, ManagedWorktreeError>;
-  /** Removes the checkout and its record. */
+  /** Removes the checkout and its record, unless a publication still needs them. */
   readonly discardBatch: (
     batchPath: string,
     lifecycle: WorktreeLifecycle,

@@ -875,7 +875,7 @@ export const ManagedWorktreesLive: Layer.Layer<
             const record = (yield* Ref.get(recordsRef)).find(
               (entry) => entry.worktreePath === worktreePath,
             );
-            if (!record) return;
+            if (!record || record.mergeBatch?.publishing) return;
             yield* withWorktreeLock(worktreePath, discard(record, false, lifecycle)).pipe(
               Effect.catch((error) =>
                 Effect.logWarning("Cake could not remove a merge queue checkout", {
