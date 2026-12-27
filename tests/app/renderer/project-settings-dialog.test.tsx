@@ -201,6 +201,10 @@ describe("Project settings workflow", () => {
       await fixture.user.paste("tree add {worktreeName} -b {branchName}");
       await fixture.user.click(remove);
       await fixture.user.paste("tree remove {worktreeName} {removeReason}");
+      await fixture.user.click(screen.getByRole("textbox", { name: /^Setup commands/ }));
+      await fixture.user.paste("pnpm install");
+      await fixture.user.click(screen.getByRole("textbox", { name: /^Setup instructions/ }));
+      await fixture.user.paste("Run pnpm install only when dependencies are needed.");
       await fixture.user.type(timeout, "soon");
       const submit = screen.getByRole("button", { name: "Save settings" });
       expect(submit).toHaveProperty("disabled", true);
@@ -212,6 +216,8 @@ describe("Project settings workflow", () => {
     expect(persisted).toMatchObject({
       worktreeCreateCommand: "tree add {worktreeName} -b {branchName}",
       worktreeRemoveCommand: "tree remove {worktreeName} {removeReason}",
+      worktreeSetupCommands: "pnpm install",
+      worktreeSetupInstructions: "Run pnpm install only when dependencies are needed.",
       worktreeCommandTimeoutSeconds: 120,
       worktreeLanding: "pull-request",
     });
@@ -227,6 +233,10 @@ describe("Project settings workflow", () => {
       expect(
         screen.getByRole("textbox", { name: "Worktree command timeout in seconds" }),
       ).toHaveProperty("value", "120");
+      expect(screen.getByRole("textbox", { name: /^Setup commands/ })).toHaveProperty(
+        "value",
+        "pnpm install",
+      );
       await fixture.user.click(screen.getByRole("button", { name: "Restore worktree defaults" }));
       await fixture.user.click(screen.getByRole("button", { name: "Save settings" }));
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

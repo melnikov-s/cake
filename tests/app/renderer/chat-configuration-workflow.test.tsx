@@ -380,6 +380,46 @@ describe("Chat configuration workflow", () => {
     expect(entries.deepReview.getAttribute("aria-current")).toBeNull();
   });
 
+  it("finds a model by a misspelled search, applies the top result and shows it on reopening", async () => {
+    const astra = configurationModel({ id: "gpt-6.3-astra", name: "GPT-6.3 Astra" });
+    const older = configurationModel({ id: "gpt-6.2-astra", name: "GPT-6.2 Astra" });
+    using fixture = renderChatConfiguration({
+      deferred: true,
+      client: { models: { list: async () => [gpt, older, astra] } },
+    });
+    await fixture.user.click(picker());
+    const dialog = within(await screen.findByRole("dialog", { name: "Model configuration" }));
+    const search = await dialog.findByLabelText<HTMLInputElement>("Search presets and models");
+    const rows = () =>
+      within(dialog.getByRole("region", { name: "Models" }))
+        .getAllByRole("button")
+        .map((row) => row.textContent);
+    await dialog.findByRole("button", { name: "GPT-6.3 Astra gpt-6.3-astra" });
+    const browseOrder = dialog
+      .getAllByRole("button", { name: /^GPT-/ })
+      .map((row) => row.textContent);
+    await fixture.user.type(search, "6-3 ASRTA");
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toContain("GPT-6.3 Astra");
+    await fixture.user.clear(search);
+    expect(dialog.getAllByRole("button", { name: /^GPT-/ }).map((row) => row.textContent)).toEqual(
+      browseOrder,
+    );
+    await fixture.user.type(search, "Astra 6.3");
+    await fixture.user.click(
+      within(dialog.getByRole("region", { name: "Models" })).getAllByRole("button")[0]!,
+    );
+    await fixture.user.click(dialog.getByRole("button", { name: "Apply" }));
+    expect(screen.queryByRole("dialog", { name: "Model configuration" })).toBeNull();
+    expect(picker().textContent).toContain("GPT-6.3 Astra");
+    await fixture.user.click(picker());
+    expect(
+      within(screen.getByRole("dialog", { name: "Model configuration" })).getByText(
+        /gpt-6\.3-astra$/,
+      ),
+    ).toBeDefined();
+  });
+
   it("shares deferred catalog loading across repeated picker opens", async () => {
     const loading = deferred<readonly ModelOption[]>();
     const list = vi.fn<Client["models"]["list"]>(() => loading.promise);

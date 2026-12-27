@@ -138,6 +138,28 @@ test("Workspace divider releases normal and interrupted drags without leaving re
     await beginDrag();
     await page.mouse.up();
     await expectEnded();
+
+    // The to-do search stays below the Workspace tabs and inside the pane at both widths.
+    await workspace.getByRole("button", { name: /^To-dos/ }).click();
+    const search = workspace.getByRole("searchbox", { name: "Search to-dos" });
+    for (const contentWidth of [1440, 780]) {
+      await application.evaluate(
+        ({ BrowserWindow }, contentWidth) =>
+          BrowserWindow.getAllWindows()[0]!.setContentSize(contentWidth, 900),
+        contentWidth,
+      );
+      await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(contentWidth);
+      await expect(search).toBeVisible();
+      const searchBox = (await search.boundingBox())!;
+      const paneBox = (await workspace.boundingBox())!;
+      const tabsBox = (await workspace
+        .getByRole("group", { name: "Workspace content", exact: true })
+        .boundingBox())!;
+      expect(searchBox.x).toBeGreaterThanOrEqual(paneBox.x);
+      expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(paneBox.x + paneBox.width);
+      expect(searchBox.y).toBeGreaterThanOrEqual(tabsBox.y + tabsBox.height);
+      expect(await workspace.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    }
     expect(errors).toEqual([]);
   } finally {
     await application.close();

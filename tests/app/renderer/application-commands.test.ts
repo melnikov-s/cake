@@ -1,3 +1,4 @@
+/** @vitest-environment jsdom */
 import { applySnapshot, toSnapshot } from "r-state-tree";
 import { describe, expect, it } from "vitest";
 import { cakeHotkeyActionIds } from "../../../src/contracts/application/cake-settings-data";
@@ -5,8 +6,8 @@ import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-cha
 import { sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 
-// Dispatch-policy regressions with real owners. Native keyboard/UI wiring is covered by
-// hotkeys and active-session-navigation Electron workflows.
+// Dispatch-policy regressions with real owners. Keyboard/UI wiring is covered by the hotkeys
+// Electron workflow and project-navigation-workflow.
 describe("Application command registry", () => {
   it("registers every non-DOM command and evaluates project availability against live selection and resolution", () => {
     const summary = sessionSummary({ sessionId: "session", projectPath: "/work/alpha" });

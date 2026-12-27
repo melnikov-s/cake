@@ -3,6 +3,7 @@ import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import type { Client } from "../../../src/renderer/client/Client";
+import { isMacPlatform } from "../../../src/renderer/lib/platform";
 import { createSessionInProject } from "./workspace-navigation-actions";
 import {
   renderRootAppWorkflow,
@@ -79,6 +80,63 @@ describe("Root App workflow", () => {
     await createSessionInProject(fixture.user, /^Alpha/);
     await waitFor(() => expect(input().value).toBe("Alpha staged draft"));
     expect(inspect.mock.calls.map(([request]) => request.path)).toEqual(["/beta", "/alpha"]);
+  });
+
+  it("focuses each new chat and keeps its own draft through Project Chat, Cake Chat, Settings and the artifact library", async () => {
+    using fixture = renderRootAppWorkflow({
+      workspaces: {
+        inspect: async (request) => ({ ...request }),
+        registerProject: async () => ({ ...defaultApplicationState(), projects: rootAppProjects }),
+      },
+    });
+    const { user } = fixture;
+    const composer = (name: string) => screen.findByRole<HTMLTextAreaElement>("combobox", { name });
+    const expectFocused = async (name: string, value: string) => {
+      const element = await composer(name);
+      await waitFor(() => expect(document.activeElement).toBe(element));
+      expect(element.value).toBe(value);
+    };
+    await createSessionInProject(user, /^Alpha/);
+    await waitFor(() => expect(input().placeholder).toBe("Ask Cake to work in Alpha…"));
+    await expectFocused("Message", "");
+    await user.keyboard("Alpha staged draft");
+    await createSessionInProject(user, /^Beta/);
+    await waitFor(() => expect(input().placeholder).toBe("Ask Cake to work in Beta…"));
+    await expectFocused("Message", "");
+    await user.keyboard("Beta staged draft");
+
+    await user.click(screen.getByRole("button", { name: "Open Project Chat for Alpha" }));
+    await expectFocused("Message Project Chat", "");
+    await user.keyboard("Project Chat draft");
+    await user.click(screen.getByRole("button", { name: "Open Cake Chat" }));
+    await expectFocused("Message Cake Chat", "");
+    await user.keyboard("Cake Chat draft");
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("button", { name: "Back to chat" }));
+    expect((await composer("Message Cake Chat")).value).toBe("Cake Chat draft");
+
+    await user.click(screen.getByRole("button", { name: "Open Project Chat for Alpha" }));
+    await expectFocused("Message Project Chat", "Project Chat draft");
+    await user.click(screen.getByRole("button", { name: /^\d+ artifacts$/ }));
+    await user.click(await screen.findByRole("button", { name: "Browse all artifacts" }));
+    expect(await screen.findByRole("searchbox", { name: "Search artifact library" })).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Close all artifacts" }));
+    expect((await composer("Message Project Chat")).value).toBe("Project Chat draft");
+    await createSessionInProject(user, /^Beta/);
+    await waitFor(() => expect(input().placeholder).toBe("Ask Cake to work in Beta…"));
+    await expectFocused("Message", "Beta staged draft");
+  });
+
+  it("opens the new session chooser from the keyboard with Workspace hidden and returns focus on Escape", async () => {
+    using fixture = renderRootAppWorkflow({});
+    act(() => fixture.root.workspaceNavigatorStore.close());
+    await fixture.user.click(input());
+    await fixture.user.keyboard(isMacPlatform ? "{Meta>}n{/Meta}" : "{Control>}n{/Control}");
+    const filter = await screen.findByRole("combobox", { name: "Filter projects" });
+    expect(document.activeElement).toBe(filter);
+    await fixture.user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "New session" })).toBeNull();
+    expect(document.activeElement).toBe(input());
   });
 
   it("retires the last resolved session and returns to its Project Chat", async () => {

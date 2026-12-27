@@ -173,7 +173,7 @@ for (const mode of ["local", "remote"] as const) {
       if (mode === "remote") {
         await expect
           .poll(async () =>
-            readFile(join(root, "local-backend-must-not-exist", "pi", "auth.json", "utf8")).then(
+            readFile(join(root, "local-backend-must-not-exist", "pi", "auth.json"), "utf8").then(
               () => true,
               () => false,
             ),

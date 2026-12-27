@@ -286,6 +286,29 @@ describe("Extension UI workflow", () => {
     expect(screen.queryByText("Other session")).toBeNull();
   });
 
+  it("keeps a focused notice while another expires, then dismisses it with Enter", async () => {
+    using fixture = renderExtensionUi(async () => undefined, true);
+    vi.useFakeTimers();
+    const notify = (id: string, message: string, tone: "info" | "error") =>
+      fixture.publish({
+        type: "extension-ui-intent",
+        sessionId: "session-1",
+        intent: { kind: "notify", id, message, tone },
+      });
+    await notify("focused", "Keyboard dismissal", "info");
+    const focused = screen.getByRole("button", { name: "Extension Keyboard dismissal" });
+    act(() => focused.focus());
+    await notify("idle", "Could not connect", "error");
+    expect(screen.getByRole("button", { name: "Extension Could not connect" })).toBeDefined();
+    act(() => vi.advanceTimersByTime(8_000));
+    expect(screen.queryByText("Could not connect")).toBeNull();
+    expect(document.activeElement).toBe(focused);
+    vi.useRealTimers();
+    await fixture.user.keyboard("{Enter}");
+    expect(screen.queryByText("Keyboard dismissal")).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Message" })).toBeDefined();
+  });
+
   it("expires extension notices, restarts matching notices, and clears them on session navigation", async () => {
     using fixture = renderExtensionUi(async () => undefined, true);
     vi.useFakeTimers();

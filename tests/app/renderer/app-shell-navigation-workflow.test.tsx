@@ -1105,6 +1105,14 @@ describe("App shell navigation workflow", () => {
     expect(screen.queryByText("Model configuration")).toBeNull();
     await fixture.user.click(screen.getByRole("button", { name: "Back to chat" }));
     await expectProjectChat("alpha");
+    // The rail keeps Settings usable while Workspace is closed.
+    await fixture.user.click(screen.getByRole("button", { name: "Close Workspace" }));
+    expect(screen.queryByRole("complementary", { name: "Workspace" })).toBeNull();
+    await fixture.user.click(settings());
+    expect(screen.getByRole("heading", { name: "Settings" })).toBeDefined();
+    await fixture.user.click(screen.getByRole("button", { name: "Back to chat" }));
+    await fixture.user.click(screen.getByRole("button", { name: "Open Workspace" }));
+    expect(settings()).toBeDefined();
     await openLibrary(fixture.user);
     expect(await screen.findByText("No artifacts match this view.")).toBeDefined();
     expect(screen.getByRole("searchbox", { name: "Search artifact library" })).toBeDefined();

@@ -1569,11 +1569,14 @@ it("filters titles and descriptions without changing selection or the authoritat
   await fixture.user.type(search, "BOTTLENECK");
   expect(title().getAttribute("aria-pressed")).toBe("true");
   expect(screen.queryByRole("button", { name: "Follow up" })).toBeNull();
-  await fixture.user.clear(search);
+  await fixture.user.keyboard("{Escape}");
+  expect(fixture.store.query).toBe("");
+  expect(document.activeElement).toBe(search);
   await fixture.user.type(search, "Report delivered");
   expect(screen.queryByRole("region", { name: "Active" })).toBeNull();
   expect(screen.getByRole("status").textContent).toBe("No matching to-dos.");
   await fixture.user.click(screen.getByRole("button", { name: "Clear search to-dos" }));
+  expect(document.activeElement).toBe(search);
   expect(title().getAttribute("aria-pressed")).toBe("true");
   expect(screen.getByRole("button", { name: "Follow up" })).toBeDefined();
   await fixture.user.type(search, "   ");

@@ -84,6 +84,7 @@ describe("portable Project operations", () => {
     (deleteSessions) => {
       const stopped: string[] = [];
       const closed: string[] = [];
+      const deletedFamilies: string[] = [];
       const layer = Layer.mergeAll(
         testLayer([
           {
@@ -113,7 +114,10 @@ describe("portable Project operations", () => {
           withCreationLock: (_key, effect) => effect,
           retireProjectAutoMerge: () => Effect.void,
           list: () => Effect.succeed([]),
-          removeProject: () => Effect.void,
+          removeProject: (path) =>
+            Effect.sync(() => {
+              deletedFamilies.push(path);
+            }),
         }),
         Layer.mock(ArtifactGarbageCollector, { request: () => Effect.void }),
         Layer.succeed(ProjectSessionConfiguration, {
@@ -149,6 +153,8 @@ describe("portable Project operations", () => {
         const result = yield* projects.remove(7, { path: "/project", deleteSessions });
         expect(closed).toEqual(["/project", "/worktree"]);
         expect(stopped).toEqual(["/project", "/worktree"]);
+        // Remove only keeps the project's session history.
+        expect(deletedFamilies).toEqual(deleteSessions ? ["/project"] : []);
         expect(yield* access.isAllowed("/project")).toBe(false);
         expect(yield* access.isAllowed("/worktree")).toBe(false);
         expect(yield* access.isAllowed("/other")).toBe(true);

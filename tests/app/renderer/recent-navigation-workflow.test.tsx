@@ -130,6 +130,37 @@ describe("Stepping through Recents", () => {
     expect(f.order()).toEqual(["beta", "alpha", "gamma", "delta"]);
   });
 
+  it("steps through a conversation in Browser Mode and back into it", async () => {
+    const browserState = (sessionId: string) => ({
+      sessionId,
+      url: "https://example.com/",
+      title: "Example",
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+      inspecting: false,
+    });
+    using f = renderRecents({
+      browser: {
+        open: async (sessionId) => browserState(sessionId),
+        updateBounds: async ({ sessionId }) => browserState(sessionId),
+      },
+    });
+    await f.start();
+    const address = () => screen.queryByRole("textbox", { name: "Browser address" });
+    await f.user.click(screen.getByRole("button", { name: "Browser" }));
+    await waitFor(() => expect(address()).not.toBeNull());
+    act(() => f.composer().focus());
+    await f.stepTo("ArrowDown", "beta");
+    expect(address()).toBeNull();
+    await f.stepTo("ArrowUp", "alpha");
+    await waitFor(() => expect(address()).not.toBeNull());
+    expect(f.highlighted()).toEqual([f.label("alpha")]);
+    await waitFor(() => expect(document.activeElement).toBe(f.composer()));
+    await f.stepTo("ArrowDown", "beta");
+    expect(f.order()).toEqual(names);
+  });
+
   it("promotes on sending and on clicking into the conversation", async () => {
     const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () =>
       TurnId.make("10000000-0000-4000-8000-000000000001"),

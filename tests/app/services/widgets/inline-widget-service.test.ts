@@ -38,6 +38,9 @@ describe("inline widget service", () => {
     );
     expect(html.document).toContain('<html data-sizing="content">');
     expect(html.document).toContain("globalThis.cakeRequest");
+    // An ordinary artifact must not gain the blocking request capability.
+    const artifact = await compileInlineWidget("html", "<p>Shown</p>", "artifact");
+    expect(artifact.document).not.toContain("globalThis.cakeRequest");
   });
 
   it("compiles current-session, event and polling hook imports from the artifact SDK", async () => {

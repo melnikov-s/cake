@@ -205,6 +205,41 @@ describe("New session destination workflow", () => {
     expect(fixture.root.newSessionStore.draft).toBeUndefined();
   });
 
+  it("moves the choice with the arrow keys only, keeps focus inside, and opens it with Enter", async () => {
+    using fixture = renderPicker();
+    const opener = screen.getByRole("button", { name: "New session" });
+    await fixture.user.click(opener);
+    const dialog = within(screen.getByRole("dialog", { name: "New session" }));
+    const filter = dialog.getByRole("combobox", { name: "Filter projects" });
+    const selected = () => dialog.getByRole("option", { selected: true }).textContent;
+    expect(document.activeElement).toBe(filter);
+    expect(selected()).toContain("Cake Chat");
+    await fixture.user.keyboard("{ArrowUp}");
+    expect(selected()).toContain("Beta");
+    await fixture.user.keyboard("{ArrowDown}");
+    expect(selected()).toContain("Cake Chat");
+    await fixture.user.keyboard("{ArrowDown}");
+    expect(selected()).toContain("Alpha");
+    await fixture.user.hover(dialog.getByRole("option", { name: /Beta/ }));
+    expect(selected()).toContain("Alpha");
+    // Work behind the dialog must not take the keyboard.
+    act(() => opener.focus());
+    expect(document.activeElement).toBe(filter);
+    await fixture.user.tab({ shift: true });
+    expect(document.activeElement).toBe(dialog.getByRole("button", { name: "Close" }));
+    await fixture.user.tab();
+    expect(document.activeElement).toBe(filter);
+
+    await fixture.user.keyboard("missing{Enter}");
+    expect(dialog.getByRole("status").textContent).toBe("No matching destinations.");
+    await fixture.user.clear(filter);
+    await fixture.user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const message = await screen.findByRole("combobox", { name: "Message" });
+    expect(fixture.root.projectWorkbenchStore.activeSession?.workspacePath).toBe("/work/alpha");
+    await waitFor(() => expect(document.activeElement).toBe(message));
+  });
+
   it("opens Cake Chat without inspecting a project", async () => {
     using fixture = renderPicker();
     await fixture.user.click(screen.getByRole("button", { name: "New session" }));

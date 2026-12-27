@@ -78,7 +78,7 @@ function renderNavigation(
       })),
     });
   let revision = 0;
-  const publish = (id: string, streaming = false) =>
+  const publish = (id: string, streaming = false, parts: ConversationSnapshot["parts"] = []) =>
     applyConversationUpdate(
       fixture.models.projectConversation(
         id,
@@ -87,7 +87,7 @@ function renderNavigation(
       {
         _tag: "Snapshot",
         revision: ++revision,
-        snapshot: { ...snapshot(id), streaming },
+        snapshot: { ...snapshot(id), streaming, parts },
       },
     );
   fixture.root.sessionRegistry.load("alpha", "/alpha");
@@ -116,8 +116,8 @@ function renderNavigation(
       );
       await user.keyboard("{Enter}");
     },
-    async hydrate(id: string) {
-      await act(async () => publish(id));
+    async hydrate(id: string, parts: ConversationSnapshot["parts"] = []) {
+      await act(async () => publish(id, false, parts));
     },
     async hydrateProjectChat(index: number) {
       const sessionId = `project-chat:${String(index + 1).repeat(64)}`;
@@ -210,7 +210,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-// Supplementary workflow proof; real shifted key input is verified in Electron.
 function pressActiveSessionShortcut(direction: "next" | "previous") {
   const binding = defaultHotkeyBinding(
     direction === "next" ? "next-active-session" : "previous-active-session",
@@ -417,6 +416,51 @@ describe("Project navigation workflow", () => {
     );
   });
 
+  it("cycles from an idle session and keeps its draft and focus through completions and history", async () => {
+    const idle = sessionSummary({ sessionId: "idle", title: "idle session", projectPath: "/beta" });
+    using fixture = renderNavigation(undefined, [...sessions, idle]);
+    const composer = () => screen.getByRole<HTMLTextAreaElement>("combobox", { name: "Message" });
+    const expectPane = (id: string) =>
+      waitFor(() =>
+        expect(
+          document.querySelector('[data-slot="session-pane"]')?.getAttribute("data-session-id"),
+        ).toBe(id),
+      );
+    await fixture.publishActivity(["alpha", "beta"]);
+    await fixture.openSession("idle session");
+    await expectPane("idle");
+    await fixture.user.click(composer());
+    await fixture.user.keyboard("Retained idle draft");
+    // A background turn finishing must not move the selection, the focus or the draft.
+    await fixture.publishActivity(["alpha", "beta", "idle"]);
+    await fixture.publishActivity(["alpha", "beta"]);
+    await expectPane("idle");
+    expect(document.activeElement).toBe(composer());
+    expect(composer().value).toBe("Retained idle draft");
+
+    pressActiveSessionShortcut("next");
+    await expectPane("alpha");
+    expect(composer().value).toBe("");
+    pressActiveSessionShortcut("next");
+    await expectPane("beta");
+    await fixture.publishActivity(["alpha"]);
+    pressActiveSessionShortcut("next");
+    await expectPane("alpha");
+    // The only working session stays selected in both directions.
+    pressActiveSessionShortcut("next");
+    pressActiveSessionShortcut("previous");
+    await expectPane("alpha");
+
+    await fixture.openSession("idle session");
+    await expectPane("idle");
+    expect(composer().value).toBe("Retained idle draft");
+    pressHistoryShortcut("back");
+    await expectPane("alpha");
+    pressHistoryShortcut("forward");
+    await expectPane("idle");
+    expect(composer().value).toBe("Retained idle draft");
+  });
+
   it("reaches a running child inside a collapsed family instead of its idle parent", async () => {
     using fixture = renderNavigation(undefined, [
       sessionSummary({ ...sessions[0]!, familyChildSessionIds: ["child"] }),
@@ -506,6 +550,41 @@ describe("Project navigation workflow", () => {
     const calls = open.mock.calls.length;
     await fixture.openSession("beta session");
     expect(open).toHaveBeenCalledTimes(calls);
+  });
+
+  it("shows each session's own transcript when entry IDs repeat, never the empty-session heading", async () => {
+    // Entry IDs are local to a Pi session, so two loaded sessions can share them.
+    const transcript = (text: string): ConversationSnapshot["parts"] => [
+      {
+        id: "entry-shared-text-0",
+        entryId: "shared",
+        renderKey: "user-shared-text-0",
+        kind: "text",
+        role: "user",
+        text,
+        status: "complete",
+      },
+    ];
+    using fixture = renderNavigation();
+    await fixture.hydrate("alpha", transcript("Alpha question"));
+    expect(await screen.findByText("Alpha question")).toBeDefined();
+    const emptyHeadings: string[] = [];
+    const headings = new MutationObserver(() => {
+      const heading = screen.queryByRole("heading", {
+        name: /What should we build|What can I help/,
+      });
+      if (heading) emptyHeadings.push(heading.textContent ?? "");
+    });
+    headings.observe(document.body, { childList: true, subtree: true });
+    await fixture.openSession("beta session");
+    await fixture.hydrate("beta", transcript("Beta question"));
+    expect(await screen.findByText("Beta question")).toBeDefined();
+    expect(screen.queryByText("Alpha question")).toBeNull();
+    await fixture.openSession("alpha session");
+    expect(await screen.findByText("Alpha question")).toBeDefined();
+    expect(screen.queryByText("Beta question")).toBeNull();
+    headings.disconnect();
+    expect(emptyHeadings).toEqual([]);
   });
 
   it("starts session processing before fading out and stays blank until hydration", async () => {

@@ -351,6 +351,23 @@ for (const kind of ["project-session"] as const) {
       },
     );
 
+    it("keeps date order and the selection when another session is resolved", async () => {
+      using fixture = renderOrdering();
+      await fixture.openSession("previous");
+      await fixture.user.click(screen.getByRole("button", { name: "Resolve newer" }));
+      fixture.finishResolve();
+      fixture.publish(
+        initialSessions.map((session) => ({
+          ...session,
+          resolved: session.sessionId === "newer",
+        })),
+      );
+      await waitFor(() => expect(fixture.order()).toEqual(["previous", "older", "oldest"]));
+      expect(fixture.selected()).toBe("previous");
+      await fixture.openSession("older");
+      expect(fixture.order()).toEqual(["previous", "older", "oldest"]);
+    });
+
     it.each(["date", "label"] as const)(
       "keeps descendant unread and recency out of parent %s ordering, but inherits running",
       async (sort) => {

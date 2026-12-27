@@ -6,6 +6,7 @@ import { expect, test } from "@playwright/test";
 import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
 import { parseVisualCaptureArguments } from "../../scripts/visual-capture/arguments";
 import { captureVisual } from "../../scripts/visual-capture/capture";
+import { createSessionOutcomesScenario } from "../../scripts/visual-capture/session-outcomes";
 
 for (const [scenario, state] of [
   ["incoming-report-recap", "fullscreen"],
@@ -215,3 +216,48 @@ for (const theme of ["dark", "light"] as const)
       await rm(root, { recursive: true, force: true });
     }
   });
+
+test("session outcome rows fit their transcript at narrow and wide window widths", async () => {
+  const root = await mkdtemp(join(tmpdir(), "cake-session-outcomes-"));
+  const paths = {
+    cakeHome: join(root, "cake"),
+    project: join(root, "project"),
+    userData: join(root, "user-data"),
+  };
+  const scenario = createSessionOutcomesScenario();
+  await scenario.seed(paths, "dark");
+  const app = await electron.launch({
+    args: [repository],
+    cwd: repository,
+    env: {
+      ...process.env,
+      CAKE_ELECTRON_SMOKE: "1",
+      CAKE_HOME: paths.cakeHome,
+      CAKE_ELECTRON_USER_DATA: paths.userData,
+      PI_CODING_AGENT_DIR: join(paths.cakeHome, "pi"),
+      PI_CODING_AGENT_SESSION_DIR: "",
+    },
+  });
+  try {
+    const page = await app.firstWindow();
+    await scenario.prepare(page, "default");
+    const rows = page
+      .getByRole("status", { name: "Session results" })
+      .locator('[data-slot="session-system-update"]');
+    await expect(rows).toHaveCount(4);
+    for (const width of [600, 1100]) {
+      await app.evaluate(
+        ({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0]?.setContentSize(width, 1000),
+        width,
+      );
+      await expect
+        .poll(() =>
+          rows.evaluateAll((elements) => elements.every((el) => el.scrollWidth <= el.clientWidth)),
+        )
+        .toBe(true);
+    }
+  } finally {
+    await app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -229,3 +229,36 @@ test("cold launch opens global To-dos instead of restoring Sessions, then opens 
     await rm(temporaryRoot, { recursive: true, force: true });
   }
 });
+
+test("malformed Application storage fails startup without overwriting the source", async () => {
+  const temporaryRoot = await mkdtemp(join(tmpdir(), "cake-application-corrupt-smoke-"));
+  const userData = join(temporaryRoot, "user-data");
+  const cakeHome = join(temporaryRoot, "cake-home");
+  await mkdir(userData, { recursive: true });
+  await mkdir(join(cakeHome, "state"), { recursive: true });
+  const target = join(cakeHome, "state", "application.json");
+  await writeFile(target, "{ malformed", "utf8");
+  const application = await electron.launch({
+    args: [repositoryRoot],
+    cwd: repositoryRoot,
+    env: {
+      ...process.env,
+      CAKE_ELECTRON_SMOKE: "1",
+      CAKE_ELECTRON_USER_DATA: userData,
+      CAKE_HOME: cakeHome,
+      PI_CODING_AGENT_DIR: join(cakeHome, "pi"),
+      PI_CODING_AGENT_SESSION_DIR: "",
+    },
+  });
+  const child = application.process();
+  try {
+    const exitCode =
+      child.exitCode ??
+      (await new Promise<number | null>((resolveExit) => child.once("exit", resolveExit)));
+    expect(exitCode).toBe(1);
+    expect(await readFile(target, "utf8")).toBe("{ malformed");
+  } finally {
+    if (child.exitCode === null) await application.close();
+    await rm(temporaryRoot, { recursive: true, force: true });
+  }
+});

@@ -268,7 +268,8 @@ The focused suite set comprises `projectSessions`, `worktreeLandings`,
 
 The Pi filter was `returns current family information|forwards a Project Session-local|resolution|settled|fork`
 in `tests/app/agent/pi-runtime.test.ts`. Hidden Electron verification ran
-`sidebar-session-order.smoke.spec.ts` and `worktree-pill.smoke.spec.ts` with
+`sidebar-session-order.smoke.spec.ts` (since replaced by
+`tests/app/renderer/sidebar-session-order-workflow.test.tsx`) and `worktree-pill.smoke.spec.ts` with
 `keeps session date order|lands new commits from an already-landed worktree`.
 No full e2e suite, foreground-window tests, or billed provider calls were run.
 

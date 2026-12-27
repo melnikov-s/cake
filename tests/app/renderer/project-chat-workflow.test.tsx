@@ -264,6 +264,31 @@ it("selects each Project Chat synchronously before history or runtime startup co
   expect(f.chatOpen).not.toHaveBeenCalled();
 });
 
+it("shows and focuses each Project Chat on opening and keeps a separate draft for each", async () => {
+  using f = await fixture();
+  const open = async (name: string, id: string, draft: string) => {
+    await f.user.click(screen.getByRole("button", { name: `Open Project Chat for ${name}` }));
+    const pane = document.querySelector<HTMLElement>(
+      `[data-slot="session-pane"][data-session-id="${id}"]`,
+    )!;
+    const input = within(pane).getByRole<HTMLTextAreaElement>("combobox", {
+      name: "Message Project Chat",
+    });
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    expect(input.closest(".opacity-0, [aria-hidden=true]")).toBeNull();
+    expect(
+      within(pane).getByRole("heading", { name: "Let’s talk about this project" }),
+    ).toBeTruthy();
+    expect(input.value).toBe(draft);
+  };
+  await open("zombies", projectId, "");
+  await f.user.keyboard("zombies draft");
+  await open("finance", otherId, "");
+  await f.user.keyboard("finance draft");
+  await open("zombies", projectId, "zombies draft");
+  await open("finance", otherId, "finance draft");
+});
+
 it("keeps genuine empty Project Chats empty only after their snapshot arrives", async () => {
   using f = await fixture(undefined, undefined, undefined, false);
   await f.user.click(screen.getByRole("button", { name: "Open Project Chat for zombies" }));

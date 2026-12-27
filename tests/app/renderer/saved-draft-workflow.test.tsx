@@ -180,6 +180,7 @@ async function renderDrafts(
     </StoreProvider>,
   );
   return {
+    root,
     user: userEvent.setup(),
     async refreshDrafts() {
       await act(async () => fixture.root.sessionRegistry.pendingSessions.refreshSavedDrafts());
@@ -668,6 +669,88 @@ describe("Saved Draft workflows", () => {
       status: "activated",
     });
     expect(input()).toBeDefined();
+  });
+
+  it("offers only draft actions, reopens from Sessions, and leaving through Settings cancels an edit", async () => {
+    const drafts = fakeSavedDrafts();
+    drafts.records.set(sessionId, savedDraft());
+    using fixture = await renderDrafts(drafts);
+    const row = () =>
+      sidebar().getByText("Planned work").closest<HTMLElement>("[data-session-id]")!;
+    const expectDraft = async () => {
+      expect(await screen.findByText("Implement the plan", inMessage)).toBeDefined();
+      expect(screen.queryByRole("combobox", { name: "Message" })).toBeNull();
+      for (const name of ["Current checkout", "New worktree", "Activate draft"])
+        expect(screen.getByRole("button", { name })).toBeDefined();
+      expect(screen.queryByRole("button", { name: "Draft" })).toBeNull();
+    };
+    await expectDraft();
+    expect(within(row()).getByText("Draft", { exact: true })).toBeDefined();
+    expect(within(row()).queryByText("main", { exact: true })).toBeNull();
+    expect(sidebar().getByRole("button", { name: "Delete Planned work" })).toBeDefined();
+    expect(sidebar().queryByRole("button", { name: "Resolve Planned work" })).toBeNull();
+
+    await act(async () => {
+      await fixture.root.navigationStore.openProjectChat(projectPath);
+    });
+    expect(fixture.root.appShellStore.activeConversation?.kind).toBe("cake-chat");
+    await fixture.user.click(sidebar().getByRole("button", { name: /^Planned work / }));
+    await waitFor(() =>
+      expect(fixture.root.appShellStore.activeConversation?.sessionId).toBe(sessionId),
+    );
+    await expectDraft();
+
+    await fixture.user.click(screen.getByRole("button", { name: "Edit latest prompt" }));
+    expect(input()).toHaveProperty("value", "Implement the plan");
+    expect(screen.getByRole("button", { name: "Draft" }).getAttribute("aria-pressed")).toBe("true");
+    await fixture.user.type(input(), " and more");
+    act(() => fixture.root.navigationStore.showSettings());
+    act(() => fixture.root.navigationStore.returnToWorkbench());
+    await expectDraft();
+    expect(drafts.records.get(sessionId)?.text).toBe("Implement the plan");
+  });
+
+  it("lists a draft that an agent creates and keeps it visible once the user activates it", async () => {
+    const drafts = fakeSavedDrafts();
+    const respondControl = vi.fn<Client["projectSessions"]["respondControl"]>(
+      async () => undefined,
+    );
+    using fixture = await renderDrafts(
+      drafts,
+      { projectSessions: { respondControl, open: async () => undefined } },
+      Array.from({ length: 10 }, (_, index) =>
+        sessionSummary({ sessionId: `recent-${index}`, projectPath, title: `Recent ${index}` }),
+      ),
+    );
+    await act(async () => {
+      await fixture.root.applicationControlStore.handleProjectSessionRequest({
+        sessionId: "recent-0",
+        controlRequestId: "1f1b14db-8ca1-4e63-97ac-e7c546f553d5",
+        invocation: {
+          _tag: "InvokeAppControl",
+          command: "sessions.create-draft",
+          input: {
+            workspacePath: projectPath,
+            name: "Reactive draft",
+            initialPrompt: "Keep this visible",
+          },
+        },
+      });
+    });
+    expect(respondControl.mock.calls[0]?.[2]).toMatchObject({ ok: true, status: "saved-draft" });
+    const row = () => sidebar().getByRole("button", { name: /^Reactive draft / });
+    await fixture.user.click(row());
+    const created = drafts.snapshot().find((draft) => draft.title === "Reactive draft")!;
+    await waitFor(() =>
+      expect(fixture.root.appShellStore.activeConversation?.sessionId).toBe(created.sessionId),
+    );
+    await act(async () => {
+      await fixture.root.sessionRegistry
+        .findSession(created.sessionId)!
+        .conversationSessionStore.chatStore.activateDraft();
+    });
+    expect(drafts.records.get(created.sessionId)?.status).toBe("activated");
+    expect(row()).toBeDefined();
   });
 
   it("refreshes a conflicting saved-draft rename, then renames and deletes using current revisions", async () => {

@@ -296,6 +296,30 @@ describe("Workspace Sessions navigation workflow", () => {
     expect(fixture.root.cakeChatCollectionStore.registry.find(sessionId)).toBeUndefined();
   });
 
+  it("leaves Cake Chat usable after its project is removed", async () => {
+    using fixture = renderSidebarNavigation({
+      projects: [project],
+      client: {
+        electron: { showProjectContextMenu: async () => "remove-project" },
+        workspaces: { removeProject: async () => defaultApplicationState() },
+      },
+    });
+    await fixture.user.click(screen.getByRole("button", { name: "Open Cake Chat" }));
+    await fixture.user.pointer({
+      target: screen.getByRole("button", { name: "Open Project Chat for cake" }),
+      keys: "[MouseRight]",
+    });
+    const dialog = await screen.findByRole("alertdialog", { name: "Remove cake?" });
+    await fixture.user.click(within(dialog).getByRole("button", { name: "Remove only" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await fixture.publishProjects([]);
+    expect(screen.queryByRole("button", { name: "Open Project Chat for cake" })).toBeNull();
+    const input = screen.getByRole<HTMLTextAreaElement>("combobox", { name: "Message Cake Chat" });
+    await fixture.user.click(input);
+    await fixture.user.keyboard("Still interactive");
+    expect(input.value).toBe("Still interactive");
+  });
+
   it("shows a removal failure inside the confirmation and allows retry", async () => {
     const removeProject = vi
       .fn<Client["workspaces"]["removeProject"]>()
