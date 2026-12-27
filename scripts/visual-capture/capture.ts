@@ -110,6 +110,8 @@ export async function captureVisual(
       ({ BrowserWindow }, dimensions) => {
         const window = BrowserWindow.getAllWindows()[0];
         if (!window) throw new Error("Cake did not create a browser window");
+        // The app's own minimum is wider than a phone.
+        window.setMinimumSize(320, 320);
         window.setContentSize(dimensions.width, dimensions.height);
       },
       { width: options.width, height: options.height },

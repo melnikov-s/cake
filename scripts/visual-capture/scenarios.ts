@@ -3025,24 +3025,29 @@ const browserSharingScenario: VisualCaptureScenario = {
       : page.getByRole("textbox", { name: "Browser address", exact: true }).locator(".."),
 };
 
+async function freeLocalPort() {
+  const reserve = createServer();
+  await new Promise<void>((resolve) => reserve.listen(0, "127.0.0.1", resolve));
+  const address = reserve.address();
+  if (!address || typeof address === "string") throw new Error("Expected local TCP port");
+  await new Promise<void>((resolve) => reserve.close(() => resolve()));
+  return address.port;
+}
+
 const browserSharingQrScenario: VisualCaptureScenario = {
   name: "topbar-sharing-qr",
-  description: "Toolbar access QR with a configured Google-protected URL; no tunnel is published",
-  states: ["default"],
+  description:
+    "Toolbar access QR with Google sign-in, and after the owner turned it off; no tunnel is published",
+  states: ["default", "without-sign-in"],
   async seed(paths, theme) {
     await assistantMarkdownCode.seed(paths, theme);
-    const reserve = createServer();
-    await new Promise<void>((resolve) => reserve.listen(0, "127.0.0.1", resolve));
-    const address = reserve.address();
-    if (!address || typeof address === "string") throw new Error("Expected local TCP port");
-    await new Promise<void>((resolve) => reserve.close(() => resolve()));
     await writeFile(
       join(paths.userData, "desktop-sharing.json"),
       JSON.stringify({
         version: 1,
         preferences: {
           bind: "127.0.0.1",
-          port: address.port,
+          port: await freeLocalPort(),
           publicOrigin: "https://laptop.tailnet.ts.net",
           google: {
             clientId: "personal.apps.googleusercontent.com",
@@ -3052,9 +3057,23 @@ const browserSharingQrScenario: VisualCaptureScenario = {
       }),
     );
   },
-  async prepare(page) {
-    await browserSharingScenario.prepare(page, "open");
+  async prepare(page, state) {
+    await assistantMarkdownCode.prepare(page, "default");
+    await page.getByRole("button", { name: "Browser sharing: Offline — go online" }).click();
     const panel = page.getByRole("dialog", { name: "Browser sharing" });
+    if (state === "without-sign-in") {
+      await panel.getByRole("button", { name: "Connection settings", exact: true }).click();
+      await page.getByRole("switch", { name: "Require Google sign-in" }).click();
+      await page.getByRole("switch", { name: "Enable browser sharing" }).click();
+      await page.getByRole("button", { name: "Share without sign-in", exact: true }).click();
+      await page.getByRole("button", { name: "Back to chat", exact: true }).click();
+      await page
+        .getByRole("button", { name: "Browser sharing: Online without sign-in", exact: true })
+        .click();
+      await expect(panel.getByRole("img", { name: "Scan to open Cake" })).toBeVisible();
+      await page.mouse.move(1, 1);
+      return;
+    }
     await panel.getByRole("button", { name: "Go online", exact: true }).click();
     const qr = panel.getByRole("img", { name: "Scan to open Cake and sign in with Google" });
     await expect(qr).toBeVisible();
@@ -9314,7 +9333,14 @@ const speechInputSettingsScenario: VisualCaptureScenario = {
 const serverClientSettingsScenario: VisualCaptureScenario = {
   name: "server-client-settings",
   description: "Real local backend selection and browser sharing controls in Network & privacy",
-  states: ["backend", "sharing", "sharing-https", "sharing-google"],
+  states: [
+    "backend",
+    "sharing",
+    "sharing-https",
+    "sharing-https-confirm",
+    "sharing-google",
+    "sharing-google-confirm",
+  ],
   seed: (paths, theme) => cakePromptsSettingsScenario.seed(paths, theme),
   async prepare(page, state) {
     await page.getByRole("button", { name: "Settings", exact: true }).waitFor({ timeout: 20_000 });
@@ -9322,15 +9348,21 @@ const serverClientSettingsScenario: VisualCaptureScenario = {
     await page.waitForTimeout(1_000);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     const network = page.getByRole("button", { name: "Network & privacy" });
-    await network.waitFor({ state: "visible", timeout: 20_000 });
-    await network.click();
+    // Below 620 px a select replaces the list of sections.
+    const sections = page.getByRole("combobox", { name: "Settings section", exact: true });
+    await network.or(sections).first().waitFor({ state: "visible", timeout: 20_000 });
+    if (await sections.isVisible()) await sections.selectOption({ label: "Network & privacy" });
+    else await network.click();
     const section =
       state === "backend"
         ? page.getByRole("region", { name: "Cake backend" })
         : page.locator("#setting-browser-sharing");
     await section.waitFor({ state: "visible", timeout: 20_000 });
     await section.scrollIntoViewIfNeeded();
-    if (state === "sharing-google") {
+    if (state.startsWith("sharing-google")) {
+      await page
+        .getByLabel("Browser sharing port", { exact: true })
+        .fill(String(await freeLocalPort()));
       await page
         .getByLabel("Browser sharing HTTPS origin", { exact: true })
         .fill("https://laptop.your-tailnet.ts.net");
@@ -9340,27 +9372,34 @@ const serverClientSettingsScenario: VisualCaptureScenario = {
         .fill("personal.apps.googleusercontent.com");
       await page.getByRole("textbox", { name: "Allowed Google accounts" }).fill("you@gmail.com");
       await page.getByRole("button", { name: "Save allowed accounts" }).click();
+      const confirm = page.getByRole("button", { name: "Give full access", exact: true });
+      await confirm.waitFor();
+      if (state === "sharing-google") {
+        await confirm.click();
+        await page.getByRole("switch", { name: "Enable browser sharing" }).click();
+        await expect(section.getByRole("status")).toContainText("Serving — ");
+        await section.scrollIntoViewIfNeeded();
+      }
     }
-    if (state === "sharing-https") {
+    if (state.startsWith("sharing-https")) {
       await page.getByLabel("Browser sharing port", { exact: true }).fill("0");
       await page
         .getByLabel("Browser sharing HTTPS origin", { exact: true })
         .fill("https://laptop.your-tailnet.ts.net");
       await page.getByRole("switch", { name: "Enable browser sharing" }).click();
-      await page
-        .getByRole("switch", { name: "Enable browser sharing" })
-        .waitFor({ state: "visible" });
-      await page.waitForFunction(() =>
-        document
-          .querySelector("#setting-browser-sharing [role=status]")
-          ?.textContent?.toLowerCase()
-          .includes("serving"),
-      );
+      const confirm = page.getByRole("button", { name: "Share without sign-in", exact: true });
+      await confirm.waitFor();
+      if (state === "sharing-https") {
+        await confirm.click();
+        await expect(section.getByRole("status")).toContainText("Serving without sign-in");
+      }
     }
     await page.waitForFunction(() => document.fonts.status === "loaded");
   },
-  region(page) {
-    return page.locator("#settings-content-scroll");
+  region(page, state) {
+    return state.endsWith("-confirm")
+      ? page.getByRole("alertdialog")
+      : page.locator("#settings-content-scroll");
   },
 };
 
