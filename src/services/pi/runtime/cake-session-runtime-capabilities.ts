@@ -116,10 +116,9 @@ function cakeToolOnDemandExtension(hasSharedInputs: () => Promise<boolean>): Inl
       if (next.length !== pi.getActiveTools().length) pi.setActiveTools(next);
     };
     pi.on("before_agent_start", update);
-    // A follow-up can join the run that is going on.
-    pi.on("message_start", async ({ message }) => {
-      if (message.role === "user") await update();
-    });
+    // A follow-up can join the run that is going on. Pi fixes the next request's tools before it
+    // announces the queued message, so `message_start` would be one request too late.
+    pi.on("turn_end", update);
   };
 }
 

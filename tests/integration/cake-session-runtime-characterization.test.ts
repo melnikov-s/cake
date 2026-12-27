@@ -1029,6 +1029,7 @@ describe("CakeSessionRuntime characterization", () => {
       (body) => bodies.push(body as (typeof bodies)[number]),
     );
     const agentDir = join(directory, "agent");
+    await mkdir(agentDir, { recursive: true });
     await writeFile(join(directory, "AGENTS.md"), "PROJECT_INSTRUCTIONS_SENTINEL");
     await writeFile(join(agentDir, "AGENTS.md"), "SHARED_INSTRUCTIONS_SENTINEL");
     // Codemode costs more than all of Cake's part. Only a user with MCP servers has a use for it.
