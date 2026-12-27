@@ -176,6 +176,7 @@ const scripted: CakeIntegration = {
         const text = input.displayText ?? input.text;
         trace("submit", ref, turnId);
         if (delivery !== "prompt") throw new Error("Only prompt delivery is supported");
+        if (text === "Refuse this first send") throw new Error("Scripted rejection");
         if (Object.hasOwn(state.receipts, turnId)) return;
         if (state.active) throw new Error("Already streaming");
         state.active = turnId;

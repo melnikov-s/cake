@@ -306,6 +306,29 @@ try {
             subject: { _tag: "NewTopic", id: "topic-linked", title: "Linked" },
           },
         );
+        const retry = {
+          sessionId: crypto.randomUUID(),
+          workingDirectory: project,
+          subject: { chatId, subjectId: "topic-linked", mode: "continue" as const },
+          clientId: crypto.randomUUID(),
+          text: "Refuse this first send",
+          attachments: [],
+          renderUserMessageAsMarkdown: false,
+        };
+        const refusal = yield* Effect.flip(start({ ...retry, configuration: scripted }));
+        assert.match(refusal.message, /Scripted rejection/);
+        assert.equal(yield* (yield* SessionBindingStorage).get(retry.sessionId), undefined);
+        assert.equal(yield* start({ ...retry, configuration: pi }), retry.clientId);
+        const retried = yield* (yield* CakeSessionRuntimes).acquire(
+          yield* acquireOptions({ location, sessionId: retry.sessionId, newSession: false }),
+        );
+        yield* waitForAnswer(retried, "Pi reply");
+        assert.equal(
+          (yield* retried.snapshot()).parts.filter(
+            (part) => part.kind === "text" && part.role === "user",
+          ).length,
+          1,
+        );
         yield* start({
           sessionId,
           workingDirectory: project,
