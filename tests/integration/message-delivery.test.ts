@@ -6,6 +6,8 @@ import { describe, expect, it, vi } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
 import { CakeSessionRuntimes } from "../../src/services/integrations/CakeSessionRuntimes";
 import { ChatMemoryStorage } from "../../src/services/storage/ChatMemoryStorage";
+import { SessionFamilyStorage } from "../../src/services/storage/SessionFamilyStorage";
+import { acquireOptions } from "../../src/domain/project-sessions/projectSessionRuntime";
 import { findLocation } from "../../src/domain/project-sessions/projectSessionMetadata";
 import { acquireMaintenanceTarget } from "../../src/domain/project-sessions/projectSessionOperations";
 import { discussionHandlers } from "../../src/ipc/server/DiscussionHandlers";
@@ -117,6 +119,82 @@ describe("Project Chat subject sessions", () => {
       expect(await send()).toBe(input.clientId);
       expect(await lookup()).toMatchObject({ purpose: "user", subject: input.subject });
       expect(await questions(cake, input.sessionId)).toEqual(["continue"]);
+    }),
+    60000,
+  );
+  it(
+    "keeps a Focus family out of catalogs and signals across exit and restart until promotion",
+    withCake(async (cake) => {
+      const members = async () => {
+        const [catalog] = await cake.request(
+          projectSessionHandlers["projectSessions.observeCatalog"]({
+            projectPath: cake.project,
+            resolved: false,
+          }).pipe(Stream.take(1), Stream.runCollect),
+        );
+        const [signals] = await cake.request(
+          projectSessionHandlers["projectSessions.observeSignals"]().pipe(
+            Stream.take(1),
+            Stream.runCollect,
+          ),
+        );
+        if (catalog?._tag !== "Snapshot" || signals?._tag !== "Snapshot")
+          throw new Error("Missing session projection");
+        return [
+          catalog.sessions.map((item) => item.sessionId),
+          signals.sessions.map((item) => item.sessionId),
+          Object.keys(signals.purposes ?? {}),
+        ];
+      };
+      const hidden: string[] = [];
+      for (const action of ["exit", "promote"] as const) {
+        const { input, send, finish } = await linked(cake, "focus");
+        const { sessionId } = input;
+        await send();
+        await answered(cake, sessionId, "focus");
+        const child = await cake.request(
+          Effect.gen(function* () {
+            const location = yield* findLocation({ sessionId });
+            const options = yield* acquireOptions({ location, sessionId, newSession: false });
+            const create = options.runtime.currentSessionControl?.createChildSession;
+            if (!create) throw new Error("Child creation missing");
+            const receipt = yield* Effect.promise((signal) =>
+              create(
+                {
+                  requestId: randomUUID(),
+                  title: "Focus helper",
+                  assignment: { description: "Check", body: "Question helper" },
+                  model: {
+                    provider: "openai",
+                    modelId: "test",
+                    thinkingLevel: "off",
+                    fastMode: false,
+                  },
+                  resultDelivery: "ignore",
+                  open: false,
+                  senderContext: { usedTokens: 100, windowTokens: 1000 },
+                },
+                signal,
+              ),
+            );
+            expect(receipt).toMatchObject({ launch: { status: "accepted" } });
+            const family = yield* (yield* SessionFamilyStorage).familyForMember(sessionId);
+            return family?.children[0]?.sessionId;
+          }),
+        );
+        if (!child) throw new Error("Child missing");
+        await answered(cake, child, "helper");
+        for (const ids of await members()) expect(ids).toEqual([]);
+        await finish(action);
+        if (action === "exit") hidden.push(sessionId, child);
+        for (const ids of await members())
+          expect(ids.sort()).toEqual(action === "promote" ? [sessionId, child].sort() : []);
+        await crash(cake);
+        for (const ids of await members()) {
+          expect(ids.sort()).toEqual(action === "promote" ? [sessionId, child].sort() : []);
+          for (const id of hidden) expect(ids).not.toContain(id);
+        }
+      }
     }),
     60000,
   );

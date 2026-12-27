@@ -14,6 +14,7 @@ import { ProjectTodoReports } from "../../services/projects/ProjectTodoReports";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
+import { focusSessionIds } from "../../contracts/session-families/session-family-document";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { setSessionUnread } from "../application/application";
 import { publishProjectSession as publishProjectAutomationEvent } from "../automations/automationSourceEvents";
@@ -261,9 +262,7 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
         const receipt = yield* coordination
           .settleTurn(event.turnId, event.outcome)
           .pipe(Effect.result);
-        const focus = familyState.sessionPurposes?.some(
-          (item) => item.sessionId === sessionId && item.subject?.mode === "focus",
-        );
+        const focus = focusSessionIds(familyState).has(sessionId);
         if (!focus && event.outcome !== "aborted") yield* markFinishedTurnUnread;
         // The runtime owns settlement, not each observing window. Publish once,
         // including headless/failed/aborted turns, after the recovery journal and unread flag.

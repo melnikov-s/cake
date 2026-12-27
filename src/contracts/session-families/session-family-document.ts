@@ -274,3 +274,19 @@ export const SessionFamilyDocument = Schema.Struct({
   queuedAttention: Schema.optionalKey(Schema.Array(QueuedAttention)),
 });
 export interface SessionFamilyDocument extends Schema.Schema.Type<typeof SessionFamilyDocument> {}
+
+/** Family membership survives closing Focus. Only promotion publishes this
+ * visit and its descendants; a child's own purpose is still delegated. */
+export function focusSessionIds(state: SessionFamilyDocument) {
+  const ids = new Set(
+    state.sessionPurposes
+      ?.filter((item) => item.subject?.mode === "focus")
+      .map((item) => item.sessionId),
+  );
+  if (ids.size)
+    for (const family of state.families) {
+      if (ids.has(family.parentSessionId))
+        for (const member of family.children) ids.add(member.sessionId);
+    }
+  return ids;
+}

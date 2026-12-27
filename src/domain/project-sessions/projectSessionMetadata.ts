@@ -35,6 +35,7 @@ import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorag
 import {
   familyMember,
   familyMemberIds,
+  focusSessionIds,
   type SessionFamily,
 } from "../../contracts/session-families/session-family-document";
 import {
@@ -181,10 +182,12 @@ const catalogMetadata = Effect.fn("ProjectSessions.catalogMetadata")(function* (
   const fileSnapshots = yield* makeCatalogFileSnapshots(
     familyState.families.reduce((count, family) => count + familyMemberIds(family).length, 0) + 2,
   );
+  const focus = focusSessionIds(familyState);
   return {
+    focus,
     handoffs: yield* catalogHandoffs().pipe(asError("catalog")),
     relationships: subjectRelationships(familyState),
-    families: familyState.families,
+    families: familyState.families.filter((family) => !focus.has(family.parentSessionId)),
     spawns: new Map(familyState.spawnedSessions.map((spawn) => [spawn.sessionId, spawn])),
     locations,
     fileSnapshots,
@@ -363,7 +366,7 @@ const resolvedCatalogPage = Effect.fn("ProjectSessions.resolvedCatalogPage")(fun
   }> = entries.filter((entry) => {
     const chain = metadata.handoffs.get(entry.sessionId);
     return (
-      metadata.relationships.get(entry.sessionId)?.subject?.mode !== "focus" &&
+      !metadata.focus.has(entry.sessionId) &&
       !familyByMember.has(entry.sessionId) &&
       (!chain || chain.currentSessionId === entry.sessionId || !byId.has(chain.currentSessionId))
     );
@@ -499,11 +502,7 @@ const catalogForState = Effect.fn("ProjectSessions.catalogForState")(function* (
           ),
         );
         return source.pipe(
-          Stream.filter(
-            (item) =>
-              !familyByMember.has(item.id) &&
-              metadata.relationships.get(item.id)?.subject?.mode !== "focus",
-          ),
+          Stream.filter((item) => !familyByMember.has(item.id) && !metadata.focus.has(item.id)),
           Stream.mapEffect((item) =>
             sessions
               .currentStatus({ ...location, sessionId: item.id })
@@ -564,7 +563,7 @@ const discoverSessionAt = Effect.fn("ProjectSessions.discoverSessionAt")(functio
 ) {
   const state = evidence?.state ?? (yield* getState());
   const metadata = evidence?.metadata ?? (yield* catalogMetadata());
-  if (metadata.relationships.get(sessionId)?.subject?.mode === "focus") return undefined;
+  if (metadata.focus.has(sessionId)) return undefined;
   const archive = yield* SessionArchiveStorage;
   const family = metadata.families.find((family) => familyMember(family, sessionId));
   const namespace = yield* archive
@@ -632,6 +631,7 @@ export const listing = Effect.fn("ProjectSessions.listing")(function* (
   );
   const unread = new Set(state.unreadSessionIds);
   const relationships = subjectRelationships(discovery.familyState);
+  const focus = focusSessionIds(discovery.familyState);
   const families = new Map(
     discovery.familyState.families.flatMap((family) =>
       familyMemberIds(family).map((id) => [id, family] as const),
@@ -660,8 +660,7 @@ export const listing = Effect.fn("ProjectSessions.listing")(function* (
   const resolutionLocations = new Map<string, ProjectSessionLocation>();
   const routes = new Map<string, ProjectSessionLocation>();
   for (const { sessionId } of discovery.roster) {
-    if (isCakeChatSessionId(sessionId) || relationships.get(sessionId)?.subject?.mode === "focus")
-      continue;
+    if (isCakeChatSessionId(sessionId) || focus.has(sessionId)) continue;
     const entry = discovery.archives.get(sessionId);
     const family = families.get(sessionId);
     const member = family && familyMember(family, sessionId);
@@ -964,6 +963,7 @@ const catalogEventForChange = Effect.fn("ProjectSessions.catalogEventForChange")
     change.projectPath === query.projectPath
   ) {
     const metadata = yield* catalogMetadata();
+    if (metadata.focus.has(change.sessionId)) return undefined;
     const state = yield* getState();
     const family = metadata.families.find((family) => familyMember(family, change.sessionId));
     if (family) {
