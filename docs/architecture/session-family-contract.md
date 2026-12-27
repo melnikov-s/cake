@@ -180,7 +180,7 @@ returns. Only consumed input IDs count when correlating a child's reply.
 
 Pi's settled final assistant entry supplies the source entry ID, including restart reconciliation.
 Cake generates the exact message reference and preserves it through classification,
-decision retention and notification admission. Artifact/link-only output never selects delivery mode.
+result retention and notification admission. Artifact/link-only output never selects delivery mode.
 Workers need not call sessions.reply to complete an obligation. A manual outcome can classify it;
 the application still supplies its final entry link. A legacy already-settled result with no captured
 entry identity retains its session link rather than inventing an exact message reference.
@@ -189,8 +189,8 @@ Direct questions remain immediate inputs. An explicit blocked report escalates e
 mode, after its executing turn settles; this is an actionable blocker, not an ordinary final completion.
 Failures, unexpected interruption and result-less stops retain factual handling under the selected mode.
 Requester stops, stop-all, queue withdrawal and bounded composer holds preserve existing behavior.
-Reply delivery does not also enqueue a later notification; retained review/merge/resolve decisions
-are independent metadata and never authorize action. Only correlated accepted inputs create obligations,
+Reply delivery does not also enqueue a later notification; a retained result never authorizes
+action. Only correlated accepted inputs create obligations,
 so later local user turns never spuriously notify a creator.
 
 Stable request/result/admission IDs, Pi consumption receipts and durable inbox receipts deduplicate
@@ -236,27 +236,25 @@ retries cannot duplicate handled results. Exact conversation history remains sol
 A permanent chat gets its pending reports again with the next user message.
 This does not reconstruct reports already removed by older admission-based delivery.
 
-### Workboard delivery and quiet decisions
+### Workboard delivery and retained results
 
 Default board delivery is defined above: explicit audience plus the unique root.
 Routine updates are passive; necessary assignments/blockers retain durable execution.
 The retired completion-grant mechanism contributes neither a second wake nor an
 execution budget. Board content and intake never expand user authorization.
 
-Separately, `completionInbox` retains ready/blocked/investigation results and pending
-review/merge/resolve/next-step decisions, scoped to the requesting conversation. Typed board
+Separately, `completionInbox` retains ready/blocked/investigation results, scoped to the
+requesting conversation, for delivery and the workflow list. Typed board
 results addressed to their parent participate even with no execution grant; broadcasts do not.
 Implicit unclassified answers are investigations; explicit completed reports or resultKind classify
-ready work, with merge suggestions only for ready isolated sessions. `sessions.completions`
-pages pending/deferred records; update changes only decision metadata, never executes actions
-or rearms notices.
+ready work.
 
 Sidebar Resolve, `sessions.resolve`, fork-and-resolve, to-do Done, working-directory Resolve,
 merge-and-resolve and auto-merge all use the same Project Session resolution authority. Only
 executing work in the target, a Session Family descendant, or a private worker blocks Resolve.
 Resolve never issues Stop. `sessions.resolve` runs in the backend, so Cake Chat and Project Chat
 can use it with no desktop window connected. A Project Chat can only target its own Project.
-Queue contents, incomplete handoffs and open review decisions do not
+Queue contents and incomplete handoffs do not
 veto the archive. Only the family root may move the family; Git landing and checkout retirement
 still have their separate admission and safety checks.
 
@@ -272,9 +270,9 @@ so another failure can safely retry from the same evidence. The write-ahead fenc
 withdrawn queue and its private workers from starting, in this process and after restart. The
 family root archive commits the whole family; restore does not make parked work runnable again.
 
-The archive also closes pending/deferred completion decisions for the resolved sessions as
-`handled`. That closes the decision, not its message delivery. Restoring does not reopen those
-decisions; new work reports with fresh identities. The auto-merge outcome line remains.
+The archive also marks the retained results of the resolved sessions as `closed`, so that they are
+not announced again. That does not cancel message delivery. Restoring does not reopen those
+results; new work reports with fresh identities. The auto-merge outcome line remains.
 
 A report reaches its recipient once per answer, not once per request turn. One answer can settle
 several request turns read into the same run (for example an assignment plus a steered "continue").
@@ -292,12 +290,12 @@ Settled turns and stale pass snapshots owe nothing. Other recipients, and messag
 read, keep their own delivery. The group is saved with the turn, so a restart between settlement and
 delivery changes nothing.
 
-`recordCompletion` atomically deduplicates the retained decision and, for notification mode or board results, its one-time coordinator
-digest. Reply mode retains decisions without a second quiet notice. Both ordinary Project Sessions and permanent chats attach at most twenty new result
+`recordCompletion` atomically deduplicates the retained result and, for notification mode or board results, its one-time coordinator
+digest. Reply mode retains results without a second quiet notice. Both ordinary Project Sessions and permanent chats attach at most twenty new result
 notices to the next real user input or batched turn. Linked reports retain exact references in the same group,
 not duplicate private reminders. The shared renderer displays compact status and result links alongside that user input without
 requiring an agent relay. Model-facing orientation asks it to answer the user first and explain
-results only when useful. Decisions survive delivery without repeated nags.
+results only when useful. Results survive delivery without repeated nags.
 Admission receipts prevent replay when accepted input outlives digest removal. No transcript
 is copied: full reports remain Pi-owned. Execution continuation is independent of this inbox.
 
@@ -338,7 +336,7 @@ Reply mode, direct questions and blockers remain immediate and are not batched.
 Global Cake Chat and permanent Project Chat share the result-delivery mechanism above, scoped
 to the requesting chat identity. Notification entries live in coordinatorDigest and are removed
 only after the next real user input or batched turn is durably accepted; admission receipts prevent replay.
-They carry compact status, classification, pending decisions and the exact resultMessageRef.
+They carry compact status, classification and the exact resultMessageRef.
 The shared transcript renders those lines as an application-owned Session results notice with
 clickable result links at user-input admission, even if the model produces no explanation.
 Only the model-facing orientation remains context; an agent relay is not required.
@@ -366,6 +364,9 @@ family children and each conversation's own temporary subagents in separate grou
 hidden unless delegated work is running, queued, or needs attention; idle sessions alone do
 not keep it visible. Sessions open through ordinary navigation; subagents use their owner's
 existing side-chat surface.
+
+Family storage version 13 drops the review decision on each retained result. A result that was
+handled or dismissed loads as `closed`, so an upgrade announces none of them again.
 
 Family storage version 11 adds optional delivery scan cursors and exact initial-assignment
 sequence identities. Older documents start discovery at sequence zero without rewriting

@@ -177,12 +177,7 @@ export const deliver = Effect.fn("SessionFamilies.deliverNotice")(function* (tur
       turn.sessionId,
     )
     .pipe(Effect.catch(() => Effect.succeed(undefined)));
-  yield* queueTurnCompletion(
-    turn,
-    undefined,
-    childSummary?.title,
-    childMember.workingDirectory !== senderMember.workingDirectory,
-  );
+  yield* queueTurnCompletion(turn, undefined, childSummary?.title);
 
   const missingResponse = turn.outcome === "complete";
   const text = encodeCrossSessionMessage(
@@ -406,7 +401,6 @@ const queueTurnCompletion = Effect.fn("SessionFamilies.queueTurnCompletion")(fun
   turn: FamilyTurn,
   spawn?: SpawnedSession,
   title?: string,
-  isolated = false,
   notify?: boolean,
 ) {
   const report = deliverableReport(turn);
@@ -436,7 +430,6 @@ const queueTurnCompletion = Effect.fn("SessionFamilies.queueTurnCompletion")(fun
         : (turn.landingHold ??
           report?.resultKind ??
           (report?.outcome === "completed" ? "ready" : "investigation")),
-    isolated: isolated || (spawn !== undefined && spawn.workingDirectory !== spawn.projectPath),
   });
 });
 
@@ -452,7 +445,7 @@ export const retainNotification = Effect.fn("SessionFamilies.retainNotification"
   );
   if (!current?.outcome) return;
   turn = current;
-  yield* queueTurnCompletion(turn, spawn, undefined, false, true);
+  yield* queueTurnCompletion(turn, spawn, undefined, true);
   const report = deliverableReport(turn);
   const remembered = digestReport(turn, report);
   yield* storage.digestNotice(turn.turnId, {
@@ -553,7 +546,7 @@ const deliverRequesterNotice = Effect.fn("SessionFamilies.deliverRequesterNotice
           ),
         )
       : false;
-  yield* queueTurnCompletion(turn, spawn, undefined, false, held ? false : undefined);
+  yield* queueTurnCompletion(turn, spawn, undefined, held ? false : undefined);
   const publishLaunch = spawn
     ? catalogs.publish({
         _tag: "ProjectSessionChanged",

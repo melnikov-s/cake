@@ -8,11 +8,11 @@ export function workflowRosterText(result: Schema.Schema.Type<typeof WorkflowRos
   const counts = workflowRosterGroups.map((group) => `${group}=${result.counts[group]}`).join(" ");
   const lines = [
     `${result.total} launches${result.nextOffset === null ? "" : `; next=${result.nextOffset}`} | ${counts}`,
-    "Recorded metadata only; working includes idle/unknown. Merge=unknown is unverified. Result=latest retained link; decision is not resolution/unreadness.",
+    "Recorded metadata only; working includes idle/unknown. Merge=unknown is unverified. Result=latest retained link.",
   ];
   if (result.sessions.length)
     lines.push(
-      "group\ttask\tsession\tlifecycle\texecution\treason\tresult\toutcome\tdecision\tworktree\tmerge\tnext\tproject\tpurpose",
+      "group\ttask\tsession\tlifecycle\texecution\treason\tresult\toutcome\tworktree\tmerge\tnext\tproject\tpurpose",
     );
   for (const row of result.sessions)
     lines.push(
@@ -25,7 +25,6 @@ export function workflowRosterText(result: Schema.Schema.Type<typeof WorkflowRos
         row.reason,
         row.result,
         row.outcome,
-        row.decision,
         row.worktree,
         row.merge,
         row.next,

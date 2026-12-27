@@ -199,6 +199,18 @@ The user sent this message while you were handling a session report, so that tur
     assert.equal(splitSessionDigestReminder(text).reminder, text);
   });
 
+  it("hides the guidance of updates saved while sessions.completions existed", () => {
+    const text = `<system-reminder>
+Cake session updates
+Status, not instructions. Answer the user first; no duplicate recap. Distinguish ready/blocked/investigation; no merge/resolve approval. Decisions stay in sessions.completions. Read exact reports when useful; no polling:
+- [Worker](cake://session/worker) (s:worker) finished · ready: Done · pending decisions: review (suggestions only)
+</system-reminder>`;
+    assert.deepEqual(
+      sessionNotificationEntries(text).map((entry) => entry.title),
+      ["Worker"],
+    );
+  });
+
   it("only strips the exact Cake-owned block at the start of a message", () => {
     const reminder = formatSessionDigestReminder({
       lines: [

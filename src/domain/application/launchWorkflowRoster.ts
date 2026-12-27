@@ -28,7 +28,7 @@ const meaningful = (title: string | undefined) =>
     : undefined;
 
 /** Deliberately does not use native catalog/preview APIs: even title discovery there
- * can open a transcript. Only launch/decision/lifecycle metadata and existing runtime facts
+ * can open a transcript. Only launch/result/lifecycle metadata and existing runtime facts
  * participate. Reading this projection never acquires a runtime or checks out Git. */
 export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster")(function* (
   input: AgentSessionListInput,
@@ -228,6 +228,10 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
           ? "none"
           : "unknown"
         : `${worktree.branch}:${worktree.state ?? "active"}${worktree.pendingStrategy ? `; pending-landing=${worktree.pendingStrategy}` : ""}${worktree.landedSourceCommit ? `; landed-source=${worktree.landedSourceCommit}` : ""}; head/dirty=unknown`;
+      const autoMerge = state.autoMergeRequests?.findLast(
+        (request) => request.sessionId === spawn.sessionId,
+      );
+      const autoMergeMessage = autoMerge?.outcome?.message ?? autoMerge?.message;
       const explicitUserRelationship = state.sessionPurposes?.some(
         (item) => item.sessionId === spawn.sessionId && item.purpose === "user",
       );
@@ -261,9 +265,15 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
         reason: reason ? brief(reason) : "-",
         result: completion?.resultMessageRef ?? "-",
         outcome: outcome ? brief(outcome) : "unknown",
-        decision: completion?.state ?? "unknown",
         worktree: worktreeFact,
-        merge: landed ? "already-landed" : spawn.landingHold ? "held-for-agent-review" : "unknown",
+        merge:
+          [
+            landed ? "already-landed" : spawn.landingHold ? "held-for-agent-review" : undefined,
+            autoMerge &&
+              `auto-merge ${autoMerge.state}${autoMergeMessage ? `: ${brief(autoMergeMessage)}` : ""}`,
+          ]
+            .filter(Boolean)
+            .join("; ") || "unknown",
         next,
         date:
           [report?.reportedAt ?? "", completion?.reportedAt ?? "", spawn.launchedAt ?? ""]

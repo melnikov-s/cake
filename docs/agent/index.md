@@ -12,7 +12,7 @@ Read only the relevant guide or section. Each guide keeps common rules near the 
 | Launch private investigators or operational workers      | [Workers](delegation.md)          |
 | Children, family coordination, Workboard                 | [Families](workgroups.md)         |
 | Delivery modes, replies, batches, requested check-ins    | [Delivery](communication.md)      |
-| Reports and user review decisions                        | [Reports](reports.md)             |
+| Reports and results of launched sessions                 | [Reports](reports.md)             |
 | Track work, attention, snooze, reconciliation            | [To-dos](chat-todos.md)           |
 | Messages, attachments, memory, compaction                | [History](session-history.md)     |
 | Settings, lasting instructions, voice, themes            | [Settings](settings.md)           |

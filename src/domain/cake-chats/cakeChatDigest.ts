@@ -41,7 +41,7 @@ export const prepareUserMessage = Effect.fn("CakeChatDigest.prepareUserMessage")
     lines: items.map((item) => {
       const completion = state.completionInbox?.find((entry) => entry.id === item.id);
       // Release can precede a quiet batch. Keep the report, not a stale review request.
-      const released = completion?.kind === "agent-review" && completion.state === "handled";
+      const released = completion?.kind === "agent-review" && completion.closed;
       return {
         reference: sessionReference(item.sessionId, knownIds),
         sessionId: item.sessionId,
@@ -52,7 +52,6 @@ export const prepareUserMessage = Effect.fn("CakeChatDigest.prepareUserMessage")
         resultMessageRef: item.resultMessageRef,
         references: completion?.references,
         kind: released ? undefined : completion?.kind,
-        decisions: released ? undefined : completion?.decisions,
       };
     }),
     receiptIds: items.map((item) => item.id),

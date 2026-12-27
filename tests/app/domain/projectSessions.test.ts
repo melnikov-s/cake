@@ -558,7 +558,6 @@ const makeLayer = (
       updateBoardDelivery: () => Effect.void,
       setBoardDeliveryPaused: () => Effect.void,
       recordCompletion: () => Effect.void,
-      updateCompletion: () => Effect.void,
       closeResolvedCompletions: () => Effect.void,
       list: () => Effect.succeed(family ? [family] : []),
       familyForMember: (sessionId) =>
@@ -7899,7 +7898,7 @@ describe("Project Sessions domain", () => {
     );
   });
 
-  describe("resolution closes reported decisions", () => {
+  describe("resolution closes reported results", () => {
     const coordinator = projectChatSessionId("/project");
     const report = (sessionId: string, id: string, entry = "final") =>
       completionInbox.queue({
@@ -7912,56 +7911,44 @@ describe("Project Sessions domain", () => {
         reportedAt: "2026-01-01T00:00:00.000Z",
         status: "completed",
         kind: "ready",
-        isolated: true,
       });
     const open = Effect.gen(function* () {
       const state = yield* (yield* SessionFamilyStorage).state();
       return {
-        decisions: (yield* completionInbox.list(coordinator)).items.map(
-          (item) => `${item.sessionId}:${item.decisions.join("/")}`,
+        results: (state.completionInbox ?? []).flatMap((item) =>
+          item.closed ? [] : [item.sessionId],
         ),
         digest: (state.coordinatorDigest ?? []).map((item) => item.sessionId),
       };
     });
 
     it.effect(
-      "the landing resolution (auto-merge, merge-and-resolve) leaves no pending decision; restore keeps them closed",
+      "the landing resolution (auto-merge, merge-and-resolve) closes the result; restore keeps it closed",
       () =>
         Effect.gen(function* () {
           yield* report("worktree-1", "turn-1");
           yield* report("other-1", "turn-other");
           assert.deepEqual(yield* open, {
-            decisions: [
-              "worktree-1:review/merge/resolve/next-step",
-              "other-1:review/merge/resolve/next-step",
-            ],
+            results: ["worktree-1", "other-1"],
             digest: ["worktree-1", "other-1"],
           });
           // WorktreeLandingCompletion resolves landed work through exactly this operation.
           const result = yield* projectSessionLifecycle.resolveWorkingDirectory("/worktree");
           assert.deepEqual(result.resolvedSessionIds, ["worktree-1"]);
           const afterResolve = {
-            decisions: ["other-1:review/merge/resolve/next-step"],
+            results: ["other-1"],
             digest: ["other-1"],
           };
           assert.deepEqual(yield* open, afterResolve);
-          const storage = yield* SessionFamilyStorage;
-          assert.equal(
-            (yield* storage.state()).completionInbox?.find((item) => item.id === "turn-1")?.state,
-            "handled",
-          );
-          // Restoring reopens the conversation, not decisions about already-landed work.
+          // Restoring reopens the conversation, not results of already-landed work.
           yield* projectSessionLifecycle.restore({
             sessionId: "worktree-1",
             workingDirectory: "/worktree",
           });
           assert.deepEqual(yield* open, afterResolve);
-          // Work after the restore reports with fresh decisions.
+          // Work after the restore reports a new result.
           yield* report("worktree-1", "turn-2", "after-restore");
-          assert.deepEqual((yield* open).decisions, [
-            "other-1:review/merge/resolve/next-step",
-            "worktree-1:review/merge/resolve/next-step",
-          ]);
+          assert.deepEqual((yield* open).results, ["other-1", "worktree-1"]);
         }).pipe(
           Effect.provide(
             Layer.merge(
@@ -7984,7 +7971,7 @@ describe("Project Sessions domain", () => {
         ),
     );
 
-    it.effect("sessions.resolve on a family root closes every member's decisions", () =>
+    it.effect("sessions.resolve on a family root closes every member's results", () =>
       Effect.gen(function* () {
         const storage = yield* SessionFamilyStorage;
         yield* storage.addChild({
@@ -7999,9 +7986,8 @@ describe("Project Sessions domain", () => {
         });
         yield* report("parent", "parent-turn");
         yield* report("child", "child-turn");
-        yield* storage.updateCompletion(coordinator, "child-turn", "deferred");
         yield* projectSessionLifecycle.resolve({ sessionId: "parent" });
-        assert.deepEqual(yield* open, { decisions: [], digest: [] });
+        assert.deepEqual(yield* open, { results: [], digest: [] });
       }).pipe(Effect.provide(Layer.merge(makeLayer(), familyStorageHarness().layer))),
     );
   });

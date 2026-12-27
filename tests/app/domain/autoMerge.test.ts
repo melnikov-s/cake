@@ -1066,7 +1066,6 @@ it.effect(
       yield* report(target, { ...readiness, readyToMerge: false });
       yield* (yield* ownerTurnHooks()).onTurnSettled(taskAnswer);
       yield* retainNotification((yield* storage.state()).turns[0]!);
-      yield* storage.updateCompletion(launchTurn.senderSessionId, launchTurn.turnId, "handled");
       yield* Effect.gen(function* () {
         const restarted = yield* SessionFamilyStorage;
         yield* setEnabled("/project", false);
@@ -1119,7 +1118,7 @@ it.effect(
 );
 
 it.effect.each(["missing", "revoked"] as const)(
-  "completion with %s readiness explains why it won't auto-merge, even after a report is handled",
+  "completion with %s readiness explains why it won't auto-merge",
   (readinessState) => {
     const test = fixture();
     return Effect.gen(function* () {
@@ -1134,7 +1133,6 @@ it.effect.each(["missing", "revoked"] as const)(
       yield* (yield* ownerTurnHooks()).onTurnSettled(taskAnswer);
       yield* runPass();
       yield* retainNotification((yield* storage.state()).turns[0]!);
-      yield* storage.updateCompletion(launchTurn.senderSessionId, launchTurn.turnId, "handled");
       yield* test.reconcile;
       expect((yield* requests).some((item) => item.readyToMerge)).toBe(false);
       expect(yield* tracked).toMatchObject({
@@ -1145,7 +1143,6 @@ it.effect.each(["missing", "revoked"] as const)(
             : "No validated merge readiness was declared",
         ),
       });
-      expect((yield* storage.state()).completionInbox?.[0]?.state).toBe("handled");
       expect(test.events).toEqual([]);
     }).pipe(Effect.provide(test.layer));
   },

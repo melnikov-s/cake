@@ -218,7 +218,6 @@ describe("exact response presentation", () => {
       sessionId: source.getSessionId(),
       status: "completed" as const,
       kind: "ready" as const,
-      decisions: ["review"] as const,
     };
     const parent = SessionManager.inMemory("/project");
     // Historical running-only inputs must not become an empty disclosure or context pill.

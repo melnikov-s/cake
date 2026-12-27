@@ -16,7 +16,6 @@ import {
   PendingReportAcknowledge,
   PendingReportRead,
 } from "../../contracts/conversations/pending-report";
-import { CompletionInboxUpdate } from "../../contracts/conversations/completion-inbox";
 import { NoticeDeliveryRetry } from "../../contracts/session-families/session-family-document";
 import { compactDiscoveryGuidance } from "../../contracts/agent/discovery-result-text";
 import { AgentListInput } from "../../contracts/agent/agent-list-data";
@@ -138,28 +137,6 @@ export function createSessionFamilyOperations(
       result:
         "Durable handling receipt anchored to existing assistant text; retries are idempotent.",
       execute: invokeAppControl("sessions.reports.acknowledge"),
-    },
-    {
-      command: "sessions.completions",
-      requires: "invokeAppControl",
-      topic: "sessions",
-      summary: "List pending completion decisions",
-      inputSchema: AgentListInput,
-      examples: [{ input: {} }],
-      result:
-        "At most fifty own ready, blocked or investigation results with pending decisions; listing starts no work.",
-      execute: invokeAppControl("sessions.completions"),
-    },
-    {
-      command: "sessions.completions.update",
-      requires: "invokeAppControl",
-      topic: "sessions",
-      summary: "Record user decision; no lifecycle action",
-      inputSchema: CompletionInboxUpdate,
-      examples: [{ input: { id: "completion-id", state: "deferred" } }],
-      result:
-        "Updated own inbox metadata. Completion and notice delivery are not action authorization.",
-      execute: invokeAppControl("sessions.completions.update"),
     },
     {
       command: "sessions.create-child",

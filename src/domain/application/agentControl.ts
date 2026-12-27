@@ -74,7 +74,6 @@ import {
 import { readProjectIconFile, summarizeProjectIconSettings } from "../projects/projectIconFile";
 import * as agentSettings from "./agentSettings";
 import * as pendingReports from "../conversations/pendingReports";
-import * as completionInbox from "../conversations/completionInbox";
 import * as noticeDeliveryRecovery from "../session-families/noticeDeliveryRecovery";
 import * as agentSessionMessaging from "./agentSessionMessaging";
 import * as scheduledMessageControl from "../scheduled-messages/scheduledMessageControl";
@@ -719,20 +718,6 @@ export const invoke: (
             ok: true,
             command,
             ...(yield* noticeDeliveryRecovery.retry(caller.sessionId, invocation.arguments)),
-          });
-        case "sessions.completions":
-          if (!caller) return fail("Completions require an actual calling Session.");
-          return toJsonValue({
-            ok: true,
-            command,
-            ...(yield* completionInbox.list(caller.sessionId, invocation.arguments)),
-          });
-        case "sessions.completions.update":
-          if (!caller) return fail("Completions require an actual calling Session.");
-          return toJsonValue({
-            ok: true,
-            command,
-            ...(yield* completionInbox.update(caller.sessionId, invocation.arguments)),
           });
         case "sessions.compact":
         case "sessions.compact-batch":

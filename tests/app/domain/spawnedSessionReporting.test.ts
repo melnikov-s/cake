@@ -20,7 +20,6 @@ import { Deferred, Effect, Fiber, Layer, Queue, Schema, Stream } from "effect";
 import * as TestClock from "effect/testing/TestClock";
 import { describe } from "vitest";
 import * as boards from "../../../src/domain/artifacts/messageBoards";
-import * as completionInbox from "../../../src/domain/conversations/completionInbox";
 import * as families from "../../../src/domain/session-families/sessionFamilies";
 import * as agentControl from "../../../src/domain/application/agentControl";
 import { NOTICE_DELIVERY_MAX_FAILURES } from "../../../src/contracts/session-families/session-family-document";
@@ -1144,15 +1143,15 @@ it.effect.each(["notification", "reply", "blocked", "human request", "human revi
             }
             assert.equal(current.completionReviews, undefined);
             assert.equal(state.spawnedSessions[0]?.landingHold, "agent-review");
-            const [item] = (yield* completionInbox.list(owner)).items;
+            const item = state.completionInbox?.find(
+              (entry) => entry.coordinatorSessionId === owner,
+            );
             assert.equal(item?.resultMessageRef, messageReference(sessionId, "final"));
             if (scenario === "blocked") {
               assert.equal(item?.kind, "blocked");
-              assert.deepEqual(item.decisions, ["next-step"]);
               return;
             }
             assert.equal(item?.kind, "agent-review");
-            assert.deepEqual(item.decisions, ["review"]);
             if (attention) {
               assert.equal(current.attentionReason, "Choose the deployment region.");
               assert.equal(state.deferredReferences?.[0]?.attentionTodoId, todo.id);
@@ -1186,7 +1185,7 @@ it.effect.each(["notification", "reply", "blocked", "human request", "human revi
                 "Next question",
               );
               assert.ok(batch.text.includes(messageReference(sessionId, "final")));
-              assert.doesNotMatch(batch.text, /agent-review|pending decisions/);
+              assert.doesNotMatch(batch.text, /agent-review/);
               assert.deepEqual(
                 batch.sessionReports.map(({ ref, sessionId: from, text }) => [ref, from, text]),
                 [
@@ -2350,7 +2349,7 @@ describe("automatic spawned-session reporting", () => {
     });
 
   it.effect(
-    "Workboard status owns the only notice while completion decisions remain available",
+    "Workboard status owns the only notice for a retained result, until its session is resolved",
     () =>
       Effect.gen(function* () {
         const f = yield* fixture();
@@ -2360,7 +2359,7 @@ describe("automatic spawned-session reporting", () => {
             yield* boardResult("worker-a");
             yield* boardResult("worker-b", "blocker");
             assert.deepEqual((yield* f.storage.state()).turns, []);
-            assert.equal((yield* completionInbox.list(parentId)).items.length, 2);
+            assert.equal((yield* f.storage.state()).completionInbox?.length, 2);
             yield* sessionChats.deliver(
               {
                 sessionId: parentId,
@@ -2379,18 +2378,12 @@ describe("automatic spawned-session reporting", () => {
               ["blocker", "completion"],
             );
             assert.equal(status.entries[1]?.resultKind, "ready");
-            assert.deepEqual((yield* completionInbox.list(parentId)).items[0]?.decisions, [
-              "review",
-              "merge",
-              "resolve",
-              "next-step",
-            ]);
             assert.deepEqual((yield* f.storage.state()).coordinatorDigest ?? [], []);
-            assert.equal((yield* completionInbox.list(parentId)).total, 2);
-            const first = (yield* completionInbox.list(parentId)).items[0]!;
-            yield* completionInbox.update("other-recipient", { id: first.id, state: "dismissed" });
-            assert.equal((yield* completionInbox.list(parentId)).items[0]?.state, "pending");
-            yield* completionInbox.update(parentId, { id: first.id, state: "deferred" });
+            yield* f.storage.closeResolvedCompletions(["worker-a"]);
+            assert.deepEqual(
+              (yield* boards.readNew(parentId, {}, true)).entries.map((entry) => entry.event),
+              ["blocker"],
+            );
             yield* sessionChats.deliver(
               {
                 sessionId: parentId,
@@ -2402,7 +2395,7 @@ describe("automatic spawned-session reporting", () => {
             );
             while (f.transcript.length < 2) yield* Effect.yieldNow;
             assert.equal(f.transcript[1], "Next question");
-            assert.equal((yield* completionInbox.list(parentId)).items[0]?.state, "deferred");
+            assert.equal((yield* f.storage.state()).completionInbox?.length, 2);
           }).pipe(
             Effect.provide(fakeTaskInputStorage({ isRecipient: () => Effect.succeed(false) })),
           ),
@@ -2991,7 +2984,7 @@ describe("automatic spawned-session reporting", () => {
               messageReference(created.sessionId, "final-evidence"),
             );
             yield* sessionFamilyCompletion.deliver(turn);
-            const { items: inbox } = yield* completionInbox.list(CAKE_CHAT_SESSION_ID);
+            const inbox = (yield* f.storage.state()).completionInbox ?? [];
             assert.equal(
               inbox[0]?.resultMessageRef,
               messageReference(created.sessionId, "final-evidence"),
@@ -3411,7 +3404,7 @@ describe("automatic spawned-session reporting", () => {
                 : null),
             });
             yield* sessionFamilyCompletion.deliver(yield* onlyTurn());
-            const { items } = yield* completionInbox.list(CAKE_CHAT_SESSION_ID);
+            const items = (yield* f.storage.state()).completionInbox ?? [];
             assert.equal(items[0]?.kind, "blocked");
             assert.equal(items[0]?.resultMessageRef, undefined);
             assert.equal(items[0]?.resultText, undefined);
@@ -4051,7 +4044,7 @@ describe("automatic spawned-session reporting", () => {
             assert.match(message?.text ?? "", /— blocked/);
             const state = yield* f.storage.state();
             assert.equal(state.coordinatorDigest?.length ?? 0, 0);
-            assert.deepEqual(state.completionInbox?.[0]?.decisions, ["next-step"]);
+            assert.equal(state.completionInbox?.[0]?.kind, "blocked");
             assert.equal(state.spawnedSessions[0]?.lastReport?.status, "blocked");
           }),
         );

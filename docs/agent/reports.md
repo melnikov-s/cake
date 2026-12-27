@@ -10,11 +10,9 @@ sessions.reports lists pending private reports; .read pages text (totalChars, ne
 Acknowledgment attests persisted visible text, not semantic adequacy. Never acknowledge planned prose, intake, tool receipts or unrelated answers. Dismiss only when the user says so; interruption leaves obligations pending. Listing/reading does not handle reports; linked originals remain unread until inspected.
 Quiet reports remain pending independently of Pi admission; visible communication alone does not mark them handled automatically. Later real user turns carry bounded reminders. Worker history stays with Pi.
 
-## Project Session decisions
+## Results of sessions you launched
 
-sessions.completions records Project Session review decisions; .update does not merge/resolve.
-Page metadata with offset/limit/query. Record the user's pending/deferred/handled/dismissed choice only after their decision; do not rearm notifications or treat completion as approval.
-Use sessions.list projection:workflow for launch roster; read reports directly rather than waking their producer. Unknown readiness is not merge readiness.
+Use sessions.list projection:workflow for the launch roster, with each latest result and auto-merge status. Read reports directly rather than waking their producer. A finished session is not approval to merge or resolve, and unknown readiness is not merge readiness. Track a result the user wants to return to as a [to-do](chat-todos.md).
 
 ## Auto-merge readiness
 

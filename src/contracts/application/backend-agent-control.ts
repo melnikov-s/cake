@@ -8,7 +8,6 @@ import {
   SessionToolPruneInput,
 } from "../project-sessions/session-compaction";
 import { PendingReportAcknowledge, PendingReportRead } from "../conversations/pending-report";
-import { CompletionInboxUpdate } from "../conversations/completion-inbox";
 import { NoticeDeliveryRetry } from "../session-families/session-family-document";
 import { ResultDelivery } from "../conversations/result-delivery";
 import { Schema } from "effect";
@@ -135,8 +134,6 @@ export const BackendAgentInvocation = Schema.Union([
   operation("sessions.reports", AgentListInput),
   operation("sessions.reports.read", PendingReportRead),
   operation("sessions.reports.acknowledge", PendingReportAcknowledge),
-  operation("sessions.completions", AgentListInput),
-  operation("sessions.completions.update", CompletionInboxUpdate),
   operation("sessions.deliveries", AgentListInput),
   operation("sessions.deliveries.retry", NoticeDeliveryRetry),
   operation("sessions.thread", Schema.Struct({ threadId: Schema.optionalKey(id) })),
@@ -185,8 +182,6 @@ export const backendAgentCommands: ReadonlySet<string> = new Set([
   "sessions.reports",
   "sessions.reports.read",
   "sessions.reports.acknowledge",
-  "sessions.completions",
-  "sessions.completions.update",
   "sessions.deliveries",
   "sessions.deliveries.retry",
   "sessions.schedule",

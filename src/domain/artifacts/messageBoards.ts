@@ -244,7 +244,7 @@ export const readNew = Effect.fn("MessageBoards.readNew")(function* (
       if (
         result.coordinatorSessionId === sessionId &&
         result.id.startsWith(`board:${id}:`) &&
-        result.state !== "pending"
+        result.closed
       )
         seen.add(Number(result.id.split(":").at(-1)));
     }

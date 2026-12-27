@@ -268,28 +268,6 @@ const definitions = [
     },
   },
   {
-    command: "sessions.completions",
-    scope: "global",
-    discovery: {
-      topic: "sessions",
-      summary: "List pending completion decisions",
-      guidance: [
-        "Up to 50 pending/deferred items for this caller. Notifications batch passively; reply queues continuation without duplicate notice. Completion is not mutation/merge approval.",
-      ],
-    },
-  },
-  {
-    command: "sessions.completions.update",
-    scope: "global",
-    discovery: {
-      topic: "sessions",
-      summary: "Record user decision; no lifecycle action",
-      guidance: [
-        "Use after the user makes or defers a decision. Do not mark handled merely because a session finished or its notice was shown. This changes only inbox metadata and never rearms a notification.",
-      ],
-    },
-  },
-  {
     command: "sessions.send",
     scope: "global",
     discovery: {

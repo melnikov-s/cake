@@ -129,7 +129,6 @@ it.each(["receipt", "digest"] as const)(
                     summary: "Ready for review",
                     status: "completed",
                     kind: "ready",
-                    decisions: ["review"],
                     resultMessageRef: ref,
                   },
                 ],

@@ -16,5 +16,5 @@ Compact listings use tab-separated rows: 1/0 booleans, - absent, JSON-quoted spe
 ## Interpret estimates
 
 Context/cache estimates are advisory, not billing or hit/miss proof; never wake a session just for size. Tokens estimate active visible context, not lifetime history. age is model activity, not mtime; ttl can be unknown/elapsed.
-Lifecycle, execution outcome and user review decisions are independent. Workflow labels/landing checkpoints are retained facts; Git dirty/head/readiness is not freshly verified.
+Lifecycle and execution outcome are independent. Workflow labels/landing checkpoints are retained facts; Git dirty/head/readiness is not freshly verified.
 [Discovery details](session-discovery-details.md) explains pagination, workflow groups and estimate sources. [Delivery](communication.md) explains receipt semantics.

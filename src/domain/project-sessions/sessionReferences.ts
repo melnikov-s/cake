@@ -256,7 +256,7 @@ export const project = Effect.fn("SessionReferences.project")(function* (
   const roster =
     ids &&
     command &&
-    /^(boards\.|sessions\.(create-child|list-family|completions|send-batch|reply)$)/.test(command)
+    /^(boards\.|sessions\.(create-child|list-family|send-batch|reply)$)/.test(command)
       ? yield* Effect.tryPromise(() => ids()).pipe(Effect.catch(() => Effect.succeed(undefined)))
       : undefined;
   return projectSessionReferences(value, roster);

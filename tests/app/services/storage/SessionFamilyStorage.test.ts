@@ -193,7 +193,7 @@ describe("SessionFamilyStorage", () => {
           (yield* storage.state()).boardDeliveries?.map((item) => item.status),
           ["pending", "canceled"],
         );
-        assert.equal(JSON.parse(files.get("state/session-families.json")!).version, 12);
+        assert.equal(JSON.parse(files.get("state/session-families.json")!).version, 13);
       }).pipe(Effect.provide(familyStorageHarness(files).layer));
     },
   );
@@ -218,9 +218,7 @@ describe("SessionFamilyStorage", () => {
         yield* storage.recordCompletion(
           {
             ...digest,
-            state: "pending",
             kind: "ready",
-            decisions: ["review"],
             resultMessageRef: "cake://session/child?message=exact",
           },
           digest,
@@ -298,7 +296,7 @@ describe("SessionFamilyStorage", () => {
         assert.equal(reopened.turns.length, modes.length);
         assert.equal(reopened.turns[0]?.deliveryTurnId, "stable-admission");
         assert.deepEqual(reopened.coordinatorDigest, [digest]);
-        assert.equal(JSON.parse(files.get("state/session-families.json")!).version, 12);
+        assert.equal(JSON.parse(files.get("state/session-families.json")!).version, 13);
         assert.ok(
           !JSON.stringify(
             JSON.parse(files.get("state/session-families.json")!).data.turns,
@@ -477,7 +475,7 @@ describe("SessionFamilyStorage", () => {
         yield* storage.settleTurn("turn", "complete");
         const persisted = JSON.parse(files.get("state/session-families.json") ?? "{}");
         assert.deepEqual(persisted, {
-          version: 12,
+          version: 13,
           data: {
             families: [
               {
@@ -506,7 +504,7 @@ describe("SessionFamilyStorage", () => {
       yield* storage.settleTurn("turn", "complete");
       assert.deepEqual((yield* storage.state()).turns, []);
       assert.equal((yield* storage.list()).length, 1);
-      assert.equal(JSON.parse(files.get("state/session-families.json") ?? "{}").version, 12);
+      assert.equal(JSON.parse(files.get("state/session-families.json") ?? "{}").version, 13);
     }).pipe(Effect.provide(familyStorageHarness(files).layer));
   });
 

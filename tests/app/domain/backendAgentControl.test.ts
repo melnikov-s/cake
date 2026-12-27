@@ -3905,7 +3905,7 @@ it.effect(
       });
       const workflow = yield* invoke("sessions.list", { projection: "workflow" });
       expect(workflow.text).toContain(
-        `working\tFix the login page\tcake://session/${target}\topen\tunknown\t-\t-\tunknown\tunknown\tnone\tunknown\tinspect; readiness unknown\t/project\t`,
+        `working\tFix the login page\tcake://session/${target}\topen\tunknown\t-\t-\tunknown\tnone\tunknown\tinspect; readiness unknown\t/project\t`,
       );
       expect(workflow.text).toContain(
         `working\t${derived}\tcake://session/${fourth}\topen\tcompleted\t-\t-\tThe header is fixed\t`,
@@ -4595,8 +4595,6 @@ it.effect(
           summary: "Investigation finished",
           resultMessageRef: messageReference(third, "result"),
           kind: "investigation",
-          state: "pending",
-          decisions: ["review", "next-step"],
         });
       const before = yield* storage.state();
       const invoke = yield* batchRegistry(f);
@@ -4606,7 +4604,7 @@ it.effect(
       expect(text).toContain("Retained launch label");
       expect(text).toContain("Unnamed task (title unknown)");
       expect(text).toContain(
-        `working\tInspect auth routing\tcake://session/${third}\topen\tcompleted\t-\t${messageReference(third, "result")}\tInvestigation finished\tpending`,
+        `working\tInspect auth routing\tcake://session/${third}\topen\tcompleted\t-\t${messageReference(third, "result")}\tInvestigation finished\t`,
       );
       expect(text).not.toContain("New session");
       expect(text).toContain("Repair launch roster");
@@ -4946,7 +4944,7 @@ it.effect(
 );
 
 it.effect(
-  "workflow roster separates execution done, lifecycle resolution, and handled review decisions",
+  "workflow roster separates execution done, lifecycle resolution, and auto-merge readiness",
   () =>
     Effect.gen(function* () {
       const f = yield* fixture();
@@ -4971,8 +4969,18 @@ it.effect(
         summary: "Tests passed; review requested",
         reportedAt: "2026-01-02",
         kind: "ready",
-        state: "handled",
-        decisions: ["review", "merge", "resolve"],
+      });
+      yield* storage.recordAutoMerge({
+        id: "ready",
+        sessionId: third,
+        workspacePath: "/project",
+        projectPath: "/project",
+        epoch: "",
+        runId: "run",
+        commit: "commit",
+        state: "pending",
+        message: "Waiting for task completion",
+        readyToMerge: true,
       });
       f.resolve();
       const current = yield* f.directText(
@@ -4987,7 +4995,9 @@ it.effect(
       expect(current).toContain(
         `ready-for-review\tExplicit ready result\tcake://session/${third}\topen\tcompleted`,
       );
-      expect(current).toContain("\thandled\tnone\tunknown\treview result; merge readiness unknown");
+      expect(current).toContain(
+        "\tnone\tauto-merge pending: Waiting for task completion\treview result; merge readiness unknown",
+      );
       expect(current).not.toContain("Resolved task");
       expect(current).toContain("2 launches");
       expect(current).not.toContain("resolved=");

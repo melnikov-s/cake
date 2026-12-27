@@ -14,10 +14,7 @@ import {
   type ReportHandlingReceipt,
 } from "../../contracts/conversations/pending-report";
 import type { BoardDelivery } from "../../contracts/artifacts/board-delivery";
-import type {
-  CompletionInboxItem,
-  CompletionDecisionState,
-} from "../../contracts/conversations/completion-inbox";
+import type { CompletionInboxItem } from "../../contracts/conversations/completion-inbox";
 import {
   strongestResultDelivery,
   type ResultDelivery,
@@ -135,13 +132,8 @@ export class SessionFamilyStorage extends Context.Service<
       item: CompletionInboxItem,
       digest?: CoordinatorDigestItem,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
-    readonly updateCompletion: (
-      sessionId: string,
-      id: string,
-      state: CompletionDecisionState,
-    ) => Effect.Effect<void, SessionFamilyStorageError>;
-    /** Resolution supersedes every open decision these sessions reported, with its digest line.
-     * Restoring never reopens them: later work reports again with fresh decisions. */
+    /** Resolution closes every result these sessions reported, with its digest line.
+     * Restoring never reopens them: later work reports a new result. */
     readonly closeResolvedCompletions: (
       sessionIds: ReadonlyArray<string>,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
@@ -1009,7 +1001,7 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         (item: CompletionInboxItem, digest?: CoordinatorDigestItem) =>
           update((document) => {
             // A delivery pass can outlive the source or recipient's Resolve.
-            // Its retained turn is not permission to recreate a decision or wake.
+            // Its retained turn is not permission to recreate a result or wake.
             if (document.retainedResolution?.turns.some((turn) => turn.turnId === item.id))
               return document;
             const inbox = document.completionInbox ?? [];
@@ -1046,21 +1038,6 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
             };
           }),
       );
-      const updateCompletion = Effect.fn("SessionFamilyStorage.updateCompletion")(
-        (sessionId: string, id: string, state: CompletionDecisionState) =>
-          update((document) => ({
-            ...document,
-            completionInbox: (document.completionInbox ?? []).map((item) =>
-              item.id === id && item.coordinatorSessionId === sessionId ? { ...item, state } : item,
-            ),
-            coordinatorDigest:
-              state === "pending"
-                ? document.coordinatorDigest
-                : document.coordinatorDigest?.filter(
-                    (item) => item.id !== id || item.coordinatorSessionId !== sessionId,
-                  ),
-          })),
-      );
       const closeResolvedCompletions = Effect.fn("SessionFamilyStorage.closeResolvedCompletions")(
         (sessionIds: ReadonlyArray<string>) =>
           update((current) => {
@@ -1069,19 +1046,15 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
             );
             const closed = new Set(
               (document.completionInbox ?? [])
-                .filter(
-                  (item) =>
-                    sessionIds.includes(item.sessionId) &&
-                    (item.state === "pending" || item.state === "deferred"),
-                )
+                .filter((item) => sessionIds.includes(item.sessionId) && !item.closed)
                 .map((item) => item.id),
             );
             if (!closed.size) return document;
-            // Same effect as handling each decision; the auto-merge outcome line stays.
+            // The auto-merge outcome line stays.
             return {
               ...document,
               completionInbox: document.completionInbox?.map((item) =>
-                closed.has(item.id) ? { ...item, state: "handled" as const } : item,
+                closed.has(item.id) ? { ...item, closed: true } : item,
               ),
               coordinatorDigest: document.coordinatorDigest?.filter((item) => !closed.has(item.id)),
             };
@@ -1313,9 +1286,8 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
             completionInbox: (document.completionInbox ?? []).map((item) =>
               item.sessionId === sessionId &&
               item.coordinatorSessionId === projectChatId &&
-              item.kind === "agent-review" &&
-              (item.state === "pending" || item.state === "deferred")
-                ? { ...item, state: "handled" as const }
+              item.kind === "agent-review"
+                ? { ...item, closed: true }
                 : item,
             ),
           };
@@ -1673,11 +1645,7 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
             );
             const closing = new Set(
               (document.completionInbox ?? [])
-                .filter(
-                  (item) =>
-                    ids.has(item.sessionId) &&
-                    (item.state === "pending" || item.state === "deferred"),
-                )
+                .filter((item) => ids.has(item.sessionId) && !item.closed)
                 .map((item) => item.id),
             );
             const digest = (document.coordinatorDigest ?? []).filter(
@@ -2296,7 +2264,6 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         updateAutoMerge,
         invalidateAutoMerge,
         recordCompletion,
-        updateCompletion,
         closeResolvedCompletions,
         list,
         familyForMember,

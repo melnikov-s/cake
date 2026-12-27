@@ -39,7 +39,6 @@ export function pendingIncomingParts(document: SessionFamilyDocument, sessionId:
             resultMessageRef: item.resultMessageRef,
             references: completion?.references,
             kind: completion?.kind,
-            decisions: completion?.decisions,
           },
         ],
         receiptIds: [item.id],

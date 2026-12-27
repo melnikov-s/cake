@@ -1,16 +1,7 @@
-import { AutoMergeRequest } from "../worktrees/auto-merge";
 import { MessageReference } from "./message-reference";
 import { Schema } from "effect";
 
 const CompletionKind = Schema.Literals(["ready", "blocked", "investigation", "agent-review"]);
-export const CompletionDecisionState = Schema.Literals([
-  "pending",
-  "deferred",
-  "handled",
-  "dismissed",
-]);
-export type CompletionDecisionState = typeof CompletionDecisionState.Type;
-const CompletionDecision = Schema.Literals(["review", "merge", "resolve", "next-step"]);
 export const CompletionInboxItem = Schema.Struct({
   id: Schema.String,
   coordinatorSessionId: Schema.String,
@@ -23,13 +14,7 @@ export const CompletionInboxItem = Schema.Struct({
   summary: Schema.String.check(Schema.isMaxLength(500)),
   reportedAt: Schema.String,
   kind: CompletionKind,
-  decisions: Schema.Array(CompletionDecision),
-  state: CompletionDecisionState,
-  autoMerge: Schema.optionalKey(AutoMergeRequest),
+  /** The session was resolved or its review released, so this result must not be announced again. */
+  closed: Schema.optionalKey(Schema.Boolean),
 });
 export interface CompletionInboxItem extends Schema.Schema.Type<typeof CompletionInboxItem> {}
-export const CompletionInboxUpdate = Schema.Struct({
-  id: Schema.String,
-  state: CompletionDecisionState,
-});
-export interface CompletionInboxUpdate extends Schema.Schema.Type<typeof CompletionInboxUpdate> {}

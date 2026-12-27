@@ -106,8 +106,7 @@ function largeFamilies(project: string, sizes: LargeStateSizes, parked: string) 
       summary: `Result ${index}. ${"The reported outcome of the work. ".repeat(10)}`,
       reportedAt: timestamp,
       kind: "ready",
-      decisions: ["review", "resolve", "next-step"],
-      state: "handled",
+      closed: true,
     })),
     boardDeliveries: Array.from({ length: sizes.boardDeliveries }, (_, index) => ({
       boardId: `board-${index % 200}`,

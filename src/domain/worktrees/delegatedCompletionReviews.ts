@@ -114,7 +114,7 @@ function decision(
       (item) =>
         (item.id === request.id || item.id === root.id || item.id === sessionId) &&
         item.sessionId === sessionId &&
-        (item.state === "handled" || item.state === "dismissed"),
+        item.closed,
     )
   )
     return;

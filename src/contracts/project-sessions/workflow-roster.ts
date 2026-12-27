@@ -19,7 +19,6 @@ const WorkflowRosterRow = Schema.Struct({
   reason: Schema.String,
   result: Schema.String,
   outcome: Schema.String,
-  decision: Schema.String,
   worktree: Schema.String,
   merge: Schema.String,
   next: Schema.String,

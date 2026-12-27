@@ -217,8 +217,6 @@ const CAKE_CHAT_OPERATIONS = [
   "sessions.reports",
   "sessions.reports.read",
   "sessions.reports.acknowledge",
-  "sessions.completions",
-  "sessions.completions.update",
   "sessions.abort",
   "sessions.set-model",
   "sessions.model-switch-status",

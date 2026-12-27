@@ -1,40 +1,112 @@
 import { it } from "@effect/vitest";
 import { Effect } from "effect";
 import { expect } from "vitest";
+import * as digest from "../../../src/domain/cake-chats/cakeChatDigest";
 import * as inbox from "../../../src/domain/conversations/completionInbox";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import { familyStorageHarness } from "../helpers/familyStorageHarness";
 
-it.effect(
-  "pages every retained decision, scopes recipients, and never rearms deferred/dismissed results",
-  () =>
-    Effect.gen(function* () {
-      const storage = yield* SessionFamilyStorage;
-      const item = {
-        id: "result",
-        coordinatorSessionId: "parent",
-        sessionId: "child",
-        title: "Research",
-        summary: "Investigation complete",
-        reportedAt: "2026-01-01",
-        kind: "investigation" as const,
-        status: "completed" as const,
-      };
-      for (let i = 0; i < 55; i++) yield* inbox.queue({ ...item, id: "result-" + i });
-      const page = yield* inbox.list("parent", { limit: 50 });
-      expect(page.items).toHaveLength(50);
-      expect(page.nextOffset).toBe(50);
-      expect((yield* inbox.list("parent", { offset: page.nextOffset! })).items).toHaveLength(5);
-      expect((yield* inbox.list("other")).total).toBe(0);
-      expect((yield* inbox.list("parent", { query: "research", limit: 1 })).total).toBe(55);
-      expect(page.items[0]?.decisions).not.toContain("merge");
-      yield* inbox.update("parent", { id: "result-0", state: "deferred" });
-      yield* inbox.update("parent", { id: "result-1", state: "dismissed" });
-      yield* inbox.queue({ ...item, id: "result-0" });
-      yield* inbox.queue({ ...item, id: "result-1" });
-      const state = yield* storage.state();
-      expect(state.completionInbox).toHaveLength(55);
-      expect(state.coordinatorDigest).toHaveLength(53);
-      expect((yield* inbox.list("parent")).total).toBe(54);
-    }).pipe(Effect.provide(familyStorageHarness().layer)),
+const result = {
+  coordinatorSessionId: "parent",
+  sessionId: "child",
+  title: "Research",
+  summary: "Investigation complete",
+  reportedAt: "2026-01-01",
+  kind: "investigation" as const,
+};
+
+it.effect("retains each result and its notice once, also after its session is resolved", () =>
+  Effect.gen(function* () {
+    const storage = yield* SessionFamilyStorage;
+    const queue = (id: string, sessionId = "child") =>
+      inbox.queue({ ...result, id, sessionId, status: "completed" });
+    yield* queue("first");
+    yield* queue("second");
+    yield* queue("other", "other-child");
+    yield* queue("first");
+    expect((yield* storage.state()).coordinatorDigest?.map((item) => item.id)).toEqual([
+      "first",
+      "second",
+      "other",
+    ]);
+    yield* storage.closeResolvedCompletions(["child"]);
+    yield* queue("first");
+    const state = yield* storage.state();
+    expect(state.completionInbox?.map((item) => [item.id, item.closed ?? false])).toEqual([
+      ["first", true],
+      ["second", true],
+      ["other", false],
+    ]);
+    expect(state.coordinatorDigest?.map((item) => item.id)).toEqual(["other"]);
+  }).pipe(Effect.provide(familyStorageHarness().layer)),
 );
+
+it.effect("loads results saved with decisions, and announces none of them again", () => {
+  const path = "state/session-families.json";
+  const saved = (id: string, state: string) => ({
+    ...result,
+    id,
+    state,
+    decisions: ["review", "resolve", "next-step"],
+  });
+  const decided = [
+    saved("pending", "pending"),
+    saved("deferred", "deferred"),
+    saved("handled", "handled"),
+    saved("dismissed", "dismissed"),
+    saved("board:board-1:1", "pending"),
+    saved("board:board-1:2", "deferred"),
+  ];
+  const { decisions: _, state: __, ...unread } = decided[0]!;
+  const files = new Map([
+    [
+      path,
+      JSON.stringify({
+        version: 12,
+        data: {
+          families: [],
+          turns: [],
+          spawnedSessions: [],
+          completionInbox: decided,
+          coordinatorDigest: [{ ...unread, status: "completed" }],
+        },
+      }),
+    ],
+  ]);
+  return Effect.gen(function* () {
+    const storage = yield* SessionFamilyStorage;
+    // A restart retries the delivery of every result it finds.
+    for (const { decisions: _decisions, state: _state, ...item } of decided)
+      yield* inbox.queue({ ...item, status: "completed" });
+    const state = yield* storage.state();
+    expect(state.completionInbox?.map((item) => [item.id, item.closed ?? false])).toEqual([
+      ["pending", false],
+      ["deferred", false],
+      ["handled", true],
+      ["dismissed", true],
+      ["board:board-1:1", false],
+      ["board:board-1:2", true],
+    ]);
+    const snapshot = { sessionId: "parent" } as never;
+    const batch = yield* digest.prepareUserMessage(
+      { snapshot: () => Effect.succeed(snapshot) },
+      "Next question",
+    );
+    expect(batch.digestIds).toEqual(["pending"]);
+    expect(batch.text).not.toMatch(/decisions/i);
+
+    yield* storage.removeDigest(batch.digestIds);
+    const written = JSON.parse(files.get(path)!);
+    expect(written.version).toBe(13);
+    expect(written.data.completionInbox).toHaveLength(decided.length);
+    for (const item of written.data.completionInbox) {
+      expect(item).not.toHaveProperty("state");
+      expect(item).not.toHaveProperty("decisions");
+    }
+    const reopened = yield* Effect.gen(function* () {
+      return yield* (yield* SessionFamilyStorage).state();
+    }).pipe(Effect.provide(familyStorageHarness(files).layer));
+    expect(reopened.completionInbox).toEqual(state.completionInbox);
+    expect(reopened.coordinatorDigest).toEqual([]);
+  }).pipe(Effect.provide(familyStorageHarness(files).layer));
+});
