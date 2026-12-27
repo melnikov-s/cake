@@ -114,6 +114,7 @@ import { LocalMcpServer } from "../services/local-mcp/LocalMcpServer";
 import { makeLocalMcpSettingsLive } from "../services/storage/LocalMcpSettings";
 
 import { DurableChatImports } from "../services/cake-chats/DurableChatImports";
+import { runMemoryRecovery } from "../domain/project-sessions/sessionMemoryRecovery";
 import { importDurableChats } from "../domain/cake-chats/importDurableChats";
 import { CakeChatConfiguration } from "../services/cake-chats/CakeChatConfiguration";
 import * as cakeChatLocations from "../domain/cake-chats/cakeChatLocations";
@@ -558,6 +559,7 @@ export const makeBackendLive = <HostServices, HostError>(
         yield* importDurableChats(location).pipe(Effect.forkScoped);
       }),
     ),
+    Layer.effectDiscard(runMemoryRecovery(paths.piSubagentSessions).pipe(Effect.forkScoped)),
     Layer.effectDiscard(discussionTitles.initialize()),
     Layer.effectDiscard(subagentTitles.initialize()),
     Layer.effectDiscard(
