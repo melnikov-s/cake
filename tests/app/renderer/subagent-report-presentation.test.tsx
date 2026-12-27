@@ -171,27 +171,6 @@ it.each(["report", "worker update"] as const)(
   },
 );
 
-it("keeps coding-session source messages expanded by default", () => {
-  const view = render(
-    <ChatTextMessage
-      part={{
-        id: "coding-session",
-        kind: "text",
-        role: "user",
-        text: "Implementation ready for review.",
-        status: "complete",
-        agentSource: { title: "Coding session", href: "cake://session/coding-session" },
-      }}
-    />,
-  );
-  expect(screen.getByRole("button", { name: "Coding session" }).getAttribute("aria-expanded")).toBe(
-    "true",
-  );
-  expect(view.container.querySelector('[data-slot="message-content"]')?.textContent).toBe(
-    "Implementation ready for review.",
-  );
-});
-
 it("removes only one exact Cake envelope tied to structured provenance", () => {
   const envelope = `Background subagent complete: ${researchOrigin.task}\n\n`;
   const findings = "The response quotes a similar message:\n\n" + envelope + "Quoted text.";

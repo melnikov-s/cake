@@ -300,8 +300,8 @@ test("shows compacted historical work in place, muted and expandable", async () 
     await openSession(page, "Inspect it");
     const groups = page.locator('[data-slot="activity-group"]');
     await expect(groups).toHaveCount(2);
-    await expect(page.getByText("Check again", { exact: true })).toBeVisible();
     const incoming = page.getByRole("region", { name: "Message from another session" });
+    await expect(incoming.getByText("Check again", { exact: true })).toBeVisible();
     await expect(incoming.getByRole("button", { name: "Cake Chat", exact: true })).toBeVisible();
     // The sender link is the shared message action bar's icon link (c4afb09e), revealed on hover.
     // Reach and point at the message as a reader does; a programmatic scroll-into-view is not

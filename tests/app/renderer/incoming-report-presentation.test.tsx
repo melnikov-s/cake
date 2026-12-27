@@ -17,6 +17,9 @@ import { projectSessionEntries } from "../../../src/services/pi/runtime/session-
 import { readMessageReference } from "../../../src/services/pi/runtime/message-references";
 import { renderChatSurface } from "./chat-surface-workflow-fixture";
 import { wrappedWorkerReport } from "../../fixtures/wrapped-worker-report";
+import { researchOrigin } from "../../fixtures/subagent-report";
+import { formatCrossSessionReportText } from "../../../src/contracts/conversations/cross-session-message";
+import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 
 const title = "Side-chat shared to-dos and merge-back memory";
 const sender = { sessionId: "producer", title, kind: "project-session" as const };
@@ -293,11 +296,12 @@ it.each(["receipt", "reply", "request", "digest", "UserWithReminders", "UpdateBa
     using fixture = renderChatSurface({ parts: incoming, client: { sessionChats: { inspect } } });
     const card = screen.getByRole("region", { name: "Message from another session" });
     const toggle = within(card).getByRole("button", { name: title });
-    // The card names its sender once. A delivered message that has its own text keeps it
-    // open, with the exact original behind a nested disclosure; a receipt is the original.
+    // The card names its sender once and starts collapsed. A delivered message that has its
+    // own text keeps the exact original behind a nested disclosure; a receipt is the original.
     expect(card.textContent!.split(title)).toHaveLength(2);
-    const delivered = toggle.getAttribute("aria-expanded") === "true";
-    expect(delivered).toBe(delivery !== "receipt" && delivery !== "digest");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    const delivered = delivery !== "receipt" && delivery !== "digest";
+    if (delivered) await fixture.user.click(toggle);
     const disclosure = delivered
       ? within(card).getByRole("button", { name: "Original response" })
       : toggle;
@@ -353,7 +357,7 @@ it.each(["receipt", "reply", "request", "digest", "UserWithReminders", "UpdateBa
   },
 );
 
-it("deduplicates a replayed delivery ID, not distinct messages with identical sender and text", () => {
+it("deduplicates a replayed delivery ID, not distinct messages with identical sender and text", async () => {
   const parent = SessionManager.inMemory("/project");
   for (const messageId of [
     metadata.messageId,
@@ -376,6 +380,11 @@ it("deduplicates a replayed delivery ID, not distinct messages with identical se
   }
   using fixture = renderChatSurface({ parts: projectSessionEntries(parent.getEntries()) });
   expect(screen.getAllByRole("region", { name: "Message from another session" })).toHaveLength(2);
+  for (const [index, disclosure] of screen.getAllByRole("button", { name: title }).entries()) {
+    await fixture.user.click(disclosure);
+    // Each delivery owns its disclosure, even when sender, text and time are the same.
+    expect(screen.queryAllByRole("button", { name: "Original response" })).toHaveLength(index + 1);
+  }
   expect(screen.getAllByText("Identical authored message")).toHaveLength(2);
   expect(screen.getAllByRole("button", { name: "Original response" })).toHaveLength(2);
   fixture.publish(projectSessionEntries(parent.getEntries()));
@@ -408,6 +417,7 @@ it("expands all three originals linked with sentence punctuation in an audit req
     client: { sessionChats: { inspect } },
   });
   const card = screen.getByRole("region", { name: "Message from another session" });
+  await fixture.user.click(within(card).getByRole("button", { name: title }));
   const disclosures = within(card).getAllByRole("button", { name: "Original response" });
   expect(disclosures).toHaveLength(3);
   expect(inspect).not.toHaveBeenCalled();
@@ -450,4 +460,118 @@ it("keeps an unrelated exact original in an attributed source card", async () =>
       .getAllByRole("region", { name: "Message from another session" })
       .map((card) => within(card).getByRole("link").getAttribute("href")),
   ).toEqual(["cake://session/producer?message=first", "cake://session/producer?message=second"]);
+});
+
+it("restores session and subagent responses collapsed and keeps what the reader opened", async () => {
+  const parent = SessionManager.inMemory("/project");
+  parent.appendMessage({ role: "user", timestamp: 1, content: "Start the work" });
+  const report = [
+    "Need a **decision** on the schema.",
+    "![Before](https://example.invalid/before.png)",
+    "[Pull request](https://example.com/pull/1)",
+    ...Array.from({ length: 60 }, (_, index) => `Paragraph ${index} of the long report.`),
+  ].join("\n\n");
+  parent.appendMessage({
+    role: "user",
+    timestamp: 2,
+    content: encodeCrossSessionMessage(
+      formatCrossSessionReportText("producer", "blocked", report),
+      { ...metadata, expectsResponse: true, resultDelivery: "reply" },
+    ),
+  });
+  parent.appendMessage(assistant("An ordinary answer."));
+  const worker: UiPart = {
+    id: "worker-report",
+    kind: "text",
+    role: "user",
+    text: "Worker findings with [evidence](https://example.com/evidence).",
+    status: "complete",
+    subagentReport: { ...researchOrigin, status: "error" },
+  };
+  const parts = [...projectSessionEntries(parent.getEntries()), worker];
+  using fixture = renderChatSurface({ parts });
+  const session = () => screen.getByRole("button", { name: title });
+  const subagent = () => screen.getByRole("button", { name: researchOrigin.task });
+  const badges = (disclosure: HTMLElement) =>
+    [
+      ...disclosure
+        .closest('[data-slot="session-message"]')!
+        .querySelectorAll('[data-slot="session-message-badges"] > span'),
+    ].map((badge) => badge.textContent);
+
+  expect(session().getAttribute("aria-expanded")).toBe("false");
+  expect(subagent().getAttribute("aria-expanded")).toBe("false");
+  expect(badges(session())).toEqual(["Blocked", "Reply expected"]);
+  expect(badges(subagent())).toEqual(["Failed"]);
+  expect(screen.queryByRole("img", { name: "Before" })).toBeNull();
+  expect(screen.queryByText("Paragraph 59 of the long report.")).toBeNull();
+  // The user's own messages and ordinary answers are not cards.
+  expect(screen.getByText("Start the work")).toBeTruthy();
+  expect(screen.getByText("An ordinary answer.")).toBeTruthy();
+
+  session().focus();
+  await fixture.user.keyboard("{Enter}");
+  expect(session().getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByText("Paragraph 59 of the long report.")).toBeTruthy();
+  expect(await screen.findByRole("img", { name: "Before" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Pull request" })).toBeTruthy();
+  expect(subagent().getAttribute("aria-expanded")).toBe("false");
+  await fixture.user.click(subagent());
+  expect(screen.getByRole("link", { name: "evidence" })).toBeTruthy();
+
+  const live: UiPart = {
+    id: "live",
+    kind: "text",
+    role: "assistant",
+    text: "Working on it",
+    status: "streaming",
+  };
+  fixture.publish([...parts, live], true);
+  expect(session().getAttribute("aria-expanded")).toBe("true");
+  expect(subagent().getAttribute("aria-expanded")).toBe("true");
+  // A long transcript unmounts rows outside the viewport.
+  fixture.publish([live]);
+  expect(screen.queryByRole("button", { name: title })).toBeNull();
+  fixture.publish(parts);
+  expect(session().getAttribute("aria-expanded")).toBe("true");
+  expect(subagent().getAttribute("aria-expanded")).toBe("true");
+  await fixture.user.click(session());
+  fixture.publish([...parts, live], true);
+  expect(session().getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByText("Paragraph 59 of the long report.")).toBeNull();
+  expect(subagent().getAttribute("aria-expanded")).toBe("true");
+});
+
+it.each([
+  ["completed", undefined, "Completed"],
+  ["completed", "blocked", "Blocked"],
+  ["blocked", undefined, "Blocked"],
+  ["failed", undefined, "Failed"],
+  ["stopped", undefined, "Stopped"],
+  ["interrupted", undefined, "Interrupted"],
+] as const)("shows a %s (%s) batch update as %s while collapsed", (status, kind, label) => {
+  const parent = SessionManager.inMemory("/project");
+  parent.appendMessage({
+    role: "user",
+    timestamp: 1,
+    content: formatSessionDigestReminder({
+      lines: [
+        {
+          reference: "producer",
+          sessionId: "producer",
+          title,
+          summary: "An update",
+          status,
+          kind,
+          resultMessageRef: "cake://session/producer?message=one",
+        },
+      ],
+    })!,
+  });
+  using _fixture = renderChatSurface({ parts: projectSessionEntries(parent.getEntries()) });
+  const card = screen.getByRole("region", { name: "Message from another session" });
+  expect(within(card).getByRole("button", { name: title }).getAttribute("aria-expanded")).toBe(
+    "false",
+  );
+  expect(card.querySelector('[data-slot="session-message-badges"]')?.textContent).toBe(label);
 });

@@ -703,6 +703,7 @@ describe("exact response presentation", () => {
     expect(delivered.textContent).not.toContain("messages.read");
     expect(delivered.textContent).not.toContain("Full original message");
     const message = within(delivered.closest("article")!);
+    await user.click(message.getByRole("button", { name: "Delegated review" }));
     expect(
       message.getAllByRole("button").map((button) => button.getAttribute("aria-label")),
     ).toEqual([
@@ -909,14 +910,15 @@ describe("exact response presentation", () => {
       expect(toggle.getAttribute("aria-label")).toBe(
         delivery === "assistant" ? "Source session unavailable" : "Producer session",
       );
-      // A reply keeps its own text open; its exact original sits behind a nested disclosure.
-      expect(toggle.getAttribute("aria-expanded")).toBe(String(delivery === "reply"));
+      const user = userEvent.setup();
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      // A reply has its own text; its exact original sits behind a nested disclosure.
+      if (delivery === "reply") await user.click(toggle);
       const disclosure =
         delivery === "reply" ? screen.getByRole("button", { name: "Original response" }) : toggle;
       expect(disclosure.getAttribute("aria-expanded")).toBe("false");
       expect(view.container.querySelectorAll('[data-slot="session-message"]')).toHaveLength(1);
       expect(view.container.querySelectorAll('[data-slot="message-source"]')).toHaveLength(0);
-      const user = userEvent.setup();
       if (receipt || delivery === "reply") {
         const delivered = screen.getByRole("region", {
           name:
@@ -1087,14 +1089,15 @@ describe("exact response presentation", () => {
         );
         const card = screen.getByRole("region", { name: "Message from another session" });
         const reads = inspect.mock.calls.length;
+        const user = userEvent.setup();
         if (state === "missing") {
+          await user.click(within(card).getByRole("button", { name: title }));
           expect(card.textContent).toContain("no exact source reference was recorded");
         } else {
           const trigger = within(card).getByRole("button", { name: title });
           expect(trigger.parentElement?.textContent).toBe(title);
           expect(trigger.getAttribute("aria-expanded")).toBe("false");
           expect(inspect).toHaveBeenCalledTimes(reads);
-          const user = userEvent.setup();
           await user.click(trigger);
           if (state === "unavailable") {
             expect((await screen.findByRole("alert")).textContent).toContain(

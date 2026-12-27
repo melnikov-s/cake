@@ -303,7 +303,7 @@ describe("shared message action bar", () => {
               href: "cake://session/worker?message=m1",
             }}
             preview={"Report body. ".repeat(500)}
-            defaultOpen={open}
+            open={open}
             messageActions={<IconButton ariaLabel="Copy response">Copy</IconButton>}
           />
         </MarkdownLinkProvider>,
@@ -327,9 +327,8 @@ describe("shared message action bar", () => {
       const header = card.querySelector('[data-slot="session-message-card"]')!;
       expect(header.contains(toolbar)).toBe(!open);
       expect(toolbar.dataset.placement).toBe(open ? "footer" : "inline");
-      expect(card.querySelectorAll('[data-slot="message-action-clearance"]')).toHaveLength(
-        open ? 1 : 0,
-      );
+      // Neither state reserves a row above the card, so toggling cannot move its header.
+      expect(card.querySelector('[data-slot="message-action-clearance"]')).toBeNull();
       expect(
         within(card).getByRole("button", { name: "Widget worker" }).getAttribute("aria-expanded"),
       ).toBe(String(open));

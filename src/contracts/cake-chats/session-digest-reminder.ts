@@ -2,7 +2,7 @@ import { Option, Schema } from "effect";
 import type { UiPart } from "../conversations/session-contract";
 import { AutoMergeOutcome } from "../worktrees/auto-merge";
 import type { CompletionInboxItem } from "../conversations/completion-inbox";
-import type { CakeChatLaunchStatus } from "../project-sessions/session-reporting";
+import { CakeChatLaunchStatus } from "../project-sessions/session-reporting";
 import { messageReference, parseSessionLink } from "../conversations/message-reference";
 
 /**
@@ -54,6 +54,9 @@ const retiredDigestGuidance =
 const interruptedReportNote =
   "The user sent this message while you were handling a session report, so that turn was stopped. Answer the user first and fold in anything important from the report.";
 
+const digestStatus =
+  /^ \([^)]*\) (finished|failed|is blocked|stopped without a result|was interrupted)(?: · (ready|blocked|investigation|agent-review))?:?\s*/;
+
 /** Returns undefined when there is nothing to tell the model. */
 export function formatSessionDigestReminder(input: {
   readonly lines: readonly SessionDigestLine[];
@@ -93,6 +96,8 @@ export interface SessionNotificationEntry {
   readonly systemDetail?: boolean;
   readonly needsReview?: boolean;
   readonly body?: string;
+  /** What the session reported, when the line is about a session. */
+  readonly status?: CakeChatLaunchStatus;
 }
 
 // Old Pi originals retain this sentence; omit only that Cake-owned status from presentation.
@@ -144,14 +149,14 @@ export function sessionNotificationEntries(text: string): readonly SessionNotifi
       systemDetail &&
       (/\) (?:failed|is blocked|was interrupted|stopped without a result)(?:[: ·]|$)/.test(line) ||
         /(?:merged|resolutionSucceeded)=false/.test(line));
-    const body = link
-      ? line
-          .slice(link[0].length)
-          .replace(
-            /^ \([^)]*\) (?:finished|failed|is blocked|stopped without a result|was interrupted)(?: · (?:ready|blocked|investigation|agent-review))?:?\s*/,
-            "",
-          )
-      : undefined;
+    const detail = link && line.slice(link[0].length);
+    const body = detail?.replace(digestStatus, "");
+    const reported = detail && digestStatus.exec(detail);
+    const status = !reported
+      ? undefined
+      : reported[2] === "blocked"
+        ? "blocked"
+        : CakeChatLaunchStatus.literals.find((status) => statusText[status] === reported[1]);
     entries.push({
       key,
       title,
@@ -161,6 +166,7 @@ export function sessionNotificationEntries(text: string): readonly SessionNotifi
       ...(autoMergeOutcome ? { autoMergeOutcome } : null),
       ...(systemDetail ? { systemDetail: true, needsReview } : null),
       ...(!reference && !systemDetail && body ? { body } : null),
+      ...(status ? { status } : null),
     });
   }
   return entries;

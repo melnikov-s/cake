@@ -132,6 +132,9 @@ for (const state of ["default", "project", "reference"]) {
         page.getByRole("region", { name: "Message from another session" }),
         "first",
       );
+      const disclosure = card.locator('[data-slot="response-disclosure"]');
+      await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+      await disclosure.click();
       await expect(card.getByRole("heading", { name: "Completed" })).toBeVisible();
       await expect(card.locator('[data-slot="session-message-card"]')).toHaveCSS(
         "border-width",

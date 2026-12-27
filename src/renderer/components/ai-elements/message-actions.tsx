@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { cn } from "@/lib/utils";
 import { usePhoneLayout } from "@/lib/phone-layout";
 import { IconSizeProvider } from "../ui/icon-size";
@@ -16,11 +16,15 @@ import {
 export function MessageActions({
   align = "start",
   inline = false,
+  header,
   children,
 }: {
   align?: MessageActionAlign;
   /** Compact disclosures keep actions in their header, without exterior reserved rows. */
   inline?: boolean;
+  /** Room in a card's own header. The actions wait there while the card's end is out of
+   * view, so no row is reserved above it and opening the card does not move its header. */
+  header?: RefObject<HTMLElement | null>;
   children: ReactNode;
 }) {
   const phone = usePhoneLayout();
@@ -106,14 +110,26 @@ export function MessageActions({
       // Use the footer slot as the containing block. Fixed positioning would
       // instead be captured by the transcript's CSS query container.
       const slotBounds = slot.getBoundingClientRect();
-      const next: MessageActionPlacement =
-        "top" in viewportPlacement
+      const headerBounds = header?.current?.getBoundingClientRect();
+      const cardPlacement: MessageActionPlacement =
+        headerBounds &&
+        viewportPlacement.kind !== "footer" &&
+        headerBounds.top >= bounds.top &&
+        headerBounds.bottom <= bounds.bottom
           ? {
-              ...viewportPlacement,
-              top: viewportPlacement.top - slotBounds.top,
-              left: viewportPlacement.left - slotBounds.left,
+              kind: "above",
+              top: headerBounds.top + (headerBounds.height - row.height) / 2,
+              left: headerBounds.right - row.width,
             }
           : viewportPlacement;
+      const next: MessageActionPlacement =
+        "top" in cardPlacement
+          ? {
+              ...cardPlacement,
+              top: cardPlacement.top - slotBounds.top,
+              left: cardPlacement.left - slotBounds.left,
+            }
+          : cardPlacement;
       setPlacement((current) =>
         current.kind === next.kind &&
         (!("top" in current) ||
@@ -151,7 +167,7 @@ export function MessageActions({
       layout?.disconnect();
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [align, children, inline, phone]);
+  }, [align, children, header, inline, phone]);
 
   if (inline)
     return (
@@ -190,13 +206,15 @@ export function MessageActions({
     <>
       {/* The grid places this stable exterior row before the body, including
           after a Work log card. Its normal grid gap separates actions and body. */}
-      <div
-        ref={clearanceRef}
-        data-slot="message-action-clearance"
-        aria-hidden="true"
-        className="-order-1 h-7"
-        style={{ height: clearanceHeight }}
-      />
+      {!header && (
+        <div
+          ref={clearanceRef}
+          data-slot="message-action-clearance"
+          aria-hidden="true"
+          className="-order-1 h-7"
+          style={{ height: clearanceHeight }}
+        />
+      )}
       <div
         ref={slotRef}
         data-slot="message-actions"
@@ -215,6 +233,7 @@ export function MessageActions({
             placement.kind === "side" ? "flex-col" : "flex-wrap",
             align === "end" && "justify-end",
             floating && "z-20 w-max rounded-md bg-background",
+            header && placement.kind === "above" && "bg-card",
           )}
           style={
             floating

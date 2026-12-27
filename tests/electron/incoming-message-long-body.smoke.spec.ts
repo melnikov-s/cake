@@ -81,10 +81,21 @@ test("an expanded long incoming message is fully reachable", async () => {
     await transcript.evaluate((node) => {
       node.scrollTop = node.scrollHeight;
     });
+    // Opening and closing must not move the row the reader pressed.
+    const place = async () => Math.round((await toggle.boundingBox())!.y);
+    await toggle.scrollIntoViewIfNeeded();
+    await expect.poll(async () => (await offsetInTranscript(toggle)).bottom).toBeLessThan(0);
+    const collapsedAt = await place();
     await toggle.click();
     const last = card.getByText("Final line of the long report.");
     await expect(last).toBeAttached();
-    await expect.poll(async () => (await offsetInTranscript(toggle)).top).toBeGreaterThanOrEqual(0);
+    await expect.poll(place).toBe(collapsedAt);
+    await toggle.click();
+    await expect(last).toHaveCount(0);
+    await expect.poll(place).toBe(collapsedAt);
+    await toggle.click();
+    await expect(last).toBeAttached();
+    await expect.poll(place).toBe(collapsedAt);
     // The open body never becomes its own scroll trap inside the card.
     const body = card.locator(`[id="${await toggle.getAttribute("aria-controls")}"]`);
     expect(

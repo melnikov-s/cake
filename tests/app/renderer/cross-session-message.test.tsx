@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatTextMessage } from "../../../src/renderer/components/chat-message";
@@ -39,6 +39,9 @@ function renderPersisted(content: string) {
   ]);
   if (part?.kind !== "text") throw new Error("Expected attributed text");
   render(<ChatTextMessage part={part} />);
+  // Incoming messages start collapsed.
+  const disclosure = screen.getByRole("button", { expanded: false });
+  fireEvent.click(disclosure);
   return part;
 }
 
@@ -114,7 +117,9 @@ describe("cross-session message presentation", () => {
       />,
     );
     const region = screen.getByRole("region", { name: "Notice about another session" });
-    expect(region.querySelector('[data-slot="response-header"]')?.textContent).toBe("API review");
+    expect(region.querySelector('[data-slot="response-header"]')?.textContent).toBe(
+      "API reviewThe session stopped.",
+    );
   });
 
   it.each(["", "source-session", "Session source-session", "Task session"])(
@@ -134,7 +139,7 @@ describe("cross-session message presentation", () => {
       const actions = { openSession: vi.fn(), openExternalUrl: vi.fn(), sessionTitle };
       const view = render(
         <MarkdownLinkProvider actions={actions}>
-          <SessionMessage source={{ sessionId: "source-session", title: "API review" }}>
+          <SessionMessage open source={{ sessionId: "source-session", title: "API review" }}>
             Original content
           </SessionMessage>
         </MarkdownLinkProvider>,
@@ -143,7 +148,7 @@ describe("cross-session message presentation", () => {
       sessionTitle.mockReturnValue(fallback);
       view.rerender(
         <MarkdownLinkProvider actions={actions}>
-          <SessionMessage source={{ sessionId: "source-session", title: "API review" }}>
+          <SessionMessage open source={{ sessionId: "source-session", title: "API review" }}>
             Original content
           </SessionMessage>
         </MarkdownLinkProvider>,
@@ -199,7 +204,6 @@ describe("cross-session message presentation", () => {
       <MarkdownLinkProvider actions={{ openSession, openExternalUrl: vi.fn() }}>
         <SessionMessage
           source={{ sessionId: "source-session", title: "API review" }}
-          defaultOpen={false}
           preview="Scoped checks passed; review the implementation."
         >
           Expanded findings
@@ -227,7 +231,7 @@ describe("cross-session message presentation", () => {
     await user.click(disclosure);
     expect(disclosure.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("Expanded findings")).toBeTruthy();
-    expect(card.querySelector('[data-slot="message-action-clearance"]')).not.toBeNull();
+    expect(card.querySelector('[data-slot="message-actions"]')).not.toBeNull();
     expect(card.querySelectorAll('[data-slot="message-action-toolbar"]')).toHaveLength(1);
     await user.click(disclosure);
     expect(screen.queryByText("Expanded findings")).toBeNull();
@@ -264,7 +268,7 @@ describe("cross-session message presentation", () => {
   });
 
   it("does not invent a source or link when historical identity is unavailable", () => {
-    render(<SessionMessage>Original historical content</SessionMessage>);
+    render(<SessionMessage open>Original historical content</SessionMessage>);
     expect(screen.getByRole("button", { name: "Source session unavailable" })).toBeTruthy();
     expect(screen.queryByRole("link")).toBeNull();
     expect(screen.getByText("Original historical content")).toBeTruthy();

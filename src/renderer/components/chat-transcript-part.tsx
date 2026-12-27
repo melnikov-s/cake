@@ -86,6 +86,7 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
         senderLabel={part.sender && behavior.store.senderLabel(part.sender)}
         onTakeBack={() => behavior.store.takeBackMessage(part.id)}
         plainText
+        disclosure={behavior.store.transcriptInteraction.incomingDisclosure(part)}
         messageActions={
           part.text.trim() ? <CopyButton getText={async () => part.text} /> : undefined
         }
@@ -120,6 +121,7 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
                 todos: behavior.todos,
               }
         }
+        disclosure={behavior.store.transcriptInteraction.incomingDisclosure(part)}
         workerTask={
           worker && worker.parentSessionId === behavior.subagents?.parentSessionId
             ? behavior.subagents.run(worker.handleId)?.task
@@ -137,6 +139,7 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
         part={part}
         onReply={behavior.onReplyToMessage}
         onOpenSourceLocation={behavior.openSourceLocation}
+        disclosure={behavior.store.transcriptInteraction.incomingDisclosure(part)}
         reportSource={{
           href: behavior.messageReferenceSessionId
             ? subagentLink(behavior.messageReferenceSessionId, part.subagentReport.handleId)

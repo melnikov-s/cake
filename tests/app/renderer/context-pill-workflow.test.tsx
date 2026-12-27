@@ -386,12 +386,13 @@ describe("Context visibility through the authoritative projection and shared Cha
       expect(pills).toHaveLength(4);
       expect(screen.getByText("API review", { exact: true })).toBeTruthy();
       expect(screen.getByRole("region", { name: "Message from another session" })).toBeTruthy();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "API review" }));
       expect(screen.getByRole("heading", { name: "Session assignment" })).toBeTruthy();
       expect(screen.getByText("A session report")).toBeTruthy();
       expect(pills.every((pill) => Boolean(pill.closest('[data-slot="context-group"]')))).toBe(
         true,
       );
-      const user = userEvent.setup();
       await user.click(screen.getByRole("button", { name: "cake.context" }));
       expect(screen.getByRole("heading", { name: "Hidden instructions" })).toBeTruthy();
       expect(screen.getByText("hidden", { exact: true }).getAttribute("data-streamdown")).toBe(

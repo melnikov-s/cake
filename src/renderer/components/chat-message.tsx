@@ -112,6 +112,8 @@ export const ChatTextMessage = forwardRef<
     /** Exact originals that carry the content of an incoming receipt. */
     sources?: readonly MessageReferencePreviewStore[];
     reportSource?: { href?: string };
+    /** Reader-owned disclosure of an incoming message, kept outside its virtualized row. */
+    disclosure?: { open: boolean; onToggle(): void };
     /** Retained assignment for a worker progress message. */
     workerTask?: string;
     /** To-dos tracking an incoming message, with navigation to explicit human actions. */
@@ -135,6 +137,7 @@ export const ChatTextMessage = forwardRef<
     onTakeBack,
     sources = [],
     reportSource,
+    disclosure,
     workerTask,
     todo,
   },
@@ -315,7 +318,8 @@ export const ChatTextMessage = forwardRef<
           relation={crossSession?.relation}
           badges={report ? [subagentReportBadge(report)] : crossSession?.badges}
           preview={text}
-          defaultOpen={!report && !worker}
+          open={disclosure?.open}
+          onToggle={disclosure?.onToggle}
           sources={content ? undefined : sources}
           originals={content ? sources : undefined}
           todo={todo}
@@ -566,6 +570,9 @@ export const AssistantTextMessage = observer(function AssistantTextMessage({
   const sources = part.crossSession
     ? behavior.store.messageSources.filter((source) => source.props.partId === part.id)
     : [];
+  const disclosure = part.crossSession
+    ? behavior.store.transcriptInteraction.incomingDisclosure(part)
+    : undefined;
   const canOpenFullscreen =
     !part.crossSession && canFullscreenText(part.text.length) && !isStandaloneDiagram(part.text);
   const openFullscreen = useCallback(() => {
@@ -591,7 +598,11 @@ export const AssistantTextMessage = observer(function AssistantTextMessage({
   useLayoutEffect(() => {
     const message = messageRef.current;
     const contentNode = contentRef.current;
-    if (!message || !contentNode) return;
+    if (!message || !contentNode) {
+      // A collapsed incoming message has no text to mark.
+      setMarkerPositions({});
+      return;
+    }
     const update = () => {
       const messageRect = message.getBoundingClientRect();
       const next: Record<string, { left: number; top: number }> = {};
@@ -640,6 +651,7 @@ export const AssistantTextMessage = observer(function AssistantTextMessage({
     };
   }, [
     part.text,
+    disclosure?.open,
     commentThreads
       .map((thread) => `${thread.id}:${thread.anchor.startOffset}:${thread.anchor.endOffset}`)
       .join("|"),
@@ -669,6 +681,7 @@ export const AssistantTextMessage = observer(function AssistantTextMessage({
       onReply={behavior.onReplyToMessage}
       onOpenSourceLocation={behavior.openSourceLocation}
       omitArtifactEmbeds={publishedArtifactReferences}
+      disclosure={disclosure}
       todo={
         behavior.hideTodoAssociations
           ? undefined

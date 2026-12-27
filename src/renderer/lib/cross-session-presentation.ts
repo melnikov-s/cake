@@ -9,6 +9,7 @@ import {
   appendMessageReferences,
   messageReferencesInText,
 } from "../../contracts/conversations/message-reference-forwarding";
+import type { CakeChatLaunchStatus } from "../../contracts/project-sessions/session-reporting";
 import { protectedResponseNotice } from "../../contracts/conversations/reference-notification";
 
 export interface CrossSessionBadge {
@@ -47,6 +48,17 @@ const outcomeBadges = {
     description: "The session was stopped before it completed its task.",
   },
 } satisfies Record<CrossSessionReportOutcome, CrossSessionBadge>;
+
+/** The status of a session in a batch of updates. */
+export function sessionStatusBadge(status: CakeChatLaunchStatus): CrossSessionBadge {
+  return status === "interrupted"
+    ? {
+        label: "Interrupted",
+        tone: "default",
+        description: "The session was interrupted before it completed its task.",
+      }
+    : outcomeBadges[status];
+}
 
 const stopped: CrossSessionBadge = {
   label: "Stopped",

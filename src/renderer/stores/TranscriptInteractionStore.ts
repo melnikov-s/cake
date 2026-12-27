@@ -72,6 +72,19 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
   transcriptScrollPosition: TranscriptScrollPosition | undefined;
   messageSelection: MessageSelection | undefined;
   private readonly collapsedImages = observable(new Set<string>());
+  /** Incoming messages start collapsed. Kept here because virtualized rows unmount. */
+  private readonly expandedIncoming = observable(new Set<string>());
+
+  incomingDisclosure(part: Extract<UiPart, { kind: "text" }>) {
+    // The part id can change when a live or pending message settles into history.
+    const key = part.crossSession?.messageId ?? part.renderKey ?? part.id;
+    return {
+      open: this.expandedIncoming.has(key),
+      onToggle: () => {
+        if (!this.expandedIncoming.delete(key)) this.expandedIncoming.add(key);
+      },
+    };
+  }
 
   imageExpanded(partId: string) {
     return !this.collapsedImages.has(partId);

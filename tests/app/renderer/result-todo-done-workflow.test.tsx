@@ -401,6 +401,7 @@ it.each(["blocked", "failed", "result", "completed"] as const)(
         todo={{ origin: { sessionIds: [sessionA] }, todos: f.chat.todos }}
       />,
     );
+    await f.user.click(within(view.container).getByRole("button", { expanded: false }));
     expect(
       within(view.container).queryByRole("button", { name: /^(Mark done|Done|Reopen):/ }),
     ).toBeNull();

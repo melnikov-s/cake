@@ -115,8 +115,8 @@ test("a Project Chat shows the whole report of a session that it gave an image",
 
     const transcript = page.getByRole("region", { name: "Conversation" }).first();
     const message = transcript.getByRole("region", { name: "Message from another session" });
-    await expect(message.getByText(report)).toBeVisible({ timeout: 30_000 });
-    await expect(message.getByRole("button", { name: worker, exact: true })).toBeVisible();
+    await message.getByRole("button", { name: worker, exact: true }).click({ timeout: 30_000 });
+    await expect(message.getByText(report)).toBeVisible();
     await expect(transcript.getByText("It is the second one. Shall I fix it?")).toBeVisible();
     await expect(transcript.getByText(/sent a response|response unavailable/)).toHaveCount(0);
     // The report brings no file with it.

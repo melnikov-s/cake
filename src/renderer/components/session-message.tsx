@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { observer } from "r-state-tree/react";
 import { useResultTodos } from "./use-result-todos";
 import { MarkdownLink, useMarkdownLinkActions } from "./ai-elements/markdown";
@@ -33,7 +33,6 @@ export const SessionMessage = observer(function SessionMessage({
   sources = [],
   originals = [],
   open: controlledOpen,
-  defaultOpen = true,
   onToggle,
   todo,
   messageActions,
@@ -51,9 +50,8 @@ export const SessionMessage = observer(function SessionMessage({
   sources?: readonly MessageReferencePreviewStore[];
   /** Exact originals behind a message that has its own text, each behind a nested disclosure. */
   originals?: readonly MessageReferencePreviewStore[];
+  /** Controlled disclosure; without it the card starts collapsed and keeps its own state. */
   open?: boolean;
-  /** Initial disclosure for inline content; subsequent renders preserve the user's choice. */
-  defaultOpen?: boolean;
   onToggle?(): void;
   todo?: ResultTodoLink;
   messageActions?: ReactNode;
@@ -62,7 +60,8 @@ export const SessionMessage = observer(function SessionMessage({
 }) {
   const actions = useMarkdownLinkActions();
   const contentId = useId();
-  const [localOpen, setLocalOpen] = useState(defaultOpen);
+  const actionsHeader = useRef<HTMLDivElement>(null);
+  const [localOpen, setLocalOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const linkedSession = source?.href ? parseSessionLink(source.href) : undefined;
   const id = source?.sessionId?.trim() || linkedSession?.sessionId;
@@ -141,6 +140,7 @@ export const SessionMessage = observer(function SessionMessage({
       data-state={open ? "open" : "closed"}
       className={!open ? "gap-0" : undefined}
       actions={open ? messageToolbar : undefined}
+      actionsHeader={actionsHeader}
     >
       <div
         data-slot="session-message-card"
@@ -185,7 +185,14 @@ export const SessionMessage = observer(function SessionMessage({
               )}
             </div>
           </div>
-          {!open && (
+          {open ? (
+            <div
+              ref={actionsHeader}
+              aria-hidden
+              data-slot="session-message-actions-room"
+              className="h-7 w-32 shrink-0 phone:hidden"
+            />
+          ) : (
             // Opening the card shows the same actions; on a phone its title needs the room.
             <div className="contents phone:hidden">
               <MessageActions inline>{messageToolbar}</MessageActions>
@@ -194,7 +201,7 @@ export const SessionMessage = observer(function SessionMessage({
           {badges.length > 0 && (
             <div
               data-slot="session-message-badges"
-              className="ml-auto flex max-w-[45%] shrink-0 flex-wrap justify-end gap-1"
+              className="ml-auto flex shrink-0 justify-end gap-1"
             >
               {badges.map((badge) => (
                 <span
@@ -204,7 +211,7 @@ export const SessionMessage = observer(function SessionMessage({
                     badge.tone === "plain"
                       ? "px-2 text-xs text-muted-foreground"
                       : badgeVariants({ variant: badge.tone }),
-                    "min-w-0 whitespace-normal text-right",
+                    "whitespace-nowrap",
                   )}
                 >
                   {badge.label}

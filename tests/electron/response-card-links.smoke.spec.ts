@@ -117,7 +117,7 @@ test("Project Chat response cards route conversation links, report missing files
     // The card names the linked Session by its current title.
     const sessionTitle = "Make Excalidraw diagram creation fast and discoverable";
     const card = page.locator('[data-slot="session-message"]').filter({ hasText: sessionTitle });
-    await expect(card.getByRole("button", { name: sessionTitle, exact: true })).toBeVisible();
+    await card.getByRole("button", { name: sessionTitle, exact: true }).click();
     await expect(card.getByRole("link", { name: "boards.read", exact: true })).toHaveCount(0);
     await card.getByRole("link", { name: "workgroups.md", exact: true }).click();
     await expect(page.getByText("Could not open file", { exact: true })).toBeVisible();

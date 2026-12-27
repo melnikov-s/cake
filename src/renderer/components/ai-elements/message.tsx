@@ -1,5 +1,5 @@
 /* Adapted from Vercel AI Elements message.tsx at 0c1f5e8c75273f0e95c8faa031544a8aa2bb1a5b (Apache-2.0). Cake-owned props only. */
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps, ReactNode, RefObject } from "react";
 import { cn } from "@/lib/utils";
 import { FullscreenButton } from "@/components/ui/fullscreen-button";
 import type { MessageActionAlign } from "@/lib/message-action-placement";
@@ -10,12 +10,15 @@ export function Message({
   children,
   actions,
   actionsAlign,
+  actionsHeader,
   fullscreen,
   ...props
 }: ComponentProps<"article"> & {
   actions?: ReactNode;
   /** Follows the message's own alignment; right-aligned messages keep actions on the right. */
   actionsAlign?: MessageActionAlign;
+  /** Room in the message's own header for its actions; see `MessageActions`. */
+  actionsHeader?: RefObject<HTMLElement | null>;
   /** Joins the action group; the floating toolbar keeps it reachable from anywhere in the message. */
   fullscreen?: { label: string; onClick(): void };
 }) {
@@ -31,7 +34,7 @@ export function Message({
     >
       {children}
       {(actions || fullscreen) && (
-        <MessageActions align={actionsAlign}>
+        <MessageActions align={actionsAlign} header={actionsHeader}>
           {actions}
           {fullscreen && <FullscreenButton {...fullscreen} />}
         </MessageActions>

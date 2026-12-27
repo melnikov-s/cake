@@ -111,15 +111,21 @@ for (const theme of ["dark", "light"] as const)
         return {
           card: box('[data-slot="session-message-card"]'),
           actions: box('[data-slot="message-actions"]'),
+          header: box('[data-slot="response-header"]'),
+          badges: box('[data-slot="session-message-badges"]'),
           fullscreen: box(".fullscreen-trigger"),
         };
       });
-      // The shared action bar keeps its footer row below the card; its toolbar may float
-      // above or beside a tall open card (0303fc2b), but never over it.
+      // The shared action bar keeps its footer row below the card. While a tall open card's end
+      // is out of view, its toolbar waits in the card's header or beside it, never over the text.
       expect(geometry.actions.y).toBeGreaterThanOrEqual(geometry.card.bottom);
-      const { card: box, fullscreen: button } = geometry;
+      const { card: box, fullscreen: button, header, badges } = geometry;
       expect(
-        button.bottom <= box.top ||
+        (button.top >= header.top &&
+          button.bottom <= header.bottom &&
+          button.left >= header.right &&
+          button.right <= badges.left) ||
+          button.bottom <= box.top ||
           button.top >= box.bottom ||
           button.right <= box.left ||
           button.left >= box.right,

@@ -286,6 +286,12 @@ for (const timing of ["next-user", "timer"] as const)
           .locator('[data-slot="session-message"]')
           .filter({ has: page.getByRole("heading", { name: "Project vision", exact: true }) });
       const verifyHandoff = async () => {
+        // Incoming messages start collapsed; an opened one stays open until the window reloads.
+        const disclosure = selected()
+          .locator('[data-slot="session-message"]')
+          .getByRole("button", { name: "Cake Chat", exact: true });
+        await expect(disclosure).toBeVisible();
+        if ((await disclosure.getAttribute("aria-expanded")) === "false") await disclosure.click();
         await expect(handoff()).toHaveCount(1);
         await expect(
           handoff().getByRole("button", { name: "Cake Chat", exact: true }),

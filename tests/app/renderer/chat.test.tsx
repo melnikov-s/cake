@@ -63,6 +63,9 @@ describe("Chat composition", () => {
       expect(
         within(attributed).getByRole("button", { name: "Originating assistant" }),
       ).toBeDefined();
+      await fixture.user.click(
+        within(attributed).getByRole("button", { name: "Originating assistant" }),
+      );
       expect(within(attributed).getByRole("heading", { name: "Delegated Markdown" })).toBeDefined();
       expect(attributed.querySelector('[data-streamdown="strong"]')?.textContent).toBe("Bold");
       expect(attributed.querySelector("em")?.textContent).toBe("emphasis");

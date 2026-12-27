@@ -9,6 +9,7 @@ import type { SessionUpdateEntryStore } from "../stores/SessionUpdateEntryStore"
 import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
 import { referenceTodoOrigin } from "../../utils/result-todo-origin";
 import { ReportMessageBody } from "./report-message-body";
+import { sessionStatusBadge } from "../lib/cross-session-presentation";
 import { SessionMessage } from "./session-message";
 import { useSessionSourceLabel } from "../hooks/use-session-source-label";
 
@@ -130,6 +131,7 @@ export const SessionUpdateEntry = observer(function SessionUpdateEntry({
       source={entry.sessionId ? { sessionId: entry.sessionId, title: entry.title } : undefined}
       // Let the source catalog recover ID-only metadata and follow source renames.
       title={entry.sessionId ? undefined : title}
+      badges={entry.status ? [sessionStatusBadge(entry.status)] : undefined}
       sources={source ? [source] : undefined}
       preview={source ? undefined : (entry.body ?? entry.text)}
       open={store.expanded}
