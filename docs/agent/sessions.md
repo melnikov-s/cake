@@ -11,7 +11,7 @@ Permanent-chat code changes: sessions.create with context, constraints, acceptan
 ## Permanent-chat context forks
 
 Use sessions.fork for read-only investigation that needs more of this chat than a brief can carry; otherwise start a fresh subagent ([delegation](delegation.md)). Never for coding: return findings for a sessions.create handoff. This differs from singular session.fork below.
-sessions.fork returns an agent-owned subagent handleId/ref, not a sessionId or human thread. Use subagents.prompt, subagents.wait only when explicitly blocking, and subagents.close for follow-up, results and cleanup. Ownership and notification/reply routing survive restart; unsupported runtimes fail without creating a Side Chat. Human UI, /sidechat and selection flows alone create Side Chats.
+sessions.fork returns an agent-owned subagent handleId/ref, not a sessionId or human thread. Send follow-ups with subagents.follow-up, stop work with subagents.abort and release the handle with subagents.close. Results arrive by themselves; permanent chats have no blocking wait. Ownership and notification/reply routing survive restart; unsupported runtimes fail without creating a Side Chat. Human UI, /sidechat and selection flows alone create Side Chats.
 [Context-fork mechanics](context-forks.md): inputs, settled boundary and legacy Side Chats.
 Choose resultDelivery at launch as above; follow up on the returned thread with minimal chatter. No manual completion message/polling. [Task boundaries](delegation.md) explains fresh sessions versus same-task continuation.
 

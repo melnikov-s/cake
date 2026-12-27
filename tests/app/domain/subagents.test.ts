@@ -3516,14 +3516,9 @@ describe("Subagents", () => {
     }),
   );
 
-  it.effect.each([
-    { profile: "project", command: "subagents.prompt" },
-    { profile: "project", command: "subagents.follow-up" },
-    { profile: "cake-chat", command: "subagents.prompt" },
-    { profile: "cake-chat", command: "subagents.follow-up" },
-  ])(
-    "registered $profile $command returns a receipt before worker completion and detaches launch cancellation",
-    ({ profile, command }) =>
+  it.effect.each([{ profile: "project" }, { profile: "cake-chat" }])(
+    "registered $profile subagents.follow-up returns a receipt before worker completion and detaches launch cancellation",
+    ({ profile }) =>
       Effect.gen(function* () {
         const fixture = yield* makeFixture();
         yield* Effect.gen(function* () {
@@ -3558,7 +3553,10 @@ describe("Subagents", () => {
           const result = yield* Effect.promise(() =>
             tool.execute(
               "follow-up",
-              { command, input: { handleId: receipt.handleId, text: "Continue investigation" } },
+              {
+                command: "subagents.follow-up",
+                input: { handleId: receipt.handleId, text: "Continue investigation" },
+              },
               launch.signal,
               undefined,
               {

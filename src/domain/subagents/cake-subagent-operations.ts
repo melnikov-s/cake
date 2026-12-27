@@ -95,10 +95,10 @@ export function createAgentControlOperations(
       definition.command,
     )
       ? guidance
-      : definition.command === "subagents.prompt" || definition.command === "subagents.follow-up"
+      : definition.command === "subagents.follow-up"
         ? [
             'Follow-ups are asynchronous on every caller surface and inherit the handle continuation choice. Override with "resume" (reply) when the user is waiting on the answer or "none" (notification) for background work; waiting requires an explicit user request and subagents.wait.',
-            "Use subagents.follow-up for evidence or updates to queued, running or idle workers. Updates queue without interrupting active work, aborting, restarting or creating a human Side Chat. subagents.prompt is idle-only; no agent subagents.steer operation is exposed.",
+            "Use subagents.follow-up for evidence or updates to queued, running or idle workers. Updates queue without interrupting active work, aborting, restarting or creating a human Side Chat. No agent subagents.steer operation is exposed.",
             "inputRefs and messageRefs grant only the intended worker access under the parent's existing authority; they do not read content. Outbound delivery is queued follow-up, separate from continuation/result delivery. An update to a queued or running worker joins its current run: one report arrives when all its queued turns end, with the final answer of every turn, oldest first, each with its own ref. If the update fails or is stopped, answers finished before it still arrive, with how it ended. To an idle worker it starts a new run with its own report.",
             ...guidance.slice(5, 9),
           ]
@@ -166,14 +166,6 @@ export function createAgentControlOperations(
       },
       run: (input, parent, signal, onUpdate, anchor) =>
         control.parallel({ tasks: input.tasks.map(resolveTask) }, parent, signal, onUpdate, anchor),
-    }),
-    operation({
-      command: "subagents.prompt",
-      summary: "Prompt idle worker asynchronously",
-      schema: promptSchema,
-      example: { handleId: "00000000-0000-4000-8000-000000000000", text: "Continue" },
-      run: (input, parent, signal) =>
-        control.prompt({ ...input, delivery: "prompt" }, parent, signal),
     }),
     operation({
       command: "subagents.follow-up",

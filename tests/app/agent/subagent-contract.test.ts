@@ -55,22 +55,20 @@ describe("subagent contract", () => {
             expect.objectContaining({ tasks: [expect.objectContaining({ continuation })] }),
           ]),
         );
-        for (const command of ["subagents.prompt", "subagents.follow-up"]) {
-          await registry.invoke(
-            {
-              command,
-              input: {
-                handleId: "00000000-0000-4000-8000-000000000001",
-                text: "Again",
-                continuation,
-              },
+        await registry.invoke(
+          {
+            command: "subagents.follow-up",
+            input: {
+              handleId: "00000000-0000-4000-8000-000000000001",
+              text: "Again",
+              continuation,
             },
-            context,
-          );
-          expect(control.prompt.mock.lastCall).toEqual(
-            expect.arrayContaining([expect.objectContaining({ continuation })]),
-          );
-        }
+          },
+          context,
+        );
+        expect(control.prompt.mock.lastCall).toEqual(
+          expect.arrayContaining([expect.objectContaining({ continuation })]),
+        );
       }
     },
   );
@@ -167,34 +165,29 @@ describe("subagent contract", () => {
         undefined,
         "tool-attachments",
       );
-      for (const [command, delivery] of [
-        ["subagents.prompt", "prompt"],
-        ["subagents.follow-up", "follow-up"],
-      ]) {
-        await registry.invoke(
-          {
-            command,
-            input: {
-              handleId: first,
-              text: "Inspect this too",
-              inputRefs: [second],
-              messageRefs: [messageRef],
-            },
-          },
-          context,
-        );
-        expect(control.prompt).toHaveBeenLastCalledWith(
-          {
+      await registry.invoke(
+        {
+          command: "subagents.follow-up",
+          input: {
             handleId: first,
             text: "Inspect this too",
             inputRefs: [second],
             messageRefs: [messageRef],
-            delivery,
           },
-          "cake-chat",
-          expect.any(AbortSignal),
-        );
-      }
+        },
+        context,
+      );
+      expect(control.prompt).toHaveBeenLastCalledWith(
+        {
+          handleId: first,
+          text: "Inspect this too",
+          inputRefs: [second],
+          messageRefs: [messageRef],
+          delivery: "follow-up",
+        },
+        "cake-chat",
+        expect.any(AbortSignal),
+      );
       await expect(
         registry.invoke(
           {

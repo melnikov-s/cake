@@ -240,7 +240,6 @@ const sentText = new Map([
   ["sessions.reply", "text"],
   ["sessions.send-batch", "text"],
   ["subagents.start", "task"],
-  ["subagents.prompt", "text"],
   ["subagents.follow-up", "text"],
   ["memory.recall", "question"],
 ]);
