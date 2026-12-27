@@ -728,7 +728,10 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       ...opened,
     });
     idle = { parts: [] };
-    yield* old && reason === "model-changed" ? end(old) : release(old);
+    // Named as part of the start, so that a slow close doesn't use up the time of the send.
+    yield* old && reason === "model-changed"
+      ? opening.during({ name: "the old session to close", startsAgent: true }, end(old))
+      : release(old);
     yield* Effect.logInfo("A permanent chat started a new session", { address, ...source });
   });
 

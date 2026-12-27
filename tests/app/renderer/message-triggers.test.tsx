@@ -66,6 +66,7 @@ function renderChat(messages: readonly ScheduledMessage[] = []) {
     ],
     client: {
       artifacts: { effective: async () => [] },
+      electron: { setFullscreenSurfaceOpen: async () => undefined },
       scheduledMessages: { schedule, cancel, plans: async () => [claude, chatGpt] },
     },
   });

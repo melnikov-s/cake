@@ -119,7 +119,7 @@ const ScheduledRow = observer(function ScheduledRow({
       role="listitem"
       title={describeWaiting(message, store.now)}
     >
-      <div className="grid min-w-0 flex-1 gap-0.5">
+      <div className="grid min-w-0 flex-1 grid-cols-1 gap-0.5">
         <div className="flex min-h-6 flex-wrap items-center gap-y-0.5">
           <Button
             variant="ghost"
@@ -180,10 +180,10 @@ export function CheckFacts({
   className?: string;
 }) {
   return (
-    <span className={cn("grid min-w-0", className)}>
+    <span className={cn("grid min-w-0 grid-cols-1", className)}>
       <MetaList items={[`Runs ${check.every}`, check.last, check.stopped]} />
       {check.failure && (
-        <span className="truncate text-destructive" title={check.failure}>
+        <span className="line-clamp-2 break-words text-destructive" title={check.failure}>
           Failing: {check.failure}
         </span>
       )}
@@ -218,7 +218,7 @@ const ScheduledDetail = observer(function ScheduledDetail({
   const shown = facts.filter(([, value]) => Boolean(value));
   return (
     <FullscreenSurface
-      eyebrow="Scheduled message"
+      eyebrow={trigger ? undefined : "Scheduled message"}
       title={
         trigger && !message.deliveryError
           ? sentence(store.status(message))

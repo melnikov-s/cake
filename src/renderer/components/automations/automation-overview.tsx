@@ -7,7 +7,7 @@ import { PlusIcon } from "../ui/icons";
 import { LoadingState } from "../ui/loading-state";
 import { MetaList } from "../ui/meta-list";
 import { ShortTime } from "../ui/short-time";
-import type { AutomationSummary } from "../../../contracts/automations/automation-data";
+import type { AutomationSummary } from "../../models/AutomationSummary";
 import { describeCheck, describeHold, describeWaitsFor } from "../../../utils/trigger-text";
 import { sentence } from "../../lib/waiting-message";
 import { CheckFacts, ScheduledRows } from "../scheduled-prompts";
