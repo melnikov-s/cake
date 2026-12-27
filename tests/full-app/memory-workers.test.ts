@@ -28,16 +28,34 @@ it("finds a subagent's assignment, follow-up, public progress and answers under 
     newTopic: "Inspect the mosaic",
   });
   const task = "Count mosaic tiles.";
-  const { parent, worker } = await launch(cake, start, "subagents.start", { task }, task);
+  const { parent, worker } = await launch(
+    cake,
+    start,
+    "subagents.start",
+    { task, continuation: "resume" },
+    task,
+  );
   const handleId = /"handleId":"([0-9a-f]{8})"/.exec(received(parent))?.[1];
   expect(handleId, received(parent)).toBeTruthy();
+  parent.say("Inspection started.").end();
+  await shows("Inspection started.");
   worker.think("Hidden mosaic guess").say("Checking mosaic rows.");
   (await run(cake, worker, "projects.list", {})).say("Seven mosaic tiles.").end();
-  const waited = await run(cake, parent, "subagents.wait", { handleId });
+  const resumed = await cake.model.nextTurn();
+  expect(received(resumed)).toContain("Seven mosaic tiles.");
   const prompt = "Count mosaic borders.";
-  const follow = await launch(cake, waited, "subagents.follow-up", { handleId, prompt }, prompt);
+  const follow = await launch(
+    cake,
+    resumed,
+    "subagents.follow-up",
+    { handleId, prompt, continuation: "resume" },
+    prompt,
+  );
+  follow.parent.say("Border check started.").end();
+  await shows("Border check started.");
   follow.worker.say("Two mosaic borders.").end();
-  const done = await run(cake, follow.parent, "subagents.wait", { handleId });
+  const done = await cake.model.nextTurn();
+  expect(received(done)).toContain("Two mosaic borders.");
   done.say("Inspection complete.").end();
   await shows("Inspection complete.");
   const { turn, found } = await lookUp(cake, "mosaic", "Two mosaic borders.");
