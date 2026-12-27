@@ -12,6 +12,14 @@ export function projectSessionListLabel(projectPath: string | undefined) {
   return projectPath === undefined ? "All Sessions" : "Project Sessions";
 }
 
+function ShowMoreButton({ onClick }: { onClick(): void }) {
+  return (
+    <Button variant="ghost" size="sm" className="w-full text-muted-foreground" onClick={onClick}>
+      Show more
+    </Button>
+  );
+}
+
 /** Shared source list for Project Sessions, All Sessions, and cross-project My Sessions. */
 export const ConversationNavigator = observer(function ConversationNavigator({
   projectPath,
@@ -29,30 +37,11 @@ export const ConversationNavigator = observer(function ConversationNavigator({
     : store.rowGroups(projectPath, (path) => canShowAutoMerge(root.projectCatalogStore.find(path)));
   const myRows = mine ? store.mySessionsRows : [];
   const scope = mine ? "my-sessions" : (projectPath ?? "cake-chat");
-  const activeHasMore = !mine && !query.trim() && store.hasMoreSessions(projectPath);
   const empty = mine ? !myRows.length : !groups.some((group) => !query.trim() || group.hasMatches);
-  const footer = (
-    <>
-      {empty && (
-        <p role="status" className="px-2 py-4 text-sm text-muted-foreground">
-          {root.listsLoading
-            ? "Loading…"
-            : query.trim()
-              ? "No matching conversations"
-              : "No sessions"}
-        </p>
-      )}
-      {activeHasMore && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="w-full text-muted-foreground"
-          onClick={() => store.showMoreSessions(projectPath)}
-        >
-          Show more
-        </Button>
-      )}
-    </>
+  const emptyStatus = empty && (
+    <p role="status" className="px-2 py-4 text-sm text-muted-foreground">
+      {root.listsLoading ? "Loading…" : query.trim() ? "No matching conversations" : "No sessions"}
+    </p>
   );
   return (
     <section
@@ -88,7 +77,7 @@ export const ConversationNavigator = observer(function ConversationNavigator({
                 mine
               />
             ))}
-            {footer}
+            {emptyStatus}
           </>
         ) : (
           <section aria-label="Projects">
@@ -106,44 +95,49 @@ export const ConversationNavigator = observer(function ConversationNavigator({
                   />
                 )}
                 <div>
-                  {active.map(({ kind, label, count, expanded, running, autoMerge, rows }) => (
-                    <section
-                      key={kind}
-                      aria-label={count ? label : undefined}
-                      data-project-path={path}
-                    >
-                      <ConversationNavigatorGroupHeader
-                        label={count ? label : undefined}
-                        count={count}
-                        expanded={expanded}
-                        collapsedSummary={
-                          running === undefined
-                            ? undefined
-                            : `${count} delegated, ${running} running`
-                        }
-                        hiddenActivity={
-                          kind === "user" && !expanded
-                            ? list.sessionKindGroupActivity(path, kind)
-                            : undefined
-                        }
-                        actions={autoMerge && <AutoMergeToggle projectPath={path} />}
-                        onToggle={
-                          projectPath === undefined
-                            ? () => store.toggleKind(projectPath, path, kind, expanded)
-                            : undefined
-                        }
-                      />
-                      {rows.map(({ node, depth }) => (
-                        <ConversationNavigatorRow
-                          key={node.key}
-                          node={node}
-                          depth={depth}
-                          containingProjectPath={home ? path : undefined}
-                          projectPath={projectPath}
+                  {active.map(
+                    ({ kind, label, count, expanded, running, autoMerge, rows, hasMore }) => (
+                      <section
+                        key={kind}
+                        aria-label={count ? label : undefined}
+                        data-project-path={path}
+                      >
+                        <ConversationNavigatorGroupHeader
+                          label={count ? label : undefined}
+                          count={count}
+                          expanded={expanded}
+                          collapsedSummary={
+                            running === undefined
+                              ? undefined
+                              : `${count} delegated, ${running} running`
+                          }
+                          hiddenActivity={
+                            kind === "user" && !expanded
+                              ? list.sessionKindGroupActivity(path, kind)
+                              : undefined
+                          }
+                          actions={autoMerge && <AutoMergeToggle projectPath={path} />}
+                          onToggle={
+                            projectPath === undefined
+                              ? () => store.toggleKind(projectPath, path, kind, expanded)
+                              : undefined
+                          }
                         />
-                      ))}
-                    </section>
-                  ))}
+                        {rows.map(({ node, depth }) => (
+                          <ConversationNavigatorRow
+                            key={node.key}
+                            node={node}
+                            depth={depth}
+                            containingProjectPath={home ? path : undefined}
+                            projectPath={projectPath}
+                          />
+                        ))}
+                        {hasMore && (
+                          <ShowMoreButton onClick={() => list.showMoreSessions(path, kind)} />
+                        )}
+                      </section>
+                    ),
+                  )}
                   {archive && (
                     <>
                       <ConversationNavigatorGroupHeader
@@ -164,14 +158,9 @@ export const ConversationNavigator = observer(function ConversationNavigator({
                             />
                           ))}
                           {archive.hasMore && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="w-full text-muted-foreground"
-                              onClick={() => list.showMoreSessions(path, true)}
-                            >
-                              Show more
-                            </Button>
+                            <ShowMoreButton
+                              onClick={() => list.showMoreSessions(path, "resolved")}
+                            />
                           )}
                         </section>
                       )}
@@ -180,7 +169,7 @@ export const ConversationNavigator = observer(function ConversationNavigator({
                 </div>
               </section>
             ))}
-            {footer}
+            {emptyStatus}
           </section>
         )}
         {store.error && (

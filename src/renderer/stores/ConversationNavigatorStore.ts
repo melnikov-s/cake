@@ -782,26 +782,6 @@ export class ConversationNavigatorStore extends Store<{
     return rows;
   }
 
-  private moreSessionScopes(projectPath: string | undefined) {
-    return this.viewScopes(projectPath, false).filter((path) => {
-      const key =
-        this.homeRow(this.scopeTree(path, false))?.node.key ?? this.projectHeadingKey(path);
-      return (
-        this.isExpanded(projectPath, key) &&
-        this.props.sessionList.hasMoreActiveProjectSessions(path, projectPath !== undefined)
-      );
-    });
-  }
-
-  hasMoreSessions(projectPath: string | undefined) {
-    return this.moreSessionScopes(projectPath).length > 0;
-  }
-
-  showMoreSessions(projectPath?: string) {
-    for (const path of this.moreSessionScopes(projectPath))
-      this.props.sessionList.showMoreSessions(path);
-  }
-
   private homeRow(tree: ConversationNavigationTree): ConversationRow | undefined {
     const node = tree.roots.find((node) => node.relationship === "home");
     return node ? { node, depth: 0 } : undefined;
@@ -818,7 +798,7 @@ export class ConversationNavigatorStore extends Store<{
     const visible = !matching
       ? new Set(
           this.props.sessionList
-            .visibleProjectSessions(scope, resolved, projectPath !== undefined)
+            .visibleProjectSessions(scope, resolved)
             .map(({ sessionId }) => sessionId),
         )
       : undefined;
@@ -928,6 +908,7 @@ export class ConversationNavigatorStore extends Store<{
           running,
           autoMerge: hasAutoMerge,
           rows: expanded ? matches : [],
+          hasMore: expanded && !searching && list.hasMoreActiveProjectSessions(path, kind),
         },
       ];
     });
@@ -964,6 +945,7 @@ interface ConversationRowGroup {
   /** Keeps the group present, without a heading, when it has no sessions. */
   readonly autoMerge: boolean;
   readonly rows: readonly ConversationRow[];
+  readonly hasMore: boolean;
 }
 
 interface ConversationProjectGroup {

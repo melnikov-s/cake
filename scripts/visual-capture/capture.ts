@@ -16,6 +16,10 @@ import { phoneScreensScenario, seedPhoneScreens } from "./phone-screens.ts";
 import { browserPlanUsageScenario, planUsageEnvironment, seedPlanUsage } from "./plan-usage.ts";
 import { parsePngDimensions, type VisualCaptureResult } from "./result.ts";
 import { findVisualCaptureScenario } from "./scenarios.ts";
+import {
+  browserSidebarSessionGroupsScenario,
+  seedLongSessionGroups,
+} from "./sidebar-session-groups.ts";
 
 export interface CaptureVisualDependencies {
   readonly repositoryRoot?: string;
@@ -73,6 +77,8 @@ export async function captureVisual(
   try {
     if (browserScenario) {
       if (browserScenario.name === phoneScreensScenario.name) await seedPhoneScreens(paths);
+      else if (browserScenario.name === browserSidebarSessionGroupsScenario.name)
+        await seedLongSessionGroups(paths, options.theme);
       else await seedBrowserVisual(paths, ["tools", "artifact"].includes(options.state));
       if (browserScenario.name === browserPlanUsageScenario.name) await seedPlanUsage(paths);
       const png = await captureBrowserPage(repositoryRoot, paths, options, browserScenario.name);

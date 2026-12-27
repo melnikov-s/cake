@@ -28,7 +28,7 @@ const archiveChat = `project-chat:${"c".repeat(64)}`;
 
 function renderSessions(
   projectPath?: string,
-  many = false,
+  extraSessions = 0,
   mixed = false,
   {
     resolve,
@@ -116,11 +116,9 @@ function renderSessions(
             ),
           ]
         : []),
-      ...(many
-        ? Array.from({ length: 21 }, (_, index) =>
-            sessionSummary({ sessionId: `extra-${index}`, projectPath: beta }),
-          )
-        : []),
+      ...Array.from({ length: extraSessions }, (_, index) =>
+        sessionSummary({ sessionId: `extra-${index}`, projectPath: beta }),
+      ),
     ],
   });
   fixture.models.cakeChatCatalog.sessions.push(
@@ -183,7 +181,7 @@ afterEach(cleanup);
 
 describe("Workspace session scopes", () => {
   it("switches between the project list and My Sessions from both project and global chat", async () => {
-    using fixture = renderSessions(alpha, false, true);
+    using fixture = renderSessions(alpha, 0, true);
     const { root, user, navigator } = fixture;
     const ids = () => fixture.ids("[data-session-id]");
     act(() =>
@@ -305,7 +303,7 @@ describe("Workspace session scopes", () => {
   it.each([undefined, alpha])(
     "excludes the permanent Cake Chat from search with focus %s",
     (projectPath) => {
-      using fixture = renderSessions(projectPath, false, true);
+      using fixture = renderSessions(projectPath, 0, true);
       expect(fixture.ids(`[data-session-id="${CAKE_CHAT_SESSION_ID}"]`)).toEqual([]);
       act(() => fixture.navigator.setQuery(projectPath, "Cake Chat"));
       expect(screen.getByText("No matching conversations")).toBeTruthy();
@@ -433,7 +431,7 @@ describe("Workspace session scopes", () => {
   });
 
   it("uses background user ownership even if the user-owned row is not loaded", () => {
-    using fixture = renderSessions(undefined, false, true);
+    using fixture = renderSessions(undefined, 0, true);
     const region = within(screen.getByRole("region", { name: "Delegated project" }));
     expect(region.getByRole("button", { name: "Expand Delegated project" })).toBeTruthy();
     const signal = {
@@ -464,7 +462,7 @@ describe("Workspace session scopes", () => {
   });
 
   it("keeps project and kind disclosures independent and reveals a selected delegated descendant", async () => {
-    using fixture = renderSessions(undefined, false, true);
+    using fixture = renderSessions(undefined, 0, true);
     const project = within(screen.getByRole("region", { name: "Delegated project" }));
     const betaRegion = within(screen.getByRole("region", { name: "Beta" }));
     expect(betaRegion.getByRole("button", { name: "Collapse Beta" })).toBeTruthy();
@@ -488,7 +486,7 @@ describe("Workspace session scopes", () => {
   });
 
   it("nests and pages archives independently, including an archive-only project", async () => {
-    using fixture = renderSessions(undefined, false, true);
+    using fixture = renderSessions(undefined, 0, true);
     const alphaRegion = () => within(screen.getByRole("region", { name: "Alpha" }));
     const history = () => within(screen.getByRole("region", { name: "History only" }));
     const archiveButton = (project: ReturnType<typeof within>) =>
@@ -568,13 +566,13 @@ describe("Workspace session scopes", () => {
   });
 
   it("ranks My Sessions families across projects, with a project icon per session", async () => {
-    using fixture = renderSessions(alpha, true, true);
+    using fixture = renderSessions(alpha, 40, true);
     const { root, models, user } = fixture;
     const ids = () => fixture.ids("[data-session-id]");
     const expectTotal = () => {
-      const name = "My Sessions, 23 total across all projects";
+      const name = "My Sessions, 42 total across all projects";
       const tab = screen.getByRole("button", { name });
-      expect(tab.textContent).toBe("My Sessions 23");
+      expect(tab.textContent).toBe("My Sessions 42");
       expect(tab.title).toBe(name);
       return tab;
     };
@@ -594,7 +592,7 @@ describe("Workspace session scopes", () => {
       update("child", { purpose: "delegated", unread: true, lastCompletedAt: time(25) });
       update("extra-0", { unread: true, lastCompletedAt: time(10), latestTurnOutcome: "failed" });
       update("extra-1", { lastCompletedAt: time(9) });
-      for (let index = 2; index <= 20; index++)
+      for (let index = 2; index < 40; index++)
         update(`extra-${index}`, { modifiedAt: new Date(time(1)).toISOString() });
       update("extra-20", { modifiedAt: "" });
       // Actual live activity wins even before the catalog running bit catches up.
@@ -629,7 +627,7 @@ describe("Workspace session scopes", () => {
       expect(fixture.row(id).dataset.depth).toBe(depth);
     }
 
-    expect(ids()).toHaveLength(24);
+    expect(ids()).toHaveLength(43);
     // Running and unread still sorts with running work, not unread completions.
     expect(ids().slice(-3)).toEqual(["extra-20", "beta-session", "extra-19"]);
     expect(mine.queryByRole("button", { name: "Show more" })).toBeNull();
@@ -689,7 +687,7 @@ describe("Workspace session scopes", () => {
   });
 
   it("starts families collapsed at each depth, without paging or hiding descendant search matches", async () => {
-    using fixture = renderSessions(alpha, true, true);
+    using fixture = renderSessions(alpha, 40, true);
     const { root, models, user } = fixture;
     const ids = () => fixture.ids("[data-session-id]");
     const family = ["alpha-session", "child", "grandchild", "sibling"];
@@ -727,7 +725,7 @@ describe("Workspace session scopes", () => {
     const button = (name: string, expanded?: boolean) =>
       mine.getByRole("button", { name, expanded });
     const collapsedList = ids();
-    expect(collapsedList).toHaveLength(23);
+    expect(collapsedList).toHaveLength(42);
     expect(collapsedList[10]).toBe("alpha-session");
     for (const id of family.slice(1)) expect(collapsedList).not.toContain(id);
     expect(mine.queryByRole("button", { name: "Show more" })).toBeNull();
@@ -747,7 +745,7 @@ describe("Workspace session scopes", () => {
     expect(ids()).not.toContain("grandchild");
     await user.click(button("Expand Nested task", false));
     const fullList = ids();
-    expect(fullList).toHaveLength(26);
+    expect(fullList).toHaveLength(45);
     expect(fullList.slice(10, 14)).toEqual(family);
     expect(fixture.row("grandchild").dataset.depth).toBe("2");
     expect(
@@ -792,14 +790,14 @@ describe("Workspace session scopes", () => {
     };
     let saved: StoreSnapshot | undefined;
     {
-      using fixture = renderSessions(alpha, false, false, { snapshot: legacy });
+      using fixture = renderSessions(alpha, 0, false, { snapshot: legacy });
       await fixture.user.click(screen.getByRole("button", { name: /^My Sessions,/ }));
       expect(fixture.ids("[data-session-id]")).toContain("child");
       await fixture.user.click(screen.getByRole("button", { name: "Collapse Shared title" }));
       saved = toSnapshot(fixture.root);
     }
     expect(saved).toBeDefined();
-    using restored = renderSessions(alpha, false, false, { snapshot: saved });
+    using restored = renderSessions(alpha, 0, false, { snapshot: saved });
     await restored.user.click(screen.getByRole("button", { name: /^My Sessions,/ }));
     expect(restored.ids("[data-session-id]")).toEqual(["alpha-session", "beta-session"]);
     await restored.user.click(screen.getByRole("button", { name: "Expand Shared title" }));
@@ -808,7 +806,7 @@ describe("Workspace session scopes", () => {
 
   it("resolves the hovered My Sessions root in another project with the shared family guardrails", async () => {
     const resolve = vi.fn<Client["projectSessions"]["resolve"]>();
-    using fixture = renderSessions(alpha, false, true, { resolve });
+    using fixture = renderSessions(alpha, 0, true, { resolve });
     const { root, models, user } = fixture;
     const catalog = models.sessionCatalog;
     resolve.mockImplementation(async ({ sessionId }) => {
@@ -937,39 +935,38 @@ describe("Workspace session scopes", () => {
   });
 
   it("reveals an externally selected active root outside the current page without advancing it", () => {
-    using fixture = renderSessions(undefined, true);
+    using fixture = renderSessions(undefined, 40);
     const id = fixture.navigator.tree(beta).roots.at(-1)!.target.sessionId;
     expect(fixture.ids(`[data-session-id="${id}"]`)).toEqual([]);
     act(() => fixture.root.navigationStore.selectProjectSession(id));
     expect(fixture.row(id).dataset.navigationActive).toBe("true");
-    expect(fixture.root.sidebarStore.sessionListStore.sessionLimit(beta)).toBe(10);
+    expect(fixture.root.sidebarStore.sessionListStore.sessionLimit(beta, "user")).toBe(40);
   });
 
-  it("paginates global project roots and resolved history independently and bypasses pagination for search", () => {
-    using fixture = renderSessions(undefined, true);
+  it("paginates global project roots and resolved history independently and bypasses pagination for search", async () => {
+    using fixture = renderSessions(undefined, 81);
+    const showMore = () => screen.queryByRole("button", { name: "Show more" });
     const betaRows = () =>
       fixture.ids('[data-session-id="beta-session"], [data-session-id^="extra-"]');
-    expect(betaRows()).toHaveLength(10);
-    expect(fixture.navigator.hasMoreSessions(undefined)).toBe(true);
-    act(() => fixture.navigator.showMoreSessions());
-    expect(betaRows()).toHaveLength(20);
+    expect(betaRows()).toHaveLength(40);
+    await fixture.user.click(showMore()!);
+    expect(betaRows()).toHaveLength(80);
     act(() => fixture.navigator.setQuery(undefined, "extra-"));
-    expect(betaRows()).toHaveLength(21);
-    act(() => {
-      fixture.navigator.setQuery(undefined, "");
-      fixture.navigator.showMoreSessions();
-    });
-    expect(betaRows()).toHaveLength(22);
-    expect(fixture.navigator.hasMoreSessions(undefined)).toBe(false);
-    expect(fixture.root.sidebarStore.sessionListStore.sessionLimit(beta, true)).toBe(10);
+    expect(betaRows()).toHaveLength(81);
+    expect(showMore()).toBeNull();
+    act(() => fixture.navigator.setQuery(undefined, ""));
+    await fixture.user.click(showMore()!);
+    expect(betaRows()).toHaveLength(82);
+    expect(showMore()).toBeNull();
+    expect(fixture.root.sidebarStore.sessionListStore.sessionLimit(beta, "resolved")).toBe(10);
     const list = fixture.root.sidebarStore.sessionListStore;
     act(() => {
       list.setArchiveExpanded(beta, true);
       fixture.models.sessionCatalog.resolvedHasMoreByProject[beta] = true;
     });
-    act(() => list.showMoreSessions(beta, true));
-    expect(list.sessionLimit(beta, true)).toBe(20);
-    expect(list.sessionLimit(alpha, true)).toBe(10);
+    act(() => list.showMoreSessions(beta, "resolved"));
+    expect(list.sessionLimit(beta, "resolved")).toBe(20);
+    expect(list.sessionLimit(alpha, "resolved")).toBe(10);
   });
 
   it("demands only the focused project's metadata and expanded archive without loading transcripts", () => {

@@ -393,18 +393,123 @@ describe("Conversation navigator session groups", () => {
     expect(within(view.header("Delegated")).queryByRole("img", { hidden: true })).toBeNull();
   });
 
-  it("keeps a paged-out kind header visible and lets a collapsed group stop spending the page", async () => {
-    using view = renderGroups([
-      ...Array.from({ length: 11 }, (_, index) => mine(`mine-${index}`)),
-      delegated("work-a"),
-    ]);
-    expect(view.sessionIds()).toHaveLength(10);
-    expect(view.count("Delegated")).toBe("1 delegated, 0 running");
+  it.each([false, true])(
+    "ends each long group with its own Show more, above Resolved sessions (global=%s)",
+    async (global) => {
+      using view = renderGroups(
+        [
+          ...Array.from({ length: 41 }, (_, index) => mine(`mine-${index}`)),
+          ...Array.from({ length: 81 }, (_, index) => delegated(`work-${index}`)),
+        ],
+        12,
+        global,
+      );
+      // Role queries over this many rows take seconds; these read the same elements directly.
+      const group = (name: string) =>
+        document.querySelector<HTMLElement>(`section[aria-label="${name}"]`)!;
+      const rows = (name: string) =>
+        group(name).querySelectorAll('[data-slot="conversation-navigator-row"]').length;
+      const showMore = (name: string) => within(group(name)).queryByText("Show more");
+      const buttons = () => screen.queryAllByText("Show more", { selector: "button" });
+
+      if (global) {
+        // The collapsed group keeps its full count and offers nothing to extend.
+        expect(view.count("Delegated")).toBe("81 delegated, 0 running");
+        expect(buttons()).toEqual([showMore("My Sessions")]);
+        await view.user.click(view.header("Delegated"));
+      }
+      expect([rows("My Sessions"), rows("Delegated")]).toEqual([40, 40]);
+      expect(view.count("Delegated")).toBe("81");
+      expect(buttons()).toEqual([showMore("My Sessions"), showMore("Delegated")]);
+      const resolved = view.header("Resolved sessions");
+      for (const name of ["My Sessions", "Delegated"]) {
+        expect(group(name).lastElementChild).toBe(showMore(name));
+        expect(
+          showMore(name)!.compareDocumentPosition(resolved) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+      }
+
+      await view.user.click(showMore("Delegated")!);
+      expect([rows("My Sessions"), rows("Delegated")]).toEqual([40, 80]);
+      await view.user.click(showMore("Delegated")!);
+      expect([rows("My Sessions"), rows("Delegated")]).toEqual([40, 81]);
+      expect(buttons()).toEqual([showMore("My Sessions")]);
+
+      const search = (query: string) =>
+        act(() =>
+          view.fixture.root.conversationNavigatorStore.setQuery(
+            global ? undefined : projectPath,
+            query,
+          ),
+        );
+      search("mine");
+      expect(rows("My Sessions")).toBe(41);
+      expect(buttons()).toEqual([]);
+      search("");
+      expect(rows("My Sessions")).toBe(40);
+
+      if (global) {
+        await view.user.click(view.header("My Sessions"));
+        expect(buttons()).toEqual([]);
+      }
+    },
+  );
+
+  it("counts a family once toward its group's limit and never splits it", () => {
+    using view = renderGroups(
+      [...delegatedFamily, ...Array.from({ length: 40 }, (_, index) => delegated(`work-${index}`))],
+      undefined,
+      false,
+    );
+    expect(view.sessionIds()).toHaveLength(41);
+    expect(view.sessionIds()).toEqual(expect.arrayContaining(["lead", "helper"]));
     expect(screen.getByRole("button", { name: "Show more" })).toBeDefined();
-    await view.user.click(view.header("Delegated"));
-    await view.user.click(view.header("My Sessions"));
-    expect(view.sessionIds()).toEqual(["work-a"]);
+  });
+
+  it("offers nothing more when the selected session is the only one past the limit", () => {
+    using view = renderGroups(
+      Array.from({ length: 41 }, (_, index) => delegated(`work-${index}`)),
+      undefined,
+      false,
+    );
+    const shown = new Set(view.sessionIds());
+    const hidden = Array.from({ length: 41 }, (_, index) => `work-${index}`).find(
+      (id) => !shown.has(id),
+    )!;
+    expect(screen.getByRole("button", { name: "Show more" })).toBeDefined();
+    act(() => view.fixture.root.navigationStore.selectProjectSession(hidden));
+    expect(view.sessionIds()).toHaveLength(41);
+    expect(view.selected()).toBe(hidden);
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  });
+
+  it("pages each project of the all-projects list on its own", async () => {
+    using view = renderGroups(
+      [projectPath, "/other"].flatMap((path) =>
+        Array.from({ length: 45 }, (_, index) =>
+          delegated(`${path}-${index}`, { projectPath: path }),
+        ),
+      ),
+    );
+    act(() => {
+      for (const path of [projectPath, "/other"])
+        view.fixture.root.sidebarStore.sessionListStore.setSessionKindGroupExpanded(
+          path,
+          "delegated",
+          true,
+        );
+    });
+    const other = within(screen.getByRole("region", { name: "other" }));
+    // Without sessions of the user's own, a project starts collapsed and offers no button.
+    expect(other.queryByRole("button", { name: "Show more" })).toBeNull();
+    await view.user.click(other.getByRole("button", { name: "other" }));
+    const shown = (path: string) =>
+      view.sessionIds().filter((id) => id!.startsWith(`${path}-`)).length;
+    expect([shown(projectPath), shown("/other")]).toEqual([40, 40]);
+    await view.user.click(other.getByRole("button", { name: "Show more" }));
+    expect([shown(projectPath), shown("/other")]).toEqual([40, 45]);
+    expect(view.active().getByRole("button", { name: "Show more" })).toBeDefined();
+    expect(other.queryByRole("button", { name: "Show more" })).toBeNull();
   });
 
   it("brings labels back when the second kind appears, keeping the selection visible", async () => {

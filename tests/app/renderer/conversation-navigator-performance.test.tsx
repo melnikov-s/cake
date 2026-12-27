@@ -367,13 +367,13 @@ it("pages a long Project Chat list and propagates one Session's work without res
   const rows = () => document.querySelectorAll('[data-relationship="grouped"]');
   const heading = () =>
     document.querySelector<HTMLElement>('[data-conversation-key="session:project-chat"]')!;
-  expect(rows()).toHaveLength(10);
+  expect(rows()).toHaveLength(40);
   for (let page = 2; page <= 4; page++) {
     ownership.mockClear();
     fireEvent.click(active.getByRole("button", { name: "Show more" }));
-    expect(rows()).toHaveLength(page * 10);
+    expect(rows()).toHaveLength(page * 40);
     // Revealing a page reuses each Session's derived working state.
-    expect(ownership.mock.calls.length).toBeLessThanOrEqual(10);
+    expect(ownership.mock.calls.length).toBeLessThanOrEqual(40);
   }
   const conversation = fixture.models.projectConversation("session-700", projectPath);
   ownership.mockClear();
@@ -389,4 +389,49 @@ it("pages a long Project Chat list and propagates one Session's work without res
   });
   expect(heading().dataset.working).toBe("false");
   expect(ownership.mock.calls.length).toBeLessThanOrEqual(2);
+});
+
+it("reveals one group and updates one project of a long all-projects list without rerendering the rest", () => {
+  const projects = Array.from({ length: 3 }, (_, index) =>
+    projectRecord({ path: `/p${index}`, name: `p${index}` }),
+  );
+  const sessions = projects.flatMap(({ path, name }) =>
+    (["user", "delegated"] as const).flatMap((purpose) =>
+      Array.from({ length: 45 }, (_, index) =>
+        sessionSummary({ sessionId: `${name}-${purpose}-${index}`, projectPath: path, purpose }),
+      ),
+    ),
+  );
+  using fixture = createRendererStoreFixture({ projects, sessions });
+  const { root, models } = fixture;
+  batch(() => {
+    for (const { sessionId, projectPath } of sessions)
+      models.projectConversation(sessionId, projectPath);
+    for (const { path } of projects)
+      root.sidebarStore.sessionListStore.setSessionKindGroupExpanded(path, "delegated", true);
+  });
+  // Every session row looks up its worktree once per render.
+  const rowRenders = vi.spyOn(root.sidebarStore, "managedWorktree");
+  using view = unmountOnDispose(
+    render(
+      <StoreProvider store={root}>
+        <ConversationNavigator projectPath={undefined} />
+      </StoreProvider>,
+    ),
+  );
+  const rows = () => view.container.querySelectorAll('[data-relationship="grouped"]').length;
+  expect(rows()).toBe(3 * 80);
+  const delegated = within(
+    within(screen.getByRole("region", { name: "p1" })).getByRole("region", { name: "Delegated" }),
+  );
+  rowRenders.mockClear();
+  fireEvent.click(delegated.getByRole("button", { name: "Show more" }));
+  expect(rows()).toBe(3 * 80 + 5);
+  expect(rowRenders).toHaveBeenCalledTimes(5);
+  rowRenders.mockClear();
+  act(() => {
+    models.projectConversation("p1-delegated-44", "/p1").streaming = true;
+  });
+  // Starting work reorders its own project's rows; the other projects stay as they are.
+  expect(rowRenders.mock.calls.length).toBeLessThanOrEqual(85);
 });

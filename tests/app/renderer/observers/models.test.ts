@@ -446,7 +446,7 @@ describe("Project Session composition observer", () => {
       list.setArchiveExpanded("/project", true);
       await vi.waitFor(() => expect(fixture.models.sessionCatalog.sessions).toHaveLength(10));
       expect(list.hasMoreResolvedProjectSessions("/project")).toBe(true);
-      list.showMoreSessions("/project", true);
+      list.showMoreSessions("/project", "resolved");
       await vi.waitFor(() => expect(fixture.models.sessionCatalog.sessions).toHaveLength(12));
       expect(list.hasMoreResolvedProjectSessions("/project")).toBe(false);
       expect(ended).toContainEqual({ projectPath: "/project", resolved: true, limit: 10 });

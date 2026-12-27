@@ -52,9 +52,9 @@ for (const visible of [false, true]) {
       await showSessions(page);
       // Equal timestamps sort by title, so destination 2 need not be on the first page.
       const rows = page.locator(".session-item[data-session-id]");
-      await expect(rows).toHaveCount(Math.min(10, fixture.sessionCount), { timeout: 60_000 });
+      await expect(rows).toHaveCount(Math.min(40, fixture.sessionCount), { timeout: 60_000 });
       while ((await rows.count()) < fixture.sessionCount) {
-        const nextCount = Math.min(fixture.sessionCount, (await rows.count()) + 10);
+        const nextCount = Math.min(fixture.sessionCount, (await rows.count()) + 40);
         await page.getByRole("button", { name: "Show more", exact: true }).click();
         await expect(rows).toHaveCount(nextCount);
       }

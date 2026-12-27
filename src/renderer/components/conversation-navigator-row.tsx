@@ -93,6 +93,9 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
       data-navigation-active={selected}
       className={cn(
         "group flex min-w-0 items-stretch rounded-md",
+        // Rows outside the view skip layout and paint. That clips a row's overflow, so the
+        // focused one opts out to keep its whole focus ring.
+        "[contain-intrinsic-block-size:auto_54px] [content-visibility:auto] focus-within:[content-visibility:visible] phone:[contain-intrinsic-block-size:auto_57px]",
         hideRunningSubtitle ? "min-h-9" : "min-h-11",
         selected ? "bg-sidebar-active" : "hover:bg-sidebar-hover",
       )}

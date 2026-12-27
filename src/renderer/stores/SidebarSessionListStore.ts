@@ -21,6 +21,7 @@ import {
 import {
   classifyActiveFamilies,
   sessionKind,
+  sessionKinds,
   type ActiveSessionFamilies,
   type SessionKind,
 } from "../lib/session-kind";
@@ -32,6 +33,15 @@ import { WorkspaceNavigatorContext } from "./context/WorkspaceNavigatorContext";
 import { SessionMetadataContext } from "./context/SessionMetadataContext";
 
 type ProjectSession = ReturnType<SessionCatalogStore["projectSessions"]>[number];
+
+/** A separately paged part of one project's list. */
+type SessionListLane = SessionKind | "resolved";
+
+const lanePageSizes = {
+  user: 40,
+  delegated: 40,
+  resolved: 10,
+} satisfies Record<SessionListLane, number>;
 
 interface ProjectSessionRoots {
   byId: ReadonlyMap<string, ProjectSession>;
@@ -146,34 +156,36 @@ export class SidebarSessionListStore extends Store<{
     return this.flattenProjectSessionRoots(byId, roots, includeCollapsed);
   }
 
-  visibleProjectSessions(projectPath: string, resolved = false, showAllKinds = false) {
+  visibleProjectSessions(projectPath: string, resolved = false) {
     const { byId } = this.sortedProjectSessionRoots(projectPath, resolved);
-    const roots = this.pagedProjectSessionRoots(projectPath, resolved, showAllKinds);
-    const limit = this.sessionLimit(projectPath, resolved);
-    // External navigation can select a loaded family outside the visible page.
-    const selectedRoot = this.selectedRootId(projectPath, resolved);
-    const visibleRoots = selectedRoot
-      ? roots.filter((root, index) => index < limit || root.sessionId === selectedRoot)
-      : roots.slice(0, limit);
-    return this.flattenProjectSessionRoots(byId, visibleRoots);
-  }
-
-  hasMoreActiveProjectSessions(projectPath: string, showAllKinds = false) {
-    return (
-      this.pagedProjectSessionRoots(projectPath, false, showAllKinds).length >
-      this.sessionLimit(projectPath)
+    const lanes: readonly SessionListLane[] = resolved ? ["resolved"] : sessionKinds;
+    return this.flattenProjectSessionRoots(
+      byId,
+      lanes.flatMap((lane) => this.visibleLaneRoots(projectPath, lane)),
     );
   }
 
-  /** Hidden kind groups do not spend the shared page on rows from another lane. */
-  private pagedProjectSessionRoots(projectPath: string, resolved: boolean, showAllKinds: boolean) {
-    const { roots } = this.sortedProjectSessionRoots(projectPath, resolved);
-    if (resolved || showAllKinds) return roots;
-    const expanded = {
-      user: this.isSessionKindGroupExpanded(projectPath, "user"),
-      delegated: this.isSessionKindGroupExpanded(projectPath, "delegated"),
-    };
-    return roots.filter((root) => expanded[this.sessionKindForDisplay(root.sessionId)]);
+  hasMoreActiveProjectSessions(projectPath: string, kind: SessionKind) {
+    return (
+      this.laneRoots(projectPath, kind).length > this.visibleLaneRoots(projectPath, kind).length
+    );
+  }
+
+  private visibleLaneRoots(projectPath: string, lane: SessionListLane) {
+    const roots = this.laneRoots(projectPath, lane);
+    const limit = this.sessionLimit(projectPath, lane);
+    // External navigation can select a loaded family outside the visible page.
+    const selectedRoot = this.selectedRootId(projectPath, lane === "resolved");
+    return selectedRoot
+      ? roots.filter((root, index) => index < limit || root.sessionId === selectedRoot)
+      : roots.slice(0, limit);
+  }
+
+  private laneRoots(projectPath: string, lane: SessionListLane) {
+    const { roots } = this.sortedProjectSessionRoots(projectPath, lane === "resolved");
+    if (lane === "resolved") return roots;
+    const { kinds } = this.projectSessionFamilies(projectPath);
+    return roots.filter((root) => kinds.get(root.sessionId) === lane);
   }
 
   /** Keep families together. Only wholly delegated families can be hidden in Delegated. */
@@ -375,7 +387,7 @@ export class SidebarSessionListStore extends Store<{
     return (
       this.props.catalog.hasMoreResolvedSessions(projectPath) ||
       this.sortedProjectSessionRoots(projectPath, true).roots.length >
-        this.sessionLimit(projectPath, true)
+        this.sessionLimit(projectPath, "resolved")
     );
   }
 
@@ -383,13 +395,14 @@ export class SidebarSessionListStore extends Store<{
     return this.props.cakeChat().hasMoreResolvedSessions;
   }
 
-  sessionLimit(groupKey: string, resolved = false) {
-    return this.sessionLimits[this.limitKey(groupKey, resolved)] ?? 10;
+  /** How many families a lane shows. A family never splits across pages. */
+  sessionLimit(projectPath: string, lane: SessionListLane) {
+    return this.sessionLimits[this.limitKey(projectPath, lane)] ?? lanePageSizes[lane];
   }
 
-  showMoreSessions(groupKey: string, resolved = false) {
-    const key = this.limitKey(groupKey, resolved);
-    this.sessionLimits[key] = this.sessionLimit(groupKey, resolved) + 10;
+  showMoreSessions(projectPath: string, lane: SessionListLane) {
+    this.sessionLimits[this.limitKey(projectPath, lane)] =
+      this.sessionLimit(projectPath, lane) + lanePageSizes[lane];
   }
 
   sessionActivityForDisplay(session: {
@@ -477,7 +490,7 @@ export class SidebarSessionListStore extends Store<{
                 projectPath,
                 resolved: true,
                 limit: this.isArchiveExpanded(projectPath)
-                  ? this.sessionLimit(projectPath, true)
+                  ? this.sessionLimit(projectPath, "resolved")
                   : 0,
               },
             ]
@@ -576,7 +589,7 @@ export class SidebarSessionListStore extends Store<{
     return activity === "unread" ? 0 : isActiveSessionActivity(activity) ? 1 : 2;
   }
 
-  private limitKey(groupKey: string, resolved: boolean) {
-    return `${resolved ? "resolved" : "active"}:${groupKey}`;
+  private limitKey(projectPath: string, lane: SessionListLane) {
+    return `${lane}:${projectPath}`;
   }
 }

@@ -25,6 +25,9 @@ The command builds Cake before launching it. **Electron captures default to slim
 
 `integration-icons` puts sessions on a declared icon, a built-in icon and no icon beside Pi sessions. `my-sessions` checks that a row's project and integration icons line up with their text; `sessions`, `local-session` and `worktree-session` cover the session list and composer bar; `settings`, `picker` and `chosen` cover the setting.
 
+`sidebar-session-groups-long`, and `browser-sidebar-session-groups-long` for the browser app and phones, show
+where a session group with more than 40 sessions ends, with "Show more" above the resolved sessions.
+
 `automation-list`, `workboard-list`, `artifact-library`, `activity-history` and `mcp-project-servers` seed realistic
 lists: long titles, every state, failures and a second page. Use them to compare list layouts.
 

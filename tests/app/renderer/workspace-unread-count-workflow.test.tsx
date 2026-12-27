@@ -261,7 +261,7 @@ describe("Workspace Sessions unread count", () => {
     expectCounts(100, 100);
     act(() => {
       fixture.models.cakeChatCatalog.find(navigatorHomeId)!.unread = false;
-      fixture.root.sidebarStore.sessionListStore.showMoreSessions(navigatorProjectPath);
+      fixture.root.sidebarStore.sessionListStore.showMoreSessions(navigatorProjectPath, "user");
     });
     expectCounts(100, 100);
     act(() => fixture.root.navigationStore.selectCakeChat(CAKE_CHAT_SESSION_ID));

@@ -1,8 +1,9 @@
 import { mkdir, utimes, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { windowState } from "../../tests/fixtures/window-state";
+import { browserRail } from "../../tests/integration/fixtures/browser-navigation";
 import type { VisualCaptureScenario } from "./scenarios";
 
 type Kind = "user" | "delegated";
@@ -44,6 +45,25 @@ const delegatedSessions: FixtureSession[] = [
   { id: id(13), title: "Investigate flaky test", kind: "delegated", date: "2026-02-04" },
 ];
 
+const longTitles = [
+  "Sign in with a passkey",
+  "Show plan usage in the sidebar",
+  "Send a message when a check fails",
+  "Update libraries with known vulnerabilities",
+  "Show who is signed in to the browser app",
+  "Protect the editor server from websites",
+  "Remove duplicate Electron tests",
+  "Keep drafts when a project moves",
+];
+const longSessions = (kind: Kind, start: number, count: number, resolved = false) =>
+  Array.from({ length: count }, (_, index): FixtureSession => ({
+    id: id(start + index),
+    title: `${longTitles[index % longTitles.length]!} ${index + 1}`,
+    kind,
+    date: new Date(Date.UTC(2026, 1, 28) - index * 86_400_000).toISOString().slice(0, 10),
+    resolved,
+  }));
+
 function sessionDirectory(root: string, project: string) {
   return join(
     root,
@@ -55,11 +75,14 @@ function sessionDirectory(root: string, project: string) {
 
 /** Actual Sessions groups, with persisted purpose metadata and on-demand archive rows. */
 function createScenario(
-  variant: "delegated" | "user" | "mixed" | "families",
+  variant: "delegated" | "user" | "mixed" | "families" | "long",
   states: readonly string[],
 ): VisualCaptureScenario {
-  const active =
-    variant === "delegated"
+  const long = variant === "long";
+  const archived = long ? longSessions("user", 900, 12, true) : resolvedSessions;
+  const active = long
+    ? [...userSessions, ...longSessions("delegated", 1000, 45)]
+    : variant === "delegated"
       ? delegatedSessions
       : variant === "user"
         ? userSessions
@@ -68,65 +91,83 @@ function createScenario(
   const families = variant === "families";
   const mixed = variant === "mixed" || families;
   const peerProjects = (project: string) =>
-    mixed
-      ? [
-          {
-            path: `${project}-workers`,
-            name: "Build tools",
+    long
+      ? ["Build tools", "Documentation", "Mobile app", "Website", "Release scripts"].map(
+          (name, index) => ({
+            path: `${project}-peer-${index}`,
+            name,
             sessions: [
-              { ...delegatedSessions[0]!, id: id(200), title: "Review build output" },
-              { ...userSessions[0]!, id: id(202), title: "Plan build improvements", unread: true },
-              ...(families
-                ? [
-                    {
-                      ...delegatedSessions[0]!,
-                      id: id(210),
-                      title: "Review cache strategies",
-                      parentId: id(202),
-                    },
-                    {
-                      ...delegatedSessions[0]!,
-                      id: id(211),
-                      title: "Measure warm builds",
-                      parentId: id(210),
-                    },
-                    ...[
-                      "Check artifact sizes",
-                      "Review bundler config",
-                      "Update the toolchain",
-                      "Test fresh installs",
-                      "Document the release flow",
-                      "Profile build startup",
-                      "Simplify CI jobs",
-                      "Tidy fixture setup",
-                      "Review compiler warnings",
-                    ].map((title, index) => ({
-                      ...userSessions[0]!,
-                      id: id(220 + index),
-                      title,
-                      date: `2026-01-${20 - index}`,
-                    })),
-                  ]
-                : []),
+              ...longSessions("user", 2000 + index * 100, 45),
+              ...longSessions("delegated", 2050 + index * 100, 45),
             ],
-          },
-          {
-            path: `${project}-history`,
-            name: "Release archive",
-            sessions: [
-              { ...resolvedSessions[0]!, id: id(201), title: "Publish the previous release" },
-            ],
-          },
-          { path: `${project}-empty`, name: "Empty project", sessions: [] },
-        ]
-      : [];
+          }),
+        )
+      : mixed
+        ? [
+            {
+              path: `${project}-workers`,
+              name: "Build tools",
+              sessions: [
+                { ...delegatedSessions[0]!, id: id(200), title: "Review build output" },
+                {
+                  ...userSessions[0]!,
+                  id: id(202),
+                  title: "Plan build improvements",
+                  unread: true,
+                },
+                ...(families
+                  ? [
+                      {
+                        ...delegatedSessions[0]!,
+                        id: id(210),
+                        title: "Review cache strategies",
+                        parentId: id(202),
+                      },
+                      {
+                        ...delegatedSessions[0]!,
+                        id: id(211),
+                        title: "Measure warm builds",
+                        parentId: id(210),
+                      },
+                      ...[
+                        "Check artifact sizes",
+                        "Review bundler config",
+                        "Update the toolchain",
+                        "Test fresh installs",
+                        "Document the release flow",
+                        "Profile build startup",
+                        "Simplify CI jobs",
+                        "Tidy fixture setup",
+                        "Review compiler warnings",
+                      ].map((title, index) => ({
+                        ...userSessions[0]!,
+                        id: id(220 + index),
+                        title,
+                        date: `2026-01-${20 - index}`,
+                      })),
+                    ]
+                  : []),
+              ],
+            },
+            {
+              path: `${project}-history`,
+              name: "Release archive",
+              sessions: [
+                { ...resolvedSessions[0]!, id: id(201), title: "Publish the previous release" },
+              ],
+            },
+            { path: `${project}-empty`, name: "Empty project", sessions: [] },
+          ]
+        : [];
   return {
     name: `sidebar-session-groups-${variant}`,
-    description: families
-      ? "Cross-project My Sessions with nested families, no paging, and the shared Resolve action"
-      : mixed
-        ? "Sessions navigator with My sessions, Delegated and Resolved headers and counts"
-        : `Sessions navigator with only ${variant} sessions, without the empty section`,
+    description: long
+      ? "Groups with more than 40 sessions: Show more ends each group, above Resolved sessions"
+      : families
+        ? "Cross-project My Sessions with nested families, no paging, and the shared Resolve action"
+        : mixed
+          ? "Sessions navigator with My sessions, Delegated and Resolved headers and counts"
+          : `Sessions navigator with only ${variant} sessions, without the empty section`,
     states,
     async seed(paths, theme) {
       const state = join(paths.cakeHome, "state");
@@ -134,7 +175,7 @@ function createScenario(
         {
           path: paths.project,
           name: "visual-capture-project",
-          sessions: [...active, ...resolvedSessions],
+          sessions: [...active, ...archived],
         },
         ...peerProjects(paths.project),
       ];
@@ -224,7 +265,7 @@ function createScenario(
           await mkdir(directory, { recursive: true });
           const file = join(directory, `${session.date}T00-00-00-000Z_${session.id}.jsonl`);
           await writeFile(file, entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
-          if (session.resolved || families) {
+          if (session.resolved || families || long) {
             const date = new Date(timestamp);
             await utimes(file, date, date);
           }
@@ -232,6 +273,7 @@ function createScenario(
       ]);
     },
     async prepare(page, state) {
+      if (long) return prepareLongSessionGroups(page, state);
       const list = page.getByLabel("Session conversations", { exact: true });
       const workspaceTab = (name: RegExp) =>
         page.getByRole("group", { name: "Workspace content" }).getByRole("button", { name });
@@ -435,7 +477,66 @@ function createScenario(
   };
 }
 
+/** Scrolls to the end of the first long Delegated group, on desktop or a phone. */
+export async function prepareLongSessionGroups(page: Page, state: string) {
+  await (
+    await browserRail(page)
+  )
+    .getByRole("button", {
+      name:
+        state === "all-projects"
+          ? "Open Cake Chat"
+          : "Open Project Chat for visual-capture-project",
+      exact: true,
+    })
+    .click();
+  const toggle = page.locator('[data-slot="shell-workspace-toggle"]');
+  if ((await toggle.count()) && (await toggle.getAttribute("aria-expanded")) !== "true")
+    await toggle.click();
+  await page
+    .getByRole("group", { name: "Workspace content" })
+    .getByRole("button", { name: /^(?:Project|All) Sessions,/ })
+    .click();
+  const resize = page.getByRole("separator", { name: "Resize Workspace", exact: true });
+  if (await resize.isVisible()) await resize.press("End");
+  const list = page.getByLabel("Session conversations", { exact: true });
+  const project = list.getByRole("region", {
+    name: state === "all-projects" ? "Build tools" : "visual-capture-project",
+    exact: true,
+  });
+  const group = project.getByRole("region", { name: "Delegated", exact: true });
+  if (state === "all-projects")
+    await project.getByRole("button", { name: "Delegated", exact: true }).click();
+  const rows = group.locator('[data-slot="conversation-navigator-row"]');
+  const showMore = group.getByRole("button", { name: "Show more", exact: true });
+  await expect(rows).toHaveCount(40);
+  if (state === "revealed") {
+    await showMore.click();
+    await expect(rows).toHaveCount(45);
+    await expect(showMore).toHaveCount(0);
+  }
+  const resolved = project.getByRole("button", { name: "Resolved sessions", exact: true });
+  if (state === "resolved-expanded") {
+    await resolved.click();
+    await expect(project.getByRole("button", { name: "Show more", exact: true })).toHaveCount(2);
+  }
+  await resolved.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await expect(resolved).toBeInViewport();
+  await page.mouse.move(1, 1);
+}
+
+const longStates = ["default", "revealed", "resolved-expanded", "all-projects"] as const;
+const longScenario = createScenario("long", longStates);
+
+export const browserSidebarSessionGroupsScenario = {
+  name: "browser-sidebar-session-groups-long",
+  description: `${longScenario.description}, in the browser app and on phones`,
+  states: longStates,
+};
+export const seedLongSessionGroups = longScenario.seed;
+
 export const sidebarSessionGroupsScenarios: VisualCaptureScenario[] = [
+  longScenario,
   createScenario("delegated", ["default"]),
   createScenario("user", ["default", "last-resolved"]),
   createScenario("families", [

@@ -6,6 +6,10 @@ import { browserRail } from "../../tests/integration/fixtures/browser-navigation
 import { phoneScreensScenario, preparePhoneScreen } from "./phone-screens.ts";
 import { browserPlanUsageScenario, preparePlanUsage } from "./plan-usage.ts";
 import { seedArtifact } from "./scenarios.ts";
+import {
+  browserSidebarSessionGroupsScenario,
+  prepareLongSessionGroups,
+} from "./sidebar-session-groups.ts";
 
 interface BrowserPaths {
   cakeHome: string;
@@ -57,6 +61,7 @@ export const browserVisualScenarios = [
   },
   phoneScreensScenario,
   browserPlanUsageScenario,
+  browserSidebarSessionGroupsScenario,
   {
     name: "browser-vscode",
     description:
@@ -271,6 +276,10 @@ export async function prepareBrowserVisual(page: Page, scenario: string, state =
   }
   if (scenario === browserPlanUsageScenario.name) {
     await preparePlanUsage(page, state);
+    return;
+  }
+  if (scenario === browserSidebarSessionGroupsScenario.name) {
+    await prepareLongSessionGroups(page, state);
     return;
   }
   await openSession(page, sessionId);

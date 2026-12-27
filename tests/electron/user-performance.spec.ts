@@ -299,7 +299,7 @@ test("user-visible performance collection @performance", async ({ browserName },
     const sessionRows = page.locator(".session-item[data-session-id]");
     const sessionCount = Math.max(fixture.sessionCount, n + 3);
     while ((await sessionRows.count()) < sessionCount) {
-      const nextCount = Math.min(sessionCount, (await sessionRows.count()) + 10);
+      const nextCount = Math.min(sessionCount, (await sessionRows.count()) + 40);
       await showMore.click();
       // click() may finish before React removes the final Show more button.
       // Wait for the actual row commit before deciding whether to click again.

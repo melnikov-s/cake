@@ -261,7 +261,7 @@ test("isolated session churn @performance", async () => {
     const showMore = workspace.getByRole("button", { name: "Show more", exact: true });
     for (let shown = await rows.count(); shown < count; shown = await rows.count()) {
       await showMore.click();
-      await expect(rows).toHaveCount(Math.min(count, shown + 10));
+      await expect(rows).toHaveCount(Math.min(count, shown + 40));
     }
 
     const sampleMemory = () => memorySample(app, windowId, session);
