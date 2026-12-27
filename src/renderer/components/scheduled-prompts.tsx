@@ -1,16 +1,14 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { observer } from "r-state-tree/react";
-import { FullscreenMessage } from "@/components/fullscreen-message";
+import { FullscreenSurface } from "@/components/fullscreen-surface";
 import { Button } from "@/components/ui/button";
 import { ChevronDownIcon, ClockIcon, RemoveIcon, RepeatIcon } from "@/components/ui/icons";
 import { IconButton } from "@/components/ui/icon-button";
+import { MetaList } from "@/components/ui/meta-list";
 import { cn } from "@/lib/utils";
 import type { ScheduledMessageInteractionStore } from "../stores/ScheduledMessageInteractionStore";
-import {
-  describeScheduledSend,
-  formatCountdown,
-  formatRepeatInterval,
-} from "../../utils/scheduled-message-time";
+import { describeWaiting, type WaitingMessage } from "../lib/waiting-message";
+import { describeCheck, formatRepeatInterval, shortClock } from "../../utils/trigger-text";
 
 /**
  * Scheduled messages as the last group of the pending list, after steering and queued items.
@@ -24,14 +22,12 @@ export const ScheduledGroup = observer(function ScheduledGroup({
   store: ScheduledMessageInteractionStore;
   othersPending: boolean;
 }) {
-  const [fullscreenId, setFullscreenId] = useState<string>();
   const messages = store.messages;
   const next = messages[0];
   if (!next) return null;
-  const fullscreen = messages.find((message) => message.id === fullscreenId);
   const expanded = !othersPending || store.isExpanded(othersPending);
-  const nextRemaining = store.remainingMs(next.sendAt);
   const repeating = store.repeatingCount;
+  const status = store.status(next);
   return (
     <div
       role="group"
@@ -43,29 +39,23 @@ export const ScheduledGroup = observer(function ScheduledGroup({
           variant="ghost"
           className="h-auto min-h-[30px] w-full flex-wrap justify-start gap-x-2.5 gap-y-1 rounded-sm py-1 pr-1 pl-2 text-left text-xs font-normal whitespace-normal hover:bg-muted/40"
           aria-expanded={expanded}
-          title={describeScheduledSend(next)}
+          title={describeWaiting(next, store.now)}
           onClick={() => store.toggleExpanded(othersPending)}
         >
           <ClockIcon />
           <span className="font-medium text-foreground">{messages.length} scheduled</span>
           <span role="timer" className="tabular-nums">
-            {next.cancelRequested
-              ? "cancelling…"
-              : next.deliveryError
-                ? "delivery failed"
-                : next.pendingOccurrenceId
-                  ? "awaiting delivery"
-                  : nextRemaining === 0
-                    ? "sending…"
-                    : `next in ${formatCountdown(nextRemaining)}`}
+            {status.startsWith("in ")
+              ? `next ${status}`
+              : next.hold
+                ? status
+                : `${status.charAt(0).toLowerCase()}${status.slice(1)}`}
           </span>
           {repeating > 0 && (
-            <>
-              <span className="inline-flex items-center gap-1">
-                <RepeatIcon size={11} />
-                {repeating} repeating
-              </span>
-            </>
+            <span className="inline-flex items-center gap-1">
+              <RepeatIcon size={11} />
+              {repeating} repeating
+            </span>
           )}
           <span
             aria-hidden="true"
@@ -75,75 +65,191 @@ export const ScheduledGroup = observer(function ScheduledGroup({
           </span>
         </Button>
       )}
-      {expanded &&
-        messages.map((message) => {
-          const remaining = store.remainingMs(message.sendAt);
-          return (
-            <div
-              className="flex flex-wrap items-center gap-1 rounded-md bg-muted/40 px-2 py-1.5 text-xs"
-              role="listitem"
-              key={message.id}
-              title={describeScheduledSend(message)}
-            >
-              <Button
-                variant="ghost"
-                className="h-auto min-w-0 flex-[1_1_160px] justify-start gap-x-2.5 gap-y-1 rounded-sm p-0 text-left text-sm font-normal text-foreground hover:bg-transparent"
-                aria-label={`View scheduled message: ${message.text}`}
-                onClick={() => setFullscreenId(message.id)}
-              >
-                <span className="shrink-0 text-muted-foreground" aria-hidden="true">
-                  <ClockIcon />
-                </span>
-                <span className="min-w-0 flex-1 truncate">{message.text}</span>
-              </Button>
-              <div className="ml-auto flex shrink-0 items-center gap-2.5">
-                {message.repeatEverySeconds !== undefined && (
-                  <span className="inline-flex items-center gap-1 whitespace-nowrap text-muted-foreground">
-                    <RepeatIcon size={12} />
-                    every {formatRepeatInterval(message.repeatEverySeconds)}
-                  </span>
-                )}
-                <time
-                  role="timer"
-                  className="min-w-16 text-right whitespace-nowrap text-muted-foreground tabular-nums"
-                  dateTime={message.pendingOccurrenceId ? undefined : message.sendAt}
-                >
-                  {message.cancelRequested
-                    ? "Cancelling…"
-                    : message.deliveryError
-                      ? "Delivery failed"
-                      : message.pendingOccurrenceId
-                        ? "Awaiting delivery"
-                        : remaining === 0
-                          ? "Sending…"
-                          : `in ${formatCountdown(remaining)}`}
-                </time>
-                {store.canCancel && (
-                  <IconButton
-                    iconSize="inline"
-                    tooltip="Cancel scheduled message"
-                    ariaLabel={`Cancel scheduled message: ${message.text}`}
-                    onClick={() => void store.cancel(message.id)}
-                  >
-                    <RemoveIcon />
-                  </IconButton>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      {fullscreen && (
-        <FullscreenMessage
-          eyebrow="Scheduled message"
-          title={describeScheduledSend(fullscreen)}
-          text={fullscreen.text}
-          markdown={false}
-          onClose={() => setFullscreenId(undefined)}
-        />
-      )}
+      {expanded && <ScheduledRows store={store} />}
     </div>
   );
 });
+
+/** One row for each message that waits, for a time or an event. Each opens and can be cancelled. */
+export const ScheduledRows = observer(function ScheduledRows({
+  store,
+  chat,
+}: {
+  store: ScheduledMessageInteractionStore;
+  /** Names the chat of a row, in a list of more than one. */
+  chat?: (message: WaitingMessage) => ReactNode;
+}) {
+  const [openedId, setOpenedId] = useState<string>();
+  const opened = store.messages.find((message) => message.id === openedId);
+  return (
+    <>
+      {store.messages.map((message) => (
+        <ScheduledRow
+          key={message.id}
+          store={store}
+          message={message}
+          chat={chat?.(message)}
+          onOpen={() => setOpenedId(message.id)}
+        />
+      ))}
+      {opened && (
+        <ScheduledDetail store={store} message={opened} onClose={() => setOpenedId(undefined)} />
+      )}
+    </>
+  );
+});
+
+const ScheduledRow = observer(function ScheduledRow({
+  store,
+  message,
+  chat,
+  onOpen,
+}: {
+  store: ScheduledMessageInteractionStore;
+  message: WaitingMessage;
+  chat: ReactNode;
+  onOpen(): void;
+}) {
+  const { text, model } = store.label(message);
+  const name = model ? `${text} ${model}` : text;
+  const check = message.trigger && describeCheck(message.trigger);
+  return (
+    <div
+      className="grid gap-0.5 rounded-md bg-muted/40 px-2 py-1.5 text-xs"
+      role="listitem"
+      title={describeWaiting(message, store.now)}
+    >
+      <div className="flex flex-wrap items-center gap-1">
+        <Button
+          variant="ghost"
+          className="h-auto min-w-0 flex-[1_1_160px] justify-start gap-x-2.5 gap-y-1 rounded-sm p-0 text-left text-sm font-normal text-foreground hover:bg-transparent"
+          aria-label={`View scheduled message: ${name}`}
+          onClick={onOpen}
+        >
+          <span className="shrink-0 text-muted-foreground" aria-hidden="true">
+            <ClockIcon />
+          </span>
+          <span className="flex min-w-0 flex-1 gap-1">
+            <span className="min-w-0 truncate">{text}</span>
+            {model && <span className="shrink-0"> {model}</span>}
+          </span>
+        </Button>
+        <div className="ml-auto flex min-w-0 items-center gap-2.5 text-muted-foreground">
+          {chat}
+          {(message.repeatEverySeconds !== undefined || message.trigger?.repeat) && (
+            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
+              <RepeatIcon size={12} />
+              {message.repeatEverySeconds === undefined
+                ? "each time"
+                : `every ${formatRepeatInterval(message.repeatEverySeconds)}`}
+            </span>
+          )}
+          <time
+            role="timer"
+            className="min-w-16 text-right tabular-nums"
+            dateTime={message.pendingOccurrenceId ? undefined : message.sendAt}
+          >
+            {store.status(message)}
+          </time>
+          {store.canCancel && (
+            <IconButton
+              iconSize="inline"
+              tooltip="Cancel scheduled message"
+              ariaLabel={`Cancel scheduled message: ${name}`}
+              onClick={() => void store.cancel(message.id)}
+            >
+              <RemoveIcon />
+            </IconButton>
+          )}
+        </div>
+      </div>
+      {check && <CheckFacts check={check} className="pl-6 text-muted-foreground" />}
+    </div>
+  );
+});
+
+/** How often a check runs, when it last did, and what is wrong with it. */
+export function CheckFacts({
+  check,
+  className,
+}: {
+  check: NonNullable<ReturnType<typeof describeCheck>>;
+  className?: string;
+}) {
+  return (
+    <span className={cn("grid min-w-0", className)}>
+      <MetaList items={[`Runs ${check.every}`, check.last, check.stopped]} />
+      {check.failure && (
+        <span className="truncate text-destructive" title={check.failure}>
+          Failing: {check.failure}
+        </span>
+      )}
+    </span>
+  );
+}
+
+const ScheduledDetail = observer(function ScheduledDetail({
+  store,
+  message,
+  onClose,
+}: {
+  store: ScheduledMessageInteractionStore;
+  message: WaitingMessage;
+  onClose(): void;
+}) {
+  const { trigger, text } = message;
+  const model = store.modelName(message);
+  const condition = trigger?.condition;
+  const check = trigger && describeCheck(trigger);
+  const facts: readonly (readonly [string, ReactNode])[] = [
+    ["Model", text === undefined ? undefined : model],
+    [
+      "Sessions",
+      condition?._tag === "GroupFinished" &&
+        condition.sessions.map(({ title }) => title).join(", "),
+    ],
+    ["Gives up", trigger?.until && shortClock(trigger.until)],
+    ["Folder", condition?._tag === "Check" && condition.directory],
+    ["Check", check && <CheckFacts check={{ ...check, failure: undefined }} />],
+  ];
+  const shown = facts.filter(([, value]) => Boolean(value));
+  return (
+    <FullscreenSurface
+      eyebrow="Scheduled message"
+      title={describeWaiting(message, store.now)}
+      onClose={onClose}
+    >
+      <div className="grid gap-4">
+        {shown.length > 0 && (
+          <dl className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-xs">
+            {shown.map(([name, value]) => (
+              <div key={name} className="contents">
+                <dt className="text-muted-foreground">{name}</dt>
+                <dd className="break-words">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {check?.failure && <Literal label="Last failure">{check.failure}</Literal>}
+        <Literal label={text === undefined ? "Model change" : undefined}>
+          {text ?? store.label(message).text}
+        </Literal>
+        {condition?._tag === "Check" && <Literal label="Script">{condition.script}</Literal>}
+      </div>
+    </FullscreenSurface>
+  );
+});
+
+function Literal({ label, children }: { label?: string | undefined; children: string }) {
+  return (
+    <section className="grid gap-1.5" aria-label={label}>
+      {label && <h2 className="text-xs font-medium">{label}</h2>}
+      <div className="rounded-lg border border-border/75 bg-card/50 p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
+        {children}
+      </div>
+    </section>
+  );
+}
 
 /** Scheduled messages alone, for surfaces that show no composer or queue. */
 export const ScheduledPrompts = observer(function ScheduledPrompts({

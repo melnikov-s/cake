@@ -8,6 +8,11 @@ import type {
   AutomationRun,
 } from "../../contracts/automations/automation-data";
 import type { AutomationTriggerResult } from "../../contracts/automations/automation-control";
+import type { WaitingMessages } from "../models/WaitingMessages";
+import {
+  ScheduledMessageInteractionStore,
+  type ScheduledMessageCapabilities,
+} from "./ScheduledMessageInteractionStore";
 import type { AutomationCatalog } from "../models/AutomationCatalog";
 import { AutomationEditorStore } from "./AutomationEditorStore";
 import { AutomationHistoryStore } from "./AutomationHistoryStore";
@@ -16,6 +21,9 @@ import { ClientContext } from "./context/ClientContext";
 /** Management/status hub workflow, distinct from independently living run conversations. */
 export class AutomationsStore extends Store<{
   catalog: AutomationCatalog;
+  waiting: WaitingMessages;
+  projectPathOf(sessionId: string): string | undefined;
+  modelName: ScheduledMessageCapabilities["modelName"];
   openRun?(run: AutomationRun): void;
 }> {
   project: AutomationContext | undefined;
@@ -37,6 +45,24 @@ export class AutomationsStore extends Store<{
 
   @child get editor(): AutomationEditorStore {
     return createStore(AutomationEditorStore);
+  }
+  /** What waits in chats of the chosen project. */
+  @child get waiting(): ScheduledMessageInteractionStore {
+    return createStore(ScheduledMessageInteractionStore, {
+      capabilities: {
+        messages: () => {
+          const { project } = this;
+          const { messages } = this.props.waiting;
+          if (!project) return messages;
+          const projectPath = project._tag === "Project" ? project.projectPath : undefined;
+          return messages.filter(
+            ({ targetSessionId }) => this.props.projectPathOf(targetSessionId) === projectPath,
+          );
+        },
+        cancel: (id) => this.client.scheduledMessages.cancel(id, { signal: this.signal }),
+        ...(this.props.modelName ? { modelName: this.props.modelName } : null),
+      },
+    });
   }
   @child get history(): AutomationHistoryStore {
     return createStore(AutomationHistoryStore);

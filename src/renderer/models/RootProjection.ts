@@ -13,6 +13,7 @@ import { WorktreeOperationCatalog } from "./WorktreeOperationCatalog";
 import { DiscussionCatalog } from "./DiscussionCatalog";
 import { SubagentCatalog } from "./SubagentCatalog";
 import { ScheduledMessageCatalog } from "./ScheduledMessageCatalog";
+import { WaitingMessages } from "./WaitingMessages";
 import { CakeChatControls } from "./CakeChatControls";
 import { CakeChatTodoList } from "./CakeChatTodoList";
 
@@ -39,6 +40,7 @@ export class RootProjection extends Model {
   @child(ScheduledMessageCatalog) scheduledMessageCatalogs: ScheduledMessageCatalog[] = observable(
     [],
   );
+  @child(WaitingMessages) waitingMessages = WaitingMessages.create();
   @child(CakeChatControls) cakeChatControls: CakeChatControls[] = observable([]);
   @transient private readonly discussionConversationParents = observable(new Map<string, string>());
 

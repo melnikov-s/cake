@@ -82,8 +82,8 @@ export const cakeIpcAdapters = {
   scheduledMessages: {
     observe: (
       rpc: Generated["scheduledMessages"],
-      targetSessionId: Payload<"scheduledMessages.observe">["targetSessionId"],
-    ) => rpc.observe({ targetSessionId }),
+      targetSessionId?: Payload<"scheduledMessages.observe">["targetSessionId"],
+    ) => rpc.observe(targetSessionId ? { targetSessionId } : {}),
     list: (
       rpc: Generated["scheduledMessages"],
       targetSessionId?: Payload<"scheduledMessages.list">["targetSessionId"],

@@ -11,7 +11,6 @@ import {
   type ProjectTodo,
   type ProjectTodoRecommendation,
 } from "../../contracts/projects/project-todos";
-import { parseScheduledMessage } from "../../utils/scheduled-message-time";
 import { ProjectTodosStore } from "./ProjectTodosStore";
 import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
 import { WorkspaceNavigatorContext } from "./context/WorkspaceNavigatorContext";
@@ -500,19 +499,6 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
       ensureSessionActive: () => true,
       composer: {
         createSideChat: (prompt) => this.createSideChat(prompt),
-        scheduleMessage: async (sessionId, args) => {
-          const scheduled = parseScheduledMessage(args);
-          await this.client.scheduledMessages.schedule(
-            {
-              targetSessionId: sessionId,
-              text: scheduled.text,
-              sendAt: scheduled.sendAt,
-              createdBySessionId: sessionId,
-            },
-            { signal: this.signal },
-          );
-          return !this.signal.aborted;
-        },
         presentationMode: () => this.presentationMode,
         draftSessionPrompt: (sessionId) =>
           this.props.pendingSessions.conversation(sessionId)?.draftPrompt,

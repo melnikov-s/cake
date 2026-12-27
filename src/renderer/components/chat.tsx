@@ -28,6 +28,7 @@ import { ChatConversationControls, VoiceStopNotice } from "./chat-conversation-c
 import { RecordingBar, RecordingButton, RecordingNotice } from "./recorded-dictation";
 import { QueuedPrompts } from "@/components/queued-prompts";
 import { SubmitProblemNotice } from "./submit-problem-notice";
+import { ScheduleMessageDialog } from "@/components/schedule-message-dialog";
 import { ScheduledPrompts } from "@/components/scheduled-prompts";
 import { SharedRunDialog } from "@/components/shared-run-dialog";
 import { SourceAttachment } from "@/components/source-attachment";
@@ -622,6 +623,7 @@ export const Chat = observer(function Chat({
       </div>
       {widgets?.bottom}
       <SharedRunDialog store={store.sharedRunPrompt} />
+      {store.scheduleMessage && <ScheduleMessageDialog store={store.scheduleMessage} />}
     </WidgetSlotLayout>
   );
 });

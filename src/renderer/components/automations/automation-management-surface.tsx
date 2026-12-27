@@ -44,6 +44,7 @@ export const AutomationManagementSurface = observer(function AutomationManagemen
   );
   const error =
     hub.error ??
+    hub.waiting.error ??
     editor.error ??
     hub.catalog.observationError ??
     root.automationSessionsStore.sessions.find((session) => session.error)?.error;

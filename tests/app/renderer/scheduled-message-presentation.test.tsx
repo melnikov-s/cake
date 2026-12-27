@@ -56,6 +56,14 @@ describe("scheduled message presentation", () => {
     expect(expected.summary).toMatch(/^scheduled \d{1,2}:\d{2}.*, sent \d{1,2}:\d{2}/);
   });
 
+  it("says what set off a message that waited for an event", () => {
+    const { summary } = describeScheduledOrigin({
+      ...origin,
+      cause: { _tag: "PlanLimitHit", plan: { id: "claude", name: "Claude" } },
+    });
+    expect(summary).toMatch(/^sent .* because Claude hit its limit$/);
+  });
+
   it("keeps the plain label for a typed message", () => {
     act(() => {
       root.render(

@@ -50,6 +50,7 @@ import type { Conversation } from "../models/Conversation";
 import type { DiscussionCatalog } from "../models/DiscussionCatalog";
 import type { SubagentCatalog } from "../models/SubagentCatalog";
 import type { ScheduledMessageCatalog } from "../models/ScheduledMessageCatalog";
+import type { WaitingMessages } from "../models/WaitingMessages";
 import type { CakeChatControls } from "../models/CakeChatControls";
 import type { SessionCatalog } from "../models/SessionCatalog";
 import type { WorktreeCatalog } from "../models/WorktreeCatalog";
@@ -69,7 +70,10 @@ import {
 import { applyDiscussionCatalogUpdate } from "../reducers/DiscussionReducer";
 import { applyCakeChatControlUpdate } from "../reducers/CakeChatControlReducer";
 import { applySubagentMetadata, applyWorkerTranscript } from "../reducers/SubagentReducer";
-import { applyScheduledMessageUpdate } from "../reducers/ScheduledMessageReducer";
+import {
+  applyScheduledMessageUpdate,
+  applyWaitingMessagesUpdate,
+} from "../reducers/ScheduledMessageReducer";
 import { applyManagedWorktreeCatalogUpdate } from "../reducers/WorktreeCatalogReducer";
 import { applyWorktreeOperationCatalogUpdate } from "../reducers/WorktreeOperationReducer";
 import type { StreamFailureAction } from "./observe-stream";
@@ -95,6 +99,8 @@ interface ModelSource {
   readonly cakeChatCatalogQueries?: () => ReadonlyArray<CakeChatCatalogQuery>;
   readonly loadedProjectSessions?: () => ReadonlyArray<ObservedProjectSessionTarget>;
   readonly loadedCakeChatIds?: () => ReadonlyArray<string>;
+  /** Whether to follow what waits in chats that are not loaded. */
+  readonly waitingMessagesVisible?: () => boolean;
   readonly automationSessionTargets?: () => ReadonlyArray<{ sessionId: string }>;
   readonly projectSessionTargets: () => ReadonlyArray<ObservedProjectSessionTarget>;
   /**
@@ -136,6 +142,7 @@ type ModelInput = {
   }[];
   readonly projects: ProjectCatalog;
   readonly automations?: AutomationCatalog;
+  readonly waitingMessages?: WaitingMessages | undefined;
   readonly automationSessions?: ReadonlyArray<{
     target: { sessionId: string };
     conversation: Conversation;
@@ -418,6 +425,23 @@ export const createModelObserver = (
           failed: (error) => {
             automations.observationError = failureMessage(error);
           },
+        },
+      );
+
+    const waitingMessages = input.waitingMessages;
+    if (waitingMessages)
+      observe(
+        "waiting-messages",
+        waitingMessages,
+        (client) => client.scheduledMessages.observe(),
+        (update: ScheduledMessageUpdate) => applyWaitingMessagesUpdate(waitingMessages, update),
+        {
+          clear: () =>
+            applyWaitingMessagesUpdate(waitingMessages, {
+              _tag: "Snapshot",
+              revision: 0,
+              messages: [],
+            }),
         },
       );
 
@@ -809,6 +833,9 @@ export const createModelObserver = (
         })),
         projects: source.projection.projects,
         automations: source.projection.automations,
+        waitingMessages: source.waitingMessagesVisible?.()
+          ? source.projection.waitingMessages
+          : undefined,
         automationSessions: (source.automationSessionTargets?.() ?? []).map((target) => ({
           target,
           conversation: source.projection.automationConversation(target.sessionId),
@@ -942,6 +969,7 @@ export const observeModels = (runtime: Runtime, projection: RootProjection, root
         workingDirectory: workspacePath,
       })),
     loadedCakeChatIds: () => root.cakeChatCollectionStore.registry.targets,
+    waitingMessagesVisible: () => root.appShellStore.workspace === "automations",
     automationSessionTargets: () => root.automationSessionsStore.observationTargets,
     projectSessionTargets: () => root.projectSessionObservationTargets,
     stagedProjectSessionTargets: () => root.stagedProjectSessionTargets,

@@ -4,6 +4,7 @@ import type {
   AutomationId,
   AutomationState,
   AutomationActivity,
+  AutomationSummary as SummaryData,
 } from "../../contracts/automations/automation-data";
 
 /** Passive management projection; saved definitions are not sessions. */
@@ -14,4 +15,6 @@ export class AutomationSummary extends Model {
   state: AutomationState = { _tag: "paused" };
   activity: AutomationActivity = { runningSessions: 0, queuedOccurrences: 0 };
   nextScheduledAt: string | undefined;
+  /** What an automation without a schedule waits for. */
+  waitsFor: SummaryData["waitsFor"];
 }

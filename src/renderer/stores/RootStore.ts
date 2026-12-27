@@ -101,6 +101,7 @@ import { resolveDraftUpdate } from "../../utils/resolve-draft-update";
 import type { RootProjection } from "../models/RootProjection";
 import { formatHotkey } from "../lib/hotkeys";
 import { UiHintModeStore } from "./UiHintModeStore";
+import { TriggerPlansStore } from "./TriggerPlansStore";
 import { PlanUsageStore } from "./PlanUsageStore";
 import { ArtifactLibraryStore } from "./ArtifactLibraryStore";
 import { ArtifactMenuStore } from "./ArtifactMenuStore";
@@ -151,6 +152,11 @@ export class RootStore extends Store<{
   @child
   get activityHistoryStore(): ActivityHistoryStore {
     return createStore(ActivityHistoryStore, { client: this.client.application });
+  }
+
+  @child
+  get triggerPlansStore(): TriggerPlansStore {
+    return createStore(TriggerPlansStore);
   }
 
   @child
@@ -776,6 +782,13 @@ export class RootStore extends Store<{
   get automationsStore(): AutomationsStore {
     return createStore(AutomationsStore, {
       catalog: this.props.projection.automations,
+      waiting: this.props.projection.waitingMessages,
+      projectPathOf: (sessionId) =>
+        this.sessionCatalogStore.find(sessionId)?.projectPath ??
+        this.cakeChatCatalogModel.sessions.find((chat) => chat.sessionId === sessionId)
+          ?.projectPath,
+      modelName: (model) =>
+        this.settingsStore.modelPresets.presets.find(({ id }) => id === model.preset?.id)?.name,
       openRun: (run) => this.navigationStore.openAutomationRun(run),
     });
   }

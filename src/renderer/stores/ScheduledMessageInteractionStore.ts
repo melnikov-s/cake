@@ -1,8 +1,12 @@
 import { Store, untracked } from "r-state-tree";
-import type { ScheduledMessage } from "../models/ScheduledMessage";
+import type { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
+import { compareScheduledMessages } from "../../contracts/scheduled-messages/scheduled-message-data";
+import { waitingLabel, waitingStatus, type WaitingMessage } from "../lib/waiting-message";
 
 export interface ScheduledMessageCapabilities {
-  messages(): readonly ScheduledMessage[];
+  messages(): readonly WaitingMessage[];
+  /** What the user calls a model. */
+  modelName?(model: SessionChatConfiguration): string | undefined;
   cancel?(id: string): Promise<void>;
 }
 
@@ -14,7 +18,7 @@ export class ScheduledMessageInteractionStore extends Store<{
   error: string | undefined;
   /** The user's explicit disclosure choice; undefined follows the default. */
   private expandedChoice: boolean | undefined;
-  private now = Date.now();
+  now = Date.now();
   private tickInterval: ReturnType<typeof setInterval> | undefined;
 
   constructor(props: ScheduledMessageInteractionStore["props"]) {
@@ -27,15 +31,30 @@ export class ScheduledMessageInteractionStore extends Store<{
     this.effect(() => () => this.stopTick());
   }
 
-  /** Pending schedules in send order. */
-  get messages(): readonly ScheduledMessage[] {
-    return (this.props.capabilities?.messages() ?? []).toSorted((left, right) =>
-      left.sendAt.localeCompare(right.sendAt),
-    );
+  /** Soonest first, then what waits for an event. */
+  get messages(): readonly WaitingMessage[] {
+    return (this.props.capabilities?.messages() ?? []).toSorted(compareScheduledMessages);
   }
 
   get repeatingCount() {
-    return this.messages.filter((message) => message.repeatEverySeconds !== undefined).length;
+    return this.messages.filter(
+      (message) => message.repeatEverySeconds !== undefined || message.trigger?.repeat,
+    ).length;
+  }
+
+  modelName({ model }: WaitingMessage) {
+    return (
+      model &&
+      (this.props.capabilities?.modelName?.(model) ?? (model.modelId || model.integration || "Pi"))
+    );
+  }
+
+  label(message: WaitingMessage) {
+    return waitingLabel(message, this.modelName(message));
+  }
+
+  status(message: WaitingMessage) {
+    return waitingStatus(message, this.now);
   }
 
   /** Expanded by default only when no steering or queued items compete for the space. */
@@ -49,10 +68,6 @@ export class ScheduledMessageInteractionStore extends Store<{
 
   get canCancel() {
     return Boolean(this.props.capabilities?.cancel);
-  }
-
-  remainingMs(sendAt: string) {
-    return Math.max(0, Date.parse(sendAt) - this.now);
   }
 
   async cancel(id: string) {

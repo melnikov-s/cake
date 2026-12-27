@@ -7,6 +7,10 @@ import { PlusIcon } from "../ui/icons";
 import { LoadingState } from "../ui/loading-state";
 import { MetaList } from "../ui/meta-list";
 import { ShortTime } from "../ui/short-time";
+import type { AutomationSummary } from "../../../contracts/automations/automation-data";
+import { describeCheck, describeHold, describeWaitsFor } from "../../../utils/trigger-text";
+import { CheckFacts, ScheduledRows } from "../scheduled-prompts";
+import { meaningfulSessionTitle, SESSION_NAME_UNAVAILABLE } from "../../lib/session-source-label";
 import { cn } from "../../lib/utils";
 import {
   AutomationRunningStatus,
@@ -133,7 +137,11 @@ export const AutomationOverview = observer(function AutomationOverview() {
                       : root.projectCatalogStore.nameForPath(item.context.projectPath)}
                   </td>
                   <td className="pr-6 text-muted-foreground">
-                    {item.nextScheduledAt && <ShortTime at={item.nextScheduledAt} />}
+                    {item.nextScheduledAt ? (
+                      <ShortTime at={item.nextScheduledAt} />
+                    ) : (
+                      item.waitsFor && <WaitsFor waitsFor={item.waitsFor} />
+                    )}
                   </td>
                   <td>
                     <MetaList
@@ -154,6 +162,59 @@ export const AutomationOverview = observer(function AutomationOverview() {
           </table>
         </div>
       )}
+      <WaitingInChats />
+    </section>
+  );
+});
+
+function WaitsFor({ waitsFor }: { waitsFor: NonNullable<AutomationSummary["waitsFor"]> }) {
+  const text = describeWaitsFor(waitsFor);
+  const condition = waitsFor._tag === "Condition" ? waitsFor : undefined;
+  const check = condition && describeCheck(condition);
+  return (
+    <span className="grid max-w-xs">
+      <span>{`${text.charAt(0).toUpperCase()}${text.slice(1)}`}</span>
+      {condition?.state.hold && <span>{describeHold(condition.state.hold)}</span>}
+      {check && <CheckFacts check={check} />}
+    </span>
+  );
+}
+
+function chatName(root: RootStore, sessionId: string) {
+  const chat = root.cakeChatCatalogModel.sessions.find((item) => item.sessionId === sessionId);
+  if (!chat)
+    return (
+      meaningfulSessionTitle(root.sessionMetadataStore.sessionTitle(sessionId), sessionId) ??
+      SESSION_NAME_UNAVAILABLE
+    );
+  return chat.projectPath
+    ? `${root.projectCatalogStore.nameForPath(chat.projectPath)} / Project Chat`
+    : "Cake Chat";
+}
+
+/** Messages and model changes that wait in any chat, so that all of it is in one place. */
+const WaitingInChats = observer(function WaitingInChats() {
+  const root = useStore(RootStore);
+  const store = root.automationsStore.waiting;
+  if (store.messages.length === 0) return null;
+  return (
+    <section className="mt-8 grid gap-2" aria-label="Waiting in chats">
+      <h2 className="text-xs font-medium">Waiting in chats</h2>
+      <div role="list" className="grid gap-1">
+        <ScheduledRows
+          store={store}
+          chat={({ targetSessionId }) => (
+            <Button
+              variant="link"
+              size="inline"
+              className="min-w-0 shrink truncate font-normal"
+              onClick={() => void root.navigationStore.openSession(targetSessionId)}
+            >
+              {chatName(root, targetSessionId)}
+            </Button>
+          )}
+        />
+      </div>
     </section>
   );
 });

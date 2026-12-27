@@ -1,4 +1,5 @@
 import type { ScheduledMessageOrigin } from "../contracts/conversations/scheduled-message-envelope";
+import { describeCause } from "./trigger-text";
 
 export interface ScheduledOriginDescription {
   /** Compact clock-time summary for inline labels. */
@@ -12,8 +13,15 @@ const clock = (iso: string) =>
 
 /** Describes when a delivered scheduled message was created and when its schedule fired. */
 export function describeScheduledOrigin(
-  origin: Pick<ScheduledMessageOrigin, "createdAt" | "sendAt">,
+  origin: Pick<ScheduledMessageOrigin, "createdAt" | "sendAt" | "cause">,
 ): ScheduledOriginDescription {
+  if (origin.cause) {
+    const cause = describeCause(origin.cause);
+    return {
+      summary: `sent ${clock(origin.sendAt)} because ${cause}`,
+      detail: `Set ${new Date(origin.createdAt).toLocaleString()}, sent ${new Date(origin.sendAt).toLocaleString()} because ${cause}`,
+    };
+  }
   return {
     summary: `scheduled ${clock(origin.createdAt)}, sent ${clock(origin.sendAt)}`,
     detail: `Scheduled ${new Date(origin.createdAt).toLocaleString()}, sent ${new Date(origin.sendAt).toLocaleString()}`,
@@ -30,35 +38,6 @@ export function formatCountdown(milliseconds: number) {
   }
   const minutes = Math.floor(seconds / 60);
   return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
-}
-
-/** Compact recurring interval: `90s`, `3m`, `2h`, `7d`. */
-export function formatRepeatInterval(seconds: number) {
-  if (seconds % 86_400 === 0) return `${seconds / 86_400}d`;
-  if (seconds % 3_600 === 0) return `${seconds / 3_600}h`;
-  if (seconds % 60 === 0) return `${seconds / 60}m`;
-  return `${seconds}s`;
-}
-
-/** Hover text for a pending schedule: its absolute send time and any repeat. */
-export function describeScheduledSend(message: {
-  readonly sendAt: string;
-  readonly pendingOccurrenceId?: string | undefined;
-  readonly cancelRequested?: boolean | undefined;
-  readonly deliveryError?: string | undefined;
-  readonly repeatEverySeconds?: number | undefined;
-  readonly repeatUntil?: string | undefined;
-}) {
-  if (message.deliveryError) return `Delivery failed: ${message.deliveryError}`;
-  if (message.cancelRequested) return "Cancelling pending scheduled input";
-  if (message.pendingOccurrenceId)
-    return "Awaiting Pi consumption; the next interval starts after delivery";
-  const at = new Date(message.sendAt).toLocaleString();
-  if (message.repeatEverySeconds === undefined) return `Sends at ${at}`;
-  const until = message.repeatUntil
-    ? `until ${new Date(message.repeatUntil).toLocaleString()}`
-    : "until cancelled";
-  return `Sends at ${at}, then every ${formatRepeatInterval(message.repeatEverySeconds)} ${until}`;
 }
 
 export interface ParsedScheduledMessage {

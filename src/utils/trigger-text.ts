@@ -1,11 +1,20 @@
-import type {
-  PlanHold,
-  SessionEnd,
-  TriggerCause,
-  TriggerCondition,
-  TriggerState,
+import type { AutomationSummary } from "../contracts/automations/automation-data";
+import {
+  checkStopped,
+  type PlanHold,
+  type SessionEnd,
+  type TriggerCause,
+  type TriggerCondition,
+  type TriggerState,
 } from "../contracts/triggers/trigger-data";
-import { formatRepeatInterval } from "./scheduled-message-time";
+
+/** Compact recurring interval: `90s`, `3m`, `2h`, `7d`. */
+export function formatRepeatInterval(seconds: number) {
+  if (seconds % 86_400 === 0) return `${seconds / 86_400}d`;
+  if (seconds % 3_600 === 0) return `${seconds / 3_600}h`;
+  if (seconds % 60 === 0) return `${seconds / 60}m`;
+  return `${seconds}s`;
+}
 
 /** The time alone today, and the day with it otherwise. */
 export function shortClock(iso: string, now = Date.now()) {
@@ -64,7 +73,26 @@ export function describeCheck({
     every: `every ${formatRepeatInterval(condition.everySeconds)}`,
     last: lastRunAt === undefined ? "not run yet" : `last ${shortClock(lastRunAt)}`,
     ...(failure === undefined ? null : { failure }),
+    ...(checkStopped(state) ? { stopped: "paused until a run finds nothing" } : null),
   };
+}
+
+const events = {
+  "user-message-received": "when a user message arrives",
+  "assistant-response-completed": "when an assistant response completes",
+  "session-created": "when a session is created",
+};
+
+/** What an automation without a schedule waits for. */
+export function describeWaitsFor(waitsFor: NonNullable<AutomationSummary["waitsFor"]>) {
+  switch (waitsFor._tag) {
+    case "Event":
+      return events[waitsFor.event];
+    case "Webhook":
+      return `on ${waitsFor.event} in ${waitsFor.repository}`;
+    case "Condition":
+      return describeWait(waitsFor);
+  }
 }
 
 const ends: Record<SessionEnd, string> = {

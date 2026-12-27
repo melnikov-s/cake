@@ -94,3 +94,13 @@ export const TriggerState = Schema.Struct({
   hold: Schema.optionalKey(PlanHold),
 });
 export interface TriggerState extends Schema.Schema.Type<typeof TriggerState> {}
+
+/** It was set off this often without a run that found nothing, so it waits for one. */
+export const checkStopped = (state: TriggerState) => (state.check?.streak ?? 0) >= 3;
+
+const isCondition = Schema.is(TriggerCondition);
+/** Whether a form's condition has everything it needs. */
+export const isCompleteCondition = (condition: TriggerCondition) =>
+  isCondition(condition) &&
+  (condition._tag !== "Check" ||
+    (condition.script.trim() !== "" && condition.directory.startsWith("/")));

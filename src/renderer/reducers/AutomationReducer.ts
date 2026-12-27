@@ -11,7 +11,9 @@ import { AutomationSessionSummary } from "../models/AutomationSessionSummary";
 // SAFETY: RPC validates this record; Snapshot's mapped type incorrectly expands
 // branded strings into object methods. The intersection preserves that authority type.
 const summarySnapshot = (summary: SummaryData) =>
-  summary as SummaryData & Snapshot<AutomationSummary>;
+  // Named, so that an update without them clears what the last one said.
+  ({ nextScheduledAt: undefined, waitsFor: undefined, ...summary }) as SummaryData &
+    Snapshot<AutomationSummary>;
 const sessionSnapshot = (summary: SessionData) => {
   // SAFETY: the validated identity contains only JSON fields; the extra key is the
   // same canonical session ID, and the intersection preserves its branded evidence.

@@ -378,7 +378,7 @@ it.effect("shows images from the agent's own tools and suggests its slash comman
           // It can't change its model or prune, so Cake doesn't offer those.
           ["name", "builtin", undefined],
           ["sidechat", "builtin", "[prompt]"],
-          ["schedule", "builtin", "<10s|5m|2h|1d|ISO time> <message>"],
+          ["schedule", "builtin", "[10s|5m|2h|1d|ISO time] [message]"],
           ["review", "extension", "[path]"],
           ["compact", "extension", undefined],
           ["release-notes", "skill", undefined],

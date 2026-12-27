@@ -5,6 +5,7 @@ import { expect, type Page } from "@playwright/test";
 import { browserRail } from "../../tests/integration/fixtures/browser-navigation.ts";
 import { phoneScreensScenario, preparePhoneScreen } from "./phone-screens.ts";
 import { phoneDictationScenario } from "./phone-dictation.ts";
+import { messageTriggersScenario, prepareMessageTriggers } from "./message-triggers.ts";
 import { browserPlanUsageScenario, preparePlanUsage } from "./plan-usage.ts";
 import { seedArtifact } from "./scenarios.ts";
 import {
@@ -64,6 +65,7 @@ export const browserVisualScenarios = [
   phoneDictationScenario,
   browserPlanUsageScenario,
   browserSidebarSessionGroupsScenario,
+  messageTriggersScenario,
   {
     name: "browser-vscode",
     description:
@@ -274,6 +276,10 @@ export async function prepareBrowserVisual(page: Page, scenario: string, state =
   }
   if (scenario === "browser-shared-chat" && state === "session-menu") {
     await prepareSessionMenu(page);
+    return;
+  }
+  if (scenario === messageTriggersScenario.name) {
+    await prepareMessageTriggers(page, state);
     return;
   }
   if (scenario === browserPlanUsageScenario.name) {

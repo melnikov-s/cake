@@ -23,6 +23,7 @@ import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordin
 import { SideChatStore, type SideChatTabNavigation } from "./SideChatStore";
 import { ContextInspectorStore } from "./ContextInspectorStore";
 import type { ExistingWorktreeCandidate, WorktreeDraftChoice } from "./WorktreeCreationStore";
+import { ScheduleMessageStore } from "./ScheduleMessageStore";
 import type { ScheduledMessageCapabilities } from "./ScheduledMessageInteractionStore";
 import { ClientContext } from "./context/ClientContext";
 import { sharedRunOf } from "../../contracts/conversations/shared-run";
@@ -48,6 +49,7 @@ type ComposerCapabilities = Omit<
   | "ownsCommand"
   | "outgoing"
   | "supportsToolPrune"
+  | "scheduleMessage"
 >;
 
 type ConfigurationCapabilities = Omit<
@@ -212,6 +214,9 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
     return createStore(ConversationComposerStore, {
       ...this.props.composer,
       sessionId: () => this.sessionId,
+      scheduleMessage: this.props.chat.scheduledMessages
+        ? (args) => this.scheduleMessageStore.command(args)
+        : undefined,
       deliver: (input) => this.deliver(input),
       outgoing: (input) => {
         const { operation, input: message } = this.outgoing({
@@ -306,6 +311,21 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       operationOwner: this.configurationOperationOwner,
       presets: this.props.modelPresets,
       openPresetSettings: this.props.openModelPresetSettings,
+    });
+  }
+
+  @child
+  get scheduleMessageStore(): ScheduleMessageStore {
+    return createStore(ScheduleMessageStore, {
+      sessionId: this.sessionId,
+      directory: () => this.props.composer.projectPath?.(),
+      presets: () => {
+        const presets = this.props.modelPresets();
+        const { integration } = this.configurationStore;
+        return isPermanentChatId(this.sessionId)
+          ? presets
+          : presets.filter((preset) => (preset.integration ?? "pi") === integration);
+      },
     });
   }
 
@@ -460,7 +480,12 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
           { signal: this.signal },
         );
       },
-      scheduledMessages: capabilities.scheduledMessages,
+      scheduledMessages: capabilities.scheduledMessages && {
+        ...capabilities.scheduledMessages,
+        modelName: (model) =>
+          this.props.modelPresets().find(({ id }) => id === model.preset?.id)?.name,
+      },
+      scheduleMessage: this.scheduleMessageStore,
       conversationMode: capabilities.conversationMode,
       modelPickerVisible: capabilities.modelPickerVisible,
       hideThinking: () => Boolean(this.model.piSettings?.hideThinkingBlock),

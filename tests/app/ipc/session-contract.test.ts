@@ -76,7 +76,7 @@ describe("parseBuiltinCommand", () => {
     ).toMatchObject({
       source: "builtin",
       sourceInfo: { path: "builtin:cake", source: "Cake" },
-      argumentHint: "<10s|5m|2h|1d|ISO time> <message>",
+      argumentHint: "[10s|5m|2h|1d|ISO time] [message]",
     });
   });
 

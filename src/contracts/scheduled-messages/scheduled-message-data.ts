@@ -111,8 +111,8 @@ export interface ScheduleMessageInput extends Schema.Schema.Type<typeof Schedule
 
 /** Soonest first. What waits for an event comes last, in the order it was set. */
 export const compareScheduledMessages = (
-  left: Pick<ScheduledMessage, "sendAt" | "createdAt">,
-  right: Pick<ScheduledMessage, "sendAt" | "createdAt">,
+  left: { readonly sendAt?: string | undefined; readonly createdAt: string },
+  right: { readonly sendAt?: string | undefined; readonly createdAt: string },
 ) =>
   (left.sendAt ?? "9999").localeCompare(right.sendAt ?? "9999") ||
   left.createdAt.localeCompare(right.createdAt);

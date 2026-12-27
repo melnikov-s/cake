@@ -1,4 +1,6 @@
 import { Schema } from "effect";
+import { describeWaitsFor } from "../../utils/trigger-text";
+import { AutomationSummary } from "../automations/automation-data";
 import { SessionRoster } from "../project-sessions/session-roster";
 import { sessionRoster } from "./session-roster-text";
 import { WorkflowRoster } from "../project-sessions/workflow-roster";
@@ -100,7 +102,7 @@ const automations = Schema.Struct({
       activity: Schema.Struct({ runningSessions: count, queuedOccurrences: count }),
       context: Schema.TaggedUnion({ Global: {}, Project: { projectPath: Schema.String } }),
       nextScheduledAt: Schema.optionalKey(Schema.String),
-      waitsFor: Schema.optionalKey(Schema.Struct({ _tag: Schema.String })),
+      waitsFor: AutomationSummary.fields.waitsFor,
     }),
   ),
 });
@@ -200,7 +202,7 @@ export function discoveryResultText(command: string, value: JsonValue): string |
           item.activity.runningSessions,
           item.activity.queuedOccurrences,
           item.context._tag === "Global" ? "global" : item.context.projectPath,
-          item.nextScheduledAt,
+          item.nextScheduledAt ?? (item.waitsFor && describeWaitsFor(item.waitsFor)),
           item.name,
         ]),
       );

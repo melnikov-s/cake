@@ -697,8 +697,8 @@ const cakeBuiltinSlashCommands = [
   },
   {
     name: "schedule",
-    description: "Schedule a message to this conversation",
-    argumentHint: "<10s|5m|2h|1d|ISO time> <message>",
+    description: "Send a message later, or when something happens",
+    argumentHint: "[10s|5m|2h|1d|ISO time] [message]",
   },
   {
     name: "toolprune",

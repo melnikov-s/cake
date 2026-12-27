@@ -40,7 +40,7 @@ export interface ConversationComposerStoreProps extends Pick<
   supportsToolPrune(): boolean;
   toolPruneSession?(entryId: string): Promise<boolean>;
   compact(sessionId: string, instructions?: string): Promise<void>;
-  scheduleMessage?(sessionId: string, args: string): Promise<boolean>;
+  scheduleMessage?(args: string): Promise<boolean>;
   operations: SessionOperationCoordinatorStore;
   operationOwner: string;
   draftSessionPrompt?(sessionId: string): PendingSessionPrompt | undefined;
@@ -409,7 +409,7 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
         return { handled: true, result: false };
       }
       try {
-        const scheduled = await this.props.scheduleMessage(sessionId, builtin.args);
+        const scheduled = await this.props.scheduleMessage(builtin.args);
         if (scheduled && !this.signal.aborted) this.draftStore.setText("");
         return { handled: true, result: scheduled && !this.signal.aborted };
       } catch (error) {

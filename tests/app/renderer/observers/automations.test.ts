@@ -1,6 +1,7 @@
 import { Effect, Queue, Stream } from "effect";
 import { describe, expect, it, vi } from "vitest";
 import type { AutomationCatalogUpdate } from "../../../../src/contracts/automations/automation-control";
+import type { ScheduledMessageUpdate } from "../../../../src/contracts/scheduled-messages/scheduled-message-data";
 import type { ConversationUpdate } from "../../../../src/contracts/conversations/conversation-data";
 import { createModelObserver } from "../../../../src/renderer/observers/models";
 import { createRendererStoreFixture } from "../renderer-store-fixture";
@@ -109,5 +110,64 @@ describe("automation authoritative observations", () => {
       await runtime.dispose();
     }
     expect(canceled).toHaveBeenCalledTimes(1);
+  });
+
+  it("follows what waits in every chat only while someone looks at it", async () => {
+    using fixture = createRendererStoreFixture();
+    const { root, models } = fixture;
+    const updates = Effect.runSync(Queue.unbounded<ScheduledMessageUpdate>());
+    const canceled = vi.fn();
+    const observe = vi.fn((_targetSessionId?: string) =>
+      Stream.fromQueue(updates).pipe(Stream.ensuring(Effect.sync(canceled))),
+    );
+    const client = observerClient({
+      projects: { observeCatalog: () => Stream.never },
+      managedWorktrees: {
+        observeCatalog: () => Stream.never,
+        observeOperations: () => Stream.never,
+      },
+      automations: { observe: () => Stream.never },
+      scheduledMessages: { observe },
+    });
+    const runtime = observerRuntime(client);
+    const observer = createModelObserver(runtime);
+    observer.observe({
+      projection: models,
+      projectSessionCatalogQueries: () => [],
+      cakeChatCatalogQueries: () => [],
+      projectSessionTargets: () => [],
+      cakeChatTargets: () => [],
+      waitingMessagesVisible: () => root.appShellStore.workspace === "automations",
+    });
+    const message = {
+      id: "8de1a807-dc99-49ee-8d35-7a3ed20bef06",
+      targetSessionId: "one",
+      text: "Look",
+      createdAt: "2026-10-21T22:00:00.000Z",
+      sendAt: "2026-10-21T23:00:00.000Z",
+    };
+    const publish = async (update: ScheduledMessageUpdate) => {
+      await Effect.runPromise(Queue.offer(updates, update));
+      await Effect.runPromise(Queue.take(runtime.consumed));
+    };
+    try {
+      expect(observe).not.toHaveBeenCalled();
+      root.navigationStore.showAutomations();
+      expect(observe).toHaveBeenCalledExactlyOnceWith();
+      await publish({ _tag: "Snapshot", revision: 1, messages: [message] });
+      await publish({
+        _tag: "Event",
+        revision: 2,
+        event: { _tag: "Upserted", message: { ...message, text: "Look again" } },
+      });
+      expect(models.waitingMessages.messages.map(({ text }) => text)).toEqual(["Look again"]);
+      await publish({ _tag: "Event", revision: 3, event: { _tag: "Removed", id: message.id } });
+      expect(models.waitingMessages.messages).toEqual([]);
+      root.navigationStore.showSettings();
+      await vi.waitFor(() => expect(canceled).toHaveBeenCalledTimes(1));
+    } finally {
+      observer.stop();
+      await runtime.dispose();
+    }
   });
 });

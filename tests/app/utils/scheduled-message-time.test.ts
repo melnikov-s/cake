@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vitest";
-import {
-  formatCountdown,
-  formatRepeatInterval,
-  parseScheduledMessage,
-} from "../../../src/utils/scheduled-message-time";
+import { formatCountdown, parseScheduledMessage } from "../../../src/utils/scheduled-message-time";
 
 const now = Date.parse("2026-09-04T12:00:00.000Z");
+import { formatRepeatInterval } from "../../../src/utils/trigger-text";
 
 describe("parseScheduledMessage", () => {
   it("parses relative durations", () => {

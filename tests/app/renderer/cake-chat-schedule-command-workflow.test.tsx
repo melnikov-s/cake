@@ -139,7 +139,6 @@ describe.each([
   );
 
   it.each([
-    ["/schedule", "Usage: /schedule <10s|5m|2h|1d|ISO time> <message>"],
     ["/schedule 5m", "Usage: /schedule <10s|5m|2h|1d|ISO time> <message>"],
     ["/schedule 0s Check", "Schedule time must be a valid future duration or ISO timestamp"],
     ["/schedule nonsense Check", "Schedule time must be a valid future duration or ISO timestamp"],

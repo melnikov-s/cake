@@ -1,11 +1,12 @@
-import type {
-  CheckCondition,
-  CheckState,
-  SessionEnd,
-  TriggerCause,
-  TriggerCondition,
-  TriggerState,
-  WatchedSession,
+import {
+  checkStopped,
+  type CheckCondition,
+  type CheckState,
+  type SessionEnd,
+  type TriggerCause,
+  type TriggerCondition,
+  type TriggerState,
+  type WatchedSession,
 } from "../../contracts/triggers/trigger-data";
 import { planAvailability, type PlanOutage } from "../../contracts/triggers/plan-limits";
 import type { CheckResult } from "../../services/triggers/CheckRunner";
@@ -35,7 +36,6 @@ export interface Evaluation {
   readonly over?: true;
 }
 
-const maximumStreak = 3;
 const iso = (at: number) => new Date(at).toISOString();
 
 /** A limit that ended before the trigger was set is no event for it. One that is out now is. */
@@ -158,13 +158,9 @@ export function applyCheck(
     return { state: { ...state, check: quiet } };
   }
   const { firedOutput, streak = 0 } = check;
-  if (result.output === firedOutput || streak >= maximumStreak)
-    return { state: { ...state, check } };
+  if (result.output === firedOutput || checkStopped(state)) return { state: { ...state, check } };
   return {
     state: { ...state, check: { ...check, firedOutput: result.output, streak: streak + 1 } },
     cause: { _tag: "Check", output: result.output },
   };
 }
-
-/** It keeps finding something new without a quiet run, so it sends nothing until one. */
-export const checkStopped = (state: TriggerState) => (state.check?.streak ?? 0) >= maximumStreak;

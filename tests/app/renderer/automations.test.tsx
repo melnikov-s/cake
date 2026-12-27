@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { StoreProvider } from "r-state-tree/react";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import {
+  AutomationId,
   AutomationOccurrenceId,
   AutomationRunId,
   type Automation,
@@ -18,6 +19,7 @@ import {
 import type { Client } from "../../../src/renderer/client/Client";
 import { App } from "../../../src/renderer/components/app";
 import { applyAutomationCatalogUpdate } from "../../../src/renderer/reducers/AutomationReducer";
+import { applyWaitingMessagesUpdate } from "../../../src/renderer/reducers/ScheduledMessageReducer";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import { installHistoryEdges } from "./history-edges";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
@@ -839,5 +841,118 @@ describe("automation product workflows", () => {
     );
     expect(screen.getByRole("heading", { name: "Project review" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Daily review" })).toBeNull();
+  });
+
+  it("says what each automation waits for, beside what waits in chats", async () => {
+    const plan = { id: "claude", name: "Claude" };
+    const cancel = vi.fn<Client["scheduledMessages"]["cancel"]>(async (id) =>
+      applyWaitingMessagesUpdate(fixture.models.waitingMessages, {
+        _tag: "Event",
+        revision: 2,
+        event: { _tag: "Removed", id },
+      }),
+    );
+    using fixture = setup({
+      client: { scheduledMessages: { cancel } },
+      sessions: [sessionSummary({ sessionId: "one", title: "Fix the parser", projectPath })],
+    });
+    act(() => {
+      const waits = (
+        index: number,
+        name: string,
+        waitsFor: NonNullable<ReturnType<typeof automationSummary>["waitsFor"]>,
+      ) =>
+        applyAutomationCatalogUpdate(fixture.models.automations, {
+          _tag: "Event",
+          revision: 1 + index,
+          event: {
+            _tag: "Upserted",
+            summary: automationSummary({
+              id: AutomationId.make(`30000000-0000-4000-8000-00000000000${index}`),
+              name,
+              waitsFor,
+            }),
+          },
+        });
+      waits(1, "On reply", { _tag: "Event", event: "assistant-response-completed" });
+      waits(2, "On limit", {
+        _tag: "Condition",
+        condition: { _tag: "PlanLimitHit", plan },
+        state: { hold: { plan } },
+      });
+      waits(3, "On review", {
+        _tag: "Condition",
+        condition: { _tag: "Check", script: "false", directory: projectPath, everySeconds: 600 },
+        state: { check: { nextRunAt: "2026-01-01T00:00:00.000Z", failure: "exit code 1" } },
+      });
+      applyWaitingMessagesUpdate(fixture.models.waitingMessages, {
+        _tag: "Snapshot",
+        revision: 1,
+        messages: [
+          {
+            id: "8de1a807-dc99-49ee-8d35-7a3ed20bef06",
+            targetSessionId: "one",
+            text: "Merge it",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            trigger: { condition: { _tag: "PlanLimitReset", plan }, state: {} },
+          },
+        ],
+      });
+    });
+    const row = (name: RegExp) => within(table()).getByRole("row", { name }).textContent;
+    expect(row(/^On reply/)).toContain("When an assistant response completes");
+    expect(row(/^On limit/)).toContain("When Claude hits its limitClaude is out");
+    expect(row(/^On review/)).toContain(
+      "When a check finds somethingRuns every 10m not run yet Failing: exit code 1",
+    );
+    const waiting = screen.getByRole("region", { name: "Waiting in chats" });
+    expect(within(waiting).getByRole("listitem").textContent).toBe(
+      "Merge itFix the parserwhen Claude’s limit resets",
+    );
+    const filter = screen.getByRole("combobox", { name: "Filter by project" });
+    await fixture.user.selectOptions(filter, "global");
+    expect(screen.queryByRole("region", { name: "Waiting in chats" })).toBeNull();
+    await fixture.user.selectOptions(filter, projectPath);
+    await fixture.user.click(
+      screen.getByRole("button", { name: "Cancel scheduled message: Merge it" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "Waiting in chats" })).toBeNull(),
+    );
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("creates an automation that waits for a check", async () => {
+    const create = vi.fn<Client["automations"]["create"]>(async ({ definition }) =>
+      automation({ definition }),
+    );
+    using fixture = setup({ client: { automations: { create } } });
+    await fixture.user.click(screen.getByRole("button", { name: "New automation" }));
+    await fixture.user.selectOptions(
+      screen.getByRole("combobox", { name: "Project" }),
+      projectPath,
+    );
+    await fixture.user.type(screen.getByRole("textbox", { name: "Automation task" }), "Read it");
+    await fixture.user.click(screen.getByRole("button", { name: "Event" }));
+    await fixture.user.selectOptions(
+      screen.getByRole("combobox", { name: "Automation event" }),
+      "A script finds something",
+    );
+    const save = screen.getByRole("button", { name: "Create automation" });
+    expect(save).toHaveProperty("disabled", true);
+    await fixture.user.type(screen.getByRole("textbox", { name: "Script" }), "cat news");
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Check interval" }), {
+      target: { value: "10" },
+    });
+    await fixture.user.click(save);
+    expect(create.mock.calls[0]?.[0].definition.trigger).toEqual({
+      _tag: "Condition",
+      condition: {
+        _tag: "Check",
+        script: "cat news",
+        directory: projectPath,
+        everySeconds: 600,
+      },
+    });
   });
 });

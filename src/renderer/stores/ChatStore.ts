@@ -38,6 +38,7 @@ import {
   ScheduledMessageInteractionStore,
   type ScheduledMessageCapabilities,
 } from "./ScheduledMessageInteractionStore";
+import type { ScheduleMessageStore } from "./ScheduleMessageStore";
 import { PromptCacheStore } from "./PromptCacheStore";
 import { SharedRunPromptStore } from "./SharedRunPromptStore";
 import { senderLabels } from "../../contracts/conversations/message-sender";
@@ -191,6 +192,7 @@ export interface ChatStoreProps {
   removeQueuedPrompt?(id: string): void;
   withdrawQueuedPrompt?(id: string): Promise<void>;
   scheduledMessages?: ScheduledMessageCapabilities;
+  scheduleMessage?: ScheduleMessageStore;
   composerVisible?(): boolean;
   /**
    * Whether the composer toolbar offers the model picker. A surface pinned to
@@ -412,6 +414,10 @@ export class ChatStore extends Store<ChatStoreProps> {
       parts: this.props.parts,
       presentation: this.props.workLogPresentation,
     });
+  }
+
+  get scheduleMessage() {
+    return this.props.scheduleMessage;
   }
 
   @child

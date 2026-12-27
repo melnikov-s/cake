@@ -1,4 +1,5 @@
 import { observer, useStore } from "r-state-tree/react";
+import { isCompleteCondition } from "../../../contracts/triggers/trigger-data";
 import { RootStore } from "../../stores/RootStore";
 import { Input } from "../ui/input";
 import { Button } from "../ui/button";
@@ -91,6 +92,8 @@ export const AutomationDefinition = observer(function AutomationDefinition() {
               (!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(definition.trigger.filter.repository) ||
                 definition.context._tag !== "Project" ||
                 definition.task.attachments.length > 0)) ||
+            (definition.trigger._tag === "Condition" &&
+              !isCompleteCondition(definition.trigger.condition)) ||
             !definition.task.configuration.provider ||
             !definition.task.configuration.modelId
           }

@@ -16,7 +16,6 @@ import type { ModelPreset } from "../../contracts/conversations/session-contract
 import { ProjectPendingSessionsContext } from "./context/ProjectPendingSessionsContext";
 import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordinatorStore";
 import type { ReviewsStore } from "./ReviewsStore";
-import { parseScheduledMessage } from "../../utils/scheduled-message-time";
 import { ConversationSessionStore } from "./ConversationSessionStore";
 import { ConversationHistoryStore } from "./ConversationHistoryStore";
 import { SessionArtifactsStore } from "./SessionArtifactsStore";
@@ -595,7 +594,6 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
         renameSession: (name) => management.renameSession(this.sessionId, name),
         toolPruneSession: (entryId) =>
           SessionContinuationContext.consume(this)!.toolPruneAt(entryId),
-        scheduleMessage: (sessionId, args) => this.scheduleMessage(sessionId, args),
         draftSessionPrompt: (sessionId) => {
           const record = pending.savedRecord(sessionId);
           return record && record.status !== "activated"
@@ -669,20 +667,6 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
       modelPresets: this.props.modelPresets,
       openModelPresetSettings: this.props.openModelPresetSettings,
     });
-  }
-
-  private async scheduleMessage(sessionId: string, args: string) {
-    const scheduled = parseScheduledMessage(args);
-    await this.client.scheduledMessages.schedule(
-      {
-        targetSessionId: sessionId,
-        text: scheduled.text,
-        sendAt: scheduled.sendAt,
-        createdBySessionId: sessionId,
-      },
-      { signal: this.signal },
-    );
-    return !this.signal.aborted;
   }
 
   @child

@@ -213,7 +213,7 @@ test("Project Chat isolates history and restores its root workspace, while globa
       await expect(page.getByRole("option", { name: /^\/compact / })).toHaveCount(0);
       await expect(
         page.getByRole("option", {
-          name: /schedule .*Schedule a message to this conversation Cake/,
+          name: /schedule .*Send a message later, or when something happens Cake/,
         }),
       ).toBeVisible();
       await input.fill("/sch");

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import type { AutomationOccurrence } from "../../../contracts/automations/automation-data";
+import { describeCause } from "../../../utils/trigger-text";
 import { RootStore } from "../../stores/RootStore";
 import { shortDateTime } from "../../lib/short-date-time";
 import { cn } from "../../lib/utils";
@@ -38,12 +39,22 @@ function sourceLabel({ source, occurredAt }: AutomationOccurrence) {
       return `GitHub, ${source.data.repository} #${source.data.pullRequest}`;
     case "Event":
       return eventKinds.find(({ value }) => value === source.event)?.label ?? source.event;
+    case "Condition": {
+      const cause = describeCause(source.cause);
+      return `${cause.charAt(0).toUpperCase()}${cause.slice(1)}`;
+    }
   }
 }
 
 function SourceDetail({ source }: Pick<AutomationOccurrence, "source">) {
   if (source._tag === "Webhook")
     return <span className="block break-all font-mono">{source.deliveryId}</span>;
+  if (source._tag === "Condition")
+    return source.cause._tag === "Check" ? (
+      <span className="line-clamp-3 break-all font-mono" title={source.cause.output}>
+        {source.cause.output}
+      </span>
+    ) : null;
   const link =
     source._tag === "Event" ? (
       source.sourceMessageId ? (

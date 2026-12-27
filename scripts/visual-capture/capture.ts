@@ -17,6 +17,7 @@ import {
   phoneDictationScenario,
   preparePhoneDictation,
 } from "./phone-dictation.ts";
+import { messageTriggersScenario, seedMessageTriggers } from "./message-triggers.ts";
 import { phoneScreensScenario, seedPhoneScreens } from "./phone-screens.ts";
 import { browserPlanUsageScenario, planUsageEnvironment, seedPlanUsage } from "./plan-usage.ts";
 import { parsePngDimensions, type VisualCaptureResult } from "./result.ts";
@@ -90,6 +91,8 @@ export async function captureVisual(
         await seedPhoneScreens(paths);
       else if (browserScenario.name === browserSidebarSessionGroupsScenario.name)
         await seedLongSessionGroups(paths, options.theme);
+      else if (browserScenario.name === messageTriggersScenario.name)
+        await seedMessageTriggers(paths);
       else await seedBrowserVisual(paths, ["tools", "artifact"].includes(options.state));
       if (browserScenario.name === browserPlanUsageScenario.name) await seedPlanUsage(paths);
       const png = await captureBrowserPage(repositoryRoot, paths, options, browserScenario.name);
