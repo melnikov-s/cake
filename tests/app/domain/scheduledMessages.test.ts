@@ -1,4 +1,12 @@
 import { it } from "@effect/vitest";
+import { prepareOwnership } from "../../../src/domain/project-sessions/handoffOwnership";
+import {
+  SessionBindingStorage,
+  makeSessionBindingStorageLive,
+} from "../../../src/services/storage/SessionBindingStorage";
+import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
+import { fakeTaskInputStorage } from "../../helpers/fakes/taskInputStorage";
+import { fakeSessionFamilyStorage } from "../../helpers/fakes/sessionFamilyStorage";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { Clock, Deferred, Effect, Fiber, FileSystem, Layer, Queue, Stream } from "effect";
 import { makeScheduledMessageStorageLive } from "../../../src/services/storage/ScheduledMessageStorage";
@@ -251,6 +259,95 @@ it.effect("does not submit or retry blindly when a target cannot acknowledge occ
       yield* Fiber.interrupt(worker);
     }).pipe(Effect.provide(f.layer));
   }),
+);
+
+it.effect(
+  "serializes schedule writes against handoff and refuses to schedule for retired owners",
+  () =>
+    Effect.gen(function* () {
+      const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const saving = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const sessionId = "prior";
+      const workingDirectory = "/project";
+      const source = {
+        sessionId,
+        workingDirectory,
+        projectPath: workingDirectory,
+        projectName: "Project",
+        createdAt: iso(0),
+        modifiedAt: iso(0),
+        running: false,
+        resolved: false,
+        unread: false,
+        title: "Prior",
+        messageCount: 1,
+      };
+      vi.spyOn(projectSessionMetadata, "inspect").mockImplementation(
+        () => Effect.succeed({}) as never,
+      );
+      // SAFETY: the time-only schedule has no model or condition, and inspect above replaces project lookup.
+      const schedule = scheduledMessages.schedule({
+        targetSessionId: sessionId,
+        sendAt: iso(60),
+        text: "Check this",
+      }) as Effect.Effect<
+        ScheduledMessage,
+        ScheduledMessageError,
+        ScheduledMessages | SessionBindingStorage
+      >;
+      const layer = ScheduledMessages.layer.pipe(
+        Layer.provide(
+          Layer.succeed(ScheduledMessageStorage, {
+            load: () => Effect.succeed([]),
+            save: () =>
+              Deferred.succeed(saving, undefined).pipe(Effect.andThen(Deferred.await(resume))),
+          }),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const bindings = yield* SessionBindingStorage;
+        const messages = yield* ScheduledMessages;
+        const handoff = bindings.withAdmission(
+          sessionId,
+          "handoff",
+          prepareOwnership(source, "next"),
+        );
+        const writing = yield* schedule.pipe(Effect.forkChild);
+        yield* Deferred.await(saving);
+        expect((yield* Effect.flip(handoff)).message).toContain("busy");
+        yield* Deferred.succeed(resume, undefined);
+        const saved = yield* Fiber.join(writing);
+        expect((yield* Effect.flip(handoff)).message).toContain("scheduled messages");
+        expect(messages.snapshot().messages).toEqual([saved]);
+        yield* messages.transact(() => Effect.succeed([]));
+        yield* handoff;
+        const blocked = yield* bindings.withAdmission(sessionId, "handoff", Effect.flip(schedule));
+        expect(blocked.message).toContain("busy");
+        yield* bindings.bindUnique({
+          sessionId: "next",
+          handoffFrom: sessionId,
+          nativeRef: "new",
+          integration: "scripted",
+          sessionDirectory: "/sessions",
+          workingDirectory,
+          createdAt: 1,
+        });
+        expect((yield* Effect.flip(schedule)).message).toContain("read-only");
+        expect(messages.snapshot().messages).toEqual([]);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layer,
+            makeSessionBindingStorageLive(root),
+            fakeSessionFamilyStorage(),
+            fakeManagedWorktrees(),
+            fakeTaskInputStorage(),
+            fakeApplicationState(),
+          ),
+        ),
+      );
+    }).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer))),
 );
 
 describe("ScheduledMessages Side Chat transfer", () => {

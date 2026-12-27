@@ -166,6 +166,20 @@ const armedTrigger = Effect.fn("ScheduledMessages.armedTrigger")(function* (
 export const schedule = Effect.fn("ScheduledMessages.schedule")(function* (
   input: ScheduleMessageInput,
 ) {
+  // Hold the same admission as runtime writes through durable publication. Otherwise
+  // handoff could see no schedules while a validated request was still saving.
+  const bindings = yield* Effect.serviceOption(SessionBindingStorage);
+  const create = createSchedule(input);
+  return yield* Option.isSome(bindings) &&
+  !isCakeChatSessionId(input.targetSessionId) &&
+  !isCakeChatSideChatId(input.targetSessionId)
+    ? bindings.value.withAdmission(input.targetSessionId, "write", create).pipe(asError("schedule"))
+    : create;
+});
+
+const createSchedule = Effect.fn("ScheduledMessages.createSchedule")(function* (
+  input: ScheduleMessageInput,
+) {
   yield* validateTarget(input.targetSessionId);
   const { condition, sendAt } = input;
   const text = input.text?.trim();

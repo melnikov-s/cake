@@ -3,6 +3,7 @@ import {
   ProjectSessionError,
   type ProjectSessionSummary,
 } from "../../contracts/project-sessions/project-session-data";
+import { ScheduledMessages } from "../../services/scheduled-messages/ScheduledMessages";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
@@ -20,6 +21,19 @@ export const prepareOwnership = Effect.fn("ProjectSessions.prepareOwnership")(fu
   successorId: string,
 ) {
   const { sessionId, workingDirectory } = source;
+  // Even read attempts may retry after a plan refusal. Check the durable projection,
+  // not the filtered list of visible reminders, while schedule admission is excluded.
+  const schedules = yield* Effect.serviceOption(ScheduledMessages);
+  if (
+    Option.isSome(schedules) &&
+    schedules.value
+      .snapshot()
+      .messages.some(
+        (message) =>
+          message.targetSessionId === sessionId || message.pendingOccurrenceSessionId === sessionId,
+      )
+  )
+    return yield* error("Cancel or finish scheduled messages for this session before handing off.");
   const state = yield* (yield* SessionFamilyStorage).state();
   if (
     state.turns.some(
