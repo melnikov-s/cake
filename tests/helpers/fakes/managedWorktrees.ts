@@ -24,6 +24,13 @@ const neutralManagedWorktrees = (): Service => ({
   inspectResolvedCleanup: () => Effect.succeed(false),
   restoreResolved: () => Effect.succeed(undefined),
   proposeSquashMessage: () => Effect.void,
+  repositoryIdentity: (projectPath) => Effect.succeed(projectPath),
+  batchTarget: () => unstubbed("ManagedWorktrees.batchTarget"),
+  replayInBatch: () => unstubbed("ManagedWorktrees.replayInBatch"),
+  checkBatch: () => unstubbed("ManagedWorktrees.checkBatch"),
+  publishBatch: () => unstubbed("ManagedWorktrees.publishBatch"),
+  recoverBatch: () => unstubbed("ManagedWorktrees.recoverBatch"),
+  discardBatch: () => unstubbed("ManagedWorktrees.discardBatch"),
 });
 
 export const fakeManagedWorktrees = (overrides: Partial<Service> = {}) =>

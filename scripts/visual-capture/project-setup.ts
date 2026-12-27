@@ -13,7 +13,7 @@ import type { VisualCaptureScenario } from "./scenarios.ts";
 export const projectSetupScenario: VisualCaptureScenario = {
   name: "project-setup",
   description: "Folder-first project setup, matching settings, and the icon model menu",
-  states: ["default", "model-menu", "settings", "external-settings"],
+  states: ["default", "model-menu", "settings", "merge-queue-settings", "external-settings"],
   async seed(paths, theme) {
     await Promise.all([
       mkdir(paths.userData, { recursive: true }),
@@ -48,7 +48,7 @@ export const projectSetupScenario: VisualCaptureScenario = {
     if (!application) throw new Error("Project setup requires isolated Electron");
     const rail = page.getByRole("navigation", { name: "Projects and global utilities" });
     await expect(rail).toBeVisible({ timeout: 20_000 });
-    if (state === "settings" || state === "external-settings") {
+    if (state.endsWith("settings")) {
       await openProjectSettings(application, page, /^Open Project Chat for Atlas$/);
       await expect(page.getByRole("textbox", { name: "Project name", exact: true })).toHaveValue(
         "Atlas",
@@ -100,6 +100,10 @@ export const projectSetupScenario: VisualCaptureScenario = {
         exact: true,
       }),
     ).toBeChecked();
+    if (state === "merge-queue-settings")
+      await page
+        .getByRole("heading", { name: "Merge queue", exact: true })
+        .evaluate((element) => element.scrollIntoView({ block: "start" }));
     await page.waitForFunction(() => document.fonts.status === "loaded");
     await page
       .getByRole("dialog", { name: /^(Add project|Atlas settings)$/ })

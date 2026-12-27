@@ -1,6 +1,10 @@
 import { Schema } from "effect";
 import { BrowserFavorites, BrowserHomeAddress } from "../browser/browser-preferences";
-import { PROJECT_ICON_FILE_MAX_BYTES, ProjectSettings } from "../application/application-data";
+import {
+  MergeQueueSettings,
+  PROJECT_ICON_FILE_MAX_BYTES,
+  ProjectSettings,
+} from "../application/application-data";
 import { ProjectChatInstructions } from "./project-chat-instructions";
 
 const boundedProjectPath = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4_096));
@@ -10,6 +14,10 @@ export const projectIconPathGuidance = `Set the icon with iconPath: an absolute 
 /** Shared by both project settings operations. */
 export const projectBrowserGuidance =
   "browserDefaultUrl: this project's browser home page; empty uses settings key browser.homePage. browserFavorites: [{name,url}], this project's favorites in bar order; the list is replaced, so include the ones to keep. Favorites for all projects: settings key browser.favorites.";
+
+/** Shared by both project settings operations. */
+export const projectMergeQueueGuidance =
+  "mergeCheckCommand: one shell command that checks finished work before it merges, run in a separate checkout; exit code 0 passes. With it, delegated sessions join a merge queue that Cake checks together once and then merges. Empty: each session merges on its own validation claim. mergeBatchMinutes (default 30): how long a batch collects work after the first session joined. mergeCheckTimeoutSeconds: from 1 to 86400.";
 
 const ProjectSettingsChanges = Schema.Struct({
   browserDefaultUrl: Schema.optionalKey(BrowserHomeAddress),
@@ -22,6 +30,9 @@ const ProjectSettingsChanges = Schema.Struct({
     Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 86_400 })),
   ),
   worktreeLanding: Schema.optionalKey(Schema.Literals(["merge", "pull-request"])),
+  mergeCheckCommand: Schema.optionalKey(MergeQueueSettings.mergeCheckCommand),
+  mergeBatchMinutes: Schema.optionalKey(MergeQueueSettings.mergeBatchMinutes),
+  mergeCheckTimeoutSeconds: Schema.optionalKey(MergeQueueSettings.mergeCheckTimeoutSeconds),
   customInstructions: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(16_384))),
   projectChatInstructions: Schema.optionalKey(ProjectChatInstructions.fields.instructions),
   /** Absolute or ~/ path to a PNG, JPEG, GIF or WebP file; Cake reads and stores the image itself. */

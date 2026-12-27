@@ -71,6 +71,76 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
               disabled={store.saving}
             />
 
+            {store.worktreeLanding === "merge" && (
+              <SettingsSection titleId="project-merge-queue-title" title="Merge queue">
+                <SettingsGroup className="overflow-hidden">
+                  <label className="grid gap-1.5 px-3.5 py-3">
+                    <span className="text-xs font-medium text-foreground">Check command</span>
+                    <Textarea
+                      dictation={false}
+                      font="mono"
+                      rows={2}
+                      maxLength={16_384}
+                      spellCheck={false}
+                      aria-label="Check command"
+                      placeholder="pnpm install && pnpm test"
+                      value={store.mergeCheckCommand}
+                      onChange={(event) => store.setMergeCheckCommand(event.target.value)}
+                      aria-describedby="merge-check-help"
+                    />
+                    <span
+                      id="merge-check-help"
+                      className="text-xs leading-relaxed text-muted-foreground"
+                    >
+                      With Auto-merge on, Cake collects finished sessions and runs this once on all
+                      of them together, in a separate checkout. They merge if it exits with code 0.
+                      Blank merges each session on its own.
+                    </span>
+                  </label>
+
+                  <label className="flex items-center justify-between gap-4 px-3.5 py-3 phone:flex-wrap">
+                    <div className="grid gap-0.5">
+                      <span className="text-xs font-medium text-foreground">
+                        Collect sessions for
+                      </span>
+                      <span id="merge-minutes-help" className="text-xs text-muted-foreground">
+                        Minutes from the first finished session until the check starts.
+                      </span>
+                    </div>
+                    <Input
+                      dictation={false}
+                      aria-label="Minutes to collect sessions"
+                      className="w-28 shrink-0 tabular-nums"
+                      inputMode="numeric"
+                      value={store.mergeBatchMinutesDraft}
+                      onChange={(event) => store.setMergeBatchMinutes(event.target.value)}
+                      aria-invalid={store.mergeBatchMinutes === undefined}
+                      aria-describedby="merge-minutes-help"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between gap-4 px-3.5 py-3 phone:flex-wrap">
+                    <div className="grid gap-0.5">
+                      <span className="text-xs font-medium text-foreground">Check time limit</span>
+                      <span id="merge-timeout-help" className="text-xs text-muted-foreground">
+                        Seconds before the check is stopped. Nothing merges then.
+                      </span>
+                    </div>
+                    <Input
+                      dictation={false}
+                      aria-label="Check time limit in seconds"
+                      className="w-28 shrink-0 tabular-nums"
+                      inputMode="numeric"
+                      value={store.mergeCheckTimeoutDraft}
+                      onChange={(event) => store.setMergeCheckTimeout(event.target.value)}
+                      aria-invalid={store.mergeCheckTimeoutSeconds === undefined}
+                      aria-describedby="merge-timeout-help"
+                    />
+                  </label>
+                </SettingsGroup>
+              </SettingsSection>
+            )}
+
             <SettingsSection titleId="project-browser-title" title="Browser">
               <SettingsGroup className="overflow-hidden">
                 <label className="grid gap-1.5 px-3.5 py-3">

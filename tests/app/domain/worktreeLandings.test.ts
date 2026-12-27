@@ -118,6 +118,13 @@ function services(options: {
     status: () =>
       Effect.sync(options.status).pipe(Effect.tap(() => options.statusWait ?? Effect.void)),
     headState: () => Effect.fail(failure("headState")),
+    repositoryIdentity: () => Effect.fail(failure("repositoryIdentity")),
+    batchTarget: () => Effect.fail(failure("batchTarget")),
+    replayInBatch: () => Effect.fail(failure("replayInBatch")),
+    checkBatch: () => Effect.fail(failure("checkBatch")),
+    publishBatch: () => Effect.fail(failure("publishBatch")),
+    recoverBatch: () => Effect.fail(failure("recoverBatch")),
+    discardBatch: () => Effect.fail(failure("discardBatch")),
     setResolveAfterLanding: (_worktreePath, enabled) =>
       Effect.sync(() => options.events.push(`resolve-intent:${enabled}`)).pipe(
         Effect.andThen(options.setResolveIntent?.(enabled) ?? Effect.void),

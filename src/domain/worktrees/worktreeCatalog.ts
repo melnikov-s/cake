@@ -91,11 +91,12 @@ export const observe = (): Stream.Stream<
               records
                 .filter(
                   (record) =>
-                    change._tag === "Resync" ||
-                    (record.projectPath === change.projectPath &&
-                      (record.worktreePath === change.workingDirectory ||
-                        (record.parentWorktreePath ?? record.projectPath) ===
-                          change.workingDirectory)),
+                    !record.mergeBatch &&
+                    (change._tag === "Resync" ||
+                      (record.projectPath === change.projectPath &&
+                        (record.worktreePath === change.workingDirectory ||
+                          (record.parentWorktreePath ?? record.projectPath) ===
+                            change.workingDirectory))),
                 )
                 .map((worktree): ManagedWorktreeCatalogUpdate => ({
                   _tag: "Event",

@@ -7,7 +7,8 @@ import { Schema } from "effect";
 export const MergeReadiness = Schema.Struct({
   readyToMerge: Schema.Boolean,
   taskCompleted: Schema.Boolean,
-  validationPassed: Schema.Boolean,
+  /** Required unless the project's merge queue runs the final checks. */
+  validationPassed: Schema.optionalKey(Schema.Boolean),
   validatedCommit: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-fA-F]{7,64}$/))),
 });
 export interface MergeReadiness extends Schema.Schema.Type<typeof MergeReadiness> {}
@@ -65,5 +66,23 @@ export const AutoMergeRequest = Schema.Struct({
   repairOfRequestId: Schema.optionalKey(Schema.String),
   state: Schema.Literals(["pending", "ready", "landing", "landed", "failed", "canceled"]),
   message: Schema.optionalKey(Schema.String),
+  /** When it joined the merge queue, in epoch milliseconds. It waits there while it is `ready`,
+   * also across restarts, so new input takes it out like any other readiness. */
+  queuedAt: Schema.optionalKey(Schema.Number),
 });
 export interface AutoMergeRequest extends Schema.Schema.Type<typeof AutoMergeRequest> {}
+
+/** One repository's merge queue, as its projects show it. */
+export const MergeQueue = Schema.Struct({
+  /** Every registered project on the repository that has work in the queue. */
+  projectPaths: Schema.Array(Schema.NonEmptyString),
+  /** In the order they joined. */
+  sessions: Schema.Array(Schema.Struct({ sessionId: Schema.String, inBatch: Schema.Boolean })),
+  /** When the next batch may start, in epoch milliseconds. */
+  startsAt: Schema.optionalKey(Schema.Number),
+  /** What the running batch does. */
+  activity: Schema.optionalKey(Schema.Literals(["combining", "checking", "searching", "merging"])),
+  /** Why nothing merges right now: a few words for the button, and the whole explanation. */
+  problem: Schema.optionalKey(Schema.Struct({ summary: Schema.String, detail: Schema.String })),
+});
+export interface MergeQueue extends Schema.Schema.Type<typeof MergeQueue> {}

@@ -5,6 +5,7 @@ import * as managedWorktrees from "../../domain/worktrees/managedWorktrees";
 import * as worktreeChanges from "../../domain/worktrees/worktreeChanges";
 import * as worktreeCatalog from "../../domain/worktrees/worktreeCatalog";
 import * as autoMergeReadiness from "../../domain/worktrees/autoMergeReadiness";
+import * as mergeQueue from "../../domain/worktrees/mergeQueue";
 import * as worktreeLandings from "../../domain/worktrees/worktreeLandings";
 import { ManagedWorktreeRpc } from "../protocol/ManagedWorktreeRpc";
 import { RendererConnection } from "../protocol/RendererConnectionMiddleware";
@@ -18,6 +19,8 @@ export const managedWorktreeHandlers = ManagedWorktreeRpc.of({
         (error) => new WorktreeLandingError({ operation: "setAutoMerge", message: error.message }),
       ),
     ),
+  "managedWorktrees.startMergeBatch": ({ projectPath }) =>
+    Effect.flatMap(RendererConnection, () => mergeQueue.startNow(projectPath)),
   "managedWorktrees.confirmAgentPrompt": (request) =>
     Effect.flatMap(RendererConnection, () => worktreeLandings.confirmAgentPrompt(request)),
   "managedWorktrees.resolveBranchReview": (input) =>

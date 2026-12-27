@@ -46,6 +46,10 @@ export function applyWorktreeOperationCatalogUpdate(
       })
     )
       model.autoMergeRequests.splice(0, model.autoMergeRequests.length, ...requests);
+    const queues = update.mergeQueues ?? [];
+    // Small nested records, and the backend sends their fields in a fixed order.
+    if (JSON.stringify(model.mergeQueues) !== JSON.stringify(queues))
+      model.mergeQueues.splice(0, model.mergeQueues.length, ...queues);
     for (let index = model.operations.length - 1; index >= 0; index -= 1)
       if (!incomingPaths.has(model.operations[index]!.workspacePath))
         model.operations.splice(index, 1);

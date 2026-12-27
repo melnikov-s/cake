@@ -4,6 +4,27 @@ import { ContributionStats } from "./worktree-changes";
 const bounded = (minimum: number, maximum: number) =>
   Schema.String.check(Schema.isMinLength(minimum), Schema.isMaxLength(maximum));
 
+/** A checked commit on its way to the target branch, and the sessions it merges. */
+export const MergePublication = Schema.Struct({
+  /** The target commit that `commit` was built on. */
+  from: bounded(1, 256),
+  commit: bounded(1, 256),
+  members: Schema.Array(
+    Schema.Struct({
+      worktreePath: bounded(1, 4_096),
+      operationId: bounded(1, 512),
+      sessionId: bounded(1, 512),
+      /** The declared commit. */
+      source: bounded(1, 256),
+      /** The session's last commit on the target branch. */
+      landed: bounded(1, 256),
+      /** Its changes against the target, which cannot be counted once they are merged. */
+      stats: Schema.optionalKey(ContributionStats),
+    }),
+  ),
+});
+export interface MergePublication extends Schema.Schema.Type<typeof MergePublication> {}
+
 /** Main-owned persisted Managed Worktree metadata. */
 export const WorktreeRecord = Schema.Struct({
   projectPath: bounded(1, 4_096),
@@ -47,6 +68,13 @@ export const WorktreeRecord = Schema.Struct({
   // Recovery may display this pause but cannot turn automatic intent into manual authority.
   pendingAutomaticLanding: Schema.optionalKey(Schema.Boolean),
   resolveAfterLanding: Schema.optionalKey(Schema.Boolean),
+  /** Marks the merge queue's own checkout, which no session owns. */
+  mergeBatch: Schema.optionalKey(
+    Schema.Struct({
+      /** Written before Git moves the target, and removed together with writing the receipts. */
+      publishing: Schema.optionalKey(MergePublication),
+    }),
+  ),
   createdAt: Schema.String,
 });
 export interface WorktreeRecord extends Schema.Schema.Type<typeof WorktreeRecord> {}

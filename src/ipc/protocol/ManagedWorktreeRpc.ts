@@ -60,6 +60,11 @@ export const ManagedWorktreeRpc = RpcGroup.make(
     success: Schema.Void,
     error: WorktreeLandingError,
   }),
+  Rpc.make("managedWorktrees.startMergeBatch", {
+    payload: { projectPath: Schema.NonEmptyString },
+    success: Schema.Void,
+    error: WorktreeLandingError,
+  }),
   Rpc.make("managedWorktrees.resolveBranchReview", {
     payload: {
       workspacePath: BranchReviewRange.fields.workspacePath,

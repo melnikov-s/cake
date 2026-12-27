@@ -1,4 +1,8 @@
-import type { AutoMergeRequest, ProjectAutoMerge } from "../../contracts/worktrees/auto-merge";
+import type {
+  AutoMergeRequest,
+  MergeQueue,
+  ProjectAutoMerge,
+} from "../../contracts/worktrees/auto-merge";
 import { Model, child, observable } from "r-state-tree";
 import { WorktreeOperation } from "./WorktreeOperation";
 
@@ -6,6 +10,7 @@ import { WorktreeOperation } from "./WorktreeOperation";
 export class WorktreeOperationCatalog extends Model {
   autoMergeProjects: ProjectAutoMerge[] = observable([]);
   autoMergeRequests: AutoMergeRequest[] = observable([]);
+  mergeQueues: MergeQueue[] = observable([]);
 
   @child(WorktreeOperation) operations: WorktreeOperation[] = observable([]);
 

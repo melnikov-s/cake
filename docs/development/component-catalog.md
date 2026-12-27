@@ -100,7 +100,8 @@ typing, new items and window blur keep it open. Arrow keys,
 Home and End navigate headers; Escape inside the stack returns focus to its owner,
 never intercepting composer Escape. New counts do not expand sections or move focus.
 A section with `onActivate` runs that action from the strip instead of opening a list.
-Independent header actions remain outside the disclosure trigger. Project Auto-merge
+Independent header actions remain outside the disclosure trigger. `MergeQueueButton` is a line of
+its own under the Delegated header, because its status text does not fit beside the switch. Project Auto-merge
 uses the shared Switch with a visible label and a purple icon only when on. It
 appears in the expanded composer Activity panel only for a conversation with running
 work belonging to the selected eligible project. At narrow widths the decorative

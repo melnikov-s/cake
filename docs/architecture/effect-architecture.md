@@ -936,6 +936,35 @@ a semantic `Client` Electron operation for a simple native action. It
 uses a domain operation exposed through RPC when Cake business policy or
 multiple Services must be coordinated.
 
+### Merge queue
+
+With a check command, `autoMerge.runPass` stamps a landable declaration with `queuedAt` instead of
+starting a landing. From then on [`mergeQueue`](../../src/domain/worktrees/mergeQueue.ts) owns it.
+The declaration is the only record of who waits, so every existing invalidation also takes a session
+out of the queue. Membership, unlike a direct landing, does not depend on the app run or the
+authorization epoch; the current Auto-merge setting, delegation, policy and idleness are read again
+at every step.
+
+`mergeQueue.runPass` starts at most one worker per repository identity in the landing coordinator's
+fibers. A worker does one thing: it clears what an earlier app run left, resolves merged sessions, or
+runs a batch. A batch recomputes its line of branches in every round from what is still eligible and
+where the target is, and ends a running check as soon as a member leaves. Replays and passed commits
+are remembered within a batch, so another round only repeats what changed. After a failure it checks
+the target alone, then searches the prefixes of the line for the first one that fails.
+
+[`MergeBatches`](../../src/services/worktrees/MergeBatches.ts) does the Git work. It resets, cleans
+and rebases only in checkouts that it made itself, whose worktree records carry `mergeBatch` and stay
+out of the renderer catalog. In the target checkout it only runs `git merge --ff-only`, under the same
+admission and locks as every landing, after comparing the changed files of both sides. All receipts
+and the end of the publication are one catalog write.
+
+Git writes files, then the index, then the branch. The publication is saved before that, so after a
+crash Cake can tell Git's files from the user's: only a file with exactly the content of the checked
+commit counts as Git's, because publication started without local changes in any of the batch's files.
+Cake then either completes the fast-forward or takes those files back with a two-tree `read-tree`,
+which refuses to touch a modified file. A file that differs from the checked commit stays, and only
+its index entry goes back.
+
 ## Typed storage and snapshots
 
 Cake uses focused storage Services rather than a generic untyped key/value

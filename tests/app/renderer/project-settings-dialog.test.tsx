@@ -249,6 +249,36 @@ describe("Project settings workflow", () => {
     });
   });
 
+  it("saves the merge queue settings, always with a time limit, and hides them for merging outside Cake", async () => {
+    const save = setProjectSettings();
+    using fixture = renderProjectSettings({ workspaces: { setProjectSettings: save } });
+    const field = (name: string) => screen.getByRole("textbox", { name });
+    const submit = screen.getByRole("button", { name: "Save settings" });
+    expect(field("Minutes to collect sessions")).toHaveProperty("value", "30");
+    await fixture.user.type(field("Check command"), "pnpm test");
+    await fixture.user.clear(field("Minutes to collect sessions"));
+    await fixture.user.type(field("Minutes to collect sessions"), "10");
+    for (const invalid of ["0", "x"]) {
+      await fixture.user.clear(field("Check time limit in seconds"));
+      expect(submit).toHaveProperty("disabled", true);
+      await fixture.user.type(field("Check time limit in seconds"), invalid);
+      expect(submit).toHaveProperty("disabled", true);
+    }
+    await fixture.user.click(screen.getByRole("radio", { name: "Merge outside Cake" }));
+    expect(screen.queryByRole("textbox", { name: "Check command" })).toBeNull();
+    expect(submit).toHaveProperty("disabled", false);
+    await fixture.user.click(screen.getByRole("radio", { name: "Merge with Cake" }));
+    await fixture.user.clear(field("Check time limit in seconds"));
+    await fixture.user.type(field("Check time limit in seconds"), "900");
+    await fixture.user.click(submit);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(save.mock.calls[0]?.[1]).toMatchObject({
+      mergeCheckCommand: "pnpm test",
+      mergeBatchMinutes: 10,
+      mergeCheckTimeoutSeconds: 900,
+    });
+  });
+
   it("keeps the Project Chat draft visible on save failure and permits retry", async () => {
     const save = setProjectSettings().mockRejectedValueOnce(new Error("Storage unavailable"));
     using fixture = renderProjectSettings({ workspaces: { setProjectSettings: save } });

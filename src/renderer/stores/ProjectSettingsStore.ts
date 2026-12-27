@@ -13,6 +13,14 @@ import { browserHomeProblem, browserHomeUrl } from "../../contracts/browser/brow
 import { BrowserPreferencesContext } from "./context/BrowserPreferencesContext";
 import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
 
+const wholeNumber = (draft: string, minimum: number, maximum: number) => {
+  const text = draft.trim();
+  const value = Number(text);
+  return text && Number.isInteger(value) && value >= minimum && value <= maximum
+    ? value
+    : undefined;
+};
+
 /** Owns the project-settings dialog draft and its serialized save workflow. */
 export class ProjectSettingsStore extends Store {
   projectPath: string | undefined;
@@ -23,6 +31,10 @@ export class ProjectSettingsStore extends Store {
   /** Text-field draft; blank or 0 waits indefinitely. */
   worktreeCommandTimeout = "";
   worktreeLanding: ProjectSettings["worktreeLanding"] = "merge";
+  mergeCheckCommand = "";
+  /** Text-field drafts of whole numbers. */
+  mergeBatchMinutesDraft = "";
+  mergeCheckTimeoutDraft = "";
   customInstructions = "";
   projectChatInstructions = "";
   browserDefaultUrl = "";
@@ -47,10 +59,23 @@ export class ProjectSettingsStore extends Store {
   }
 
   get worktreeCommandTimeoutSeconds() {
-    const text = this.worktreeCommandTimeout.trim();
-    if (!text) return 0;
-    const seconds = Number(text);
-    return Number.isInteger(seconds) && seconds >= 0 && seconds <= 86_400 ? seconds : undefined;
+    return wholeNumber(this.worktreeCommandTimeout.trim() || "0", 0, 86_400);
+  }
+
+  get mergeBatchMinutes() {
+    return wholeNumber(this.mergeBatchMinutesDraft, 0, 1_440);
+  }
+
+  get mergeCheckTimeoutSeconds() {
+    return wholeNumber(this.mergeCheckTimeoutDraft, 1, 86_400);
+  }
+
+  /** The queue's fields only show for projects that merge with Cake. */
+  private get mergeQueueValid() {
+    return (
+      this.worktreeLanding !== "merge" ||
+      (this.mergeBatchMinutes !== undefined && this.mergeCheckTimeoutSeconds !== undefined)
+    );
   }
 
   private get savedHomeUrl() {
@@ -74,6 +99,7 @@ export class ProjectSettingsStore extends Store {
     return Boolean(
       this.projectPath &&
       this.worktreeCommandTimeoutSeconds !== undefined &&
+      this.mergeQueueValid &&
       !this.browserHomeProblem &&
       !this.saving &&
       this.identity.valid &&
@@ -97,6 +123,9 @@ export class ProjectSettingsStore extends Store {
     this.worktreeSetupCommands = settings.worktreeSetupCommands;
     this.worktreeSetupInstructions = settings.worktreeSetupInstructions;
     this.applyWorktreeLifecycle(settings);
+    this.mergeCheckCommand = settings.mergeCheckCommand;
+    this.mergeBatchMinutesDraft = String(settings.mergeBatchMinutes);
+    this.mergeCheckTimeoutDraft = String(settings.mergeCheckTimeoutSeconds);
     this.customInstructions = settings.customInstructions;
     this.projectChatInstructions = settings.projectChatInstructions;
     this.browserDefaultUrl = settings.browserDefaultUrl ?? "";
@@ -133,6 +162,18 @@ export class ProjectSettingsStore extends Store {
 
   setWorktreeLanding(landing: ProjectSettings["worktreeLanding"]) {
     this.worktreeLanding = landing;
+  }
+
+  setMergeCheckCommand(command: string) {
+    this.mergeCheckCommand = command;
+  }
+
+  setMergeBatchMinutes(minutes: string) {
+    this.mergeBatchMinutesDraft = minutes;
+  }
+
+  setMergeCheckTimeout(seconds: string) {
+    this.mergeCheckTimeoutDraft = seconds;
   }
 
   private applyWorktreeLifecycle(settings: ProjectSettings) {
@@ -233,6 +274,7 @@ export class ProjectSettingsStore extends Store {
   async save() {
     const timeout = this.worktreeCommandTimeoutSeconds;
     if (!this.canSave || !this.projectPath || timeout === undefined) return false;
+    const saved = this.projects.find(this.projectPath)?.settings ?? defaultProjectSettings();
     const path = this.projectPath;
     const settings: ProjectSettings = {
       worktreeCreateCommand: this.worktreeCreateCommand.trim(),
@@ -241,6 +283,9 @@ export class ProjectSettingsStore extends Store {
       worktreeRemoveCommand: this.worktreeRemoveCommand.trim(),
       worktreeCommandTimeoutSeconds: timeout,
       worktreeLanding: this.worktreeLanding,
+      mergeCheckCommand: this.mergeCheckCommand.trim(),
+      mergeBatchMinutes: this.mergeBatchMinutes ?? saved.mergeBatchMinutes,
+      mergeCheckTimeoutSeconds: this.mergeCheckTimeoutSeconds ?? saved.mergeCheckTimeoutSeconds,
       customInstructions: this.customInstructions,
       projectChatInstructions: this.projectChatInstructions,
       browserDefaultUrl: this.browserDefaultUrl.trim(),

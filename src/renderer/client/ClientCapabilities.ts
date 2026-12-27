@@ -400,6 +400,12 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
           (client) => client.managedWorktrees.setAutoMerge({ projectPath, enabled }),
           options,
         ),
+      startMergeBatch: (projectPath, options) =>
+        execute(
+          "managedWorktrees.startMergeBatch",
+          (client) => client.managedWorktrees.startMergeBatch({ projectPath }),
+          options,
+        ),
       resolveBranchReview: (input, options) =>
         execute(
           "managedWorktrees.resolveBranchReview",

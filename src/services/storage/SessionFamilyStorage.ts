@@ -105,6 +105,15 @@ export class SessionFamilyStorage extends Context.Service<
       expected?: AutoMergeExpectation,
       readyToMerge?: boolean,
     ) => Effect.Effect<boolean, SessionFamilyStorageError>;
+    /** Puts a ready declaration into the merge queue. */
+    readonly queueAutoMerge: (
+      request: AutoMergeRequest,
+      queuedAt: number,
+    ) => Effect.Effect<void, SessionFamilyStorageError>;
+    /** One quiet line for a chat's next user message, unless it already waits there. */
+    readonly addDigest: (
+      item: CoordinatorDigestItem,
+    ) => Effect.Effect<void, SessionFamilyStorageError>;
     readonly invalidateAutoMerge: (
       workspacePath: string,
       id?: string,
@@ -870,9 +879,13 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
               )
                 return item;
               const next = { ...Struct.omit(item, ["outcome"]), epoch };
-              if (item.state === "failed" || item.state === "canceled")
-                Object.assign(next, { state: "ready", attempt: (item.attempt ?? 0) + 1 });
-              return next;
+              if (item.state !== "failed" && item.state !== "canceled") return next;
+              // A new attempt joins the merge queue anew.
+              return {
+                ...Struct.omit(next, ["queuedAt"]),
+                state: "ready" as const,
+                attempt: (item.attempt ?? 0) + 1,
+              };
             }),
           })),
       );
@@ -979,6 +992,33 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         });
         return applied;
       });
+      const queueAutoMerge = Effect.fn("SessionFamilyStorage.queueAutoMerge")(
+        (request: AutoMergeRequest, queuedAt: number) =>
+          update((document) => {
+            const current = document.autoMergeRequests?.find((item) => item.id === request.id);
+            if (
+              current?.state !== "ready" ||
+              !current.readyToMerge ||
+              current.attempt !== request.attempt ||
+              current.queuedAt !== undefined
+            )
+              return document;
+            const queued = { ...current, queuedAt, message: "Waiting in the merge queue" };
+            return {
+              ...document,
+              autoMergeRequests: document.autoMergeRequests?.map((item) =>
+                item === current ? queued : item,
+              ),
+            };
+          }),
+      );
+      const addDigest = Effect.fn("SessionFamilyStorage.addDigest")((item: CoordinatorDigestItem) =>
+        update((document) =>
+          document.coordinatorDigest?.some((existing) => existing.id === item.id)
+            ? document
+            : { ...document, coordinatorDigest: [...(document.coordinatorDigest ?? []), item] },
+        ),
+      );
       const invalidateAutoMerge = Effect.fn("SessionFamilyStorage.invalidateAutoMerge")(
         (workspacePath: string, id?: string, message?: string, admittingSessionId?: string) =>
           update((current) => {
@@ -2324,6 +2364,8 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         retireProjectAutoMerge,
         recordAutoMerge,
         updateAutoMerge,
+        queueAutoMerge,
+        addDigest,
         invalidateAutoMerge,
         recordCompletion,
         closeResolvedCompletions,

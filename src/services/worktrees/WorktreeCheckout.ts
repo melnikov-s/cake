@@ -236,6 +236,7 @@ export const makeWorktreeCheckout = Effect.fn("ManagedWorktrees.makeCheckout")(f
       };
       if (located.checkoutPath !== located.worktreePath)
         Object.assign(record, { checkoutPath: located.checkoutPath });
+      if (plan.mergeBatch) Object.assign(record, { mergeBatch: {} });
       if (plan.parentWorktreePath)
         Object.assign(record, { parentWorktreePath: plan.parentWorktreePath });
       if (!backgroundSetup) yield* runSetup(record, plan.lifecycle);

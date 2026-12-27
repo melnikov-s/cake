@@ -125,6 +125,7 @@ const deliveries = {
   "managedWorktrees.retry-worktree-landing": "action",
   "managedWorktrees.semanticReview": "read",
   "managedWorktrees.setAutoMerge": "action",
+  "managedWorktrees.startMergeBatch": "action",
   "managedWorktrees.start-worktree-landing": "action",
   "managedWorktrees.start-worktree-rebase": "action",
   "mcpSettings.get": "read",

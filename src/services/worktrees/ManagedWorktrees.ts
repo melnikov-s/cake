@@ -10,6 +10,7 @@ import type { Git } from "../git/Git";
 import type { LandingQueueWait } from "../../contracts/worktrees/landing-queue";
 import type {
   ManagedWorktreeCatalogUpdate,
+  MergePublication,
   WorktreeRecord,
 } from "../../contracts/worktrees/managed-worktree-data";
 import type {
@@ -50,9 +51,69 @@ export interface WorktreeCheckoutPlan {
   /** Suggested checkout root for the built-in command and `{checkoutPath}`. */
   readonly checkoutPath: string;
   readonly lifecycle: WorktreeLifecycle;
+  /** A checkout for the merge queue, not for a session. */
+  readonly mergeBatch?: boolean;
 }
 
-export interface ManagedWorktreesService {
+/** The last commit of the branch on its new base, or the files in conflict. */
+export type BranchReplay =
+  | { readonly tip: string }
+  | { readonly tip?: undefined; readonly conflicts: ReadonlyArray<string> };
+
+export type MergeCheckResult =
+  | { readonly passed: true }
+  | {
+      readonly passed: false;
+      readonly reason: "exit" | "timeout" | "start";
+      /** The end of the output, and where all of it is. */
+      readonly message: string;
+    };
+
+export type PublishResult =
+  | { readonly outcome: "landed" }
+  /** The target or the sessions are no longer the ones that were checked. */
+  | { readonly outcome: "changed" }
+  | { readonly outcome: "blocked"; readonly summary: string; readonly detail: string };
+
+/** Git work of the merge queue; its policy is in the domain module `mergeQueue`. */
+interface MergeBatchesService {
+  readonly batchTarget: (
+    worktreePath: string,
+  ) => Effect.Effect<
+    { readonly path: string; readonly branch: string; readonly commit: string },
+    ManagedWorktreeError
+  >;
+  /** Replays a session's new commits onto a commit, in the batch checkout. */
+  readonly replayInBatch: (
+    batchPath: string,
+    source: { readonly worktreePath: string; readonly commit: string },
+    onto: string,
+  ) => Effect.Effect<BranchReplay, ManagedWorktreeError>;
+  readonly checkBatch: (
+    batchPath: string,
+    commit: string,
+    command: { readonly script: string; readonly timeoutSeconds: number },
+  ) => Effect.Effect<MergeCheckResult, ManagedWorktreeError>;
+  /** Moves the target to exactly the checked commit and writes every receipt at once.
+   * `authorize` runs under the final locks. */
+  readonly publishBatch: (
+    batchPath: string,
+    publication: MergePublication,
+    authorize: Effect.Effect<boolean, unknown>,
+  ) => Effect.Effect<PublishResult, ManagedWorktreeError>;
+  /** Finishes or undoes a publication that a crash interrupted. */
+  readonly recoverBatch: (
+    batchPath: string,
+    authorize: Effect.Effect<boolean, unknown>,
+  ) => Effect.Effect<void, ManagedWorktreeError>;
+  /** Removes the checkout and its record. */
+  readonly discardBatch: (
+    batchPath: string,
+    lifecycle: WorktreeLifecycle,
+  ) => Effect.Effect<void, ManagedWorktreeError>;
+}
+
+export interface ManagedWorktreesService extends MergeBatchesService {
   readonly records: () => Effect.Effect<ReadonlyArray<WorktreeRecord>, ManagedWorktreeError>;
   readonly observeLandingQueue: () => Stream.Stream<ReadonlyArray<LandingQueueWait>>;
   readonly observe: () => Stream.Stream<ManagedWorktreeCatalogUpdate, ManagedWorktreeError>;
@@ -144,6 +205,8 @@ export interface ManagedWorktreesService {
     worktreePath: string,
     lifecycle: WorktreeLifecycle,
   ) => Effect.Effect<WorktreeRecord | undefined, ManagedWorktreeError>;
+  /** Equal for all projects and worktrees of one repository. */
+  readonly repositoryIdentity: (projectPath: string) => Effect.Effect<string, ManagedWorktreeError>;
   readonly proposeSquashMessage: (input: {
     readonly workspacePath: string;
     readonly subject: string;

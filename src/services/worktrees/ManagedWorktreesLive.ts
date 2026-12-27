@@ -20,7 +20,8 @@ import {
 import type { WorktreeCommands } from "./WorktreeCommands";
 import { makeWorktreeRepository } from "./WorktreeRepository";
 import { makeWorktreeCheckout } from "./WorktreeCheckout";
-import { makeWorktreeLanding } from "./WorktreeLanding";
+import { makeMergeBatches } from "./MergeBatches";
+import { closedRecord, makeWorktreeLanding, type CloseRecord } from "./WorktreeLanding";
 import { makeWorktreeLandingQueue } from "./WorktreeLandingQueue";
 import { makeWorktreeRetirement, retainCheckout } from "./WorktreeRetirement";
 import { measureLanding } from "../diagnostics/responsiveness-diagnostics";
@@ -113,51 +114,13 @@ export const ManagedWorktreesLive: Layer.Layer<
         return index < 0 || !current ? records : records.with(index, change(current));
       });
     });
-    const closeRecord = Effect.fn("ManagedWorktrees.closeRecord")(function* (
-      record: WorktreeRecord,
-      state: "landed" | "resolved" | "discarded" | "missing",
-      landing?: {
-        readonly source: string;
-        readonly target: string;
-        readonly stats?: WorktreeRecord["landedStats"];
-        readonly automaticReceipt?: WorktreeRecord["automaticLandingReceipt"];
-      },
-    ) {
-      yield* updateRecord(record, (current) => {
-        if (state === "missing" && current.retiringSourceCommit) return current;
-        const retainPreviousState =
-          state === "resolved" && (current.state === "landed" || current.state === "discarded");
-        const closed = {
-          ...current,
-          state,
-          resolvedFrom: retainPreviousState ? current.state : undefined,
-        } satisfies WorktreeRecord;
-        if (landing) {
-          closed.landedSourceCommit = landing.source;
-          closed.landedTargetCommit = landing.target;
-          if (landing.stats) closed.landedStats = landing.stats;
-        }
-        Reflect.deleteProperty(closed, "retiringSourceCommit");
-        Reflect.deleteProperty(closed, "pendingStrategy");
-        Reflect.deleteProperty(closed, "pendingAutomaticLanding");
-        Reflect.deleteProperty(closed, "pendingLandingOperationId");
-        if (state === "landed") {
-          Reflect.deleteProperty(closed, "pendingLandedSourceCommit");
-          Reflect.deleteProperty(closed, "automaticLandingReceipt");
-          if (landing?.automaticReceipt) {
-            closed.automaticLandingReceipt = landing.automaticReceipt;
-            // A prior manual attempt's intent isn't authorized for this automatic success.
-            Reflect.deleteProperty(closed, "resolveAfterLanding");
-          }
-        }
-        return closed;
-      });
-    });
+    const closeRecord = (record: WorktreeRecord, ...change: Parameters<CloseRecord>) =>
+      updateRecord(record, (current) => closedRecord(current, ...change));
     const publish = Effect.fn("ManagedWorktrees.publish")(function* (worktreePath: string) {
       const record = (yield* Ref.get(recordsRef)).find(
         (item) => item.worktreePath === worktreePath,
       );
-      if (record)
+      if (record && !record.mergeBatch)
         yield* changes.publish({
           _tag: "Event",
           event: { _tag: "Upserted", worktree: record },
@@ -227,6 +190,15 @@ export const ManagedWorktreesLive: Layer.Layer<
       // Removed checkouts cannot retain reservations, including a paused squash landing.
       yield* landingQueue.remove(record);
     });
+
+    const mergeBatches = yield* makeMergeBatches(
+      repository,
+      recordsRef,
+      mutateRecords,
+      publish,
+      landing,
+      landingQueue,
+    );
 
     const inspectRetirement = yield* makeWorktreeRetirement(repository);
     const checkRetirement = Effect.fn("ManagedWorktrees.checkRetirement")(function* (
@@ -420,7 +392,7 @@ export const ManagedWorktreesLive: Layer.Layer<
                 records().pipe(
                   Effect.map((worktrees): ManagedWorktreeCatalogUpdate => ({
                     _tag: "Snapshot",
-                    worktrees,
+                    worktrees: worktrees.filter((record) => !record.mergeBatch),
                   })),
                 ),
               );
@@ -884,6 +856,38 @@ export const ManagedWorktreesLive: Layer.Layer<
         ),
       proposeSquashMessage: (input) =>
         mapError("ManagedWorktrees.proposeSquashMessage", landing.proposeSquashMessage(input)),
+      repositoryIdentity: (projectPath) =>
+        mapError("ManagedWorktrees.repositoryIdentity", repositoryIdentity(projectPath)),
+      batchTarget: (worktreePath) =>
+        mapError("ManagedWorktrees.batchTarget", mergeBatches.batchTarget(worktreePath)),
+      replayInBatch: (...input) =>
+        mapError("ManagedWorktrees.replayInBatch", mergeBatches.replayInBatch(...input)),
+      checkBatch: (...input) =>
+        mapError("ManagedWorktrees.checkBatch", mergeBatches.checkBatch(...input)),
+      publishBatch: (...input) =>
+        mapError("ManagedWorktrees.publishBatch", mergeBatches.publishBatch(...input)),
+      recoverBatch: (...input) =>
+        mapError("ManagedWorktrees.recoverBatch", mergeBatches.recoverBatch(...input)),
+      discardBatch: Effect.fn("ManagedWorktrees.discardMergeBatch")((worktreePath, lifecycle) =>
+        mapError(
+          "ManagedWorktrees.discardBatch",
+          Effect.gen(function* () {
+            const record = (yield* Ref.get(recordsRef)).find(
+              (entry) => entry.worktreePath === worktreePath,
+            );
+            if (!record) return;
+            yield* withWorktreeLock(worktreePath, discard(record, false, lifecycle)).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Cake could not remove a merge queue checkout", {
+                  worktreePath,
+                  message: messageOf(error),
+                }),
+              ),
+            );
+            yield* mergeBatches.forget(worktreePath);
+          }),
+        ),
+      ),
     });
     return service;
   }),

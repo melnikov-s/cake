@@ -65,7 +65,10 @@ const commandFailure = (label = "setup") =>
 const makeCommandsLayer = (
   run: (request: WorktreeCommandRequest) => Effect.Effect<unknown, WorktreeCommandError> = () =>
     Effect.void,
-) => Layer.succeed(WorktreeCommands, { run: (request) => Effect.asVoid(run(request)) });
+) =>
+  Layer.succeed(WorktreeCommands, {
+    run: (request) => Effect.as(run(request), "/logs/worktree.log"),
+  });
 
 const makeLiveLayer = (initial: ReadonlyArray<WorktreeRecord>, runner: GitRunner) =>
   Layer.mergeAll(

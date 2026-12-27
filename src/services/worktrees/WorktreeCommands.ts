@@ -2,7 +2,7 @@ import { Context, Schema, type Duration, type Effect } from "effect";
 
 /** One configured lifecycle script run by the worktree engine. */
 export interface WorktreeCommandRequest {
-  /** Short lifecycle label such as `create`, `setup` or `remove`, used in logs and errors. */
+  /** Short label such as `create`, `setup`, `remove` or `check`, used in logs and errors. */
   readonly label: string;
   readonly script: string;
   readonly workingDirectory: string;
@@ -29,6 +29,7 @@ export class WorktreeCommandError extends Schema.TaggedError<WorktreeCommandErro
 export class WorktreeCommands extends Context.Service<
   WorktreeCommands,
   {
-    readonly run: (request: WorktreeCommandRequest) => Effect.Effect<void, WorktreeCommandError>;
+    /** Returns the path of the log. */
+    readonly run: (request: WorktreeCommandRequest) => Effect.Effect<string, WorktreeCommandError>;
   }
 >()("cake/services/worktrees/WorktreeCommands") {}

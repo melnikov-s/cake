@@ -13,6 +13,7 @@ import {
   ProjectSettingsGetInput,
   ProjectSettingsUpdateInput,
   projectBrowserGuidance,
+  projectMergeQueueGuidance,
   projectIconPathGuidance,
 } from "../../contracts/projects/project-settings-schema";
 
@@ -152,6 +153,7 @@ export function createCakeChatProjectOperations(
         "customInstructions is for coding sessions; projectChatInstructions for permanent Project Chat. Never move or swap text without authorization. Use settings.project-chat.get/update for expectedInstructions checks.",
         projectIconPathGuidance,
         projectBrowserGuidance,
+        projectMergeQueueGuidance,
         projectSettingsScope,
       ],
       inputSchema: ProjectSettingsUpdateInput,

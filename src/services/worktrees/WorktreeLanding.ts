@@ -20,6 +20,51 @@ const internalError = (message: string) => Effect.fail(new Error(message));
 const resolveNormalized = (path: string) => path.replace(/\/+$/, "");
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
+interface LandedWork {
+  readonly source: string;
+  readonly target: string;
+  readonly stats?: WorktreeRecord["landedStats"];
+  readonly automaticReceipt?: WorktreeRecord["automaticLandingReceipt"];
+}
+export type CloseRecord = (
+  state: "landed" | "resolved" | "discarded" | "missing",
+  landing?: LandedWork,
+) => void;
+
+/** What a record says once its work landed or its checkout is gone. */
+export function closedRecord(
+  current: WorktreeRecord,
+  ...[state, landing]: Parameters<CloseRecord>
+): WorktreeRecord {
+  if (state === "missing" && current.retiringSourceCommit) return current;
+  const retainPreviousState =
+    state === "resolved" && (current.state === "landed" || current.state === "discarded");
+  const closed = {
+    ...current,
+    state,
+    resolvedFrom: retainPreviousState ? current.state : undefined,
+  } satisfies WorktreeRecord;
+  if (landing) {
+    closed.landedSourceCommit = landing.source;
+    closed.landedTargetCommit = landing.target;
+    if (landing.stats) closed.landedStats = landing.stats;
+  }
+  Reflect.deleteProperty(closed, "retiringSourceCommit");
+  Reflect.deleteProperty(closed, "pendingStrategy");
+  Reflect.deleteProperty(closed, "pendingAutomaticLanding");
+  Reflect.deleteProperty(closed, "pendingLandingOperationId");
+  if (state === "landed") {
+    Reflect.deleteProperty(closed, "pendingLandedSourceCommit");
+    Reflect.deleteProperty(closed, "automaticLandingReceipt");
+    if (landing?.automaticReceipt) {
+      closed.automaticLandingReceipt = landing.automaticReceipt;
+      // A prior manual attempt's intent isn't authorized for this automatic success.
+      Reflect.deleteProperty(closed, "resolveAfterLanding");
+    }
+  }
+  return closed;
+}
+
 /** Landing execution and pause/proposal state; called under the catalog owner's locks. */
 export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(function* (
   repository: WorktreeRepository,
@@ -30,13 +75,7 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
   ) => Effect.Effect<void, WorktreeStorageError>,
   closeRecord: (
     record: WorktreeRecord,
-    state: "landed" | "resolved" | "discarded" | "missing",
-    landing?: {
-      readonly source: string;
-      readonly target: string;
-      readonly stats?: WorktreeRecord["landedStats"];
-      readonly automaticReceipt?: WorktreeRecord["automaticLandingReceipt"];
-    },
+    ...change: Parameters<CloseRecord>
   ) => Effect.Effect<void, WorktreeStorageError>,
 ) {
   const {

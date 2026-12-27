@@ -29,6 +29,8 @@ export const createCheckout = Effect.fn("WorktreeCreation.createCheckout")(funct
   worktreeName?: string,
   settings?: ProjectSettings,
   backgroundSetup = false,
+  /** Makes the merge queue's own checkout, for merging into this branch. */
+  mergeTarget?: string,
 ) {
   const worktrees = yield* ManagedWorktrees;
   const prepare = Effect.fn("WorktreeCreation.prepare")(
@@ -73,16 +75,18 @@ export const createCheckout = Effect.fn("WorktreeCreation.createCheckout")(funct
         return yield* invalid("Invalid worktree name");
       const directory = path.join(path.dirname(root), `.${slug}-worktrees`);
       const base = Effect.gen(function* () {
-        const baseBranch = parent
-          ? parent.branch
-          : projectBase
-            ? (yield* git.run(sourcePath, ["rev-parse", "--abbrev-ref", "HEAD"])).trim()
-            : yield* defaultBranch(root);
+        const baseBranch = mergeTarget
+          ? mergeTarget
+          : parent
+            ? parent.branch
+            : projectBase
+              ? (yield* git.run(sourcePath, ["rev-parse", "--abbrev-ref", "HEAD"])).trim()
+              : yield* defaultBranch(root);
         if (baseBranch === "HEAD")
           return yield* invalid("Check out a branch before creating a child worktree.");
         const baseCommit = (yield* git.run(sourcePath, [
           "rev-parse",
-          normalizedBase ? "HEAD" : baseBranch,
+          normalizedBase ? "HEAD" : mergeTarget ? `refs/heads/${mergeTarget}` : baseBranch,
         ])).trim();
         return { baseBranch, baseCommit };
       });
@@ -128,6 +132,7 @@ export const createCheckout = Effect.fn("WorktreeCreation.createCheckout")(funct
         lifecycle: lifecycleFromSettings(settings ?? defaultProjectSettings()),
       };
       if (parent) Object.assign(plan, { parentWorktreePath: parent.worktreePath });
+      if (mergeTarget) Object.assign(plan, { mergeBatch: true });
       return plan;
     },
     Effect.mapError(

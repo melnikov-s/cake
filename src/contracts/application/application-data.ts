@@ -118,6 +118,16 @@ export const ProjectIcon = Schema.Struct({
 
 export interface ProjectIcon extends Schema.Schema.Type<typeof ProjectIcon> {}
 
+/** The merge queue's settings, also as the changes that agents may make. */
+export const MergeQueueSettings = {
+  /** Checks finished work together before it merges. Empty merges each session on its own claim. */
+  mergeCheckCommand: boundedString(16_384),
+  /** How long a batch collects finished work after the first session joined. */
+  mergeBatchMinutes: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1_440 })),
+  /** Always finite: a check that hangs would hold up every merge. */
+  mergeCheckTimeoutSeconds: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 86_400 })),
+};
+
 export const ProjectSettings = Schema.Struct({
   /** This project's home page. Empty or absent uses the one for all projects. Older saved values
    * were not checked, so writers validate a new one with BrowserHomeAddress. */
@@ -137,6 +147,15 @@ export const ProjectSettings = Schema.Struct({
   /** `pull-request` projects land outside Cake: Cake never merges their worktrees locally. */
   worktreeLanding: Schema.Literals(["merge", "pull-request"]).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed("merge" as const)),
+  ),
+  mergeCheckCommand: MergeQueueSettings.mergeCheckCommand.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed("")),
+  ),
+  mergeBatchMinutes: MergeQueueSettings.mergeBatchMinutes.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(30)),
+  ),
+  mergeCheckTimeoutSeconds: MergeQueueSettings.mergeCheckTimeoutSeconds.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(3_600)),
   ),
   worktreeSetupInstructions: boundedString(16_384).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed("")),
@@ -256,6 +275,9 @@ export const defaultProjectSettings = (): ProjectSettings => ({
   worktreeRemoveCommand: "",
   worktreeCommandTimeoutSeconds: 0,
   worktreeLanding: "merge",
+  mergeCheckCommand: "",
+  mergeBatchMinutes: 30,
+  mergeCheckTimeoutSeconds: 3_600,
   worktreeSetupInstructions: "",
   customInstructions: "",
   projectChatInstructions: "",

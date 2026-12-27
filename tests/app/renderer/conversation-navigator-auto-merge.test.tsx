@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { applySnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
 import { afterEach, expect, it, vi } from "vitest";
+import type { MergeQueue } from "../../../src/contracts/worktrees/auto-merge";
 import { defaultProjectSettings } from "../../../src/contracts/application/application-data";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { SubagentHandleId } from "../../../src/contracts/subagents/subagent-data";
@@ -36,10 +37,11 @@ function setup() {
       ),
     );
   });
+  const startMergeBatch = vi.fn(async (_projectPath: string) => undefined);
   const fixture = createRendererStoreFixture({
     projects,
     sessions,
-    client: { managedWorktrees: { setAutoMerge } },
+    client: { managedWorktrees: { setAutoMerge, startMergeBatch } },
   });
   const publish = (autoMergeProjects: typeof fixture.models.worktreeOperations.autoMergeProjects) =>
     applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
@@ -74,6 +76,7 @@ function setup() {
   return {
     ...fixture,
     setAutoMerge,
+    startMergeBatch,
     user: userEvent.setup(),
     select: (sessionId: string) =>
       act(() => fixture.root.navigationStore.selectCakeChat(sessionId)),
@@ -140,6 +143,52 @@ it("shows only the selected project's switch, beside Delegated or in its place, 
     [cake, false],
     [other, true],
   ]);
+});
+
+it("shows the project's merge queue under Delegated and starts it", async () => {
+  using fixture = setup();
+  render(
+    <StoreProvider store={fixture.root}>
+      <WorkspaceNavigatorContent />
+    </StoreProvider>,
+  );
+  const show = (queue: MergeQueue | undefined) =>
+    act(() =>
+      applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
+        operations: [],
+        autoMergeProjects: [...fixture.models.worktreeOperations.autoMergeProjects],
+        mergeQueues: queue ? [queue] : [],
+      }),
+    );
+  const button = () => delegated(cake).getByRole("button", { name: /^Merge queue/ });
+  const waiting = {
+    projectPaths: [cake],
+    sessions: [{ sessionId: "worker", inBatch: false }],
+  };
+  expect(delegated(cake).queryByRole("button", { name: /^Merge queue/ })).toBeNull();
+
+  show({ ...waiting, startsAt: Date.now() + 12.5 * 60_000 });
+  expect(button().getAttribute("aria-label")).toBe("Merge queue: 1 waiting · starts in 13 min");
+  await fixture.user.click(button());
+  const dialog = within(screen.getByRole("dialog", { name: "Merge queue" }));
+  expect(within(dialog.getByRole("region", { name: "Waiting" })).getByText("worker")).toBeTruthy();
+  await fixture.user.click(dialog.getByRole("button", { name: "Start now" }));
+  expect(fixture.startMergeBatch.mock.calls).toEqual([[cake]]);
+
+  show({
+    projectPaths: [cake],
+    sessions: [{ sessionId: "worker", inBatch: true }],
+    activity: "checking",
+  });
+  expect(button().getAttribute("aria-label")).toBe("Merge queue: Checking 1");
+  expect(dialog.getByRole("button", { name: "Start now" })).toHaveProperty("disabled", true);
+
+  show({ ...waiting, problem: { summary: "Check fails on main", detail: "Repair main." } });
+  expect(button().textContent).toContain("Check fails on main · 1 waiting");
+  expect(dialog.getByText("Repair main.")).toBeTruthy();
+
+  show(undefined);
+  expect(delegated(cake).queryByRole("button", { name: /^Merge queue/ })).toBeNull();
 });
 
 it("keeps composer Activity controls with their owning pane as selection and running work change", async () => {

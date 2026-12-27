@@ -12,6 +12,7 @@ import { removeProject } from "../application/application";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
+import { joinsMergeQueue } from "./mergeQueuePolicy";
 import * as worktreeLifecycle from "./worktreeLifecycle";
 
 /** Restore only the preference, after ApplicationState hydration and before workers/endpoints.
@@ -227,7 +228,23 @@ export const report = Effect.fn("AutoMerge.reportReadiness")(function* (
       message: "Merge readiness requires a Cake-managed worktree.",
     });
   yield* worktreeLifecycle.requireDirectMerge(record.projectPath);
-  if (!readiness.taskCompleted || !readiness.validationPassed)
+  const owner = (yield* ApplicationState)
+    .snapshot()
+    .projects.find((item) => item.path === record.projectPath);
+  // The merge queue checks what it merges, so its sessions do not have to claim that they did.
+  const checkedByQueue =
+    owner?.autoMergeEnabled === true &&
+    joinsMergeQueue(owner, record) &&
+    isDirectProjectChatDelegation(
+      yield* storage.state(),
+      {
+        sessionId: target.sessionId,
+        projectPath: record.projectPath,
+        workspacePath: target.workingDirectory,
+      },
+      projectChatSessionId(record.projectPath),
+    );
+  if (!readiness.taskCompleted || !(readiness.validationPassed || checkedByQueue))
     return yield* new WorktreeLandingError({
       operation: "readiness",
       message: "Finish the task and all necessary validation before declaring readiness.",
@@ -241,10 +258,7 @@ export const report = Effect.fn("AutoMerge.reportReadiness")(function* (
     });
   const head = inspected.head;
   const projectPath = record.projectPath;
-  if (
-    !projectPath ||
-    !(yield* ApplicationState).snapshot().projects.some((item) => item.path === projectPath)
-  )
+  if (!projectPath || !owner)
     return yield* new WorktreeLandingError({
       operation: "readiness",
       message: `No registered owning project for managed workspace ${target.workingDirectory}.`,

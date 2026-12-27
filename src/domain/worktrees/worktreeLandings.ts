@@ -75,6 +75,7 @@ export const observeOperations = Effect.fn("WorktreeLandings.observeOperations")
         }),
         autoMergeProjects: state.autoMergeProjects ?? [],
         autoMergeRequests: state.autoMergeRequests ?? [],
+        mergeQueues: state.mergeQueues ?? [],
       };
       return update;
     }),

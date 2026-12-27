@@ -6,9 +6,37 @@ import { ToastContext } from "./context/ToastContext";
 /** Window-local submission state; only the backend projection grants authorization. */
 export class AutoMergeStore extends Store<{ operations: WorktreeOperationCatalog }> {
   private readonly pending = observable(new Map<string, boolean>());
+  private readonly startingBatches = observable(new Set<string>());
 
   forProject(projectPath: string) {
     return this.props.operations.autoMergeProjects.find((item) => item.projectPath === projectPath);
+  }
+
+  queueFor(projectPath: string) {
+    return this.props.operations.mergeQueues.find((queue) =>
+      queue.projectPaths.includes(projectPath),
+    );
+  }
+
+  starting(projectPath: string) {
+    return this.startingBatches.has(projectPath);
+  }
+
+  async startBatch(projectPath: string) {
+    if (this.signal.aborted || this.startingBatches.has(projectPath)) return;
+    this.startingBatches.add(projectPath);
+    try {
+      await ClientContext.consume(this)!.managedWorktrees.startMergeBatch(projectPath);
+    } catch (error) {
+      if (!this.signal.aborted)
+        ToastContext.consume(this)!.show({
+          tone: "error",
+          title: "Could not start the merge queue",
+          message: error instanceof Error ? error.message : String(error),
+        });
+    } finally {
+      if (!this.signal.aborted) this.startingBatches.delete(projectPath);
+    }
   }
 
   pendingTarget(projectPath: string) {

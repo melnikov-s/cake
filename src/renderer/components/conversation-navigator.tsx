@@ -7,6 +7,7 @@ import { IconButton } from "./ui/icon-button";
 import { ConversationNavigatorSearch } from "./conversation-navigator-search";
 import { ConversationNavigatorGroupHeader } from "./conversation-navigator-group-header";
 import { AutoMergeToggle, canShowAutoMerge } from "./auto-merge-toggle";
+import { MergeQueueButton } from "./merge-queue-button";
 
 export function projectSessionListLabel(projectPath: string | undefined) {
   return projectPath === undefined ? "All Sessions" : "Project Sessions";
@@ -123,6 +124,7 @@ export const ConversationNavigator = observer(function ConversationNavigator({
                               : undefined
                           }
                         />
+                        {autoMerge && <MergeQueueButton projectPath={path} />}
                         {rows.map(({ node, depth }) => (
                           <ConversationNavigatorRow
                             key={node.key}

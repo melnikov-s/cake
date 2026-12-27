@@ -512,15 +512,16 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
             )
           )
             return `${relationship}\n\nProject Chat is handling agent review. Automatic landing is on hold. Validate, commit and report the result without declaring readiness, merging, resolving or pushing. Report genuine blockers normally. Finish this turn; only declare readiness after release and fresh validation in a new turn.`;
-          const block = projectAutoMergeBlock(
-            application.snapshot().projects.find((item) => item.path === location.projectPath),
-          );
+          const project = application
+            .snapshot()
+            .projects.find((item) => item.path === location.projectPath);
+          const block = projectAutoMergeBlock(project);
           const status = block
             ? `Auto-merge unavailable: ${block}.`
             : Option.isNone(landingCoordinator) ||
                 projectSettings?.worktreeLanding === "pull-request"
               ? "Auto-merge unavailable: this session runtime does not expose worktrees.reportReadiness."
-              : workerAutoMergePrompt;
+              : workerAutoMergePrompt(project);
           return `${relationship}\n\n${status}`;
         }),
       personalInstructions: () =>

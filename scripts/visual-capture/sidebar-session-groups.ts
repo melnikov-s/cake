@@ -1,10 +1,14 @@
 import { createHash } from "node:crypto";
 import { agent } from "./integration-icons.ts";
 import { recoveryRecordFileName } from "../../src/services/storage/internal/recoveryRecordFiles";
-import { mkdir, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readFile, utimes, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, type Page } from "@playwright/test";
-import { defaultApplicationState } from "../../src/contracts/application/application-data";
+import {
+  defaultApplicationState,
+  defaultProjectSettings,
+} from "../../src/contracts/application/application-data";
+import { projectChatSessionId } from "../../src/domain/cake-chats/cakeChatLocations";
 import { windowState } from "../../tests/fixtures/window-state";
 import { browserRail } from "../../tests/integration/fixtures/browser-navigation";
 import type { VisualCaptureScenario } from "./scenarios";
@@ -114,9 +118,75 @@ function sessionDirectory(root: string, project: string) {
   );
 }
 
+/** Puts the first two delegated sessions into the merge queue, 12 minutes before their batch. */
+async function seedMergeQueue(state: string, project: string) {
+  const change = async (file: string, edit: (data: Record<string, unknown>) => object) => {
+    const document = JSON.parse(await readFile(join(state, file), "utf8"));
+    await writeFile(join(state, file), JSON.stringify({ ...document, data: edit(document.data) }));
+  };
+  const coordinatorSessionId = projectChatSessionId(project);
+  const createdAt = new Date(0).toISOString();
+  const queued = delegatedSessions.slice(0, 2).map((session, index) => ({
+    ...session,
+    worktreePath: join(project, `../merge-queue-${index}`),
+  }));
+  await Promise.all(queued.map(({ worktreePath }) => mkdir(worktreePath, { recursive: true })));
+  await writeFile(
+    join(state, "worktrees.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      records: queued.map(({ worktreePath }, index) => ({
+        projectPath: project,
+        worktreePath,
+        branch: `agent/merge-queue-${index}`,
+        baseBranch: "main",
+        createdAt,
+      })),
+    }),
+  );
+  await change("application.json", (data) => ({
+    ...data,
+    projects: (data.projects as Array<{ path: string }>).map((item) =>
+      item.path === project
+        ? {
+            ...item,
+            autoMergeEnabled: true,
+            settings: { ...defaultProjectSettings(), mergeCheckCommand: "pnpm test" },
+          }
+        : item,
+    ),
+  }));
+  await change("session-families.json", (data) => ({
+    ...data,
+    spawnedSessions: queued.map((session) => ({
+      sessionId: session.id,
+      projectPath: project,
+      workingDirectory: session.worktreePath,
+      title: session.title,
+      requester: { sessionId: coordinatorSessionId, title: "Project Chat", kind: "cake-chat" },
+      reportDelivered: true,
+      handoffSettled: true,
+    })),
+    autoMergeRequests: queued.map((session) => ({
+      id: `queued-${session.id}`,
+      sessionId: session.id,
+      projectPath: project,
+      workspacePath: session.worktreePath,
+      coordinatorSessionId,
+      commit: "a".repeat(40),
+      epoch: "visual",
+      runId: "visual",
+      settledAt: createdAt,
+      state: "ready",
+      readyToMerge: true,
+      queuedAt: Date.now() - 17.5 * 60_000,
+    })),
+  }));
+}
+
 /** Actual Sessions groups, with persisted purpose metadata and on-demand archive rows. */
 function createScenario(
-  variant: "delegated" | "user" | "mixed" | "families" | "long" | "handoffs",
+  variant: "delegated" | "queue" | "user" | "mixed" | "families" | "long" | "handoffs",
   states: readonly string[],
 ): VisualCaptureScenario {
   const long = variant === "long";
@@ -126,7 +196,7 @@ function createScenario(
     ? linkedSessions
     : long
       ? [...userSessions, ...longSessions("delegated", 1000, 45)]
-      : variant === "delegated"
+      : variant === "delegated" || variant === "queue"
         ? delegatedSessions
         : variant === "user"
           ? userSessions
@@ -213,7 +283,9 @@ function createScenario(
           ? "Cross-project My Sessions with nested families, no paging, and the shared Resolve action"
           : mixed
             ? "Sessions navigator with My sessions, Delegated and Resolved headers and counts"
-            : `Sessions navigator with only ${variant} sessions, without the empty section`,
+            : variant === "queue"
+              ? "Merge queue button under the Delegated header, with its dialog open"
+              : `Sessions navigator with only ${variant} sessions, without the empty section`,
     states,
     async seed(paths, theme) {
       const state = join(paths.cakeHome, "state");
@@ -356,6 +428,7 @@ function createScenario(
           }
         }),
       ]);
+      if (variant === "queue") await seedMergeQueue(state, paths.project);
     },
     async prepare(page, state) {
       if (long) return prepareLongSessionGroups(page, state);
@@ -532,7 +605,7 @@ function createScenario(
         else await expect(heading).toHaveCount(0);
       }
       await expect(workspaceTab(/^My Sessions,/)).toHaveCount(
-        variant === "delegated" || state === "last-resolved" ? 0 : 1,
+        variant === "delegated" || variant === "queue" || state === "last-resolved" ? 0 : 1,
       );
       await expect(resolved).toHaveAttribute("aria-expanded", "false");
       await expect(project.getByRole("region", { name: "Resolved sessions" })).toHaveCount(0);
@@ -558,6 +631,11 @@ function createScenario(
       if (variant === "mixed") {
         await expect(list.getByRole("region", { name: "Build tools" })).toHaveCount(0);
         await expect(list.getByRole("region", { name: "Release archive" })).toHaveCount(0);
+      }
+      if (variant === "queue") {
+        await group.getByRole("button", { name: /^Merge queue: 2 waiting/ }).click();
+        const dialog = page.getByRole("dialog", { name: "Merge queue", exact: true });
+        await expect(dialog.getByText("Fix sidebar counts", { exact: true })).toBeVisible();
       }
       if (state === "expanded") {
         await expect(group.getByText("Review catalog paging", { exact: true })).toBeVisible();
@@ -647,6 +725,7 @@ export const sidebarSessionGroupsScenarios: VisualCaptureScenario[] = [
   longScenario,
   createScenario("handoffs", ["sidebar", "previous", "current"]),
   createScenario("delegated", ["default"]),
+  createScenario("queue", ["default"]),
   createScenario("user", ["default", "last-resolved"]),
   createScenario("families", [
     "my-sessions-collapsed",

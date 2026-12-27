@@ -273,6 +273,9 @@ describe("Application domain", () => {
           worktreeRemoveCommand: "custom-remove {worktreeName}",
           worktreeCommandTimeoutSeconds: 60,
           worktreeLanding: "pull-request",
+          mergeCheckCommand: "pnpm test",
+          mergeBatchMinutes: 45,
+          mergeCheckTimeoutSeconds: 900,
           customInstructions: "Use concise summaries.",
           icon: { mimeType: "image/png", data: "aWNvbg==" },
         });
@@ -284,6 +287,9 @@ describe("Application domain", () => {
           worktreeRemoveCommand: "custom-remove {worktreeName}",
           worktreeCommandTimeoutSeconds: 60,
           worktreeLanding: "pull-request",
+          mergeCheckCommand: "pnpm test",
+          mergeBatchMinutes: 45,
+          mergeCheckTimeoutSeconds: 900,
           customInstructions: "Use concise summaries.",
           icon: { mimeType: "image/png", data: "aWNvbg==" },
         });

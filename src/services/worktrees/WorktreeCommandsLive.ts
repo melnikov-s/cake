@@ -102,6 +102,7 @@ export const makeWorktreeCommandsLive = (
         }
         yield* note(`# ${request.label} exited with ${exit.value}`);
         if (exit.value !== 0) return yield* fail("exit", `failed with exit code ${exit.value}`);
+        return logPath;
       });
 
       return WorktreeCommands.of({ run });

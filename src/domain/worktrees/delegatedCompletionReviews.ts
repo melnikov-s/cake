@@ -105,6 +105,8 @@ function decision(
     request.state === "pending"
   )
     return;
+  // Neither the app run nor the epoch limits what waits in the merge queue.
+  if (request.queuedAt !== undefined && request.state === "ready" && request.readyToMerge) return;
   const settledAt = request.settledAt ?? null;
   // Do not backfill historical outcomes someone already acted on. This is a legacy-only
   // safeguard, not a dependency on reading or handling normal task reports.
