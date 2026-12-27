@@ -31,6 +31,18 @@ const storage = Effect.fn("SubjectSessions.storage")(function* () {
   return service.value;
 });
 
+/** Before first send only the renderer knows the draft. Resolve its original
+ * topic the same way for history and admission, then authorize the destination. */
+export const currentDraftSubjectId = Effect.fn("SubjectSessions.currentDraftSubjectId")(function* (
+  projectPath: string,
+  chatId: string,
+  id: string,
+) {
+  if (chatId !== projectChatSessionId(projectPath)) return yield* unavailable();
+  if (!isChatTopicId(id)) return id;
+  return (yield* (yield* storage()).convertedTopic(chatId, id)) ?? id;
+});
+
 /** A link is not authority. Recheck its project, and the owning list for a shared to-do. */
 export const authorizedSubject = Effect.fn("SubjectSessions.authorizedSubject")(function* (
   projectPath: string,

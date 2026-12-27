@@ -239,6 +239,14 @@ it("continues a project topic as a named, restorable My Session without starting
   });
   const user = userEvent.setup();
   await user.type(screen.getByRole("combobox"), "draft");
+  await act(async () =>
+    session.conversationSessionStore.configurationStore.selectConfiguration({
+      provider: "openai",
+      modelId: "other",
+      thinkingLevel: "off",
+      fastMode: false,
+    }),
+  );
   expect(f.start).not.toHaveBeenCalled();
   using restored = createRendererStoreFixture({
     projects: [projectRecord({ path: "/project" })],
@@ -254,14 +262,10 @@ it("continues a project topic as a named, restorable My Session without starting
     subjectId: topicId,
     mode: "continue",
   });
-  await act(async () =>
-    session.conversationSessionStore.configurationStore.selectConfiguration({
-      provider: "openai",
-      modelId: "other",
-      thinkingLevel: "off",
-      fastMode: false,
-    }),
-  );
+  expect(restored.root.projectSessionCreationStore.request(id)?.configuration).toMatchObject({
+    provider: "openai",
+    modelId: "other",
+  });
   await user.click(screen.getByRole("button", { name: "Send" }));
   expect(f.start.mock.calls[0]?.[0]).toMatchObject({
     sessionId: id,

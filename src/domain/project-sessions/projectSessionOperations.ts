@@ -1,5 +1,5 @@
 import { Cause, Context, Effect, Exit, Option, Schedule, Stream } from "effect";
-import { authorizedSubject } from "./subjectSessions";
+import { authorizedSubject, currentDraftSubjectId } from "./subjectSessions";
 export { finishFocus } from "./subjectSessions";
 import { ProjectTodoReports } from "../../services/projects/ProjectTodoReports";
 import { ApplicationState } from "../../services/storage/ApplicationState";
@@ -388,7 +388,17 @@ const startSession = Effect.fn("ProjectSessions.startSession")(function* (
       .locate(input.sessionId, archiveLocation(location))
       .pipe(asError("start"))) !== undefined;
   const storage = yield* SessionFamilyStorage;
-  const { subject, sessionId } = input;
+  const { sessionId } = input;
+  const subject = input.subject
+    ? {
+        ...input.subject,
+        subjectId: yield* currentDraftSubjectId(
+          location.projectPath,
+          input.subject.chatId,
+          input.subject.subjectId,
+        ).pipe(asError("start")),
+      }
+    : undefined;
   let firstSubjectStart = false;
   let canRollback = false;
   if (subject) {

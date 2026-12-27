@@ -278,6 +278,7 @@ export function makeProjectMemory(
     db.prepare("DELETE FROM record_links WHERE subject_id=?").run(from);
     db.prepare("UPDATE project_sources SET origin=? WHERE origin=?").run(to, from);
     db.prepare("UPDATE retired_todos SET replacement=? WHERE replacement=?").run(to, from);
+    db.prepare("UPDATE converted_topics SET target=? WHERE target=?").run(to, from);
   };
   const deleteTodo = (
     chatId: string,

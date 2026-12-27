@@ -330,6 +330,128 @@ describe("Project Chat subject sessions", () => {
       );
     return { input, send, finish, lookup };
   };
+  for (const destination of ["new", "existing"] as const)
+    it(
+      "binds unsent Focus and restored Continue on first send after conversion to " + destination,
+      withCake(async (cake) => {
+        const persistent = await linked(cake, "continue");
+        const draft = structuredClone({
+          ...persistent.input,
+          configuration: {
+            provider: "openai",
+            modelId: "test",
+            thinkingLevel: "off" as const,
+            fastMode: false,
+          },
+        });
+        const submitRestored = () =>
+          cake.request(projectSessionHandlers["projectSessions.start"](draft));
+        const focus = await linked(cake, "focus");
+        const erased = await linked(cake, "continue");
+        const { chatId, subjectId: topicId } = persistent.input.subject;
+        const existing = "00000000-0000-4000-8000-000000000001";
+        const id =
+          destination === "new"
+            ? await cake.request(
+                projectTodoHandlers["projectTodos.convertTopic"]({
+                  scope: cake.project,
+                  topicId,
+                  title: "Converted pending visit",
+                }),
+              )
+            : (
+                await cake.request(
+                  promoteTopic(
+                    { scope: { chatId }, executingTurnIds: () => Effect.succeed([]) },
+                    { topicId, todoId: existing },
+                  ),
+                )
+              ).todoId;
+        const history = (sessionId: string) =>
+          cake.request(
+            sessionChatHandlers["sessionChats.subjectMessages"]({
+              sessionId: chatId,
+              subjectId: topicId,
+              linkedSessionId: sessionId,
+              before: "obsolete",
+            }),
+          );
+        const state = () => cake.request(Effect.flatMap(SessionFamilyStorage, (f) => f.state()));
+        expect((await state()).sessionPurposes ?? []).toEqual([]);
+        expect(cake.model.questions).toEqual([]);
+        expect(
+          await cake.request(
+            Effect.flatMap(ChatMemoryStorage, (m) =>
+              m.convertedTopic(CAKE_CHAT_SESSION_ID, topicId),
+            ),
+          ),
+        ).toBeUndefined();
+        const page = await history(focus.input.sessionId);
+        expect(page.redirectedSubjectId).toBe(id);
+        expect(page.messages.filter((m) => m.text === "Earlier answer 298")).toHaveLength(1);
+        await expect(
+          cake.request(
+            projectSessionHandlers["projectSessions.start"]({
+              ...focus.input,
+              subject: { ...focus.input.subject, chatId: CAKE_CHAT_SESSION_ID },
+            }),
+          ),
+        ).rejects.toThrow();
+        expect(cake.model.questions).toEqual([]);
+        expect(await focus.send()).toBe(focus.input.clientId);
+        await answered(cake, focus.input.sessionId, "focus");
+        await focus.finish("exit");
+        await crash(cake);
+        expect((await history(persistent.input.sessionId)).redirectedSubjectId).toBe(id);
+        expect(await submitRestored()).toBe(persistent.input.clientId);
+        await answered(cake, persistent.input.sessionId, "continue");
+        expect(await submitRestored()).toBe(persistent.input.clientId);
+        expect(cake.model.questions).toEqual(["focus", "continue"]);
+        expect(cake.model.requests.at(-1)?.split("Earlier answer 298")).toHaveLength(2);
+        expect(cake.model.requests.at(-1)?.split("Done focus.")).toHaveLength(2);
+        await replay(cake, persistent.input.sessionId);
+        const moved = await history(persistent.input.sessionId);
+        for (const visit of [focus, persistent]) {
+          const source = visit.input.sessionId;
+          expect(
+            (await state()).sessionPurposes?.find((row) => row.sessionId === source)?.subject,
+          ).toEqual({ ...visit.input.subject, subjectId: id });
+          expect(moved.messages.filter((m) => m.sourceSessionId === source)).toHaveLength(2);
+        }
+        if (destination === "new") {
+          await cake.request(
+            projectTodoHandlers["projectTodos.mutateUser"]({
+              scope: cake.project,
+              mutation: { _tag: "Delete", id, expectedRevision: 0, eraseMemories: false },
+            }),
+          );
+          await crash(cake);
+          const kept = (await history(erased.input.sessionId)).redirectedSubjectId;
+          if (!kept || kept === topicId || kept === id) throw new Error("Missing retained subject");
+          await cake.request(
+            promoteTopic(
+              { scope: { chatId }, executingTurnIds: () => Effect.succeed([]) },
+              { topicId: kept, todoId: existing },
+            ),
+          );
+          expect((await history(erased.input.sessionId)).redirectedSubjectId).toBe(existing);
+        }
+        await cake.request(
+          projectTodoHandlers["projectTodos.mutateUser"]({
+            scope: cake.project,
+            mutation: { _tag: "Delete", id: existing, expectedRevision: 0, eraseMemories: true },
+          }),
+        );
+        await crash(cake);
+        await expect(history(erased.input.sessionId)).rejects.toThrow();
+        await expect(erased.send()).rejects.toThrow();
+        expect(
+          (await state()).sessionPurposes?.some((row) => row.sessionId === erased.input.sessionId),
+        ).toBe(false);
+        expect(cake.model.questions).toEqual(["focus", "continue"]);
+      }),
+      60000,
+    );
   it(
     "preserves a promoted visit's live entries through replay and a later Focus",
     withCake(async (cake) => {

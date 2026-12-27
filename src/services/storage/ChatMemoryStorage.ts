@@ -205,6 +205,7 @@ export class ChatMemoryStorage extends Context.Service<
       turnIds: readonly string[],
       subject: ChatSubjectTarget,
     ) => Result<ChatSubject>;
+    readonly convertedTopic: (chatId: string, topicId: string) => Result<string | undefined>;
     readonly pendingTopicMoves: () => Result<
       readonly { chatId: string; topicId: string; todoId: string }[]
     >;
@@ -336,10 +337,15 @@ export class ChatMemoryStorage extends Context.Service<
 >()("cake/services/storage/ChatMemoryStorage") {}
 
 export const CHAT_MEMORY_DATABASE = "chat-memory.sqlite";
-const version = 6;
+const version = 7;
 const topicMovesSchema = `CREATE TABLE IF NOT EXISTS pending_topic_moves(
   topic TEXT PRIMARY KEY, chat TEXT NOT NULL, todo TEXT NOT NULL
-) STRICT;`;
+) STRICT;
+CREATE TABLE IF NOT EXISTS converted_topics(
+  topic TEXT PRIMARY KEY, target TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX IF NOT EXISTS converted_targets ON converted_topics(target);
+INSERT OR IGNORE INTO converted_topics SELECT topic,todo FROM pending_topic_moves JOIN subjects ON id=todo AND chat_id=chat;`;
 /** Version 3 added what the user opened, whose text in the session is only a prompt. */
 const openedTodoSchema = "ALTER TABLE turn_subjects ADD COLUMN opened_todo TEXT;";
 /** Version 2 added these. Nothing that version 1 saved changes. */
@@ -989,6 +995,15 @@ function makeOperations(db: DatabaseSync) {
         dropEmptyTopics();
         return requireSubject(id, scope.sideChatId);
       }),
+    // Drafts can outlive the family-update receipt. Resolve only inside the
+    // owning project, and never let an alias shadow a newly present topic.
+    convertedTopic(chatId: string, topicId: string) {
+      const row = db
+        .prepare(`SELECT target FROM converted_topics JOIN subjects ON id=target
+        WHERE topic=? AND chat_id=? AND NOT EXISTS(SELECT 1 FROM subjects WHERE id=topic)`)
+        .get(topicId, chatId);
+      return row ? String(row.target) : undefined;
+    },
     pendingTopicMoves: () =>
       all("SELECT topic,chat,todo FROM pending_topic_moves").map((row) => ({
         chatId: String(row.chat),
@@ -1007,6 +1022,7 @@ function makeOperations(db: DatabaseSync) {
         if (target._tag === "Todo" && isProjectChatSessionId(topic.chatId)) {
           if (target.chatId !== topic.chatId || id !== target.id)
             throw new Error("To-do outside this project or retired");
+          db.prepare("INSERT OR REPLACE INTO converted_topics VALUES(?,?)").run(topicId, id);
           db.prepare("INSERT INTO pending_topic_moves VALUES(?,?,?)").run(
             topicId,
             topic.chatId,
@@ -1513,6 +1529,7 @@ export const makeChatMemoryStorageLive = (
         subagentReports: effect("subagentReports"),
         file: (scope, turnIds, subject) =>
           writing(effect("file")(scope, turnIds, subject), () => [scope.chatId]),
+        convertedTopic: effect("convertedTopic"),
         pendingTopicMoves: effect("pendingTopicMoves"),
         acknowledgeTopicMove: effect("acknowledgeTopicMove"),
         // The topic is gone afterwards, so its chats are read first.

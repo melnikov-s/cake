@@ -20,7 +20,12 @@ import { SessionBindingStorage } from "../../services/storage/SessionBindingStor
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { Cause, Effect, Option } from "effect";
 import { chatStorage } from "../cake-chats/chatForks";
-import { authorizedSubject, inSubject, projectSources } from "../project-sessions/subjectSessions";
+import {
+  authorizedSubject,
+  currentDraftSubjectId,
+  inSubject,
+  projectSources,
+} from "../project-sessions/subjectSessions";
 import { ChatMemoryStorage, type ChatScope } from "../../services/storage/ChatMemoryStorage";
 import { browseSubjects, todoScopeOf } from "../cake-chats/chatMemory";
 import { chatScope, chatSections as readChatSections } from "../cake-chats/chatTranscript";
@@ -632,10 +637,12 @@ export const subjectMessages = ({
             message: "Project unavailable",
           });
         sources = yield* projectSources(path);
-        // Focus isn't in the catalog. A still-open view can page with the
-        // pre-conversion ID; follow only its own project-bound relationship.
-        const link = linkedSessionId ? sources.get(linkedSessionId) : undefined;
-        if (link?.chatId === chatId) subjectId = link.subjectId;
+        if (linkedSessionId) {
+          const link = sources.get(linkedSessionId);
+          if (link?.chatId === chatId) subjectId = link.subjectId;
+          else if (!sources.has(linkedSessionId))
+            subjectId = yield* currentDraftSubjectId(path, chatId, requested);
+        }
         yield* authorizedSubject(path, { chatId, subjectId }, sources.keys());
       }
       const query = {
