@@ -37,9 +37,9 @@ const describe = (risk: SignInRisk, sharing: DesktopSharingSettingsStore) => {
     case "google-off":
       return {
         title: "Turn off Google sign-in?",
-        text: devices
-          ? `Google accounts can no longer sign in. These passkeys still can: ${devices}.`
-          : "You have no passkey yet, so nobody can sign in until you add a device.",
+        text: risk.passkeys.length
+          ? `Google accounts can no longer sign in. Only these passkeys can: ${risk.passkeys.join(", ")}.`
+          : "You have no passkey for this address, so nobody can sign in until you add a device.",
         action: "Turn off Google",
       };
     case "accounts":

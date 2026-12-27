@@ -314,11 +314,43 @@ it("says who can still sign in before it turns Google off", async () => {
   await f.user.click(nobody.getByRole("button", { name: "Cancel" }));
   await act(async () => f.sharing.passkeys.apply(passkeys(passkey)));
   const dialog = await off();
-  expect(dialog.getByText(/These passkeys still can: iPhone\./)).toBeDefined();
+  expect(dialog.getByText(/Only these passkeys can: iPhone\./)).toBeDefined();
   expect(f.save).not.toHaveBeenCalled();
   await f.user.click(dialog.getByRole("button", { name: "Turn off Google" }));
   await waitFor(() => expect(f.persisted().google).toBeUndefined());
   expect(f.persisted().publicOrigin).toBe("https://laptop.tailnet.ts.net");
+});
+
+it("counts only passkeys of the new address when Google goes off with the old one", async () => {
+  using f = setup(protectedPreferences);
+  const tablet = { id: "tablet", name: "iPad", origin: "https://new.example", works: false };
+  await act(async () => f.sharing.passkeys.apply(passkeys(passkey)));
+  const address = screen.getByRole("textbox", { name: "Internet address" });
+  await f.user.clear(address);
+  await f.user.type(address, "https://new.example");
+  await f.user.click(screen.getByRole("switch", { name: "Google sign-in" }));
+  const ask = async () => {
+    await f.user.click(screen.getByRole("button", { name: "Save changes" }));
+    return within(screen.getByRole("alertdialog", { name: "Change who can sign in?" }));
+  };
+  const nobody = await ask();
+  expect(nobody.getByText(/These stop working: iPhone\./)).toBeDefined();
+  expect(nobody.getByText(/nobody can sign in until you add a device/)).toBeDefined();
+  // Only as one that stops working.
+  expect(nobody.getAllByText(/iPhone/)).toHaveLength(1);
+  await f.user.click(nobody.getByRole("button", { name: "Cancel" }));
+
+  await act(async () => f.sharing.passkeys.apply(passkeys(passkey, { ...passkey, ...tablet })));
+  const dialog = await ask();
+  expect(dialog.getByText(/These stop working: iPhone\. .* work again .*: iPad\./)).toBeDefined();
+  expect(
+    dialog.getByText(/Google accounts can no longer sign in\. Only these passkeys can: iPad\./),
+  ).toBeDefined();
+  expect(dialog.getAllByText(/iPhone/)).toHaveLength(1);
+  expect(f.save).not.toHaveBeenCalled();
+  await f.user.click(dialog.getByRole("button", { name: "Change all" }));
+  await waitFor(() => expect(f.persisted().publicOrigin).toBe("https://new.example"));
+  expect(f.persisted().google).toBeUndefined();
 });
 
 it("says that nobody can sign in while neither Google nor a passkey is set up", async () => {

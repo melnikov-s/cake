@@ -10,7 +10,8 @@ export type SignInRisk =
       readonly stop: ReadonlyArray<string>;
       readonly resume: ReadonlyArray<string>;
     }
-  | { readonly kind: "google-off" }
+  /** With the names of the passkeys that can sign in then, at the next address. */
+  | { readonly kind: "google-off"; readonly passkeys: ReadonlyArray<string> }
   | { readonly kind: "accounts"; readonly emails: ReadonlyArray<string> }
   /** Google signs people in for whoever owns the client, so it must be the owner's own. */
   | { readonly kind: "client" };
@@ -31,10 +32,10 @@ export function signInRisks(
   else {
     const at = (address: string | undefined) =>
       passkeys.filter(({ origin }) => origin === address).map(({ name }) => name);
-    const [stop, resume] = [at(saved.publicOrigin), at(next.publicOrigin)];
-    if (saved.publicOrigin !== next.publicOrigin && stop.length + resume.length > 0)
-      risks.push({ kind: "address", stop, resume });
-    if (saved.google && !next.google) risks.push({ kind: "google-off" });
+    const [before, after] = [at(saved.publicOrigin), at(next.publicOrigin)];
+    if (saved.publicOrigin !== next.publicOrigin && before.length + after.length > 0)
+      risks.push({ kind: "address", stop: before, resume: after });
+    if (saved.google && !next.google) risks.push({ kind: "google-off", passkeys: after });
   }
   const approved = new Set(saved.google?.allowedEmails.map((email) => email.toLowerCase()));
   const emails =

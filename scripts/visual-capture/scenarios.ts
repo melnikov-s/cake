@@ -9408,7 +9408,16 @@ const serverClientSettingsScenario: VisualCaptureScenario = {
 const passkeySettingsScenario: VisualCaptureScenario = {
   name: "passkey-settings",
   description: "Passkeys in Network & privacy, from no device to adding, renaming and removing one",
-  states: ["default", "empty", "add", "rename", "remove", "address", "google-off"],
+  states: [
+    "default",
+    "empty",
+    "add",
+    "rename",
+    "remove",
+    "address",
+    "google-off",
+    "address-google-off",
+  ],
   async seed(paths, theme) {
     await cakePromptsSettingsScenario.seed(paths, theme);
     await seedInternetSharing(paths, { google: true, passkeys: true });
@@ -9424,6 +9433,13 @@ const passkeySettingsScenario: VisualCaptureScenario = {
         .fill("https://studio.your-tailnet.ts.net");
       await page.getByRole("button", { name: "Save changes" }).click();
       await page.getByRole("alertdialog", { name: "Change the internet address?" }).waitFor();
+    } else if (state === "address-google-off") {
+      await page
+        .getByLabel("Internet address", { exact: true })
+        .fill("https://old-name.your-tailnet.ts.net");
+      await page.getByRole("switch", { name: "Google sign-in" }).click();
+      await page.getByRole("button", { name: "Save changes" }).click();
+      await page.getByRole("alertdialog", { name: "Change who can sign in?" }).waitFor();
     } else if (state === "google-off") {
       await page.getByRole("switch", { name: "Google sign-in" }).click();
       await page.getByRole("button", { name: "Save changes" }).click();
