@@ -23,6 +23,8 @@ const packets = (from: number, count: number) =>
   Array.from({ length: count }, (_, index) => new Uint8Array([(from + index) % 256, 7]));
 const encoded = (from: number, count: number) =>
   Buffer.from(framePackets(packets(from, count))).toString("base64");
+/** Finishing a recording of which Cake has every packet. */
+const whole = (id: string, total: number) => ({ id, offset: total, packets: "", total });
 const report: RecordingReport = {
   outcome: "sent",
   recordedMs: 2_000,
@@ -31,7 +33,7 @@ const report: RecordingReport = {
   reconnects: 0,
   interruptions: 0,
   failures: 0,
-  textAfterMs: 120,
+  waitedMs: 120,
 };
 
 /** A speech process that answers with how many packets of the current utterance it heard. */
@@ -123,9 +125,8 @@ it.effect("recognizes while the recording grows, so finishing only reads the res
     // The same part again, with new packets behind it: a repeated request adds only the new ones.
     expect(yield* service.append({ id: FIRST, offset: 50, packets: encoded(50, 80) })).toEqual({
       received: 130,
-      engineReady: true,
     });
-    const finish = service.finish({ id: FIRST, packets: 130 });
+    const finish = service.finish(whole(FIRST, 130));
     expect(yield* finish).toEqual({ text: "heard 130" });
     // An answer that got lost on the way is asked for again.
     expect(yield* finish).toEqual({ text: "heard 130" });
@@ -147,8 +148,8 @@ it.effect("collects audio while the model loads and catches up afterwards", () =
     for (let part = 0; part < 7; part++)
       expect(
         yield* service.append({ id: FIRST, offset: part * 100, packets: encoded(part * 100, 100) }),
-      ).toEqual({ received: (part + 1) * 100, engineReady: false });
-    const finishing = yield* Effect.forkChild(service.finish({ id: FIRST, packets: 700 }));
+      ).toEqual({ received: (part + 1) * 100 });
+    const finishing = yield* Effect.forkChild(service.finish(whole(FIRST, 700)));
     yield* settle;
     expect(engine.utterances).toEqual([]);
     loaded.resolve();
@@ -167,19 +168,153 @@ it.effect(
       engine.failures = 1;
       yield* service.append({ id: FIRST, offset: 100, packets: encoded(100, 50) });
       yield* settle;
-      expect(yield* service.finish({ id: FIRST, packets: 150 })).toEqual({ text: "heard 150" });
+      expect(yield* service.finish(whole(FIRST, 150))).toEqual({ text: "heard 150" });
       expect(engine.started).toBe(2);
 
       yield* service.append({ id: SECOND, offset: 0, packets: encoded(0, 20) });
       yield* settle;
       engine.failures = 2;
-      const failure = yield* service.finish({ id: SECOND, packets: 20 }).pipe(Effect.flip);
+      const failure = yield* service.finish(whole(SECOND, 20)).pipe(Effect.flip);
       expect(failure).toMatchObject({ code: "engine", message: "The speech engine stopped" });
       // Trying again works with the audio that is still here.
-      expect(yield* service.finish({ id: SECOND, packets: 20 })).toEqual({ text: "heard 20" });
+      expect(yield* service.finish(whole(SECOND, 20))).toEqual({ text: "heard 20" });
     }).pipe(Effect.provide(layer(engine)));
   },
 );
+
+it.effect("takes the end of the recording along with the question for its text", () => {
+  const engine = fakeEngine();
+  return Effect.gen(function* () {
+    const service = yield* RecordedDictation;
+    // The only request of a short recording that arrived: its start was lost on the way.
+    expect(
+      yield* service.finish({ id: FIRST, offset: 0, packets: encoded(0, 90), total: 90 }),
+    ).toEqual({ text: "heard 90" });
+    yield* service.append({ id: SECOND, offset: 0, packets: encoded(0, 100) });
+    expect(
+      yield* service.finish({ id: SECOND, offset: 40, packets: encoded(40, 90), total: 130 }),
+    ).toEqual({ text: "heard 130" });
+    expect(engine.utterances.at(-1)!.heard).toEqual(
+      Array.from({ length: 130 }, (_, index) => index),
+    );
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect("says every few seconds what the text waits for, and keeps a failure until asked", () => {
+  const engine = fakeEngine();
+  const loaded = Promise.withResolvers<void>();
+  engine.ready = loaded.promise;
+  return Effect.gen(function* () {
+    const service = yield* RecordedDictation;
+    yield* service.append({ id: FIRST, offset: 0, packets: encoded(0, 40) });
+    const ask = Effect.gen(function* () {
+      const asking = yield* Effect.forkChild(Effect.exit(service.finish(whole(FIRST, 40))));
+      yield* settle;
+      yield* TestClock.adjust("3 seconds");
+      return yield* yield* Fiber.join(asking);
+    });
+    expect(yield* ask).toEqual({ waitingFor: "model" });
+    expect(yield* ask).toEqual({ waitingFor: "model" });
+    // While streaming, then both attempts to finish, all while no page asks.
+    engine.failures = 3;
+    loaded.resolve();
+    yield* settle;
+    yield* settle;
+    expect(yield* ask.pipe(Effect.flip)).toMatchObject({ code: "engine" });
+    expect(yield* ask).toEqual({ text: "heard 40" });
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect("gives up on a model that never loads, once, and loads it anew on the next try", () => {
+  const engine = fakeEngine();
+  engine.ready = new Promise(() => {});
+  return Effect.gen(function* () {
+    const service = yield* RecordedDictation;
+    yield* service.append({ id: FIRST, offset: 0, packets: encoded(0, 40) });
+    yield* settle;
+    let answer = yield* service.finish(whole(FIRST, 40)).pipe(Effect.forkChild);
+    let waited = 0;
+    const next = Effect.gen(function* () {
+      yield* settle;
+      yield* TestClock.adjust("3 seconds");
+      waited += 3;
+      return yield* Fiber.join(answer).pipe(Effect.result);
+    });
+    let result = yield* next;
+    while (result._tag === "Success") {
+      expect(result.success).toEqual({ waitingFor: "model" });
+      answer = yield* service.finish(whole(FIRST, 40)).pipe(Effect.forkChild);
+      result = yield* next;
+    }
+    expect(result.failure).toMatchObject({
+      code: "model",
+      message: "The speech model on your Mac did not load.",
+    });
+    expect(waited).toBeLessThanOrEqual(123);
+    // The stuck process is gone, and did not start another one by itself.
+    expect(engine).toMatchObject({ started: 1, closed: 1 });
+    engine.ready = Promise.resolve();
+    expect(yield* service.finish(whole(FIRST, 40))).toEqual({ text: "heard 40" });
+    expect(engine.started).toBe(2);
+  }).pipe(Effect.provide(layer(engine)));
+});
+
+it.effect("loads the model when a page opens and keeps it while one may dictate", () => {
+  const engine = fakeEngine();
+  return Effect.gen(function* () {
+    const service = yield* RecordedDictation;
+    const open = service.observeAvailability().pipe(Stream.runDrain, Effect.forkChild);
+    const page = yield* open;
+    // The page's fiber starts first, then the one that loads.
+    yield* settle;
+    yield* settle;
+    expect(engine).toMatchObject({ started: 1, closed: 0 });
+    yield* TestClock.adjust("2 hours");
+    yield* settle;
+    expect(engine.closed).toBe(0);
+
+    // The phone loses its connection for a while, as phones do.
+    yield* Fiber.interrupt(page);
+    yield* TestClock.adjust("20 minutes");
+    yield* settle;
+    const again = yield* open;
+    yield* settle;
+    yield* TestClock.adjust("20 minutes");
+    yield* settle;
+    expect(engine).toMatchObject({ started: 1, closed: 0 });
+
+    yield* Fiber.interrupt(again);
+    yield* TestClock.adjust("31 minutes");
+    yield* settle;
+    expect(engine).toMatchObject({ started: 1, closed: 1 });
+  }).pipe(
+    Effect.provide(
+      layer(engine, {
+        observeState: () => Stream.concat(Stream.succeed(installedDictationState), Stream.never),
+      }),
+    ),
+  );
+});
+
+it.effect("does not load a model again and again that failed to load ahead", () => {
+  const engine = fakeEngine();
+  engine.ready = Promise.reject(new Error("Core ML refused the model"));
+  engine.ready.catch(() => {});
+  return Effect.gen(function* () {
+    const service = yield* RecordedDictation;
+    for (let page = 0; page < 3; page++) {
+      yield* service.observeAvailability().pipe(Stream.runDrain);
+      yield* settle;
+    }
+    expect(engine).toMatchObject({ started: 1, closed: 1 });
+    // A recording still tries, and says why it failed.
+    yield* service.append({ id: FIRST, offset: 0, packets: encoded(0, 40) });
+    yield* settle;
+    expect(yield* service.finish(whole(FIRST, 40)).pipe(Effect.flip)).toMatchObject({
+      message: "Core ML refused the model",
+    });
+  }).pipe(Effect.provide(layer(engine)));
+});
 
 it.effect("asks for audio it does not have, and refuses what is not a recording", () => {
   const engine = fakeEngine();
@@ -193,9 +328,9 @@ it.effect("asks for audio it does not have, and refuses what is not a recording"
         Effect.flip,
         Effect.map((error) => error.code),
       );
-    expect(yield* code(service.finish({ id: FIRST, packets: 310 }))).toBe("incomplete");
+    expect(yield* code(service.finish(whole(FIRST, 310)))).toBe("incomplete");
     yield* service.append({ id: FIRST, offset: 0, packets: encoded(0, 10) });
-    expect(yield* code(service.finish({ id: FIRST, packets: 11 }))).toBe("incomplete");
+    expect(yield* code(service.finish(whole(FIRST, 11)))).toBe("incomplete");
     for (const invalid of [
       { offset: 0, packets: Buffer.from([0, 9, 1]).toString("base64") },
       { offset: 0, packets: encoded(0, 501) },
@@ -213,12 +348,12 @@ it.effect("finishes after the page that asked is gone, and keeps two recordings 
     const service = yield* RecordedDictation;
     yield* service.append({ id: FIRST, offset: 0, packets: encoded(0, 40) });
     yield* service.append({ id: SECOND, offset: 0, packets: encoded(0, 60) });
-    const asking = yield* Effect.forkChild(service.finish({ id: FIRST, packets: 40 }));
+    const asking = yield* Effect.forkChild(service.finish(whole(FIRST, 40)));
     yield* settle;
     yield* Fiber.interrupt(asking);
     loaded.resolve();
-    expect(yield* service.finish({ id: SECOND, packets: 60 })).toEqual({ text: "heard 60" });
-    expect(yield* service.finish({ id: FIRST, packets: 40 })).toEqual({ text: "heard 40" });
+    expect(yield* service.finish(whole(SECOND, 60))).toEqual({ text: "heard 60" });
+    expect(yield* service.finish(whole(FIRST, 40))).toEqual({ text: "heard 40" });
   }).pipe(Effect.provide(layer(engine)));
 });
 
@@ -231,7 +366,7 @@ it.effect(
     return Effect.gen(function* () {
       const service = yield* RecordedDictation;
       yield* service.append({ id: FIRST, offset: 0, packets: encoded(0, 100) });
-      yield* service.finish({ id: FIRST, packets: 100 });
+      yield* service.finish(whole(FIRST, 100));
       yield* service.close({ id: FIRST, report });
       expect(
         yield* service.append({ id: FIRST, offset: 100, packets: encoded(0, 1) }),
@@ -242,14 +377,17 @@ it.effect(
       yield* settle;
       yield* TestClock.adjust("16 minutes");
       yield* settle;
-      expect(yield* service.finish({ id: SECOND, packets: 100 }).pipe(Effect.flip)).toMatchObject({
+      expect(engine.closed).toBe(0);
+      expect(yield* service.finish(whole(SECOND, 100)).pipe(Effect.flip)).toMatchObject({
         code: "incomplete",
       });
+      yield* TestClock.adjust("15 minutes");
+      yield* settle;
       expect(engine.closed).toBe(1);
 
       const log = lines.join("\n");
       expect(log).toContain('"outcome":"sent"');
-      expect(log).toContain('"textAfterMs":120');
+      expect(log).toContain('"waitedMs":120');
       expect(log).toContain("Phone dictation abandoned");
       expect(log).not.toContain("heard");
       expect(log).not.toContain(encoded(0, 100).slice(0, 40));
@@ -293,7 +431,7 @@ it.effect("tells the page when the model disappeared after the recording began",
     const service = yield* RecordedDictation;
     yield* service.append({ id: FIRST, offset: 0, packets: encoded(0, 10) });
     yield* settle;
-    expect(yield* service.finish({ id: FIRST, packets: 10 }).pipe(Effect.flip)).toMatchObject({
+    expect(yield* service.finish(whole(FIRST, 10)).pipe(Effect.flip)).toMatchObject({
       code: "engine",
       message: "No local speech model",
     });

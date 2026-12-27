@@ -232,7 +232,8 @@ The iOS keyboard covers half of the screen while it dictates. In the web app a p
 chat while talking: the phone records without a keyboard, and the Mac transcribes.
 
 Only the microphone button in the chat composer starts a recording. Focusing the field never
-does. While it runs, a bar takes the place of the composer's controls: cancel, the level of the
+does. The button works as soon as the page shows it. The page may learn only later that the Mac
+can't transcribe, and then ends the recording. While it runs, a bar takes the place of the composer's controls: cancel, the level of the
 microphone, the recorded time, **Add text to message** and **Transcribe and send**. Nothing
 opens the keyboard except a tap on the text. There is no live transcript.
 
@@ -247,20 +248,24 @@ nothing is sent. If the chat is gone, the text appears in a notice with a Copy b
    `AudioEncoder` to Opus: 20 kbit/s in packets of 20 ms.
 2. [`RecordedDictationStore`](../../src/renderer/stores/RecordedDictationStore.ts) keeps every
    packet in memory until the recording ends, and uploads about two seconds at a time with
-   `recordedDictation.append`. Each part names its position, so repeating it is safe.
+   `recordedDictation.append`. Each part names its position, so repeating it is safe. The end
+   travels with `recordedDictation.finish`, so a short recording needs only one answer.
 3. [`RecordedDictationLive`](../../src/services/dictation/RecordedDictationLive.ts) collects the
    packets in memory and recognizes them as they arrive, so finishing only reads the rest.
 4. The native helper decodes Opus in memory with `AVAudioConverter`. No audio is written to disk
    on either side.
 
-`recordedDictation.finish` returns the text of everything that was uploaded. It keeps working when
-the connection is lost, and answers the same when it is asked again. If Cake restarted in between,
-it asks for the audio again.
+`recordedDictation.finish` answers within three seconds: with the text, or with what the Mac still
+does, which is loading the model or recognizing. The page then asks again. It says that the model
+loads only when the Mac said so. The Mac keeps working when the connection is lost, and answers the
+same when it is asked again. If Cake restarted in between, it asks for the audio again.
 
 The phone has its own helper process. Desktop dictation keeps one utterance per process and
 kills it to stop, so sharing it would mix or cancel text. The phone never reads or changes
 `captureOwner`, mute or the enabled preference, and works with desktop dictation off. The second
-process takes about 50 MB of memory. It closes after five minutes without use.
+process takes about 50 MB of memory. It starts when a page of the web app opens, because macOS
+sometimes needs more than a minute to load a model that usually loads in a second. It closes 30
+minutes after the last page is gone.
 
 The custom vocabulary applies. **Allowed voices** does not. The speech-detection tuning and
 discard filters of a desktop window do not reach the phone.
@@ -274,13 +279,18 @@ and a signal for when the field is gone. A field other than a chat supplies its 
 | ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- |
 | The Mac has no model, no speech engine or no Apple silicon, or Cake runs without the desktop app | A tap on the microphone says so. Nothing is recorded.             |
 | The browser cannot record: plain HTTP, or iOS before 26                                          | The same                                                          |
-| The microphone is refused or missing                                                             | Says so                                                           |
+| The microphone is refused, missing or does not start                                             | Says so. Nothing in starting or stopping it can wait forever      |
 | The model still loads                                                                            | Recording starts at once and the Mac catches up                   |
+| The model does not load within two minutes                                                       | Says so, keeps the recording and offers Try again                 |
+| The Mac does not answer although the connection works                                            | Says so after six seconds. After 45 it offers Try again           |
 | The connection is lost                                                                           | Recording goes on in memory and uploads afterwards                |
 | A call, a locked screen or another app takes the microphone                                      | Pauses, keeps the audio and offers Resume, Add and Send           |
 | The engine fails                                                                                 | Starts over once from the audio on the Mac, then offers Try again |
 | The message cannot be sent                                                                       | The text stays in the message box                                 |
 | The page is reloaded or iOS removes it from memory                                               | The recording is lost. The chat says so afterwards.               |
+
+**Add text to message** and **Transcribe and send** need half a second of sound. They appear where
+the microphone button was, so a second tap on it would otherwise end the recording.
 
 A recording ends at 20 minutes. The Mac takes at most ten seconds per request and eight recordings
 at once, and forgets one after 15 minutes without a request. Only signed-in clients reach
@@ -288,8 +298,8 @@ at once, and forgets one after 15 minutes without a request. Only signed-in clie
 on the desktop connection.
 
 When a recording ends, Cake logs `Phone dictation` with its outcome, length, bytes, requests,
-reconnects, interruptions, failures and the time from the tap to the text. `Phone dictation engine
-ready` has the load time. Neither contains audio, text or the chat.
+reconnects, interruptions, failures, the time from the tap to the text and what that wait was for.
+`Phone dictation engine ready` has the load time. Neither contains audio, text or the chat.
 
 ### What iOS provides
 
@@ -305,9 +315,10 @@ ready` has the load time. Neither contains audio, text or the chat.
 
 `tests/integration/phone-dictation.test.ts` drives the built web app (`pnpm build:browser`) at phone
 size with a sound file as the microphone, real compression and a lost connection. A scripted
-helper counts the packets. With the two variables from
-[Opt-in native verification](#opt-in-native-verification) it also runs 30-second and 3-minute
-recordings through the real helper and model while desktop dictation transcribes, and prints the
+helper counts the packets. The same page also runs in Playwright's WebKit, if it is installed, with
+taps, a Mac that stops answering, a slow model and audio that never starts. With the two variables
+from [Opt-in native verification](#opt-in-native-verification) it also runs a short recording in
+WebKit and 30-second and 3-minute recordings through the real helper and model while desktop dictation transcribes, and prints the
 bytes per minute and the time from Send to the text. `pnpm visual:capture browser-phone-dictation`
 shows every state.
 

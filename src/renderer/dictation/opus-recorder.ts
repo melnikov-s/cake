@@ -29,6 +29,12 @@ const LEVEL_SAMPLES = RECORDED_SAMPLE_RATE / 10;
 const MUTED_MS = 1_000;
 const SILENT_MICROPHONE_MS = 3_000;
 
+/** The person may first have to answer a question about the microphone. */
+const PERMISSION_MS = 30_000;
+/** iOS can leave each of these unanswered while something else holds the audio. */
+const AUDIO_STEP_MS = 5_000;
+const ENCODER_FLUSH_MS = 1_000;
+
 const config: AudioEncoderConfig = {
   codec: "opus",
   sampleRate: RECORDED_SAMPLE_RATE,
@@ -52,6 +58,18 @@ const startProblem = (error: unknown) => {
     return "Cake has no access to the microphone. Tap the microphone again and allow it, or allow it for this site in your browser's settings.";
   if (name === "NotFoundError") return "No microphone was found.";
   return "The microphone didn't start. A call or another app may be using it.";
+};
+
+/** Fails instead of waiting for something the browser may never answer. */
+const within = async <Value>(milliseconds: number, step: Promise<Value>) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new DOMException("The browser did not answer", "TimeoutError")),
+      milliseconds,
+    );
+  });
+  return Promise.race([step, late]).finally(() => clearTimeout(timer));
 };
 
 /** Speech sits between about -60 and -10 dB. */
@@ -93,21 +111,32 @@ export const opusRecorder: OpusRecorder = {
     try {
       // First of all: iOS counts the tap for the microphone, and lets a page that records play
       // audio, which the context below needs.
-      const stream = await navigator.mediaDevices.getUserMedia({
+      const opening = navigator.mediaDevices.getUserMedia({
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
       });
+      // Also closes a microphone that was allowed after nobody waited for it any more.
+      let released = false;
+      cleanup.push(() => (released = true));
+      void opening.then(
+        (late) => released && late.getTracks().forEach((track) => track.stop()),
+        () => undefined,
+      );
+      const stream = await within(PERMISSION_MS, opening);
       const track = stream.getAudioTracks()[0]!;
       cleanup.push(() => track.stop());
       signal.throwIfAborted();
-      if (!(await AudioEncoder.isConfigSupported(config)).supported) throw new Error(unsupported);
+      const { supported } = await within(AUDIO_STEP_MS, AudioEncoder.isConfigSupported(config));
+      if (!supported) throw new Error(unsupported);
       const context = new AudioContext({ sampleRate: RECORDED_SAMPLE_RATE });
       cleanup.push(() => void context.close());
-      await context.audioWorklet.addModule(workletUrl);
+      await within(AUDIO_STEP_MS, context.audioWorklet.addModule(workletUrl));
 
       let stopping: Promise<void> | undefined;
       let encodedSamples = 0;
       let collected = 0;
-      let heardAt = performance.now();
+      // Silence counts only once it started.
+      let heardAt = Infinity;
+      const firstSound = Promise.withResolvers<void>();
       const block = new Float32Array(LEVEL_SAMPLES);
       const encoder = new AudioEncoder({
         output: (chunk) => {
@@ -136,6 +165,7 @@ export const opusRecorder: OpusRecorder = {
       };
       const hear = (samples: Float32Array) => {
         heardAt = performance.now();
+        firstSound.resolve();
         for (let read = 0; read < samples.length;) {
           const part = samples.subarray(read, read + LEVEL_SAMPLES - collected);
           block.set(part, collected);
@@ -170,7 +200,8 @@ export const opusRecorder: OpusRecorder = {
           });
           processor.port.onmessage = null;
           if (collected) encode(block.slice(0, collected));
-          if (encoder.state === "configured") await encoder.flush().catch(() => undefined);
+          if (encoder.state === "configured")
+            await within(ENCODER_FLUSH_MS, encoder.flush()).catch(() => undefined);
           release();
         })());
       const interrupt = (message: string) => {
@@ -203,7 +234,8 @@ export const opusRecorder: OpusRecorder = {
       );
 
       source.connect(processor).connect(silent).connect(context.destination);
-      await context.resume();
+      // Sound proves more than this answer, which iOS can leave out.
+      await within(AUDIO_STEP_MS, Promise.race([context.resume(), firstSound.promise]));
       signal.throwIfAborted();
       heardAt = performance.now();
       return { stop };

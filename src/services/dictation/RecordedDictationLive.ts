@@ -18,6 +18,7 @@ import {
   MAX_RECORDED_PACKETS,
   RECORDED_PACKET_MS,
   RecordedDictationError,
+  type AppendRecording,
   type RecordedDictationAvailability,
 } from "../../contracts/dictation/recorded-dictation";
 import { Dictation, type SpeechEngine } from "./Dictation";
@@ -27,8 +28,15 @@ import { RecordedDictation } from "./RecordedDictation";
 /** A page that lost its connection keeps its audio, so forgetting a recording here loses nothing. */
 const FORGET_RECORDING_MS = 15 * 60_000;
 const MAX_RECORDINGS = 8;
-/** Keeps the model loaded between messages of one conversation. */
-const CLOSE_ENGINE_MS = 5 * 60_000;
+/**
+ * Loading the model again usually takes a second, but macOS sometimes needs more than a minute.
+ * A loaded one costs little, so it outlasts pages that lose their connection or are put aside.
+ */
+const CLOSE_ENGINE_MS = 30 * 60_000;
+/** The slowest load seen on a working Mac took 69 seconds. */
+const LOAD_TIMEOUT_MS = 2 * 60_000;
+/** How long a page waits for one answer. Short enough that it can tell a slow Mac from a lost one. */
+const FINISH_ANSWER_MS = 3_000;
 
 type SpeechProcess = Pick<
   ParakeetWorker,
@@ -44,6 +52,8 @@ interface Recording {
   streaming: boolean;
   /** The engine failed. Finishing starts over with the kept audio, so stop trying before that. */
   streamFailed: boolean;
+  /** The model did not load while the person already waited for the text. */
+  loadFailure?: RecordedDictationError;
   result?: Deferred.Deferred<string, RecordedDictationError>;
 }
 
@@ -71,6 +81,12 @@ const availability = (state: DictationState): RecordedDictationAvailability => {
   if (!state.modelPath) return { problem: unavailable.noModel };
   return {};
 };
+
+const modelTimeout = () =>
+  new RecordedDictationError({
+    code: "model",
+    message: "The speech model on your Mac did not load.",
+  });
 
 const engineError = (error: unknown) =>
   new RecordedDictationError({
@@ -101,6 +117,10 @@ export const makeRecordedDictationLive = (
       let engineReady = false;
       let progress: Progress | undefined;
       let usedAt = 0;
+      /** Pages that may start a recording. */
+      let watching = 0;
+      /** Loading ahead failed. The next recording tries again and tells the person. */
+      let warmingFailed = false;
 
       const closeEngine = () => {
         worker?.process.close();
@@ -134,8 +154,14 @@ export const makeRecordedDictationLive = (
             if (engine.vocabulary.length) await process.prepareVocabulary();
           },
           catch: engineError,
-        });
+        }).pipe(
+          Effect.timeoutOrElse({
+            duration: LOAD_TIMEOUT_MS,
+            orElse: () => Effect.fail(modelTimeout()),
+          }),
+        );
         engineReady = true;
+        warmingFailed = false;
         yield* Effect.logInfo("Phone dictation engine ready", {
           loadMs: (yield* Clock.currentTimeMillis) - startedAt,
         });
@@ -150,6 +176,12 @@ export const makeRecordedDictationLive = (
               code: "unavailable",
               message: unavailable.noEngine,
             });
+          // The person decides whether to wait that long again.
+          if (complete && recording.loadFailure) {
+            const failure = recording.loadFailure;
+            recording.loadFailure = undefined;
+            return yield* failure;
+          }
           // While somebody talks, a second recording waits instead of making both start over.
           if (!complete && progress && progress.recording !== recording) return "";
           const engine = yield* dictation.engine().pipe(Effect.mapError(engineError));
@@ -191,10 +223,50 @@ export const makeRecordedDictationLive = (
         (effect) =>
           effect.pipe(
             Effect.tapError((error) =>
-              error.code === "engine" ? Effect.sync(closeEngine) : Effect.void,
+              error.code === "engine" || error.code === "model"
+                ? Effect.sync(closeEngine)
+                : Effect.void,
             ),
           ),
         engineLock.withPermits(1),
+      );
+
+      /** Loads the model before anybody needs it. */
+      const warm = Effect.gen(function* () {
+        if (!dictation || warmingFailed) return;
+        yield* dictation.engine().pipe(Effect.mapError(engineError), Effect.flatMap(openEngine));
+        usedAt = yield* Clock.currentTimeMillis;
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.gen(function* () {
+            closeEngine();
+            warmingFailed = true;
+            yield* Effect.logWarning("Phone dictation engine failed to load ahead", {
+              code: error.code,
+            });
+          }),
+        ),
+        // Whoever holds it loads the model already.
+        engineLock.withPermitsIfAvailable(1),
+        Effect.forkIn(scope),
+        Effect.asVoid,
+      );
+      /** The model was removed or replaced. */
+      const retire = engineLock
+        .withPermitsIfAvailable(1)(
+          Effect.sync(() => {
+            closeEngine();
+            warmingFailed = false;
+          }),
+        )
+        .pipe(Effect.asVoid);
+      const watch = Effect.acquireRelease(
+        Effect.sync(() => void (watching += 1)),
+        () =>
+          Effect.gen(function* () {
+            watching -= 1;
+            usedAt = yield* Clock.currentTimeMillis;
+          }),
       );
 
       const stream = Effect.fn("RecordedDictation.stream")(function* (recording: Recording) {
@@ -204,6 +276,7 @@ export const makeRecordedDictationLive = (
           Effect.catch((error) =>
             Effect.gen(function* () {
               recording.streamFailed = true;
+              if (error.code === "model" && recording.result) recording.loadFailure = error;
               yield* Effect.logWarning("Phone dictation engine failed while recording", {
                 recording: recording.id.slice(0, 8),
                 code: error.code,
@@ -231,66 +304,80 @@ export const makeRecordedDictationLive = (
             audioBytes: recording.bytes,
           });
         }
-        if (!worker || now - usedAt < CLOSE_ENGINE_MS) return;
+        if (!worker || watching || now - usedAt < CLOSE_ENGINE_MS) return;
         // Not while it loads or recognizes.
         yield* engineLock.withPermitsIfAvailable(1)(Effect.sync(closeEngine));
       }).pipe(Effect.repeat(Schedule.spaced("30 seconds")), Effect.forkScoped);
 
+      /** Adds what is new. Undefined when an earlier part is missing. */
+      const receive = Effect.fn("RecordedDictation.receive")(function* ({
+        id,
+        offset,
+        packets,
+      }: AppendRecording) {
+        const incoming = unframePackets(Buffer.from(packets, "base64"));
+        if (
+          !incoming ||
+          incoming.length > MAX_APPENDED_PACKETS ||
+          offset + incoming.length > MAX_RECORDED_PACKETS
+        )
+          return yield* new RecordedDictationError({
+            code: "invalid",
+            message: "Cake could not read this recording.",
+          });
+        const now = yield* Clock.currentTimeMillis;
+        let recording = recordings.get(id);
+        if (!recording) {
+          // Only the start creates one. A later part of a forgotten recording must begin again.
+          if (offset > 0) return undefined;
+          if (recordings.size >= MAX_RECORDINGS) {
+            const oldest = [...recordings.values()].sort(
+              (left, right) => left.touchedAt - right.touchedAt,
+            )[0];
+            if (oldest) forget(oldest);
+          }
+          recording = {
+            id,
+            packets: [],
+            bytes: 0,
+            touchedAt: now,
+            streaming: false,
+            streamFailed: false,
+          };
+          recordings.set(id, recording);
+        }
+        recording.touchedAt = now;
+        if (offset <= recording.packets.length && !recording.result)
+          for (const packet of incoming.slice(recording.packets.length - offset)) {
+            recording.packets.push(packet);
+            recording.bytes += packet.length;
+          }
+        return recording;
+      });
+
       return RecordedDictation.of({
         observeAvailability: () =>
           dictation
-            ? dictation
-                .observeState()
-                .pipe(
-                  Stream.map(availability),
-                  Stream.changesWith<RecordedDictationAvailability>(Equal.equals),
-                )
+            ? Stream.unwrap(
+                Effect.as(
+                  watch,
+                  dictation.observeState().pipe(
+                    Stream.map(availability),
+                    Stream.changesWith<RecordedDictationAvailability>(Equal.equals),
+                    Stream.tap(({ problem }) => (problem ? retire : warm)),
+                  ),
+                ),
+              )
             : Stream.succeed<RecordedDictationAvailability>({ problem: unavailable.noEngine }),
-        append: Effect.fn("RecordedDictation.append")(function* ({ id, offset, packets }) {
-          const incoming = unframePackets(Buffer.from(packets, "base64"));
-          if (
-            !incoming ||
-            incoming.length > MAX_APPENDED_PACKETS ||
-            offset + incoming.length > MAX_RECORDED_PACKETS
-          )
-            return yield* new RecordedDictationError({
-              code: "invalid",
-              message: "Cake could not read this recording.",
-            });
-          const now = yield* Clock.currentTimeMillis;
-          let recording = recordings.get(id);
-          if (!recording) {
-            // Only the start creates one. A later part of a forgotten recording must begin again.
-            if (offset > 0) return { received: 0, engineReady };
-            if (recordings.size >= MAX_RECORDINGS) {
-              const oldest = [...recordings.values()].sort(
-                (left, right) => left.touchedAt - right.touchedAt,
-              )[0];
-              if (oldest) forget(oldest);
-            }
-            recording = {
-              id,
-              packets: [],
-              bytes: 0,
-              touchedAt: now,
-              streaming: false,
-              streamFailed: false,
-            };
-            recordings.set(id, recording);
-          }
-          recording.touchedAt = now;
-          if (offset <= recording.packets.length && !recording.result)
-            for (const packet of incoming.slice(recording.packets.length - offset)) {
-              recording.packets.push(packet);
-              recording.bytes += packet.length;
-            }
+        append: Effect.fn("RecordedDictation.append")(function* (input) {
+          const recording = yield* receive(input);
+          if (!recording) return { received: 0 };
           yield* stream(recording);
-          return { received: recording.packets.length, engineReady };
+          return { received: recording.packets.length };
         }),
-        finish: Effect.fn("RecordedDictation.finish")(function* ({ id, packets }) {
-          const recording = recordings.get(id);
-          if (!recording || recording.packets.length !== packets) return yield* incomplete();
-          recording.touchedAt = yield* Clock.currentTimeMillis;
+        finish: Effect.fn("RecordedDictation.finish")(function* ({ total, ...input }) {
+          const recording = yield* receive(input);
+          if (!recording || recording.packets.length !== total) return yield* incomplete();
           if (!recording.result) {
             const result = yield* Deferred.make<string, RecordedDictationError>();
             recording.result = result;
@@ -298,12 +385,22 @@ export const makeRecordedDictationLive = (
             yield* recognize(recording, true).pipe(
               // A crashed engine starts over once, with the audio kept here.
               Effect.retry({ times: 1, while: (error) => error.code === "engine" }),
-              Effect.tapError(() => Effect.sync(() => (recording.result = undefined))),
               Effect.onExit((exit) => Deferred.done(result, exit)),
               Effect.forkIn(scope),
             );
           }
-          return { text: yield* Deferred.await(recording.result) };
+          const { result } = recording;
+          const text = yield* Deferred.await(result).pipe(
+            // A failure stays until a page learned about it. Asking after that tries again.
+            Effect.tapError(() =>
+              Effect.sync(() => {
+                if (recording.result === result) recording.result = undefined;
+              }),
+            ),
+            Effect.timeoutOption(FINISH_ANSWER_MS),
+          );
+          if (Option.isSome(text)) return { text: text.value };
+          return { waitingFor: engineReady ? "words" : "model" };
         }),
         close: Effect.fn("RecordedDictation.close")(function* ({ id, report }) {
           const recording = recordings.get(id);

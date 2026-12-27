@@ -4,6 +4,7 @@ import {
   AppendRecording,
   AppendedRecording,
   CloseRecording,
+  FinishedRecording,
   FinishRecording,
   RecordedDictationAvailability,
   RecordedDictationError,
@@ -25,7 +26,7 @@ export const RecordedDictationRpc = RpcGroup.make(
   }),
   Rpc.make("recordedDictation.finish", {
     payload: FinishRecording,
-    success: Schema.Struct({ text: Schema.String }),
+    success: FinishedRecording,
     error: RecordedDictationError,
   }),
   Rpc.make("recordedDictation.close", { payload: CloseRecording, success: Schema.Void }),

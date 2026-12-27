@@ -34,27 +34,46 @@ function fakeMac(connection: ConnectionStore) {
   const recordings = new Map<string, Uint8Array[]>();
   const state = {
     text: "hello from the phone",
-    ready: true,
+    /** Holds back the answers to uploads, as a slow connection does behind a long chat. */
+    answering: undefined as Promise<void> | undefined,
+    /** What the Mac says instead of the text. */
+    waitingFor: undefined as "model" | "words" | undefined,
     finishing: undefined as Promise<void> | undefined,
     failFinish: undefined as Error | undefined,
     reports: [] as Parameters<Client["recordedDictation"]["close"]>[0]["report"][],
   };
+  type Part = Parameters<Client["recordedDictation"]["append"]>[0];
+  const receive = ({ id, offset, packets }: Part) => {
+    const incoming = unframePackets(Uint8Array.from(atob(packets), (c) => c.charCodeAt(0)))!;
+    const kept = recordings.get(id) ?? (offset === 0 ? [] : undefined);
+    if (!kept) return undefined;
+    recordings.set(id, kept);
+    if (offset <= kept.length) kept.push(...incoming.slice(kept.length - offset));
+    return kept;
+  };
   return Object.assign(state, {
     recordings,
-    append: vi.fn<Client["recordedDictation"]["append"]>(async ({ id, offset, packets }) => {
+    append: vi.fn<Client["recordedDictation"]["append"]>(async (part) => {
       if (!connection.connected) throw lost();
-      const incoming = unframePackets(Uint8Array.from(atob(packets), (c) => c.charCodeAt(0)))!;
-      const kept = recordings.get(id) ?? (offset === 0 ? [] : undefined);
-      if (!kept) return { received: 0, engineReady: state.ready };
-      recordings.set(id, kept);
-      if (offset <= kept.length) kept.push(...incoming.slice(kept.length - offset));
-      return { received: kept.length, engineReady: state.ready };
+      const kept = receive(part);
+      await state.answering;
+      return { received: kept?.length ?? 0 };
     }),
-    finish: vi.fn<Client["recordedDictation"]["finish"]>(async ({ id, packets }) => {
-      await state.finishing;
+    finish: vi.fn<Client["recordedDictation"]["finish"]>(async ({ total, ...part }, options) => {
+      const kept = connection.connected ? receive(part) : undefined;
+      if (state.waitingFor) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return { waitingFor: state.waitingFor };
+      }
+      await Promise.race([
+        state.finishing,
+        new Promise((_, reject) =>
+          options?.signal?.addEventListener("abort", () => reject(new Error("Interrupted"))),
+        ),
+      ]);
       if (!connection.connected) throw lost();
       if (state.failFinish) throw state.failFinish;
-      if (recordings.get(id)?.length !== packets)
+      if (kept?.length !== total)
         throw refused("incomplete", "Cake on your Mac no longer has the whole recording.");
       return { text: state.text };
     }),
@@ -243,7 +262,7 @@ it("keeps the words in the message box when the message cannot be sent", async (
   using phone = openPhone();
   phone.prompt.mockRejectedValue(new ClientError("rejected", "test", "No", "test"));
   await phone.tap("Dictate");
-  await phone.recorder.speak(20);
+  await phone.recorder.speak(30);
   await phone.tap(SEND);
   await settle();
   expect(message().value).toBe("hello from the phone");
@@ -266,7 +285,7 @@ it("cancels without changing the draft, also while transcribing", async () => {
   const answer = Promise.withResolvers<void>();
   phone.mac.finishing = answer.promise;
   await phone.tap("Dictate");
-  await phone.recorder.speak(20);
+  await phone.recorder.speak(30);
   await phone.tap(SEND);
   await settle();
   await phone.tap("Cancel dictation");
@@ -297,14 +316,14 @@ it("keeps a recording with the chat it started in", async () => {
   const answer = Promise.withResolvers<void>();
   phone.mac.finishing = answer.promise;
   await phone.tap("Dictate");
-  await phone.recorder.speak(20);
+  await phone.recorder.speak(30);
 
   phone.show(OTHER);
   await phone.user.type(message(), "Other draft");
   expect(screen.queryByRole("group", { name: "Dictation" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Dictate" })).toBeNull();
   // The microphone still belongs to the first chat, and more speech goes there.
-  await phone.recorder.speak(20);
+  await phone.recorder.speak(30);
   await phone.tap("Go to the chat you are dictating in");
   await settle(50);
   expect(phone.root.appShellStore.activeConversation?.sessionId).toBe(FIRST);
@@ -339,7 +358,7 @@ it("keeps recording without a connection and sends the missing part after it", a
   await phone.connect(true);
   await settle(400);
   expect(message().value).toBe("hello from the phone");
-  expect(phone.mac.finish.mock.calls.at(-1)![0].packets).toBe(400);
+  expect(phone.mac.finish.mock.calls.at(-1)![0].total).toBe(400);
   expect(phone.mac.reports[0]!.reconnects).toBeGreaterThan(0);
 });
 
@@ -348,7 +367,7 @@ it("asks again when the connection is lost while the Mac transcribes", async () 
   const answer = Promise.withResolvers<void>();
   phone.mac.finishing = answer.promise;
   await phone.tap("Dictate");
-  await phone.recorder.speak(20);
+  await phone.recorder.speak(30);
   await phone.tap(SEND);
   await settle();
   await phone.connect(false);
@@ -360,20 +379,136 @@ it("asks again when the connection is lost while the Mac transcribes", async () 
   expect(phone.prompt).toHaveBeenCalledOnce();
 });
 
-it("starts at once while the model still loads", async () => {
+it("says that the model loads only when the Mac says so, and delivers the text afterwards", async () => {
   using phone = openPhone();
-  phone.mac.ready = false;
-  const answer = Promise.withResolvers<void>();
-  phone.mac.finishing = answer.promise;
+  phone.mac.waitingFor = "model";
   await phone.tap("Dictate");
-  await phone.recorder.speak(10);
+  await phone.recorder.speak(30);
   expect(screen.getByRole("group", { name: "Dictation" }).dataset.phase).toBe("recording");
   await phone.tap(DONE);
-  await settle();
+  // Nothing is known yet.
+  expect(screen.getByText("Transcribing…")).toBeTruthy();
+  await settle(20);
   expect(screen.getByText("Loading the speech model…")).toBeTruthy();
-  answer.resolve();
+  expect(screen.getByText(/can take a minute/)).toBeTruthy();
+  phone.mac.waitingFor = "words";
+  await settle(20);
+  expect(screen.getByText("Transcribing…")).toBeTruthy();
+  expect(screen.queryByText(/can take a minute/)).toBeNull();
+  phone.mac.waitingFor = undefined;
+  await settle(20);
+  expect(message().value).toBe("hello from the phone");
+  // Asking again carries no audio a second time.
+  expect(phone.mac.finish.mock.calls.slice(1).map(([input]) => input.packets)).toEqual(
+    phone.mac.finish.mock.calls.slice(1).map(() => ""),
+  );
+});
+
+it("does not wait for the answers to its uploads before it asks for the text", async () => {
+  using phone = openPhone();
+  phone.mac.answering = new Promise(() => {});
+  await phone.tap("Dictate");
+  await phone.recorder.speak(280);
+  await phone.tap(SEND);
+  await settle();
+  expect(phone.prompt.mock.calls[0]![0]).toMatchObject({ text: "hello from the phone" });
+  expect(phone.mac.finish.mock.calls[0]![0].total).toBe(280);
+  // The start and the question: nothing in between had to be confirmed.
+  expect(phone.mac.reports[0]).toMatchObject({ outcome: "sent", requests: 2, recordedMs: 5_600 });
+});
+
+it("says when the Mac does not answer, ends the wait and tries again with the same audio", async () => {
+  using phone = openPhone();
+  phone.mac.answering = new Promise(() => {});
+  phone.mac.finishing = new Promise(() => {});
+  await phone.tap("Dictate");
+  await phone.recorder.speak(60);
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    const pass = (seconds: number) =>
+      act(async () => void (await vi.advanceTimersByTimeAsync(seconds * 1_000)));
+    await phone.tap(DONE);
+    await pass(5);
+    expect(screen.getByText("Transcribing…")).toBeTruthy();
+    await pass(2);
+    expect(screen.getByText("Waiting for your Mac…")).toBeTruthy();
+    // Without a connection the page waits for it instead, however long that takes.
+    await phone.connect(false);
+    await pass(120);
+    expect(screen.getByText("Waiting for the connection…")).toBeTruthy();
+    await phone.connect(true);
+    await pass(40);
+    await settle();
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Cake on your Mac did not answer. Your recording is kept.",
+    );
+    expect(vi.getTimerCount()).toBe(0);
+
+    phone.mac.finishing = undefined;
+    await phone.tap("Try again");
+    await settle();
+    expect(message().value).toBe("hello from the phone");
+    expect(phone.mac.finish.mock.calls.at(-1)![0].total).toBe(60);
+    expect(phone.mac.reports[0]).toMatchObject({ outcome: "inserted", failures: 1 });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("reports what a cancelled wait was for", async () => {
+  using phone = openPhone();
+  phone.mac.waitingFor = "model";
+  await phone.tap("Dictate");
+  await phone.recorder.speak(60);
+  await phone.tap(SEND);
+  await settle(20);
+  await phone.tap("Cancel dictation");
+  await settle();
+  expect(phone.mac.reports).toEqual([
+    expect.objectContaining({
+      outcome: "cancelled",
+      waitingFor: "model",
+      waitedMs: expect.any(Number),
+    }),
+  ]);
+});
+
+it("ignores a second tap that lands on the button that took the microphone's place", async () => {
+  using phone = openPhone();
+  await phone.tap("Dictate");
+  await phone.recorder.speak(10);
+  for (const name of [DONE, SEND]) {
+    expect(screen.getByRole<HTMLButtonElement>("button", { name }).disabled).toBe(true);
+    await phone.tap(name);
+  }
+  expect(screen.getByRole("group", { name: "Dictation" }).dataset.phase).toBe("recording");
+  await phone.recorder.speak(15);
+  await phone.tap(DONE);
   await settle();
   expect(message().value).toBe("hello from the phone");
+});
+
+it("records at once on a page that has not heard from the Mac, and stops if it cannot transcribe", async () => {
+  {
+    using phone = openPhone({ problem: null });
+    await phone.tap("Dictate");
+    await phone.recorder.speak(60);
+    act(() => phone.root.recordedDictationStore!.applyAvailability({}));
+    await phone.tap(DONE);
+    await settle();
+    expect(message().value).toBe("hello from the phone");
+  }
+  using phone = openPhone({ problem: null });
+  await phone.tap("Dictate");
+  await phone.recorder.speak(60);
+  act(() =>
+    phone.root.recordedDictationStore!.applyAvailability({
+      problem: "Your Mac has no speech model yet.",
+    }),
+  );
+  expect(screen.getByText("Your Mac has no speech model yet.")).toBeTruthy();
+  expect(phone.recorder.starts[0]!.stop).toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Dictate" })).toBeTruthy();
 });
 
 it("says why it cannot transcribe or record before anything is recorded", async () => {
@@ -383,12 +518,6 @@ it("says why it cannot transcribe or record before anything is recorded", async 
     expect(screen.getByText("Your Mac has no speech model yet.")).toBeTruthy();
     expect(phone.recorder.start).not.toHaveBeenCalled();
     expect(phone.mac.append).not.toHaveBeenCalled();
-  }
-  {
-    using phone = openPhone({ problem: null });
-    await phone.tap("Dictate");
-    expect(screen.getByText(/still connecting to your Mac/)).toBeTruthy();
-    expect(phone.recorder.start).not.toHaveBeenCalled();
   }
   using phone = openPhone();
   phone.recorder.refusal = new Error("Cake has no access to the microphone.");
@@ -408,7 +537,7 @@ it("keeps what was recorded when the microphone is taken, and continues on reque
   await phone.recorder.speak(50);
   await phone.tap(DONE);
   await settle();
-  expect(phone.mac.finish.mock.calls[0]![0].packets).toBe(100);
+  expect(phone.mac.finish.mock.calls[0]![0].total).toBe(100);
   expect(message().value).toBe("hello from the phone");
   expect(phone.mac.reports[0]).toMatchObject({ interruptions: 1, recordedMs: 2_000 });
 });
@@ -430,7 +559,7 @@ it("closes a microphone that opens after Done, and adds nothing from it", async 
   await settle();
   expect(phone.recorder.starts[1]!.stop).toHaveBeenCalled();
   expect(message().value).toBe("hello from the phone");
-  expect(phone.mac.finish.mock.calls.map(([input]) => input.packets)).toEqual([50]);
+  expect(phone.mac.finish.mock.calls.map(([input]) => input.total)).toEqual([50]);
   expect(phone.mac.append.mock.calls.length).toBeLessThan(5);
 });
 
@@ -465,7 +594,7 @@ it("offers to try again with the same audio when the Mac fails", async () => {
   await settle();
   // The retry keeps the choice to send.
   expect(phone.prompt).toHaveBeenCalledOnce();
-  expect(phone.mac.finish.mock.calls.at(-1)![0].packets).toBe(70);
+  expect(phone.mac.finish.mock.calls.at(-1)![0].total).toBe(70);
 });
 
 it("says that a reloaded page lost its recording", async () => {
@@ -473,7 +602,7 @@ it("says that a reloaded page lost its recording", async () => {
   {
     using phone = openPhone();
     await phone.tap("Dictate");
-    await phone.recorder.speak(20);
+    await phone.recorder.speak(30);
     saved = JSON.parse(JSON.stringify(toSnapshot(phone.root)));
     expect(JSON.stringify(saved)).not.toContain("hello");
   }

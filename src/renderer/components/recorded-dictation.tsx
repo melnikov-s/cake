@@ -74,6 +74,13 @@ const Waveform = observer(function Waveform({ dictation }: { dictation: Recorded
   );
 });
 
+const waitingLabel = {
+  connection: "Waiting for the connection…",
+  mac: "Waiting for your Mac…",
+  model: "Loading the speech model…",
+  words: "Transcribing…",
+};
+
 /** Takes the place of a composer's controls while its field is being dictated into. */
 export const RecordingBar = observer(function RecordingBar({
   dictation,
@@ -106,13 +113,7 @@ export const RecordingBar = observer(function RecordingBar({
           {phase === "transcribing" && (
             <>
               <LoadingSpinner label="Transcribing" />
-              <span className="truncate">
-                {!dictation.connected
-                  ? "Waiting for the connection…"
-                  : dictation.engineReady
-                    ? "Transcribing…"
-                    : "Loading the speech model…"}
-              </span>
+              <span className="truncate">{waitingLabel[dictation.waitingFor ?? "words"]}</span>
             </>
           )}
           {phase === "starting" && "Starting…"}
@@ -141,6 +142,7 @@ export const RecordingBar = observer(function RecordingBar({
           <IconButton
             tooltip="Add text to message"
             className="text-foreground"
+            disabled={!dictation.canFinish}
             onClick={() => dictation.done()}
           >
             <CheckIcon />
@@ -148,6 +150,7 @@ export const RecordingBar = observer(function RecordingBar({
           <IconButton
             tooltip="Transcribe and send"
             className="rounded-full bg-accent text-accent-foreground hover:bg-accent hover:text-accent-foreground hover:brightness-110"
+            disabled={!dictation.canFinish}
             onClick={() => dictation.send()}
           >
             <SendIcon />
@@ -184,6 +187,8 @@ export const RecordingNotice = observer(function RecordingNotice({
   if (dictation.targetId === targetId) {
     if (dictation.problem)
       return <Notice alert={dictation.phase === "failed"}>{dictation.problem}</Notice>;
+    if (dictation.waitingFor === "model")
+      return <Notice>Your Mac can take a minute for this. Your recording is kept.</Notice>;
     if (dictation.phase === "recording" && !dictation.connected)
       return <Notice>Not connected. Still recording on this device.</Notice>;
     return null;

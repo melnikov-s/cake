@@ -6,6 +6,7 @@ import {
   MAX_RECORDED_PACKETS,
   RECORDED_PACKET_MS,
   type RecordedDictationAvailability,
+  type RecordingProgress,
   type RecordingReport,
 } from "../../contracts/dictation/recorded-dictation";
 import { ClientError, type Client } from "../client/Client";
@@ -27,6 +28,13 @@ type Delivery = "insert" | "send";
 const UPLOAD_PACKETS = 100;
 const SHOWN_LEVELS = 60;
 const RETRY_AFTER_MS = 250;
+/** The speech engine needs 300 ms. Shorter ones are second taps on a button that just appeared. */
+const SHORTEST_MS = 500;
+/** The Mac answers every three seconds while it works. After this long the page says it does not. */
+const QUIET_MS = 6_000;
+/** Without an answer for this long, on a connection that works, the person decides. */
+const UNANSWERED_MS = 45_000;
+const CHECK_ANSWERS_MS = 1_000;
 /** Times the Mac may lose the audio while it finishes, before the person has to decide. */
 const MAX_RESTARTS = 3;
 
@@ -45,6 +53,10 @@ interface Recording {
   microphone?: ActiveOpusRecorder;
   delivery: Delivery;
   requestedAt?: number;
+  /** Ends requests that take too long, but not the recording. */
+  attempt?: AbortController;
+  /** How the last wait for text went. */
+  wait?: Pick<RecordingReport, "waitedMs" | "waitingFor">;
   readonly counts: {
     sentBytes: number;
     requests: number;
@@ -65,6 +77,14 @@ const base64 = (bytes: Uint8Array) => {
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const connectionLost = (error: unknown) =>
   error instanceof ClientError && error.kind === "transport";
+/** Rejects once the signal aborts, for something that cannot be aborted itself. */
+const unlessAborted = <Value>(promise: Promise<Value>, signal: AbortSignal) =>
+  new Promise<Value>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    if (signal.aborted) abort();
+    signal.addEventListener("abort", abort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
 const lacksAudio = (error: unknown) =>
   error instanceof ClientError &&
   Predicate.hasProperty(error.cause, "code") &&
@@ -85,7 +105,10 @@ export class RecordedDictationStore extends Store<{
   problem: string | undefined;
   levels: readonly number[] = [];
   recordedMs = 0;
-  engineReady = false;
+  /** What the Mac last said it still does for the text. */
+  private progress: RecordingProgress | undefined;
+  /** Time with a connection since the Mac last answered. */
+  private unansweredMs = 0;
   /** What the person should know about a field after its recording ended or never began. */
   notice: { readonly targetId: string; readonly message: string } | undefined;
   private availability: RecordedDictationAvailability | undefined;
@@ -104,14 +127,22 @@ export class RecordedDictationStore extends Store<{
   get connected() {
     return this.props.connection?.connected ?? true;
   }
-  /** Why a recording could not start or be transcribed right now. */
+  /**
+   * Why a recording cannot start. What the Mac can do may arrive seconds after the page, behind
+   * its chats, and recording does not need to wait for that.
+   */
   get unavailable() {
-    return (
-      this.props.recorder.problem() ??
-      (this.availability
-        ? this.availability.problem
-        : "Cake is still connecting to your Mac. Try again in a moment.")
-    );
+    return this.props.recorder.problem() ?? this.availability?.problem;
+  }
+  /** Enough was recorded to transcribe it. */
+  get canFinish() {
+    return this.recordedMs >= SHORTEST_MS;
+  }
+  /** What the text still waits for, as far as this page knows. */
+  get waitingFor() {
+    if (this.phase !== "transcribing") return undefined;
+    if (!this.connected) return "connection";
+    return this.unansweredMs >= QUIET_MS ? "mac" : this.progress;
   }
   get canResume() {
     return this.phase === "paused" && this.recordedMs < MAX_RECORDED_PACKETS * RECORDED_PACKET_MS;
@@ -129,7 +160,10 @@ export class RecordedDictationStore extends Store<{
   }
 
   applyAvailability(availability: RecordedDictationAvailability) {
+    const startedUnaware = this.recording && !this.availability;
     this.availability = availability;
+    if (startedUnaware && this.recording && availability.problem)
+      this.end(this.recording, "failed", availability.problem);
   }
 
   /** Call it directly from the tap, which iOS requires for the microphone. */
@@ -160,9 +194,8 @@ export class RecordedDictationStore extends Store<{
     this.openTargetId = target.id;
     this.levels = [];
     this.recordedMs = 0;
-    this.engineReady = false;
     void this.openMicrophone(recording);
-    // Loads the speech model while the person starts to talk.
+    // Loads the speech model while the person starts to talk, unless it is loaded already.
     this.upload(recording);
   }
 
@@ -172,10 +205,10 @@ export class RecordedDictationStore extends Store<{
 
   /** Puts the text into the field it was started in. */
   done() {
-    this.complete("insert");
+    if (this.canFinish) this.complete("insert");
   }
   send() {
-    this.complete("send");
+    if (this.canFinish) this.complete("send");
   }
   retry() {
     if (this.recording && this.phase === "failed") this.complete(this.recording.delivery);
@@ -248,9 +281,14 @@ export class RecordedDictationStore extends Store<{
   /** One request at a time, so packets arrive in order. Failures surface when finishing. */
   private upload(recording: Recording) {
     const waiting = () => recording.packets.length - recording.acknowledged;
-    const enough = () =>
-      recording.counts.requests === 0 ||
-      waiting() >= (this.phase === "recording" || this.phase === "starting" ? UPLOAD_PACKETS : 1);
+    const enough = () => {
+      if (recording.counts.requests === 0) return true;
+      // Finishing brings the end along instead of waiting for one more answer.
+      if (recording.complete) return waiting() > MAX_APPENDED_PACKETS;
+      return (
+        waiting() >= (this.phase === "recording" || this.phase === "starting" ? UPLOAD_PACKETS : 1)
+      );
+    };
     if (recording.uploading || recording.uploadRefused || !enough()) return;
     recording.uploading = (async () => {
       while (!recording.abort.signal.aborted && enough()) await this.uploadPart(recording);
@@ -259,33 +297,44 @@ export class RecordedDictationStore extends Store<{
       .finally(() => (recording.uploading = undefined));
   }
 
-  private async uploadPart(recording: Recording) {
+  /** The next packets that Cake has not confirmed. */
+  private nextPart(recording: Recording) {
     const offset = recording.acknowledged;
     const packets = base64(
       framePackets(recording.packets.slice(offset, offset + MAX_APPENDED_PACKETS)),
     );
-    await this.overConnection(recording, async () => {
-      recording.counts.sentBytes += packets.length;
-      const { received, engineReady } = await this.props.client.append(
-        { id: recording.id, offset, packets },
-        { signal: recording.abort.signal },
-      );
-      // Fewer than before means Cake restarted: the missing part goes out again.
-      recording.acknowledged = Math.min(received, recording.packets.length);
-      this.engineReady = engineReady;
+    return { id: recording.id, offset, packets };
+  }
+
+  private async uploadPart(recording: Recording) {
+    const part = this.nextPart(recording);
+    const { received } = await this.overConnection(recording, (signal) => {
+      recording.counts.sentBytes += part.packets.length;
+      return this.props.client.append(part, { signal });
     });
+    // Fewer than before means Cake restarted: the missing part goes out again.
+    recording.acknowledged = Math.min(received, recording.packets.length);
   }
 
   /** Repeats a request until it is answered. Cake accepts repeated parts. */
-  private async overConnection<Value>(recording: Recording, request: () => Promise<Value>) {
-    const { signal } = recording.abort;
+  private async overConnection<Value>(
+    recording: Recording,
+    request: (signal: AbortSignal) => Promise<Value>,
+  ) {
+    const signal = recording.attempt
+      ? AbortSignal.any([recording.abort.signal, recording.attempt.signal])
+      : recording.abort.signal;
     for (;;) {
       try {
         recording.counts.requests += 1;
-        return await request();
+        const answer = await request(signal);
+        this.answered(recording);
+        return answer;
       } catch (error) {
-        if (signal.aborted || !connectionLost(error)) {
-          if (!signal.aborted) recording.counts.failures += 1;
+        signal.throwIfAborted();
+        if (!connectionLost(error)) {
+          this.answered(recording);
+          recording.counts.failures += 1;
           throw error;
         }
       }
@@ -295,11 +344,29 @@ export class RecordedDictationStore extends Store<{
     }
   }
 
+  private answered(recording: Recording) {
+    if (this.recording === recording) this.unansweredMs = 0;
+  }
+
+  /** Answers can wait behind a long chat on a slow connection, or never come. */
+  private limitWaiting(attempt: AbortController) {
+    this.unansweredMs = 0;
+    this.progress = undefined;
+    const timer = setInterval(() => {
+      if (!this.connected) return;
+      this.unansweredMs += CHECK_ANSWERS_MS;
+      if (this.unansweredMs >= UNANSWERED_MS)
+        attempt.abort(new Error("Cake on your Mac did not answer."));
+    }, CHECK_ANSWERS_MS);
+    return () => clearInterval(timer);
+  }
+
   private complete(delivery: Delivery) {
     const { recording } = this;
     if (!recording || this.phase === "transcribing") return;
     recording.delivery = delivery;
     recording.requestedAt = performance.now();
+    recording.wait = undefined;
     // A microphone that has not opened yet heard nothing.
     if (this.phase === "starting" && !recording.packets.length) {
       this.end(recording, "empty", this.emptyMessage(delivery));
@@ -312,14 +379,19 @@ export class RecordedDictationStore extends Store<{
 
   private async transcribe(recording: Recording) {
     const { signal } = recording.abort;
+    const attempt = new AbortController();
+    recording.attempt = attempt;
+    const stopWaiting = this.limitWaiting(attempt);
     try {
       await recording.microphone?.stop();
       recording.microphone = undefined;
       recording.complete = true;
-      const text = await this.finish(recording);
+      const text = await this.finish(recording, attempt.signal);
       if (!signal.aborted) await this.deliver(recording, text.trim());
     } catch (error) {
       if (signal.aborted) return;
+      recording.counts.failures += attempt.signal.aborted ? 1 : 0;
+      recording.wait = this.currentWait(recording);
       if (recording.target.signal.aborted) {
         this.props.toasts.show({
           tone: "error",
@@ -330,26 +402,43 @@ export class RecordedDictationStore extends Store<{
       }
       this.phase = "failed";
       this.problem = `${errorMessage(error)} Your recording is kept.`;
+    } finally {
+      stopWaiting();
     }
   }
 
-  private async finish(recording: Recording) {
-    for (let restarts = 0; ; restarts += 1) {
-      await recording.uploading;
-      while (recording.acknowledged < recording.packets.length) await this.uploadPart(recording);
+  private async finish(recording: Recording, signal: AbortSignal) {
+    const missing = () => recording.packets.length - recording.acknowledged;
+    for (let restarts = 0; ;) {
+      while (missing() > MAX_APPENDED_PACKETS)
+        await unlessAborted(recording.uploading ?? this.uploadPart(recording), signal);
       try {
-        const { text } = await this.overConnection(recording, () =>
-          this.props.client.finish(
-            { id: recording.id, packets: recording.packets.length },
-            { signal: recording.abort.signal },
-          ),
-        );
-        return text;
+        const part = this.nextPart(recording);
+        const answer = await this.overConnection(recording, (requestSignal) => {
+          recording.counts.sentBytes += part.packets.length;
+          return this.props.client.finish(
+            { ...part, total: recording.packets.length },
+            { signal: requestSignal },
+          );
+        });
+        if ("text" in answer) return answer.text;
+        recording.acknowledged = recording.packets.length;
+        if (this.recording === recording) this.progress = answer.waitingFor;
       } catch (error) {
         if (!lacksAudio(error) || restarts >= MAX_RESTARTS) throw error;
+        restarts += 1;
         recording.acknowledged = 0;
       }
     }
+  }
+
+  private currentWait(recording: Recording): Recording["wait"] {
+    if (recording.requestedAt === undefined) return undefined;
+    const { waitingFor } = this;
+    return {
+      waitedMs: Math.round(performance.now() - recording.requestedAt),
+      ...(waitingFor && { waitingFor: waitingFor === "connection" ? "mac" : waitingFor }),
+    };
   }
 
   private async deliver(recording: Recording, text: string) {
@@ -390,10 +479,9 @@ export class RecordedDictationStore extends Store<{
 
   /** Lets go of the microphone and the audio. The returned function tells Cake how it went. */
   private release(recording: Recording) {
-    const { requestedAt, counts } = recording;
+    const { counts } = recording;
     const recordedMs = this.recordedMs;
-    const textAfterMs =
-      requestedAt === undefined ? undefined : Math.round(performance.now() - requestedAt);
+    const wait = recording.wait ?? this.currentWait(recording);
     recording.abort.abort();
     this.recording = undefined;
     this.openTargetId = undefined;
@@ -402,18 +490,12 @@ export class RecordedDictationStore extends Store<{
     this.levels = [];
     return (outcome: RecordingReport["outcome"]) => {
       if (!counts.requests) return;
-      const report: RecordingReport = {
-        outcome,
-        recordedMs,
-        ...counts,
-        ...((outcome === "inserted" || outcome === "sent" || outcome === "not-sent") &&
-        textAfterMs !== undefined
-          ? { textAfterMs }
-          : null),
-      };
       // Cake forgets the audio by itself when this cannot reach it.
       void this.props.client
-        .close({ id: recording.id, report }, { signal: this.signal })
+        .close(
+          { id: recording.id, report: { outcome, recordedMs, ...counts, ...wait } },
+          { signal: this.signal },
+        )
         .catch(() => undefined);
     };
   }

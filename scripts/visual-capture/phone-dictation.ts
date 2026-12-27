@@ -16,6 +16,7 @@ export const phoneDictationScenario = {
     "paused",
     "transcribing",
     "loading",
+    "no-answer",
     "elsewhere",
     "failed",
     "empty",
@@ -92,10 +93,14 @@ export async function installPhoneDictation(page: Page, state: string) {
       if (request.tag === "recordedDictation.append")
         succeed(requestId, {
           received: payload.offset + unframePackets(Buffer.from(payload.packets, "base64"))!.length,
-          engineReady: state !== "loading",
         });
       if (request.tag === "recordedDictation.close") succeed(requestId, null);
-      if (request.tag !== "recordedDictation.finish") return;
+      if (request.tag !== "recordedDictation.finish" || state === "no-answer") return;
+      if (state === "transcribing" || state === "loading")
+        setTimeout(
+          () => succeed(requestId, { waitingFor: state === "loading" ? "model" : "words" }),
+          500,
+        );
       if (state === "empty") succeed(requestId, { text: "" });
       if (state === "failed")
         socket.send(
@@ -167,10 +172,11 @@ export async function preparePhoneDictation(
     await page.reload();
     await expect(notice).toBeVisible();
   }
-  if (["transcribing", "loading", "failed", "empty"].includes(state)) {
+  if (["transcribing", "loading", "no-answer", "failed", "empty"].includes(state)) {
     await button("Transcribe and send").tap();
-    if (state === "transcribing" || state === "loading")
-      await expect(bar).toHaveAttribute("data-phase", "transcribing");
+    if (state === "transcribing") await expect(bar).toHaveAttribute("data-phase", "transcribing");
+    else if (state === "no-answer")
+      await expect(bar.getByText("Waiting for your Mac…")).toBeVisible({ timeout: 10_000 });
     else await expect(notice).toBeVisible();
   }
 }
