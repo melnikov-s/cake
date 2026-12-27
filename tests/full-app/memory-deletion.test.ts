@@ -120,6 +120,8 @@ it("erases exclusively filed delegated and chat dialogue, not independently link
   const { cake, id } = await startWithOldSessions(birthday, {});
   await showTodo(cake, birthday);
   await inProjectChat(cake, price, "A fair gift price.");
+  // The first reply on a selected to-do runs in Focus. Delegate from Project Chat.
+  await cake.user.click(await screen.findByRole("button", { name: "Exit Focus" }));
   await cake.user.type(await composer("Message Project Chat"), "Choose a present{Enter}");
   const { parent, worker } = await launch(
     cake,

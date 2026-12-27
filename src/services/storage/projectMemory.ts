@@ -386,7 +386,43 @@ export function makeProjectMemory(
         throw new Error("Unknown subject in this project");
       db.prepare("INSERT OR IGNORE INTO record_links VALUES(?,?)").run(messageId, subjectId);
     });
-  return { capture, health, latestTurn, moveLinks, deleteTodo, outline, related, link };
+  // Deletion can precede a source's first append (including a handoff with
+  // no transcript). Reserve its fresh origin and replay cutoff before relinking.
+  const retiredSessionSubject = (
+    chatId: string,
+    id: string,
+    sessionId: string,
+    integration: string,
+    at: number,
+  ) => {
+    const row = retired(id);
+    if (!row) throw new Error("Expected a retired to-do");
+    if (row.replacement)
+      return resolveTarget(chatId, { _tag: "Topic", id: String(row.replacement) });
+    if (!getOrigin(sessionId, chatId)) {
+      db.prepare("INSERT OR REPLACE INTO retired_sources VALUES(?,?,?,?)").run(
+        chatId,
+        sessionId,
+        id,
+        at,
+      );
+      capture({ chatId, sessionId, integration, title: "Session", messages: [] });
+    }
+    const origin = getOrigin(sessionId, chatId);
+    if (!origin) throw new Error("Missing session origin after deletion");
+    return resolveTarget(chatId, { _tag: "Topic", id: origin });
+  };
+  return {
+    capture,
+    health,
+    latestTurn,
+    moveLinks,
+    deleteTodo,
+    retiredSessionSubject,
+    outline,
+    related,
+    link,
+  };
 }
 export const erased = (db: DatabaseSync, kind: string, chatId: string, key: string) =>
   db

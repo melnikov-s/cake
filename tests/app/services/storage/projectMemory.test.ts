@@ -231,9 +231,9 @@ const directory = Effect.acquireRelease(
   Effect.promise(() => mkdtemp(join(tmpdir(), "project-memory-"))),
   (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
 );
-const run = <E>(
+const run = <A, E>(
   path: string,
-  fn: (storage: ChatMemoryStorage["Service"]) => Effect.Effect<void, E>,
+  fn: (storage: ChatMemoryStorage["Service"]) => Effect.Effect<A, E>,
 ) => Effect.flatMap(ChatMemoryStorage, fn).pipe(Effect.provide(makeChatMemoryStorageLive(path)));
 it.effect(
   "rolls back dialogue and cursor together on a failed checkpoint; restart replays the same entries once",
@@ -312,6 +312,38 @@ it.effect(
     }),
 );
 
+it.effect(
+  "an empty continuation keeps its new origin and rejects pre-erasure history discovered later",
+  () =>
+    Effect.gen(function* () {
+      const path = yield* directory;
+      const reserve = (m: ChatMemoryStorage["Service"]) =>
+        m.retiredSessionSubject(scope.chatId, todo, "empty", "pi", 1000);
+      const origin = yield* run(path, (m) =>
+        Effect.gen(function* () {
+          yield* m.deleteTodo(scope.chatId, todo, true, "Cabinet", [], 1000);
+          return yield* reserve(m);
+        }),
+      );
+      yield* run(path, (m) =>
+        Effect.gen(function* () {
+          expect(yield* reserve(m)).toBe(origin);
+          yield* m.capture({
+            ...batch,
+            sessionId: "empty",
+            subject: { _tag: "Topic", id: origin },
+            messages: [
+              ...batch.messages,
+              { role: "user", messageId: "next", text: "After deletion", createdAt: 2000 },
+            ],
+          });
+          expect((yield* m.sourceMessages("empty")).map((row) => row.text)).toEqual([
+            "After deletion",
+          ]);
+        }),
+      );
+    }),
+);
 it.effect(
   "retired sources cannot replay; erased IDs never alias a later record or another project",
   () =>

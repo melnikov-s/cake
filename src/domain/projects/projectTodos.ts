@@ -9,6 +9,7 @@ import {
   addSessionDigestReminder,
   splitSessionDigestReminder,
 } from "../../contracts/cake-chats/session-digest-reminder";
+import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { sessionPurpose } from "../../contracts/project-sessions/session-purpose";
 import { subagentLink } from "../../contracts/subagents/subagent-reference";
@@ -1062,6 +1063,8 @@ type PendingTodoDeletion = NonNullable<ApplicationStateValue["pendingTodoDeletio
 export const recoverTodoDeletions = Effect.fn("ProjectTodos.recoverTodoDeletions")(function* () {
   const application = yield* ApplicationState;
   if (!application.snapshot().pendingTodoDeletions?.length) return;
+  const catalogs = yield* Effect.serviceOption(SessionCatalogChanges);
+  const families = yield* Effect.serviceOption(SessionFamilyStorage);
   const memory = yield* Effect.serviceOption(ChatMemoryStorage);
   if (Option.isNone(memory)) return yield* error("Chat memory is unavailable");
   yield* application
@@ -1085,6 +1088,39 @@ export const recoverTodoDeletions = Effect.fn("ProjectTodos.recoverTodoDeletions
           yield* memory.value
             .deleteTodo(chatId, id, topicTitle === null, topicTitle ?? "", delegated, deletedAt)
             .pipe(mapError);
+          // Keep the durable deletion intent until both stores agree. A restart
+          // retries only relationships still pointing at the retired identity.
+          if (Option.isSome(families)) {
+            const state = yield* families.value.state().pipe(mapError);
+            for (const item of state.sessionPurposes ?? []) {
+              if (
+                item.projectPath !== scope ||
+                item.subject?.chatId !== chatId ||
+                item.subject.subjectId !== id
+              )
+                continue;
+              const replacement = yield* memory.value
+                .retiredSessionSubject(
+                  chatId,
+                  id,
+                  item.sessionId,
+                  item.subjectIntegration ?? "pi",
+                  deletedAt,
+                )
+                .pipe(mapError);
+              yield* families.value
+                .transitionSubject(item.sessionId, { retiredId: id, replacement })
+                .pipe(mapError);
+              if (item.subject.mode === "continue" && Option.isSome(catalogs))
+                yield* catalogs.value.publish({
+                  _tag: "ProjectSessionChanged",
+                  sessionId: item.sessionId,
+                  projectPath: scope,
+                  workingDirectory: scope,
+                  resolved: false,
+                });
+            }
+          }
         }
         return state;
       }),

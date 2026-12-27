@@ -371,6 +371,22 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
       database.exec("DELETE FROM messages");
       database.close();
     },
+    /** Force a full history replay on the next boot, without removing dialogue or tombstones. */
+    resetMemoryCheckpoint: (sessionId: string) => {
+      const db = new DatabaseSync(join(paths.state, "chat-memory.sqlite"));
+      try {
+        assert.equal(
+          db
+            .prepare(
+              "UPDATE project_sources SET checkpoint='',fingerprint='',status='unknown' WHERE session_id=?",
+            )
+            .run(sessionId).changes,
+          1,
+        );
+      } finally {
+        db.close();
+      }
+    },
     /** Stops the backend. The returned function starts it again on the same data. */
     stop: async () => {
       await run(Scope.close(backend.scope, Exit.void));

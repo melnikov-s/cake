@@ -118,6 +118,18 @@ export class ChatMemoryStorage extends Context.Service<
   {
     readonly capture: (batch: SessionCapture) => Result<void>;
     readonly health: (scope: ChatScope, sessionId?: string) => Result<readonly SessionHealth[]>;
+    readonly sessionTopicTitle: (
+      chatId: string,
+      subjectId: string,
+      chain: readonly string[],
+    ) => Result<string | undefined>;
+    readonly retiredSessionSubject: (
+      chatId: string,
+      id: string,
+      sessionId: string,
+      integration: string,
+      at: number,
+    ) => Result<string>;
     readonly deleteTodo: (
       chatId: string,
       todoId: string,
@@ -815,6 +827,17 @@ function makeOperations(db: DatabaseSync) {
   });
   return {
     ...project,
+    // A replacement can be empty. Never expose it via the ordinary message
+    // index or authorize a private session's topic as a public one.
+    sessionTopicTitle(chatId: string, subjectId: string, chain: readonly string[]) {
+      const row = db
+        .prepare(`SELECT title FROM subjects WHERE chat_id=? AND id=? AND kind='topic' AND (
+        EXISTS(SELECT 1 FROM project_sources p JOIN sources s USING(session_id)
+          WHERE p.project=? AND p.origin=subjects.id AND s.side_chat_id IS NULL AND p.session_id IN (SELECT value FROM json_each(?)))
+        OR EXISTS(SELECT 1 FROM retired_todos WHERE replacement=subjects.id))`)
+        .get(chatId, subjectId, chatId, JSON.stringify(chain));
+      return row?.title ? String(row.title) : undefined;
+    },
     startSource(source: ChatSource, setup?: ChatSourceSetup) {
       addSource(source, setup);
     },
@@ -1416,6 +1439,8 @@ export const makeChatMemoryStorageLive = (
       return ChatMemoryStorage.of({
         capture: effect("capture"),
         health: effect("health"),
+        sessionTopicTitle: effect("sessionTopicTitle"),
+        retiredSessionSubject: effect("retiredSessionSubject"),
         deleteTodo: (chatId, id, erase, title, delegated, deletedAt) =>
           Effect.flatMap(Clock.currentTimeMillis, (at) =>
             writing(

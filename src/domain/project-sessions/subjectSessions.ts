@@ -35,6 +35,7 @@ const storage = Effect.fn("SubjectSessions.storage")(function* () {
 export const authorizedSubject = Effect.fn("SubjectSessions.authorizedSubject")(function* (
   projectPath: string,
   { chatId, subjectId }: Pick<SessionSubject, "chatId" | "subjectId">,
+  boundSources?: Iterable<string>,
 ) {
   if (chatId !== projectChatSessionId(projectPath)) return yield* unavailable();
   if (!isChatTopicId(subjectId)) {
@@ -43,7 +44,12 @@ export const authorizedSubject = Effect.fn("SubjectSessions.authorizedSubject")(
     return match.todo.title;
   }
   if (!(yield* allowedTodoProject(chatId, projectPath))) return yield* unavailable();
-  const [topic] = yield* (yield* storage()).subjects([subjectId]);
+  const memory = yield* storage();
+  const [topic] = yield* memory.subjects([subjectId]);
+  if (!topic && boundSources) {
+    const title = yield* memory.sessionTopicTitle(chatId, subjectId, [...boundSources]);
+    if (title) return title;
+  }
   if (topic?.chatId !== chatId || topic.kind !== "topic") return yield* unavailable();
   return topic.title ?? subjectId;
 });
@@ -81,7 +87,7 @@ export const subjectDialogue = Effect.fn("SubjectSessions.dialogue")(function* (
   chain: readonly string[],
   inherited?: (maxChars?: number) => string,
 ) {
-  const title = yield* authorizedSubject(projectPath, subject);
+  const title = yield* authorizedSubject(projectPath, subject, chain);
   const memory = yield* storage();
   const sources = yield* projectSources(projectPath);
   const newest: string[] = [];
@@ -138,7 +144,7 @@ export const finishFocus = Effect.fn("SubjectSessions.finishFocus")(
         }
         const target = linkedSubjectTarget(state, sessionId, projectChatSessionId(projectPath));
         if (!target) return yield* unavailable();
-        const title = yield* authorizedSubject(projectPath, subject);
+        const title = yield* authorizedSubject(projectPath, subject, [sessionId]);
         if (action === "exit") {
           yield* (yield* storage()).addNote({
             key: `focus:${sessionId}`,

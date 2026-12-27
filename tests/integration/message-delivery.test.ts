@@ -11,6 +11,7 @@ import { acquireOptions } from "../../src/domain/project-sessions/projectSession
 import { findLocation } from "../../src/domain/project-sessions/projectSessionMetadata";
 import { acquireMaintenanceTarget } from "../../src/domain/project-sessions/projectSessionOperations";
 import { discussionHandlers } from "../../src/ipc/server/DiscussionHandlers";
+import { projectTodoHandlers } from "../../src/ipc/server/ProjectTodoHandlers";
 import { projectSessionHandlers } from "../../src/ipc/server/ProjectSessionHandlers";
 import { sessionChatHandlers } from "../../src/ipc/server/SessionChatHandlers";
 import { remoteBrowser } from "./fixtures/remote-browser";
@@ -73,6 +74,133 @@ const startSession = async (cake: Cake, question: string) => {
 };
 
 describe("Project Chat subject sessions", () => {
+  const replay = async (cake: Cake, sessionId: string) => {
+    const start = await cake.stop();
+    cake.resetMemoryCheckpoint(sessionId);
+    await start();
+    await vi.waitFor(
+      async () => {
+        const [health] = await cake.request(
+          Effect.flatMap(ChatMemoryStorage, (m) =>
+            m.health({ chatId: cake.projectChatId }, sessionId),
+          ),
+        );
+        expect(health?.status).toBe("verified");
+      },
+      { timeout: 15000 },
+    );
+  };
+  for (const eraseMemories of [false, true])
+    it(
+      "reopens a continuation and exits Focus after to-do deletion, erase=" + eraseMemories,
+      withCake(async (cake) => {
+        const chatId = cake.projectChatId;
+        const id = "00000000-0000-4000-8000-000000000001";
+        const start = async (mode: "continue" | "focus", subjectId: string, question: string) => {
+          const input = message(question);
+          await cake.request(
+            projectSessionHandlers["projectSessions.start"]({
+              ...input,
+              subject: { mode, chatId, subjectId },
+              workingDirectory: cake.project,
+              name: "linked",
+            }),
+          );
+          await answered(cake, input.sessionId, question);
+          return input.sessionId;
+        };
+        const records = async (subjectId: string) =>
+          (
+            await cake.request(
+              Effect.flatMap(ChatMemoryStorage, (m) =>
+                m.subjectMessages({ chatId, subjectId, limit: 100 }),
+              ),
+            )
+          ).messages;
+        const pair = async (subjectId: string, source: string, q: string) =>
+          vi.waitFor(
+            async () => {
+              const texts = (await records(subjectId))
+                .filter((m) => m.sourceSessionId === source)
+                .map((m) => m.text);
+              for (const expected of ["Question " + q, "Answering " + q + ". Done " + q + "."])
+                expect(texts.filter((t) => t === expected)).toHaveLength(1);
+            },
+            { timeout: 10000 },
+          );
+        const sessionId = await start("continue", id, "original");
+        const focusId = await start("focus", id, "temporary");
+        await pair(id, sessionId, "original");
+        await pair(id, focusId, "temporary");
+        await cake.request(
+          projectTodoHandlers["projectTodos.mutateUser"]({
+            scope: cake.project,
+            mutation: { _tag: "Delete", id, expectedRevision: 0, eraseMemories },
+          }),
+        );
+        const live = await cake.request(
+          projectSessionHandlers["projectSessions.lookup"]({ sessionId }),
+        );
+        const liveId = live.subject?.subjectId;
+        if (!liveId || liveId === id)
+          throw new Error("Live session still points to the deleted to-do");
+        const history = await cake.request(
+          sessionChatHandlers["sessionChats.subjectMessages"]({
+            sessionId: chatId,
+            subjectId: liveId,
+          }),
+        );
+        if (eraseMemories) expect(history.messages).toEqual([]);
+        else expect(history.messages.some((m) => m.text === "Question original")).toBe(true);
+        await crash(cake);
+        await cake.request(
+          projectSessionHandlers["projectSessions.finishFocus"]({
+            sessionId: focusId,
+            action: "exit",
+          }),
+        );
+        const reopen = async () =>
+          cake.request(projectSessionHandlers["projectSessions.lookup"]({ sessionId }));
+        const replacement = (await reopen())?.subject?.subjectId;
+        expect(replacement).toBe(liveId);
+        if (!replacement) throw new Error("Missing subject after restart");
+        await cake.request(
+          sessionChatHandlers["sessionChats.prompt"](message("afterdelete", sessionId)),
+        );
+        await answered(cake, sessionId, "afterdelete");
+        await pair(replacement, sessionId, "afterdelete");
+        await replay(cake, sessionId);
+        expect((await reopen())?.subject?.subjectId).toBe(replacement);
+        await pair(replacement, sessionId, "afterdelete");
+        const visit = await start("focus", replacement, "later");
+        await pair(replacement, visit, "later");
+        const prompt = cake.model.requests.at(-1)!;
+        expect(prompt.split("Done afterdelete.")).toHaveLength(2);
+        for (const text of ["Done original.", "Done temporary.", "Earlier answer 281"])
+          expect(prompt.split(text)).toHaveLength(eraseMemories ? 1 : 2);
+        if (!eraseMemories) {
+          await pair(replacement, sessionId, "original");
+          await pair(replacement, focusId, "temporary");
+        } else {
+          const ids = await cake.request(
+            Effect.flatMap(ChatMemoryStorage, (m) => m.subjectIds({ chatId })),
+          );
+          expect(ids).not.toContain(id);
+          for (const topic of ids)
+            expect((await records(topic)).map((m) => m.text).join("\n")).not.toMatch(
+              /Done original\.|Done temporary\.|Earlier answer 281/,
+            );
+        }
+        await cake.request(
+          projectSessionHandlers["projectSessions.finishFocus"]({
+            sessionId: visit,
+            action: "exit",
+          }),
+        );
+      }),
+      60000,
+    );
+
   const linked = async (cake: Cake, mode: "continue" | "focus") => {
     const chatId = cake.projectChatId;
     const { subjects } = await cake.request(
@@ -96,6 +224,55 @@ describe("Project Chat subject sessions", () => {
       );
     return { input, send, finish, lookup };
   };
+  it(
+    "preserves a promoted visit's live entries through replay and a later Focus",
+    withCake(async (cake) => {
+      const { send, input, finish } = await linked(cake, "focus");
+      const { sessionId, subject } = input;
+      const read = async () =>
+        (
+          await cake.request(
+            sessionChatHandlers["sessionChats.subjectMessages"]({
+              sessionId: subject.chatId,
+              subjectId: subject.subjectId,
+            }),
+          )
+        ).messages.filter((m) => m.sourceSessionId === sessionId);
+      await send();
+      await answered(cake, sessionId, "focus");
+      await vi.waitFor(async () =>
+        expect((await read()).map((m) => m.text)).toEqual([
+          "Question focus",
+          "Answering focus. Done focus.",
+        ]),
+      );
+      await finish("promote");
+      await cake.request(
+        sessionChatHandlers["sessionChats.prompt"](message("promoted", sessionId)),
+      );
+      await answered(cake, sessionId, "promoted");
+      await vi.waitFor(async () =>
+        expect((await read()).map((m) => m.text)).toEqual([
+          "Question focus",
+          "Answering focus. Done focus.",
+          "Question promoted",
+          "Answering promoted. Done promoted.",
+        ]),
+      );
+      const live = await read();
+      expect(new Set(live.map((m) => m.messageId).filter(Boolean)).size).toBe(4);
+      await replay(cake, sessionId);
+      expect(await read()).toEqual(live);
+      const visit = await linked(cake, "focus");
+      await visit.send();
+      await answered(cake, visit.input.sessionId, "focus");
+      for (const text of ["Done focus.", "Done promoted."])
+        expect(cake.model.requests.at(-1)?.split(text)).toHaveLength(2);
+      await visit.finish("exit");
+      expect(await read()).toEqual(live);
+    }),
+    60000,
+  );
   it(
     "binds once, excludes unrelated context and keeps the user-owned link across restart",
     withCake(async (cake) => {

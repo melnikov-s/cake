@@ -625,8 +625,8 @@ export const subjectMessages = ({
             operation: "subjectMessages",
             message: "Project unavailable",
           });
-        yield* authorizedSubject(path, { chatId, subjectId });
         sources = yield* projectSources(path);
+        yield* authorizedSubject(path, { chatId, subjectId }, sources);
       }
       const query = {
         chatId,

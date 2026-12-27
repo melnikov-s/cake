@@ -157,7 +157,11 @@ export class SessionFamilyStorage extends Context.Service<
     ) => Effect.Effect<void, SessionFamilyStorageError>;
     readonly transitionSubject: (
       sessionId: string,
-      change: { integration: string } | "exit" | "promote",
+      change:
+        | { integration: string }
+        | { retiredId: string; replacement: string }
+        | "exit"
+        | "promote",
     ) => Effect.Effect<void, SessionFamilyStorageError>;
     /** One atomic purpose transition; never touches Pi or running work. */
     readonly setPurpose: (
@@ -2334,8 +2338,13 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
           update((document) => {
             const sessionPurposes = document.sessionPurposes?.map((item) => {
               if (item.sessionId !== sessionId || !item.subject) return item;
-              if (change !== "promote" && change !== "exit")
-                return { ...item, subjectIntegration: change.integration };
+              if (change !== "promote" && change !== "exit") {
+                if ("integration" in change)
+                  return { ...item, subjectIntegration: change.integration };
+                return item.subject.subjectId === change.retiredId
+                  ? { ...item, subject: { ...item.subject, subjectId: change.replacement } }
+                  : item;
+              }
               return change === "promote"
                 ? { ...item, subject: { ...item.subject, mode: "continue" as const } }
                 : { ...item, focusExited: true as const };

@@ -435,6 +435,33 @@ try {
         const finalHandle = yield* sessions.acquire(options);
         yield* finalHandle.prompt("Check inherited dialogue");
         yield* waitForAnswer(finalHandle, "Dialogue intact");
+        if (subjectHandoff) {
+          const memory = yield* ChatMemoryStorage;
+          const page = yield* memory
+            .subjectMessages({
+              chatId: projectChatSessionId(project),
+              subjectId: "topic-linked",
+              limit: 50,
+            })
+            .pipe(
+              Effect.repeat({
+                schedule: Schedule.spaced("50 millis"),
+                until: (p) => p.messages.some((m) => m.text === "Dialogue intact"),
+              }),
+              Effect.timeout("5 seconds"),
+            );
+          for (const [id, question, response] of [
+            [sessionId, "Remember the lilac door", "Scripted answer:"],
+            [current, "What color?", "Pi reply"],
+            [last.sessionId, "Check inherited dialogue", "Dialogue intact"],
+          ] as const) {
+            const entries = page.messages.filter((m) => m.sourceSessionId === id);
+            assert.equal(entries.length, 2);
+            assert.equal(entries[0]?.text, question);
+            assert.ok(entries[1]?.text.startsWith(response));
+            assert.equal(new Set(entries.map((m) => m.messageId).filter(Boolean)).size, 2);
+          }
+        }
       }).pipe(Effect.scoped, Effect.provide(backend())),
     );
   } else if (defaults) {
