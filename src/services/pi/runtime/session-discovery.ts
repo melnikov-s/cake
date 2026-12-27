@@ -12,6 +12,7 @@ import {
   projectConversationDisplay,
   projectConversationForkDisplay,
 } from "./conversation-display-projection";
+import { appendForkBoundary } from "./fork-boundary";
 import {
   appendForkDisplayProvenance,
   captureForkDisplayProvenance,
@@ -89,6 +90,7 @@ export function forkWorkspaceSession(
   mkdirSync(directory, { recursive: true });
   if (!manager.createBranchedSession(entryId))
     throw new Error("The current session is not persisted");
+  appendForkBoundary(manager);
   appendForkDisplayProvenance(manager, displayProvenance);
   manager.appendSessionInfo(title);
   return {

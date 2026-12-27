@@ -13,6 +13,7 @@ import {
 } from "../../../contracts/conversations/session-contract";
 import type { CakeSessionRuntimeOptions } from "./cake-session-runtime";
 import { projectConversationForkDisplay } from "./conversation-display-projection";
+import { appendForkBoundary } from "./fork-boundary";
 import {
   appendForkDisplayProvenance,
   captureForkDisplayProvenance,
@@ -195,6 +196,7 @@ export function createCakeSessionRuntimeContinuations(input: {
       );
       const sessionFile = forked.createBranchedSession(entryId);
       if (!sessionFile) throw new Error("The current session is not persisted");
+      appendForkBoundary(forked);
       appendForkDisplayProvenance(forked, displayProvenance);
       forked.appendSessionInfo(title);
       return {

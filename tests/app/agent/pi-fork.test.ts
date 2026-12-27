@@ -3,6 +3,10 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { Effect, Stream } from "effect";
+import type { DialogueEntry } from "../../../src/services/integrations/dialogue";
+import { piHistoryPages } from "../../../src/services/pi/session-memory-history";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CakeSessionRuntimeOptions } from "../../../src/services/pi/runtime/cake-session-runtime";
 import { createCakeSessionRuntime } from "../../../src/services/pi/runtime/cake-session-runtime";
@@ -159,6 +163,70 @@ const parentAndFork = async () => {
   });
   return { parent, fork, checkout };
 };
+
+it("remembers only new speech in a live Pi fork and its relocated fork, even after losing both originals", async () => {
+  const cwd = join(root, "project");
+  const parent = await open({ cwd, newSession: true });
+  await parent.prompt("This stays with the original.", "prompt", []);
+  const question = "What about the lights?";
+  await parent.prompt(question, "prompt", []);
+  const leaf = (await parent.snapshot()).tree.at(-1)?.id;
+  if (!leaf) throw new Error("Missing parent leaf");
+  const branch = await parent.fork(leaf, "Lighting");
+  const live: DialogueEntry[] = [];
+  const child = await open({
+    cwd,
+    sessionId: branch.sessionId,
+    onDialogue: (batch) => live.push(...batch.entries),
+  });
+  await child.prompt(question, "prompt", []);
+  expect(live.map((entry) => entry.text)).toEqual([question, "Acknowledged."]);
+  const childLeaf = (await child.snapshot()).tree.at(-1)?.id;
+  if (!childLeaf) throw new Error("Missing fork leaf");
+  const destination = join(root, "other");
+  const nested = forkWorkspaceSession(
+    child.sessionFile,
+    cwd,
+    childLeaf,
+    destination,
+    join(root, "chat-sessions"),
+    "More lighting",
+  );
+  const next: DialogueEntry[] = [];
+  const grandchild = await open({
+    cwd: destination,
+    sessionId: nested.sessionId,
+    onDialogue: (batch) => next.push(...batch.entries),
+  });
+  await grandchild.prompt(question, "prompt", []);
+  expect(next.map((entry) => entry.text)).toEqual([question, "Acknowledged."]);
+  const replay = async (runtime: typeof parent) => {
+    const pages = await Effect.runPromise(
+      piHistoryPages(runtime.sessionFile, runtime.sessionId).pipe(Stream.runCollect),
+    );
+    expect(pages.at(-1)?.health.status).toBe("verified");
+    return pages.flatMap((page) => page.entries.map(({ id, text }) => ({ id, text })));
+  };
+  await rm(parent.sessionFile);
+  expect(await replay(child)).toEqual(live.map(({ id, text }) => ({ id, text })));
+  await rm(child.sessionFile);
+  expect(await replay(grandchild)).toEqual(next.map(({ id, text }) => ({ id, text })));
+});
+
+it("does not recover a markerless native copy from an ancestor's marker", async () => {
+  const { fork } = await parentAndFork();
+  await fork.prompt("Private inherited question", "prompt", []);
+  const manager = SessionManager.open(fork.sessionFile);
+  const leaf = manager.getLeafId();
+  if (!leaf) throw new Error("Missing fork leaf");
+  const file = manager.createBranchedSession(leaf);
+  if (!file) throw new Error("Missing native fork");
+  const pages = await Effect.runPromise(
+    piHistoryPages(file, manager.getSessionId()).pipe(Stream.runCollect),
+  );
+  expect(pages.flatMap((page) => page.entries)).toEqual([]);
+  expect(pages.at(-1)?.health.status).toBe("gap");
+});
 
 it("sends the provider what the parent would send, byte for byte", async () => {
   const { parent, fork } = await parentAndFork();
