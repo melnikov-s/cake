@@ -481,10 +481,12 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
         const target = yield* targetOf(record);
         if (yield* contains(target.path, target.commit, commit))
           return yield* writeReceipts(batchPath, publication);
-        if (target.commit === from && (yield* headBranch(target.path)) === target.branch) {
+        const onBranch = headBranch(target.path).pipe(Effect.map((head) => head === target.branch));
+        if (target.commit === from && (yield* onBranch)) {
           yield* adoptWrittenFiles(target.path, from, commit);
           const finish = Effect.gen(function* () {
-            if (!(yield* authorization.stands)) return false;
+            // Again, because Git would move whatever branch is checked out by now.
+            if (!(yield* onBranch) || !(yield* authorization.stands)) return false;
             yield* fastForward(target.path, commit);
             const landed = yield* contains(target.path, `refs/heads/${target.branch}`, commit);
             if (landed) yield* writeReceipts(batchPath, publication);

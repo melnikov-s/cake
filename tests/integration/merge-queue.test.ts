@@ -706,6 +706,32 @@ it("touches nothing of an interrupted merge while the checkout is on another bra
   expect(git(project.root, "status", "--porcelain")).toBe("");
 }, 60_000);
 
+it("moves no other branch when the user switches while Cake finishes an interrupted merge", async () => {
+  const project = setup();
+  const base = git(project.root, "rev-parse", "main");
+  await crashBeforeMainMoves(project);
+  // Cake has already seen main there, and is looking at the files that Git wrote.
+  project.during.after = (cwd, args) => {
+    if (cwd !== project.root || args[0] !== "hash-object") return;
+    project.during.after = undefined;
+    git(project.root, "checkout", "-q", "-b", "other");
+  };
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const queue = yield* cake.until((item) => item?.problem !== undefined);
+      expect(queue?.problem?.detail).toContain("is on other");
+      expect(git(project.root, "rev-parse", "other")).toBe(base);
+      git(project.root, "checkout", "-q", "main");
+      yield* cake.until(() =>
+        cake.request("alpha").pipe(Effect.map((item) => item?.state === "landed")),
+      );
+    }),
+  );
+  expect(git(project.root, "rev-parse", "other")).toBe(base);
+  expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+  expect(git(project.root, "status", "--porcelain")).toBe("");
+}, 60_000);
+
 it("merges work that main once had and took back", async () => {
   const project = setup();
   await project.start((cake) =>
