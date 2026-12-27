@@ -74,6 +74,7 @@ export const affectedTestRules: AffectedTestRule[] = [
     files: ["tests/fixtures/electron-queue-*.mjs", "src/main/electron-run-boundary.ts"],
     affects: ["tests/app/electron-run-queue.test.ts"],
   },
+  { files: ["scripts/vitest-cache.ts"], affects: ["tests/app/vitest-cache.test.ts"] },
   {
     files: ["scripts/guarded-claude"],
     affects: ["tests/app/services/integrations/guarded-claude.test.ts"],
