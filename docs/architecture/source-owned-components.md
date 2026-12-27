@@ -30,5 +30,5 @@ For every future registry-derived component:
 4. Replace upstream application and AI SDK types with Cake-owned presentation
    contracts before integrating the component.
 5. Audit browser dependencies for Node access, network behavior, and CSP impact.
-6. Add a focused component test and exercise cross-process behavior in the real
-   Electron smoke path when the component participates in IPC.
+6. Test it in an integration test of the feature that uses it, following the
+   [test policy](../development/agent-verification.md#test-policy).

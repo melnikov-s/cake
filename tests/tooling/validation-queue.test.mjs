@@ -564,6 +564,8 @@ test("format, lint and typecheck use the quick lane; tests, builds and watchers 
     ],
   );
   assert.equal(validationLane("--", ["oxfmt", "AGENTS.md"]), "quick");
+  assert.equal(validationLane("test:affected", []), "main");
+  assert.equal(validationLane("test:affected", ["--list"]), "quick");
   assert.equal(validationLane("--", ["vitest", "run"]), "main");
   assert.equal(validationLane("--", ["tsc", "--noEmit", "--watch"]), "main");
 });

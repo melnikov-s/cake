@@ -44,6 +44,7 @@
     "build:start": "pnpm build && pnpm start",
     "build:start:slim": "pnpm build:slim && pnpm start",
     "test": "node scripts/validation-run.mjs test",
+    "test:affected": "node scripts/validation-run.mjs test:affected",
     "test:integration": "node scripts/validation-run.mjs test:integration",
     "test:dictation:native": "node scripts/validation-run.mjs test:dictation:native",
     "test:electron": "node scripts/validation-run.mjs test:electron",

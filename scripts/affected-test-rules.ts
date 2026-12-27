@@ -1,0 +1,183 @@
+import { matchesGlob } from "node:path";
+
+/**
+ * Vitest finds affected tests by following imports. These rules cover files that reach a test
+ * another way: read from disk, spawned, bundled by path or loaded by URL.
+ *
+ * A change to `files` counts as a change to `affects`, which are tests or modules that tests
+ * import. `tests/app/affected-tests.test.ts` fails when a test names a file that no rule covers.
+ */
+export type AffectedTestRule = {
+  files: string[];
+  affects: string[];
+  /** Printed as a suggestion, never run. */
+  consider?: string[];
+};
+
+export const affectedTestRules: AffectedTestRule[] = [
+  // Read from disk.
+  {
+    files: ["src/renderer/styles.css", "src/renderer/browser/index.html"],
+    affects: [
+      "tests/app/renderer/first-paint.test.ts",
+      "tests/app/services/remote-access/sign-in-pages.test.ts",
+    ],
+  },
+  {
+    files: ["src/renderer/**/*.{ts,tsx,css}"],
+    affects: ["tests/app/renderer/typography.test.ts"],
+  },
+  {
+    files: ["src/services/agent/runtime/prompts/**", "src/services/agent/skills/prototype-ui/**"],
+    affects: ["tests/app/agent/cake-owned-prompt-catalog.test.ts"],
+  },
+  { files: ["docs/agent/**"], affects: ["tests/app/agent/cake-agent-documentation.test.ts"] },
+  {
+    files: [".agents/skills/excalidraw-artifacts/**"],
+    affects: ["tests/app/agent/skill-widget-templates.test.ts"],
+  },
+  {
+    files: ["src/integration-sdk.ts"],
+    affects: ["tests/app/services/pi/cake-builtin-skills.test.ts"],
+  },
+  {
+    files: ["src/assets/vscode-companion/**"],
+    affects: ["tests/app/services/vscode/companion-extension.test.ts"],
+  },
+  {
+    files: ["electron-builder.yml"],
+    affects: ["tests/app/config/r-state-tree-production.test.ts"],
+  },
+  {
+    files: ["oxlint.config.ts", "tools/oxlint/**"],
+    affects: ["tests/app/config/r-state-tree-lint.test.ts"],
+  },
+  {
+    // It checks how every script and spec starts Electron.
+    files: [
+      "package.json",
+      "playwright*.config.ts",
+      "scripts/**/*.{ts,mjs}",
+      "tests/{electron,integration}/**/*.ts",
+      "src/main/main-bootstrap.ts",
+      "src/server/main.ts",
+    ],
+    affects: ["tests/app/electron-run-queue.test.ts"],
+  },
+  {
+    files: ["tests/{app,helpers}/**/*.{ts,tsx}", "src/**/*.{ts,tsx}"],
+    affects: ["tests/app/affected-tests.test.ts"],
+  },
+
+  // Spawned, or bundled by path.
+  {
+    files: ["tests/fixtures/electron-queue-*.mjs", "src/main/electron-run-boundary.ts"],
+    affects: ["tests/app/electron-run-queue.test.ts"],
+  },
+  {
+    files: ["scripts/guarded-claude"],
+    affects: ["tests/app/services/integrations/guarded-claude.test.ts"],
+  },
+  { files: ["tests/fixtures/fake-claude.ts"], affects: ["tests/helpers/fakeClaude.ts"] },
+  { files: ["tests/fixtures/fake-agy.ts"], affects: ["tests/helpers/fakeAgy.ts"] },
+  {
+    files: ["src/services/storage/chat-memory-sql-program.ts"],
+    affects: ["tests/app/domain/chatMemoryQuery.test.ts"],
+  },
+  {
+    files: [
+      "src/services/local-mcp/**",
+      "src/contracts/mcp/local-mcp.ts",
+      "src/contracts/serialization/json-contract.ts",
+      "src/utils/promise-operation.ts",
+    ],
+    affects: ["tests/app/backend/lazy-imports.test.ts"],
+  },
+  {
+    files: [
+      "scripts/{validation,electron}-*.mjs",
+      "tests/tooling/**",
+      "tests/fixtures/validation-queue-*.mjs",
+    ],
+    affects: [],
+    consider: ["pnpm test:validation"],
+  },
+
+  // Loaded by URL. The unit tests replace the worker itself; only the built app loads it.
+  {
+    files: ["src/renderer/workers/syntax-highlighter.worker.ts"],
+    affects: ["tests/app/renderer/syntax-highlighter.test.ts"],
+  },
+  {
+    files: ["src/renderer/workers/diagram.worker.ts"],
+    affects: [
+      "tests/app/renderer/diagram.test.ts",
+      "tests/app/renderer/diagram-rendering-workflow.test.tsx",
+    ],
+    consider: ["pnpm test:electron:run tests/electron/diagram-rendering.smoke.spec.ts"],
+  },
+];
+
+/** These change how every test is resolved or compiled. Vitest itself adds its config and setup files. */
+export const affectsEveryTest = ["pnpm-lock.yaml", "tsconfig.json"];
+
+/**
+ * Integration tests that run without a build, a browser or a long wait: all of them together take
+ * about 90 seconds. The others are only suggested. Add a new file here if it passes with no `out/`
+ * directory and takes at most a few seconds.
+ */
+export const quickIntegrationTests = [
+  "application-storage",
+  "cake-artifact-diagnostic",
+  "cake-structured-output",
+  "durable-artifact-references",
+  "extension-embedding",
+  "extension-provider-resolution",
+  "local-mcp",
+  "mcp-runtime-contract",
+  "message-board-runtime",
+  "message-references",
+  "model-catalog-background",
+  "model-catalog-refresh",
+  "native-image-runtime",
+  "node-stderr",
+  "non-chat-model-runtime",
+  "preview-leases",
+  "preview-proxy",
+  "preview-tls-target",
+  "preview-trusted-tls",
+  "prototype-source",
+  "renderer-css-build",
+  "rich-content-node-imports",
+  "selected-text-script",
+  "semantic-review",
+  "session-churn-cli",
+  "sessionless-runtime",
+  "shared-session-discovery",
+  "slim-native-build",
+  "subagent-context-limit",
+  "temporary-agent",
+  "upstream-retry-runtime",
+  "widget-branch-tools",
+  "widget-build-session-context",
+  "widget-generation-context",
+  "worktree-changes-base",
+  "worktree-commands",
+  "worktree-configured-lifecycle",
+  "worktree-dirty-base-creation",
+].map((name) => `tests/integration/${name}.test.ts`);
+
+const matchesAny = (path: string, globs: string[]) => globs.some((glob) => matchesGlob(path, glob));
+
+/** The changed file behind every file that a rule adds, and the suggestions of the rules that match. */
+export function applyRules(changed: string[], rules = affectedTestRules) {
+  const added = new Map<string, string>();
+  const consider = new Set<string>();
+  for (const rule of rules) {
+    const cause = changed.find((path) => matchesAny(path, rule.files));
+    if (!cause) continue;
+    for (const path of rule.affects) if (!added.has(path)) added.set(path, cause);
+    for (const suggestion of rule.consider ?? []) consider.add(suggestion);
+  }
+  return { added, consider: [...consider] };
+}

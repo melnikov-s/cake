@@ -1,6 +1,6 @@
 # Electron renderer testing
 
-Cake's renderer runs inside Electron. Browser-only previews and jsdom tests are useful for component logic, but they do not reproduce every focus, selection, controlled-input, portal, or keyboard interaction in the packaged application.
+Electron specs are for what a simulated browser cannot prove. App behavior is tested by default with jsdom integration tests that use the real stores and components; see the [test policy](agent-verification.md#test-policy).
 
 ## Compiled-output boundary
 
@@ -18,15 +18,17 @@ suite without starting Electron or waiting in the Electron run queue.
 
 ## Interaction coverage
 
-Use an isolated `_electron` Playwright fixture for renderer behavior involving:
+Use an isolated `_electron` Playwright fixture for:
 
-- textarea focus and retained controlled values;
-- keyboard shortcuts, slash commands, and submission;
-- portals, popovers, dialogs, and dismissal;
-- native DOM selection events;
-- Markdown code blocks and asynchronously highlighted syntax.
+- real layout and scrolling;
+- real text selection, including across highlighted code;
+- frames and web views;
+- native windows and their focus;
+- starting, quitting and restarting the built app.
 
-For chat composers, assert that the input is focused, accepts real typing, retains the typed value, and enables or performs submission. For assistant-message selection, cover both prose and fenced code and capture the selection at the assistant-message boundary using native DOM events.
+Focus moves, controlled inputs, keyboard shortcuts, slash commands, popovers and dialogs belong in a jsdom integration test. A new spec states why jsdom cannot prove its behavior. Extend an existing spec before adding one.
+
+When a spec does cover a chat composer, assert that the input is focused, accepts real typing, retains the typed value, and enables or performs submission. For assistant-message selection, cover both prose and fenced code and capture the selection at the assistant-message boundary using native DOM events.
 
 Streamdown first renders a fallback code tree and then replaces it with highlighted tokens. Wait for the highlighted code DOM to settle before measuring character rectangles or dragging the mouse; otherwise a test can select stale or partial nodes.
 
@@ -174,6 +176,6 @@ with the user's single-instance lock.
 
 ## Regression scope
 
-Changes to shared `Chat`, `ChatStore`, composer, Markdown, or selection behavior require focused unit tests, typechecking, a fresh build, and Electron coverage for every materially affected consumer. At minimum, a secondary-chat change should be checked alongside normal project chat input and slash-command keyboard behavior.
+Changes to shared `Chat`, `ChatStore`, composer or Markdown behavior need integration tests for every materially affected consumer, including normal project chat input and slash commands. Changes to their layout, scrolling or text selection also need a fresh build and the existing Electron specs for those consumers.
 
 When two implementation hypotheses fail, pause broad edits. Record what the real Electron fixture proved, remove temporary instrumentation, and run one narrow experiment against the unresolved boundary.

@@ -32,8 +32,8 @@ Do not mock or hand-assemble Stores, Models, parent callbacks, or Store context.
 
 ## Choose the execution environment
 
-React workflow tests live under `tests/app/renderer` and run with `pnpm test`. They integrate the real in-process renderer while replacing external services. Rendering a component in jsdom does not prove native browser or Electron behavior.
+React workflow tests live under `tests/app/renderer` and run with `pnpm test`. They integrate the real in-process renderer while replacing external services. See the [test policy](agent-verification.md#test-policy).
 
-Focus, actual keyboard input, text selection, portals, and native DOM-event behavior require isolated Playwright Electron verification. Reuse or extend the relevant Electron workflow instead of duplicating its entire scenario in jsdom. Build the final application before running targeted smoke tests. A jsdom form test can establish service payload and rendered-state behavior, but cannot be presented as proof of native input/focus correctness.
+Test focus, keyboard input, controlled inputs, popovers and dialogs here too. Use an Electron spec only for what jsdom cannot prove: real layout, scrolling, real text selection, frames, native windows, or starting and quitting the built app. State that reason in the spec, and extend an existing one before adding another. Build the application before running it.
 
 Main/domain/service behavior outside React still belongs at its real integration boundary. Reserve `tests/integration` for tests driving real external services such as Git, Pi, subprocesses, bundlers, or network servers. This renderer policy does not imply routing backend-only behavior through an unrelated UI.

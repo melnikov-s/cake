@@ -69,6 +69,7 @@ export const validationCommands = {
     ],
   },
   test: { priority: 2, steps: [["vitest", "run"]] },
+  "test:affected": { priority: 2, steps: [["node", "scripts/affected-tests.ts"]] },
   "test:integration": {
     priority: 2,
     steps: [["vitest", "run", "--config", "vitest.integration.config.ts"]],
@@ -177,7 +178,11 @@ const quickTools = new Set(["oxfmt", "oxlint", "knip", "tsc"]);
 // A watcher never finishes, so it must not hold the quick lane's only slot.
 export function validationLane(name, args) {
   const quick =
-    name === "--" ? quickTools.has(args[0]) : validationCommands[name]?.lane === "quick";
+    name === "--"
+      ? quickTools.has(args[0])
+      : validationCommands[name]?.lane === "quick" ||
+        // Choosing tests takes seconds; running them does not.
+        (name === "test:affected" && args.some((arg) => /^--(list|why|help)(=|$)/.test(arg)));
   return quick && !args.some((arg) => /^(-w|--watch)(=|$)/.test(arg)) ? "quick" : "main";
 }
 

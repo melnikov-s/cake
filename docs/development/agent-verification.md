@@ -21,8 +21,8 @@ Format changed supported files with Oxfmt before final verification, using
 For source-code changes, run `pnpm lint` (Oxlint, loading every Electron spec, and
 Knip's unused-code checks)
 and any warranted `pnpm typecheck` once, when the work is finished, and again only
-after fixing something. Run focused tests and the build warranted by the affected
-behavior. `pnpm typecheck` uses stable TypeScript 7's native Go compiler (the
+after fixing something. Run [the affected tests](#affected-tests) and the build
+warranted by the affected behavior. `pnpm typecheck` uses stable TypeScript 7's native Go compiler (the
 command is still named `tsc`), enhanced by `@effect/tsgo` for Effect diagnostics.
 `pnpm install` patches the matching native compiler in `postinstall`; after an
 install with scripts disabled, run `pnpm exec effect-tsgo patch --typescript`.
@@ -51,6 +51,7 @@ pnpm validation:queue status
 pnpm validation:queue capacity 3  # default; also updates existing queues live
 pnpm validation:queue capacity 1  # optional conservative limit
 pnpm test tests/app/example.test.ts
+pnpm test:affected  # once, before readiness
 pnpm test:electron:run tests/electron/example.smoke.spec.ts  # reuse built output
 pnpm validation:run -- oxfmt path/to/changed-file.ts
 ```
@@ -117,15 +118,16 @@ cross-process boundary without compiling Cake or launching Electron.
 ### Verification scope and cadence
 
 - Behavior/state/contract/config changes need checks chosen by affected behavior
-  and risk. Run the test files for what changed, its callers and the contracts it
-  crosses. Do not run whole directories such as `tests/app/renderer`, or a bare
-  `pnpm test`, unless the task is repository-wide; CI covers the rest. A clean
-  baseline is not required when task scope is complete and relevant checks pass.
+  and risk. While working, run the test files for what you are writing. After the
+  final rebase and before readiness, run [`pnpm test:affected`](#affected-tests)
+  once instead of choosing callers by hand. Do not run whole directories such as
+  `tests/app/renderer`, or a bare `pnpm test`, unless the task is repository-wide.
+  A clean baseline is not required when task scope is complete and relevant checks pass.
 - Presentation-only styling, layout, spacing, icon or copy changes may span files
   and components without triggering the full suite, provided they do not change
-  behavior, state or contracts. Keep format/lint, affected focused tests and
-  appropriate visual proof. For visible-copy or accessible-name changes, search
-  `tests/` for the old string and run every matching test file.
+  behavior, state or contracts. Keep format/lint, `pnpm test:affected` and
+  appropriate visual proof. For visible-copy or accessible-name changes, also
+  consider the Electron specs it suggests.
 - During iteration, run focused tests only. Rerun a check only if later changes
   could invalidate its evidence. When scope is uncertain, identify the affected
   behavior and risk instead of running more tests.
@@ -135,6 +137,38 @@ cross-process boundary without compiling Cake or launching Electron.
 `AGENTS.md` defines the repository baseline. CI runs `format:check`, `lint`,
 `typecheck` and the sharded `test` suite on every PR and push to main as a backstop,
 not a substitute for relevant task validation or a globally-green local merge gate.
+
+### Affected tests
+
+```sh
+pnpm test:affected              # run them
+pnpm test:affected --list       # print them, and every suggestion, without running
+pnpm test:affected --why chat   # print why each chosen test whose path contains "chat" was chosen
+```
+
+The command compares the worktree, including uncommitted and untracked files, with
+the point where the branch left local `main`. Pass `--base <ref>` for another target
+branch. A rebase moves that point, so run it after the last one; it says when `main`
+has newer commits. It runs through the validation queue, and `--list` and `--why`
+use the quick lane.
+
+- **Unit tests:** Vitest follows imports, including dynamic ones, `?raw` files and
+  mocks. A change to the Vitest config, a setup file, `pnpm-lock.yaml`, `tsconfig.json`
+  or anything in `package.json` except `scripts` runs all of them.
+- **Files that tests use without importing them** are listed in
+  `scripts/affected-test-rules.ts`: read from disk, spawned, bundled by path or loaded
+  by URL. `tests/app/affected-tests.test.ts` fails when a test names a repository file
+  that no rule covers. It reads string literals, so it misses paths that are computed
+  and files that a spawned program loads in turn; add those to the rule yourself.
+- **Integration tests:** the affected ones in that file's `quickIntegrationTests` run
+  too. They need no build. The others need the built app or take long, so they are only
+  suggested, closest to the change first.
+- **Electron specs** are only suggested: those the branch edited, and those that contain
+  UI text it changed. That finds about half of the specs a change touches, so also run
+  the ones you know cover the behavior you changed.
+
+A change to widely shared code can select more than half of the unit tests. That is
+expected; do not narrow it by hand.
 
 ### Failures, checkpoints and readiness
 
@@ -173,6 +207,19 @@ does not authorize landing or resolution: explicit merge authorization or the
 user's actual Auto-merge opt-in, managed-worktree ownership, clean landing state,
 conflict checks and lifecycle rules remain unchanged.
 
+### Test policy
+
+- **Integration tests are the default for app behavior.** They run in jsdom under
+  `tests/app` with the real stores, models and components, and fake only outside
+  boundaries. This includes focus moves, popovers and dialogs, and keyboard handling.
+- **Unit tests are for functions**, mainly pure ones with inputs and outputs.
+- **Do not test a React component or a store alone with the rest of the app mocked.**
+  A reusable UI primitive that uses no store needs no mocks and may be rendered directly.
+- **Electron specs are rare.** A new one needs a stated reason, in the spec, why jsdom
+  cannot prove the behavior: real layout, scrolling, real text selection, frames, native
+  windows and their focus, web views, or starting, quitting and restarting the built app.
+  Extend an existing spec before adding one.
+
 ### Workflow and feature test depth
 
 - For renderer workflows, follow `docs/development/renderer-store-testing.md`; `tests/app/renderer/project-settings-dialog.test.tsx` is the React workflow pilot. Start at the real feature UI with real Root/Models/Stores and typed service fakes. Replace overlapping direct Store tests rather than duplicating coverage; existing Store suites are migration backlog.
@@ -183,10 +230,6 @@ conflict checks and lifecycle rules remain unchanged.
   proof of workflow behavior. Test the path from the authoritative operation
   through its renderer projection or Store to the user-visible result whenever
   that path is the feature contract.
-- A focused component test is appropriate for a presentation-only component or
-  reusable UI primitive. It is supplementary, not a substitute for workflow
-  integration coverage when behavior depends on main-owned facts, asynchronous
-  operations, persistence, queues, or multiple state transitions.
 - Build coherent snapshots using the same fields and identities supplied by the
   authority. Assert the triggering case, the superficially similar case that
   must not trigger the behavior, and the important transition sequence rather
@@ -205,9 +248,8 @@ conflict checks and lifecycle rules remain unchanged.
 - Prefer reusable realistic state builders such as running, queued, stalled,
   and completed operation fixtures over ad hoc object literals that can encode
   impossible or misleading combinations.
-- For bug fixes, place the regression at the lowest layer that owns the cause
-  and add cross-boundary integration coverage when the visible failure came from
-  translation between layers.
+- For bug fixes, reproduce the visible failure in an integration test. Use a unit
+  test instead when the cause is in one function.
 
 Test commands are intentionally quiet so agent-facing output stays small: vitest
 prints one summary line when everything passes and only failing tests otherwise,
@@ -219,14 +261,14 @@ Default `pnpm test` runs fast in-process tests, including React workflow integra
 worker and its loaded modules; `tests/setup.ts` resets timers, globals, environment variables and the page
 between them. Files that mock modules or fake `Worker` get their own (`scripts/vitest-unit-projects.ts`).
 Tests that drive real external services (git, Vite/esbuild bundling, the Pi runtime) live in
-`tests/integration` and run with `pnpm test:integration` — usually in CI or for
-an explicitly requested verification pass, not per change. Its global setup builds
+`tests/integration` and run with `pnpm test:integration`. `pnpm test:affected` runs the
+affected ones that need no build; run the others when the change calls for it. Its global setup builds
 the slim Electron/browser application and standalone server once before test workers
 start. Individual suites must not rebuild shared `out/` assets while other suites
 are serving them.
 
-Run only the e2e tests that the change could affect (same components, stores, or
-features). Leave full-suite runs to an explicitly requested verification pass.
+Run only the e2e tests that the change could affect; `pnpm test:affected` suggests
+some. Leave full-suite runs to an explicitly requested verification pass.
 
 ### Build modes and native speech cost
 
@@ -239,11 +281,11 @@ features). Leave full-suite runs to an explicitly requested verification pass.
 ### Electron UI verification
 
 - Cake is an Electron application. Do not use a localhost browser page to verify Cake UI unless the task explicitly targets a separately identified web surface.
-- Renderer behavior that depends on focus, text selection, portals, keyboard input, or native DOM events must be verified through an isolated Playwright Electron test.
+- Verify renderer behavior with an integration test in jsdom first, including focus, portals and keyboard input. Use an isolated Playwright Electron test only for [what jsdom cannot prove](#test-policy), and extend an existing spec before adding one.
 - Electron smoke tests run the compiled `out/` application. Run `pnpm build:slim` before interpreting smoke-test results when source changes invalidate the compiled output; reuse valid build evidence for unchanged code. Use the full `pnpm build` only when native speech verification requires it.
 - Automated launches keep windows hidden and cannot take OS focus; the launcher enforces it. DOM input focus and fake-device microphone tests do not require showing/focusing a native window. Keep native OS focus/blur checks separate and opt-in (`CAKE_ELECTRON_FOREGROUND_TESTS=1`, `@foreground`); ask the user before running them on their active desktop. Never show/focus windows in shared test setup. See `docs/development/electron-testing.md`.
 - Changes to browser delivery, reconnecting or streaming run `tests/integration/phone-connection.test.ts` after `pnpm build:browser`. It drives a phone-size page through a throttled, dropping network below the WebSocket and saves screenshots in `.visual-captures/phone-connection/`. It uses Playwright's WebKit, the closest engine to iOS Safari, if it is installed (`pnpm exec playwright install webkit`), and Chromium otherwise.
-- Do not treat jsdom or a browser-only render as proof of focus, controlled-input, text-selection, or portal behavior.
+- jsdom has no layout, scrolling or real text selection. Do not present a jsdom test as proof of those.
 - A chat-composer test must verify focus, actual typing, retained value, and enabled submission, not merely that a textarea rendered.
 - Markdown selection tests must cover fenced code as well as prose. Wait for asynchronous syntax highlighting to settle before measuring text coordinates or simulating a drag.
 
@@ -559,8 +601,8 @@ settings. Start it through `scripts/guarded-claude`; see
 
 ### Debugging discipline
 
-- Reproduce a reported UI defect in the smallest real Electron fixture before refactoring shared abstractions.
+- Reproduce a reported UI defect before refactoring shared abstractions: in a jsdom integration test if it can show the defect, otherwise in the smallest real Electron fixture.
 - After two failed hypotheses or repair/verification cycles, use the [checkpoint and reassessment rule](#failures-checkpoints-and-readiness): choose the smallest evidence-backed next experiment, continue owned in-scope repairs, and escalate only actual blockers or decisions needing human input. Do not blindly repeat repairs or broaden abstractions.
 - Remove temporary diagnostics before broader verification.
 - Do not broaden a surface-specific fix into `Chat`, `ChatStore`, or another shared primitive unless the behavior belongs to every consumer.
-- When a shared chat primitive changes, run Electron smoke tests for the affected secondary chat, normal project chat input, and slash-command keyboard handling.
+- When a shared chat primitive changes, integration tests cover secondary chats, normal project chat input and slash-command keyboard handling. Run the existing Electron specs for those surfaces only if layout, scrolling or text selection changed.
