@@ -44,7 +44,7 @@ export function launchedSessionStatus(
   activity: SessionWorkActivity | undefined,
 ): LaunchedSessionStatus {
   if (activity === "waiting" || activity === "blocked") return "needs-you";
-  if (session.running || activity === "running") return "running";
+  if (session.running || activity === "running" || activity === "background") return "running";
   if (activity === "error") return "failed";
   if (activity === "stopped") return "stopped";
   const outcome = currentSessionOutcome(

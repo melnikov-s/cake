@@ -89,6 +89,12 @@ export function completedReply(snapshot: IntegrationSnapshot, turnId: string) {
   )?.text;
 }
 
+/** What the agent said last, whether or not that answers an input. */
+export const lastReply = (snapshot: IntegrationSnapshot) =>
+  originalMessages(snapshot).findLast(
+    ({ role, text }) => role === "assistant" && text.trim().length > 0,
+  )?.text;
+
 const noCards: SessionCards = new Map();
 
 /**

@@ -3,8 +3,17 @@ import {
   TURN_STOPPED_NOTICE_TITLE,
 } from "../../contracts/conversations/turn-stop";
 
-/** `blocked` recovery needs input; `stopped` is a deliberate cancellation. */
-export type SessionActivity = "waiting" | "running" | "blocked" | "unread" | "stopped";
+/**
+ * `blocked` recovery needs input; `stopped` is a deliberate cancellation; `background` is a task
+ * between turns that goes on in a command or agent the last one started.
+ */
+export type SessionActivity =
+  | "waiting"
+  | "running"
+  | "background"
+  | "blocked"
+  | "unread"
+  | "stopped";
 
 /** Work diagnostics and readiness are independent of navigation badges and read state. */
 export type SessionWorkActivity = Exclude<SessionActivity, "unread"> | "ready" | "error";
@@ -14,6 +23,7 @@ export const sessionActivityDotStatus = {
   waiting: "attention",
   blocked: "attention",
   running: "running",
+  background: "accent",
   unread: "success",
   ready: "success",
   error: undefined,
@@ -66,6 +76,7 @@ const hiddenActivityPrecedence: readonly SessionActivity[] = [
   "blocked",
   "unread",
   "running",
+  "background",
 ];
 
 /** A collapsed group surfaces its most urgent hidden row: attention, then unread, then work. */
@@ -80,9 +91,9 @@ export function mostUrgentSessionActivity(
   return hiddenActivityPrecedence[best];
 }
 
-/** Waiting sessions still own an active Pi turn blocked on user input. */
+/** Waiting sessions still own an active turn, and a task in the background is unfinished. */
 export function isActiveSessionActivity(
   activity: SessionActivity | SessionWorkActivity | undefined,
 ) {
-  return activity === "waiting" || activity === "running";
+  return activity === "waiting" || activity === "running" || activity === "background";
 }

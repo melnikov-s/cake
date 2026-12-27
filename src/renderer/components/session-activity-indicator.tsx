@@ -43,6 +43,8 @@ export function sessionActivityLabel(activity: SessionActivity | SessionWorkActi
       return "Waiting for your answer";
     case "running":
       return "Running";
+    case "background":
+      return "Waiting for background work";
     case "unread":
       return "Ready, unread";
     case "ready":

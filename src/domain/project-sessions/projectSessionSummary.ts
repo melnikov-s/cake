@@ -44,6 +44,7 @@ export const summary = (
   relationship?: SessionRelationship,
   lastCompletedAt?: number,
   handoff?: ProjectSessionSummary["handoff"],
+  waitingForBackground = false,
 ): ProjectSessionSummary => {
   const projected: ProjectSessionSummary = {
     sessionId: item.id,
@@ -70,7 +71,9 @@ export const summary = (
     Object.assign(projected, {
       worktreeName: location.managedWorktree.branch.replace(/^agent\//, ""),
     });
-  if (workingStartedAt !== undefined && running) Object.assign(projected, { workingStartedAt });
+  if (waitingForBackground) Object.assign(projected, { waitingForBackground });
+  if (workingStartedAt !== undefined && (running || waitingForBackground))
+    Object.assign(projected, { workingStartedAt });
   if (recoveryIssue !== undefined) Object.assign(projected, { recoveryIssue });
   if (latestTurnOutcome !== undefined) Object.assign(projected, { latestTurnOutcome });
   if (lastCompletedAt !== undefined) Object.assign(projected, { lastCompletedAt });

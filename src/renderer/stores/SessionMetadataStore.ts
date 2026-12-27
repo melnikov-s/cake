@@ -148,7 +148,7 @@ export class SessionMetadataStore extends Store<{
   get activeSessionIds() {
     const ids = new Set(
       this.props.catalog.backgroundSessions
-        .filter((session) => session.running)
+        .filter((session) => session.running || session.waitingForBackground)
         .map((session) => session.sessionId),
     );
     for (const session of this.props.sessions.activeSessions) {
@@ -265,8 +265,9 @@ export class SessionMetadataStore extends Store<{
     // the accepted turn id from before the restart.
     if (session && "recoveryIssue" in session && session.recoveryIssue && !session.running)
       return "blocked";
-    if (session?.running || activity === "running" || this.activeSessionIds.has(sessionId))
-      return "running";
+    if (session?.running || activity === "running") return "running";
+    if (session?.waitingForBackground) return "background";
+    if (this.activeSessionIds.has(sessionId)) return "running";
     if (session && "latestTurnOutcome" in session) {
       if (session.latestTurnOutcome === "failed") return "error";
       // The cold journal doesn't distinguish a deliberate stop from a request failure.

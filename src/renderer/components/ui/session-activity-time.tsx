@@ -20,6 +20,7 @@ export function SessionActivityTime({
   focusMode: boolean;
 }) {
   const working = isActiveSessionActivity(activity);
+  const verb = activity === "background" ? "Waiting" : "Working";
   const startedAt =
     working && !childrenWorking && Number.isFinite(workingStartedAt) ? workingStartedAt : undefined;
   const [now, setNow] = useState(() => Date.now());
@@ -48,8 +49,8 @@ export function SessionActivityTime({
         ? childrenWorking
           ? "Children are working"
           : startedAt === undefined
-            ? "Working"
-            : `Working ${formatElapsed(now - startedAt)}`
+            ? verb
+            : `${verb} ${formatElapsed(now - startedAt)}`
         : activityTime}
     </time>
   );

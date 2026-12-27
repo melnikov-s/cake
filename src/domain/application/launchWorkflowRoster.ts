@@ -178,7 +178,7 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
       const currentOutcome = currentSessionOutcome(
         runtime?.latestTurnOutcome,
         report?.status,
-        Boolean(runtime?.streaming || runtime?.recoveryIssue),
+        Boolean(runtime?.streaming || runtime?.waitingForBackground || runtime?.recoveryIssue),
       );
       // A report a later turn superseded no longer explains the session.
       const currentReport = report?.status === currentOutcome ? report : undefined;
@@ -186,7 +186,7 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
       const stopped = currentOutcome === "stopped" || currentOutcome === "interrupted";
       const blocked =
         runtime?.recoveryIssue || currentOutcome === "blocked" || currentResult?.kind === "blocked";
-      const busy = runtime?.streaming || runtime?.pending;
+      const busy = runtime?.streaming || runtime?.waitingForBackground || runtime?.pending;
       const ready =
         !spawn.landingHold && currentResult?.kind === "ready" && !failed && !stopped && !blocked;
       const group: (typeof groups)[number] = wait
@@ -202,20 +202,22 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
         ? "waiting"
         : runtime?.streaming
           ? "running"
-          : runtime?.pending
-            ? "queued"
-            : blocked
-              ? "blocked"
-              : failed
-                ? "failed"
-                : stopped
-                  ? "stopped"
-                  : (currentOutcome ??
-                    (currentResult
-                      ? "completed"
-                      : runtime?.latestTurnOutcome === "complete"
-                        ? "complete"
-                        : "unknown"));
+          : runtime?.waitingForBackground
+            ? "waiting-for-background"
+            : runtime?.pending
+              ? "queued"
+              : blocked
+                ? "blocked"
+                : failed
+                  ? "failed"
+                  : stopped
+                    ? "stopped"
+                    : (currentOutcome ??
+                      (currentResult
+                        ? "completed"
+                        : runtime?.latestTurnOutcome === "complete"
+                          ? "complete"
+                          : "unknown"));
       const reason =
         wait?.reason ??
         runtime?.recoveryIssue ??

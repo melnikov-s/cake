@@ -723,16 +723,17 @@ export interface IntegrationSnapshot {
   readonly activeTurnIds?: readonly string[];
   /**
    * Your agent still does work outside a turn, such as a subagent in the background. The session
-   * can be idle and accept a message meanwhile. Cake keeps the session open and holds automatic
-   * merges until it ends. Leave out commands that simply keep running, such as a development
+   * can be idle and accept a message meanwhile. Cake keeps the session open until it ends. A
+   * delegated task whose turn is over is finished only then, with what your agent said last. Leave out commands that simply keep running, such as a development
    * server. Emit a new snapshot when it changes.
    */
   readonly backgroundWork?: boolean;
   /**
    * A command that your agent started is still running outside a turn, such as a test run or a
    * development server. Cake keeps the session open until it ends, and the computer awake for up to
-   * an hour after the session's last event. In every other way the session is idle. Emit a new
-   * snapshot when it changes.
+   * an hour after the session's last event. A delegated task is finished only once it has ended, as
+   * with `backgroundWork`. In every other way the session is idle. Emit a new snapshot when it
+   * changes.
    */
   readonly backgroundCommand?: boolean;
   /**

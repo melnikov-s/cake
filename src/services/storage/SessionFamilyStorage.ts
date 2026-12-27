@@ -378,6 +378,8 @@ interface ProjectTaskSettlement {
   readonly sessionId: string;
   readonly workspacePath: string;
   readonly mergeReady: boolean;
+  /** Another message was accepted after this turn, which had retired its review by then. */
+  readonly followed?: boolean;
 }
 
 function retireTaskReviews(
@@ -1521,6 +1523,7 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
               : undefined;
           const taskCompletion =
             !landingHold &&
+            !projectTask?.followed &&
             (!request || !ready) &&
             projectTask &&
             settledAt &&

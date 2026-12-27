@@ -303,6 +303,8 @@ const familyCatalog = Effect.fn("ProjectSessions.familyCatalog")(function* (
               status?.workingStartedAt,
               metadata.relationships.get(sessionId),
               status?.lastCompletedAt,
+              undefined,
+              status?.waitingForBackground,
             )
           : undefined;
       }),
@@ -522,6 +524,7 @@ const catalogForState = Effect.fn("ProjectSessions.catalogForState")(function* (
                     metadata.relationships.get(item.id),
                     status?.lastCompletedAt,
                     metadata.handoffs.get(item.id),
+                    status?.waitingForBackground,
                   ),
                 ),
               ),
@@ -612,6 +615,7 @@ const discoverSessionAt = Effect.fn("ProjectSessions.discoverSessionAt")(functio
     metadata.relationships.get(sessionId),
     status?.lastCompletedAt,
     metadata.handoffs.get(sessionId),
+    status?.waitingForBackground,
   );
 });
 
@@ -829,6 +833,7 @@ export const listing = Effect.fn("ProjectSessions.listing")(function* (
               relationships.get(sessionId),
               status?.lastCompletedAt,
               handoffs.get(sessionId),
+              status?.waitingForBackground,
             ),
           ),
           Effect.catch(() => Effect.succeed(undefined)),
@@ -912,6 +917,7 @@ const catalogEventForChange = Effect.fn("ProjectSessions.catalogEventForChange")
       _tag: "ActivityChanged",
       sessionId: change.sessionId,
       running: status?.streaming ?? false,
+      waitingForBackground: status?.waitingForBackground ?? false,
       workingStartedAt: status?.workingStartedAt ?? null,
       recoveryIssue: status?.recoveryIssue ?? null,
       latestTurnOutcome: status?.latestTurnOutcome ?? null,

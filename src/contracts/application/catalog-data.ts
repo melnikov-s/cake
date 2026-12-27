@@ -35,6 +35,7 @@ const SessionCatalogEvent = Schema.TaggedUnion({
   ActivityChanged: {
     sessionId: ProjectSessionSummary.fields.sessionId,
     running: ProjectSessionSummary.fields.running,
+    waitingForBackground: Schema.optionalKey(Schema.Boolean),
     workingStartedAt: Schema.optionalKey(Schema.NullOr(Schema.Number)),
     lastCompletedAt: Schema.optionalKey(Schema.Number),
     modifiedAt: Schema.optionalKey(ProjectSessionSummary.fields.modifiedAt),

@@ -28,6 +28,7 @@ export interface PendingSessionSummary {
   resolved: boolean;
   unread: boolean;
   running: boolean;
+  waitingForBackground?: false;
   projectPath: string;
   projectName: string;
   workingDirectory: string;

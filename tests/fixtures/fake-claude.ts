@@ -392,6 +392,7 @@ const messageId = () => `msg_${randomUUID().replaceAll("-", "").slice(0, 24)}`;
 
 /** Streams blocks of one message, then sends each finished block, as Claude Code does. */
 async function say(...blocks: Fields[]) {
+  const own = ownTurn;
   const id = messageId();
   event({ type: "message_start", message: { id, type: "message", role: "assistant", model } });
   for (const [index, block] of blocks.entries()) {
@@ -409,6 +410,7 @@ async function say(...blocks: Fields[]) {
         delta: { type: thinking ? "thinking_delta" : "text_delta", [field]: word },
       });
       await pause();
+      own?.signal.throwIfAborted();
     }
     assistant(id, block, {}, state.unsaidStops ? null : "end_turn");
     event({ type: "content_block_stop", index });
@@ -987,9 +989,15 @@ async function signal(name: string) {
  * Claude then takes a turn by itself to read the report, unless the task was stopped. The model
  * answers in that turn at the signal `<name>-answer`.
  */
-async function backgroundTask(name: string, type: string) {
+async function backgroundTask(
+  name: string,
+  type: string,
+  answer = async (_: Turn) => say(text(`Read the report of the ${name}.`)),
+) {
   backgroundTasks(type);
-  const status = await signal(name);
+  const stopped = Promise.withResolvers<string>();
+  stopTask = () => stopped.resolve("stopped");
+  const status = await Promise.race([signal(name), stopped.promise]);
   send({
     type: "system",
     subtype: "task_notification",
@@ -1004,11 +1012,33 @@ async function backgroundTask(name: string, type: string) {
   if (status === "stopped") return;
   // The two are separate messages, and nothing says how soon the second one follows.
   await pause(100);
+  while (turn) await pause();
+  const controller = new AbortController();
+  ownTurn = controller;
+  const aborted = new Promise((_, reject) =>
+    controller.signal.addEventListener("abort", () => reject(new Error("interrupted"))),
+  );
   startTurn();
-  await signal(`${name}-answer`);
-  await say(text(`Read the report of the ${name}.`));
-  endTurn({ origin: { kind: "task-notification" } });
+  let failure = {};
+  try {
+    const current = { uuid: "", given: "", text: "", consumed: [], controller };
+    await Promise.race([signal(`${name}-answer`), aborted]);
+    await Promise.race([answer(current), aborted]);
+  } catch {
+    failure = {
+      subtype: "error_during_execution",
+      is_error: true,
+      errors: ["Request was aborted."],
+      terminal_reason: "aborted_tools",
+    };
+  }
+  ownTurn = undefined;
+  endTurn({ origin: { kind: "task-notification" }, ...failure });
 }
+/** Ends the background task, as the `stop_task` request does. */
+let stopTask: (() => void) | undefined;
+/** A turn that Claude takes by itself. An interrupt aborts it. */
+let ownTurn: AbortController | undefined;
 
 /** A delegated worktree task: change a file, commit it, and tell Cake it is ready. */
 async function finishTask(current: Turn) {
@@ -1025,7 +1055,35 @@ async function finishTask(current: Turn) {
   git("commit", "-m", "Claude's change");
   await tool("Bash", { command: "git commit" }, git("log", "-1", "--format=%s"));
   const ready = { readyToMerge: true, taskCompleted: true, validationPassed: true };
-  await cake("worktrees.reportReadiness", ready, current);
+  const declare = (by: Turn) => cake("worktrees.reportReadiness", ready, by);
+  const [, pace, tests] = /LEAVE THE (SLOW|QUICK) TESTS (\w+)/.exec(current.text) ?? [];
+  if (tests) {
+    void backgroundTask(tests, "local_bash", async (own) => {
+      try {
+        await declare(own);
+        own.controller.signal.throwIfAborted();
+        await say(text(`The ${tests} tests pass, and the change is ready.`));
+      } catch (error) {
+        own.controller.signal.throwIfAborted();
+        await say(text(`Refused: ${(error as Error).message}`));
+      }
+      // The turn goes on until the test has looked, or stopped it.
+      await signal(`${tests}-end`);
+    });
+    await say(text(`The ${tests} tests are running; I’ll continue when they finish.`));
+    if (pace === "QUICK") {
+      // They end after Claude's last words but within its turn, so only another turn can tell it.
+      await signal(tests);
+      await pause(2_500);
+    }
+    return;
+  }
+  await declare(current);
+  const [, server] = /LEAVE THE SERVER (\w+)/.exec(current.text) ?? [];
+  if (server)
+    void backgroundTask(server, "local_bash", () =>
+      say(text(`The change is ready. The ${server} server reached its time limit.`)),
+    );
   await say(text("The change is committed and checked."));
 }
 
@@ -1365,6 +1423,9 @@ function control(request_id: string, request: Fields): Fields | undefined {
       for (const uuid of dropped) lifecycle(uuid, "cancelled");
       return { still_queued: [], cancelled: [...listed, ...dropped] };
     }
+    case "stop_task":
+      stopTask?.();
+      return {};
     case "cancel_async_message": {
       const from = [turn?.unread ?? [], queued].find((list) =>
         list.some(({ uuid }) => uuid === request.message_uuid),
@@ -1471,7 +1532,10 @@ input.on("line", (line) => {
       if (wait) setTimeout(() => send(answer), wait);
       else send(answer);
       // At once, so that nothing which arrives after an interrupt can still affect the turn.
-      if (message.request.subtype === "interrupt") turn?.controller.abort();
+      if (message.request.subtype === "interrupt") {
+        turn?.controller.abort();
+        ownTurn?.abort();
+      }
       return;
     }
     case "control_response": {

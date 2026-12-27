@@ -77,6 +77,7 @@ import {
   answeredTurnIds,
   completedReply,
   integrationMessages,
+  lastReply,
   projectActivity,
   projectSnapshot,
 } from "./projection";
@@ -131,6 +132,12 @@ interface CardRecorded {
   readonly type: "card-recorded";
   readonly callId: string;
 }
+/** Cake's own event: work outside a turn has ended and nothing followed, or no longer counts. */
+interface BackgroundOver {
+  readonly type: "background-over";
+  readonly resolved?: true;
+}
+type Settled = Extract<IntegrationObservation, { type: "settled" | "turn-settled" }>;
 interface AcceptedTurn {
   internal?: RuntimeRecoveryInput["internal"];
   lease?: Scope.Closeable;
@@ -188,7 +195,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   let capabilities = integration.capabilities;
   const updates = yield* PubSub.unbounded<SessionRuntimeUpdate>();
   const lifecycle = yield* PubSub.unbounded<ConversationLifecycle>();
-  const events = yield* Queue.unbounded<IntegrationObservation | CardRecorded>();
+  const events = yield* Queue.unbounded<IntegrationObservation | CardRecorded | BackgroundOver>();
   const turns = new Map<string, AcceptedTurn>();
   const admissions = yield* Semaphore.make(1);
   const queueEdits = yield* Semaphore.make(1);
@@ -242,7 +249,12 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   let lastEventAt = clock.currentTimeMillisUnsafe();
   let status: CakeSessionRuntimeStatus = { streaming: false, pending: false, persisted: true };
   let closed = false;
-  const active = () => Array.from(turns.keys());
+  /**
+   * Turns of a delegated session that ended while work they left in the background goes on, with
+   * the event that ended them. Their task ends with that work, so they settle then, all at once.
+   */
+  const held = new Map<string, { readonly event: Settled; followed?: true }>();
+  const active = () => [...turns.keys()].filter((id) => !held.has(id));
   let executingIds: readonly string[] = [];
   let backgroundWork = false;
   let backgroundCommand = false;
@@ -254,12 +266,17 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   const openWhile = (busy: () => boolean) => {
     let lease: Scope.Closeable | undefined;
     const release = Effect.suspend(() => {
-      const held = lease;
-      if (!held) return Effect.void;
+      const leaving = lease;
+      if (!leaving) return Effect.void;
       lease = undefined;
       noteWork();
       return markBackground.pipe(
-        Effect.andThen(Scope.close(held, Exit.void).pipe(Effect.forkIn(cleanupScope))),
+        Effect.andThen(Scope.close(leaving, Exit.void).pipe(Effect.forkIn(cleanupScope))),
+        Effect.andThen(
+          Effect.sync(() => {
+            if (!closed) Queue.offerUnsafe(events, { type: "background-over" });
+          }),
+        ),
       );
     });
     const update = Effect.fn("Integrations.openWhile")(function* () {
@@ -285,11 +302,19 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     return { held: () => lease !== undefined, update, release };
   };
   /** With background agents, or in a turn that it began by itself. */
-  const workingUnasked = () => backgroundWork || (status.streaming && turns.size === 0);
+  const workingUnasked = () => backgroundWork || (status.streaming && active().length === 0);
   const outsideTurns = openWhile(workingUnasked);
   const leftCommand = openWhile(() => backgroundCommand);
   /** A resolved session does not stay open for what its agent left running. */
   let resolved = false;
+  /** Whether a turn of this session settles only once what it left in the background has ended. */
+  const waitsForBackground = (options.waitsForBackground ?? Effect.succeed(false)).pipe(
+    Effect.catch((error) =>
+      Effect.logError("Could not read whether a task goes on in the background", error).pipe(
+        Effect.as(false),
+      ),
+    ),
+  );
   /** Whether the journal says that something runs in the background. */
   let marked = false;
   /** That ended with the agent's program, and nothing has been sent since. */
@@ -313,7 +338,11 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   });
   /** Doing something now. A turn that only waits for its report to be delivered is over. */
   const working = () =>
-    status.streaming || backgroundWork || outsideTurns.held() || runningTurns.current().length > 0;
+    status.streaming ||
+    backgroundWork ||
+    held.size > 0 ||
+    outsideTurns.held() ||
+    runningTurns.current().length > 0;
   const work = () => ({ working: working(), backgroundCommand, lastEventAt });
   let announced = { working: false, backgroundCommand: false };
   const noteWork = () => {
@@ -409,7 +438,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   const hydrate = (value: IntegrationSnapshot) => {
     noteContext(value);
     executingIds = value.activeTurnIds ?? (value.streaming ? active() : []);
-    status = { ...status, streaming: value.streaming, pending: turns.size > 0 };
+    status = { ...status, streaming: value.streaming, pending: active().length > 0 };
     backgroundWork = value.backgroundWork === true;
     backgroundCommand = value.backgroundCommand === true;
     noteWork();
@@ -591,12 +620,14 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   const journal =
     retain && integration.capabilities?.recover && session.recover ? journalStore : undefined;
   /** Cake ended while something ran in the background, and no turn goes on that could tell. */
-  let endedWithCake = false;
+  let endedWithCake = () => false;
   if (journalStore) {
     const saved = yield* journalStore.get(sessionId).pipe(Effect.orElseSucceed(() => undefined));
     lost = saved?.background === "lost";
     marked = retain !== undefined && saved?.background === "running";
-    endedWithCake = marked && !(saved?.state === "active" && saved.inputs.length > 0);
+    endedWithCake = () =>
+      marked &&
+      !(saved?.state === "active" && saved.inputs.some(({ turnId }) => !reconciled.has(turnId)));
     const latestTurnOutcome =
       saved && (saved.integration ?? "pi") === integrationId ? savedTurnOutcome(saved) : undefined;
     if (latestTurnOutcome) status = { ...status, latestTurnOutcome };
@@ -805,10 +836,48 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         Effect.catch((error) => Effect.logError("Queue projection refresh failed", error)),
       )
     : Effect.void;
+  const runtimeLifecycle = (state: IntegrationSnapshot): ConversationLifecycle => ({
+    _tag: "Runtime",
+    sessionId,
+    ready: true,
+    streaming: state.streaming,
+    activeTurnIds: (state.activeTurnIds ?? active()).map((id) => TurnId.make(id)),
+  });
+  /** An accepted message that is not just waiting in the queue still has to be answered. */
+  const answering = () => active().some((id) => !queuedIds.includes(id));
+  /** Nothing runs any more, and the agent had time to go on by itself. */
+  const quiet = () =>
+    !status.streaming &&
+    !backgroundWork &&
+    !backgroundCommand &&
+    !outsideTurns.held() &&
+    !leftCommand.held() &&
+    !answering();
+  /** Settles what was held, with what the agent said last. `last` is a turn that ends with it. */
+  const settleHeld = Effect.fn("Integrations.settleHeld")(function* (last?: Settled) {
+    if (!held.size) return;
+    const waited = [...held];
+    held.clear();
+    const said = yield* run("snapshot", () => session.snapshot()).pipe(
+      Effect.map(lastReply),
+      Effect.orElseSucceed(() => undefined),
+    );
+    const together = [...waited.map(([id]) => id), ...(last ? [last.turnId] : [])];
+    for (const [, { event, followed }] of waited)
+      yield* publish(said === undefined ? event : { ...event, type: "settled", result: said }, {
+        together,
+        ...(followed ? { followed } : null),
+      });
+  });
   const publish = Effect.fn("Integrations.publish")(function* (
-    event: IntegrationObservation | CardRecorded,
-  ) {
+    event: IntegrationObservation | CardRecorded | BackgroundOver,
+    /** Of a turn that was held: those that settle with it, and whether another message followed. */
+    released?: { readonly together: readonly string[]; readonly followed?: true },
+  ): Effect.fn.Return<void, unknown> {
     switch (event.type) {
+      case "background-over":
+        if (event.resolved || quiet()) yield* settleHeld();
+        return;
       case "card-recorded": {
         const { callId } = event;
         const row =
@@ -835,9 +904,9 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         hydrate(event.snapshot);
         yield* captureDialogue(event.snapshot);
         // Work can end without a settlement, when an unread message goes back to the queue.
-        if (switched && !snapshot.streaming) yield* activity;
+        if (switched && (!snapshot.streaming || held.size)) yield* activity;
         // A Cake-submitted turn records metadata once, when it settles.
-        const external = !event.snapshot.streaming && turns.size === 0;
+        const external = !event.snapshot.streaming && active().length === 0;
         yield* PubSub.publish(updates, {
           _tag: "Event",
           event: {
@@ -913,6 +982,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         return;
       }
       case "background-lost": {
+        if (!answering()) yield* settleHeld();
         // A message that still goes out wakes the agent, and its turn has an outcome of its own.
         if (!turns.size || (yield* run("queue", readPause)).holds) yield* loseBackground();
         return;
@@ -942,6 +1012,19 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           yield* syncMetadataSafely(current);
           return;
         }
+        if (outcome === "complete" && !released) {
+          if ((backgroundWork || backgroundCommand) && (yield* waitsForBackground)) {
+            held.set(turnId, { event });
+            const current = hydrate(yield* run("snapshot", () => session.snapshot()));
+            // Windows hear of a turn's end only once it settles, and would show it as running.
+            yield* PubSub.publish(lifecycle, runtimeLifecycle(current));
+            yield* activity;
+            yield* syncMetadataSafely(current);
+            return;
+          }
+          // It has the last word for those before it.
+          yield* settleHeld(event);
+        }
         // The integration can end a turn before it answers the stop. Until then nobody knows
         // whether that stop ended it. Later events wait too, so that they stay in order.
         // A turn that finished or failed was not stopped.
@@ -958,7 +1041,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           streaming: executingIds.length > 0,
           latestTurnOutcome: outcome,
           lastCompletedAt,
-          pending: turns.size > 1,
+          pending: active().length > 1,
         };
         noteWork();
         const details = {
@@ -985,8 +1068,9 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         const finish = Effect.gen(function* () {
           yield* activity;
           // Another session is owed this reply once, however many of its messages it answers.
-          const answered =
-            result !== undefined && outcome === "complete" && turn.sender
+          const answered = released
+            ? released.together
+            : result !== undefined && outcome === "complete" && turn.sender
               ? yield* run("snapshot", () => session.snapshot()).pipe(
                   Effect.map((current) =>
                     answeredTurnIds(current, turnId)?.filter(
@@ -1005,6 +1089,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
               ...(outcome === "aborted" && withdrawing.delete(turnId)
                 ? { withdrawnByResolve: true }
                 : null),
+              ...(released?.followed ? { followed: true } : null),
               ...(result === undefined
                 ? null
                 : {
@@ -1046,7 +1131,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
                   if (read) toldMode = turn.guidance ?? toldMode;
                   turns.delete(turnId);
                   noteWork();
-                  status = { ...status, pending: turns.size > 0 };
+                  status = { ...status, pending: active().length > 0 };
                   outcomes.set(turnId, outcome);
                   yield* savePending().pipe(
                     Effect.catch((error) =>
@@ -1065,6 +1150,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             }),
           ),
         );
+        if (!released && quiet()) yield* settleHeld();
       }
     }
   });
@@ -1086,6 +1172,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     // Reconcile only this explicitly opened owner. A receipt alone does not prove a final answer.
     if (turns.size) {
       const state = hydrate(observed(yield* run("reconnect", () => session.snapshot())));
+      const waited = marked && (yield* waitsForBackground);
       for (const id of turns.keys()) {
         if (executingIds.includes(id)) continue;
         const result = completedReply(state, id);
@@ -1095,12 +1182,9 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           yield* Queue.offer(events, { type: "settled", turnId: id, outcome: "aborted" });
         } else if (receipt === "consumed" && result !== undefined && !state.streaming) {
           reconciled.add(id);
-          yield* Queue.offer(events, {
-            type: "settled",
-            turnId: id,
-            outcome: "complete",
-            result,
-          });
+          const event = { type: "settled", turnId: id, outcome: "complete", result } as const;
+          if (waited) held.set(id, { event });
+          else yield* Queue.offer(events, event);
         }
       }
     }
@@ -1127,7 +1211,10 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         ),
         Effect.forkScoped,
       );
-    yield* endedWithCake ? loseBackground() : markBackground;
+    if (!endedWithCake()) yield* markBackground;
+    // The turns that waited for that work come first.
+    else if (held.size) yield* Queue.offer(events, { type: "background-lost" });
+    else yield* loseBackground();
   }
   const updateStream: CakeSessionHandle["updates"] =
     observe && !retain
@@ -1170,13 +1257,9 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           Effect.gen(function* () {
             const subscription = yield* PubSub.subscribe(lifecycle);
             const state = hydrate(observed(yield* run("lifecycle", () => session.snapshot())));
-            return Stream.succeed<ConversationLifecycle>({
-              _tag: "Runtime",
-              sessionId,
-              ready: true,
-              streaming: state.streaming,
-              activeTurnIds: (state.activeTurnIds ?? active()).map((id) => TurnId.make(id)),
-            }).pipe(Stream.concat(Stream.fromSubscription(subscription)));
+            return Stream.succeed(runtimeLifecycle(state)).pipe(
+              Stream.concat(Stream.fromSubscription(subscription)),
+            );
           }),
         );
   const sending = trackSendStep();
@@ -1275,6 +1358,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         input = guided.input;
         resolved = false;
         lost = false;
+        for (const turn of held.values()) turn.followed = true;
         turns.set(turnId, {
           lease,
           internal: input.internal,
@@ -1322,7 +1406,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         });
         yield* activity;
         // A busy owner may queue even a prompt, including programmatic sessions.send input.
-        if (delivery !== "prompt" || turns.size > 1 || status.streaming) yield* refreshQueue;
+        if (delivery !== "prompt" || active().length > 1 || status.streaming) yield* refreshQueue;
       }),
     );
     const serialized = admissions.withPermit(admit);
@@ -1671,6 +1755,13 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             await stopping;
             // A refusal throws, so it leaves these turns as they were.
             if (stop) for (const turn of asked) turn.stop = stop;
+            // The stop also ended the work that these waited for.
+            for (const turnId of held.keys()) {
+              const turn = turns.get(turnId);
+              if (turn && stop) turn.stop = stop;
+              Queue.offerUnsafe(events, { type: "settled", turnId, outcome: "aborted" });
+            }
+            held.clear();
           } finally {
             answered.resolve();
           }
@@ -1776,6 +1867,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     yield* assertIdleForResolution();
     resolved = true;
     yield* releaseWork;
+    yield* Queue.offer(events, { type: "background-over", resolved: true });
     if (!queue) return;
     const items = yield* run("prepareResolution", () => queue.list());
     if (!items.length && (!receipt || !reconcileCanceled)) return;
@@ -1830,13 +1922,16 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       }),
     assertIdleForResolution,
     withdrawForResolution,
-    status: () => status,
+    status: () =>
+      held.size && !status.streaming ? { ...status, waitingForBackground: true } : status,
     /** What the integration last reported, if it did. */
     contextMetadata: () => contextMetadata,
     active,
     work,
     adopt,
-    executing: () => executingIds,
+    /** A turn that the agent takes by itself continues those that wait for it, the latest first. */
+    executing: () =>
+      executingIds.length || !status.streaming ? executingIds : [...held.keys()].reverse(),
     settlement: (id: string) =>
       turns.has(id) ? ("running" as const) : (outcomes.get(id) ?? ("unknown" as const)),
   };

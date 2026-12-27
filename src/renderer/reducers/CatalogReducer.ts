@@ -193,6 +193,7 @@ export function applySessionCatalogGroupUpdate(
       const existing = model.find(event.sessionId);
       if (existing && belongsToGroup(existing)) {
         existing.running = event.running;
+        existing.waitingForBackground = event.waitingForBackground;
         if (event.workingStartedAt !== undefined)
           existing.workingStartedAt = event.workingStartedAt ?? undefined;
         if (event.recoveryIssue !== undefined)

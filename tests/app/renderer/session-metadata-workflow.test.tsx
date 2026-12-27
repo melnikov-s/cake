@@ -1,4 +1,6 @@
 /** @vitest-environment jsdom */
+import type { ProjectSessionSignal } from "../../../src/contracts/project-sessions/project-session-signals";
+import { applySessionSignalsUpdate } from "../../../src/renderer/reducers/SessionSignalsReducer";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StoreProvider } from "r-state-tree/react";
@@ -105,6 +107,14 @@ async function renderMetadata(options: { pendingWorktree?: boolean; avatars?: bo
       workflow = { ...workflow, labels };
       await act(async () => applySnapshot(fixture.models.projects, { projects: [project()] }));
     },
+    async publishSignal(signal: ProjectSessionSignal) {
+      await act(async () =>
+        applySessionSignalsUpdate(fixture.models.sessionCatalog, {
+          _tag: "Upserted",
+          session: signal,
+        }),
+      );
+    },
     async publishResolved(resolved: boolean) {
       await act(async () =>
         applySnapshot(fixture.models.sessionCatalog, {
@@ -160,6 +170,28 @@ describe("Session metadata projection workflows", () => {
     expect(
       within(labels).getByRole("checkbox", { name: "Project" }).getAttribute("aria-checked"),
     ).toBe("true");
+  });
+
+  it("shows a session that waits for its background work as waiting, not working or idle", async () => {
+    using fixture = await renderMetadata();
+    const signal = {
+      sessionId: session.sessionId,
+      projectPath,
+      workingDirectory: projectPath,
+      running: false,
+      unread: false,
+      workingStartedAt: Date.now(),
+    };
+    await fixture.publishSignal({ ...signal, waitingForBackground: true });
+    expect(screen.getByRole("img", { name: "Waiting for background work" })).toBeDefined();
+    expect(screen.getByText(/^Waiting \d/)).toBeDefined();
+
+    // It goes on by itself, and is then over.
+    await fixture.publishSignal({ ...signal, running: true });
+    expect(screen.getByRole("img", { name: "Running" })).toBeDefined();
+    expect(screen.queryByText(/^Waiting \d/)).toBeNull();
+    await fixture.publishSignal({ ...signal, latestTurnOutcome: "complete" });
+    expect(screen.queryByRole("img", { name: /Running|Waiting/ })).toBeNull();
   });
 
   it("updates row labels and picker choices when the authoritative Project catalog changes", async () => {

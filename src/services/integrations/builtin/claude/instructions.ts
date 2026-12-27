@@ -24,6 +24,7 @@ ${
     ? "- When a decision is the user's to make and blocks the work, ask with Cake's interview.open command. It shows a question card and waits for the answer.\n"
     : ""
 }- If a call is refused, read the reason and change your approach. Output from the user's hooks counts as the user's feedback.
+- A command that you leave running in the background keeps your task open. You get a turn when it ends, and your last message then is the report. Stop a server that you no longer need with TaskStop before you finish.
 - When the context gets full, room is made automatically and the work goes on. Don't stop early to save context.
 </rules>`;
 

@@ -14,6 +14,7 @@ export const ProjectSessionSignal = Schema.Struct({
   projectPath: Schema.String,
   workingDirectory: Schema.String,
   running: Schema.Boolean,
+  waitingForBackground: ProjectSessionSummary.fields.waitingForBackground,
   /** A live turn is visible before its transcript can supply catalog details. */
   awaitingTranscript: Schema.optionalKey(Schema.Literal(true)),
   workingStartedAt: Schema.optionalKey(Schema.Number),

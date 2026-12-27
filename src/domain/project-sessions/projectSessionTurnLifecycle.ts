@@ -32,6 +32,7 @@ type TurnLifecycle = Required<
     | "onSessionCreated"
     | "admitTurn"
     | "onTurnSettled"
+    | "waitsForBackground"
     | "onBackgroundLost"
     | "checkExecution"
   >
@@ -187,6 +188,10 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
         ),
       );
     },
+    // Whoever delegated a task is told once, when it is over. A person reads along.
+    waitsForBackground: families
+      .state()
+      .pipe(Effect.map((state) => sessionPurpose(state, sessionId) === "delegated")),
     onBackgroundLost: (text) =>
       Effect.gen(function* () {
         yield* markFinishedTurnUnread;
@@ -306,6 +311,7 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
               sessionId,
               workspacePath: location.workingDirectory,
               mergeReady: Boolean(substantiveTurnResult(event.result)),
+              ...(event.followed ? { followed: true } : null),
             },
             event.result?.answeredTurnIds,
           )

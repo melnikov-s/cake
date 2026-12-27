@@ -159,12 +159,13 @@ const sessionOutcome = (session: AgentSessionSummary) =>
   currentSessionOutcome(
     session.latestTurnOutcome,
     session.cakeChatLaunch?.lastReport?.status,
-    session.running || session.recoveryIssue !== undefined,
+    session.running || session.waitingForBackground === true || session.recoveryIssue !== undefined,
   );
 
 function sessionListStatus(session: AgentSessionSummary): AgentSessionStatus {
   if (session.resolved) return "resolved";
   if (session.running) return "running";
+  if (session.waitingForBackground) return "waiting-for-background";
   if (session.recoveryIssue) return "needs-you";
   const outcome = sessionOutcome(session);
   if (outcome === "blocked") return "needs-you";
@@ -832,7 +833,12 @@ export const invoke: (
               ? yield* discussionSessions.acquireBySessionId(sessionId)
               : yield* chatTargets.acquireAvailable(sessionId);
           const snapshot = yield* handle.snapshot();
-          if (!snapshot.streaming) return fail("That session is not currently running.");
+          const waiting =
+            location !== undefined &&
+            (yield* (yield* CakeSessionRuntimes).currentStatus({ ...location, sessionId }))
+              ?.waitingForBackground;
+          if (!snapshot.streaming && !waiting)
+            return fail("That session is not currently running.");
           const { reason, confirmSharedRun } = invocation.arguments;
           const confirmed = confirmSharedRun === undefined ? null : { confirmSharedRun };
           if (location && handle.profile === "ProjectSession") {
@@ -1001,11 +1007,17 @@ export const invoke: (
                 .pipe(Effect.orElseSucceed(() => undefined)),
             ]);
             const title = entry?.title ?? spawn?.title;
-            const status = runtime?.streaming ? "running" : "idle";
+            const status = runtime?.streaming
+              ? "running"
+              : runtime?.waitingForBackground
+                ? "waiting-for-background"
+                : "idle";
             const outcome = currentSessionOutcome(
               runtime?.latestTurnOutcome,
               spawn?.lastReport?.status,
-              Boolean(runtime?.streaming || runtime?.recoveryIssue),
+              Boolean(
+                runtime?.streaming || runtime?.waitingForBackground || runtime?.recoveryIssue,
+              ),
             );
             return toJsonValue({
               ok: true,

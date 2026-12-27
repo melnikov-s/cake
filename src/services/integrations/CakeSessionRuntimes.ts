@@ -176,7 +176,11 @@ export interface CakeSessionRuntimeAcquireOptions {
      * in `result`. Never set for Pi, whose aborted result is only text that was cut off. */
     readonly handedOver?: boolean;
     readonly withdrawnByResolve?: boolean;
+    /** Its task went on in the background after it, and another message was accepted meanwhile. */
+    readonly followed?: boolean;
   }) => Effect.Effect<void, unknown>;
+  /** Whether a finished turn settles only once what it left in the background has ended. */
+  readonly waitsForBackground?: Effect.Effect<boolean, unknown>;
   /** Work that the agent left in the background ended with its program, and no turn says so. */
   readonly onBackgroundLost?: (message: string) => Effect.Effect<void, unknown>;
   /** Publishes lightweight activity after accepted turns start or settle. */
@@ -416,6 +420,8 @@ export interface CakeSessionRuntimeStatus {
   readonly writing?: boolean;
   readonly pending: boolean;
   readonly persisted: boolean;
+  /** No turn is running, but its task goes on in what the last one left in the background. */
+  readonly waitingForBackground?: boolean;
 }
 
 /** One session that is open now, whatever kind it is and whoever opened it. */

@@ -56,6 +56,8 @@ export const ProjectSessionSummary = Schema.Struct({
   resolved: Schema.Boolean,
   unread: Schema.Boolean,
   running: Schema.Boolean,
+  /** No turn is running, but the task goes on in a command or agent that the last one started. */
+  waitingForBackground: Schema.optionalKey(Schema.Boolean),
   /** Runtime-owned start of this working stretch; absent when idle or unknown. */
   workingStartedAt: Schema.optionalKey(Schema.Number),
   /** Recovery paused safely; this session needs fresh user input, not automatic replay. */

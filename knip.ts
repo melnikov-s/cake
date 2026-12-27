@@ -21,6 +21,7 @@ export default {
     "tests/integration/fixtures/integration-acceptance-backend.ts",
     "tests/integration/fixtures/restart-backend.ts",
     "tests/integration/fixtures/claude-backend.ts",
+    "tests/integration/fixtures/claude-background-backend.ts",
     "tests/integration/fixtures/permanent-chat-backend.ts",
     // Run as the native speech helper by the phone dictation test.
     "tests/integration/fixtures/speech-helper.mjs",

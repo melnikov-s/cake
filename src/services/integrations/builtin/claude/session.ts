@@ -241,6 +241,9 @@ export class ClaudeSession implements IntegrationSession {
   #backgroundAgents = false;
   /** So is anything else in the background, such as a shell command. */
   #backgroundCommands = false;
+  #backgroundTasks: readonly string[] = [];
+  /** Something in the background ended, and Claude has made no request since that tells it. */
+  #unreadReport = false;
   /** Resolves when the turn that is asked to stop has ended. */
   #stopping: PromiseWithResolvers<Ended> | undefined;
   /** The chat finishes the running reply in another session. */
@@ -382,7 +385,8 @@ export class ClaudeSession implements IntegrationSession {
         this.#waits(uuid) ? [] : turnIds,
       ),
       backgroundWork: this.#backgroundAgents,
-      backgroundCommand: this.#backgroundCommands,
+      // Claude Code gives Claude a turn for a report that this one can't read any more.
+      backgroundCommand: this.#backgroundCommands || this.#unreadReport,
       queuePaused: this.#queue.paused,
       commands: this.#commands,
       extensionUi: { statuses: this.#status ? [{ key: statusKey, text: this.#status }] : [] },
@@ -763,6 +767,8 @@ export class ClaudeSession implements IntegrationSession {
     this.#autonomous = false;
     this.#backgroundAgents = false;
     this.#backgroundCommands = false;
+    this.#backgroundTasks = [];
+    this.#unreadReport = false;
     if (this.#live === live) this.#live = undefined;
     // A turn that was running tells by its own outcome.
     if (!lost || this.#closed || this.#active.size) return;
@@ -826,6 +832,7 @@ export class ClaudeSession implements IntegrationSession {
       case "stream_event": {
         if (message.parent_tool_use_id) return;
         this.#working();
+        if (message.event.type === "message_start") this.#unreadReport = false;
         const part = this.#conversation.stream(message.event);
         if (part) this.#showSoon(part);
         return;
@@ -924,6 +931,7 @@ export class ClaudeSession implements IntegrationSession {
       case "background_tasks_changed": {
         // Always the complete list. A command can run for as long as the session does.
         const tasks = message.tasks.filter(({ ambient }) => !ambient);
+        this.#backgroundTasks = tasks.map(({ task_id }) => task_id);
         const agents = tasks.some(({ task_type }) => agentTasks.has(task_type));
         const commands = tasks.some(({ task_type }) => !agentTasks.has(task_type));
         if (agents === this.#backgroundAgents && commands === this.#backgroundCommands) return;
@@ -931,6 +939,11 @@ export class ClaudeSession implements IntegrationSession {
         this.#backgroundCommands = commands;
         return this.#publish();
       }
+      case "task_notification":
+        // Without a turn, the one that reads this begins at once.
+        if (message.status !== "stopped" && !message.ambient && this.#active.size)
+          this.#unreadReport = true;
+        return;
       case "task_progress":
         // The steps of an agent in the background reach Cake in no other way.
         return this.#request.emit({ type: "progress" });
@@ -1109,6 +1122,10 @@ export class ClaudeSession implements IntegrationSession {
         ...(complete ? { result: answer ?? text } : text ? { message: text } : null),
         ...(refusedByPlan ? { refusedByPlan: true } : null),
       });
+    if (this.#unreadReport && !this.#active.size) {
+      this.#unreadReport = false;
+      this.#publish();
+    }
     if (!this.#active.size) void this.#queue.advance();
   }
 
@@ -1182,7 +1199,23 @@ export class ClaudeSession implements IntegrationSession {
   // Stopping
 
   async stop() {
-    return this.#queue.stop();
+    await this.#queue.stop();
+    await this.#stopTasks();
+  }
+
+  /** An interrupt ends only what a turn does, and the turn can be over already. */
+  async #stopTasks() {
+    const live = this.#live;
+    const tasks = this.#backgroundTasks;
+    if (!live || !tasks.length) return;
+    const stopped = await within(
+      stopTimeout,
+      Promise.all(tasks.map((id) => live.query.stopTask(id))).then(
+        () => true,
+        () => false,
+      ),
+    );
+    if (!stopped && this.#live === live && this.#backgroundTasks.length) this.#end(live);
   }
 
   async #interrupt() {

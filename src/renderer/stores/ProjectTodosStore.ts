@@ -591,7 +591,7 @@ export class ProjectTodosStore extends Store<{
         continue;
       }
       const activity = metadata.sessionWorkActivity(link.sessionId);
-      if (activity === "running") running += 1;
+      if (activity === "running" || activity === "background") running += 1;
       else if (activity === "waiting") waiting += 1;
       else if (activity === "blocked") blocked += 1;
       else if (activity === "error") error += 1;
