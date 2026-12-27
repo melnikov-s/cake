@@ -39,6 +39,8 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
     node.target.kind === "project-session"
       ? root.sessionCatalogStore.find(node.target.sessionId)
       : undefined;
+  const handoff = session?.handoff;
+  const previous = handoff && handoff.currentSessionId !== node.target.sessionId;
   const headingIndent = containingProjectPath !== undefined && !session?.resolved && depth > 0;
   const railCount = depth - Number(headingIndent);
   const gutterStyle: CSSProperties & { "--ancestor-count": number } = {
@@ -135,6 +137,7 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
             </IconButton>
           )}
       </span>
+
       {session ? (
         <div className="min-w-0 flex-1">
           <SidebarSessionItem
@@ -149,6 +152,17 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
             avatarSeed={session.sessionId}
             avatarsEnabled={avatarsEnabled}
             charactersEnabled={root.settingsStore.appearance.sidebarCharactersEnabled}
+            handoff={
+              handoff && {
+                previousIndex: previous ? handoff.index : undefined,
+                hasOlder: handoff.index > 1,
+                showCurrent:
+                  !previous &&
+                  !selected &&
+                  store.selectedHandoff?.currentSessionId === session.sessionId,
+                integration: session.integration,
+              }
+            }
             showIdleStatus
             source={
               containingProjectPath !== session.projectPath

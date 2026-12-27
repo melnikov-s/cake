@@ -46,6 +46,7 @@ const lanePageSizes = {
 interface ProjectSessionRoots {
   byId: ReadonlyMap<string, ProjectSession>;
   roots: ProjectSession[];
+  previous: ReadonlyMap<string, ProjectSession[]>;
 }
 
 /** Owns sidebar session ordering, family presentation, pagination, and catalog demand. */
@@ -110,15 +111,14 @@ export class SidebarSessionListStore extends Store<{
   }
 
   projectSessions(projectPath: string, resolved = false) {
-    const { byId, roots } = this.sortedProjectSessionRoots(projectPath, resolved);
-    return this.flattenProjectSessionRoots(byId, roots);
+    return this.flattenProjectSessionRoots(this.sortedProjectSessionRoots(projectPath, resolved));
   }
 
   visibleProjectSessions(projectPath: string, resolved = false) {
-    const { byId } = this.sortedProjectSessionRoots(projectPath, resolved);
+    const group = this.sortedProjectSessionRoots(projectPath, resolved);
     const lanes: readonly SessionListLane[] = resolved ? ["resolved"] : sessionKinds;
     return this.flattenProjectSessionRoots(
-      byId,
+      group,
       lanes.flatMap((lane) => this.visibleLaneRoots(projectPath, lane)),
     );
   }
@@ -173,7 +173,13 @@ export class SidebarSessionListStore extends Store<{
   activeSessionKindCounts(projectPath: string) {
     const { kinds, userFamilyCount } = this.projectSessionFamilies(projectPath);
     let delegated = 0;
-    for (const kind of kinds.values()) if (kind === "delegated") delegated += 1;
+    for (const session of this.props.catalog.projectSessions(projectPath, false)) {
+      if (
+        kinds.get(session.sessionId) === "delegated" &&
+        (!session.handoff || session.handoff.currentSessionId === session.sessionId)
+      )
+        delegated += 1;
+    }
     return { user: userFamilyCount, delegated } satisfies Record<SessionKind, number>;
   }
 
@@ -210,8 +216,8 @@ export class SidebarSessionListStore extends Store<{
         active: this.props.cakeChat().registry.find(session.sessionId)?.streaming === true,
       })),
       ...projectPaths.flatMap((path) => {
-        const { byId, roots } = this.sortedProjectSessionRoots(path, false);
-        return this.flattenProjectSessionRoots(byId, roots).map((session) => ({
+        const group = this.sortedProjectSessionRoots(path, false);
+        return this.flattenProjectSessionRoots(group).map((session) => ({
           kind: "project-session" as const,
           sessionId: session.sessionId,
           active: isActiveSessionActivity(this.metadata.sessionActivity(session.sessionId)),
@@ -285,7 +291,11 @@ export class SidebarSessionListStore extends Store<{
       (projectPath !== undefined && session.projectPath !== projectPath)
     )
       return undefined;
-    return this.sidebarAncestorIds(selected.sessionId).at(-1) ?? selected.sessionId;
+    return (
+      session.handoff?.currentSessionId ??
+      this.sidebarAncestorIds(selected.sessionId).at(-1) ??
+      selected.sessionId
+    );
   }
 
   /** Parents that nest this session in the sidebar: same Project and lane, else it is a root. */
@@ -428,8 +438,8 @@ export class SidebarSessionListStore extends Store<{
   }
 
   private flattenProjectSessionRoots(
-    byId: ReturnType<SidebarSessionListStore["sortedProjectSessionRoots"]>["byId"],
-    roots: ReturnType<SidebarSessionListStore["sortedProjectSessionRoots"]>["roots"],
+    { byId, previous, roots }: ProjectSessionRoots,
+    visible = roots,
   ) {
     const flatten = (session: (typeof roots)[number]): Array<(typeof roots)[number]> => {
       if (!session.familyChildSessionIds?.length) return [session];
@@ -438,7 +448,11 @@ export class SidebarSessionListStore extends Store<{
         .sort((left, right) => (left.familyChildOrder ?? 0) - (right.familyChildOrder ?? 0));
       return [session, ...children.flatMap(flatten)];
     };
-    return roots.flatMap(flatten);
+    return visible.flatMap((root) => [...flatten(root), ...(previous.get(root.sessionId) ?? [])]);
+  }
+
+  previousSessions(projectPath: string, currentId: string) {
+    return this.sortedProjectSessionRoots(projectPath, false).previous.get(currentId) ?? [];
   }
 
   private sortedProjectSessionRoots(projectPath: string, resolved: boolean): ProjectSessionRoots {
@@ -454,11 +468,21 @@ export class SidebarSessionListStore extends Store<{
   private orderProjectSessionRoots(projectPath: string, resolved: boolean): ProjectSessionRoots {
     const sessions = this.props.catalog.projectSessions(projectPath, resolved);
     const byId = new Map(sessions.map((session) => [session.sessionId, session]));
+    // Handoffs are siblings, not family children. Page and rank the current session only.
+    const isPrevious = ({ sessionId, handoff }: ProjectSession) =>
+      handoff && handoff.currentSessionId !== sessionId && byId.has(handoff.currentSessionId);
+    const previous = Map.groupBy(
+      sessions.filter(isPrevious),
+      (session) => session.handoff!.currentSessionId,
+    );
+    for (const peers of previous.values())
+      peers.sort((a, b) => b.handoff!.index - a.handoff!.index);
     const roots = sessions.filter(
       (session) =>
-        !session.familyParentSessionId ||
-        session.familyParentSessionId === session.sessionId ||
-        !byId.has(session.familyParentSessionId),
+        !isPrevious(session) &&
+        (!session.familyParentSessionId ||
+          session.familyParentSessionId === session.sessionId ||
+          !byId.has(session.familyParentSessionId)),
     );
     // Only working state crosses family boundaries; unread rank belongs to the root.
     const held = this.heldRoot;
@@ -504,7 +528,7 @@ export class SidebarSessionListStore extends Store<{
         labelOrder.get(this.metadata.sessionLabelIds(right.sessionId)[0] ?? "") ?? Infinity;
       return leftOrder - rightOrder || compareByDate(left, right);
     });
-    return { byId, roots };
+    return { byId, roots, previous };
   }
 
   /** Green unread rows lead, then working rows (including unread ones), then the rest. */

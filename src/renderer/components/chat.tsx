@@ -40,6 +40,7 @@ import { ContentTransition } from "@/components/ui/content-transition";
 import { TooltipBubble, useTooltip } from "@/components/ui/tooltip";
 import { messageSelectionKeyAction, recentStepKeyAction } from "../lib/message-selection-keys";
 import { chatRecordingTarget } from "../dictation/recording-target";
+import { useIntegrationIdentity } from "../lib/use-integration-identity";
 import { RootStore } from "../stores/RootStore";
 import type { ChatStore } from "../stores/ChatStore";
 
@@ -147,6 +148,33 @@ const Usage = observer(function Usage({ store }: { store: ChatStore }) {
   );
 });
 
+const HandoffNotice = observer(function HandoffNotice({
+  root,
+  currentSessionId,
+  currentIntegration,
+}: {
+  root: RootStore;
+  currentSessionId: string;
+  currentIntegration: string;
+}) {
+  const identity = useIntegrationIdentity(root.sidebarStore.integrations, currentIntegration);
+  return (
+    <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-xl border border-hairline bg-background px-4 py-3 text-sm text-muted-foreground">
+      <span>
+        This session was handed off to{" "}
+        {identity?.name ?? (currentIntegration === "pi" ? "Pi" : currentIntegration)}.
+      </span>
+      <button
+        type="button"
+        className="text-accent hover:underline"
+        onClick={() => void root.navigationStore.openSession(currentSessionId)}
+      >
+        Open current session →
+      </button>
+    </div>
+  );
+});
+
 // Local to the composer: not a delivered message or an admitted queue entry.
 const DictationSubmission = observer(function DictationSubmission({ store }: { store: ChatStore }) {
   const status = store.dictationSubmissionStatus;
@@ -220,7 +248,9 @@ export const Chat = observer(function Chat({
   const composerFocusRef = useRef<ComposerFocusHandle>(null);
   const composerMenuRef = useRef<ComposerMenuHandle>(null);
   const [bottomNavigation, setBottomNavigation] = useState<TranscriptBottomNavigation>();
-  const composerVisible = store.composerVisible;
+  const handoff = root?.sessionCatalogStore.handoffTarget(store.id);
+  const composerVisible = store.composerVisible && !handoff;
+  const dockVisible = composerVisible || Boolean(handoff);
   useLayoutEffect(
     () => (composerVisible ? store.retainComposer() : undefined),
     [composerVisible, store],
@@ -296,7 +326,7 @@ export const Chat = observer(function Chat({
       "ResizeObserver" in globalThis ? new globalThis.ResizeObserver(updateInset) : undefined;
     resizeObserver?.observe(dock);
     return () => resizeObserver?.disconnect();
-  }, [composerVisible, embedded]);
+  }, [dockVisible, embedded]);
   // Stepping through Recents leaves focus beside a written draft so arrows keep navigating.
   // Typing there continues the draft, as if its input had been focused.
   const continueParkedDraft = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -346,7 +376,7 @@ export const Chat = observer(function Chat({
   };
   const composerAnnotations = composerVisible ? store.annotations : [];
   const composerAttachments = composerVisible ? store.attachments : [];
-  const composer = composerVisible && (
+  const composer = dockVisible && (
     <div
       ref={composerDockRef}
       data-slot="composer-dock"
@@ -369,170 +399,173 @@ export const Chat = observer(function Chat({
           embedded ? "max-w-[54.25rem]" : "max-w-[57.25rem]",
         )}
       >
-        <DictationSubmission store={store} />
-        <ChatComposer
-          className={embedded ? "chat-embedded-workbench-composer" : undefined}
-          configuration={composerConfiguration}
-          header={composerHeader ?? <IncomingMessagesBar store={store} />}
-          onSubmit={(event) => {
-            event.preventDefault();
-            void submitMessage();
-          }}
-          input={
-            <ChatComposerInput
-              key={store.id}
-              store={store}
-              inputRef={composerInputRef}
-              focusRef={composerFocusRef}
-              menuRef={composerMenuRef}
-              focusEnabled={composerFocusEnabled}
-              parkFocusWhileDictating={parkComposerFocusWhileDictating}
-              onSubmit={submitMessage}
-            />
-          }
-          toolbarSeparated={false}
-          toolbarOverride={
-            recordedDictation?.targetId === store.id && (
-              <RecordingBar dictation={recordedDictation} />
-            )
-          }
-          leadingAccessory={composerLeadingAccessory?.content}
-          leadingAccessoryVisible={composerLeadingAccessory?.visible}
-          toolbarLeading={
-            <>
-              {store.conversationMode && (
-                <ChatConversationControls
-                  conversation={store.conversationMode.workflow}
-                  target={store.conversationMode.target}
-                />
-              )}
-              {store.conversationMode?.workflow.enabled && composerConfiguration && (
-                <div className="mx-0.5 h-4 w-px bg-border/60" aria-hidden="true" />
-              )}
-            </>
-          }
-          toolbarActions={
-            <>
-              {showContextUsage &&
-                (store.contextInspector ? (
-                  <ContextInspector store={store.contextInspector} usage />
-                ) : (
-                  <Usage store={store} />
-                ))}
-              {composerVisible &&
-                (store.composerConfiguration ||
-                  store.sessionReferencePicker ||
-                  store.canMoveDraft) && (
-                  <PhoneActionsButton
-                    label="Message options"
-                    onOpen={(x, y) => composerMenuRef.current?.(x, y)}
+        {handoff && root && <HandoffNotice root={root} {...handoff} />}
+        {composerVisible && <DictationSubmission store={store} />}
+        {composerVisible && (
+          <ChatComposer
+            className={embedded ? "chat-embedded-workbench-composer" : undefined}
+            configuration={composerConfiguration}
+            header={composerHeader ?? <IncomingMessagesBar store={store} />}
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submitMessage();
+            }}
+            input={
+              <ChatComposerInput
+                key={store.id}
+                store={store}
+                inputRef={composerInputRef}
+                focusRef={composerFocusRef}
+                menuRef={composerMenuRef}
+                focusEnabled={composerFocusEnabled}
+                parkFocusWhileDictating={parkComposerFocusWhileDictating}
+                onSubmit={submitMessage}
+              />
+            }
+            toolbarSeparated={false}
+            toolbarOverride={
+              recordedDictation?.targetId === store.id && (
+                <RecordingBar dictation={recordedDictation} />
+              )
+            }
+            leadingAccessory={composerLeadingAccessory?.content}
+            leadingAccessoryVisible={composerLeadingAccessory?.visible}
+            toolbarLeading={
+              <>
+                {store.conversationMode && (
+                  <ChatConversationControls
+                    conversation={store.conversationMode.workflow}
+                    target={store.conversationMode.target}
                   />
                 )}
-              {recordedDictation && (
-                <RecordingButton
-                  dictation={recordedDictation}
-                  targetId={store.id}
-                  target={() => chatRecordingTarget(store)}
-                  onOpenRecording={(id) =>
-                    void root?.navigationStore.openSessionLink(id).catch((error: unknown) =>
-                      root.toastStore.show({
-                        tone: "error",
-                        title: "Could not open the chat",
-                        message: error instanceof Error ? error.message : String(error),
-                      }),
-                    )
-                  }
-                />
-              )}
-              <ChatSubmitAction store={store} />
-            </>
-          }
-        >
-          <QueuedPrompts store={store} />
-          {store.conversationMode && (
-            <VoiceStopNotice
-              conversation={store.conversationMode.workflow}
-              target={store.conversationMode.target}
-            />
-          )}
-          {store.sendStalled && (
-            <div
-              className="flex items-center gap-2 px-2 pb-2 text-xs text-muted-foreground"
-              role="status"
-            >
-              Still sending…
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-6 px-2 font-normal"
-                onClick={() => store.cancelStalledSend()}
-              >
-                Cancel
-              </Button>
-            </div>
-          )}
-          <SubmitProblemNotice store={store} />
-          {recordedDictation && (
-            <RecordingNotice dictation={recordedDictation} targetId={store.id} />
-          )}
-          {composerContent}
-          {(composerAnnotations.length > 0 ||
-            composerAttachments.some((attachment) => attachment.kind !== "annotation")) && (
-            <div
-              className={cn(
-                "flex flex-wrap items-start gap-2",
-                composerAnnotations.length > 0 ? "px-2 pt-2" : "px-1.5 pb-1.5 pt-0.5",
-                composerAnnotations.length > 0 &&
-                  composerLeadingAccessory?.content &&
-                  "pl-12 @4xl/composer-dock:pl-2",
-              )}
-            >
-              <AnnotationSummary
-                annotations={composerAnnotations}
-                onRemove={(id) => store.removeAnnotation(id)}
+                {store.conversationMode?.workflow.enabled && composerConfiguration && (
+                  <div className="mx-0.5 h-4 w-px bg-border/60" aria-hidden="true" />
+                )}
+              </>
+            }
+            toolbarActions={
+              <>
+                {showContextUsage &&
+                  (store.contextInspector ? (
+                    <ContextInspector store={store.contextInspector} usage />
+                  ) : (
+                    <Usage store={store} />
+                  ))}
+                {composerVisible &&
+                  (store.composerConfiguration ||
+                    store.sessionReferencePicker ||
+                    store.canMoveDraft) && (
+                    <PhoneActionsButton
+                      label="Message options"
+                      onOpen={(x, y) => composerMenuRef.current?.(x, y)}
+                    />
+                  )}
+                {recordedDictation && (
+                  <RecordingButton
+                    dictation={recordedDictation}
+                    targetId={store.id}
+                    target={() => chatRecordingTarget(store)}
+                    onOpenRecording={(id) =>
+                      void root?.navigationStore.openSessionLink(id).catch((error: unknown) =>
+                        root.toastStore.show({
+                          tone: "error",
+                          title: "Could not open the chat",
+                          message: error instanceof Error ? error.message : String(error),
+                        }),
+                      )
+                    }
+                  />
+                )}
+                <ChatSubmitAction store={store} />
+              </>
+            }
+          >
+            <QueuedPrompts store={store} />
+            {store.conversationMode && (
+              <VoiceStopNotice
+                conversation={store.conversationMode.workflow}
+                target={store.conversationMode.target}
               />
-              {composerAttachments.map((attachment, index) =>
-                attachment.kind === "annotation" ? null : attachment.kind === "source" ? (
-                  <SourceAttachment
-                    key={`${attachment.kind}-${attachment.name}-${index}`}
-                    attachment={attachment}
-                    presentation="attachment"
-                    onOpen={transcriptBehavior?.openSourceLocation}
-                    onRemove={() => store.removeAttachment(index)}
-                  />
-                ) : attachment.kind === "text" ? (
-                  <TextAttachment
-                    key={`text-${index}`}
-                    name={attachment.name}
-                    text={attachment.text}
-                    onRemove={() => store.removeAttachment(index)}
-                  />
-                ) : attachment.kind === "widget-item" ? (
-                  <WidgetItemAttachment
-                    key={`widget-item-${attachment.widget.lineageId}-${attachment.itemId}`}
-                    item={attachment}
-                    onRemove={() => store.removeAttachment(index)}
-                  />
-                ) : attachment.kind === "image" ? (
-                  <ImagePreview
-                    key={`${attachment.kind}-${attachment.name}-${index}`}
-                    src={`data:${attachment.mimeType};base64,${attachment.data}`}
-                    alt={attachment.name}
-                    presentation="attachment"
-                    onRemove={() => store.removeAttachment(index)}
-                  />
-                ) : (
-                  <AttachmentTile
-                    key={`${attachment.kind}-${attachment.name}-${index}`}
-                    name={attachment.name}
-                    onRemove={() => store.removeAttachment(index)}
-                  />
-                ),
-              )}
-            </div>
-          )}
-        </ChatComposer>
+            )}
+            {store.sendStalled && (
+              <div
+                className="flex items-center gap-2 px-2 pb-2 text-xs text-muted-foreground"
+                role="status"
+              >
+                Still sending…
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 px-2 font-normal"
+                  onClick={() => store.cancelStalledSend()}
+                >
+                  Cancel
+                </Button>
+              </div>
+            )}
+            <SubmitProblemNotice store={store} />
+            {recordedDictation && (
+              <RecordingNotice dictation={recordedDictation} targetId={store.id} />
+            )}
+            {composerContent}
+            {(composerAnnotations.length > 0 ||
+              composerAttachments.some((attachment) => attachment.kind !== "annotation")) && (
+              <div
+                className={cn(
+                  "flex flex-wrap items-start gap-2",
+                  composerAnnotations.length > 0 ? "px-2 pt-2" : "px-1.5 pb-1.5 pt-0.5",
+                  composerAnnotations.length > 0 &&
+                    composerLeadingAccessory?.content &&
+                    "pl-12 @4xl/composer-dock:pl-2",
+                )}
+              >
+                <AnnotationSummary
+                  annotations={composerAnnotations}
+                  onRemove={(id) => store.removeAnnotation(id)}
+                />
+                {composerAttachments.map((attachment, index) =>
+                  attachment.kind === "annotation" ? null : attachment.kind === "source" ? (
+                    <SourceAttachment
+                      key={`${attachment.kind}-${attachment.name}-${index}`}
+                      attachment={attachment}
+                      presentation="attachment"
+                      onOpen={transcriptBehavior?.openSourceLocation}
+                      onRemove={() => store.removeAttachment(index)}
+                    />
+                  ) : attachment.kind === "text" ? (
+                    <TextAttachment
+                      key={`text-${index}`}
+                      name={attachment.name}
+                      text={attachment.text}
+                      onRemove={() => store.removeAttachment(index)}
+                    />
+                  ) : attachment.kind === "widget-item" ? (
+                    <WidgetItemAttachment
+                      key={`widget-item-${attachment.widget.lineageId}-${attachment.itemId}`}
+                      item={attachment}
+                      onRemove={() => store.removeAttachment(index)}
+                    />
+                  ) : attachment.kind === "image" ? (
+                    <ImagePreview
+                      key={`${attachment.kind}-${attachment.name}-${index}`}
+                      src={`data:${attachment.mimeType};base64,${attachment.data}`}
+                      alt={attachment.name}
+                      presentation="attachment"
+                      onRemove={() => store.removeAttachment(index)}
+                    />
+                  ) : (
+                    <AttachmentTile
+                      key={`${attachment.kind}-${attachment.name}-${index}`}
+                      name={attachment.name}
+                      onRemove={() => store.removeAttachment(index)}
+                    />
+                  ),
+                )}
+              </div>
+            )}
+          </ChatComposer>
+        )}
         {bottomNavigation?.conversationId === store.id && (
           <IconButton
             tooltip="Scroll to bottom"

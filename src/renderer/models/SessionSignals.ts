@@ -23,6 +23,14 @@ export class SessionSignals extends Model {
     return new Map(this.sessions.map((session) => [session.sessionId, session]));
   }
 
+  @computed
+  get successors() {
+    const index = new Map<string, ProjectSessionSignal>();
+    for (const session of this.sessions)
+      if (session.handoffFrom) index.set(session.handoffFrom, session);
+    return index;
+  }
+
   find(sessionId: string) {
     return this.byId.get(sessionId);
   }

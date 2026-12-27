@@ -47,6 +47,12 @@ export interface SessionListItemProps {
   /** What the session runs on. Pi sessions have none, so an icon always means an integration. */
   integration?: IntegrationIdentity;
   integrationUnavailable?: boolean;
+  handoff?: {
+    hasOlder: boolean;
+    previousIndex?: number;
+    showCurrent: boolean;
+    integration?: string;
+  };
   /** Advisory to-do association; never replaces actual selection. */
   associated?: boolean;
   resolved: boolean;
@@ -145,6 +151,7 @@ export const SessionListItem = observer(function SessionListItem({
   revealWhenSelected = false,
   integration,
   integrationUnavailable,
+  handoff,
   associated = false,
   resolved,
   activity,
@@ -187,7 +194,7 @@ export const SessionListItem = observer(function SessionListItem({
   const indentFamilyChild = isFamilyChild && session.familyDepth !== 0;
   // Status badges include inherited and projected activity. Only the backend can
   // distinguish an executing turn from queued input at the point of Resolve.
-  const canResolve = !isFamilyChild && Boolean(onResolve) && !phoneMenu;
+  const canResolve = !handoff?.previousIndex && !isFamilyChild && Boolean(onResolve) && !phoneMenu;
   const familyResolveHint =
     !resolved && (isFamilyParent || session.familyParentSessionId === session.sessionId)
       ? "Resolve this family when no session is working. Pending inputs won’t run on restore."
@@ -207,7 +214,7 @@ export const SessionListItem = observer(function SessionListItem({
   const titleSource =
     source?.kind === "project" && source.placement === "title" ? source : undefined;
   const hasDescription = Boolean(
-    integration || (source && !titleSource) || hasActivityTime || branch || hasStats,
+    handoff || integration || (source && !titleSource) || hasActivityTime || branch || hasStats,
   );
   return (
     <div
@@ -244,7 +251,7 @@ export const SessionListItem = observer(function SessionListItem({
         selected && canResolve && "has-session-action",
       )}
     >
-      {!renameInput && (
+      {(!renameInput || handoff) && (
         <div
           data-slot="session-leading"
           className={cn(
@@ -273,7 +280,24 @@ export const SessionListItem = observer(function SessionListItem({
               <ChevronIcon />
             </IconButton>
           )}
-          {avatarsEnabled && canSetLabels ? (
+          {handoff ? (
+            <span
+              aria-hidden="true"
+              data-slot="handoff-rail"
+              className="grid h-full col-end-[-1] grid-rows-[1fr_8px_1fr] justify-items-center text-muted-foreground/85"
+            >
+              {handoff.previousIndex && <span className="row-start-1 w-px bg-current opacity-55" />}
+              <span
+                className={cn(
+                  "row-start-2 size-2",
+                  handoff.previousIndex
+                    ? "rounded-full border border-current"
+                    : "rounded-[2px] bg-current",
+                )}
+              />
+              {handoff.hasOlder && <span className="row-start-3 w-px bg-current opacity-55" />}
+            </span>
+          ) : avatarsEnabled && canSetLabels ? (
             <AvatarLabelPicker
               variant={avatarVariant}
               interaction={avatarInteraction}
@@ -307,6 +331,9 @@ export const SessionListItem = observer(function SessionListItem({
           className={cn(
             "session-row col-start-2 h-full bg-transparent py-1.5 hover:bg-transparent [&>button]:h-full",
             focusMode && "py-2 text-sm",
+            handoff?.previousIndex &&
+              !selected &&
+              "opacity-80 group-hover/session:opacity-100 group-focus-within/session:opacity-100",
           )}
           active={selected}
           onClick={() => onOpen(session.sessionId)}
@@ -347,10 +374,20 @@ export const SessionListItem = observer(function SessionListItem({
                 className={cn(
                   "flex w-full min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-xs font-normal leading-none",
                   focusMode && "text-xs leading-tight",
+                  handoff && "gap-1",
                   selected ? "text-sidebar-selection-foreground/80" : "text-muted-foreground/80",
                 )}
               >
                 {integration && <IntegrationIcon integration={integration} className="size-3.5" />}
+                {handoff && (
+                  <span className="truncate">
+                    {integration?.name ??
+                      (handoff.integration && handoff.integration !== "pi"
+                        ? handoff.integration
+                        : "Pi")}
+                    {hasActivityTime && " ·"}
+                  </span>
+                )}
                 {hasActivityTime && (
                   <SessionActivityTime
                     modifiedAt={session.modifiedAt}
@@ -361,6 +398,11 @@ export const SessionListItem = observer(function SessionListItem({
                     focusMode={focusMode}
                   />
                 )}
+                {handoff?.previousIndex ? (
+                  <span>· #{handoff.previousIndex}</span>
+                ) : handoff?.showCurrent ? (
+                  <span>· Current</span>
+                ) : null}
                 {hasStats && <ContributionStatsText stats={contributionStats} />}
                 {branch && (
                   <>

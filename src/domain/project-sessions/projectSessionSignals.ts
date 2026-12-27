@@ -46,6 +46,7 @@ const signalFor = Effect.fn("ProjectSessions.signalFor")(function* (
   return {
     sessionId,
     ...(binding ? { integration: binding.integration } : null),
+    ...(binding?.handoffFrom ? { handoffFrom: binding.handoffFrom } : null),
     ...(webUrl ? { webUrl } : null),
     purpose: sessionPurpose(families, sessionId),
     projectPath: location.projectPath,

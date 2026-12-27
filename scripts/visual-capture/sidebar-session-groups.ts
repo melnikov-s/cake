@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { agent } from "./integration-icons.ts";
+import { recoveryRecordFileName } from "../../src/services/storage/internal/recoveryRecordFiles";
 import { mkdir, utimes, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, type Page } from "@playwright/test";
@@ -15,6 +18,8 @@ interface FixtureSession {
   readonly unread?: boolean;
   readonly resolved?: boolean;
   readonly parentId?: string;
+  readonly handoffFrom?: string;
+  readonly integration?: string;
 }
 
 const id = (index: number) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
@@ -43,6 +48,42 @@ const delegatedSessions: FixtureSession[] = [
     unread: true,
   },
   { id: id(13), title: "Investigate flaky test", kind: "delegated", date: "2026-02-04" },
+];
+
+const linkedSessions: FixtureSession[] = [
+  { id: id(51), title: "Sidebar spacing", kind: "user", date: "2026-02-01" },
+  { id: id(52), title: "Mobile layout", kind: "user", date: "2026-02-02" },
+  {
+    id: id(53),
+    title: "Mobile layout",
+    kind: "user",
+    date: "2026-02-03",
+    integration: "aquifer",
+    handoffFrom: id(52),
+  },
+  {
+    id: id(54),
+    title: "Fix iPhone sign-in",
+    kind: "delegated",
+    date: "2026-02-04",
+    integration: "aquifer",
+  },
+  {
+    id: id(55),
+    title: "Fix iPhone sign-in",
+    kind: "delegated",
+    date: "2026-02-05",
+    handoffFrom: id(54),
+  },
+  {
+    id: id(56),
+    title: "Fix iPhone sign-in",
+    kind: "delegated",
+    date: "2026-02-06",
+    integration: "notes",
+    handoffFrom: id(55),
+  },
+  { id: id(57), title: "Update empty states", kind: "delegated", date: "2026-02-01" },
 ];
 
 const longTitles = [
@@ -75,18 +116,21 @@ function sessionDirectory(root: string, project: string) {
 
 /** Actual Sessions groups, with persisted purpose metadata and on-demand archive rows. */
 function createScenario(
-  variant: "delegated" | "user" | "mixed" | "families" | "long",
+  variant: "delegated" | "user" | "mixed" | "families" | "long" | "handoffs",
   states: readonly string[],
 ): VisualCaptureScenario {
   const long = variant === "long";
   const archived = long ? longSessions("user", 900, 12, true) : resolvedSessions;
-  const active = long
-    ? [...userSessions, ...longSessions("delegated", 1000, 45)]
-    : variant === "delegated"
-      ? delegatedSessions
-      : variant === "user"
-        ? userSessions
-        : [...userSessions, ...delegatedSessions];
+  const linked = variant === "handoffs";
+  const active = linked
+    ? linkedSessions
+    : long
+      ? [...userSessions, ...longSessions("delegated", 1000, 45)]
+      : variant === "delegated"
+        ? delegatedSessions
+        : variant === "user"
+          ? userSessions
+          : [...userSessions, ...delegatedSessions];
   const selected = active.find((session) => session.kind === "user" && !session.unread);
   const families = variant === "families";
   const mixed = variant === "mixed" || families;
@@ -161,16 +205,36 @@ function createScenario(
         : [];
   return {
     name: `sidebar-session-groups-${variant}`,
-    description: long
-      ? "Groups with more than 40 sessions: Show more ends each group, above Resolved sessions"
-      : families
-        ? "Cross-project My Sessions with nested families, no paging, and the shared Resolve action"
-        : mixed
-          ? "Sessions navigator with My sessions, Delegated and Resolved headers and counts"
-          : `Sessions navigator with only ${variant} sessions, without the empty section`,
+    description: linked
+      ? "Handoff peers, previous transcript and navigation to the current session"
+      : long
+        ? "Groups with more than 40 sessions: Show more ends each group, above Resolved sessions"
+        : families
+          ? "Cross-project My Sessions with nested families, no paging, and the shared Resolve action"
+          : mixed
+            ? "Sessions navigator with My sessions, Delegated and Resolved headers and counts"
+            : `Sessions navigator with only ${variant} sessions, without the empty section`,
     states,
     async seed(paths, theme) {
       const state = join(paths.cakeHome, "state");
+      if (linked) {
+        for (const directory of ["integrations", "integration-approvals", "session-bindings"])
+          await mkdir(join(state, directory), { recursive: true });
+        for (const { id, source } of [
+          agent("aquifer", "Aquifer", 'icon: "lake",'),
+          agent("notes", "Notes", 'icon: "river",'),
+        ]) {
+          await writeFile(join(state, "integrations", id + ".ts"), source);
+          await writeFile(
+            join(state, "integration-approvals", id + ".json"),
+            JSON.stringify({
+              version: 1,
+              path: "/Users/you/agents/" + id + ".ts",
+              fingerprint: createHash("sha256").update(source).digest("hex"),
+            }),
+          );
+        }
+      }
       const projects = [
         {
           path: paths.project,
@@ -262,10 +326,31 @@ function createScenario(
             join(paths.cakeHome, "pi", session.resolved ? "resolved-sessions" : "sessions"),
             session.path,
           );
+          if (session.integration || session.handoffFrom) {
+            await writeFile(
+              join(state, "session-bindings", recoveryRecordFileName(session.id)),
+              JSON.stringify({
+                version: 1,
+                data: {
+                  sessionId: session.id,
+                  integration: session.integration ?? "pi",
+                  nativeRef: session.id,
+                  workingDirectory: session.path,
+                  sessionDirectory: resolve(paths.cakeHome, "pi", "sessions"),
+                  createdAt: Date.parse(timestamp),
+                  modifiedAt: Date.parse(timestamp),
+                  name: session.title,
+                  messageCount: 2,
+                  handoffFrom: session.handoffFrom,
+                },
+              }),
+            );
+            if (session.integration) return;
+          }
           await mkdir(directory, { recursive: true });
           const file = join(directory, `${session.date}T00-00-00-000Z_${session.id}.jsonl`);
           await writeFile(file, entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
-          if (session.resolved || families || long) {
+          if (session.resolved || families || long || linked) {
             const date = new Date(timestamp);
             await utimes(file, date, date);
           }
@@ -281,6 +366,27 @@ function createScenario(
         name: "Open Project Chat for visual-capture-project",
         exact: true,
       });
+      if (linked) {
+        await projectChat.click();
+        await workspaceTab(/^Project Sessions,/).click();
+        const row = (i: number) =>
+          list.locator(`[data-slot="conversation-navigator-row"][data-session-id="${id(i)}"]`);
+        await expect(list.locator('[data-slot="handoff-rail"]')).toHaveCount(5);
+        await row(54).getByText("Fix iPhone sign-in").click();
+        const jump = page.getByRole("button", { name: "Open current session →" });
+        await expect(jump).toBeVisible();
+        await expect(page.getByText(/Next is the rollout/)).toBeVisible();
+        if (state === "current") {
+          await jump.click();
+          await expect(row(56)).toHaveAttribute("data-navigation-active", "true");
+          await expect(jump).toHaveCount(0);
+          await expect(page.locator(".workbench-composer").first()).toBeVisible();
+          await expect(page.getByText(/Next is the rollout/)).toBeVisible();
+          await expect(page.getByText("Could not open session")).toHaveCount(0);
+        }
+        await page.mouse.move(1, 1);
+        return;
+      }
       if (mixed && state !== "my-sessions-narrow")
         await page.getByRole("separator", { name: "Resize Workspace", exact: true }).press("End");
       if (state === "global-sessions") {
@@ -471,9 +577,11 @@ function createScenario(
       await page.mouse.move(1, 1);
     },
     region: (page, state) =>
-      state === "my-sessions-narrow"
-        ? page.getByRole("complementary", { name: "Current conversation companion" })
-        : page.locator('[data-slot="workspace-navigator"]'),
+      linked && state !== "sidebar"
+        ? page.locator("body")
+        : state === "my-sessions-narrow"
+          ? page.getByRole("complementary", { name: "Current conversation companion" })
+          : page.locator('[data-slot="workspace-navigator"]'),
   };
 }
 
@@ -537,6 +645,7 @@ export const seedLongSessionGroups = longScenario.seed;
 
 export const sidebarSessionGroupsScenarios: VisualCaptureScenario[] = [
   longScenario,
+  createScenario("handoffs", ["sidebar", "previous", "current"]),
   createScenario("delegated", ["default"]),
   createScenario("user", ["default", "last-resolved"]),
   createScenario("families", [

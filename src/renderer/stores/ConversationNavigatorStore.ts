@@ -349,7 +349,12 @@ export class ConversationNavigatorStore extends Store<{
     const catalog = this.props.catalog;
     const projects = new Set(this.projectPaths);
     const sessions = catalog.visibleBackgroundSessions.filter((session) => {
-      if (!projects.has(session.projectPath) || session.resolved) return false;
+      if (
+        !projects.has(session.projectPath) ||
+        session.resolved ||
+        catalog.hasSuccessor(session.sessionId)
+      )
+        return false;
       // A turn can be running before there is a row, unless a pending submission
       // (or an already listed summary) represents it in the catalog.
       if ("awaitingTranscript" in session && session.awaitingTranscript)
@@ -384,6 +389,10 @@ export class ConversationNavigatorStore extends Store<{
         (session) => session.unread && this.props.catalog.isUserSession(session.sessionId),
       ).length,
     };
+  }
+
+  get selectedHandoff() {
+    return this.selectedSession?.handoff;
   }
 
   get selectedKey(): string | undefined {
@@ -732,7 +741,12 @@ export class ConversationNavigatorStore extends Store<{
           if (matching && !matching.has(node.key)) return [];
           const id = node.target.sessionId;
           const session = this.props.catalog.find(id);
-          if (!session) return [];
+          if (!session || (session.handoff && session.handoff.currentSessionId !== id)) return [];
+          const previous = session.handoff
+            ? this.props.sessionList
+                .previousSessions(path, id)
+                .map((peer) => tree.byKey.get(conversationNavigationKey(peer.sessionId))!)
+            : [];
           // Only work is inherited. Completion recency and unread belong to the top-level row.
           const unread =
             this.props.catalog.isUserSession(id) &&
@@ -744,7 +758,7 @@ export class ConversationNavigatorStore extends Store<{
           const time =
             (!working && "lastCompletedAt" in session ? session.lastCompletedAt : undefined) ??
             (Number.isFinite(modifiedAt) ? modifiedAt : -Infinity);
-          return [{ node, rank, time, matching }];
+          return [{ node, previous, rank, time, matching }];
         });
       })
       .sort((a, b) => a.rank - b.rank || b.time - a.time || a.node.key.localeCompare(b.node.key));
@@ -763,7 +777,10 @@ export class ConversationNavigatorStore extends Store<{
       if (node.children.length && this.isExpanded(undefined, node.key, true))
         for (const child of node.children) visit(child, depth + 1, matching);
     };
-    for (const { node, matching } of this.rankedMySessions) visit(node, 0, matching);
+    for (const { node, previous, matching } of this.rankedMySessions) {
+      visit(node, 0, matching);
+      for (const peer of previous) visit(peer, 0, matching);
+    }
     return rows;
   }
 

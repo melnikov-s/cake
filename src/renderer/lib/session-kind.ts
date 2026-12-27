@@ -19,11 +19,15 @@ export function classifyActiveFamilies(
   sessions: readonly {
     sessionId: string;
     familyParentSessionId?: string;
+    handoff?: { currentSessionId: string };
     purpose?: "user" | "delegated";
   }[],
 ): ActiveSessionFamilies {
   const parents = new Map(
-    sessions.map((session) => [session.sessionId, session.familyParentSessionId]),
+    sessions.map((session) => [
+      session.sessionId,
+      session.handoff?.currentSessionId ?? session.familyParentSessionId,
+    ]),
   );
   const roots = sessions.map(({ sessionId }) => {
     let root = sessionId;

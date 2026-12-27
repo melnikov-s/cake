@@ -13,6 +13,7 @@ import { ClientContext } from "./context/ClientContext";
 import { applySessionCatalogGroupUpdate } from "../reducers/CatalogReducer";
 
 export interface PendingSessionSummary {
+  handoff?: never;
   integration?: string;
   integrationUnavailable?: boolean;
   remoteWorkspace?: boolean;
@@ -177,6 +178,25 @@ export class SessionCatalogStore extends Store<{
 
   get backgroundSignalsLoaded() {
     return this.props.model.signals.loaded;
+  }
+
+  /** A handoff can arrive while the Project Sessions list isn't being observed. */
+  handoffTarget(sessionId: string) {
+    const summary = this.find(sessionId)?.handoff;
+    let currentSessionId = summary?.currentSessionId ?? sessionId;
+    let currentIntegration = summary?.currentIntegration ?? "pi";
+    const successors = this.props.model.signals.successors;
+    for (let remaining = successors.size; remaining > 0; remaining--) {
+      const next = successors.get(currentSessionId);
+      if (!next) break;
+      currentSessionId = next.sessionId;
+      currentIntegration = next.integration ?? "pi";
+    }
+    return currentSessionId === sessionId ? undefined : { currentSessionId, currentIntegration };
+  }
+
+  hasSuccessor(sessionId: string) {
+    return this.props.model.signals.successors.has(sessionId);
   }
 
   get integrations() {

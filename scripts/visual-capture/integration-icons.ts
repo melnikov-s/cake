@@ -8,7 +8,7 @@ import type { VisualCaptureScenario } from "./scenarios";
 import { recoveryRecordFileName } from "../../src/services/storage/internal/recoveryRecordFiles";
 
 /** Offline agents. Only Aquifer declares an icon; Notes shows what happens without one. */
-const agent = (id: string, name: string, members: string) => ({
+export const agent = (id: string, name: string, members: string) => ({
   id,
   source: `const snapshot = { messages: [
   { role: "user", id: "question", text: "Where did we leave off?" },

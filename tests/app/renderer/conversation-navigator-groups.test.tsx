@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { applySnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { Chat } from "../../../src/renderer/components/chat";
 import { ConversationNavigator } from "../../../src/renderer/components/conversation-navigator";
 import { defaultProjectSettings } from "../../../src/contracts/application/application-data";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
@@ -154,6 +155,94 @@ function renderGroups(sessions: SessionSummaryFixture[], resolvedTotal?: number,
 afterEach(cleanup);
 
 describe("Conversation navigator session groups", () => {
+  it("projects an incoming handoff while list summaries are stale", async () => {
+    const sessions = [mine("original"), mine("middle"), mine("latest")];
+    using view = renderGroups(sessions, undefined, false);
+    const { root, models } = view.fixture;
+    const old = root.sessionRegistry.findSession("original")!;
+    const chat = render(
+      <StoreProvider store={root}>
+        <Chat store={old.conversationSessionStore.chatStore} />
+      </StoreProvider>,
+    );
+    try {
+      act(() =>
+        applySnapshot(models.sessionCatalog.signals, {
+          loaded: true,
+          sessions: sessions.map((session, index) => ({
+            sessionId: session.sessionId,
+            projectPath,
+            workingDirectory: projectPath,
+            running: false,
+            unread: false,
+            handoffFrom: sessions[index - 1]?.sessionId,
+          })),
+        }),
+      );
+      expect(root.conversationNavigatorStore.mySessionsTotal).toBe(1);
+      await view.user.click(screen.getByRole("button", { name: "Open current session →" }));
+      await waitFor(() => expect(view.selected()).toBe("latest"));
+    } finally {
+      chat.unmount();
+    }
+  });
+
+  it("keeps handoff peers together by latest session, with read-only navigation directly to current", async () => {
+    const handoff = (currentSessionId: string, index: number, count: number) => ({
+      currentSessionId,
+      index,
+      count,
+      currentIntegration: "pi",
+    });
+    using view = renderGroups(
+      [
+        mine("first", { handoff: handoff("current", 1, 3) }),
+        delegated("old-work", { handoff: handoff("work", 1, 2) }),
+        mine("current", { handoff: handoff("current", 3, 3) }),
+        mine("other"),
+        delegated("work", { handoff: handoff("work", 2, 2) }),
+        mine("second", { handoff: handoff("current", 2, 3) }),
+      ],
+      undefined,
+      false,
+    );
+    expect(view.count("My Sessions")).toBe("2");
+    expect(view.count("Delegated")).toBe("1");
+    const ids = view.sessionIds();
+    expect(ids.slice(ids.indexOf("current"), ids.indexOf("current") + 3)).toEqual([
+      "current",
+      "second",
+      "first",
+    ]);
+    expect(ids.slice(-2)).toEqual(["work", "old-work"]);
+    const { root } = view.fixture;
+    const mineRows = root.conversationNavigatorStore.mySessionsRows.map(
+      (row) => row.node.target.sessionId,
+    );
+    expect(mineRows.slice(mineRows.indexOf("current"), mineRows.indexOf("current") + 3)).toEqual([
+      "current",
+      "second",
+      "first",
+    ]);
+    await view.user.click(screen.getByText("first"));
+    await waitFor(() => expect(view.selected()).toBe("first"));
+    const old = root.sessionRegistry.findSession("first")!;
+    const chat = render(
+      <StoreProvider store={root}>
+        <Chat store={old.conversationSessionStore.chatStore} />
+      </StoreProvider>,
+    );
+    try {
+      expect(screen.getByText("This session was handed off to Pi.")).toBeDefined();
+      expect(chat.queryByRole("textbox")).toBeNull();
+      await view.user.click(screen.getByRole("button", { name: "Open current session →" }));
+      await waitFor(() => expect(view.selected()).toBe("current"));
+    } finally {
+      chat.unmount();
+    }
+    await view.user.type(screen.getByRole("searchbox", { name: "Search sessions" }), "second");
+    expect(view.sessionIds()).toEqual(["current", "second", "first"]);
+  });
   it.each([false, true])(
     "keeps a My session's delegated descendants in My sessions (global=%s)",
     async (global) => {

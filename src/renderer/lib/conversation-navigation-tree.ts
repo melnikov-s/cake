@@ -30,6 +30,7 @@ export interface ConversationNavigationEntry {
   readonly target: ConversationNavigationTarget;
 }
 export interface ConversationNavigationNode extends ConversationNavigationEntry {
+  readonly handoff?: ProjectSessionSummary["handoff"];
   readonly label:
     | "Project Chat"
     | "Cake Chat"
@@ -64,6 +65,7 @@ export interface ConversationNavigationInput {
     | "title"
     | "projectPath"
     | "modifiedAt"
+    | "handoff"
     | "familyParentSessionId"
     | "familyChildOrder"
     | "resolved"
@@ -141,6 +143,7 @@ export function buildConversationNavigationTree(
     byKey.set(conversationNavigationKey(session.sessionId), {
       key: conversationNavigationKey(session.sessionId),
       title: session.title || "Session",
+      handoff: session.handoff,
       label: familyChild ? "Child session" : "Session",
       relationship: familyChild ? "family-child" : "grouped",
       target: { kind: "project-session", sessionId: session.sessionId },
@@ -224,5 +227,9 @@ export function matchingConversationNavigationKeys(
     )
       for (const ancestor of conversationNavigationLineage(tree, node.key)) keys.add(ancestor.key);
   }
+  // A match on any title reveals the whole handoff, including renamed peers.
+  const chains = new Set([...keys].map((key) => tree.byKey.get(key)?.handoff?.currentSessionId));
+  for (const node of tree.byKey.values())
+    if (node.handoff && chains.has(node.handoff.currentSessionId)) keys.add(node.key);
   return keys;
 }
