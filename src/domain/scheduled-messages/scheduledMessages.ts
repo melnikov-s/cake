@@ -120,7 +120,7 @@ const armedTrigger = Effect.fn("ScheduledMessages.armedTrigger")(function* (
   },
   now: number,
 ) {
-  const { condition, targetSessionId, text, model, until, repeat } = input;
+  const { condition, targetSessionId, model, until, repeat } = input;
   if (until !== undefined && Date.parse(until) <= now)
     return yield* refuse("The end must be in the future");
   if (watchedSessions(condition).some(({ sessionId }) => sessionId === targetSessionId))

@@ -197,7 +197,7 @@ describe("messages that wait for an event", () => {
     expect(within(detail).getByText("gh pr view 12 --json reviews")).toBeTruthy();
     expect(within(detail).getByText("gh: command not found")).toBeTruthy();
     expect(within(detail).getByText("/project")).toBeTruthy();
-    expect(detail.textContent).toContain("gives up");
+    expect(detail.textContent).toContain("Gives up");
     await fixture.user.click(within(detail).getByRole("button", { name: /close/i }));
     await fixture.user.click(
       screen.getByRole("button", { name: "Cancel scheduled message: Read the review" }),

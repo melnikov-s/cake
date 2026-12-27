@@ -95,13 +95,13 @@ export function describeWaitsFor(waitsFor: NonNullable<AutomationSummary["waitsF
   }
 }
 
-const ends: Record<SessionEnd, string> = {
+const ends = {
   finished: "finished",
   failed: "failed",
   stopped: "was stopped",
   resolved: "was resolved",
   gone: "was deleted",
-};
+} satisfies Record<SessionEnd, string>;
 
 /** What set a message off. */
 export function describeCause(cause: TriggerCause) {
