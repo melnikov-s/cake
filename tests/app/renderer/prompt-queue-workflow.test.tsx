@@ -743,7 +743,7 @@ describe("Prompt queue workflow", () => {
     expect(queuedTexts()).toEqual([older.text]);
     expect(cancel).not.toHaveBeenCalled();
     expect(schedule).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: /1 scheduled.*1 repeating/ })).toBeDefined();
+    expect(screen.getByRole("button", { name: "1 scheduled message" })).toBeDefined();
   });
 
   it.each(["removed", "failed admission", "scheduled provenance"] as const)(

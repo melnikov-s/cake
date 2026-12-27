@@ -876,8 +876,8 @@ test("composer Enter targets the latest manual queue item with a future repeat w
     await expect(page.getByText("Ready for queue testing.")).toBeVisible({ timeout: 20_000 });
     const input = page.getByRole("combobox", { name: "Message", exact: true });
     const queue = page.getByRole("list", { name: "Queued prompts" });
-    const schedule = queue.getByRole("group", { name: "Scheduled" });
-    const summary = schedule.getByRole("button", { name: /1 scheduled.*1 repeating/ });
+    const schedule = page.getByRole("region", { name: "Scheduled messages" });
+    const summary = page.getByRole("button", { name: "1 scheduled message" });
     const submit = async (text: string) => {
       await input.fill(text);
       await input.press("Enter");
@@ -931,12 +931,15 @@ test("composer Enter targets the latest manual queue item with a future repeat w
     expect(requests[1]).not.toContain(middle);
     expect(requests.join("\n")).not.toContain(futureRepeat.text);
     await expect(steer(older)).toBeEnabled();
+    await summary.click();
     await expect(schedule.getByRole("timer").last()).toHaveAttribute(
       "datetime",
       futureRepeat.sendAt,
     );
     expect(await fixture.readSchedule()).toBe(fixture.scheduleDocument);
 
+    await summary.click();
+    await input.focus();
     await page.keyboard.press("Enter");
     await expect(steer(older)).toBeEnabled();
     await expect(promoted(older)).toHaveCount(0);

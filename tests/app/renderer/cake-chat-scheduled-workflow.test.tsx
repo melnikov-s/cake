@@ -84,9 +84,8 @@ it("shows a Cake Chat's own recurring check-in in its pending list and cancels i
     ),
   );
 
-  // Nothing is steering or queued, so the scheduled group is expanded.
-  const group = await screen.findByRole("group", { name: "Scheduled" });
-  expect(within(group).queryByRole("button", { name: /1 scheduled/ })).toBeNull();
+  await user.click(await screen.findByRole("button", { name: "1 scheduled message" }));
+  const group = screen.getByRole("list", { name: "Scheduled messages" });
   const [row] = within(group).getAllByRole("listitem");
   expect(row?.textContent).toBe("Check the PR status and report progress.every 3min 3:00");
   expect(row?.title).toBe(
@@ -100,7 +99,9 @@ it("shows a Cake Chat's own recurring check-in in its pending list and cancels i
       name: `Cancel scheduled message: ${checkIn.text}`,
     }),
   );
-  await waitFor(() => expect(screen.queryByRole("group", { name: "Scheduled" })).toBeNull());
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "1 scheduled message" })).toBeNull(),
+  );
   expect(fixture.client.scheduledMessages.cancel).toHaveBeenCalledWith(
     checkIn.id,
     expect.objectContaining({ signal: expect.any(AbortSignal) }),

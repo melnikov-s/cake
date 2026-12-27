@@ -114,7 +114,7 @@ describe("Scheduled message workflow", () => {
     { lanes: ["steering"] },
     { lanes: ["steering", "queued"] },
   ] as const)(
-    "shows category labels only while schedules coexist with $lanes",
+    "keeps schedules separate from the $lanes queue as counts change",
     async ({ lanes }) => {
       using fixture = renderQueue([], {});
       const catalog = fixture.models.scheduledMessageCatalog(queueSessionId);
@@ -134,12 +134,13 @@ describe("Scheduled message workflow", () => {
           }),
         );
       const expectSchedulesOnly = (count: number) => {
-        const group = screen.getByRole("group", { name: "Scheduled" });
-        expect(within(group).queryByRole("button", { name: /\d+ scheduled/ })).toBeNull();
-        expect(within(group).getAllByRole("listitem")).toHaveLength(count);
+        expect(screen.queryByRole("list", { name: "Queued prompts" })).toBeNull();
         expect(
-          within(group).getAllByRole("button", { name: /^Cancel scheduled message:/ }),
-        ).toHaveLength(count);
+          screen.getByRole("button", {
+            name: count === 1 ? "1 scheduled message" : "2 scheduled messages",
+          }).ariaExpanded,
+        ).toBe("false");
+        expect(screen.queryByRole("button", { name: /^Cancel scheduled message:/ })).toBeNull();
       };
 
       expect(screen.queryByRole("list", { name: "Queued prompts" })).toBeNull();
@@ -150,25 +151,20 @@ describe("Scheduled message workflow", () => {
       const parts = lanes.map((lane, index) => queuePart(index + 1, `Message ${index}`, { lane }));
       fixture.publish(parts);
       const pending = screen.getByRole("list", { name: "Queued prompts" });
-      for (const lane of lanes) {
-        expect(
-          within(pending).getByText(lane === "queued" ? "Queued" : "Steering", { exact: true }),
-        ).toBeDefined();
-      }
-      const summary = within(pending).getByRole("button", { name: /2 scheduled/ });
-      expect(summary.ariaExpanded).toBe("false");
+      const summary = screen.getByRole("button", { name: "2 scheduled messages" });
+      expect(within(pending).getAllByRole("listitem")).toHaveLength(lanes.length);
       await fixture.user.click(summary);
       expect(summary.ariaExpanded).toBe("true");
-      await fixture.user.click(summary);
-      expect(summary.ariaExpanded).toBe("false");
-      publishSchedules([]);
-      expect(screen.queryByRole("group", { name: "Scheduled" })).toBeNull();
+      expect(screen.getAllByRole("button", { name: /^Cancel scheduled message:/ })).toHaveLength(2);
+      expect(within(pending).getAllByRole("listitem")).toHaveLength(lanes.length);
       for (const lane of lanes) {
         const heading = within(pending).queryByText(lane === "queued" ? "Queued" : "Steering", {
           exact: true,
         });
         expect(Boolean(heading)).toBe(lanes.length > 1);
       }
+      publishSchedules([]);
+      expect(screen.queryByRole("button", { name: /scheduled message/ })).toBeNull();
       publishSchedules([first, second]);
       fixture.publish([]);
       expectSchedulesOnly(2);
@@ -183,15 +179,9 @@ describe("Scheduled message workflow", () => {
     using fixture = renderScheduled();
     await fixture.user.type(screen.getByRole("combobox"), "/schedule 2m Check the build");
     await fixture.user.click(screen.getByRole("button", { name: "Send" }));
-    // With nothing steering or queued, the scheduled group sits in the pending list expanded.
-    const list = await screen.findByRole("group", { name: "Scheduled" });
-    const pendingList = screen.getByRole("list", { name: "Queued prompts" });
-    expect(within(pendingList).getAllByRole("group")).toEqual([list]);
-    expect(within(pendingList).queryByText("Steering", { exact: true })).toBeNull();
-    expect(within(pendingList).queryByText("Queued", { exact: true })).toBeNull();
-    expect(list.classList.contains("border-t")).toBe(false);
-    expect(list.classList.contains("pt-2")).toBe(false);
-    expect(within(list).queryByRole("button", { name: /1 scheduled/ })).toBeNull();
+    await fixture.user.click(await screen.findByRole("button", { name: "1 scheduled message" }));
+    const list = screen.getByRole("list", { name: "Scheduled messages" });
+    expect(screen.queryByRole("list", { name: "Queued prompts" })).toBeNull();
     expect(within(list).getByText("Check the build")).toBeDefined();
     expect(within(list).getByText("in 2:00")).toBeDefined();
     expect(screen.getByRole<HTMLTextAreaElement>("combobox").value).toBe("");
@@ -209,7 +199,9 @@ describe("Scheduled message workflow", () => {
     await fixture.user.click(
       screen.getByRole("button", { name: "Cancel scheduled message: Check the build" }),
     );
-    await waitFor(() => expect(screen.queryByRole("group", { name: "Scheduled" })).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "1 scheduled message" })).toBeNull(),
+    );
     expect(fixture.cancel).toHaveBeenCalledWith(
       messageId,
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
@@ -218,15 +210,18 @@ describe("Scheduled message workflow", () => {
 
   it("keeps a scheduled message visible after failed cancellation and lets the user retry", async () => {
     using fixture = renderScheduled({ initial: true, failFirstCancel: true });
+    await fixture.user.click(screen.getByRole("button", { name: "1 scheduled message" }));
     await fixture.user.click(
       screen.getByRole("button", { name: "Cancel scheduled message: Check the build" }),
     );
     expect(await screen.findByText("Scheduling service unavailable")).toBeDefined();
-    expect(screen.getByRole("group", { name: "Scheduled" })).toBeDefined();
+    expect(screen.getByRole("list", { name: "Scheduled messages" })).toBeDefined();
     await fixture.user.click(
       screen.getByRole("button", { name: "Cancel scheduled message: Check the build" }),
     );
-    await waitFor(() => expect(screen.queryByRole("group", { name: "Scheduled" })).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "1 scheduled message" })).toBeNull(),
+    );
     expect(screen.queryByText("Scheduling service unavailable")).toBeNull();
     expect(fixture.cancel).toHaveBeenCalledTimes(2);
   });
@@ -251,6 +246,7 @@ describe("Scheduled message workflow", () => {
     });
     const fixture = renderScheduled({ initial: true, pendingCancel: () => pending });
     try {
+      await fixture.user.click(screen.getByRole("button", { name: "1 scheduled message" }));
       await fixture.user.click(
         screen.getByRole("button", { name: "Cancel scheduled message: Check the build" }),
       );
@@ -277,14 +273,11 @@ describe("Scheduled message workflow", () => {
     act(() =>
       applyScheduledMessageUpdate(catalog, { _tag: "Snapshot", revision: 1, messages: [pending] }),
     );
-    const group = screen.getByRole("group", { name: "Scheduled" });
-    const summary = within(group).getByRole("button", { name: /1 scheduled/ });
-    expect(summary.textContent).toContain("awaiting delivery");
-    await fixture.user.click(summary);
+    await fixture.user.click(screen.getByRole("button", { name: "1 scheduled message" }));
+    const group = screen.getByRole("list", { name: "Scheduled messages" });
     expect(within(group).getByRole("listitem").textContent).toContain("Awaiting delivery");
     await act(async () => vi.advanceTimersByTime(60 * 60_000));
-    expect(summary.textContent).toContain("awaiting delivery");
-    expect(summary.textContent).not.toContain("next in");
+    expect(within(group).getByRole("timer").textContent).toBe("Awaiting delivery");
     const { pendingOccurrenceId: _, ...delivered } = pending;
     act(() =>
       applyScheduledMessageUpdate(catalog, {
@@ -296,11 +289,11 @@ describe("Scheduled message workflow", () => {
         },
       }),
     );
-    expect(summary.textContent).toContain("next in 2:00");
+    expect(within(group).getByRole("timer").textContent).toBe("in 2:00");
     expect(within(group).getByRole("listitem").textContent).not.toContain("Awaiting delivery");
   });
 
-  it("lists schedules after steering and queued items, collapsed until the user expands them", async () => {
+  it("opens schedules in due order outside both delivery lanes", async () => {
     using fixture = renderQueue(
       [
         queuePart(1, "Also check the failing lint job.", { lane: "steering" }),
@@ -335,15 +328,14 @@ describe("Scheduled message workflow", () => {
       within(pending)
         .getAllByRole("group")
         .map((group) => group.ariaLabel),
-    ).toEqual(["Steering", "Queued", "Scheduled"]);
-    const group = within(pending).getByRole("group", { name: "Scheduled" });
-    const summary = within(group).getByRole("button", { name: /2 scheduled/ });
+    ).toEqual(["Steering", "Queued"]);
+    const summary = screen.getByRole("button", { name: "2 scheduled messages" });
     expect(summary.ariaExpanded).toBe("false");
-    expect(summary.textContent).toBe("2 schedulednext in 0:151 repeating");
-    expect(within(group).queryByRole("listitem")).toBeNull();
+    expect(screen.queryByRole("list", { name: "Scheduled messages" })).toBeNull();
 
     await fixture.user.click(summary);
     expect(summary.ariaExpanded).toBe("true");
+    const group = screen.getByRole("list", { name: "Scheduled messages" });
     const rows = within(group).getAllByRole("listitem");
     expect(rows.map((row) => row.textContent)).toEqual([
       "Review the build outputin 0:15",
@@ -351,8 +343,7 @@ describe("Scheduled message workflow", () => {
     ]);
     await act(async () => vi.advanceTimersByTime(15_000));
     expect(rows[0]?.textContent).toBe("Review the build outputSending…");
-    expect(summary.textContent).toContain("sending…");
     await fixture.user.click(summary);
-    expect(within(group).queryByRole("listitem")).toBeNull();
+    expect(screen.queryByRole("list", { name: "Scheduled messages" })).toBeNull();
   });
 });

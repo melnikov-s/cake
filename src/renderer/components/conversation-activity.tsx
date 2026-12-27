@@ -5,7 +5,7 @@ import { RootStore } from "../stores/RootStore";
 import type { SubagentActivityStore } from "../stores/SubagentActivityStore";
 import type { SideChatStore } from "../stores/SideChatStore";
 import type { ChatStore } from "../stores/ChatStore";
-import { incomingMessagesSection } from "./incoming-messages";
+import { messageSections } from "./incoming-messages";
 import { Button } from "./ui/button";
 import { ActivityDisclosure } from "./ui/activity-disclosure";
 import { AutoMergeToggle, canShowAutoMerge } from "./auto-merge-toggle";
@@ -28,7 +28,7 @@ export const ConversationActivity = observer(function ConversationActivity({
   sessionId: string;
   subagents: SubagentActivityStore;
   sideChat: SideChatStore;
-  /** The chat whose message box this is above; its waiting messages from others end the bar. */
+  /** The chat whose message box this is above; its incoming and scheduled messages end the bar. */
   chat?: ChatStore;
   onOpen?(): void;
   placement?: "header" | "composer" | "strip";
@@ -42,8 +42,9 @@ export const ConversationActivity = observer(function ConversationActivity({
     .filter((session) => session.status === "running");
   const runs = subagents.activeRuns.filter((run) => run.status === "running");
   const running = sessions.length + runs.length;
-  const messages = chat && incomingMessagesSection(chat, composerSections.length > 0);
-  const sections = messages ? [...composerSections, messages] : composerSections;
+  const sections = chat
+    ? [...composerSections, ...messageSections(chat, composerSections.length > 0)]
+    : composerSections;
   if (running === 0 && sections.length === 0 && !composerNextAction) return null;
   const projectPath =
     running > 0 && placement !== "header" ? root.projectForSession(sessionId) : undefined;

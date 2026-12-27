@@ -19,7 +19,6 @@ import { IconIndicator } from "@/components/ui/icon-indicator";
 import { IconButton } from "@/components/ui/icon-button";
 import { LoadingSpinner } from "@/components/ui/loading-state";
 import { ReorderControls } from "@/components/ui/reorder-controls";
-import { ScheduledGroup } from "@/components/scheduled-prompts";
 import { cn } from "@/lib/utils";
 import type { ChatStore, QueuedPrompt } from "../stores/ChatStore";
 import { describeScheduledOrigin } from "../../utils/scheduled-message-time";
@@ -315,25 +314,18 @@ function useOpenedPrompt(prompts: readonly QueuedPrompt[]) {
 const laneCount = (prompts: readonly QueuedPrompt[]) =>
   new Set(prompts.map((entry) => entry.state)).size;
 
-/** What the user sent, above the composer: steering, then queued delivery lanes, then
- * Cake-owned scheduled messages. */
+/** The user’s steering and queued delivery lanes above the composer. */
 export const QueuedPrompts = observer(function QueuedPrompts({ store }: { store: ChatStore }) {
   const prompts = store.ownQueuedPrompts;
   const opened = useOpenedPrompt(prompts);
-  const scheduled = store.scheduledMessageInteraction;
-  if (opened.entries.length === 0 && scheduled.messages.length === 0) return null;
+  if (opened.entries.length === 0) return null;
   return (
     <div
       className="@container/queue flex max-h-[min(15rem,25dvh)] flex-col gap-2 overflow-y-auto overscroll-contain border-b border-border px-1.5 py-1"
       role="list"
       aria-label="Queued prompts"
     >
-      <QueuedPromptLanes
-        store={store}
-        {...opened}
-        showHeaders={laneCount(prompts) + Number(scheduled.messages.length > 0) > 1}
-      />
-      <ScheduledGroup store={scheduled} othersPending={prompts.length > 0} />
+      <QueuedPromptLanes store={store} {...opened} showHeaders={laneCount(prompts) > 1} />
     </div>
   );
 });

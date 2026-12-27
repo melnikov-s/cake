@@ -136,8 +136,10 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const openSchedules = () =>
+  fireEvent.click(screen.getByRole("button", { name: /^\d+ scheduled messages?$/ }));
 const rows = () =>
-  within(screen.getByRole("group", { name: "Scheduled" })).getAllByRole("listitem");
+  within(screen.getByRole("list", { name: "Scheduled messages" })).getAllByRole("listitem");
 const clock = (iso: string) =>
   new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
@@ -180,6 +182,7 @@ describe("messages that wait for an event", () => {
 
   it("lists both kinds with what sets each off", () => {
     using _fixture = renderChat([check, backToClaude, onGpt, timed]);
+    openSchedules();
     expect(rows().map((row) => row.textContent)).toEqual([
       "Check the deployin 12:00",
       "Continue this work on GPTwhen Claude hits its limit",
@@ -190,6 +193,7 @@ describe("messages that wait for an event", () => {
 
   it("opens a check with its script and failure, and cancels it", async () => {
     using fixture = renderChat([check, onGpt]);
+    openSchedules();
     await fixture.user.click(
       screen.getByRole("button", { name: "View scheduled message: Read the review" }),
     );
@@ -208,6 +212,7 @@ describe("messages that wait for an event", () => {
 
   it("says why something due is held, and forgets it once it is not", () => {
     using fixture = renderChat([timed]);
+    openSchedules();
     fixture.update({ ...timed, sendAt: now, hold: { plan: claude, until: resetsAt } });
     expect(rows()[0]?.textContent).toContain(`Claude is out until about ${clock(resetsAt)}`);
     fixture.update({
@@ -231,6 +236,7 @@ describe("messages that wait for an event", () => {
         },
       }),
     ]);
+    openSchedules();
     expect(rows()[0]?.textContent).toContain("paused until a run finds nothing");
   });
 });

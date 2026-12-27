@@ -8557,10 +8557,22 @@ const queuedAttentionScenario: VisualCaptureScenario = {
 const queuedAgentPromptsScenario: VisualCaptureScenario = {
   ...assistantMarkdownCode,
   name: "queued-agent-prompts",
-  description: "An agent's message in the bar's list and the user's message in the queue",
-  states: ["default"],
+  description: "Incoming and scheduled messages alongside the user’s queue",
+  states: ["default", "scheduled"],
   async seed(paths, theme) {
     await assistantMarkdownCode.seed(paths, theme);
+    // Resume on the local provider rather than the markdown fixture's display-only model.
+    const transcript = join(
+      workspaceSessionDirectory(paths.project, join(paths.cakeHome, "pi", "sessions")),
+      "1970-01-01T00-00-00-000Z_visual-assistant-markdown-code.jsonl",
+    );
+    await writeFile(
+      transcript,
+      (await readFile(transcript, "utf8")).replace(
+        '"api":"anthropic-messages","provider":"anthropic","model":"visual-fixture"',
+        '"api":"openai-completions","provider":"inspection-fixture","model":"inspection-fixture"',
+      ),
+    );
     const directory = join(paths.project, ".pi", "extensions");
     await mkdir(directory, { recursive: true });
     const message = encodeCrossSessionMessage("Background subagent complete: Read-only research", {
@@ -8578,7 +8590,7 @@ const queuedAgentPromptsScenario: VisualCaptureScenario = {
     );
     return openRequestInspectorFixture(paths, { holdResponse: true });
   },
-  async prepare(page) {
+  async prepare(page, state) {
     await assistantMarkdownCode.prepare(page, "default");
     const input = page.getByRole("combobox", { name: "Message", exact: true });
     const send = async (text: string) => {
@@ -8589,6 +8601,23 @@ const queuedAgentPromptsScenario: VisualCaptureScenario = {
     await send("Review the implementation while I queue follow-ups.");
     await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
     await send("/fixture-agent");
+    if (state === "scheduled") {
+      await send("/schedule 20m Check the review comments.");
+      await send("/schedule 1h Verify the build and report any failures.");
+      await send("Please check the queued follow-up controls.");
+      await expect(
+        page.getByRole("list", { name: "Queued prompts" }).getByRole("listitem"),
+      ).toHaveCount(1);
+      await expect(
+        page.getByRole("button", { name: /^1 message from other sessions/ }),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "2 scheduled messages" }).click();
+      await expect(
+        page.getByRole("region", { name: "Scheduled messages" }).getByRole("listitem"),
+      ).toHaveCount(2);
+      await page.mouse.move(1, 1);
+      return;
+    }
     await page.getByRole("button", { name: /^1 message from other sessions/ }).click();
     const messages = page.getByRole("region", { name: "Messages from other sessions" });
     const queue = page.getByRole("list", { name: "Queued prompts" });
@@ -8609,7 +8638,7 @@ const queuedAgentPromptsScenario: VisualCaptureScenario = {
 const scheduledPromptsScenario: VisualCaptureScenario = {
   name: "scheduled-prompts",
   description:
-    "Cake Chat's own scheduled and recurring check-ins as the last pending-list group (states: idle, running, running-expanded)",
+    "Cake Chat's own scheduled and recurring check-ins in the composer bar (states: idle, running, running-expanded)",
   states: ["idle", "running", "running-expanded"],
   async seed(paths, theme) {
     await cakeChatScenario.seed(paths, theme);
@@ -8645,9 +8674,9 @@ const scheduledPromptsScenario: VisualCaptureScenario = {
   },
   async prepare(page, state) {
     await cakeChatScenario.prepare(page, "default");
-    const group = page.getByRole("group", { name: "Scheduled" });
-    await expect(group.getByRole("listitem")).toHaveCount(2);
-    await expect(group.getByRole("button", { name: /2 scheduled/ })).toHaveCount(0);
+    const group = page.getByRole("region", { name: "Scheduled messages" });
+    const pill = page.getByRole("button", { name: "2 scheduled messages" });
+    await expect(pill).toBeVisible();
     if (state !== "idle") {
       const input = page.getByRole("combobox", { name: "Message Cake Chat", exact: true });
       await input.fill("Review the implementation while I queue follow-up instructions.");
@@ -8655,7 +8684,7 @@ const scheduledPromptsScenario: VisualCaptureScenario = {
       await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
       await input.fill("Then rebase onto main and rerun the focused tests.");
       await page.getByRole("button", { name: "Send", exact: true }).click();
-      await expect(group.getByRole("button", { name: /2 scheduled/ })).toBeVisible();
+      await expect(pill).toBeVisible();
       // Follow-ups queue by default; explicitly steer this one for the mixed-lane capture.
       await page
         .getByRole("button", {
@@ -8666,14 +8695,13 @@ const scheduledPromptsScenario: VisualCaptureScenario = {
         1,
       );
       await expect(group.getByRole("listitem")).toHaveCount(0);
-      if (state === "running-expanded")
-        await group.getByRole("button", { name: /2 scheduled/ }).click();
     }
-    await expect(group.getByRole("listitem")).toHaveCount(state === "running" ? 0 : 2);
+    if (state === "running-expanded") await pill.click();
+    await expect(group.getByRole("listitem")).toHaveCount(state === "running-expanded" ? 2 : 0);
     await page.waitForFunction(() => document.fonts.status === "loaded");
     await page.mouse.move(1, 1);
   },
-  region: (page) => page.locator(".workbench-composer"),
+  region: (page) => page.locator("body"),
 };
 
 const taskInputAttachmentsScenario: VisualCaptureScenario = {

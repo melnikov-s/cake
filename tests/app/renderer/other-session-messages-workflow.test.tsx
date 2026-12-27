@@ -282,7 +282,7 @@ function expectLeftToRight(chat: Chat, buttons: HTMLElement[]) {
   expect(places).toEqual([...places].sort((left, right) => left - right));
 }
 
-it("keeps only what the user sent, opened or scheduled in the queue", async () => {
+it("keeps admitted messages in the queue and future schedules beside incoming messages", async () => {
   using view = await openChat("Project Session", { scheduled: "Check the build tomorrow" });
   view.publish([
     fromSession(1, "Steering from a session", "steering"),
@@ -311,7 +311,17 @@ it("keeps only what the user sent, opened or scheduled in the queue", async () =
     "My scheduled message",
   ]);
   const queue = within(view.chat.getByRole("list", { name: "Queued prompts" }));
-  expect(queue.getByRole("button", { name: /1 scheduled/ })).toBeDefined();
+  expect(queue.queryByRole("button", { name: /1 scheduled/ })).toBeNull();
+  const scheduled = view.chat.getByRole("button", { name: "1 scheduled message" });
+  const incoming = messagesButton(view.chat, 6);
+  await view.user.click(incoming);
+  expect(incoming.ariaExpanded).toBe("true");
+  await view.user.click(scheduled);
+  expect(incoming.ariaExpanded).toBe("false");
+  expect(view.chat.getByText("Check the build tomorrow")).toBeDefined();
+  await view.user.keyboard("{Escape}");
+  expect(scheduled.ariaExpanded).toBe("false");
+  expect(document.activeElement).toBe(scheduled);
 });
 
 it.each(["Project Session", "Project Chat", "Cake Chat", "side chat", "worker chat"] as const)(

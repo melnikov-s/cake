@@ -2,73 +2,13 @@ import { useState, type ReactNode } from "react";
 import { observer } from "r-state-tree/react";
 import { FullscreenSurface } from "@/components/fullscreen-surface";
 import { Button } from "@/components/ui/button";
-import { ChevronDownIcon, ClockIcon, RemoveIcon, RepeatIcon } from "@/components/ui/icons";
+import { ClockIcon, RemoveIcon, RepeatIcon } from "@/components/ui/icons";
 import { IconButton } from "@/components/ui/icon-button";
 import { MetaList } from "@/components/ui/meta-list";
 import { cn } from "@/lib/utils";
 import type { ScheduledMessageInteractionStore } from "../stores/ScheduledMessageInteractionStore";
 import { describeWaiting, sentence, type WaitingMessage } from "../lib/waiting-message";
 import { describeCheck, formatRepeatInterval, shortClock } from "../../utils/trigger-text";
-
-/**
- * Scheduled messages as the last group of the pending list, after steering and queued items.
- * With other pending types, a summary row expands to one row per schedule.
- * Schedules alone show their rows without a redundant category summary.
- */
-export const ScheduledGroup = observer(function ScheduledGroup({
-  store,
-  othersPending,
-}: {
-  store: ScheduledMessageInteractionStore;
-  othersPending: boolean;
-}) {
-  const messages = store.messages;
-  const next = messages[0];
-  if (!next) return null;
-  const expanded = !othersPending || store.isExpanded(othersPending);
-  const repeating = store.repeatingCount;
-  const status = store.status(next);
-  return (
-    <div
-      role="group"
-      aria-label="Scheduled"
-      className={cn("flex shrink-0 flex-col gap-1", othersPending && "border-t border-border pt-2")}
-    >
-      {othersPending && (
-        <Button
-          variant="ghost"
-          className="h-auto min-h-[30px] w-full flex-wrap justify-start gap-x-2.5 gap-y-1 rounded-sm py-1 pr-1 pl-2 text-left text-xs font-normal whitespace-normal hover:bg-muted/40"
-          aria-expanded={expanded}
-          title={describeWaiting(next, store.now)}
-          onClick={() => store.toggleExpanded(othersPending)}
-        >
-          <ClockIcon />
-          <span className="font-medium text-foreground">{messages.length} scheduled</span>
-          <span role="timer" className="tabular-nums">
-            {status.startsWith("in ")
-              ? `next ${status}`
-              : next.hold
-                ? status
-                : `${status.charAt(0).toLowerCase()}${status.slice(1)}`}
-          </span>
-          {repeating > 0 && (
-            <span className="inline-flex items-center gap-1">
-              <RepeatIcon size={11} />
-              {repeating} repeating
-            </span>
-          )}
-          <span
-            aria-hidden="true"
-            className={cn("ml-auto grid h-[22px] w-6 place-items-center", expanded && "rotate-180")}
-          >
-            <ChevronDownIcon />
-          </span>
-        </Button>
-      )}
-      {expanded && <ScheduledRows store={store} />}
-    </div>
-  );
-});
 
 /** One row for each message that waits, for a time or an event. Each opens and can be cancelled. */
 export const ScheduledRows = observer(function ScheduledRows({
@@ -257,17 +197,3 @@ function Literal({ label, children }: { label?: string | undefined; children: st
     </section>
   );
 }
-
-/** Scheduled messages alone, for surfaces that show no composer or queue. */
-export const ScheduledPrompts = observer(function ScheduledPrompts({
-  store,
-}: {
-  store: ScheduledMessageInteractionStore;
-}) {
-  if (store.messages.length === 0) return null;
-  return (
-    <div className="flex flex-col px-1.5 py-1" role="list" aria-label="Scheduled messages">
-      <ScheduledGroup store={store} othersPending={false} />
-    </div>
-  );
-});

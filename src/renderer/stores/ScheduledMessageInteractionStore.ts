@@ -10,14 +10,11 @@ export interface ScheduledMessageCapabilities {
   cancel?(id: string): Promise<void>;
 }
 
-/** Owns scheduled-message countdown presentation, disclosure, cancellation state, and its timer
- * resource. Scheduled items sit below steering and queued items in the pending list. */
+/** Scheduled-message countdown and cancellation state. */
 export class ScheduledMessageInteractionStore extends Store<{
   capabilities?: ScheduledMessageCapabilities;
 }> {
   error: string | undefined;
-  /** The user's explicit disclosure choice; undefined follows the default. */
-  private expandedChoice: boolean | undefined;
   now = Date.now();
   private tickInterval: ReturnType<typeof setInterval> | undefined;
 
@@ -36,12 +33,6 @@ export class ScheduledMessageInteractionStore extends Store<{
     return (this.props.capabilities?.messages() ?? []).toSorted(compareScheduledMessages);
   }
 
-  get repeatingCount() {
-    return this.messages.filter(
-      (message) => message.repeatEverySeconds !== undefined || message.trigger?.repeat,
-    ).length;
-  }
-
   modelName({ model }: WaitingMessage) {
     return (
       model &&
@@ -55,15 +46,6 @@ export class ScheduledMessageInteractionStore extends Store<{
 
   status(message: WaitingMessage) {
     return waitingStatus(message, this.now);
-  }
-
-  /** Expanded by default only when no steering or queued items compete for the space. */
-  isExpanded(othersPending: boolean) {
-    return this.expandedChoice ?? !othersPending;
-  }
-
-  toggleExpanded(othersPending: boolean) {
-    this.expandedChoice = !this.isExpanded(othersPending);
   }
 
   get canCancel() {

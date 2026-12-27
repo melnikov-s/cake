@@ -30,7 +30,6 @@ import { QueuedPrompts } from "@/components/queued-prompts";
 import { IncomingMessagesBar } from "@/components/incoming-messages";
 import { SubmitProblemNotice } from "./submit-problem-notice";
 import { ScheduleMessageDialog } from "@/components/schedule-message-dialog";
-import { ScheduledPrompts } from "@/components/scheduled-prompts";
 import { ModelSwitchDialog } from "@/components/model-switch-dialog";
 import { SharedRunDialog } from "@/components/shared-run-dialog";
 import { SourceAttachment } from "@/components/source-attachment";
@@ -610,7 +609,7 @@ export const Chat = observer(function Chat({
           </ContentTransition>
           {!composerVisible && store.scheduledMessageInteraction.messages.length > 0 && (
             <div className="border-t border-border bg-background px-6 py-2 max-[620px]:px-2.5">
-              <ScheduledPrompts store={store.scheduledMessageInteraction} />
+              <IncomingMessagesBar store={store} />
             </div>
           )}
           {composer}

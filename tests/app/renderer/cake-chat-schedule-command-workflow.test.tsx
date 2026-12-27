@@ -130,7 +130,8 @@ describe.each([
         },
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
       );
-      const group = await screen.findByRole("group", { name: "Scheduled" });
+      await fixture.user.click(await screen.findByRole("button", { name: "1 scheduled message" }));
+      const group = screen.getByRole("list", { name: "Scheduled messages" });
       expect(within(group).getByText("Check the build")).toBeDefined();
       expect(screen.getByRole<HTMLTextAreaElement>("combobox").value).toBe("");
       expect(fixture.prompt).not.toHaveBeenCalled();
