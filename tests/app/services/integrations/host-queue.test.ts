@@ -415,7 +415,9 @@ it.live("recovers queued and consumed turns across a Cake restart using the host
                 settled.push({ turnId: event.turnId, outcome: event.outcome });
             }),
           ),
-          Effect.forkScoped,
+          // Reconnect can publish the recovered settlement as soon as this fiber
+          // yields. Subscribe before handing control back to the event loop.
+          Effect.forkScoped({ startImmediately: true }),
         );
 
         yield* session.replay;

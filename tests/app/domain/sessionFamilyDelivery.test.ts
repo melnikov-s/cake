@@ -170,6 +170,8 @@ const stopRequestedTurn = (
           settleTurn: () => Effect.void,
         }),
         Layer.mock(SessionBindingStorage, {
+          list: () => Effect.succeed([]),
+          withAdmission: (_id, _mode, effect) => effect,
           get: () => Effect.succeed(undefined),
           updateMetadata: () => Effect.void,
         }),

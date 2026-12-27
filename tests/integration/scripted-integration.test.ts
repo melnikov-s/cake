@@ -7,6 +7,7 @@ import { expect, it } from "vitest";
 const run = promisify(execFile);
 it.each([
   "lifecycle",
+  "handoff",
   "my-sessions",
   "default-sessions",
   "chosen-sessions",

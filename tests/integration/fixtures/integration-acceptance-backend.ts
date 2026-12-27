@@ -9,6 +9,8 @@ import { makeBackendLive } from "../../../src/backend/BackendLive";
 import { resolveCakePaths } from "../../../src/config/CakePaths";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { acquireOptions } from "../../../src/domain/project-sessions/projectSessionRuntime";
+import { handoff } from "../../../src/domain/project-sessions/sessionHandoff";
+import { lookup } from "../../../src/domain/project-sessions/projectSessionMetadata";
 import { start } from "../../../src/domain/project-sessions/projectSessionOperations";
 import * as todos from "../../../src/domain/projects/projectTodos";
 import {
@@ -66,9 +68,10 @@ const mySessions = scenario === "my-sessions";
 const defaults =
   scenario === "default-sessions" ? defaultIntegrationSessions(home, project) : undefined;
 const server = await startFixtureModelServer({
-  assistant: mySessions
-    ? () => fixtureTextReply("Pi reply")
-    : (chosen?.assistant ?? defaults?.assistant ?? workers?.assistant ?? piReply),
+  assistant:
+    mySessions || scenario === "handoff"
+      ? () => fixtureTextReply("Pi reply")
+      : (chosen?.assistant ?? defaults?.assistant ?? workers?.assistant ?? piReply),
 });
 const piParent = scenario === "pi-parent";
 const preset = piParent || workers || chosen ? pi : scripted;
@@ -278,6 +281,25 @@ try {
         return yield* workers.run;
       }
       const handle = yield* acquire(true);
+      if (scenario === "handoff") {
+        yield* handle.prompt("Remember the lilac door");
+        yield* waitForAnswer(handle, "Scripted answer: Remember the lilac door");
+        yield* waitForSettlement;
+        const config = yield* CakeChatConfiguration;
+        const { runtime } = yield* chatOptions({
+          configuration: { ...config, location: projectLocation(config.location, project) },
+          target: { sessionId: projectChatSessionId(project) },
+          newSession: false,
+        });
+        const move = runtime.handoffSession;
+        assert.ok(move);
+        const next = yield* Effect.promise((signal) =>
+          move({ sessionId, configuration: pi }, signal),
+        );
+        assert.equal((yield* lookup(next)).handoff?.index, 2);
+        assert.match((yield* Effect.flip(handle.prompt("stale"))).message, /read-only/);
+        return;
+      }
       if (lifecycle) {
         const turn = yield* handle.prompt("Hold this turn");
         yield* waitForAnswer(handle, "Partial scripted response", true);
@@ -295,7 +317,41 @@ try {
       else yield* waitForDelivery;
     }).pipe(Effect.scoped, Effect.provide(backend())),
   );
-  if (defaults) {
+  if (scenario === "handoff") {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const first = yield* lookup({ sessionId });
+        assert.ok(first.handoff);
+        const current = first.handoff.currentSessionId;
+        const sessions = yield* CakeSessionRuntimes;
+        const handle = yield* sessions.acquire(
+          yield* acquireOptions({ location, sessionId: current, newSession: false }),
+        );
+        yield* handle.prompt("What color?");
+        yield* waitForAnswer(handle, "Pi reply");
+        const body = server.assistantRequests.at(-1) ?? "";
+        assert.match(body, /Scripted answer: Remember the lilac door/);
+        assert.match(body, /sessions.handoffs/);
+        yield* sessions
+          .currentStatus({ ...location, sessionId: current })
+          .pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("50 millis"),
+              until: (s) => !s?.streaming && !s?.writing && !s?.pending,
+            }),
+            Effect.timeout("5 seconds"),
+          );
+        const last = yield* handoff({ sessionId: current, configuration: scripted });
+        assert.equal((yield* lookup({ sessionId })).handoff?.currentSessionId, last.sessionId);
+        const options = yield* acquireOptions({ location, ...last, newSession: false });
+        assert.ok(options.runtime.sessionRelationshipPrompt);
+        const prompt = yield* Effect.promise(options.runtime.sessionRelationshipPrompt);
+        assert.equal(prompt.split("Scripted answer: Remember the lilac door").length, 2);
+        assert.ok(prompt.indexOf("What color?") > prompt.indexOf("Remember the lilac door"));
+        assert.match(prompt, /Pi reply/);
+      }).pipe(Effect.scoped, Effect.provide(backend())),
+    );
+  } else if (defaults) {
     await Effect.runPromise(defaults.afterRestart.pipe(Effect.scoped, Effect.provide(backend())));
   } else if (mySessions) {
     assert.equal((await calls()).filter((call) => call.operation === "submit").length, 2);
