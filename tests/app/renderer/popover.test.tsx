@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import React, { act } from "react";
+import React, { act, useLayoutEffect, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -53,6 +53,32 @@ describe("Cake Popover", () => {
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     expect(document.body.querySelector('[aria-label="Environment details"]')).toBeNull();
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it("never hides its content while it is being placed, so a button in it can take focus", () => {
+    // In Chromium a child that transitions all properties still counts as hidden when the
+    // popup is placed. jsdom has no transitions, so this looks at the state before placement.
+    const seen: string[] = [];
+    function Content() {
+      const button = useRef<HTMLButtonElement>(null);
+      useLayoutEffect(() => {
+        seen.push(getComputedStyle(button.current!).visibility);
+      });
+      return <button ref={button}>Refresh</button>;
+    }
+    act(() =>
+      root.render(
+        <Popover>
+          <PopoverTrigger>Environment</PopoverTrigger>
+          <PopoverContent>
+            <Content />
+          </PopoverContent>
+        </Popover>,
+      ),
+    );
+    act(() => container.querySelector("button")!.click());
+    expect(new Set(seen)).toEqual(new Set(["visible"]));
+    expect(document.activeElement?.textContent).toBe("Refresh");
   });
 
   it("focuses the preferred input only on opening, not content updates", () => {

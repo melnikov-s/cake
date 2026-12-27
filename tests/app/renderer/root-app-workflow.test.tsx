@@ -46,6 +46,45 @@ afterEach(() => {
 // Existing shell/browser/editor/workbench suites own their surface transitions;
 // agent-originated application-control transport contracts remain in RootStore.
 describe("Root App workflow", () => {
+  it("opens an agent's child session in the pane only when the agent asks for it", async () => {
+    const respondControl = vi.fn<Client["projectSessions"]["respondControl"]>(
+      async () => undefined,
+    );
+    using fixture = renderRootAppWorkflow({
+      projectSessions: { open: async () => undefined, respondControl },
+    });
+    const shown = () =>
+      [...document.querySelectorAll<HTMLElement>('[data-slot="session-pane"]')].map(
+        (pane) => pane.dataset.sessionId,
+      );
+    const createChild = (childSessionId: string, familyChildOrder: number, open: boolean) =>
+      act(() =>
+        fixture.root.applicationControlStore.handleProjectSessionRequest({
+          sessionId: rootAppSession.sessionId,
+          controlRequestId: `00000000-0000-4000-8000-00000000000${familyChildOrder}`,
+          invocation: {
+            _tag: "ProjectChildSession",
+            childSessionId,
+            title: `Child ${familyChildOrder}`,
+            workingDirectory: "/alpha",
+            familyId: "family",
+            familyChildOrder,
+            familyDepth: 1,
+            open,
+          },
+        }),
+      );
+    expect(shown()).toEqual([rootAppSession.sessionId]);
+    await createChild("background-child", 0, false);
+    expect(shown()).toEqual([rootAppSession.sessionId]);
+    await createChild("opened-child", 1, true);
+    expect(shown()).toEqual(["opened-child"]);
+    expect(respondControl.mock.calls.map(([, , response]) => response)).toMatchObject([
+      { ok: true, childSessionId: "background-child", opened: false },
+      { ok: true, childSessionId: "opened-child", opened: true },
+    ]);
+  });
+
   it("keeps the current chat during preparation, then restores each project's staged draft on repeated creation", async () => {
     type Inspection = Awaited<ReturnType<Client["workspaces"]["inspect"]>>;
     const preparing = deferred<Inspection>();

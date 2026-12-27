@@ -26,9 +26,8 @@ const sessionSummary = (sessionId: string, workingDirectory: string) =>
 // shared real Root/Models/Stores composition and typed external Client services;
 // do not invent GUI controls. Duplicate child-opening rollback is consolidated in
 // ApplicationControlStore.test.ts alongside exactly-once and replay coverage.
-// Family child placement, background placement:none and reusable child panes are
-// already covered by tests/electron/child-session-pane.smoke.spec.ts; its real
-// panes and native focus assertions replace the duplicate Store-only journey.
+// Where a family child opens, or that it stays in the background, is covered by
+// root-app-workflow.test.tsx.
 // Product navigation/retirement/removal journeys moved to root-app-workflow;
 // surface transitions are covered by app-shell-navigation, browser,
 // embedded-editor and workbench workflows. Shortcut forwarding-count assertions
