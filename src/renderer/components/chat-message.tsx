@@ -1,4 +1,6 @@
 import {
+  Component,
+  createContext,
   forwardRef,
   useCallback,
   useEffect,
@@ -11,6 +13,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { Block, type BlockProps } from "streamdown";
 import { observer } from "r-state-tree/react";
 import { ModelReferenceText } from "./model-reference-text";
 import { splitModelReferences } from "../../contracts/model-presets/model-reference";
@@ -232,16 +235,19 @@ export const ChatTextMessage = forwardRef<
         part.crossSession ||
         agentSource ||
         part.renderAs === "markdown" ? (
-        <BodyMarkdown
-          renderModelReferences={!assistant}
-          streaming={part.status === "streaming"}
-          normalizeLatexDelimiters={part.status !== "streaming"}
-          onOpenSourceLocation={onOpenSourceLocation}
-          omitArtifactEmbeds={omitArtifactEmbeds}
-          className="has-[[data-slot=artifact-disclosure]]:[&>:not([data-slot=artifact-disclosure])]:mx-auto has-[[data-slot=artifact-disclosure]]:[&>:not([data-slot=artifact-disclosure])]:max-w-[45.375rem]"
-        >
-          {text}
-        </BodyMarkdown>
+        <SelectionRoot value={contentRef}>
+          <BodyMarkdown
+            BlockComponent={MessageBlock}
+            renderModelReferences={!assistant}
+            streaming={part.status === "streaming"}
+            normalizeLatexDelimiters={part.status !== "streaming"}
+            onOpenSourceLocation={onOpenSourceLocation}
+            omitArtifactEmbeds={omitArtifactEmbeds}
+            className="has-[[data-slot=artifact-disclosure]]:[&>:not([data-slot=artifact-disclosure])]:mx-auto has-[[data-slot=artifact-disclosure]]:[&>:not([data-slot=artifact-disclosure])]:max-w-[45.375rem]"
+          >
+            {text}
+          </BodyMarkdown>
+        </SelectionRoot>
       ) : (
         text
       )}
@@ -333,6 +339,59 @@ export const ChatTextMessage = forwardRef<
   );
 });
 
+const SelectionRoot = createContext<RefObject<HTMLElement | null> | undefined>(undefined);
+
+// Streamdown commits blocks in its own transition, after the message render. Read the
+// actual range immediately before that DOM mutation, even mid-drag. A selectionchange
+// cache could instead resurrect a selection the user just cleared or replaced.
+class MessageBlock extends Component<BlockProps, Record<string, never>> {
+  static contextType = SelectionRoot;
+  declare context: React.ContextType<typeof SelectionRoot>;
+
+  getSnapshotBeforeUpdate() {
+    // All blocks commit together. Read once per message, not once per paragraph.
+    if (this.props.index !== 0) return null;
+    const root = this.context?.current;
+    if (!root) return null;
+    const selection = window.getSelection();
+    if (!selection?.rangeCount || (selection.isCollapsed && !root.matches(":active"))) return null;
+    const range = selection.getRangeAt(0);
+    if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return null;
+    const start = textOffset(root, range.startContainer, range.startOffset);
+    const quote = range.toString();
+    const backwards =
+      selection.anchorNode === range.endContainer && selection.anchorOffset === range.endOffset;
+    return { root, start, quote, backwards, range };
+  }
+
+  componentDidUpdate(
+    _previous: BlockProps,
+    _state: Readonly<Record<string, never>>,
+    snapshot: ReturnType<MessageBlock["getSnapshotBeforeUpdate"]>,
+  ) {
+    if (!snapshot) return;
+    const { root, start, quote, backwards, range } = snapshot;
+    const selection = window.getSelection();
+    if (!selection?.rangeCount || selection.getRangeAt(0) !== range) return;
+    // Between pointerdown and the first movement only the starting caret exists.
+    if (
+      quote
+        ? range.toString() === quote
+        : textOffset(root, range.startContainer, range.startOffset) === start
+    )
+      return;
+    const restored = rangeAtOffsets(root, start, start + quote.length);
+    if (!restored || restored.toString() !== quote) return;
+    const { startContainer, startOffset, endContainer, endOffset } = restored;
+    if (backwards) selection.setBaseAndExtent(endContainer, endOffset, startContainer, startOffset);
+    else selection.setBaseAndExtent(startContainer, startOffset, endContainer, endOffset);
+  }
+
+  render() {
+    return <Block {...this.props} />;
+  }
+}
+
 function textOffset(container: Node, node: Node, offset: number) {
   const range = document.createRange();
   range.selectNodeContents(container);
@@ -421,8 +480,6 @@ export function captureTranscriptSelection(
   const partId = partElement.dataset.partId;
   const part = partId ? parts.find((candidate) => candidate.id === partId) : undefined;
   if (!partId || !part) return undefined;
-  // Offsets inside streaming text are unstable, so ignore those selections.
-  if (part.kind === "text" && part.status === "streaming") return undefined;
   const container =
     partElement.querySelector<HTMLElement>('[data-slot="message-content"]') ?? partElement;
   const selection = captureMessageSelection(

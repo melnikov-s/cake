@@ -43,7 +43,7 @@ export async function dictationFixture(
   const userData = join(root, "user-data"),
     project = join(root, "project"),
     cakeHome = join(root, "cake-home");
-  const sessionId = "dictation-session";
+  const sessionId = "d1c7a710-0000-4000-8000-000000000001";
   const sessions = cakeWorkspaceSessionDirectory(project, join(cakeHome, "pi", "sessions"));
   const dictation = join(userData, "dictation"),
     model = join(dictation, "model");

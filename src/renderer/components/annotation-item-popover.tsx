@@ -41,6 +41,7 @@ export const AnnotationItemPopover = observer(function AnnotationItemPopover({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [position, setPosition] = useState<CSSProperties>({ visibility: "hidden" });
   const [docked] = useState(lastPressWasTouch);
+  const saved = useRef(false);
   const dismissalState = useRef({ isEditing, onClose });
   dismissalState.current = { isEditing, onClose };
 
@@ -117,7 +118,7 @@ export const AnnotationItemPopover = observer(function AnnotationItemPopover({
     return () => {
       document.removeEventListener("pointerdown", dismiss);
       document.removeEventListener("keydown", keydown);
-      restoreFocus(previouslyFocused, docked);
+      if (!saved.current) restoreFocus(previouslyFocused, docked);
     };
   }, [docked]);
 
@@ -132,6 +133,7 @@ export const AnnotationItemPopover = observer(function AnnotationItemPopover({
     },
     onSubmit(value) {
       onSave(value.trim());
+      saved.current = true;
       setIsEditing(false);
     },
   });

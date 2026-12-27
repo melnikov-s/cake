@@ -4,7 +4,6 @@ import { applyAnnotationUpdate, createAnnotation } from "../../utils/annotations
 
 export interface AnnotationDraftStoreProps {
   annotations?: Annotation[];
-  onAdded?(): void;
   onLimitReached?(): void;
 }
 
@@ -22,7 +21,6 @@ export class AnnotationDraftStore extends Store<AnnotationDraftStoreProps> {
       return false;
     }
     this.values.push(createAnnotation(crypto.randomUUID(), annotation));
-    this.props.onAdded?.();
     return true;
   }
 

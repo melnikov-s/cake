@@ -60,6 +60,17 @@ export function SentAnnotations({
 }) {
   const labelId = useId();
   if (!parts.length) return null;
+  // A saved part and a late live part can have different part IDs for the
+  // same annotation. Only coalesce within this turn, never by quote or comment.
+  const seen = new Set<string>();
+  const groups = parts.map((part) => ({
+    part,
+    annotations: part.annotations.filter(({ id }) => {
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    }),
+  }));
   return (
     <section
       data-slot="sent-annotations"
@@ -72,19 +83,22 @@ export function SentAnnotations({
       <div id={labelId} className="text-xs font-semibold text-muted-foreground">
         Annotations
       </div>
-      {parts.map((part) => (
-        <ul
-          key={part.id}
-          data-part-id={part.id}
-          data-pending-incoming={part.pendingIncoming || undefined}
-          aria-label={part.pendingIncoming ? "Pending incoming update" : undefined}
-          className={cn("grid min-w-0 gap-3", part.pendingIncoming && "opacity-50")}
-        >
-          {part.annotations.map((annotation) => (
-            <SentAnnotation key={annotation.id} annotation={annotation} />
-          ))}
-        </ul>
-      ))}
+      {groups.map(
+        ({ part, annotations }) =>
+          annotations.length > 0 && (
+            <ul
+              key={part.id}
+              data-part-id={part.id}
+              data-pending-incoming={part.pendingIncoming || undefined}
+              aria-label={part.pendingIncoming ? "Pending incoming update" : undefined}
+              className={cn("grid min-w-0 gap-3", part.pendingIncoming && "opacity-50")}
+            >
+              {annotations.map((annotation) => (
+                <SentAnnotation key={annotation.id} annotation={annotation} />
+              ))}
+            </ul>
+          ),
+      )}
     </section>
   );
 }

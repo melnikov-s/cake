@@ -6,7 +6,6 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
@@ -34,15 +33,12 @@ export function AnnotationDraftPopover({
   onSave,
   onClose,
   onCancel = onClose,
-  submitFocusRef,
   draft,
   content,
 }: {
   anchor: HTMLElement | MessageCommentAnchorRect;
   onClose(): void;
   onCancel?(): void;
-  /** Successful submission returns to this surface's composer, not the selection's focus. */
-  submitFocusRef?: RefObject<HTMLElement | null>;
   draft?: { value: string; onChange(value: string): void };
   /** The element the selection's offsets count from. On touch the text stays marked in it. */
   content?: HTMLElement;
@@ -59,7 +55,7 @@ export function AnnotationDraftPopover({
   const setComment = draft?.onChange ?? setLocalComment;
   const surfaceRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const submittedFocus = useRef<HTMLElement | null>(null);
+  const submitted = useRef(false);
   const [position, setPosition] = useState<CSSProperties>({ visibility: "hidden" });
   const [docked] = useState(lastPressWasTouch);
   const contentRef = useMemo(() => ({ current: content ?? null }), [content]);
@@ -100,7 +96,10 @@ export function AnnotationDraftPopover({
   useEffect(() => {
     const previouslyFocused =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    return () => restoreFocus(submittedFocus.current ?? previouslyFocused, docked);
+    return () => {
+      // Returning to a text field would start a new dictation session.
+      if (!submitted.current) restoreFocus(previouslyFocused, docked);
+    };
   }, [docked]);
 
   const dismissal = useAnnotationDismissal({
@@ -112,7 +111,7 @@ export function AnnotationDraftPopover({
         if (onAdd({ ...selection, comment: value.trim() || undefined }) === false) return false;
       } else onSave(value.trim());
       // Only successful explicit submission bypasses dismissal protection.
-      submittedFocus.current = submitFocusRef?.current ?? null;
+      submitted.current = true;
       onClose();
     },
   });

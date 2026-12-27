@@ -436,7 +436,7 @@ async function verifyMessageSelection(highlightsOnly: boolean, pillOnly = false)
     await expect(annotationDialog.getByRole("button", { name: "Add annotation" })).toBeEnabled();
     await annotationInput.press("Enter");
     await expect(annotationDialog).toHaveCount(0);
-    await expect(composer).toBeFocused();
+    await expect(composer).not.toBeFocused();
 
     if (highlightsOnly) {
       const highlightedText = (inFullscreen: boolean) =>

@@ -8,7 +8,6 @@ import {
   useRef,
   useState,
   type ReactNode,
-  type RefObject,
 } from "react";
 import { untracked } from "r-state-tree";
 import { observer } from "r-state-tree/react";
@@ -187,7 +186,6 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
   empty,
   footer,
   error: errorOverride,
-  annotationSubmitFocusRef,
   onBottomNavigationChange,
   belowHeader = false,
 }: {
@@ -198,7 +196,6 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
   empty?: ReactNode;
   footer?: ReactNode;
   error?: { message: string; details?: string; title?: string };
-  annotationSubmitFocusRef?: RefObject<HTMLElement | null>;
   onBottomNavigationChange?(navigation: TranscriptBottomNavigation | undefined): void;
 }) {
   const transcriptVisible = useContext(TranscriptVisibilityContext);
@@ -630,11 +627,29 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
   const selecting = selectedMessageId !== undefined;
   const covered = presentedFullscreens > 0;
   useTranscriptScrollbar(covered ? null : scroller);
+  const [selectingText, setSelectingText] = useState(false);
+  const streaming = store.streaming;
+  useEffect(() => {
+    if (!scroller || !streaming) return;
+    const selectionChanged = () => {
+      const selection = window.getSelection();
+      setSelectingText(
+        Boolean(selection && !selection.isCollapsed && scroller.contains(selection.anchorNode)),
+      );
+    };
+    selectionChanged();
+    document.addEventListener("selectionchange", selectionChanged);
+    return () => document.removeEventListener("selectionchange", selectionChanged);
+  }, [scroller, streaming]);
   // The only place that decides when new output moves the viewport.
   const follow = useTranscriptFollow({
     list: listRef,
     scroller,
-    paused: selecting || covered || Boolean(historical),
+    paused:
+      selecting ||
+      covered ||
+      Boolean(historical) ||
+      (streaming && (selectingText || annotationDraft?.owner === selectionOwner)),
     initiallyFollowing: !restoredScrollPosition || restoredScrollPosition.kind === "bottom",
   });
   const { followEnd, stopFollowing } = follow;
@@ -893,7 +908,6 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
       anchor={annotationDraft.capture.rect}
       selection={annotationDraft.capture.selection}
       content={annotationDraft.capture.content}
-      submitFocusRef={annotationSubmitFocusRef}
       onAdd={(annotation) => {
         if (!annotationDraft.isCurrent()) return false;
         return annotationDraft.owner.store.addAnnotation(annotation);

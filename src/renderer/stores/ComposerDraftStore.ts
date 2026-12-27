@@ -40,7 +40,6 @@ export class ComposerDraftStore extends Store<ComposerDraftStoreProps> {
   get annotationDraft(): AnnotationDraftStore {
     return createStore(AnnotationDraftStore, {
       annotations: this.annotations,
-      onAdded: () => this.requestFocus(),
       onLimitReached: () =>
         this.reportError(new Error("A message can include at most 100 annotations")),
     });

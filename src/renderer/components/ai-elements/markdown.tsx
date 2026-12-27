@@ -732,6 +732,34 @@ export function Markdown(props: MarkdownProps) {
   );
 }
 
+const OmittedArtifactEmbeds = createContext<readonly string[] | undefined>(undefined);
+
+// Keep the paragraph mounted when a token arrives. Replacing the pointer-down
+// target cancels native selection before the first drag movement.
+function MarkdownParagraph({
+  node,
+  children,
+  ...paragraphProps
+}: ComponentProps<"p"> & ExtraProps) {
+  const linkActions = useContext(MarkdownLinkContext);
+  const omitArtifactEmbeds = useContext(OmittedArtifactEmbeds);
+  // Only a standalone artifact image is a block embed. Prose links and
+  // images mixed with text retain their ordinary inline link behavior.
+  const image = node?.children.length === 1 ? node.children[0] : undefined;
+  if (image?.type === "element" && image.tagName === "img" && linkActions?.renderArtifactEmbed) {
+    const src = image.properties.src;
+    const reference = src ? artifactReferenceFromHref(String(src)) : undefined;
+    if (reference && omitArtifactEmbeds?.includes(reference)) return null;
+    if (reference)
+      return linkActions.renderArtifactEmbed(
+        reference,
+        image.properties.alt === undefined ? undefined : String(image.properties.alt),
+        String(node?.position?.start.offset ?? 0),
+      );
+  }
+  return <p {...paragraphProps}>{children}</p>;
+}
+
 function MarkdownRenderer({
   children,
   className,
@@ -833,27 +861,7 @@ function MarkdownRenderer({
         delete props.node;
         return <MarkdownTable {...props} onFullscreen={setFullscreenTable} />;
       },
-      p({ node, children, ...paragraphProps }) {
-        // Only a standalone artifact image is a block embed. Prose links and
-        // images mixed with text retain their ordinary inline link behavior.
-        const image = node?.children.length === 1 ? node.children[0] : undefined;
-        if (
-          image?.type === "element" &&
-          image.tagName === "img" &&
-          linkActions?.renderArtifactEmbed
-        ) {
-          const src = image.properties.src;
-          const reference = src ? artifactReferenceFromHref(String(src)) : undefined;
-          if (reference && omitArtifactEmbeds?.includes(reference)) return null;
-          if (reference)
-            return linkActions.renderArtifactEmbed(
-              reference,
-              image.properties.alt === undefined ? undefined : String(image.properties.alt),
-              String(node?.position?.start.offset ?? 0),
-            );
-        }
-        return <p {...paragraphProps}>{children}</p>;
-      },
+      p: MarkdownParagraph,
       a({ node, ...allProps }) {
         const reference = references.models.get(allProps.href ?? "");
         if (reference) return <ModelReferenceChip model={reference} />;
@@ -901,30 +909,32 @@ function MarkdownRenderer({
         );
       },
     };
-  }, [linkActions, omitArtifactEmbeds, onOpenSourceLocation, references.models]);
+  }, [linkActions, onOpenSourceLocation, references.models]);
   return (
     <>
       <DiagramContext value={diagramActions}>
-        <Streamdown
-          key={theme === "light" || theme === "dark" ? "builtin" : theme.id}
-          {...props}
-          components={components}
-          className={cn(
-            "markdown-content min-w-0 max-w-full break-words [overflow-wrap:anywhere] [&_[data-streamdown=code-block-body]]:overflow-x-hidden [&_[data-streamdown=code-block-body]_pre]:whitespace-pre-wrap [&_[data-streamdown=code-block-body]_pre]:[overflow-wrap:anywhere]",
-            inline && "space-y-0",
-            className,
-          )}
-          isAnimating={false}
-          // One static block keeps the line breaks between flattened blocks as spaces.
-          mode={inline ? "static" : "streaming"}
-          {...(inline && { allowedElements: inlineElements, unwrapDisallowed: true })}
-          rehypePlugins={omitHtml ? htmlFreeRehypePlugins : rehypePlugins}
-          parseMarkdownIntoBlocksFn={parseMarkdownIntoBlocks}
-          plugins={plugins}
-          skipHtml
-        >
-          {renderedSource}
-        </Streamdown>
+        <OmittedArtifactEmbeds value={omitArtifactEmbeds}>
+          <Streamdown
+            key={theme === "light" || theme === "dark" ? "builtin" : theme.id}
+            {...props}
+            components={components}
+            className={cn(
+              "markdown-content min-w-0 max-w-full break-words [overflow-wrap:anywhere] [&_[data-streamdown=code-block-body]]:overflow-x-hidden [&_[data-streamdown=code-block-body]_pre]:whitespace-pre-wrap [&_[data-streamdown=code-block-body]_pre]:[overflow-wrap:anywhere]",
+              inline && "space-y-0",
+              className,
+            )}
+            isAnimating={false}
+            // One static block keeps the line breaks between flattened blocks as spaces.
+            mode={inline ? "static" : "streaming"}
+            {...(inline && { allowedElements: inlineElements, unwrapDisallowed: true })}
+            rehypePlugins={omitHtml ? htmlFreeRehypePlugins : rehypePlugins}
+            parseMarkdownIntoBlocksFn={parseMarkdownIntoBlocks}
+            plugins={plugins}
+            skipHtml
+          >
+            {renderedSource}
+          </Streamdown>
+        </OmittedArtifactEmbeds>
       </DiagramContext>
       {fullscreenTable && (
         <FullscreenSurface

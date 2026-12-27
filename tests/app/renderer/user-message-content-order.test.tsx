@@ -89,6 +89,26 @@ describe("shared human message content order", () => {
     },
   );
 
+  it("shows a replayed annotation once per message without merging separately authored copies", () => {
+    const second = { ...orderingAnnotation, id: crypto.randomUUID() };
+    const saved = replayUserMessage("", [
+      { kind: "annotation", annotations: [orderingAnnotation, second] },
+    ]);
+    // The snapshot can overtake the matching live part. Their part IDs differ,
+    // but both refer to the same two annotations on this annotation-only turn.
+    using fixture = renderTranscriptRendering([
+      ...saved,
+      {
+        id: "live-user-3-annotation-0",
+        kind: "annotation",
+        annotations: [orderingAnnotation, second],
+      },
+    ]);
+    const section = screen.getByRole("region", { name: "Annotations" });
+    expect(within(section).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(section).getAllByText(orderingAnnotation.comment!)).toHaveLength(2);
+  });
+
   it("renders every excerpt and full comment in order and discloses only the chosen excerpt", async () => {
     const short = "A short excerpt.\n\nIts second paragraph.";
     const long = `Start of the selection.\n\n${"Continue the selected passage. ".repeat(24)}End of the selection.`;

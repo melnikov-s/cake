@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -23,22 +23,20 @@ afterEach(cleanup);
 
 function setup(
   onAdd: (annotation: Omit<Annotation, "id">) => void | boolean = vi.fn(),
-  handoff = true,
+  fromComposer = false,
 ) {
   function Surface() {
-    const composer = useRef<HTMLTextAreaElement>(null);
     const [open, setOpen] = useState(false);
     return (
       <>
         <textarea aria-label="Other composer" />
-        <textarea ref={composer} aria-label="Originating composer" defaultValue="Unsent message" />
+        <textarea aria-label="Originating composer" defaultValue="Unsent message" />
         <button onClick={() => setOpen(true)}>Selection action</button>
         <button onClick={() => setOpen(false)}>Navigate away</button>
         {open && (
           <AnnotationDraftPopover
             anchor={{ top: 0, left: 0, right: 20, bottom: 20 }}
             selection={selection}
-            submitFocusRef={handoff ? composer : undefined}
             onAdd={onAdd}
             onClose={() => setOpen(false)}
           />
@@ -52,7 +50,7 @@ function setup(
   });
   composer.setSelectionRange(composer.value.length, composer.value.length);
   const action = screen.getByRole("button", { name: "Selection action" });
-  action.focus();
+  (fromComposer ? composer : action).focus();
   fireEvent.click(action);
   return {
     user: userEvent.setup(),
@@ -105,7 +103,7 @@ describe("Annotation dismissal protection", () => {
     await user.click(screen.getByRole("button", { name: "Navigate away" }));
     await user.click(screen.getByRole("button", { name: "Submit" }));
     expect(onAdd).toHaveBeenCalledExactlyOnceWith({ ...selection, comment: "Submit me" });
-    expect(document.activeElement).toBe(composer);
+    expect(document.activeElement).not.toBe(composer);
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
@@ -229,9 +227,9 @@ describe("Existing annotation edits", () => {
   );
 });
 
-describe("Annotation submission focus handoff", () => {
+describe("Annotation submission focus", () => {
   for (const submit of ["Enter", "button"] as const) {
-    it(`hands off only after successful ${submit} submission, preserving the annotation`, async () => {
+    it(`keeps focus off the composer after ${submit} submission, preserving the annotation`, async () => {
       const { user, input, composer, onAdd } = setup();
       await user.type(input, "  Remember this");
       await user.keyboard("{Shift>}{Enter}{/Shift}second line  ");
@@ -244,7 +242,9 @@ describe("Annotation submission focus handoff", () => {
         comment: "Remember this\nsecond line",
       });
       expect(screen.queryByRole("dialog", { name: "Add annotation" })).toBeNull();
-      expect(document.activeElement).toBe(composer);
+      expect(document.activeElement).not.toBe(composer);
+      await user.keyboard("late words");
+      composer.focus();
       expect(composer).toHaveProperty("value", "Unsent message");
       await user.keyboard(" plus context");
       expect(composer).toHaveProperty("value", "Unsent message plus context");
@@ -275,7 +275,7 @@ describe("Annotation submission focus handoff", () => {
     await user.click(screen.getByRole("button", { name: "Submit" }));
     expect(add).toHaveBeenCalledTimes(2);
     expect(add.mock.calls[1]).toEqual(add.mock.calls[0]);
-    expect(document.activeElement).toBe(composer);
+    expect(document.activeElement).not.toBe(composer);
   });
 
   it("keeps a failed add editable and allows retry without losing the comment", async () => {
@@ -305,10 +305,10 @@ describe("Annotation submission focus handoff", () => {
     await user.keyboard("{Enter}");
     expect(onAdd).toHaveBeenCalledTimes(2);
     expect(onAdd.mock.calls[1]).toEqual(onAdd.mock.calls[0]);
-    expect(document.activeElement).toBe(composer);
+    expect(document.activeElement).not.toBe(composer);
   });
 
-  it("keeps ordinary cancellation and other popover consumers on their existing focus path", async () => {
+  it("does not return to a previously focused composer on submission", async () => {
     const { user, input, onAdd } = setup();
     await user.type(input, "Do not add");
     await user.keyboard("{Escape}");
@@ -319,7 +319,7 @@ describe("Annotation submission focus handoff", () => {
       screen.getByRole("textbox", { name: "Originating composer" }),
     );
     cleanup();
-    const standalone = setup(undefined, false);
+    const standalone = setup(undefined, true);
     await standalone.user.type(standalone.input, "Standalone note");
     await standalone.user.keyboard("{Enter}");
     expect(standalone.onAdd).toHaveBeenCalledOnce();

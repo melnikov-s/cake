@@ -615,7 +615,6 @@ export const Chat = observer(function Chat({
               store={store}
               belowHeader={showHeader}
               onBottomNavigationChange={setBottomNavigation}
-              annotationSubmitFocusRef={composerFocusEnabled ? composerInputRef : undefined}
               behavior={
                 transcriptBehavior?.canReplyToMessage && composerVisible
                   ? {

@@ -34,6 +34,7 @@ export function TranscriptSelectionActions({
 }: Props) {
   const pill = useRef<HTMLDivElement>(null);
   const selecting = useRef(false);
+  const dragStart = useRef<{ node: Node; offset: number } | undefined>(undefined);
   const pendingMenu = useRef<TranscriptSelectionCapture | undefined>(undefined);
   const [active, setActive] = useState<{
     capture: TranscriptSelectionCapture;
@@ -88,6 +89,7 @@ export function TranscriptSelectionActions({
     function start(event: PointerEvent) {
       if (event.target instanceof Node && pill.current?.contains(event.target)) return;
       pendingMenu.current = undefined;
+      dragStart.current = undefined;
       selecting.current =
         !lastPressWasTouch() &&
         event.button === 0 &&
@@ -95,8 +97,31 @@ export function TranscriptSelectionActions({
         transcriptSelectionSurface(event.target)?.dataset.transcriptSelectionOwner === ownerId;
       dismiss();
     }
+    // Chromium may move just the caret if a stream update landed between
+    // pointerdown and the first movement. Keep that gesture's starting endpoint.
+    function trackDrag() {
+      const selection = window.getSelection();
+      if (
+        !store.streaming ||
+        !selection?.isCollapsed ||
+        !(selection.anchorNode instanceof Text) ||
+        transcriptSelectionSurface(selection.anchorNode)?.dataset.transcriptSelectionOwner !==
+          ownerId
+      ) {
+        dragStart.current = undefined;
+        return;
+      }
+      const { anchorNode: node, anchorOffset: offset } = selection;
+      const start = dragStart.current;
+      if (!start) dragStart.current = { node, offset };
+      else if (node === start.node && start.offset <= node.length && offset !== start.offset) {
+        selection.setBaseAndExtent(node, start.offset, node, offset);
+        dragStart.current = undefined;
+      }
+    }
     function update() {
-      if (selecting.current || pendingMenu.current) return;
+      if (selecting.current) return trackDrag();
+      if (pendingMenu.current) return;
       if (lastPressWasTouch()) return dismiss();
       const selection = window.getSelection();
       if (!selection?.anchorNode || selection.isCollapsed) return dismiss();
@@ -110,6 +135,8 @@ export function TranscriptSelectionActions({
     }
     function finish() {
       if (!selecting.current) return;
+      trackDrag();
+      dragStart.current = undefined;
       selecting.current = false;
       update();
     }
@@ -125,7 +152,7 @@ export function TranscriptSelectionActions({
       document.removeEventListener("pointercancel", finish, true);
       document.removeEventListener("selectionchange", update);
     };
-  }, [ownerId, isCurrent, read, showContextMenu, onChat, onAnnotate]);
+  }, [store, ownerId, isCurrent, read, showContextMenu, onChat, onAnnotate]);
 
   const act =
     (action: SelectionAction) =>
