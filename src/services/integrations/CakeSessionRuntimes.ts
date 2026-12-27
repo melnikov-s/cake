@@ -290,6 +290,9 @@ export interface CakeSessionHandle {
     stop?: TurnStop,
     confirmSharedRun?: string,
   ) => Effect.Effect<void, SessionRuntimeError>;
+  /** Closes the session for every holder, with the background work that would keep it open, and
+   * waits for it. Absent if giving it up does the same. */
+  readonly end?: Effect.Effect<void>;
   /** Fails as `abort` would, without stopping anything. Absent where runs are never shared. */
   readonly checkStop?: (confirmSharedRun?: string) => Effect.Effect<void, SessionRuntimeError>;
   readonly queueCommand: (

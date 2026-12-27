@@ -1444,8 +1444,8 @@ describe("Cake Chat composition observer", () => {
         observeControls: () => Stream.never,
       },
       scheduledMessages: {
-        observe: (targetSessionId: string) => {
-          observed.push(targetSessionId);
+        observe: (targetSessionId?: string) => {
+          if (targetSessionId) observed.push(targetSessionId);
           return Stream.make({ _tag: "Snapshot" as const, revision: 1, messages: [message] }).pipe(
             Stream.concat(Stream.never),
           );

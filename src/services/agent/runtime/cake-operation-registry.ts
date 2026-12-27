@@ -1,3 +1,4 @@
+import { requestsCheck } from "../../../contracts/triggers/agent-triggers";
 import { Predicate, Schema } from "effect";
 import { cakeToolCallKey } from "./cake-tool-timing";
 import { withCakeOperationDeadline } from "./cake-operation-deadline";
@@ -383,6 +384,9 @@ export class CakeOperationRegistry {
     };
     try {
       const input = decodeOperationInput(operation, rawInput);
+      // The caller may not be allowed to run commands, and this session's agent did not ask.
+      if (context.withoutRow && requestsCheck(rawInput))
+        throw new Error("Only the session's own agent can set a custom check.");
       enter("execute");
       const executionResult = await operation.execute(input, context);
       context.signal.throwIfAborted();

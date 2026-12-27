@@ -67,6 +67,40 @@ const tinyPng: CakeOperationImageContent = {
 };
 
 describe("Cake operation registry", () => {
+  it("takes a custom check only from the session's own agent", async () => {
+    const check = { type: "check", script: "look", everySeconds: 60 };
+    const cases = [
+      { command: "sessions.schedule", input: { text: "Go on", when: check } },
+      {
+        command: "automations.update",
+        input: {
+          automationId: "one",
+          changes: { trigger: { _tag: "Condition", condition: check } },
+        },
+      },
+    ];
+    for (const { command, input } of cases) {
+      const execute = vi.fn(async () => ({ ok: true }));
+      const operations = new CakeOperationRegistry([
+        {
+          command,
+          topic: "sessions",
+          summary: "Test",
+          inputSchema: Schema.Record(Schema.String, Schema.Json),
+          examples: [],
+          result: "Test",
+          execute,
+        },
+      ]);
+      await expect(
+        operations.invoke({ command, input }, { ...context(), withoutRow: true }),
+      ).rejects.toThrow("Only the session's own agent");
+      expect(execute).not.toHaveBeenCalled();
+      await operations.invoke({ command, input }, context());
+      expect(execute).toHaveBeenCalledOnce();
+    }
+  });
+
   it("cheap metadata dispatch is independent of an outstanding expensive operation", async () => {
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();

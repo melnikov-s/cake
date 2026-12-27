@@ -1,3 +1,5 @@
+import { requestsCheck } from "../../contracts/triggers/agent-triggers";
+import { commandDirectory, type TriggerServices } from "../triggers/agentConditions";
 import type { AutomationNotes } from "../../services/storage/AutomationNotes";
 import { personalInstructions } from "../../contracts/application/personal-instructions";
 import { sessionPurpose } from "../../contracts/project-sessions/session-purpose";
@@ -139,6 +141,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
 }): Effect.fn.Return<
   CakeSessionRuntimeAcquireOptions,
   ProjectSessionRuntimeCompositionError,
+  | TriggerServices
   | AutomationNotes
   | DiskWrites
   | ProcessUse
@@ -193,6 +196,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
   const vscode = yield* Effect.serviceOption(VsCodeServer);
   const worktrees = yield* ManagedWorktrees;
   const context = yield* Effect.context<
+    | TriggerServices
     | AutomationNotes
     | DiskWrites
     | ProcessUse
@@ -937,6 +941,11 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
                       },
                       sessionId,
                     );
+                    // A side chat can have fewer tools than its parent, whose identity it uses.
+                    const checks =
+                      sideChatSessionId || !requestsCheck(invocation.arguments)
+                        ? undefined
+                        : yield* commandDirectory(sessionId, location.workingDirectory);
                     return yield* backendAgentControl.invoke(command, invocation.arguments, {
                       kind: "project-session",
                       sourceEntryId,
@@ -957,6 +966,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
                       projectPath: location.projectPath,
                       projectName: location.projectName,
                       workingDirectory: location.workingDirectory,
+                      ...(checks === undefined ? null : { commandDirectory: checks }),
                     });
                   }),
                 ),

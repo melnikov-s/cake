@@ -16,6 +16,7 @@ import { CakeControlTool } from "../cake-chats/cake-chat-data";
 import { BackendAgentInvocation } from "./backend-agent-control";
 import { automationToolDescriptions } from "../automations/agent-automations";
 import {
+  agentTriggerExamples,
   agentScheduleGuidance,
   agentScheduleSummary,
 } from "../scheduled-messages/agent-scheduled-messages";
@@ -392,6 +393,7 @@ const definitions = [
       examples: [
         { input: { text: "Check the PR status.", repeatEverySeconds: 180 } },
         { input: { text: "Remind me to review the build.", delaySeconds: 15 } },
+        ...agentTriggerExamples,
       ],
     },
   },

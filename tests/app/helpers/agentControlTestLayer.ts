@@ -11,10 +11,12 @@ import { WidgetPackages } from "../../../src/services/widgets/WidgetPackages";
 import { SessionCoordination } from "../../../src/services/session-catalogs/SessionCoordination";
 import { coordinationStorageHarness } from "./coordinationStorageHarness";
 import { noLinkedImages } from "../../helpers/fakes/linkedImages";
+import { TriggerTestLive } from "./triggerTestLayer";
 import { modelPresetPromptsTestLayer } from "./modelPresetPrompts";
 
 /** Shared agent controls for session tests; unexpected external calls fail loudly. */
 export const AgentControlTestLive = Layer.mergeAll(
+  TriggerTestLive,
   DiscussionTitleRequests.layer,
   modelPresetPromptsTestLayer,
   globalArtifactTestLayer,

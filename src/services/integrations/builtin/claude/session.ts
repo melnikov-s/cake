@@ -65,6 +65,7 @@ import {
   signedOut,
   userChoices,
 } from "./program";
+import { planLimitNotice } from "./plan-usage";
 import { olderPage, pageOf, usageOf } from "./snapshot";
 import { sessionNotes, type Notes } from "./store";
 import { writePruned } from "./prune";
@@ -247,6 +248,8 @@ export class ClaudeSession implements IntegrationSession {
   #calls = new AbortController();
   #compactedFrom: number | undefined;
   #signedOut = false;
+  /** Claude Code said which limit refuses this turn. */
+  #limitReported = false;
   #explained = false;
   #closed = false;
   readonly #closing = new AbortController();
@@ -826,6 +829,9 @@ export class ClaudeSession implements IntegrationSession {
             this.#request.emit({ type: "part-removed", partId });
           }
         if (message.error === "authentication_failed") this.#signedOut = true;
+        // Without the event that names the limit, only the refusal itself is known.
+        if (message.error === "rate_limit" && !this.#limitReported)
+          this.#request.emit({ type: "plan-limit", reached: true, limitId: "usage" });
         if (message.error) {
           this.#explained = true;
           this.#refusal = message.uuid;
@@ -864,6 +870,12 @@ export class ClaudeSession implements IntegrationSession {
         return this.#receiveSystem(message);
       case "result":
         return this.#finishTurn(live, message);
+      case "rate_limit_event": {
+        this.#limitReported = message.rate_limit_info.status === "rejected";
+        const notice = planLimitNotice(message.rate_limit_info);
+        if (notice) this.#request.emit(notice);
+        return;
+      }
       default: {
         const other: unknown = message;
         if (isLifecycle(other) && other.state === "started") this.#beginReading(other.command_uuid);
@@ -983,6 +995,7 @@ export class ClaudeSession implements IntegrationSession {
       return;
     this.#leaving = false;
     this.#steered = false;
+    this.#limitReported = false;
     const refusal = this.#refusal;
     this.#refusal = undefined;
     this.#count(live, message);

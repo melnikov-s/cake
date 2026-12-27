@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
+import { Plan } from "../../contracts/triggers/trigger-data";
 import {
   ScheduleMessageInput,
   ScheduledMessage,
@@ -9,7 +10,8 @@ import {
 
 export const ScheduledMessageRpc = RpcGroup.make(
   Rpc.make("scheduledMessages.observe", {
-    payload: { targetSessionId: ScheduleMessageInput.fields.targetSessionId },
+    /** Without a target, what waits in every chat. */
+    payload: { targetSessionId: Schema.optionalKey(ScheduleMessageInput.fields.targetSessionId) },
     success: ScheduledMessageUpdate,
     error: ScheduledMessageError,
     stream: true,
@@ -19,6 +21,7 @@ export const ScheduledMessageRpc = RpcGroup.make(
     success: Schema.Array(ScheduledMessage),
     error: ScheduledMessageError,
   }),
+  Rpc.make("scheduledMessages.plans", { success: Schema.Array(Plan) }),
   Rpc.make("scheduledMessages.schedule", {
     payload: ScheduleMessageInput,
     success: ScheduledMessage,

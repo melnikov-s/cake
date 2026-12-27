@@ -38,6 +38,7 @@ import { McpSettings } from "../../../src/services/pi/McpSettings";
 import { LocalMcpServer } from "../../../src/services/local-mcp/LocalMcpServer";
 import { LocalMcpSettings } from "../../../src/services/storage/LocalMcpSettings";
 import { PiSettings } from "../../../src/services/pi/PiSettings";
+import { TriggerTestLive } from "../helpers/triggerTestLayer";
 import { PlanUsages } from "../../../src/services/integrations/PlanUsages";
 import { IntegrationPlugins } from "../../../src/services/integrations/plugins/IntegrationPlugins";
 import { IntegrationRegistry } from "../../../src/services/integrations/IntegrationRegistry";
@@ -65,6 +66,7 @@ const unexpectedCapability = (): never => {
 // Build the complete production endpoint, not a test-only RPC group. These unrelated external
 // capabilities fail if called; the tests supply real ApplicationState/ClientEvents authorities.
 export const unusedEndpointServices = Layer.mergeAll(
+  TriggerTestLive,
   unusedAutomationEndpointCapabilities,
   ClientConnectionsLive,
   ClientReports.layer.pipe(Layer.provide(ClientConnectionsLive)),

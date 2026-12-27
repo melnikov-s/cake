@@ -760,6 +760,22 @@ export type IntegrationEvent =
    * `close`: Cake notices that by itself.
    */
   | { readonly type: "background-lost" }
+  /**
+   * The provider said whether a limit of the user's plan is used up, in its answer to one of the
+   * user's own requests. Report every refusal, even a repeated one. Never ask only to find out.
+   * Requires `reportsPlanLimits`.
+   */
+  | {
+      readonly type: "plan-limit";
+      readonly reached: true;
+      /** Tells the plan's limits apart, such as "five_hour". */
+      readonly limitId: string;
+      /** The only models it covers, such as "opus". */
+      readonly scope?: string;
+      /** ISO 8601. Leave it out if the provider names no reset. */
+      readonly resetsAt?: string;
+    }
+  | { readonly type: "plan-limit"; readonly reached: false }
   | { readonly type: "disconnected"; readonly message: string };
 /** Observers may also report runtime facts on a host-managed lifecycle feed.
  * These are not submissions or commands; emit ordinary session events via request.emit. */
@@ -990,5 +1006,7 @@ export interface CakeIntegration extends IntegrationDescriptor {
   planUsage?(request?: {
     readonly signal?: AbortSignal;
   }): Promise<readonly PlanLimit[] | undefined>;
+  /** Its sessions emit `plan-limit`, so messages can wait for the plan's limits. */
+  readonly reportsPlanLimits?: boolean;
   dispose?(): Promise<void>;
 }

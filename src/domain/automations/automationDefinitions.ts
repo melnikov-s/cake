@@ -1,4 +1,4 @@
-import { Cron, DateTime, Effect, FileSystem, Option, Result, Struct } from "effect";
+import { Cron, DateTime, Effect, Equal, FileSystem, Option, Result, Struct } from "effect";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import {
   AutomationError,
@@ -21,6 +21,11 @@ import { agentListPage } from "../../contracts/agent/agent-list-data";
 import { AutomationRecords } from "../../services/automations/AutomationRecords";
 import type { AutomationLedger } from "../../services/storage/AutomationStorage";
 import { ApplicationState } from "../../services/storage/ApplicationState";
+import { planIdOf } from "../../contracts/triggers/plan-limits";
+import { PlanLimits } from "../../services/plan-limits/PlanLimits";
+import { initialState } from "../triggers/conditions";
+import { lookForLimit, plans } from "../triggers/plans";
+import { gatherSessionFacts } from "../triggers/sessionFacts";
 import { AutomationConfiguration } from "../../services/automations/AutomationConfiguration";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 
@@ -99,6 +104,22 @@ const validate = Effect.fn("Automations.validateDefinition")(function* (
       "validate",
       "GitHub webhooks require a registered Project and a text-only report task.",
     );
+  if (definition.trigger._tag === "Condition") {
+    const { condition } = definition.trigger;
+    if (condition._tag === "PlanLimitHit" || condition._tag === "PlanLimitReset") {
+      const { plan } = condition;
+      if (!(yield* plans()).some(({ id }) => id === plan.id))
+        return yield* automationError(
+          "validate",
+          `Cake can't see when ${plan.name} reaches a limit.`,
+        );
+      if (condition._tag === "PlanLimitHit" && planIdOf(definition.task.configuration) === plan.id)
+        return yield* automationError(
+          "validate",
+          `Choose a model on another plan. ${plan.name} can't answer when its limit is reached.`,
+        );
+    }
+  }
   if (definition.trigger._tag === "Event") {
     const filter = definition.trigger.filter;
     if (filter.event === "session-created" && filter.contentContains !== undefined)
@@ -146,6 +167,26 @@ export const runningRunIds = Effect.fn("Automations.runningRunIds")(function* (
   return new Set(ids.filter((id): id is AutomationRunId => id !== undefined));
 });
 
+const waitsForOf = ({
+  definition: { trigger },
+  triggerState = {},
+}: Automation): AutomationSummary["waitsFor"] => {
+  switch (trigger._tag) {
+    case "Schedule":
+      return undefined;
+    case "Event":
+      return { _tag: "Event", event: trigger.filter.event };
+    case "Webhook":
+      return {
+        _tag: "Webhook",
+        event: trigger.filter.event,
+        repository: trigger.filter.repository,
+      };
+    case "Condition":
+      return { _tag: "Condition", condition: trigger.condition, state: triggerState };
+  }
+};
+
 export function summarize(
   automation: Automation,
   ledger: AutomationLedger,
@@ -168,6 +209,8 @@ export function summarize(
   };
   if (automation.nextScheduledAt !== undefined)
     Object.assign(summary, { nextScheduledAt: automation.nextScheduledAt });
+  const waitsFor = waitsForOf(automation);
+  if (waitsFor) Object.assign(summary, { waitsFor });
   return summary;
 }
 
@@ -204,6 +247,23 @@ export const inspect = Effect.fn("Automations.inspect")(function* (id: Automatio
   };
 });
 
+/** Starts from now: what was over before is no event. Undefined unless it waits for a condition. */
+const freshTriggerState = Effect.fn("Automations.freshTriggerState")(function* (
+  { trigger }: AutomationDefinition,
+  now: number,
+) {
+  if (trigger._tag !== "Condition") return undefined;
+  const { condition } = trigger;
+  const limits = yield* PlanLimits;
+  if (condition._tag === "PlanLimitReset") yield* lookForLimit(condition.plan.id);
+  const sessions = yield* gatherSessionFacts([condition]);
+  return initialState(condition, {
+    now,
+    outage: limits.outage,
+    session: ({ sessionId }) => sessions.get(sessionId) ?? { over: false },
+  });
+});
+
 export const create = Effect.fn("Automations.create")(function* (input: AutomationCreateInput) {
   yield* validate(input.definition);
   const now = yield* DateTime.now;
@@ -227,6 +287,8 @@ export const create = Effect.fn("Automations.create")(function* (input: Automati
     updatedAt: DateTime.formatIso(now),
   };
   if (next !== undefined) Object.assign(automation, { nextScheduledAt: next });
+  const triggerState = yield* freshTriggerState(definition, DateTime.toEpochMillis(now));
+  if (triggerState) Object.assign(automation, { triggerState });
   return yield* (yield* AutomationRecords).transact((ledger) =>
     Effect.succeed({
       ledger: { ...ledger, automations: [...ledger.automations, automation] },
@@ -250,12 +312,13 @@ export const update = Effect.fn("Automations.update")(function* (input: Automati
     return yield* automationError("update", "A one-time schedule must be in the future.");
   yield* lookup(input.automationId);
   const definition = yield* captureInputs(input.automationId, input.definition);
+  const triggerState = yield* freshTriggerState(definition, DateTime.toEpochMillis(now));
   return yield* (yield* AutomationRecords).transact((ledger) =>
     Effect.gen(function* () {
       const current = ledger.automations.find((item) => item.id === input.automationId);
       if (!current) return yield* automationError("update", "Automation not found", "not-found");
       const automation: Automation = {
-        ...Struct.omit(current, ["nextScheduledAt"]),
+        ...Struct.omit(current, ["nextScheduledAt", "triggerState"]),
         definition,
         state:
           definition.trigger._tag === "Webhook" && current.state._tag !== "archived"
@@ -264,6 +327,13 @@ export const update = Effect.fn("Automations.update")(function* (input: Automati
         updatedAt: DateTime.formatIso(now),
       };
       if (next !== undefined) Object.assign(automation, { nextScheduledAt: next });
+      // Renaming it must not repeat an event, nor forget a check that fails.
+      const kept =
+        current.triggerState !== undefined &&
+        Equal.equals(current.definition.trigger, definition.trigger)
+          ? current.triggerState
+          : triggerState;
+      if (kept) Object.assign(automation, { triggerState: kept });
       return {
         ledger: {
           ...ledger,
@@ -304,6 +374,10 @@ export const changeState = Effect.fn("Automations.changeState")(function* (
   allowWebhook = false,
 ) {
   const now = yield* DateTime.now;
+  const triggerState =
+    state._tag === "active"
+      ? yield* freshTriggerState((yield* lookup(id)).definition, DateTime.toEpochMillis(now))
+      : undefined;
   return yield* (yield* AutomationRecords).transact((ledger) =>
     Effect.gen(function* () {
       const current = ledger.automations.find((item) => item.id === id);
@@ -326,7 +400,8 @@ export const changeState = Effect.fn("Automations.changeState")(function* (
         );
       let automation: Automation = { ...current, state, updatedAt: DateTime.formatIso(now) };
       if (state._tag === "active") {
-        automation = Struct.omit(automation, ["nextScheduledAt"]);
+        automation = Struct.omit(automation, ["nextScheduledAt", "triggerState"]);
+        if (triggerState) Object.assign(automation, { triggerState });
         if (current.definition.trigger._tag === "Schedule") {
           const next = yield* nextScheduledAt(
             current.definition.trigger.schedule,

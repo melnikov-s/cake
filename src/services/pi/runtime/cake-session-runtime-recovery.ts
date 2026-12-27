@@ -1,3 +1,4 @@
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { UiPart } from "../../../contracts/conversations/session-contract";
 import { projectRetryNotice } from "./cake-session-runtime-event-projection";
@@ -25,6 +26,7 @@ export function createCakeSessionRuntimeRecovery(input: {
   readonly isDisposed: () => boolean;
   readonly emitPart: (part: UiPart) => void;
   readonly removePart: (partId: string) => void;
+  readonly onAnswer?: (message: AssistantMessage) => void;
 }): CakeSessionRuntimeRecovery {
   const { session } = input;
   let responseRetryTurnDepth = 0;
@@ -36,6 +38,7 @@ export function createCakeSessionRuntimeRecovery(input: {
     enabled: () => responseRetryTurnDepth > 0 && input.retryEnabled(),
     onRetry: (event) => input.emitPart(projectRetryNotice(event)),
     onFinished: () => input.removePart("active-retry"),
+    ...(input.onAnswer ? { onAnswer: input.onAnswer } : null),
   });
   session.agent.streamFunction = responseRetries.wrap(session.agent.streamFunction);
 

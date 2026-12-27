@@ -3,6 +3,7 @@ import {
   Clock,
   Effect,
   Exit,
+  Fiber,
   FiberSet,
   Option,
   Schema,
@@ -646,6 +647,24 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   const release = (old: Current | undefined) =>
     old ? Scope.close(old.scope, Exit.void).pipe(Effect.forkIn(lifetime)) : Effect.void;
 
+  /**
+   * An agent that the old model left working would go on beside the new one, in the same files.
+   * One that never finishes closing must not block the chat for good.
+   */
+  const end = ({ handle, scope }: Current) =>
+    (handle.end ?? Effect.void).pipe(
+      Effect.andThen(Scope.close(scope, Exit.void)),
+      Effect.forkIn(lifetime),
+      Effect.flatMap(Fiber.await),
+      Effect.timeoutOption("20 seconds"),
+      Effect.tap((ended) =>
+        Option.isNone(ended)
+          ? Effect.logError("A chat's old session did not close in time")
+          : Effect.void,
+      ),
+      Effect.asVoid,
+    );
+
   const acquire = Effect.fn("PermanentChat.acquire")(function* (
     sessionId: string,
     newSession: boolean,
@@ -709,7 +728,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       ...opened,
     });
     idle = { parts: [] };
-    yield* release(old);
+    yield* old && reason === "model-changed" ? end(old) : release(old);
     yield* Effect.logInfo("A permanent chat started a new session", { address, ...source });
   });
 

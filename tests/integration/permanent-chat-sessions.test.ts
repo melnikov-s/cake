@@ -15,6 +15,7 @@ it.concurrent.each([
   ["agents", "remembers what its agent and its workers said to each other, on Pi and Claude"],
   ["fresh subagents", "answers from a subagent's report, and remembers both, on Pi and Claude"],
   ["claude-limit", "goes on in a new Claude session at its limit, and never lets Claude compact"],
+  ["plan-limit", "goes on with GPT at Claude's plan limit, and back after the reset"],
   ["slow-claude", "waits for a slow Claude start, and never sends a message that failed"],
   ["attachments on Pi", "remembers comments and attachments, also without text"],
   ["attachments on Claude", "remembers comments and attachments, also without text"],

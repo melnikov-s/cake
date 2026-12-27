@@ -13,14 +13,14 @@ import {
 } from "../../../src/services/pi/runtime/queued-message-projection";
 import { projectSessionEntries } from "../../../src/services/pi/runtime/session-projection";
 
-const message: ScheduledMessage = {
+const message = {
   id: "8de1a807-dc99-49ee-8d35-7a3ed20bef06",
   targetSessionId: "session-1",
   text: "Check the build",
   sendAt: "2026-09-04T12:02:00.000Z",
   createdAt: "2026-09-04T11:59:00.000Z",
   createdBySessionId: "session-1",
-};
+} satisfies ScheduledMessage;
 
 const origin: ScheduledMessageOrigin = {
   version: 1,

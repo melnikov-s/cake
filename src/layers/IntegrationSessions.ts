@@ -1,4 +1,16 @@
-import { Clock, Deferred, Effect, Equal, Exit, Hash, Layer, RcMap, Scope, Stream } from "effect";
+import {
+  Clock,
+  Deferred,
+  Effect,
+  Equal,
+  Exit,
+  Hash,
+  Layer,
+  Option,
+  RcMap,
+  Scope,
+  Stream,
+} from "effect";
 import { makeChangeSignal } from "../services/change-feeds/ChangeSignal";
 import { requireLaunchModel } from "../domain/model-presets/launch-model";
 import {
@@ -18,6 +30,7 @@ import {
 } from "../services/integrations/CakeSessionRuntimes";
 import { currentPiOptions, makePiIntegration } from "../services/pi/integration";
 import { isCakeChatSessionId } from "../contracts/cake-chats/cake-chat-identity";
+import { PlanLimits } from "../services/plan-limits/PlanLimits";
 import { SessionBindingStorage } from "../services/storage/SessionBindingStorage";
 import { RuntimeRecoveryStorage } from "../services/storage/RuntimeRecoveryStorage";
 import { SessionCardStorage } from "../services/storage/SessionCardStorage";
@@ -63,6 +76,7 @@ export const IntegrationSessionsLive = Layer.effect(
     const storage = yield* SessionBindingStorage;
     const recovery = yield* RuntimeRecoveryStorage;
     const cardStorage = yield* SessionCardStorage;
+    const planLimits = yield* Effect.serviceOption(PlanLimits);
     const history = yield* makeIntegrationHistory(native);
     const context = yield* Effect.context<IntegrationRegistry>();
     const cleanupScope = yield* Scope.Scope;
@@ -172,6 +186,7 @@ export const IntegrationSessionsLive = Layer.effect(
           storage,
           recovery,
           cardStorage,
+          ...(Option.isSome(planLimits) ? { onPlanReport: planLimits.value.report } : null),
           ...(cards ? { cards } : null),
           ...(retain ? { retain } : null),
         });

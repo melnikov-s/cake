@@ -113,8 +113,19 @@ const withUsage = (reply: string, tokens: number) =>
     `data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 0, model: "fixture", choices: [], usage: { prompt_tokens: tokens, completion_tokens: 5, total_tokens: tokens + 5 } })}\n\ndata: [DONE]`,
   );
 let unscripted = "Done.";
+/** Claude programs that still ran when Pi's model got a request. */
+const claudeBesidePi: number[] = [];
+const isRunning = (pid: number) => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
 const server = await startFixtureModelServer({
   assistant: () => {
+    for (const { event, pid } of fake.log())
+      if (event === "start" && isRunning(pid)) claudeBesidePi.push(pid);
     const next = script.shift() ?? { reply: fixtureTextReply(unscripted) };
     return next.hold ? undefined : withUsage(next.reply, next.tokens ?? 5_000);
   },
@@ -2718,6 +2729,87 @@ const presentedAfterRestart = Effect.gen(function* () {
   step("shows artifacts after a restart");
 });
 
+/** The owner's own case: Claude is the main model, and GPT takes over until Claude is back. */
+const minute = 60_000;
+const gptGoesOn = "GPT goes on.";
+const planRunsOut = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const waiting = scheduledMessages.list(chatId);
+  const integration = Effect.map(chat.snapshot(), (now) => now.integration ?? "pi");
+  const agent = { kind: "cake-chat" as const, sessionId: chatId, title: "Project Chat" };
+  yield* chat.applyConfiguration(choose(claude));
+  yield* send(chat, "Hello Claude");
+
+  // Its agent sets both up while it still can.
+  const setUp: JsonObject[] = [
+    {
+      text: "Continue this work.",
+      model: second.name,
+      when: { type: "plan-limit-hit", plan: "Claude" },
+    },
+    { model: claude.name, when: { type: "plan-limit-reset", plan: "Claude" } },
+  ];
+  for (const input of setUp) yield* agentControl.invoke("sessions.schedule", input, agent);
+  assert.equal((yield* waiting).length, 2);
+  assert.match(
+    JSON.stringify(
+      yield* agentControl.invoke(
+        "sessions.schedule",
+        { text: "Go on.", when: { type: "plan-limit-hit", plan: "Claude" } },
+        agent,
+      ),
+    ),
+    /Name a model on another plan/,
+  );
+  step("its agent sets up both triggers");
+
+  // An agent that Claude leaves working would write beside GPT's.
+  yield* send(chat, "Leave an agent");
+  say(gptGoesOn);
+  const resetsAt = Math.floor((Date.now() + 60 * minute) / 1_000);
+  fake.set({ planLimit: { resetsAt } });
+  yield* send(chat, "Do the next task");
+  yield* until("GPT got the message", saved, (all) => all.some(({ text }) => text === gptGoesOn));
+  yield* idle;
+  assert.deepEqual(claudeBesidePi, []);
+  assert.equal(request().model, second.modelId);
+  assert.match(lastUser(request()), /Claude[\s\S]*Continue this work\.$/);
+  assert.equal(yield* integration, "pi");
+  yield* until("only the reset is left", waiting, (left) => left.length === 1);
+  const [back] = yield* waiting;
+  assert.equal(back?.trigger?.condition._tag, "PlanLimitReset");
+  yield* until("it says when", waiting, ([left]) => left?.trigger?.state.expectedAt !== undefined);
+  step("GPT continues, alone");
+
+  yield* send(chat, "And one more");
+  assert.equal(yield* integration, "pi");
+});
+const planIsBack = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const integration = Effect.map(chat.snapshot(), (now) => now.integration ?? "pi");
+  const asked = server.assistantRequests.length;
+  const turns = () => fake.log().filter(({ event }) => event === "user").length;
+  const before = turns();
+  assert.equal((yield* scheduledMessages.list(chatId)).length, 1);
+  assert.equal(yield* integration, "pi");
+  fake.set({});
+  ahead += 61 * minute;
+  yield* until("the chat is on Claude again", integration, (now) => now === "cake.claude");
+  yield* until("nothing waits", scheduledMessages.list(chatId), (left) => left.length === 0);
+  assert.equal(turns(), before);
+  assert.equal(server.assistantRequests.length, asked);
+  step("the reset only switches, also after a restart");
+
+  yield* send(chat, "Back to you");
+  assert.equal(server.assistantRequests.length, asked);
+  assert.ok(
+    (yield* saved).some(
+      ({ role, text }) => role === "assistant" && /Echo:[\s\S]*Back to you/.test(text),
+    ),
+  );
+  step("the next message goes to Claude");
+});
+
 const todo = (id: string, title: string) => ({
   id,
   title,
@@ -2735,6 +2827,7 @@ type Needs = Effect.Services<
   | typeof spoken
   | typeof betweenAgents
   | typeof claudeLimit
+  | typeof planRunsOut
   | typeof slowClaude
   | ReturnType<typeof opensTodos>
   | ReturnType<typeof receivesReports>
@@ -2865,6 +2958,9 @@ try {
   } else if (process.env.CAKE_TEST_PART === "claude-limit") {
     await backend(claudeLimit);
     await backend(claudeLimitRestarted);
+  } else if (process.env.CAKE_TEST_PART === "plan-limit") {
+    await backend(planRunsOut);
+    await backend(planIsBack);
   } else if (process.env.CAKE_TEST_PART === "interruptions") {
     await backend(interrupted);
     server.release();

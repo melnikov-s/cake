@@ -100,6 +100,7 @@ const automations = Schema.Struct({
       activity: Schema.Struct({ runningSessions: count, queuedOccurrences: count }),
       context: Schema.TaggedUnion({ Global: {}, Project: { projectPath: Schema.String } }),
       nextScheduledAt: Schema.optionalKey(Schema.String),
+      waitsFor: Schema.optionalKey(Schema.Struct({ _tag: Schema.String })),
     }),
   ),
 });

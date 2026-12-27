@@ -60,6 +60,11 @@ import { makeProjectAccessLive } from "../services/projects/ProjectAccessLive";
 import { ProjectConfiguration } from "../services/projects/ProjectConfiguration";
 import { RendererRequestCoordinatorLive } from "../services/renderer-requests/RendererRequestCoordinator";
 import { ScheduledMessages } from "../services/scheduled-messages/ScheduledMessages";
+import { CheckRunner } from "../services/triggers/CheckRunner";
+import * as triggerWorker from "../domain/triggers/triggerWorker";
+import { PlanLimits } from "../services/plan-limits/PlanLimits";
+import { makePlanLimitStorageLive } from "../services/storage/PlanLimitStorage";
+import { codexReport } from "../contracts/triggers/plan-limits";
 import { SessionCatalogChanges } from "../services/session-catalogs/SessionCatalogChanges";
 import { makeMessageBoardStorageLive } from "../services/storage/MessageBoardStorageLive";
 import { makeArtifactStorageLive } from "../services/storage/ArtifactStorageLive";
@@ -215,6 +220,8 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     makeSessionCoordinationStorageLive(join(paths.state, "session-coordination.json")),
     makeSavedDraftStorageLive(paths.state),
     ScheduledMessages.layer.pipe(Layer.provide(scheduledMessageStorage)),
+    CheckRunner.layer,
+    PlanLimits.layer.pipe(Layer.provide(makePlanLimitStorageLive(paths.state))),
     makeSessionFamilyStorageLive(paths.sessionFamilies),
     makeSessionArchiveStorageLive(paths.resolvedProjectMetadata, {
       activeRoot: paths.piSessions,
@@ -233,9 +240,20 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
   ).pipe(Layer.provide(BootstrapLive));
 
   const ModelsLive = makePiModelsLive(paths.piAgent);
-  const NativeLive = makeCakeSessionRuntimesLive(createProjectSessionRuntime).pipe(
-    Layer.provide(StorageLive),
-  );
+  const NativeLive = Layer.unwrap(
+    Effect.gen(function* () {
+      const { report } = yield* PlanLimits;
+      return makeCakeSessionRuntimesLive((setup) =>
+        createProjectSessionRuntime({
+          ...setup,
+          onProviderAnswer: (answer) => {
+            const said = codexReport(answer, Date.now());
+            if (said) report(said);
+          },
+        }),
+      );
+    }),
+  ).pipe(Layer.provide(StorageLive));
   const RegistryLive = IntegrationRegistryLive.pipe(
     Layer.provide(Layer.mergeAll(PlatformLive, ModelsLive, NativeLive)),
   );
@@ -540,6 +558,7 @@ export const makeBackendLive = <HostServices, HostError>(
           scheduledMessages.initialize().pipe(Effect.orDie),
         );
         yield* scheduledMessages.runWorker.pipe(Effect.forkScoped);
+        yield* triggerWorker.runWorker.pipe(Effect.forkScoped);
       }),
     ),
   ).pipe(Layer.provide(Layer.mergeAll(SessionWorkflowsLive, InitializedLive, RecoveryLive)));

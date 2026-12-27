@@ -13,7 +13,7 @@ import { applyScheduledMessageUpdate } from "../../../src/renderer/reducers/Sche
 import { createRendererStoreFixture, unmountOnDispose } from "./renderer-store-fixture";
 
 const now = "2026-10-21T22:00:00.000Z";
-const checkIn: ScheduledMessage = {
+const checkIn = {
   id: "8de1a807-dc99-49ee-8d35-7a3ed20bef06",
   targetSessionId: CAKE_CHAT_SESSION_ID,
   text: "Check the PR status and report progress.",

@@ -199,6 +199,7 @@ const deliveries = {
   "savedDrafts.update": "action",
   "scheduledMessages.cancel": "routine",
   "scheduledMessages.list": "read",
+  "scheduledMessages.plans": "read",
   "scheduledMessages.schedule": "action",
   "sessionChats.abort": "routine",
   "sessionChats.applyConfiguration": "action",

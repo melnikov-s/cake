@@ -1,3 +1,5 @@
+import { requestsCheck } from "../../contracts/triggers/agent-triggers";
+import { commandDirectory, type TriggerServices } from "../triggers/agentConditions";
 import type { AutomationNotes } from "../../services/storage/AutomationNotes";
 import { personalInstructions } from "../../contracts/application/personal-instructions";
 import { AgentContextFork } from "../../contracts/cake-chats/agent-context-fork";
@@ -256,6 +258,7 @@ const CAKE_CHAT_OPERATIONS = [
 ] as const;
 
 export type CakeChatRuntimeServices =
+  | TriggerServices
   | AutomationNotes
   | HttpClient.HttpClient
   | ChildProcessSpawner.ChildProcessSpawner
@@ -1114,6 +1117,14 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                           : target.sessionId,
                         title: sideChatSessionId ? `Side chat of ${title}` : title,
                         ...(project ? { projectPath: project.path } : null),
+                        ...(sideChatSessionId || !requestsCheck(forwarded.arguments)
+                          ? null
+                          : {
+                              commandDirectory: yield* commandDirectory(
+                                target.sessionId,
+                                configuration.location.workingDirectory,
+                              ),
+                            }),
                       }),
                     )) ??
                     (yield* rendererRequests.requestCakeChatControl(

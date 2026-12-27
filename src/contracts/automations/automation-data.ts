@@ -3,6 +3,7 @@ import { AgentListInput } from "../agent/agent-list-data";
 import { SessionChatConfiguration } from "../conversations/conversation-data";
 import { attachmentSchema } from "../conversations/session-contract";
 import { sharedRunField } from "../conversations/shared-run";
+import { TriggerCause, TriggerCondition, TriggerState } from "../triggers/trigger-data";
 import { GitHubDeliveryId, GitHubReviewData, GitHubWebhookFilter } from "./github-webhooks";
 
 const boundedId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
@@ -100,10 +101,12 @@ export const AutomationEventFilter = Schema.Struct({
 });
 export interface AutomationEventFilter extends Schema.Schema.Type<typeof AutomationEventFilter> {}
 
-const AutomationTrigger = Schema.TaggedUnion({
+export const AutomationTrigger = Schema.TaggedUnion({
   Schedule: { schedule: AutomationSchedule },
   Event: { filter: AutomationEventFilter },
   Webhook: { filter: GitHubWebhookFilter },
+  /** What a scheduled message can wait for too. Starts a run each time. */
+  Condition: { condition: TriggerCondition },
 });
 
 /** Fully explicit saved execution settings; no dependence on the creator's later conversation. */
@@ -131,6 +134,7 @@ export const Automation = Schema.Struct({
   createdAt: timestamp,
   updatedAt: timestamp,
   nextScheduledAt: Schema.optionalKey(timestamp),
+  triggerState: Schema.optionalKey(TriggerState),
 });
 export interface Automation extends Schema.Schema.Type<typeof Automation> {}
 
@@ -143,6 +147,7 @@ export const AutomationOccurrenceSource = Schema.TaggedUnion({
     data: GitHubReviewData,
   },
   Schedule: { scheduledAt: timestamp },
+  Condition: { cause: TriggerCause },
   Event: {
     eventId: boundedId,
     event: AutomationEventKind,
@@ -232,6 +237,14 @@ export const AutomationSummary = Schema.Struct({
   state: AutomationState,
   activity: AutomationActivity,
   nextScheduledAt: Schema.optionalKey(timestamp),
+  /** What it waits for, unless that is a time. */
+  waitsFor: Schema.optionalKey(
+    Schema.TaggedUnion({
+      Event: { event: AutomationEventKind },
+      Webhook: { event: Schema.String, repository: Schema.String },
+      Condition: { condition: TriggerCondition, state: TriggerState },
+    }),
+  ),
 });
 export interface AutomationSummary extends Schema.Schema.Type<typeof AutomationSummary> {}
 

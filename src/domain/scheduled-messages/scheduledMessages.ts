@@ -1,4 +1,4 @@
-import { DateTime, Effect, Schedule, Stream } from "effect";
+import { DateTime, Effect, Option, Schedule, Stream, Struct } from "effect";
 import {
   CAKE_CHAT_SESSION_ID,
   isCakeChatSessionId,
@@ -16,6 +16,16 @@ import {
   type CakeSessionHandle,
 } from "../../services/integrations/CakeSessionRuntimes";
 import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
+import type { ConversationSnapshot } from "../../contracts/conversations/session-contract";
+import { planIdOf, refusedSince } from "../../contracts/triggers/plan-limits";
+import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
+import { PlanLimits } from "../../services/plan-limits/PlanLimits";
+import { resolveIntegrationModel } from "../model-preferences/integration-models";
+import { initialState } from "../triggers/conditions";
+import { wakesItself } from "../triggers/loops";
+import type { PlanHold } from "../../contracts/triggers/trigger-data";
+import { lookForLimit, planHold, plans } from "../triggers/plans";
+import { gatherSessionFacts, watchedSessions } from "../triggers/sessionFacts";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import {
   ScheduledMessageError,
@@ -45,12 +55,15 @@ export const initialize = Effect.fn("ScheduledMessages.initialize")(function* ()
 });
 
 export const list = Effect.fn("ScheduledMessages.list")(function* (targetSessionId?: string) {
-  const messages = yield* ScheduledMessages;
-  const snapshot = messages.snapshot();
-  return targetSessionId
-    ? snapshot.messages.filter((message) => message.targetSessionId === targetSessionId)
-    : snapshot.messages;
+  const { messages } = (yield* ScheduledMessages).snapshot();
+  return messages.filter(
+    (message) =>
+      isWaiting(message) && (!targetSessionId || message.targetSessionId === targetSessionId),
+  );
 });
+
+/** A message that the chat already read only waits for the outcome of its reply. */
+const isWaiting = ({ attempt }: ScheduledMessage) => !attempt?.read;
 
 /** Permanent chats have stable addresses rather than Project Session transcripts. A Project
  * Chat is a valid destination only while its project is registered. */
@@ -73,35 +86,130 @@ const validateTarget = Effect.fn("ScheduledMessages.validateTarget")(function* (
   yield* projectSessionMetadata.inspect({ sessionId: targetSessionId }).pipe(asError("schedule"));
 });
 
+const refuse = (message: string) => new ScheduledMessageError({ operation: "schedule", message });
+
+/** The model as its owner runs it. A session keeps the integration it started with. */
+const targetModel = Effect.fn("ScheduledMessages.targetModel")(function* (
+  targetSessionId: string,
+  wanted: NonNullable<ScheduleMessageInput["model"]>,
+) {
+  const model = yield* resolveIntegrationModel(wanted).pipe(asError("schedule"));
+  if (!isCakeChatSessionId(targetSessionId)) {
+    const bindings = yield* Effect.serviceOption(SessionBindingStorage);
+    const { integration } = Option.isSome(bindings)
+      ? yield* bindings.value.resolve(targetSessionId).pipe(asError("schedule"))
+      : { integration: "pi" };
+    if (integration !== (model.integration ?? "pi"))
+      return yield* refuse(
+        "This session can't move to that model, because it runs on another integration. Wait for the reset of its own plan instead, or set the trigger on the chat that owns it.",
+      );
+  }
+  return { ...wanted, ...model };
+});
+
+const currentModel = ({ integration, model }: ConversationSnapshot) => ({
+  integration,
+  provider: model?.provider,
+  modelId: model?.id,
+});
+
+/** Refuses what could never happen, or could never be answered, while the user can still act. */
+const armedTrigger = Effect.fn("ScheduledMessages.armedTrigger")(function* (
+  input: ScheduleMessageInput & {
+    readonly condition: NonNullable<ScheduleMessageInput["condition"]>;
+  },
+  now: number,
+) {
+  const { condition, targetSessionId, text, model, until, repeat } = input;
+  if (until !== undefined && Date.parse(until) <= now)
+    return yield* refuse("The end must be in the future");
+  if (watchedSessions(condition).some(({ sessionId }) => sessionId === targetSessionId))
+    return yield* refuse("A chat can't wait for its own end");
+  if (condition._tag === "PlanLimitHit" || condition._tag === "PlanLimitReset") {
+    const { plan } = condition;
+    if (!(yield* plans()).some(({ id }) => id === plan.id))
+      return yield* refuse(`Cake can't see when ${plan.name} reaches a limit`);
+    if (condition._tag === "PlanLimitReset") yield* lookForLimit(plan.id);
+    else {
+      const planId = model
+        ? planIdOf(model)
+        : yield* Effect.scoped(
+            Effect.gen(function* () {
+              const target = yield* acquireDeliveryTarget(targetSessionId);
+              return planIdOf(currentModel(yield* target.snapshot()));
+            }),
+          ).pipe(asError("schedule"));
+      if (planId === plan.id)
+        return yield* refuse(
+          model
+            ? `The model must be on another plan than ${plan.name}`
+            : `This chat runs on ${plan.name}, so it couldn't answer then. Name a model on another plan.`,
+        );
+    }
+  }
+  const limits = yield* PlanLimits;
+  const sessions = yield* gatherSessionFacts([condition]);
+  return {
+    condition,
+    state: initialState(condition, {
+      now,
+      outage: limits.outage,
+      session: ({ sessionId }) => sessions.get(sessionId) ?? { over: false },
+    }),
+    ...(repeat ? { repeat: true as const } : null),
+    ...(until === undefined ? null : { until }),
+  };
+});
+
 export const schedule = Effect.fn("ScheduledMessages.schedule")(function* (
   input: ScheduleMessageInput,
 ) {
   yield* validateTarget(input.targetSessionId);
-  const now = DateTime.formatIso(yield* DateTime.now);
-  if (input.sendAt <= now)
-    return yield* new ScheduledMessageError({
-      operation: "schedule",
-      message: "Scheduled send time must be in the future",
-    });
-  if (input.repeatUntil !== undefined && Date.parse(input.repeatUntil) < Date.parse(input.sendAt))
-    return yield* new ScheduledMessageError({
-      operation: "schedule",
-      message: "repeatUntil must not be earlier than the first send time",
-    });
+  const { condition, sendAt } = input;
+  const text = input.text?.trim();
+  if (!text && !input.model) return yield* refuse("Give a message, a model, or both");
+  if ((condition === undefined) === (sendAt === undefined))
+    return yield* refuse("Give either a time or an event to wait for");
+  if (condition && (input.repeatEverySeconds !== undefined || input.repeatUntil !== undefined))
+    return yield* refuse("A repeat interval needs a time. An event repeats with repeat and until.");
+  if (!condition && (input.repeat || input.until !== undefined))
+    return yield* refuse("repeat and until need an event. A time repeats with an interval.");
+  const at = yield* DateTime.now;
+  const now = DateTime.formatIso(at);
+  if (sendAt !== undefined && sendAt <= now)
+    return yield* refuse("Scheduled send time must be in the future");
+  if (
+    sendAt !== undefined &&
+    input.repeatUntil !== undefined &&
+    Date.parse(input.repeatUntil) < Date.parse(sendAt)
+  )
+    return yield* refuse("repeatUntil must not be earlier than the first send time");
+  const model = input.model && (yield* targetModel(input.targetSessionId, input.model));
+  const trigger =
+    condition && (yield* armedTrigger({ ...input, condition }, DateTime.toEpochMillis(at)));
   const message: ScheduledMessage = {
     id: crypto.randomUUID(),
     targetSessionId: input.targetSessionId,
-    text: input.text.trim(),
-    sendAt: input.sendAt,
     createdAt: now,
+    ...(text ? { text } : null),
+    ...(sendAt === undefined ? null : { sendAt }),
+    ...(model ? { model } : null),
+    ...(trigger ? { trigger } : null),
+    ...(input.createdBySessionId === undefined
+      ? null
+      : { createdBySessionId: input.createdBySessionId }),
+    ...(input.repeatEverySeconds === undefined
+      ? null
+      : { repeatEverySeconds: input.repeatEverySeconds }),
+    ...(input.repeatEverySeconds === undefined || input.repeatUntil === undefined
+      ? null
+      : { repeatUntil: input.repeatUntil }),
   };
-  if (input.createdBySessionId !== undefined)
-    Object.assign(message, { createdBySessionId: input.createdBySessionId });
-  if (input.repeatEverySeconds !== undefined)
-    Object.assign(message, { repeatEverySeconds: input.repeatEverySeconds });
-  if (input.repeatEverySeconds !== undefined && input.repeatUntil !== undefined)
-    Object.assign(message, { repeatUntil: input.repeatUntil });
   const messages = yield* ScheduledMessages;
+  if (wakesItself(message, messages.snapshot().messages))
+    return yield* refuse(
+      "Together with another repeating trigger, this would keep these chats waking each other",
+    );
   yield* messages
     .transact((current) => Effect.succeed([...current, message]))
     .pipe(asError("schedule"));
@@ -124,6 +232,13 @@ export const transferOwnership = Effect.fn("ScheduledMessages.transferOwnership"
           ? {
               ...item,
               targetSessionId,
+              // Merged into the chat it watches, it would keep that chat going.
+              ...(item.trigger?.repeat &&
+              watchedSessions(item.trigger.condition).some(
+                ({ sessionId }) => sessionId === targetSessionId,
+              )
+                ? { trigger: Struct.omit(item.trigger, ["repeat"]) }
+                : null),
               ...(item.pendingOccurrenceId === undefined
                 ? null
                 : {
@@ -154,12 +269,17 @@ export const cancel = Effect.fn("ScheduledMessages.cancel")(function* (id: strin
   yield* reconcile(message).pipe(asError("cancel"));
 });
 
-export const observe = Effect.fn("ScheduledMessages.observe")(function* (targetSessionId: string) {
+/** Without a target, every message that waits in any chat. */
+export const observe = Effect.fn("ScheduledMessages.observe")(function* (targetSessionId?: string) {
   const messages = yield* ScheduledMessages;
   return messages.changes().pipe(
     Stream.map((snapshot) => ({
       revision: snapshot.revision,
-      messages: snapshot.messages.filter((message) => message.targetSessionId === targetSessionId),
+      messages: snapshot.messages.filter(
+        (message) =>
+          isWaiting(message) &&
+          (targetSessionId === undefined || message.targetSessionId === targetSessionId),
+      ),
     })),
     Stream.mapAccum<
       { revision: number; previous: ReadonlyArray<ScheduledMessage> | undefined },
@@ -238,22 +358,72 @@ const acquireDeliveryTarget = Effect.fn("ScheduledMessages.acquireDeliveryTarget
     : yield* projectSessionOperations.prepareAgentCommand({ sessionId });
 });
 
+const withoutOccurrence = ({
+  pendingOccurrenceId: _,
+  pendingOccurrenceSessionId: __,
+  deliveryError: ___,
+  hold: ____,
+  attempt: _____,
+  ...message
+}: ScheduledMessage): ScheduledMessage => message;
+
+/** It is done, unless it repeats. */
+const finished = (message: ScheduledMessage): ScheduledMessage | undefined => {
+  const { sendAt: _, cause: __, ...waiting } = withoutOccurrence(message);
+  return message.trigger?.repeat ? waiting : undefined;
+};
+
 const acknowledgeDelivery = Effect.fn("ScheduledMessages.acknowledgeDelivery")(function* (
   message: ScheduledMessage,
   consumedAt: number,
 ) {
   const next = nextSendAt(message, consumedAt);
   yield* updateMessage(message.id, (item) => {
-    if (!next) return undefined; // Explicit one-shot, or the repeat's end boundary.
-    const {
-      pendingOccurrenceId: _,
-      pendingOccurrenceSessionId: __,
-      deliveryError: ___,
-      ...rest
-    } = item;
-    return { ...rest, sendAt: next };
+    if (next) return { ...withoutOccurrence(item), sendAt: next };
+    if (!item.attempt || item.repeatEverySeconds !== undefined) return finished(item);
+    return { ...withoutOccurrence(item), attempt: { ...item.attempt, read: true } };
   });
 });
+
+const wasRefused = Effect.fn("ScheduledMessages.wasRefused")(function* ({
+  attempt,
+}: ScheduledMessage) {
+  return (
+    attempt !== undefined && refusedSince((yield* PlanLimits).outage(attempt.planId), attempt.at)
+  );
+});
+
+/** Once the reply is over. A refused message goes out again when its plan is back. */
+const settleReply = Effect.fn("ScheduledMessages.settleReply")(function* (
+  message: ScheduledMessage,
+  handle: CakeSessionHandle | undefined,
+) {
+  if (handle && ((yield* handle.snapshot()).streaming || (yield* handle.currentTurnIds()).length))
+    return;
+  const refused = yield* wasRefused(message);
+  yield* updateMessage(message.id, (item) => (refused ? withoutOccurrence(item) : finished(item)));
+});
+
+/** Where a due message can go now: to its own model, or as the chat is, or nowhere yet. */
+const route = Effect.fn("ScheduledMessages.route")(function* (
+  message: ScheduledMessage,
+  snapshot: ConversationSnapshot,
+) {
+  const current = currentModel(snapshot);
+  const own = message.model;
+  const hold = yield* planHold(own ?? current);
+  if (!hold) return { model: own };
+  const condition = message.trigger?.condition;
+  if (condition?._tag !== "PlanLimitHit" || condition.plan.id !== planIdOf(current))
+    return { hold };
+  // Both plans ran out. The chat goes on with whichever is back first.
+  const other = yield* planHold(current);
+  if (!other) return { model: undefined };
+  return { hold: (other.until ?? "9999") < (hold.until ?? "9999") ? other : hold };
+});
+
+const sameHold = (left: PlanHold | undefined, right: PlanHold) =>
+  left?.plan.id === right.plan.id && left.until === right.until && left.refused === right.refused;
 
 const reconcileInput = Effect.fn("ScheduledMessages.reconcileInput")(function* (
   message: ScheduledMessage,
@@ -271,6 +441,7 @@ const reconcileInput = Effect.fn("ScheduledMessages.reconcileInput")(function* (
     }
     return;
   }
+  if (message.attempt?.read && !message.cancelRequested) return yield* settleReply(message, handle);
   const pending = (yield* handle.pendingMessages()).items;
   const queued = pending
     .flatMap((item) => {
@@ -315,7 +486,8 @@ const reconcileInput = Effect.fn("ScheduledMessages.reconcileInput")(function* (
       operation: "deliver",
       message: "The target integration cannot acknowledge scheduled inputs.",
     });
-  const canSteer = supportsDelivery(snapshot, "steer");
+  // A new model starts with a turn of its own.
+  const canSteer = !message.model && supportsDelivery(snapshot, "steer");
   for (const { item } of queued) {
     if ((item.turnId ?? item.itemId) !== message.pendingOccurrenceId)
       yield* handle.removeQueuedMessage(item.partId ?? item.itemId);
@@ -323,34 +495,66 @@ const reconcileInput = Effect.fn("ScheduledMessages.reconcileInput")(function* (
       yield* handle.steerQueuedMessage(item.partId ?? item.itemId);
   }
   const now = DateTime.formatIso(yield* DateTime.now);
-  if (!message.pendingOccurrenceId) {
-    if (message.sendAt > now) return;
-    message = { ...message, pendingOccurrenceId: crypto.randomUUID() };
+  const { sendAt } = message;
+  if (sendAt === undefined || (!message.pendingOccurrenceId && sendAt > now)) return;
+  if (message.pendingOccurrenceId) {
+    const receipt = yield* readReceipt(message.pendingOccurrenceId, handle);
+    if (receipt) return yield* settleReceipt(message, receipt);
+  }
+  const routed = yield* route(message, snapshot);
+  if (routed.hold) {
+    const { hold } = routed;
+    if (!sameHold(message.hold, hold))
+      yield* updateMessage(message.id, (item) => ({ ...item, hold }));
+    return;
+  }
+  const { text } = message;
+  if (text !== undefined && !message.pendingOccurrenceId) {
+    message = { ...withoutHold(message), pendingOccurrenceId: crypto.randomUUID() };
     const pending = message;
     // Persist identity before submission, including one-shots. A restart retries the same ID.
     yield* updateMessage(message.id, () => pending);
   }
+  const busy = snapshot.streaming || (yield* handle.currentTurnIds()).length > 0;
+  // Non-steering targets can still accept scheduled prompts at idle. Keep the
+  // durable occurrence parked rather than overtaking a person or faking steer.
+  // A queue that a refused turn paused would keep a message for another model waiting for good.
+  if (
+    !canSteer &&
+    (busy ||
+      (message.model
+        ? !snapshot.queuePaused && pending.length
+        : snapshot.queuePaused || pending.length))
+  )
+    return;
+  if (routed.model) {
+    const switched = yield* handle.switchModel(routed.model);
+    if (switched.status === "failed")
+      return yield* new ScheduledMessageError({
+        operation: "deliver",
+        message: switched.error ?? "The model could not be changed",
+      });
+  }
   const occurrenceId = message.pendingOccurrenceId;
+  if (text === undefined) {
+    yield* updateMessage(message.id, finished);
+    yield* handle.publishSessionChanged();
+    return;
+  }
   if (!occurrenceId)
     return yield* new ScheduledMessageError({
       operation: "deliver",
       message: "Missing persisted occurrence identity",
     });
-  const receipt = yield* readReceipt(occurrenceId, handle);
-  if (receipt) return yield* settleReceipt(message, receipt);
-  // Non-steering targets can still accept scheduled prompts at idle. Keep the
-  // durable occurrence parked rather than overtaking a person or faking steer.
-  if (
-    !canSteer &&
-    (snapshot.streaming ||
-      snapshot.queuePaused ||
-      pending.length ||
-      (yield* handle.currentTurnIds()).length)
-  )
-    return;
+  const planId = planIdOf(routed.model ?? currentModel(snapshot));
+  if (planId !== undefined) {
+    message = { ...message, attempt: { at: now, planId } };
+    const attempted = message;
+    yield* updateMessage(message.id, () => attempted);
+  }
   yield* handle.submit({
     turnId: occurrenceId,
-    text: encodeScheduledMessage(message.text, scheduledMessageOrigin(message)),
+    text: encodeScheduledMessage(text, scheduledMessageOrigin({ ...message, sendAt })),
     delivery: canSteer ? "steer" : "prompt",
     attachments: [],
     markdown: false,
@@ -361,6 +565,8 @@ const reconcileInput = Effect.fn("ScheduledMessages.reconcileInput")(function* (
   const delivered = yield* readReceipt(occurrenceId, handle);
   if (delivered?.status === "consumed") yield* acknowledgeDelivery(message, delivered.consumedAt);
 });
+
+const withoutHold = ({ hold: _, ...message }: ScheduledMessage): ScheduledMessage => message;
 
 const readReceipt = Effect.fn("ScheduledMessages.readReceipt")(function* (
   occurrenceId: string | undefined,
@@ -388,6 +594,8 @@ const settleReceipt = Effect.fn("ScheduledMessages.settleReceipt")(function* (
     // Withdrawing an occurrence never silently re-injects it or restarts recurrence.
     yield* updateMessage(message.id, () => undefined);
   }
+  if (receipt.status === "failed" && (yield* wasRefused(message)))
+    return yield* updateMessage(message.id, withoutOccurrence);
   if (receipt.status === "failed")
     return yield* new ScheduledMessageError({ operation: "deliver", message: receipt.message });
 });
@@ -424,7 +632,10 @@ const reconcile = Effect.fn("ScheduledMessages.reconcile")(function* (
               ),
             )
         : yield* acquireDeliveryTarget(sessionId);
-      if (!handle) return;
+      if (!handle) {
+        if (candidate.attempt?.read) yield* settleReply(candidate, undefined);
+        return;
+      }
       if (existingOnly) yield* validateTarget(sessionId);
       yield* messages.withDelivery(
         Effect.gen(function* () {
@@ -455,24 +666,43 @@ const reconcile = Effect.fn("ScheduledMessages.reconcile")(function* (
   }
 });
 
+/** Their target need not be opened just to find its plan still out. One that is open can have
+ * changed its model meanwhile. */
+const stillHeld = Effect.fn("ScheduledMessages.stillHeld")(function* (
+  due: readonly ScheduledMessage[],
+) {
+  const limits = yield* PlanLimits;
+  const now = DateTime.toEpochMillis(yield* DateTime.now);
+  return new Set(
+    due
+      .filter(
+        ({ hold, model }) => hold && limits.availability(hold.plan.id, now, model?.modelId).out,
+      )
+      .map(({ id }) => id),
+  );
+});
+
 const deliverDue = Effect.fn("ScheduledMessages.deliverDue")(function* (includeFuture = false) {
   const now = DateTime.formatIso(yield* DateTime.now);
-  const due = (yield* list()).filter(
-    (message) =>
-      includeFuture ||
-      message.cancelRequested ||
-      message.pendingOccurrenceId ||
-      message.sendAt <= now,
-  );
+  const isDue = ({ sendAt }: ScheduledMessage) => sendAt !== undefined && sendAt <= now;
+  const due = (yield* ScheduledMessages)
+    .snapshot()
+    .messages.filter(
+      (message) =>
+        (includeFuture && message.sendAt !== undefined) ||
+        message.cancelRequested ||
+        message.pendingOccurrenceId ||
+        isDue(message),
+    );
+  const held = yield* stillHeld(due);
   yield* Effect.forEach(
     due,
     (message) =>
       reconcile(
         message,
-        includeFuture &&
-          !message.pendingOccurrenceId &&
+        !message.pendingOccurrenceId &&
           !message.cancelRequested &&
-          message.sendAt > now,
+          (!isDue(message) || message.attempt?.read || held.has(message.id)),
       ).pipe(
         Effect.tapError((error) =>
           Effect.logWarning("Scheduled message delivery failed", error).pipe(

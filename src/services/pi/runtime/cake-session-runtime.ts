@@ -1,3 +1,4 @@
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { ChatSourceRuntime } from "../../integrations/chat-source";
 import {
   isRetiredModel,
@@ -158,6 +159,8 @@ export type CakeSessionRuntimeEvent =
 export interface CakeSessionRuntimeOptions {
   /** Explicit launch choice, resolved by the caller before runtime acquisition. */
   initialConfiguration?: ChatConfiguration;
+  /** Hears each answer of a provider, also a refused one, before the turn ends. */
+  onProviderAnswer?(message: AssistantMessage): void;
   /** Called only after Pi has written the first conversation message to its JSONL. */
   onInitialTranscriptPersisted?(): void;
   cwd: string;
@@ -567,6 +570,7 @@ export async function createCakeSessionRuntime(
     isDisposed: () => disposed,
     emitPart,
     removePart,
+    ...(options.onProviderAnswer ? { onAnswer: options.onProviderAnswer } : null),
   });
   const resources = await createCakeSessionRuntimeResourceLifecycle({
     resourceLoader: capabilities.resourceLoader,

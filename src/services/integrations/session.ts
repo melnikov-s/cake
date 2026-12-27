@@ -83,6 +83,7 @@ import {
   responseModeFromReminder,
   type ResponseStyle,
 } from "../../contracts/conversations/response-mode-reminders";
+import type { PlanReport } from "../../contracts/triggers/plan-limits";
 import { toJsonValue } from "../../utils/to-json-value";
 import {
   imageInputUnsupportedMessage,
@@ -161,6 +162,7 @@ interface OpenContext {
   /** Questions, visuals and widgets Cake published for this session's tool calls. */
   readonly cards?: OpenSessionCards;
   readonly cardStorage?: SessionCardStorage["Service"];
+  readonly onPlanReport?: (report: PlanReport) => void;
 }
 export const openIntegrationSession = Effect.fn("Integrations.open")(function* ({
   options,
@@ -175,6 +177,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   recovery,
   cards,
   cardStorage,
+  onPlanReport,
 }: OpenContext) {
   const { integrationId } = binding;
   let sessionId = binding.sessionId;
@@ -210,11 +213,26 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     if (closed) return;
     lastEventAt = clock.currentTimeMillisUnsafe();
     if (event.type === "progress") return;
+    if (event.type === "plan-limit") {
+      const { reached, type: _, ...limit } = event;
+      onPlanReport?.(
+        reached
+          ? { planId: integrationId, refused: true, limitId: "usage", ...limit }
+          : answeredReport(),
+      );
+      return;
+    }
+    if (event.type === "settled" && event.outcome === "complete") onPlanReport?.(answeredReport());
     runningTurns.observe(event);
     currentRun.observe(event);
     noteWork();
     Queue.offerUnsafe(events, event);
   };
+  const answeredReport = (): PlanReport => ({
+    planId: integrationId,
+    refused: false,
+    ...(configuration?.modelId ? { modelId: configuration.modelId } : null),
+  });
   const clock = yield* Clock.Clock;
   let lastEventAt = clock.currentTimeMillisUnsafe();
   let status: CakeSessionRuntimeStatus = { streaming: false, pending: false, persisted: true };
@@ -1544,6 +1562,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           },
         }
       : null),
+    ...(disconnect ? { end: disconnect } : null),
     profile: options.profile._tag,
     reviewChat: options.profile._tag === "DiscussionSession" && runtime.reportOnly === true,
     snapshot,

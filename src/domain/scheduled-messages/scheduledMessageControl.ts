@@ -1,20 +1,17 @@
 import { DateTime, Effect, Option } from "effect";
 import type { BackendAgentInvocation } from "../../contracts/application/backend-agent-control";
 import {
-  CAKE_CHAT_SESSION_ID,
-  isCakeChatSessionId,
-} from "../../contracts/cake-chats/cake-chat-identity";
-import {
   agentScheduledPage,
   agentScheduledRead,
   type AgentScheduleInput,
 } from "../../contracts/scheduled-messages/agent-scheduled-messages";
 import { ScheduledMessages } from "../../services/scheduled-messages/ScheduledMessages";
 import { ApplicationState } from "../../services/storage/ApplicationState";
+import { describeWait } from "../../utils/trigger-text";
 import { toJsonValue } from "../../utils/to-json-value";
 import type { AgentControlCaller } from "../application/agentControl";
-import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
-import * as metadata from "../project-sessions/projectSessionMetadata";
+import { cakeModelCatalog, resolveCakeModelSelection } from "../model-presets/cake-model-selection";
+import { resolveCondition, sessionTitle } from "../triggers/agentConditions";
 import * as sessionReferences from "../project-sessions/sessionReferences";
 import * as scheduledMessages from "./scheduledMessages";
 
@@ -38,7 +35,9 @@ type ScheduleTiming =
   | { readonly error: string }
   | {
       readonly error?: never;
-      readonly sendAt: string;
+      readonly sendAt?: string;
+      readonly until?: string;
+      readonly repeat?: boolean;
       readonly repeatEverySeconds?: number;
       readonly repeatUntil?: string;
     };
@@ -49,6 +48,23 @@ function scheduleTiming(input: AgentScheduleInput, now: number): ScheduleTiming 
     return { error: "Provide sendAt or delaySeconds, not both." };
   if (input.repeatUntil !== undefined && input.repeatEverySeconds === undefined)
     return { error: "repeatUntil requires repeatEverySeconds." };
+  if (input.when !== undefined) {
+    if (
+      input.sendAt !== undefined ||
+      input.delaySeconds !== undefined ||
+      input.repeatEverySeconds !== undefined
+    )
+      return { error: "Wait for a time or for an event, not both. An event repeats with repeat." };
+    const until = input.until === undefined ? undefined : isoTime(input.until);
+    if (input.until !== undefined && until === undefined)
+      return { error: "until must be an ISO timestamp." };
+    return {
+      ...(until === undefined ? null : { until }),
+      ...(input.repeat ? { repeat: true } : null),
+    };
+  }
+  if (input.repeat !== undefined || input.until !== undefined)
+    return { error: "repeat and until require when. A time repeats with repeatEverySeconds." };
   const repeatUntil = input.repeatUntil === undefined ? undefined : isoTime(input.repeatUntil);
   if (input.repeatUntil !== undefined && repeatUntil === undefined)
     return { error: "repeatUntil must be an ISO timestamp." };
@@ -58,7 +74,7 @@ function scheduleTiming(input: AgentScheduleInput, now: number): ScheduleTiming 
     sendAt = new Date(now + input.delaySeconds * 1_000).toISOString();
   else if (input.repeatEverySeconds !== undefined)
     sendAt = new Date(now + input.repeatEverySeconds * 1_000).toISOString();
-  else return { error: "Provide sendAt, delaySeconds, or repeatEverySeconds." };
+  else return { error: "Provide when, sendAt, delaySeconds, or repeatEverySeconds." };
   if (sendAt === undefined) return { error: "sendAt must be an ISO timestamp." };
   return {
     sendAt,
@@ -69,20 +85,6 @@ function scheduleTiming(input: AgentScheduleInput, now: number): ScheduleTiming 
   };
 }
 
-const targetTitle = Effect.fn("ScheduledMessageControl.targetTitle")(function* (sessionId: string) {
-  if (sessionId === CAKE_CHAT_SESSION_ID) return "Cake Chat";
-  if (isCakeChatSessionId(sessionId)) {
-    const project = (yield* ApplicationState)
-      .snapshot()
-      .projects.find((item) => projectChatSessionId(item.path) === sessionId);
-    return project ? `${project.name} / Project Chat` : "Project Chat";
-  }
-  return yield* metadata.lookup({ sessionId }).pipe(
-    Effect.map((session) => session.title),
-    Effect.catch(() => Effect.succeed("Session")),
-  );
-});
-
 /** Backend-owned scheduling controls. Chats and Project Sessions address the same durable
  * schedule; an omitted target means the calling conversation. */
 export const invoke = Effect.fn("ScheduledMessageControl.invoke")(
@@ -92,6 +94,7 @@ export const invoke = Effect.fn("ScheduledMessageControl.invoke")(
     const service = yield* Effect.serviceOption(ScheduledMessages);
     if (Option.isNone(service)) return fail("Scheduled messages are unavailable.");
     const provide = Effect.provideService(ScheduledMessages, service.value);
+    const application = yield* ApplicationState;
     switch (invocation.name) {
       case "sessions.schedule": {
         const input = invocation.arguments;
@@ -101,11 +104,22 @@ export const invoke = Effect.fn("ScheduledMessageControl.invoke")(
             : yield* sessionReferences.resolve(input.sessionId, caller.sessionId);
         const timing = scheduleTiming(input, DateTime.toEpochMillis(yield* DateTime.now));
         if (timing.error !== undefined) return fail(timing.error);
+        const model =
+          input.model === undefined
+            ? undefined
+            : yield* Effect.try({
+                try: () =>
+                  resolveCakeModelSelection(input.model, cakeModelCatalog(application.snapshot())),
+                catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+              });
+        const condition = input.when && (yield* resolveCondition(input.when, caller));
         const message = yield* scheduledMessages
           .schedule({
             targetSessionId,
-            text: input.text,
             createdBySessionId: caller.sessionId,
+            ...(input.text === undefined ? null : { text: input.text }),
+            ...(model ? { model } : null),
+            ...(condition ? { condition } : null),
             ...timing,
           })
           .pipe(provide);
@@ -113,11 +127,15 @@ export const invoke = Effect.fn("ScheduledMessageControl.invoke")(
           ok: true,
           command,
           target: { sessionId: targetSessionId },
-          targetTitle: yield* targetTitle(targetSessionId),
+          targetTitle: yield* sessionTitle(targetSessionId),
           scheduledMessage: {
             id: message.id,
             targetSessionId: message.targetSessionId,
-            sendAt: message.sendAt,
+            ...(message.sendAt === undefined ? null : { sendAt: message.sendAt }),
+            ...(message.model ? { model: message.model } : null),
+            ...(message.trigger
+              ? { trigger: message.trigger, waitsFor: describeWait(message.trigger) }
+              : null),
             ...(message.repeatEverySeconds === undefined
               ? null
               : { repeatEverySeconds: message.repeatEverySeconds }),

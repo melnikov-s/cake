@@ -10,7 +10,8 @@ import { AgentListInput } from "../agent/agent-list-data";
 import { AgentProjectInfoInput } from "../projects/agent-projects";
 import { AgentProjectSessionCreate } from "../project-sessions/session-reporting";
 import { CakeModelSelection } from "../model-presets/cake-model-selection";
-import { AutomationDefinition, AutomationListInput } from "./automation-data";
+import { AgentTriggerCondition } from "../triggers/agent-triggers";
+import { AutomationDefinition, AutomationListInput, AutomationTrigger } from "./automation-data";
 import {
   AutomationArchiveInput,
   AutomationCreateInput,
@@ -20,6 +21,18 @@ import {
   AutomationTarget,
 } from "./automation-control";
 
+/** A condition as an agent names it, which Cake completes. */
+const AutomationAgentTrigger = Schema.Union([
+  AutomationTrigger.cases.Schedule,
+  AutomationTrigger.cases.Event,
+  AutomationTrigger.cases.Webhook,
+  Schema.Struct({ _tag: Schema.Literal("Condition"), condition: AgentTriggerCondition }),
+]);
+export type AutomationAgentTrigger = typeof AutomationAgentTrigger.Type;
+const AutomationAgentCreateInput = Schema.Struct({
+  ...AutomationCreateInput.fields,
+  definition: Schema.Struct({ ...AutomationDefinition.fields, trigger: AutomationAgentTrigger }),
+});
 const AutomationTaskReadInput = Schema.Struct({
   ...AutomationTarget.fields,
   offset: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
@@ -30,7 +43,7 @@ const AutomationAgentUpdateInput = Schema.Struct({
   changes: Schema.Struct({
     name: Schema.optionalKey(AutomationDefinition.fields.name),
     context: Schema.optionalKey(AutomationDefinition.fields.context),
-    trigger: Schema.optionalKey(AutomationDefinition.fields.trigger),
+    trigger: Schema.optionalKey(AutomationAgentTrigger),
     overlap: Schema.optionalKey(AutomationDefinition.fields.overlap),
     completion: Schema.optionalKey(AutomationDefinition.fields.completion),
     task: Schema.optionalKey(
@@ -51,7 +64,7 @@ export const AutomationAgentInvocation = Schema.Union([
   operation("automations.list", AutomationListInput),
   operation("automations.inspect", AutomationTarget),
   operation("automations.read-task", AutomationTaskReadInput),
-  operation("automations.create", AutomationCreateInput),
+  operation("automations.create", AutomationAgentCreateInput),
   operation("automations.update", AutomationAgentUpdateInput),
   operation("automations.activate", AutomationTarget),
   operation("automations.pause", AutomationTarget),
@@ -105,7 +118,7 @@ export const automationToolDescriptions = [
   },
   {
     command: "automations.create",
-    summary: "Create automation",
+    summary: "Create repeating work for a time or event; a single message is sessions.schedule",
     result: "Saved identity and configuration metadata; no execution starts until a trigger fires.",
   },
   {

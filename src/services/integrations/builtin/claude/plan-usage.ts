@@ -1,6 +1,6 @@
-import type { SDKUsageReport } from "@anthropic-ai/claude-agent-sdk";
+import type { SDKRateLimitInfo, SDKUsageReport } from "@anthropic-ai/claude-agent-sdk";
 import { Option, Schema } from "effect";
-import type { PlanLimit } from "../../../../integration-sdk";
+import type { IntegrationEvent, PlanLimit } from "../../../../integration-sdk";
 import { ClaudeUnavailable } from "./program";
 
 /** Marked experimental in the SDK, so its types prove nothing. Only what is shown is read. */
@@ -56,4 +56,28 @@ export function planLimits(report: SDKUsageReport | undefined): readonly PlanLim
       ...(resets_at ? { resetsAt: resets_at } : null),
     };
   });
+}
+
+/** What an answer to the user's request says about the plan. */
+export function planLimitNotice(
+  info: SDKRateLimitInfo,
+): Extract<IntegrationEvent, { type: "plan-limit" }> | undefined {
+  if (info.status !== "rejected") return { type: "plan-limit", reached: false };
+  // Claude goes on and bills the request separately, or refused only a model outside the plan.
+  if (info.isUsingOverage || info.errorCode === "credits_required") return undefined;
+  const { rateLimitType: type, resetsAt } = info;
+  // The reset of extra usage says nothing about when the plan itself is back.
+  if (type === undefined || type === "overage")
+    return { type: "plan-limit", reached: true, limitId: "usage" };
+  const scope = type.startsWith("seven_day_") ? type.slice("seven_day_".length) : undefined;
+  return {
+    type: "plan-limit",
+    reached: true,
+    limitId: type,
+    ...(scope === "opus" || scope === "sonnet" ? { scope } : null),
+    // In seconds, which the SDK's types do not say.
+    ...(resetsAt === undefined
+      ? null
+      : { resetsAt: new Date(resetsAt < 1e12 ? resetsAt * 1_000 : resetsAt).toISOString() }),
+  };
 }

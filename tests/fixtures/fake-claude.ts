@@ -68,6 +68,9 @@ export interface FakeClaudeState {
   usageReport?: Json;
   /** How long `/usage` takes, in milliseconds. */
   usageAfter?: number;
+  /** Its plan is out: every message is refused. `resetsAt` is in seconds, as Claude Code says it.
+   * Read again for every turn. */
+  planLimit?: { type?: string; resetsAt?: number; silent?: boolean };
   /** A skill of the user's has taken the name `/usage`. */
   ownUsageSkill?: boolean;
 }
@@ -465,6 +468,22 @@ function beforeRequest() {
     saved: { isApiErrorMessage: true, error: "invalid_request" },
   });
   throw new TooLong(reason);
+}
+/** What a subscription without usage left answers. */
+function refuseForPlan({ type = "five_hour", resetsAt, silent }: Fields) {
+  if (!silent)
+    send({
+      type: "rate_limit_event",
+      uuid: randomUUID(),
+      session_id: sessionId,
+      rate_limit_info: { status: "rejected", rateLimitType: type, resetsAt },
+    });
+  const reason = "You’ve hit your limit";
+  assistant(messageId(), text(reason), {
+    error: "rate_limit",
+    saved: { isApiErrorMessage: true, error: "rate_limit" },
+  });
+  throw new Error(reason);
 }
 /** All tools of a step have finished. A hook can end the turn before the next request. */
 async function afterStep() {
@@ -1182,6 +1201,7 @@ async function run(message: Fields) {
   let failure: Error | undefined;
   try {
     if (held) used = Number(held);
+    if (limits.planLimit) refuseForPlan(limits.planLimit);
     beforeRequest();
     if (script) await script(current);
     else if (steps) await longTask(current, Number(steps), Number(stepTokens));

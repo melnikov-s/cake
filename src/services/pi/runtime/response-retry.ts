@@ -23,6 +23,8 @@ interface ResponseRetryOptions {
   enabled(): boolean;
   onRetry(notice: ResponseRetryNotice): void;
   onFinished(): void;
+  /** Hears every answer of a provider before the session does, also one that is tried again. */
+  onAnswer?(message: AssistantMessage): void;
   delaysMs?: readonly number[];
   maxElapsedMs?: number;
 }
@@ -160,6 +162,8 @@ export class ResponseRetryController {
           sourceEvent.type === "error"
             ? { ...sourceEvent, error: normalizeUpstreamError(sourceEvent.error) }
             : sourceEvent;
+        if (event.type === "done") this.options.onAnswer?.(event.message);
+        if (event.type === "error") this.options.onAnswer?.(event.error);
         if (event.type === "start") {
           if (!forwardedStart) {
             output.push(event);

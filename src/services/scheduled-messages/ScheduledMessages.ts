@@ -1,7 +1,8 @@
 import { Context, Effect, Layer, Semaphore, SubscriptionRef, type Stream } from "effect";
-import type {
-  ScheduledMessage,
-  ScheduledMessageSnapshot,
+import {
+  compareScheduledMessages,
+  type ScheduledMessage,
+  type ScheduledMessageSnapshot,
 } from "../../contracts/scheduled-messages/scheduled-message-data";
 import {
   ScheduledMessageStorage,
@@ -42,7 +43,7 @@ export class ScheduledMessages extends Context.Service<
         const messages = yield* storage.load();
         return yield* SubscriptionRef.updateAndGet(projection, (current) => ({
           revision: current.revision + 1,
-          messages: [...messages].sort((left, right) => left.sendAt.localeCompare(right.sendAt)),
+          messages: [...messages].sort(compareScheduledMessages),
         }));
       }, mutations.withPermits(1));
       const transact = Effect.fn("ScheduledMessages.transact")(
@@ -55,9 +56,7 @@ export class ScheduledMessages extends Context.Service<
             Effect.gen(function* () {
               const current = yield* SubscriptionRef.get(projection);
               const next = yield* transition(current.messages);
-              const messages = [...next].sort((left, right) =>
-                left.sendAt.localeCompare(right.sendAt),
-              );
+              const messages = [...next].sort(compareScheduledMessages);
               // Protect only local persistence and publication, not the callback
               // or lock wait: cancellation must not strand a disk-only mutation.
               return yield* storage.save(messages).pipe(

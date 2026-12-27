@@ -5,6 +5,7 @@ import {
   AgentScheduledReadInput,
   agentScheduleGuidance,
   agentScheduleSummary,
+  agentTriggerExamples,
 } from "../../contracts/scheduled-messages/agent-scheduled-messages";
 
 import { type JsonObject } from "../../contracts/serialization/json-contract";
@@ -45,9 +46,10 @@ export function createScheduledMessageOperations(
             sendAt: "2030-01-01T12:00:00.000Z",
           },
         },
+        ...agentTriggerExamples,
       ],
       result:
-        "Scheduled message ID, destination, send time, optional repeat and confirmation; no repeated message body.",
+        "Scheduled message ID, destination, send time or event with its state, optional repeat and confirmation; no repeated message body.",
       execute: invokeAppControl("sessions.schedule"),
     },
     {
@@ -58,7 +60,7 @@ export function createScheduledMessageOperations(
       inputSchema: AgentScheduledListInput,
       examples: [{}],
       result:
-        "Bounded IDs, destinations, short labels and send times, total and nextOffset; sessions.scheduled-info reads one exact message.",
+        "Bounded IDs, destinations, short labels, send times or events, and why a due one is held; total and nextOffset; sessions.scheduled-info reads one exact message.",
       execute: invokeAppControl("sessions.scheduled"),
     },
     {

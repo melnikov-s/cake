@@ -1,3 +1,4 @@
+import { describeCause } from "../../utils/trigger-text";
 import { Effect } from "effect";
 import {
   activityPageSize,
@@ -58,7 +59,9 @@ export function automationActivity(ledger: AutomationRecordSnapshot): ActivityEn
             ? `Scheduled for ${source.scheduledAt}`
             : source._tag === "Webhook"
               ? `GitHub PR review ${source.data.action} · ${source.data.repository} #${source.data.pullRequest}`
-              : eventLabels[source.event],
+              : source._tag === "Condition"
+                ? describeCause(source.cause)
+                : eventLabels[source.event],
       outcome:
         status._tag === "queued" && state?._tag === "suspended"
           ? "Queued · suspended"

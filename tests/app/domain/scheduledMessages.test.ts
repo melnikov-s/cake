@@ -35,6 +35,7 @@ import type { ScheduledInputReceipt } from "../../../src/contracts/scheduled-mes
 import type { PiPendingMessages } from "../../../src/contracts/conversations/pending-message-data";
 import { ScheduledMessages } from "../../../src/services/scheduled-messages/ScheduledMessages";
 import { ScheduledMessageStorage } from "../../../src/services/storage/ScheduledMessageStorage";
+import { TriggerTestLive } from "../helpers/triggerTestLayer";
 import { fakeApplicationState } from "../../helpers/fakes/applicationState";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
 
@@ -46,18 +47,20 @@ const cancel = (id: string) =>
     ScheduledMessages | ApplicationState
   >;
 const iso = (seconds: number) => new Date(seconds * 1_000).toISOString();
-const message: ScheduledMessage = {
+const message = {
   id: "8de1a807-dc99-49ee-8d35-7a3ed20bef06",
   targetSessionId: CAKE_CHAT_SESSION_ID,
   text: "Check the build",
   sendAt: iso(5),
   createdAt: iso(0),
   repeatEverySeconds: 120,
-};
+} satisfies ScheduledMessage;
 
 afterEach(() => vi.restoreAllMocks());
 
-const fixture = Effect.fn("ScheduledMessagesTest.fixture")(function* (initial = [message]) {
+const fixture = Effect.fn("ScheduledMessagesTest.fixture")(function* (
+  initial: readonly ScheduledMessage[] = [message],
+) {
   const clock = yield* Clock.Clock;
   let disk: readonly ScheduledMessage[] = initial;
   let failAdmission = false;
@@ -184,7 +187,7 @@ const fixture = Effect.fn("ScheduledMessagesTest.fixture")(function* (initial = 
     if (index >= 0) queue.splice(index, 1);
   };
   return {
-    layer: Layer.mergeAll(layer, application, existing),
+    layer: Layer.mergeAll(TriggerTestLive, layer, application, existing),
     openedTargets,
     closeExisting: () => {
       existingAvailable = false;
@@ -414,7 +417,7 @@ describe("ScheduledMessages delivery-relative recurrence", () => {
             expect(input.delivery).toBe("steer");
             expect(parseScheduledMessage(input.text)).toEqual({
               text: message.text,
-              origin: scheduledMessageOrigin({ ...message, targetSessionId }),
+              origin: scheduledMessageOrigin(message),
             });
             yield* TestClock.adjust("60 minutes");
             expect(f.admitted).toHaveLength(1);

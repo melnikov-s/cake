@@ -92,6 +92,7 @@ import * as sessionCompaction from "../project-sessions/sessionCompaction";
 import * as savedDrafts from "../project-sessions/savedDrafts";
 import { searchDiagnostics } from "../diagnostics/searchDiagnostics";
 import * as projects from "../projects/projects";
+import type { TriggerServices } from "../triggers/agentConditions";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import type { acquireOptions } from "../project-sessions/projectSessionRuntime";
 import * as sessionChats from "../conversations/sessionChats";
@@ -115,6 +116,8 @@ export interface AgentControlCaller {
   readonly projectName?: string;
   readonly projectPath?: string;
   readonly workingDirectory?: string;
+  /** Where the caller's own agent can run commands. Absent if it can't, or if another one asks. */
+  readonly commandDirectory?: string;
 }
 
 export const handles = (command: string) =>
@@ -128,6 +131,7 @@ export type AgentControlServices =
   | DiskWrites
   | ProcessUse
   | ResourceIncidents
+  | TriggerServices
   | ModelPresetPrompts
   | Effect.Services<ReturnType<typeof acquireOptions>>
   | Effect.Services<ReturnType<typeof invokeGlobalArtifactCommand>>
@@ -333,7 +337,12 @@ export const invoke: (
         case "automations.cancel-queued":
         case "automations.notes":
         case "automations.read-note":
-          return yield* automationControl.invoke(invocation.name, input, caller?.sessionId);
+          return yield* automationControl.invoke(
+            invocation.name,
+            input,
+            caller?.sessionId,
+            caller?.commandDirectory,
+          );
         case "diagnostics.search": {
           const result = yield* searchDiagnostics(invocation.arguments).pipe(Effect.result);
           return Result.isFailure(result)

@@ -1,6 +1,10 @@
 import * as notes from "./automationNotes";
 import { Effect, Schema } from "effect";
-import { AutomationSessionInvocation } from "../../contracts/automations/agent-automations";
+import {
+  AutomationSessionInvocation,
+  type AutomationAgentTrigger,
+} from "../../contracts/automations/agent-automations";
+import { resolveCondition } from "../triggers/agentConditions";
 import { AutomationRecords } from "../../services/automations/AutomationRecords";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import * as projectSessionCreation from "../project-sessions/projectSessionCreation";
@@ -48,6 +52,7 @@ function inspectMetadata(info: AutomationInspection) {
     createdAt: automation.createdAt,
     updatedAt: automation.updatedAt,
     nextScheduledAt: automation.nextScheduledAt,
+    triggerState: automation.triggerState,
     activity: info.activity,
     definition: {
       ...automation.definition,
@@ -64,7 +69,20 @@ function inspectMetadata(info: AutomationInspection) {
 }
 
 export const invoke = Effect.fn("Automations.agentControl")(
-  function* (command: string, input: JsonValue, callerSessionId?: string) {
+  function* (
+    command: string,
+    input: JsonValue,
+    callerSessionId?: string,
+    /** Where the caller itself can run commands. */
+    commandDirectory?: string,
+  ) {
+    const completeTrigger = (trigger: AutomationAgentTrigger) =>
+      trigger._tag === "Condition"
+        ? resolveCondition(trigger.condition, {
+            ...(callerSessionId === undefined ? null : { sessionId: callerSessionId }),
+            ...(commandDirectory === undefined ? null : { commandDirectory }),
+          }).pipe(Effect.map((condition) => ({ _tag: "Condition" as const, condition })))
+        : Effect.succeed(trigger);
     const invocation = yield* Schema.decodeUnknownEffect(AutomationSessionInvocation)(
       { name: command, arguments: input },
       { onExcessProperty: "error" },
@@ -210,6 +228,7 @@ export const invoke = Effect.fn("Automations.agentControl")(
           ...invocation.arguments,
           definition: {
             ...definition,
+            trigger: yield* completeTrigger(definition.trigger),
             task: {
               ...definition.task,
               attachments: yield* forwardInputs(callerSessionId, definition.task.attachments),
@@ -230,6 +249,9 @@ export const invoke = Effect.fn("Automations.agentControl")(
           definition: {
             ...current.definition,
             ...changes,
+            trigger: changes.trigger
+              ? yield* completeTrigger(changes.trigger)
+              : current.definition.trigger,
             task: {
               ...current.definition.task,
               ...changes.task,
