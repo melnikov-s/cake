@@ -2,7 +2,7 @@ import { Schema } from "effect";
 import { ProjectTodo, ProjectTodoCreate } from "../projects/project-todos";
 import { CHAT_TOPIC_TITLE_MAX, ChatSubjectId, ChatTopicId } from "./chat-memory";
 
-/** What the agent of a permanent chat sends to and gets from its memory operations. */
+/** Agent requests and results for project and permanent chat memory. */
 
 const todoId = ProjectTodo.fields.id;
 const topicTitle = Schema.NonEmptyString.check(Schema.isMaxLength(CHAT_TOPIC_TITLE_MAX)).annotate({
@@ -70,6 +70,18 @@ export interface MemorySetSubject extends Schema.Schema.Type<typeof MemorySetSub
 export const MemoryRenameTopic = Schema.Struct({ topicId: ChatTopicId, title: topicTitle });
 export interface MemoryRenameTopic extends Schema.Schema.Type<typeof MemoryRenameTopic> {}
 
+export const MemoryLink = Schema.Struct({ messageId, subjectId: ChatSubjectId });
+export interface MemoryLink extends Schema.Schema.Type<typeof MemoryLink> {}
+export const MemoryRelated = Schema.Struct({ messageId, project });
+export interface MemoryRelated extends Schema.Schema.Type<typeof MemoryRelated> {}
+export const MemoryOutline = Schema.Struct({
+  project,
+  subjectId: Schema.optionalKey(ChatSubjectId),
+});
+export interface MemoryOutline extends Schema.Schema.Type<typeof MemoryOutline> {}
+export const MemoryHealth = Schema.Struct({ project, sessionId: Schema.optionalKey(id) });
+export interface MemoryHealth extends Schema.Schema.Type<typeof MemoryHealth> {}
+
 export const PromoteTopic = Schema.Struct({
   topicId: Schema.optionalKey(ChatTopicId),
   todoId: Schema.optionalKey(todoId),
@@ -99,6 +111,13 @@ export const MemoryDiscussed = Schema.Struct({ project, ...MemoryPeriod.fields }
 export interface MemoryDiscussed extends Schema.Schema.Type<typeof MemoryDiscussed> {}
 
 export const MemoryRead = Schema.Struct({
+  project,
+  sourceRef: Schema.optionalKey(
+    id.annotate({ description: "A session or subagent link from memory.outline, with subjectId" }),
+  ),
+  sessionId: Schema.optionalKey(
+    id.annotate({ description: "Only messages from this source, with subjectId" }),
+  ),
   subjectId: Schema.optionalKey(ChatSubjectId),
   roles,
   before: Schema.optionalKey(id),
@@ -234,11 +253,33 @@ export const MemorySubject = Schema.Struct({
 });
 export interface MemorySubject extends Schema.Schema.Type<typeof MemorySubject> {}
 
+export const MemoryRelatedResult = Schema.Struct({ subjects: Schema.Array(MemorySubject) });
+export interface MemoryRelatedResult extends Schema.Schema.Type<typeof MemoryRelatedResult> {}
+export const MemoryOutlineResult = Schema.Struct({
+  subjects: Schema.Array(
+    Schema.Struct({ ...MemorySubject.fields, refs: Schema.Array(Schema.String) }),
+  ),
+});
+export interface MemoryOutlineResult extends Schema.Schema.Type<typeof MemoryOutlineResult> {}
+const healthReport = Schema.Struct({
+  sessionId: id,
+  title: Schema.String,
+  integration: Schema.String,
+  status: Schema.Literals(["verified", "gap", "unknown"]),
+  checkpoint: Schema.String,
+  fingerprint: Schema.String,
+});
+export const MemoryHealthResult = Schema.Union([
+  healthReport,
+  Schema.Struct({ reports: Schema.Array(healthReport) }),
+]);
+export type MemoryHealthResult = typeof MemoryHealthResult.Type;
+
 const messageFields = {
   /** For memory.read {messageId}. */
   id: messageId,
   at: Schema.String,
-  /** The permanent chat it was said in, if that is not this one. */
+  /** The source session title, or a different permanent chat. */
   chat: Schema.optionalKey(Schema.String),
 };
 const dialogueFields = {
@@ -406,15 +447,22 @@ export interface SentWork extends StartedWork {
   readonly assistantEntryId?: string;
 }
 
-/** One permanent chat's access to memory. It knows the chat and the message being answered. */
-export interface ChatMemoryControl {
+/** Memory commands shared by sessions and permanent chats. */
+export interface SessionMemoryControl {
+  link(input: MemoryLink, signal: AbortSignal): Promise<MemoryLink>;
+  related(input: MemoryRelated, signal: AbortSignal): Promise<MemoryRelatedResult>;
+  outline(input: MemoryOutline, signal: AbortSignal): Promise<MemoryOutlineResult>;
+  health(input: MemoryHealth, signal: AbortSignal): Promise<MemoryHealthResult>;
   setSubject(input: MemorySetSubject, signal: AbortSignal): Promise<MemorySubject>;
   renameTopic(input: MemoryRenameTopic, signal: AbortSignal): Promise<MemorySubject>;
-  promoteTopic(input: PromoteTopic, signal: AbortSignal): Promise<PromoteTopicResult>;
   search(input: MemorySearch, signal: AbortSignal): Promise<MemorySearchResult>;
   discussed(input: MemoryDiscussed, signal: AbortSignal): Promise<MemoryDiscussedResult>;
   read(input: MemoryRead, signal: AbortSignal): Promise<MemoryReadResult>;
   query(input: MemoryQuery, signal: AbortSignal): Promise<MemoryQueryResult>;
+}
+
+export interface ChatMemoryControl extends SessionMemoryControl {
+  promoteTopic(input: PromoteTopic, signal: AbortSignal): Promise<PromoteTopicResult>;
   recall(
     input: MemoryRecall,
     signal: AbortSignal,

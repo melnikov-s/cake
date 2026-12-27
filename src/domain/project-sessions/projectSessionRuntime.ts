@@ -32,6 +32,8 @@ import {
 } from "../model-presets/integration-model-control";
 import type { saveLinkedImages } from "../worktrees/linkedImages";
 import * as projectSessionLocations from "./projectSessionLocations";
+import { makeSessionMemoryControl } from "../cake-chats/chatMemoryControl";
+import { ChatMemoryStorage } from "../../services/storage/ChatMemoryStorage";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import * as projectChatInstructions from "../projects/projectChatInstructions";
 import * as agentIds from "./agentIds";
@@ -182,6 +184,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
   const access = yield* ProjectAccess;
   const application = yield* ApplicationState;
   const archive = yield* SessionArchiveStorage;
+  const memory = yield* Effect.serviceOption(ChatMemoryStorage);
   const artifactStorage = yield* Effect.serviceOption(ArtifactStorage);
   const messageBoardStorage = yield* Effect.serviceOption(MessageBoardStorage);
   const recoveryStorage = yield* Effect.serviceOption(RuntimeRecoveryStorage);
@@ -374,9 +377,25 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
       workingDirectory: location.workingDirectory,
       resolved: false,
     }),
-    ...(yield* makeTurnLifecycle({ sessionId, location })),
+    ...(yield* makeTurnLifecycle({
+      sessionId,
+      location,
+      ...(sideChatSessionId ? { sideChatSessionId } : null),
+    })),
     runtime: {
       ...runtimeIntegrations,
+      ...(Option.isSome(memory) && !sideChatSessionId
+        ? {
+            sessionMemory: makeSessionMemoryControl(
+              projectChatSessionId(location.projectPath),
+              sessionId,
+              memory.value,
+              makePiCallbackExecutor(
+                Context.add(configuredContext, ChatMemoryStorage, memory.value),
+              ),
+            ),
+          }
+        : null),
       initialConfiguration,
       sessionReferences: {
         resolve: (reference, signal) =>

@@ -30,6 +30,7 @@ import type { ProjectTodoControl, ProjectTodoRecommendation } from "../projects/
 import type { ProjectChatInstructionsControl } from "../projects/project-chat-instructions";
 import type {
   ChatMemoryControl,
+  SessionMemoryControl,
   MemoryLookup,
   MemoryRecallStarted,
 } from "../cake-chats/chat-memory-operations";
@@ -211,6 +212,7 @@ export interface CakeOperationOptions extends Partial<CakeArtifactOperationOptio
   ): Promise<ProjectTodoRecommendation>;
   /** Permanent chats on ordinary sessions only. */
   chatMemory?: ChatMemoryControl;
+  sessionMemory?: SessionMemoryControl;
   /** Permanent chats read prompt files before the call, because memory keeps what they said. */
   snapshotPromptFiles?: CurrentSessionControl["snapshotPromptFiles"];
   /** Why the agent of a permanent chat may only read at the moment, or undefined. */

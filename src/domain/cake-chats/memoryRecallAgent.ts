@@ -187,8 +187,9 @@ export function verbatim(text: string, quote: string) {
 const checkQuote = Effect.fnUntraced(function* (
   context: RecallContext,
   { messageId, quote }: MemoryFindings["quotes"][number],
+  project?: string,
 ) {
-  const found = yield* savedMessage(context, messageId).pipe(
+  const found = yield* savedMessage(context, messageId, project).pipe(
     Effect.catch(() => Effect.succeed(undefined)),
   );
   // The question itself is no evidence.
@@ -264,7 +265,7 @@ export const recall = Effect.fn("ChatMemory.recall")(function* (
       const { quotes, answer, changed, unsure } = Schema.decodeUnknownSync(MemoryFindings)(raw);
       const checked = await runPromise(
         Effect.forEach(quotes, (item) =>
-          Effect.map(checkQuote(context, item), (found) => ({ item, found })),
+          Effect.map(checkQuote(context, item, input.project), (found) => ({ item, found })),
         ),
         { signal },
       );

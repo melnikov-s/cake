@@ -154,6 +154,55 @@ describe("finding past dialogue", () => {
 });
 
 describe("reading a subject", () => {
+  it.effect("opens just the source chosen from an outline and keeps its own cursor", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        const memory = yield* ChatMemoryStorage;
+        const subject = topicNamed("garden");
+        const subjectId = "topic-garden";
+        yield* ask(chat, "t1", 10, { subject, text: "Parent request" });
+        for (const sessionId of ["child", "sibling"]) {
+          yield* memory.capture({
+            ...chat,
+            sessionId,
+            title: "Plant inventory",
+            integration: "pi",
+            subject,
+            messages: [
+              { messageId: "question", createdAt: 20, role: "user", text: "Count the plants" },
+              {
+                messageId: "answer",
+                createdAt: 30,
+                role: "assistant",
+                text: `Count from ${sessionId}`,
+              },
+            ],
+          });
+        }
+        const context = from({ ...chat, projectChatId: chat.chatId });
+        const { subjects } = yield* recall.outline(context, { subjectId });
+        const sourceRef = subjects[0]?.refs.find((ref) => ref === "cake://session/child");
+        if (!sourceRef) throw new Error("No child source in outline");
+        const page = yield* recall.read(context, { subjectId, sourceRef, limit: 1 });
+        expect(page.messages).toMatchObject([
+          { text: "Count from child", ref: "cake://session/child?message=answer" },
+        ]);
+        if (!page.before) throw new Error("No cursor for the child's earlier message");
+        const first = yield* recall.read(context, {
+          subjectId,
+          sessionId: "child",
+          before: page.before,
+        });
+        expect(first.messages).toMatchObject([
+          { text: "Count the plants", ref: "cake://session/child?message=question" },
+        ]);
+        expect(first.before).toBeUndefined();
+        expect(
+          yield* failure(recall.read(context, { subjectId, sourceRef, project: otherProject })),
+        ).toContain("own project");
+      }),
+    ),
+  );
   it.effect("starts with the latest messages and pages back to the first", () =>
     withPermanentChats(
       Effect.gen(function* () {

@@ -6,6 +6,7 @@ import {
   type ChatSubjectTarget,
 } from "../../contracts/cake-chats/chat-memory";
 import type {
+  MemoryLink,
   MemoryRenameTopic,
   MemorySetSubject,
   PromoteTopic,
@@ -23,6 +24,8 @@ import { describeSubjects, todoScopeOf, todoTarget } from "./chatMemory";
 /** The chat or side chat an agent works in, and what it is answering right now. */
 export interface FilingContext {
   readonly scope: ChatScope;
+  /** Only ordinary sessions have a distinct scope for filing their own turns. */
+  readonly sessionId?: string;
   readonly executingTurnIds: () => Effect.Effect<readonly string[], unknown>;
 }
 
@@ -39,7 +42,7 @@ const executing = ({ executingTurnIds }: FilingContext) =>
  * is then the one the agent files. Undefined while only automatic inputs execute. */
 const currentMessage = Effect.fn("ChatMemory.currentMessage")(function* (context: FilingContext) {
   const memory = yield* ChatMemoryStorage;
-  return (yield* memory.userMessages(context.scope, yield* executing(context))).at(-1);
+  return (yield* memory.userMessages(filingScope(context), yield* executing(context))).at(-1);
 });
 
 /** Without a user message, it is the answer to a worker's report or another automatic input. */
@@ -65,16 +68,43 @@ const requireTodo = Effect.fnUntraced(function* (chatId: string, todoId: string)
   return target;
 });
 
+const filingScope = ({ scope, sessionId }: FilingContext): ChatScope =>
+  sessionId ? { ...scope, chatId: sessionId } : scope;
+
+const requireTopic = Effect.fnUntraced(function* (scope: ChatScope, topicId: string) {
+  const [topic] = yield* (yield* ChatMemoryStorage).subjects([topicId], scope.sideChatId);
+  if (topic?.chatId !== scope.chatId)
+    return yield* fail(`Unknown topic ${topicId}: it does not belong to this chat`);
+  return { _tag: "Topic", id: topicId } as const;
+});
+
+export const link = Effect.fn("ChatMemory.link")(function* (
+  { scope }: FilingContext,
+  input: MemoryLink,
+) {
+  const { subjectId, messageId } = input;
+  const target = isChatTopicId(subjectId)
+    ? yield* requireTopic(scope, subjectId)
+    : yield* requireTodo(scope.chatId, subjectId);
+  yield* (yield* ChatMemoryStorage).link(
+    scope,
+    messageId,
+    subjectId,
+    target._tag === "Todo" ? target.chatId : undefined,
+  );
+  return input;
+});
+
 export const setSubject = Effect.fn("ChatMemory.setSubject")(function* (
   context: FilingContext,
   { todoId, topicId, newTopic, turnIds }: MemorySetSubject,
 ) {
-  const { scope } = context;
+  const scope = filingScope(context);
   const memory = yield* ChatMemoryStorage;
   const target: ChatSubjectTarget | undefined = todoId
-    ? yield* requireTodo(scope.chatId, todoId)
+    ? yield* requireTodo(context.scope.chatId, todoId)
     : topicId
-      ? { _tag: "Topic", id: topicId }
+      ? yield* requireTopic(context.scope, topicId)
       : newTopic
         ? { _tag: "NewTopic", title: newTopic }
         : undefined;
@@ -82,8 +112,7 @@ export const setSubject = Effect.fn("ChatMemory.setSubject")(function* (
   if (turnIds) {
     const known = new Set(yield* memory.turns(scope, turnIds));
     const unknown = turnIds.filter((id) => !known.has(id));
-    if (unknown.length)
-      return yield* fail(`No message in this chat has turn ID ${unknown.join(", ")}`);
+    if (unknown.length) return yield* fail(`Unknown turn ID ${unknown.join(", ")}`);
     const filed = yield* memory.file(scope, turnIds, target);
     return yield* viewOf(filed, filed.id);
   }
@@ -150,9 +179,7 @@ export const renameTopic = Effect.fn("ChatMemory.renameTopic")(function* (
   { topicId, title }: MemoryRenameTopic,
 ) {
   const memory = yield* ChatMemoryStorage;
-  const [topic] = yield* memory.subjects([topicId], scope.sideChatId);
-  if (topic?.chatId !== scope.chatId)
-    return yield* fail(`Topic ${topicId} does not belong to this chat`);
+  yield* requireTopic(scope, topicId);
   yield* memory.renameTopic(topicId, title);
   return yield* describe(topicId, scope);
 });

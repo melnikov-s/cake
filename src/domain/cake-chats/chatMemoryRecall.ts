@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { Clock, Effect } from "effect";
 import {
   CAKE_CHAT_REFERENCE,
+  isCakeChatSessionId,
   CAKE_CHAT_SESSION_ID,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import {
@@ -18,6 +20,9 @@ import {
   type MemoryDiscussed,
   type MemoryDiscussedResult,
   type MemoryMessage,
+  type MemoryHealth,
+  type MemoryOutline,
+  type MemoryRelated,
   type MemoryQuery,
   type MemoryQueryResult,
   type MemoryRead,
@@ -27,7 +32,12 @@ import {
   type MemorySubject,
 } from "../../contracts/cake-chats/chat-memory-operations";
 import { chatDate, type ChatClock } from "../../contracts/cake-chats/chat-memory-prompt";
-import { messageReference } from "../../contracts/conversations/message-reference";
+import { parseSubagentLink } from "../../contracts/subagents/subagent-reference";
+import {
+  messageReference,
+  parseSessionLink,
+  sessionLink,
+} from "../../contracts/conversations/message-reference";
 import { resolveShortId } from "../../contracts/project-sessions/session-reference";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { ChatMemoryStorage, type ChatScope } from "../../services/storage/ChatMemoryStorage";
@@ -100,6 +110,8 @@ const resolveMemory = Effect.fn("ChatMemory.resolveMemory")(function* (
     ? exact
     : known.filter(({ name }) => name.toLowerCase() === project.toLowerCase());
   const [match] = matches;
+  if (scope.projectChatId && (match?.chatId !== scope.projectChatId || matches.length > 1))
+    return yield* fail("project", "Project sessions can only access their own project.");
   if (!match || matches.length > 1)
     return yield* fail(
       "project",
@@ -131,17 +143,19 @@ export const presentSubject = (
 const chatNames = Effect.fnUntraced(function* (scope: ChatScope) {
   const names = new Map((yield* memories()).map(({ chatId, name }) => [chatId, name]));
   return (chatId: string) =>
-    chatId === scope.chatId ? null : { chat: names.get(chatId) ?? "a removed project" };
+    chatId === scope.chatId || !isCakeChatSessionId(chatId)
+      ? null
+      : { chat: names.get(chatId) ?? "a removed project" };
 });
 
 const presenters = Effect.fnUntraced(function* (scope: ChatScope, clock: ChatClock) {
   const chatOf = yield* chatNames(scope);
   return {
-    dialogue: ({ id, role, createdAt, chatId }: ChatMessage) => ({
+    dialogue: ({ id, role, createdAt, chatId, sourceTitle }: ChatMessage) => ({
       id: savedMessageId("m", id),
       role,
       at: chatDate(createdAt, clock),
-      ...chatOf(chatId),
+      ...(sourceTitle ? { chat: sourceTitle } : chatOf(chatId)),
     }),
     agent: ({ id, direction, agent, agentTitle, createdAt, chatId }: AgentMessage) => {
       const other = { title: agentTitle, link: agent };
@@ -183,10 +197,10 @@ function withoutRepeats<A>(items: readonly A[], sameAs: (item: A) => string) {
 const counted = (repeats: number) => (repeats ? { repeats } : null);
 const spaced = (text: string) => text.replace(/\s+/g, " ").trim();
 /** A withheld text is empty, so notices about it differ only in their time. */
-const sameAgentMessage = ({ agent, direction, missing, text }: AgentMessage) =>
-  JSON.stringify([agent, direction, missing, spaced(text)]);
-const sameMessage = ({ role, text, attached }: ChatMessage) =>
-  JSON.stringify([role, spaced(text), attached]);
+const sameAgentMessage = ({ agent, direction, missing, text, ref }: AgentMessage) =>
+  JSON.stringify([agent, direction, missing, spaced(text), ref]);
+const sameMessage = ({ role, text, attached, chatId, subjectId }: ChatMessage) =>
+  JSON.stringify([chatId, subjectId, role, spaced(text), attached]);
 
 /** Also those that only messages between agents are filed under. */
 const recalledSubjects = Effect.fnUntraced(function* (ids: readonly string[], scope: ChatScope) {
@@ -194,7 +208,7 @@ const recalledSubjects = Effect.fnUntraced(function* (ids: readonly string[], sc
   return [
     ...(yield* memory.subjects(ids, scope.sideChatId)),
     ...(yield* memory.undiscussedSubjects(ids, scope.sideChatId)),
-  ];
+  ].filter((subject) => !scope.projectChatId || subject.chatId === scope.projectChatId);
 });
 
 /** Views of these subjects with the dates of all their messages, by ID. */
@@ -206,12 +220,74 @@ const subjectViews = Effect.fnUntraced(function* (ids: readonly string[], scope:
 /** A subject belongs to one project, so naming it says which. */
 const memoryOfSubject = Effect.fnUntraced(function* (scope: ChatScope, subjectId: string) {
   const [subject] = yield* recalledSubjects([subjectId], scope);
-  if (!subject) return yield* fail("search", `No messages are filed under ${subjectId}`);
+  if (!subject) return yield* fail("search", `Unknown subject ${subjectId}`);
   const [view] = yield* describeSubjects([subject]);
   return {
     scope: subject.chatId === scope.chatId ? scope : { chatId: subject.chatId },
     name: view?.title ?? subjectId,
   };
+});
+
+const requireSubject = Effect.fnUntraced(function* (scope: ChatScope, subjectId: string) {
+  const [subject] = yield* recalledSubjects([subjectId], scope);
+  if (subject?.chatId !== scope.chatId)
+    return yield* fail("subject", `Unknown subject ${subjectId}`);
+});
+
+export const related = Effect.fn("ChatMemory.related")(function* (
+  context: RecallContext,
+  { messageId, project }: MemoryRelated,
+) {
+  const scope =
+    project === undefined ? context.scope : (yield* resolveMemory(context.scope, project)).scope;
+  const ids = yield* (yield* ChatMemoryStorage).related(scope, messageId);
+  const views = yield* subjectViews(ids, scope);
+  if (!views.size) return yield* fail("related", `Unknown message ${messageId}`);
+  return { subjects: [...views.values()].map((view) => presentSubject(view, context)) };
+});
+
+export const outline = Effect.fn("ChatMemory.outline")(function* (
+  context: RecallContext,
+  { project, subjectId }: MemoryOutline,
+) {
+  const { scope } = yield* resolveMemory(context.scope, project);
+  const rows = yield* (yield* ChatMemoryStorage).outline(scope, subjectId);
+  const sources = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const refs = sources.get(row.subjectId) ?? new Set<string>();
+    refs.add(row.source.startsWith("cake://") ? row.source : sessionLink(row.source));
+    sources.set(row.subjectId, refs);
+  }
+  const views = yield* subjectViews([...sources.keys()], scope);
+  if (subjectId && !views.size) return yield* fail("outline", `Unknown subject ${subjectId}`);
+  return {
+    subjects: [...views.values()].map((view) => ({
+      ...presentSubject(view, context),
+      refs: [...(sources.get(view.id) ?? [])],
+    })),
+  };
+});
+
+export const health = Effect.fn("ChatMemory.health")(function* (
+  context: RecallContext,
+  { project, sessionId }: MemoryHealth,
+) {
+  const { scope } = yield* resolveMemory(context.scope, project);
+  const sessions = yield* (yield* ChatMemoryStorage).health(scope, sessionId);
+  const reports = sessions.map(
+    ({ sessionId, title, integration, status, checkpoint, fingerprint }) => ({
+      sessionId,
+      title,
+      integration,
+      status,
+      fingerprint,
+      checkpoint: checkpoint && createHash("sha256").update(checkpoint).digest("hex"),
+    }),
+  );
+  if (!sessionId) return { reports };
+  const [report] = reports;
+  if (!report) return yield* fail("health", "Session not found in this project.");
+  return report;
 });
 
 /** The question itself is saved already, and would otherwise be its own best match. */
@@ -245,6 +321,7 @@ export const search = Effect.fn("ChatMemory.search")(function* (
     subjectId && project === undefined && context.scope.chatId !== CAKE_CHAT_SESSION_ID
       ? yield* memoryOfSubject(context.scope, subjectId)
       : yield* resolveMemory(context.scope, project);
+  if (subjectId && project !== undefined) yield* requireSubject(scope, subjectId);
   const period = yield* resolvePeriod(days, clock);
   const executing = new Set(yield* executingTurns(context));
   const wanted = {
@@ -339,11 +416,13 @@ export const query = Effect.fn("ChatMemory.query")(function* (
       title,
       state,
     })),
-    chats: (yield* memories()).map(({ chatId, name }) => ({
-      id: chatId,
-      name,
-      link: messageReference(chatId, ""),
-    })),
+    chats: (yield* memories())
+      .filter((chat) => !scope.projectChatId || chat.chatId === scope.projectChatId)
+      .map(({ chatId, name }) => ({
+        id: chatId,
+        name,
+        link: messageReference(chatId, ""),
+      })),
   });
   const notices = [
     ...(stopped === "rows"
@@ -416,7 +495,10 @@ export const shorten = (text: string, maximum: number) =>
   text.length > maximum ? { text: text.slice(0, maximum), totalChars: text.length } : { text };
 
 /** The reply to a report can be on another page, or filed under what the user talked about. */
-const answersElsewhere = Effect.fnUntraced(function* (records: ChatRecordPage["records"]) {
+const answersElsewhere = Effect.fnUntraced(function* (
+  records: ChatRecordPage["records"],
+  sideChatId?: string,
+) {
   const memory = yield* ChatMemoryStorage;
   const listed = new Set(
     records.flatMap(({ _tag, message }) =>
@@ -437,6 +519,7 @@ const answersElsewhere = Effect.fnUntraced(function* (records: ChatRecordPage["r
     memory.replies(
       chatId,
       received.flatMap((item) => (item.chatId === chatId ? [item.turnId] : [])),
+      sideChatId,
     ),
   );
   return new Map(replies.flat().map((reply) => [reply.turnId, reply]));
@@ -458,14 +541,16 @@ function shownMessage({ text, attached = "" }: ChatMessage, maximum: number) {
 export const savedMessage = Effect.fn("ChatMemory.savedMessage")(function* (
   context: RecallContext,
   messageId: string,
+  project?: string,
 ) {
-  const { scope } = context;
+  const scope =
+    project === undefined ? context.scope : (yield* resolveMemory(context.scope, project)).scope;
   const clock = yield* clockOf(context);
   const memory = yield* ChatMemoryStorage;
   const row = Number(messageId.slice(1));
   const present = yield* presenters(scope, clock);
   const found = messageId.startsWith("a")
-    ? yield* memory.agentMessage(row, scope.sideChatId).pipe(
+    ? yield* memory.agentMessage(row, scope.sideChatId, scope.projectChatId).pipe(
         Effect.map(
           (message) =>
             message && {
@@ -476,7 +561,7 @@ export const savedMessage = Effect.fn("ChatMemory.savedMessage")(function* (
             },
         ),
       )
-    : yield* memory.dialogueMessage(row, scope.sideChatId).pipe(
+    : yield* memory.dialogueMessage(row, scope.sideChatId, scope.projectChatId).pipe(
         Effect.map(
           (message) =>
             message && {
@@ -487,9 +572,11 @@ export const savedMessage = Effect.fn("ChatMemory.savedMessage")(function* (
             },
         ),
       );
-  const subjectId = found?.message.subjectId ?? "";
-  const view = (yield* subjectViews([subjectId], scope)).get(subjectId);
-  if (!found || !view) return yield* fail("read", `There is no message ${messageId}`);
+  if (!found) return yield* fail("messageNotFound", `There is no message ${messageId}`);
+  const ids = yield* memory.related(scope, messageId);
+  const subjectId = ids.includes(found.message.subjectId) ? found.message.subjectId : ids[0];
+  const view = subjectId && (yield* subjectViews([subjectId], scope)).get(subjectId);
+  if (!view) return yield* fail("read", `Unknown message ${messageId}`);
   const { text, turnId, createdAt } = found.message;
   return {
     subject: presentSubject(view, clock),
@@ -508,8 +595,9 @@ const readMessage = Effect.fnUntraced(function* (
   messageId: string,
   offset: number,
   maxChars: number,
+  project?: string,
 ) {
-  const found = yield* savedMessage(context, messageId);
+  const found = yield* savedMessage(context, messageId, project);
   const { subject, text } = found;
   const total = text.length + found.attached.length;
   const end = offset + maxChars;
@@ -535,22 +623,43 @@ const readMessage = Effect.fnUntraced(function* (
 
 export const read = Effect.fn("ChatMemory.read")(function* (
   context: RecallContext,
-  { subjectId = "", roles, before, limit = MESSAGES, messageId, offset = 0, maxChars }: MemoryRead,
+  {
+    project,
+    sourceRef,
+    sessionId,
+    subjectId = "",
+    roles,
+    before,
+    limit = MESSAGES,
+    messageId,
+    offset = 0,
+    maxChars,
+  }: MemoryRead,
 ): Effect.fn.Return<MemoryReadResult, ChatMemoryError, ApplicationState | ChatMemoryStorage> {
-  if (messageId !== undefined)
-    return yield* readMessage(context, messageId, offset, maxChars ?? EXACT_CHARS);
-  const { scope } = context;
+  if (messageId !== undefined) {
+    if (sessionId || sourceRef)
+      return yield* fail("read", "Use a source filter with subjectId only.");
+    return yield* readMessage(context, messageId, offset, maxChars ?? EXACT_CHARS, project);
+  }
+  const scope =
+    project === undefined ? context.scope : (yield* resolveMemory(context.scope, project)).scope;
+  if (project !== undefined) yield* requireSubject(scope, subjectId);
+  if (sessionId && sourceRef) return yield* fail("read", "Use only one of sessionId or sourceRef.");
+  const source = sourceRef
+    ? (parseSessionLink(sourceRef)?.sessionId ??
+      (parseSubagentLink(sourceRef) ? sourceRef : undefined))
+    : sessionId;
+  if (sourceRef && !source)
+    return yield* fail("read", "Unknown source. Use a link from memory.outline.");
   const memory = yield* ChatMemoryStorage;
   const clock = yield* clockOf(context);
   const view = (yield* subjectViews([subjectId], scope)).get(subjectId);
-  if (!view)
-    return yield* fail(
-      "read",
-      `No messages are filed under ${subjectId}. todos.read has the details of a to-do.`,
-    );
+  if (!view) return yield* fail("read", `Unknown subject ${subjectId}. No messages are available.`);
   const input = {
     subjectId,
     ...(roles ? { roles } : null),
+    ...(source ? { sessionId: source } : null),
+    ...(scope.projectChatId ? { projectChatId: scope.projectChatId } : null),
     ...(scope.sideChatId ? { sideChatId: scope.sideChatId } : null),
     ...(before ? { before } : null),
   };
@@ -573,11 +682,13 @@ export const read = Effect.fn("ChatMemory.read")(function* (
     ),
   );
   const present = yield* presenters(scope, clock);
-  const answers = yield* answersElsewhere(page.records);
+  const answers = source ? undefined : yield* answersElsewhere(page.records, scope.sideChatId);
   // The latest of several equal notices stands for all of them.
   const shown = withoutRepeats(page.records.toReversed(), (record) =>
     record._tag === "Agent"
-      ? sameAgentMessage(record.message)
+      ? record.message.missing
+        ? sameAgentMessage(record.message)
+        : savedMessageId("a", record.message.id)
       : savedMessageId("m", record.message.id),
   ).reverse();
   return {
@@ -594,7 +705,7 @@ export const read = Effect.fn("ChatMemory.read")(function* (
         };
       }
       const { message } = record;
-      const answer = message.direction === "received" ? answers.get(message.turnId) : undefined;
+      const answer = message.direction === "received" ? answers?.get(message.turnId) : undefined;
       return {
         ...present.agent(message),
         ...agentSource(message),

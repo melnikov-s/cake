@@ -37,6 +37,7 @@ import { createGlobalControlOperations } from "../domain/application/cake-global
 import { createAgentControlOperations } from "../domain/subagents/cake-subagent-operations";
 import {
   createChatMemoryOperations,
+  createSessionMemoryOperations,
   withFiledWork,
   withRememberedMessages,
 } from "../domain/cake-chats/cake-chat-memory-operations";
@@ -87,6 +88,9 @@ export function projectCakeOperations(options: CakeOperationOptions): ProjectCak
       setResolved: control?.canResolve?.() === false ? undefined : control?.setResolved,
     };
     const definitions = [
+      ...(options.sessionMemory && !options.auxiliary
+        ? createSessionMemoryOperations(options.sessionMemory)
+        : []),
       ...(options.projectTodos ? createProjectTodoOperations(options.projectTodos) : []),
       ...(options.messageReferenceControl
         ? createMessageOperations(options.messageReferenceControl)
@@ -228,6 +232,9 @@ const evidence = new Set([
   "memory.query",
   "memory.recall",
   "memory.discussed",
+  "memory.health",
+  "memory.outline",
+  "memory.related",
   "sessions.read",
   "sessions.handoffs",
 ]);

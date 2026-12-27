@@ -1,7 +1,8 @@
 import { Effect } from "effect";
-import type { ChatSubjectView } from "../../contracts/cake-chats/chat-memory";
+import { ChatMemoryError, type ChatSubjectView } from "../../contracts/cake-chats/chat-memory";
 import type {
   ChatMemoryControl,
+  SessionMemoryControl,
   MemoryRecallStarted,
   MemoryLookup,
 } from "../../contracts/cake-chats/chat-memory-operations";
@@ -47,15 +48,9 @@ export function makeChatMemoryControl({
   ...chat
 }: ChatMemoryOptions): ChatMemoryControl {
   const context = () => ({ ...chat, timeZone: timeZone() });
-  const presented = <E, R>(subject: Effect.Effect<ChatSubjectView, E, R>) =>
-    Effect.map(subject, (view) => recall.presentSubject(view, context()));
   const control: ChatMemoryControl = {
-    setSubject: (input, signal) => run(presented(filing.setSubject(context(), input)), { signal }),
-    renameTopic: (input, signal) =>
-      run(presented(filing.renameTopic(context(), input)), { signal }),
+    ...sharedControl(context, run),
     promoteTopic: (input, signal) => run(filing.promoteTopic(context(), input), { signal }),
-    search: (input, signal) => run(recall.search(context(), input), { signal }),
-    discussed: (input, signal) => run(recall.discussed(context(), input), { signal }),
     async recall({ background, ...question }, signal, toolCallId) {
       if (!background)
         return run(recallAgent.recall(context(), question, { control, runAgent }), { signal });
@@ -69,8 +64,6 @@ export function makeChatMemoryControl({
       );
       return startLookup({ question, turnIds }, model, signal, toolCallId);
     },
-    query: (input, signal) => run(recall.query(context(), input), { signal }),
-    read: (input, signal) => run(recall.read(context(), input), { signal }),
     currentTodoFor: (workspacePath, signal) =>
       run(filing.currentTodoFor(context(), workspacePath), { signal }),
     fileWork: (work, signal) => run(filing.fileWork(context(), work), { signal }),
@@ -78,6 +71,63 @@ export function makeChatMemoryControl({
       run(rememberSent(context(), work), { signal: new AbortController().signal }),
   };
   return control;
+}
+
+export function makeSessionMemoryControl(
+  projectChatId: string,
+  sessionId: string,
+  memory: ChatMemoryStorage["Service"],
+  run: ChatMemoryOptions["run"],
+) {
+  const scope = { chatId: projectChatId, projectChatId };
+  return sharedControl(
+    () => ({
+      scope,
+      sessionId,
+      timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
+      executingTurnIds: () =>
+        memory
+          .latestTurn({ chatId: sessionId, projectChatId })
+          .pipe(Effect.map((id) => (id ? [id] : []))),
+    }),
+    run,
+  );
+}
+
+function sharedControl(
+  context: () => recall.RecallContext,
+  run: ChatMemoryOptions["run"],
+): SessionMemoryControl {
+  const presented = <E, R>(subject: Effect.Effect<ChatSubjectView, E, R>) =>
+    Effect.map(subject, (view) => recall.presentSubject(view, context()));
+  return {
+    link: (input, signal) => run(filing.link(context(), input), { signal }),
+    related: (input, signal) => run(recall.related(context(), input), { signal }),
+    outline: (input, signal) => run(recall.outline(context(), input), { signal }),
+    health: (input, signal) => run(recall.health(context(), input), { signal }),
+    setSubject: (input, signal) => run(presented(filing.setSubject(context(), input)), { signal }),
+    renameTopic: (input, signal) =>
+      run(presented(filing.renameTopic(context(), input)), { signal }),
+    search: (input, signal) => run(recall.search(context(), input), { signal }),
+    discussed: (input, signal) => run(recall.discussed(context(), input), { signal }),
+    query: (input, signal) => run(recall.query(context(), input), { signal }),
+    read: (input, signal) =>
+      run(
+        recall
+          .read(context(), input)
+          .pipe(
+            Effect.mapError((error) =>
+              error.operation === "messageNotFound"
+                ? new ChatMemoryError({
+                    operation: error.operation,
+                    message: `Unknown message ${input.messageId}`,
+                  })
+                : error,
+            ),
+          ),
+        { signal },
+      ),
+  };
 }
 
 /** Answers what the chat asked in an earlier turn. It sees what the chat could see in that turn. */
