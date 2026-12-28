@@ -130,6 +130,7 @@ another session's baseline.
 | `shown_turns`                                        | Background turns that showed a result with `messages.show-result`, and since when            |
 | `started_work`                                       | The user's turn that a session or subagent works for, in the main chat only                  |
 | `current_reports`                                    | Reports that were about what the user discussed when they arrived, with the user's turn      |
+| `captured_reports`                                   | Turns that brought a report whose text is already saved under its worker, without the text   |
 | `turn_subjects`                                      | Where a turn was filed before it had messages, and what the user opened to start it          |
 | `sources`                                            | The ordinary sessions each chat or side chat ran on, their integration, and why started      |
 | `notes`                                              | What happened outside the main chat, for its agent and its transcript                        |

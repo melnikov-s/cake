@@ -375,7 +375,7 @@ export class ChatMemoryStorage extends Context.Service<
 >()("cake/services/storage/ChatMemoryStorage") {}
 
 export const CHAT_MEMORY_DATABASE = "chat-memory.sqlite";
-const version = 9;
+const version = 10;
 const topicMovesSchema = `CREATE TABLE IF NOT EXISTS pending_topic_moves(
   topic TEXT PRIMARY KEY, chat TEXT NOT NULL, todo TEXT NOT NULL
 ) STRICT;
@@ -398,6 +398,11 @@ const reportedWorkSchema = `CREATE TABLE IF NOT EXISTS started_work (
 ) STRICT;
 CREATE TABLE IF NOT EXISTS current_reports (
   chat_id TEXT NOT NULL, turn_id TEXT NOT NULL, agent TEXT NOT NULL, user_turn_id TEXT NOT NULL,
+  PRIMARY KEY (chat_id, turn_id, agent)
+) STRICT;`;
+/** Version 10 added which turns brought a report that was already saved under its worker. */
+const capturedReportsSchema = `CREATE TABLE IF NOT EXISTS captured_reports (
+  chat_id TEXT NOT NULL, turn_id TEXT NOT NULL, agent TEXT NOT NULL, created_at INTEGER NOT NULL,
   PRIMARY KEY (chat_id, turn_id, agent)
 ) STRICT;`;
 /** Version 2 added these. Nothing that version 1 saved changes. */
@@ -491,7 +496,7 @@ function openDatabase(path: string) {
     if (saved < version)
       db.exec(
         `BEGIN IMMEDIATE; ${saved === 0 ? schema : ""} ${saved < 2 ? agentMessageSchema : ""}
-         ${saved < 3 ? openedTodoSchema : ""} ${projectMemorySchema} ${topicMovesSchema} ${shownTurnsSchema} ${reportedWorkSchema} PRAGMA user_version = ${version}; COMMIT;`,
+         ${saved < 3 ? openedTodoSchema : ""} ${projectMemorySchema} ${topicMovesSchema} ${shownTurnsSchema} ${reportedWorkSchema} ${capturedReportsSchema} PRAGMA user_version = ${version}; COMMIT;`,
       );
     return db;
   } catch (error) {
@@ -842,7 +847,18 @@ function makeOperations(db: DatabaseSync) {
 
   const saveAgents = (messages: readonly AgentMessageSave[]) => {
     for (const message of messages) {
-      if (alreadyCaptured(db, message)) continue;
+      if (alreadyCaptured(db, message)) {
+        // The words are saved once, but the chat still has to know what started this turn.
+        const { chatId, sideChatId, direction, turnId, agent, createdAt } = message;
+        if (direction === "received" && turnId && !sideChatId && isPermanentChatId(chatId))
+          db.prepare("INSERT INTO captured_reports VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING").run(
+            chatId,
+            turnId,
+            agent,
+            createdAt,
+          );
+        continue;
+      }
       const known = db
         .prepare("SELECT 1 FROM agent_messages WHERE chat_id = ? AND key = ?")
         .get(message.chatId, message.key);
@@ -1012,13 +1028,15 @@ function makeOperations(db: DatabaseSync) {
       const turns = new Map<string, BackgroundTurn>();
       for (const row of all(
         `SELECT m.turn_id, m.agent, m.created_at, s.created_at AS shown_at
-         FROM agent_messages m LEFT JOIN shown_turns s
-           ON s.chat_id = m.chat_id AND s.turn_id = m.turn_id
-         WHERE m.chat_id = ? AND m.side_chat_id IS NULL AND m.direction = 'received'
-           AND m.turn_id IS NOT NULL
+         FROM (
+           SELECT chat_id, turn_id, agent, created_at FROM agent_messages
+           WHERE side_chat_id IS NULL AND direction = 'received' AND turn_id IS NOT NULL
+           UNION ALL SELECT chat_id, turn_id, agent, created_at FROM captured_reports
+         ) m LEFT JOIN shown_turns s ON s.chat_id = m.chat_id AND s.turn_id = m.turn_id
+         WHERE m.chat_id = ?
            AND NOT EXISTS (SELECT 1 FROM turn_subjects opened WHERE opened.chat_id = m.chat_id
              AND opened.turn_id = m.turn_id AND opened.opened = 1)
-         ORDER BY m.created_at, m.id`,
+         ORDER BY m.created_at`,
         chatId,
       )) {
         const turnId = String(row.turn_id);

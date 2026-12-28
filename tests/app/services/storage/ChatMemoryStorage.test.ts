@@ -344,13 +344,14 @@ describe("ChatMemoryStorage", () => {
         memory.placeTurn({ chatId }, { id: "opened", at: 15, opened: openedTodo }, todo),
       );
       const db = new DatabaseSync(join(path, CHAT_MEMORY_DATABASE));
-      db.exec(`DROP TABLE started_work; DROP TABLE current_reports;
+      db.exec(`DROP TABLE started_work; DROP TABLE current_reports; DROP TABLE captured_reports;
         ALTER TABLE turn_subjects DROP COLUMN opened_todo; PRAGMA user_version = 2;`);
       db.close();
       expect(yield* opened((memory) => memory.openedTurns(chatId))).toEqual([
         { turnId: "opened", todoId },
       ]);
       expect(yield* opened((memory) => memory.currentReporters(chatId, ["opened"]))).toEqual([]);
+      expect(yield* opened((memory) => memory.backgroundTurns(chatId))).toEqual(new Map());
     }),
   );
 

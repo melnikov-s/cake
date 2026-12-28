@@ -716,6 +716,26 @@ describe("showing a background result", () => {
     ),
   );
 
+  it.effect("restores the answer to a subagent's report as a background turn", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        const { attachments, about } = yield* twoSubjects;
+        yield* ask(chat, "t1", 10, about(attachments));
+        yield* startSubagent("t1");
+        yield* answer(chat, "t1", 11);
+        yield* subagentReport("r1", 20);
+        yield* answer(chat, "r1", 21, { text: "Waiting for the other worker", messageId: "e1" });
+        const rows = ["question t1", "answer t1"];
+        expect(yield* restored).toEqual(rows);
+        // It still counts as the user's once they write, or once it shows its result.
+        yield* subagentReport("r2", 30);
+        yield* ask(chat, "t2", 35, about(attachments));
+        yield* answer(chat, "r2", 36, { text: "Yes, both files", messageId: "e2" });
+        expect(yield* restored).toEqual([...rows, "question t2", "Yes, both files"]);
+      }),
+    ),
+  );
+
   it.effect("knows a background turn whose start is on an earlier page", () =>
     withPermanentChats(
       Effect.gen(function* () {
