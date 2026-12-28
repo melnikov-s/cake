@@ -81,14 +81,19 @@ function Indicator({ label, settling }: { label: string; settling: boolean }) {
     return sincePageStart;
   });
   const [startedAt] = useState(() => Date.now() - waited);
+  const [shown, setShown] = useState(waited >= SHOW_AFTER_MS);
   return (
     <div
       data-slot="place-loading"
       className="pointer-events-none absolute inset-0 z-10 grid animate-[fade-in_120ms_ease-out_both] place-items-center"
+      onAnimationStart={(event) => {
+        if (event.target === event.currentTarget && !settling) setShown(true);
+      }}
       style={{
         animationDelay: `${SHOW_AFTER_MS - waited}ms`,
+        // WebKit can advance the fade while the list mounts, before the next paint.
         // Placement can extend an already visible indicator, never start one.
-        animationPlayState: settling ? "paused" : "running",
+        visibility: settling && !shown ? "hidden" : undefined,
       }}
     >
       <LoadingState label={label} startedAt={startedAt} />
