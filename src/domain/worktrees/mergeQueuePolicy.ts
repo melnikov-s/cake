@@ -35,6 +35,9 @@ export const joinsMergeQueue = (
   needsManagedReview(project, record) ||
   (mergeCheckOf(project) !== undefined && !record.parentWorktreePath);
 
+/** Whether the project's delegated work merges through the queue, also while it is paused. */
+export const hasMergeQueue = (project: ProjectRecord | undefined) => joinsMergeQueue(project, {});
+
 /**
  * Why these settings cannot replace the saved ones. In a managed project the check command is what
  * the user requires of every merge, so an agent, including the merge manager, cannot replace it.

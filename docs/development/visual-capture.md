@@ -30,6 +30,9 @@ The command builds Cake before launching it. **Electron captures default to slim
 `sidebar-session-groups-long`, and `browser-sidebar-session-groups-long` for the browser app and phones, show
 where a session group with more than 40 sessions ends, with "Show more" above the resolved sessions.
 
+`sidebar-session-groups-queue` opens the merge queue while it collects (`default`), `paused` and `checking`;
+`sidebar-session-groups-queue-empty` while nothing waits, and `browser-merge-queue` in the browser app and on phones.
+
 `automation-list`, `workboard-list`, `artifact-library`, `activity-history` and `mcp-project-servers` seed realistic
 lists: long titles, every state, failures and a second page. Use them to compare list layouts.
 

@@ -12,7 +12,9 @@ import { messageTriggersScenario, prepareMessageTriggers } from "./message-trigg
 import { browserPlanUsageScenario, preparePlanUsage } from "./plan-usage.ts";
 import { seedArtifact } from "./scenarios.ts";
 import {
+  browserMergeQueueScenario,
   browserSidebarSessionGroupsScenario,
+  prepareBrowserMergeQueue,
   prepareLongSessionGroups,
 } from "./sidebar-session-groups.ts";
 
@@ -68,6 +70,7 @@ export const browserVisualScenarios = [
   phoneDictationScenario,
   browserPlanUsageScenario,
   browserSidebarSessionGroupsScenario,
+  browserMergeQueueScenario,
   messageTriggersScenario,
   browserIncomingMessagesScenario,
   browserBackgroundWorkScenario,
@@ -294,6 +297,10 @@ export async function prepareBrowserVisual(page: Page, scenario: string, state =
   }
   if (scenario === browserSidebarSessionGroupsScenario.name) {
     await prepareLongSessionGroups(page, state);
+    return;
+  }
+  if (scenario === browserMergeQueueScenario.name) {
+    await prepareBrowserMergeQueue(page, state);
     return;
   }
   await openSession(page, sessionId);

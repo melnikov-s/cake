@@ -69,7 +69,7 @@ export interface Member {
 type Standing =
   | { readonly status: "eligible"; readonly member: Member }
   /** Keeps its place, and no batch takes it for now. */
-  | { readonly status: "held"; readonly reason: string }
+  | { readonly status: "held"; readonly reason: string; readonly paused?: true }
   | { readonly status: "gone"; readonly reason: string };
 
 /** Whether a batch may take or keep a queued declaration at this moment. */
@@ -114,7 +114,7 @@ export const standingOf = Effect.fn("MergeQueue.standingOf")(function* (
     !project.autoMergeEnabled ||
     !state.autoMergeProjects?.some((item) => item.projectPath === project.path && item.enabled)
   )
-    return { status: "held", reason: "Auto-merge is off" };
+    return { status: "held", reason: "Auto-merge is off", paused: true };
   const check = mergeCheckOf(project);
   if (!check) return { status: "held", reason: "The project has no check command" };
   const operation = state.operations.get(request.workspacePath);
@@ -835,8 +835,10 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
         continue;
       }
       shown.push(request);
-      if (standing.status === "held") held ??= standing.reason;
-      else if (!inBatch) waiting.push(standing.member);
+      if (standing.status === "held") {
+        // The user paused it, so that is no problem to report.
+        if (!standing.paused) held ??= standing.reason;
+      } else if (!inBatch) waiting.push(standing.member);
       yield* storage.updateAutoMerge(
         request.id,
         "ready",

@@ -919,7 +919,7 @@ export class ConversationNavigatorStore extends Store<{
     });
   }
 
-  async open(node: ConversationNavigationEntry) {
+  async open(node: Pick<ConversationNavigationEntry, "target">) {
     this.error = undefined;
     try {
       this.props.interact(node.target);

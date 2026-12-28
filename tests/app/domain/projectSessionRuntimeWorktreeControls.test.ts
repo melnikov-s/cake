@@ -99,6 +99,7 @@ describe("Project Session runtime worktree controls", () => {
         },
       };
       let autoMergeEnabled = true;
+      let mergeCheckCommand = "";
       const environment = Layer.mergeAll(
         AgentControlTestLive,
         makeProjectSessionRuntimeMechanismTestLayer(integrations),
@@ -141,6 +142,7 @@ describe("Project Session runtime worktree controls", () => {
                 settings: {
                   ...defaultProjectSettings(),
                   worktreeLanding: landing,
+                  mergeCheckCommand,
                   worktreeSetupInstructions: "Run pnpm install only when dependencies are needed.",
                   customInstructions: "Prefer focused tests for this project.",
                   projectChatInstructions: "Project Chat only: discuss strategy.",
@@ -276,6 +278,13 @@ describe("Project Session runtime worktree controls", () => {
           );
           autoMergeEnabled = false;
           assert.match(yield* Effect.promise(guidance), /Auto-merge setting is off/);
+          // A merge queue is only paused, so finished work has to go on joining it.
+          mergeCheckCommand = "pnpm test";
+          assert.match(
+            yield* Effect.promise(guidance),
+            /queue is paused.*call worktrees\.reportReadiness \{readyToMerge: true/,
+          );
+          mergeCheckCommand = "";
           autoMergeEnabled = true;
           yield* storage.setPurpose({
             sessionId: directId,

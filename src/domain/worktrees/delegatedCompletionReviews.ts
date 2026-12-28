@@ -25,6 +25,7 @@ import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { resolutionNamespace } from "../project-sessions/projectSessionResolution";
 import { planDelegatedReviews, reviewDelegatedResult } from "../projects/projectTodos";
 import { projectAutoMergeBlock } from "./autoMergeHandoff";
+import { hasMergeQueue } from "./mergeQueuePolicy";
 
 // Give the source session and landing admission room to settle before flagging a delay.
 const LANDING_GRACE_MS = 60_000;
@@ -141,6 +142,7 @@ function decision(
     return;
   let reason: string | undefined;
   let availableAt: number | undefined;
+  const afterGrace = settledAt === null ? undefined : Date.parse(settledAt) + LANDING_GRACE_MS;
   if (request.outcome?.merged && !request.outcome.resolutionSucceeded)
     reason = `Review session resolution; the work was already merged. ${request.outcome.message}`;
   else if (waitingForRepair)
@@ -152,14 +154,17 @@ function decision(
   else if (request.runId !== landing.autoMergeRunId) reason = mergeReview.expired;
   else if (!isDirectProjectChatDelegation(document, request, projectChatSessionId(projectPath)))
     reason = mergeReview.indirect;
-  else if (!preference?.enabled) reason = mergeReview.disabled;
-  else if (request.epoch !== preference.epoch) reason = mergeReview.changed;
+  else if (!preference?.enabled) {
+    reason = mergeReview.disabled;
+    // It is about to join the paused queue.
+    if (hasMergeQueue(project)) availableAt = afterGrace;
+  } else if (request.epoch !== preference.epoch) reason = mergeReview.changed;
   else if (
     settledAt !== null &&
     (request.message === "Waiting for session to become idle" ||
       (operation && !["failed", "landed", "complete"].includes(operation.phase)))
   ) {
-    availableAt = Date.parse(settledAt) + LANDING_GRACE_MS;
+    availableAt = afterGrace;
     if (!Number.isFinite(availableAt)) return;
     reason = mergeReview.waiting;
   }

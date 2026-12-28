@@ -22,6 +22,9 @@ const wholeNumber = (draft: string, minimum: number, maximum: number) => {
     : undefined;
 };
 
+/** How long a merge batch may collect work, if a text field holds a valid number of minutes. */
+export const parseBatchMinutes = (draft: string) => wholeNumber(draft, 0, 1_440);
+
 /** Owns the project-settings dialog draft and its serialized save workflow. */
 export class ProjectSettingsStore extends Store {
   projectPath: string | undefined;
@@ -66,7 +69,7 @@ export class ProjectSettingsStore extends Store {
   }
 
   get mergeBatchMinutes() {
-    return wholeNumber(this.mergeBatchMinutesDraft, 0, 1_440);
+    return parseBatchMinutes(this.mergeBatchMinutesDraft);
   }
 
   get mergeCheckTimeoutSeconds() {

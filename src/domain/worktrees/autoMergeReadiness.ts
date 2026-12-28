@@ -245,9 +245,9 @@ export const report = Effect.fn("AutoMerge.reportReadiness")(function* (
   const owner = (yield* ApplicationState)
     .snapshot()
     .projects.find((item) => item.path === record.projectPath);
-  // The merge queue checks what it merges, so its sessions do not have to claim that they did.
+  // The merge queue checks what it merges, so its sessions do not have to claim that they did. Work
+  // also joins it while it is paused.
   const checkedByQueue =
-    owner?.autoMergeEnabled === true &&
     joinsMergeQueue(owner, record) &&
     isDirectProjectChatDelegation(
       yield* storage.state(),

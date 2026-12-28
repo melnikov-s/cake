@@ -265,7 +265,7 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
           ? "Manual landing only: User Sessions (My sessions) never auto-merge"
           : !isDirectProjectChatDelegation(document, request, owningProjectChatSessionId)
             ? "Manual landing only: not directly delegated by this project’s Project Chat"
-            : !project?.enabled
+            : !project?.enabled && !queued
               ? "Auto-merge is off; ready for manual landing"
               : (yield* workIn(request.workspacePath)) !== undefined
                 ? waitingForIdle
@@ -276,7 +276,8 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
       yield* storage.updateAutoMerge(request.id, request.state, reason, undefined, request);
       continue;
     }
-    if (project?.epoch !== request.epoch) {
+    // A paused queue still takes work in. Resuming authorizes what waits there.
+    if (project?.enabled && project.epoch !== request.epoch) {
       yield* finish(
         request,
         "canceled",

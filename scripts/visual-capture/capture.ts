@@ -26,8 +26,10 @@ import { browserPlanUsageScenario, planUsageEnvironment, seedPlanUsage } from ".
 import { parsePngDimensions, type VisualCaptureResult } from "./result.ts";
 import { findVisualCaptureScenario } from "./scenarios.ts";
 import {
+  browserMergeQueueScenario,
   browserSidebarSessionGroupsScenario,
   seedLongSessionGroups,
+  seedMergeQueueSessions,
 } from "./sidebar-session-groups.ts";
 
 /** Browser scenarios that show the same chat as a desktop one. */
@@ -106,6 +108,8 @@ export async function captureVisual(
         await seedPhoneScreens(paths);
       else if (browserScenario.name === browserSidebarSessionGroupsScenario.name)
         await seedLongSessionGroups(paths, options.theme);
+      else if (browserScenario.name === browserMergeQueueScenario.name)
+        await seedMergeQueueSessions(paths, options.theme);
       else if (browserScenario.name === messageTriggersScenario.name)
         await seedMessageTriggers(paths, options.state);
       else if (sharedScenario(browserScenario.name))

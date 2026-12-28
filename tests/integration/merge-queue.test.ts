@@ -437,6 +437,23 @@ function gate() {
   };
 }
 const settled = (queue: MergeQueue | undefined) => queue === undefined;
+/** The queue noticed that Auto-merge is off, and no batch has this work any more. */
+const isPaused =
+  (cake: {
+    request: (
+      sessionId: string,
+    ) => Effect.Effect<AutoMergeRequest | undefined, { readonly message: string }>;
+  }) =>
+  (queue: MergeQueue | undefined) =>
+    cake
+      .request("alpha")
+      .pipe(
+        Effect.map(
+          (item) =>
+            item?.message === "Auto-merge is off" &&
+            !queue?.sessions.some(({ inBatch }) => inBatch),
+        ),
+      );
 
 it("tells Project Chat that main fails its own check, and merges after a repair", async () => {
   const project = setup();
@@ -503,10 +520,11 @@ it("merges nothing while Auto-merge is off, also during a check, and continues w
       yield* cake.until(() => project.checks().length === 1);
       project.autoMerge(false);
       rmSync(project.at("hold"));
-      const queue = yield* cake.until((item) => item?.problem !== undefined);
-      expect(queue).toMatchObject({
+      const queue = yield* cake.until(isPaused(cake));
+      // The user did this, so the queue reports no problem and no start.
+      expect(queue).toEqual({
+        projectPaths: [project.root],
         sessions: [{ sessionId: "alpha", inBatch: false }],
-        problem: { summary: "Auto-merge is off" },
       });
       expect(project.subjects()).toEqual(["Base"]);
       project.autoMerge(true);
@@ -558,6 +576,81 @@ it.each<{
   },
   60_000,
 );
+
+it("takes in work that finishes while the queue is paused, and merges all of it after resuming", async () => {
+  const project = setup();
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* setEnabled(project.root, false);
+      const workspacePath = yield* cake.join("beta", { "beta.txt": "beta\n" }, { queued: false });
+      const first = yield* cake.request("beta");
+      yield* cake.storage.updateAutoMerge(first?.id ?? "", "canceled", "", undefined, undefined);
+      // As its instructions say in a project with a merge queue: without a claim that it checked.
+      project.executing(["turn-while-paused"]);
+      expect(
+        yield* report(
+          { sessionId: "beta", workingDirectory: workspacePath, sessionDirectory: "" },
+          { readyToMerge: true, taskCompleted: true },
+        ),
+      ).toEqual({ eligible: true });
+      yield* cake.storage.updateAutoMerge("turn-while-paused", "ready");
+      yield* cake.startNow;
+      for (let round = 0; round < 5; round += 1) yield* cake.pass;
+      expect(yield* cake.pass).toEqual({
+        projectPaths: [project.root],
+        sessions: [
+          { sessionId: "alpha", inBatch: false },
+          { sessionId: "beta", inBatch: false },
+        ],
+      });
+      expect(project.checks()).toEqual([]);
+
+      // The time of alpha ran out long ago, so its batch starts at once and takes beta along.
+      yield* setEnabled(project.root, true);
+      yield* cake.until(settled);
+    }),
+  );
+  expect(project.checks()).toHaveLength(1);
+  expect(project.subjects()).toEqual(["Work of beta", "Work of alpha", "Base"]);
+}, 60_000);
+
+it("pauses only its own project of a repository", async () => {
+  const project = setup({}, ["web", "api"]);
+  const [web = "", api = ""] = project.projects;
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" }, { project: web });
+      yield* cake.join("beta", { "beta.txt": "beta\n" }, { project: api });
+      yield* setEnabled(web, false);
+      const queue = yield* cake.until(
+        (item) => item?.sessions.length === 1 && item.activity === undefined,
+      );
+      expect(project.subjects()).toEqual(["Work of beta", "Base"]);
+      expect(queue).toEqual({
+        projectPaths: [web],
+        sessions: [{ sessionId: "alpha", inBatch: false }],
+      });
+    }),
+  );
+}, 60_000);
+
+it("applies a new time to the batch that is collecting", async () => {
+  const project = setup({ mergeBatchMinutes: 30 });
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" }, { minutesAgo: 10 });
+      const joined = (yield* cake.request("alpha"))?.queuedAt ?? 0;
+      expect((yield* cake.pass)?.startsAt).toBe(joined + 30 * minute);
+      yield* cake.save({ mergeBatchMinutes: 45 });
+      expect((yield* cake.pass)?.startsAt).toBe(joined + 45 * minute);
+      expect(project.checks()).toEqual([]);
+      yield* cake.save({ mergeBatchMinutes: 5 });
+      yield* cake.until(settled);
+    }),
+  );
+  expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+}, 60_000);
 
 it("starts the next batch right after the current one when asked during it", async () => {
   const project = setup();
@@ -1039,8 +1132,7 @@ it("does not move main when Auto-merge goes off while Cake inspects the main che
   await project.start((cake) =>
     Effect.gen(function* () {
       yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
-      const queue = yield* cake.until((item) => item?.problem !== undefined);
-      expect(queue?.problem?.summary).toBe("Auto-merge is off");
+      yield* cake.until(isPaused(cake));
       expect(project.subjects()).toEqual(["Base"]);
       expect(git(project.root, "status", "--porcelain")).toBe("");
       project.during.after = undefined;
@@ -1074,8 +1166,7 @@ it("cannot start a merge once switching Auto-merge off came first", async () => 
       expect(merges).toEqual([]);
       switching.open();
       yield* Fiber.join(off);
-      const queue = yield* cake.until((item) => item?.problem !== undefined);
-      expect(queue?.problem?.summary).toBe("Auto-merge is off");
+      yield* cake.until(isPaused(cake));
     }),
   );
   expect(merges).toEqual([]);
@@ -1440,9 +1531,11 @@ it.each([
           else if (what === "Auto-merge goes off") project.autoMerge(false);
           else await Effect.runPromise(cake.storage.invalidateAutoMerge(workspace));
         };
-        const queue = yield* cake.until((item) => item === undefined || item.problem !== undefined);
-        if (what === "Auto-merge goes off")
-          expect(queue?.problem?.summary).toBe("Auto-merge is off");
+        yield* cake.until(
+          what === "Auto-merge goes off"
+            ? isPaused(cake)
+            : (item) => item === undefined || item.problem !== undefined,
+        );
         yield* cake.pass;
         expect(yield* cake.request("alpha")).toMatchObject({
           state:

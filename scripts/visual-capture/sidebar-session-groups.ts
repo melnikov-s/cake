@@ -1,9 +1,10 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { agent } from "./integration-icons.ts";
 import { recoveryRecordFileName } from "../../src/services/storage/internal/recoveryRecordFiles";
 import { mkdir, readFile, utimes, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import {
   defaultApplicationState,
   defaultProjectSettings,
@@ -118,19 +119,31 @@ function sessionDirectory(root: string, project: string) {
   );
 }
 
-/** Puts the first two delegated sessions into the merge queue, 12 minutes before their batch. */
-async function seedMergeQueue(state: string, project: string) {
+/**
+ * A project with a merge queue whose check never ends. Unless it stays empty, the first two
+ * delegated sessions wait there, 12 minutes before their batch.
+ */
+async function seedMergeQueue(state: string, project: string, empty: boolean) {
   const change = async (file: string, edit: (data: Record<string, unknown>) => object) => {
     const document = JSON.parse(await readFile(join(state, file), "utf8"));
     await writeFile(join(state, file), JSON.stringify({ ...document, data: edit(document.data) }));
   };
   const coordinatorSessionId = projectChatSessionId(project);
   const createdAt = new Date(0).toISOString();
-  const queued = delegatedSessions.slice(0, 2).map((session, index) => ({
-    ...session,
-    worktreePath: join(project, `../merge-queue-${index}`),
-  }));
-  await Promise.all(queued.map(({ worktreePath }) => mkdir(worktreePath, { recursive: true })));
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=Cake", "-c", "user.email=cake@example.test", ...args], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  git(project, "init", "-q", "-b", "main");
+  git(project, "commit", "-q", "--allow-empty", "-m", "Base");
+  const queued = delegatedSessions.slice(0, empty ? 0 : 2).map((session, index) => {
+    const worktreePath = join(project, `../merge-queue-${index}`);
+    git(project, "worktree", "add", "-q", "-b", `agent/merge-queue-${index}`, worktreePath);
+    git(worktreePath, "commit", "-q", "--allow-empty", "-m", session.title);
+    return { ...session, worktreePath, commit: git(worktreePath, "rev-parse", "HEAD") };
+  });
   await writeFile(
     join(state, "worktrees.json"),
     JSON.stringify({
@@ -151,7 +164,7 @@ async function seedMergeQueue(state: string, project: string) {
         ? {
             ...item,
             autoMergeEnabled: true,
-            settings: { ...defaultProjectSettings(), mergeCheckCommand: "pnpm test" },
+            settings: { ...defaultProjectSettings(), mergeCheckCommand: "sleep 60" },
           }
         : item,
     ),
@@ -173,7 +186,7 @@ async function seedMergeQueue(state: string, project: string) {
       projectPath: project,
       workspacePath: session.worktreePath,
       coordinatorSessionId,
-      commit: "a".repeat(40),
+      commit: session.commit,
       epoch: "visual",
       runId: "visual",
       settledAt: createdAt,
@@ -184,19 +197,42 @@ async function seedMergeQueue(state: string, project: string) {
   }));
 }
 
+async function prepareMergeQueue(page: Page, group: Locator, state: string) {
+  await group.getByRole("button", { name: /^Merge queue: (?:2 waiting|empty)/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Merge queue", exact: true });
+  await expect(dialog.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  if (state === "paused") {
+    await dialog.getByRole("button", { name: "Pause", exact: true }).click();
+    await expect(dialog.getByText("Paused · 2 waiting", { exact: true })).toBeVisible();
+  }
+  if (state === "checking") {
+    await dialog.getByRole("button", { name: "Start now", exact: true }).click();
+    await expect(dialog.getByText("Checking 2", { exact: true })).toBeVisible();
+  }
+}
+
 /** Actual Sessions groups, with persisted purpose metadata and on-demand archive rows. */
 function createScenario(
-  variant: "delegated" | "queue" | "user" | "mixed" | "families" | "long" | "handoffs",
+  variant:
+    | "delegated"
+    | "queue"
+    | "queue-empty"
+    | "user"
+    | "mixed"
+    | "families"
+    | "long"
+    | "handoffs",
   states: readonly string[],
 ): VisualCaptureScenario {
   const long = variant === "long";
+  const queue = variant === "queue" || variant === "queue-empty";
   const archived = long ? longSessions("user", 900, 12, true) : resolvedSessions;
   const linked = variant === "handoffs";
   const active = linked
     ? linkedSessions
     : long
       ? [...userSessions, ...longSessions("delegated", 1000, 45)]
-      : variant === "delegated" || variant === "queue"
+      : variant === "delegated" || queue
         ? delegatedSessions
         : variant === "user"
           ? userSessions
@@ -283,7 +319,7 @@ function createScenario(
           ? "Cross-project My Sessions with nested families, no paging, and the shared Resolve action"
           : mixed
             ? "Sessions navigator with My sessions, Delegated and Resolved headers and counts"
-            : variant === "queue"
+            : queue
               ? "Merge queue button under the Delegated header, with its dialog open"
               : `Sessions navigator with only ${variant} sessions, without the empty section`,
     states,
@@ -428,7 +464,7 @@ function createScenario(
           }
         }),
       ]);
-      if (variant === "queue") await seedMergeQueue(state, paths.project);
+      if (queue) await seedMergeQueue(state, paths.project, variant === "queue-empty");
     },
     async prepare(page, state) {
       if (long) return prepareLongSessionGroups(page, state);
@@ -605,7 +641,7 @@ function createScenario(
         else await expect(heading).toHaveCount(0);
       }
       await expect(workspaceTab(/^My Sessions,/)).toHaveCount(
-        variant === "delegated" || variant === "queue" || state === "last-resolved" ? 0 : 1,
+        variant === "delegated" || queue || state === "last-resolved" ? 0 : 1,
       );
       await expect(resolved).toHaveAttribute("aria-expanded", "false");
       await expect(project.getByRole("region", { name: "Resolved sessions" })).toHaveCount(0);
@@ -632,11 +668,7 @@ function createScenario(
         await expect(list.getByRole("region", { name: "Build tools" })).toHaveCount(0);
         await expect(list.getByRole("region", { name: "Release archive" })).toHaveCount(0);
       }
-      if (variant === "queue") {
-        await group.getByRole("button", { name: /^Merge queue: 2 waiting/ }).click();
-        const dialog = page.getByRole("dialog", { name: "Merge queue", exact: true });
-        await expect(dialog.getByText("Fix sidebar counts", { exact: true })).toBeVisible();
-      }
+      if (queue) await prepareMergeQueue(page, group, state);
       if (state === "expanded") {
         await expect(group.getByText("Review catalog paging", { exact: true })).toBeVisible();
       }
@@ -663,19 +695,16 @@ function createScenario(
   };
 }
 
-/** Scrolls to the end of the first long Delegated group, on desktop or a phone. */
-export async function prepareLongSessionGroups(page: Page, state: string) {
-  await (
-    await browserRail(page)
-  )
-    .getByRole("button", {
-      name:
-        state === "all-projects"
-          ? "Open Cake Chat"
-          : "Open Project Chat for visual-capture-project",
-      exact: true,
-    })
-    .click();
+/** The merge queue's popup in the browser app, which alone has the phone layout. */
+export async function prepareBrowserMergeQueue(page: Page, state: string) {
+  await openProjectSessions(page, "Open Project Chat for visual-capture-project");
+  const group = page.getByRole("region", { name: "Delegated", exact: true });
+  await prepareMergeQueue(page, group, state);
+  await page.mouse.move(1, 1);
+}
+
+async function openProjectSessions(page: Page, chat: string) {
+  await (await browserRail(page)).getByRole("button", { name: chat, exact: true }).click();
   const toggle = page.locator('[data-slot="shell-workspace-toggle"]');
   if ((await toggle.count()) && (await toggle.getAttribute("aria-expanded")) !== "true")
     await toggle.click();
@@ -683,6 +712,14 @@ export async function prepareLongSessionGroups(page: Page, state: string) {
     .getByRole("group", { name: "Workspace content" })
     .getByRole("button", { name: /^(?:Project|All) Sessions,/ })
     .click();
+}
+
+/** Scrolls to the end of the first long Delegated group, on desktop or a phone. */
+export async function prepareLongSessionGroups(page: Page, state: string) {
+  await openProjectSessions(
+    page,
+    state === "all-projects" ? "Open Cake Chat" : "Open Project Chat for visual-capture-project",
+  );
   const resize = page.getByRole("separator", { name: "Resize Workspace", exact: true });
   if (await resize.isVisible()) await resize.press("End");
   const list = page.getByLabel("Session conversations", { exact: true });
@@ -721,11 +758,21 @@ export const browserSidebarSessionGroupsScenario = {
 };
 export const seedLongSessionGroups = longScenario.seed;
 
+const queueStates = ["default", "paused", "checking"] as const;
+const queueScenario = createScenario("queue", queueStates);
+export const browserMergeQueueScenario = {
+  name: "browser-merge-queue",
+  description: `${queueScenario.description}, in the browser app and on phones`,
+  states: queueStates,
+};
+export const seedMergeQueueSessions = queueScenario.seed;
+
 export const sidebarSessionGroupsScenarios: VisualCaptureScenario[] = [
   longScenario,
   createScenario("handoffs", ["sidebar", "previous", "current"]),
   createScenario("delegated", ["default"]),
-  createScenario("queue", ["default"]),
+  queueScenario,
+  createScenario("queue-empty", ["default"]),
   createScenario("user", ["default", "last-resolved"]),
   createScenario("families", [
     "my-sessions-collapsed",

@@ -700,9 +700,8 @@ it(
     await eventually(async () => expect(await project.queue()).toMatch(/^Merge queue.*checking/i));
     await project.release();
     await project.resolved("Alpha", "Beta");
-    await eventually(() =>
-      expect(screen.queryByRole("button", { name: /^Merge queue/ })).toBeNull(),
-    );
+    // Without delegated sessions the group has no heading, but the queue stays.
+    await screen.findByRole("button", { name: "Merge queue: empty" });
   },
   limit,
 );
