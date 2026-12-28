@@ -3,6 +3,7 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TemporaryModelDefault } from "../../../src/contracts/application/application-data";
 import type { ModelPreset } from "../../../src/contracts/conversations/session-contract";
+import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { Client } from "../../../src/renderer/client/Client";
 import { clockTime } from "../../../src/renderer/lib/preset-default-label";
 import {
@@ -29,6 +30,9 @@ const afternoon = new Date(2026, 11, 23, 15, 40);
 const untilAfternoon = `Default until ${clockTime(afternoon)}`;
 
 const setup = () => {
+  const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () =>
+    TurnId.make("intentional-send"),
+  );
   const applyConfiguration = vi.fn<Client["sessionChats"]["applyConfiguration"]>(
     async ({ configuration }) => {
       fixture.publish({
@@ -51,7 +55,7 @@ const setup = () => {
     presets,
     defaultPresetId: fast.id,
     client: {
-      sessionChats: { applyConfiguration },
+      sessionChats: { applyConfiguration, prompt },
       modelPresets: { setTemporaryDefaults, setDefault },
     },
   });
@@ -59,6 +63,7 @@ const setup = () => {
   const openPicker = () => user.click(screen.getByRole("button", { name: "Model configuration" }));
   return {
     fixture,
+    prompt,
     user,
     applyConfiguration,
     setTemporaryDefaults,
@@ -153,7 +158,48 @@ describe("Default presets in the model picker", () => {
     expect(test.applyConfiguration).toHaveBeenCalledOnce();
   });
 
-  it("closes only the menu on Escape and refuses a time in the past", async () => {
+  it.each(["click", "Enter"])(
+    "keeps the draft out of dictation finalization and send when submitting a custom default by %s",
+    async (action) => {
+      using test = setup();
+      using prepare = vi.spyOn(test.fixture.dictationStore, "prepareSubmission");
+      const message = screen.getByRole<HTMLTextAreaElement>("combobox", { name: "Message" });
+      await test.user.type(message, "Unsent draft");
+      await test.openList();
+      await test.user.click(defaultButton("GPT: Use as default"));
+      await test.user.click(test.menuItem(/Until a time/));
+      const dialog = within(screen.getByRole("dialog", { name: /Default for new sessions/ }));
+      const date = dialog.getByLabelText("Date");
+      const submitDate = async (value: string) => {
+        await test.user.clear(date);
+        await test.user.type(date, value);
+        if (action === "Enter") await test.user.keyboard("{Enter}");
+        else await test.user.click(dialog.getByRole("button", { name: "Use as default" }));
+      };
+
+      await submitDate("2026-12-01");
+      expect(dialog.getByRole("alert").textContent).toContain("future");
+      expect(test.setTemporaryDefaults).not.toHaveBeenCalled();
+      expect(test.applyConfiguration).not.toHaveBeenCalled();
+      expect(prepare).not.toHaveBeenCalled();
+      expect(test.prompt).not.toHaveBeenCalled();
+      expect(message.value).toBe("Unsent draft");
+
+      await submitDate("2026-12-23");
+      await waitFor(() => expect(test.applyConfiguration).toHaveBeenCalledOnce());
+      expect(test.saved()).toEqual([{ presetId: plain.id, until: afternoon.toISOString() }]);
+      expect(prepare).not.toHaveBeenCalled();
+      expect(test.prompt).not.toHaveBeenCalled();
+      expect(message.value).toBe("Unsent draft");
+
+      await test.user.click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() => expect(test.prompt).toHaveBeenCalledOnce());
+      expect(test.prompt.mock.calls[0]?.[0].text).toBe("Unsent draft");
+      expect(prepare).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("closes only the menu on Escape", async () => {
     using test = setup();
     await test.openList();
     await test.user.click(defaultButton("GPT: Use as default"));
@@ -165,13 +211,6 @@ describe("Default presets in the model picker", () => {
     expect(document.activeElement).toBe(defaultButton("GPT: Use as default"));
 
     await test.user.keyboard("{Enter}");
-    await test.user.click(test.menuItem(/Until a time/));
-    const date = screen.getByLabelText("Date");
-    await test.user.clear(date);
-    await test.user.type(date, "2026-12-01");
-    const dialog = within(screen.getByRole("dialog", { name: /Default for new sessions/ }));
-    await test.user.click(dialog.getByRole("button", { name: "Use as default" }));
-    expect(screen.getByRole("alert").textContent).toContain("future");
-    expect(test.setTemporaryDefaults).not.toHaveBeenCalled();
+    expect(test.menuItem(/Until a time/)).toBeDefined();
   });
 });

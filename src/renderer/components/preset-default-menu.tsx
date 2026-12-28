@@ -244,6 +244,7 @@ export const PresetDefaultMenu = observer(function PresetDefaultMenu({
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
+            event.stopPropagation();
             const date = new Date(custom);
             if (!(date.getTime() > Date.now())) setError("Choose a future date and time.");
             else useUntil(date);

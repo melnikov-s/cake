@@ -78,7 +78,10 @@ export const ChatComposer = observer(function ChatComposer({
               inline &&
                 "flex items-center gap-1.5 border-0 bg-transparent p-1.5 shadow-none focus-within:ring-0 [&_textarea]:min-h-8 [&_textarea]:max-h-40 [&_textarea]:px-2.5 [&_textarea]:py-1 [&_textarea]:text-xs [&_textarea]:shadow-none [&_[contenteditable=true]]:min-h-8 [&_[contenteditable=true]]:max-h-40 [&_[contenteditable=true]]:px-2.5 [&_[contenteditable=true]]:py-1 [&_[contenteditable=true]]:text-xs [&_[contenteditable=true]]:shadow-none",
             )}
-            onSubmit={onSubmit}
+            onSubmit={(event) => {
+              // Forms in toolbar popovers bubble through React portals.
+              if (event.target === event.currentTarget) onSubmit(event);
+            }}
           >
             {children}
             {inline && dictationNode}

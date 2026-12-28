@@ -138,6 +138,7 @@ export function renderChatConfiguration(options: {
   );
   return {
     user: userEvent.setup(),
+    dictationStore: fixture.root.dictationStore,
     chatStore: session.conversationSessionStore.chatStore,
     conversation: session.model,
     snapshot: () => toSnapshot(fixture.root),
