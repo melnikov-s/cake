@@ -3438,6 +3438,121 @@ describe("Subagents", () => {
     }),
   );
 
+  it.effect.each(["now", "after a restart"] as const)(
+    "a follow-up $0 starts a worker that was canceled before its first turn, with its task",
+    (when) =>
+      Effect.gen(function* () {
+        const original = yield* makeFixture();
+        const followUp = (handleId: string) =>
+          subagentInputs.prompt(
+            "parent",
+            handleId,
+            "Check the callers first",
+            "follow-up",
+            true,
+            undefined,
+            undefined,
+            undefined,
+            "assistant",
+          );
+        const startsWithBoth = Effect.fn("SubagentsTest.startsWithBoth")(function* (
+          fixture: Fixture,
+          handleId: string,
+        ) {
+          const turns = yield* Effect.forEach([1, 2], () => Queue.take(fixture.childTurns));
+          assert.deepEqual(
+            turns.map(({ text }) => parseCrossSessionMessage(text)?.text),
+            ["Task 5", "Check the callers first"],
+          );
+          assert.equal(new Set(turns.map(({ sessionId }) => sessionId)).size, 1);
+          const setup = (yield* Ref.get(fixture.constructedOptions)).at(-1);
+          assert.equal(setup?.sessionId, turns[0]!.sessionId);
+          assert.equal(setup?.newSession, true);
+          for (const { gate } of turns) yield* Deferred.succeed(gate, undefined);
+          const result = Schema.decodeUnknownSync(subagentData.SubagentResult)(
+            yield* subagents.wait("parent", handleId),
+          );
+          assert.equal(result.status, "complete");
+          assert.equal(yield* Queue.size(fixture.childTurns), 0);
+          // From now on it continues its own conversation.
+          yield* followUp(handleId);
+          const next = yield* Queue.take(fixture.childTurns);
+          assert.equal(parseCrossSessionMessage(next.text)?.text, "Check the callers first");
+          assert.equal(next.sessionId, turns[0]!.sessionId);
+          yield* Deferred.succeed(next.gate, undefined);
+          yield* subagents.wait("parent", handleId);
+        });
+        const saved = yield* Effect.gen(function* () {
+          const receipts = yield* Effect.forEach([1, 2, 3, 4, 5], (index) =>
+            subagents.start({ task: `Task ${index}` }, parent(original)),
+          );
+          const running = yield* Effect.forEach([1, 2, 3, 4], () =>
+            Queue.take(original.childTurns),
+          );
+          const { handleId } = receipts[4]!;
+          yield* subagentInputs.submitUserInput({
+            parentSessionId: "parent",
+            handleId,
+            text: "Canceled with the worker",
+            renderUserMessageAsMarkdown: false,
+          });
+          yield* subagentLifetime.abort("parent", handleId);
+          yield* subagents.wait("parent", handleId);
+          const record = (yield* (yield* SubagentCoordinator).storage.list()).find(
+            (item) => item.handleId === handleId,
+          );
+          assert.ok(record);
+          assert.equal(record.status, "aborted");
+          for (const { gate } of running) yield* Deferred.succeed(gate, undefined);
+          if (when === "now") {
+            yield* followUp(handleId);
+            yield* startsWithBoth(original, handleId);
+          }
+          return record;
+        }).pipe(Effect.provide(original.layer));
+        if (when === "now") return;
+        const restarted = yield* makeFixture(false, [saved]);
+        yield* Effect.gen(function* () {
+          yield* subagents.restore(saved, parent(restarted), true);
+          // Reading what became of it starts nothing.
+          const canceled = Schema.decodeUnknownSync(subagentData.SubagentResult)(
+            yield* subagents.wait("parent", saved.handleId),
+          );
+          assert.equal(canceled.status, "aborted");
+          assert.equal(yield* Ref.get(restarted.constructions), 0);
+          yield* followUp(saved.handleId);
+          yield* startsWithBoth(restarted, saved.handleId);
+        }).pipe(Effect.provide(restarted.layer));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["notified", "notifying"] as const)(
+    "says that a new worker is needed if an older record can't tell what never ran (%s)",
+    (completionDisposition) =>
+      Effect.gen(function* () {
+        const original = yield* makeFixture(true);
+        const { unstartedTask: _, ...saved } = yield* Effect.gen(function* () {
+          const { handleId } = yield* subagents.start({ task: "Never ran" }, parent(original));
+          yield* subagents.wait("parent", handleId);
+          const [record] = yield* (yield* SubagentCoordinator).storage.list();
+          assert.ok(record);
+          return record;
+        }).pipe(Effect.provide(original.layer));
+        const record: SubagentRecord = { ...saved, status: "aborted", completionDisposition };
+        // Its session can't be opened, because no file exists.
+        const restarted = yield* makeFixture(true, [record]);
+        yield* Effect.gen(function* () {
+          yield* subagents.restore(record, parent(restarted), true);
+          if (completionDisposition === "notifying")
+            yield* subagents.wait("parent", record.handleId);
+          const refused = yield* Effect.flip(
+            subagentInputs.prompt("parent", record.handleId, "Go on", "follow-up", true),
+          );
+          assert.match(refused.message, /Start a new subagent with the full task/);
+        }).pipe(Effect.provide(restarted.layer));
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("uses independent four-way limits for different Working Directories", () =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture();

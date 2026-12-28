@@ -54,7 +54,7 @@ import {
   failHandle,
   settleCompletionForFollowUp,
 } from "./subagentCompletion";
-import { observeTurn } from "./subagentExecution";
+import { executeFirstTurn, noConversation, observeTurn } from "./subagentExecution";
 
 const hasRetainableReport = (handle: SubagentHandleState) =>
   handle.parentRuntime?.profile === "ProjectSession" &&
@@ -125,6 +125,15 @@ export const prompt = Effect.fn("Subagents.prompt")(function* (
           operation: delivery,
           message: "This worker integration does not support queuing updates during active work.",
         });
+      const idle = handle.status !== "queued" && handle.status !== "running";
+      if (idle && !handle.runtimeHandle && !handle.recovery.unstartedTask)
+        return yield* new SubagentError({ operation: delivery, message: noConversation });
+      if (idle && !canQueue && handle.recovery.unstartedTask)
+        return yield* new SubagentError({
+          operation: delivery,
+          message:
+            "This subagent never had its first turn, and its integration can't queue a follow-up behind the task. Start a new subagent with the full task.",
+        });
       const inputReferences = yield* forwardInputs(handle.attachmentAccess, inputRefs);
       const messageReferences = yield* forwardMessages(handle.messageAccess, messageRefs);
       const completion = yield* Deferred.make<SubagentResult, SubagentError>();
@@ -173,11 +182,13 @@ export const prompt = Effect.fn("Subagents.prompt")(function* (
               current.completionDisposition === "notifying"
             )
               return [{ kind: "draining" } as const, state] as const;
+            // It was canceled or failed before its first turn, which has to come first now.
+            const task = active ? undefined : current.recovery.unstartedTask;
             const accepted = {
               ...input,
               delivery:
-                userInput || !canQueue
-                  ? active
+                userInput || !canQueue || task
+                  ? active || task
                     ? ("follow-up" as const)
                     : ("prompt" as const)
                   : delivery,
@@ -189,6 +200,7 @@ export const prompt = Effect.fn("Subagents.prompt")(function* (
                 status: active ? value.status : "queued",
                 dispatching: value.status === "running" && value.runtimeHandle !== undefined,
                 error: active ? value.error : undefined,
+                failurePhase: active ? value.failurePhase : undefined,
                 result: active ? value.result : undefined,
                 completion: active ? value.completion : completion,
                 inputReferences: [
@@ -203,8 +215,8 @@ export const prompt = Effect.fn("Subagents.prompt")(function* (
                     : {
                         ...value.recovery,
                         completionId: crypto.randomUUID(),
-                        pendingInputs: [accepted],
-                        runInputIds: [accepted.turnId],
+                        pendingInputs: task ? [task, accepted] : [accepted],
+                        runInputIds: [...(task ? [task.turnId] : []), accepted.turnId],
                       }),
                   notifyOnCompletion:
                     background && !userInput ? true : value.recovery.notifyOnCompletion,
@@ -286,14 +298,20 @@ export const prompt = Effect.fn("Subagents.prompt")(function* (
   const slot = yield* RcMap.get(coordinator.slots, handle.workingDirectory).pipe(
     Effect.provideService(Scope.Scope, handle.scope),
   );
-  const execute = slot.withPermit(observeTurn(handle.handleId, delivery)).pipe(
-    Effect.onInterrupt(() =>
-      Effect.gen(function* () {
-        if (yield* Ref.get(coordinator.shuttingDown)) return;
-        if (handle.runtimeHandle) yield* handle.runtimeHandle.abort().pipe(Effect.ignore);
-      }),
-    ),
-  );
+  const execute = slot
+    .withPermit(
+      handle.recovery.unstartedTask
+        ? executeFirstTurn(handle.handleId)
+        : observeTurn(handle.handleId, delivery),
+    )
+    .pipe(
+      Effect.onInterrupt(() =>
+        Effect.gen(function* () {
+          if (yield* Ref.get(coordinator.shuttingDown)) return;
+          if (handle.runtimeHandle) yield* handle.runtimeHandle.abort().pipe(Effect.ignore);
+        }),
+      ),
+    );
   if (background) {
     yield* FiberMap.run(
       coordinator.fibers,

@@ -258,7 +258,12 @@ export const initialize = Effect.fn("SubagentRecovery.initialize")(function* () 
           (effect, signal) => run(effect, { signal }),
         );
         const intent = yield* recovery.get(record.privateSessionId);
-        const reconciled = yield* reconcileInterruptedAbort(record, intent, options);
+        const reconciled = yield* reconcileInterruptedAbort(
+          // The runtime took the task, also if the process ended before the worker recorded that.
+          intent ? Struct.omit(record, ["unstartedTask"]) : record,
+          intent,
+          options,
+        );
         yield* restore(
           yield* keepFinishedAnswers(reconciled, recoverWorkerIntent(reconciled, intent)),
           parent,

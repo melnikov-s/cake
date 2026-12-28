@@ -46,6 +46,9 @@ export const SubagentRecord = Schema.Struct({
   error: Schema.optionalKey(Schema.String),
   failurePhase: Schema.optionalKey(Schema.Literal("start")),
   pendingInputs: Schema.Array(RuntimeRecoveryInput),
+  /** The task as its first turn gets it, until that turn starts. A worker canceled before then has
+   * no conversation, so a follow-up starts it with this. Absent in older records. */
+  unstartedTask: Schema.optionalKey(RuntimeRecoveryInput),
   /** Every accepted input that `completionId` reports on, settled or not. The answers themselves
    * are read from the transcript. Absent in older records. */
   runInputIds: Schema.optionalKey(Schema.Array(Schema.String)),

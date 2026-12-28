@@ -18,6 +18,7 @@ import {
   Semaphore,
   Scope,
   Stream,
+  Struct,
   SubscriptionRef,
 } from "effect";
 import { attachExisting, detachAdmission } from "../projects/projectTodos";
@@ -73,6 +74,8 @@ import {
 import { workerCapture } from "../project-sessions/sessionMemory";
 import { expireWhenIdle } from "./subagentLifetime";
 const HANDLE_LIFETIME = "30 minutes";
+export const noConversation =
+  "This subagent has no saved conversation to continue, for example because it was canceled before its first turn. Start a new subagent with the full task.";
 const blockedSubagent =
   "This subagent is blocked until it gets an answer. Answer it through its handle if you can. If only the user can decide, set needsAttention on its to-do with the exact question: this turn is not in the chat.";
 const systemPrompt = (task: SubagentTask, cakeTools: boolean) =>
@@ -228,6 +231,7 @@ export const observeTurn = Effect.fn("Subagents.observeTurn")(function* (
                     ...current,
                     status: "running",
                     dispatching: true,
+                    recovery: Struct.omit(current.recovery, ["unstartedTask"]),
                     activityRevision: current.activityRevision + 1,
                   })),
                 ] as const),
@@ -275,6 +279,42 @@ export const observeTurn = Effect.fn("Subagents.observeTurn")(function* (
   return yield* snapshotResult(current, finalSnapshot, status, settlement.message);
 });
 
+/** Opens the worker's own session, unless it is open, and runs what the worker has accepted. */
+export const executeFirstTurn = Effect.fn("Subagents.executeFirstTurn")(function* (
+  handleId: SubagentHandleId,
+  recovering = false,
+) {
+  const current = yield* requireHandleById(handleId);
+  const sessions = yield* CakeSessionRuntimes;
+  const runtimeHandle =
+    current.runtimeHandle ??
+    (yield* sessions
+      .acquire(current.runtimeOptions)
+      .pipe(Effect.provideService(Scope.Scope, current.scope), asError("start")));
+  yield* mutateHandle(handleId, (value) => ({ ...value, runtimeHandle }));
+  const initial = yield* runtimeHandle.snapshot().pipe(asError("start"));
+  yield* mutateHandle(handleId, (value) => ({
+    ...value,
+    privateSessionId: initial.sessionId,
+    streaming: initial.streaming,
+    parts: projectParts(initial.parts),
+  }));
+  const configuration = current.runtimeOptions.runtime.initialConfiguration;
+  // Initial selection is supplied at open even for fixed-model owners.
+  if (
+    configuration &&
+    (!initial.integration || initial.integrationCapabilities?.configure) &&
+    (configuration.preset ||
+      configuration.fastMode ||
+      configuration.options ||
+      initial.model?.provider !== configuration.provider ||
+      initial.model.id !== configuration.modelId ||
+      initial.thinkingLevel !== configuration.thinkingLevel)
+  )
+    yield* runtimeHandle.applyConfiguration(configuration).pipe(asError("start"));
+  return yield* observeTurn(handleId, "prompt", recovering);
+});
+
 const executeInitial = Effect.fn("Subagents.executeInitial")(function* (
   handleId: SubagentHandleId,
   prepared: PreparedTask,
@@ -286,39 +326,29 @@ const executeInitial = Effect.fn("Subagents.executeInitial")(function* (
     Effect.provideService(Scope.Scope, handle.scope),
   );
   yield* slot.withPermit(
-    Effect.gen(function* () {
-      const current = yield* requireHandleById(handleId);
-      const sessions = yield* CakeSessionRuntimes;
-      const runtimeHandle =
-        current.runtimeHandle ??
-        (yield* sessions
-          .acquire(current.runtimeOptions)
-          .pipe(Effect.provideService(Scope.Scope, current.scope), asError("start")));
-      yield* mutateHandle(handleId, (value) => ({ ...value, runtimeHandle }));
-      const initial = yield* runtimeHandle.snapshot().pipe(asError("start"));
-      yield* mutateHandle(handleId, (value) => ({
-        ...value,
-        privateSessionId: initial.sessionId,
-        streaming: initial.streaming,
-        parts: projectParts(initial.parts),
-      }));
-      const configuration = current.runtimeOptions.runtime.initialConfiguration;
-      // Initial selection is supplied at open even for fixed-model owners.
-      if (
-        configuration &&
-        (!initial.integration || initial.integrationCapabilities?.configure) &&
-        (configuration.preset ||
-          configuration.fastMode ||
-          configuration.options ||
-          initial.model?.provider !== configuration.provider ||
-          initial.model.id !== configuration.modelId ||
-          initial.thinkingLevel !== configuration.thinkingLevel)
-      )
-        yield* runtimeHandle.applyConfiguration(configuration).pipe(asError("start"));
-      const result = yield* observeTurn(handleId, "prompt", restored !== undefined);
-      yield* completeHandle(handleId, result);
-    }),
+    executeFirstTurn(handleId, restored !== undefined).pipe(
+      Effect.flatMap((result) => completeHandle(handleId, result)),
+    ),
   );
+});
+
+/** An older record of a worker that never ran does not say so. Its session is just not there. */
+const explainMissingSession = Effect.fn("Subagents.explainMissingSession")(function* (
+  sessions: CakeSessionRuntimes["Service"],
+  error: SubagentError,
+  status: SubagentRecord["status"],
+  { runtime: { cwd, sessionDir, sessionId } }: CakeSessionRuntimeAcquireOptions,
+) {
+  if (status === "complete" || !sessionId) return yield* error;
+  const saved = yield* sessions
+    .catalogEntry({ workingDirectory: cwd, sessionDirectory: sessionDir }, sessionId)
+    .pipe(asError("restore"));
+  return yield* saved
+    ? error
+    : new SubagentError({
+        operation: error.operation,
+        message: `${noConversation} (${error.message})`,
+      });
 });
 
 export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
@@ -347,10 +377,12 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
     });
   const location = yield* environment.location(prepared.workingDirectory).pipe(asError("start"));
   const handleId = restored?.handleId ?? SubagentHandleId.make(crypto.randomUUID());
+  const terminal =
+    restored !== undefined && restored.status !== "queued" && restored.status !== "running";
+  /** It ended before its first turn, so it has no session to open. */
+  const neverStarted = terminal && restored.unstartedTask !== undefined;
   const lazy =
-    restored !== undefined &&
-    restored.status !== "queued" &&
-    restored.status !== "running" &&
+    terminal &&
     (restored.completionDisposition === "notified" || restored.completionDisposition === "waited");
   const scope = yield* Scope.make();
   const todoLink = {
@@ -425,7 +457,7 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
         ? [...new Set([...prepared.tools, "cake"])]
         : prepared.tools;
     const persisted =
-      restored && !lazy
+      restored && (!lazy || neverStarted)
         ? yield* sessions
             .catalogEntry(
               {
@@ -449,7 +481,12 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
       prepared.parent.options.dialogue?.projectChatId,
       handleId,
       todoLink.title,
-      restored ? undefined : { turnId: assignmentTurnId, task: prepared.input.task },
+      restored && !restored.unstartedTask
+        ? undefined
+        : {
+            turnId: restored?.unstartedTask?.turnId ?? assignmentTurnId,
+            task: prepared.input.task,
+          },
     );
     const runtimeOptions: CakeSessionRuntimeAcquireOptions = {
       ...(dialogue ? { dialogue } : null),
@@ -480,7 +517,8 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
         cwd: location.workingDirectory,
         agentDir: location.agentDirectory,
         sessionDir: restored?.privateSessionDirectory ?? location.sessionDirectory,
-        newSession: !forked && !lazy && persisted === undefined && !transcriptExpected,
+        newSession:
+          !forked && persisted === undefined && (neverStarted || (!lazy && !transcriptExpected)),
         sessionId: recipientSessionId,
         auxiliary: true,
         ...(minimal
@@ -589,12 +627,20 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
             const current = (yield* SubscriptionRef.get(coordinator.state)).handles.get(handleId);
             if (!current || current.runtimeHandle) return;
             const parentRuntime = yield* acquireParent;
-            const runtimeHandle = yield* sessions
-              .acquire(runtimeOptions)
-              .pipe(Effect.provideService(Scope.Scope, scope), asError("restore"));
-            const snapshot = yield* runtimeHandle.snapshot().pipe(asError("restore"));
+            const runtimeHandle = neverStarted
+              ? undefined
+              : yield* sessions.acquire(runtimeOptions).pipe(
+                  Effect.provideService(Scope.Scope, scope),
+                  asError("restore"),
+                  Effect.catch((error) =>
+                    explainMissingSession(sessions, error, current.status, runtimeOptions),
+                  ),
+                );
+            const snapshot = runtimeHandle
+              ? yield* runtimeHandle.snapshot().pipe(asError("restore"))
+              : { parts: [], streaming: false };
             const result = yield* snapshotResult(
-              { ...current, runtimeHandle },
+              { ...current, ...(runtimeHandle ? { runtimeHandle } : null) },
               snapshot,
               current.status,
               current.error,
@@ -603,7 +649,7 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
               updateHandle(state, handleId, (value) => ({
                 ...value,
                 parentRuntime,
-                runtimeHandle,
+                ...(runtimeHandle ? { runtimeHandle } : null),
                 result,
                 parts: result.parts,
                 usage: result.usage,
@@ -649,6 +695,7 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
         completionDisposition: notifyOnCompletion ? "pending" : "waited",
         status: "queued",
         pendingInputs: initialInputs,
+        ...(initialInputs[0] ? { unstartedTask: initialInputs[0] } : null),
         runInputIds: initialInputs.map(({ turnId }) => turnId),
       },
       privateSessionId: recipientSessionId,
@@ -685,7 +732,7 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
     // Named once at admission; restored handles keep their saved title (or preview fallback).
     if (!restored) yield* Queue.offer(coordinator.titleRequests, handleId);
     const hydration =
-      restored && !lazy
+      restored && !lazy && !neverStarted
         ? yield* sessions.acquire(runtimeOptions).pipe(
             Effect.provideService(Scope.Scope, scope),
             asError("restore"),
@@ -695,18 +742,20 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
             Effect.result,
           )
         : undefined;
-    const terminal = restored && restored.status !== "queued" && restored.status !== "running";
     const savedFailure = terminal && restored.status !== "complete";
-    if (terminal && hydration && (hydration._tag === "Success" || savedFailure)) {
+    if (
+      terminal &&
+      (neverStarted || (hydration && (hydration._tag === "Success" || savedFailure)))
+    ) {
       // Failure before Pi saved a transcript still has a durable outcome. Don't
       // replace the original error/abort with the error from opening that transcript.
       const snapshot =
-        hydration._tag === "Success"
+        hydration?._tag === "Success"
           ? yield* hydration.success.snapshot().pipe(asError("restore"))
           : { parts: [], streaming: false };
       const result = {
         ...(yield* snapshotResult(
-          hydration._tag === "Success" ? { ...handle, runtimeHandle: hydration.success } : handle,
+          hydration?._tag === "Success" ? { ...handle, runtimeHandle: hydration.success } : handle,
           snapshot,
           restored.status,
           restored.error,

@@ -9,6 +9,8 @@ import {
   FiberMap,
   Layer,
   ManagedRuntime,
+  Predicate,
+  RcMap,
   Schedule,
   Stream,
   Schema,
@@ -171,6 +173,34 @@ try {
         // Production RPC admission waits for restart recovery; direct domain calls must too,
         // or a resuming prompt can race recovery restoring the held queue.
         yield* (yield* BackendRecovery).awaitReady();
+        if (mode === "follow-up-canceled-waiting-worker") {
+          const coordinator = yield* SubagentCoordinator;
+          const [saved] = yield* coordinator.storage.list();
+          assert.ok(saved);
+          yield* submitUserInput({
+            parentSessionId: sessionId,
+            handleId: saved.handleId,
+            text: "Human follow-up after the cancel",
+            renderUserMessageAsMarkdown: false,
+          });
+          const result = yield* Schema.decodeUnknownEffect(SubagentResult)(
+            yield* subagents.wait(sessionId, saved.handleId),
+          );
+          console.log(
+            JSON.stringify({
+              marker: "canceled-waiting-worker-started",
+              handleId: saved.handleId,
+              privateSessionId: saved.privateSessionId,
+              status: result.status,
+              users: result.parts.flatMap((part) =>
+                Predicate.isObject(part) && part.kind === "text" && part.role === "user"
+                  ? [part.text]
+                  : [],
+              ),
+            }),
+          );
+          return;
+        }
         if (
           mode === "resolve-aborted-worker" ||
           mode === "follow-up-aborted-worker" ||
@@ -361,6 +391,17 @@ try {
               },
               parent,
             );
+            if (mode === "start-canceled-waiting-worker") {
+              const coordinator = yield* SubagentCoordinator;
+              const slot = yield* RcMap.get(coordinator.slots, project);
+              // Other workers of this folder take every place.
+              yield* slot.take(4);
+              const { handleId } = yield* startWorker;
+              yield* abort(sessionId, handleId);
+              yield* FiberMap.awaitEmpty(coordinator.fibers);
+              console.log("restart-fixture-accepted");
+              return yield* Effect.never;
+            }
             const started = yield* mode === "start-stopped-worker-report"
               ? Effect.gen(function* () {
                   // Reproduce a checkpoint left by the old delivery path: the worker

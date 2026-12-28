@@ -29,11 +29,13 @@ it.each([
   ["worker-project", "stopped parent report"],
   ["worker-project", "interrupted abort then resolve"],
   ["worker-project", "interrupted abort then follow-up"],
+  ["worker-project", "canceled before its first turn"],
 ])(
   "preserves %s worker identity and evidence across restart after %s",
   async (surface, shutdown) => {
     const root = await mkdtemp(join(process.cwd(), ".worker-restart-test-"));
     const interruptedAbort = shutdown.startsWith("interrupted abort");
+    const neverStarted = shutdown === "canceled before its first turn";
     const followedUp = shutdown === "crash during a follow-up";
     let followUpStarted: () => void = () => undefined;
     const followUpRuns = new Promise<void>((resolve) => {
@@ -59,7 +61,7 @@ it.each([
         // Identify the worker, never assume the second HTTP request is its turn.
         const workerRequest = workerPromptMarkers.some((marker) => body.includes(marker));
         const busyParent = body.includes("Keep the parent busy while the worker completes");
-        if (workerRequest && ++workerRequests === 1) {
+        if (workerRequest && ++workerRequests === 1 && !neverStarted) {
           if (shutdown === "uncertain tool") {
             response.write(
               `data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model: "fixture", choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: "mutation-call", type: "function", function: { name: "uncertain_mutation", arguments: "{}" } }] }, finish_reason: "tool_calls" }] })}\n\n`,
@@ -126,7 +128,9 @@ it.each([
                 ? "start-followed-up-worker"
                 : interruptedAbort
                   ? "start-aborting-worker"
-                  : "start",
+                  : neverStarted
+                    ? "start-canceled-waiting-worker"
+                    : "start",
           surface,
         ],
         {
@@ -159,6 +163,29 @@ it.each([
         });
       });
       await accepted;
+      if (neverStarted) {
+        first.kill("SIGKILL");
+        await exited;
+        expect(workerRequests).toBe(0);
+        const continued = await exec(
+          process.execPath,
+          [output, "follow-up-canceled-waiting-worker", surface],
+          { env: environment, timeout: 30_000 },
+        );
+        expect(unexpectedNodeStderr(continued.stderr)).toBe("");
+        const line = continued.stdout
+          .split("\n")
+          .find((line) => line.includes('"marker":"canceled-waiting-worker-started"'));
+        expect(JSON.parse(line ?? "null")).toMatchObject({
+          status: "complete",
+          users: [
+            expect.stringContaining("Investigate this evidence once"),
+            "Human follow-up after the cancel",
+          ],
+        });
+        expect(workerRequests).toBe(2);
+        return;
+      }
       await Promise.race([
         workerStarted,
         exited.then(() => {
