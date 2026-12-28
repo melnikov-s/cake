@@ -326,7 +326,7 @@ export class ChatMemoryStorage extends Context.Service<
     ) => Result<ChatMessage | undefined>;
     /** Every subject that holds a message of this memory, also only between agents. */
     readonly subjectIds: (scope: ChatScope) => Result<readonly string[]>;
-    /** Runs one SELECT on a copy of what this memory holds. The database itself is out of reach. */
+    /** Runs one SELECT in isolation. Only Cake SQL reads the memory database. */
     readonly query: (scope: ChatScope, request: MemorySqlRequest) => Result<MemorySqlRows>;
     /** What the chat's agent sent with the message of this link. */
     readonly sentMessage: (ref: string, sideChatId?: string) => Result<AgentMessage | undefined>;
@@ -648,21 +648,28 @@ const queryRows = (scope: ChatScope, exceptTurnIds: readonly string[]) => {
   const listed = `${inMemory}
     AND (m.turn_id IS NULL OR m.turn_id NOT IN (SELECT value FROM json_each(?)))`;
   const values = [...memoryOf(scope), JSON.stringify(exceptTurnIds)];
+  const agents = "agent_messages m JOIN subjects s ON s.id = m.subject_id";
   return {
-    sql: `
-      SELECT 'm' || m.id AS id, m.role,
+    // Only keys pass through the chronological sort. No text expressions in either arm.
+    sql: `SELECT 'm' || m.id AS id, m.subject_id, m.turn_id, m.created_at
+      FROM ${joined} WHERE ${listed}
+      UNION ALL SELECT 'a' || m.id, m.subject_id, m.turn_id, m.created_at
+      FROM ${agents} WHERE ${listed} ORDER BY created_at`,
+    values,
+    // Recheck visibility even for point reads. Never rely on the caller supplying a visible id.
+    messageText: `SELECT
         iif(${attachedAt}, substr(${sent}, 1, ${attachedAt} - 1), ${sent}) AS text,
         iif(${attachedAt}, substr(${sent}, ${attachedAt} + ${divider.length}), NULL) AS attached,
-        iif(${originalAt}, substr(m.text, ${originalAt} + ${originalDivider.length}), NULL) AS original,
-        m.subject_id, m.turn_id, m.interim, m.chat_id, m.message_id, NULL AS ref,
-        NULL AS direction, NULL AS agent, NULL AS agent_link, NULL AS missing, m.created_at, (SELECT title FROM project_sources WHERE session_id=m.source_session_id) AS source_title
-      FROM ${joined} WHERE ${listed}
-      UNION ALL SELECT 'a' || m.id, 'agent', iif(m.missing = 'withheld', '', m.text), NULL, NULL,
-        m.subject_id, m.turn_id, NULL, m.chat_id, NULL, m.ref,
-        m.direction, m.agent_title, m.agent, m.missing, m.created_at, NULL
-      FROM agent_messages m JOIN subjects s ON s.id = m.subject_id WHERE ${listed}
-      ORDER BY created_at`,
-    values: [...values, ...values],
+        iif(${originalAt}, substr(m.text, ${originalAt} + ${originalDivider.length}), NULL) AS original
+      FROM ${joined} WHERE m.id = ? AND ${listed}`,
+    agentText: `SELECT iif(m.missing = 'withheld', '', m.text) AS text
+      FROM ${agents} WHERE m.id = ? AND ${listed}`,
+    message: `SELECT m.role, m.interim, m.chat_id, m.message_id, m.created_at,
+        (SELECT title FROM project_sources WHERE session_id=m.source_session_id) AS source_title
+      FROM ${joined} WHERE m.id = ? AND ${listed}`,
+    agent: `SELECT 'agent' AS role,
+        m.chat_id, m.ref, m.direction, m.agent_title AS agent, m.agent AS agent_link, m.missing, m.created_at
+      FROM ${agents} WHERE m.id = ? AND ${listed}`,
   };
 };
 const newestFirst = "max(coalesce(m.merged_at, m.created_at)) DESC, max(m.id) DESC";
@@ -1675,7 +1682,7 @@ const failure = (operation: string) => (cause: unknown) =>
     message: cause instanceof Error ? cause.message : String(cause),
   });
 
-/** Each query is a process with its own copy of the rows. More of them have to wait. */
+/** Each query is a process with its own SQLite heap. More of them have to wait. */
 const QUERIES_AT_ONCE = 2;
 
 export const makeChatMemoryStorageLive = (

@@ -306,12 +306,17 @@ runs on it:
 
 1. `chatMemorySql.ts` starts `chat-memory-sql-program.ts` in a process of its own, with Electron as
    Node and an empty environment.
-2. The program opens the database read-only and copies the rows of `queryRows` to a new database in
-   memory. `queryRows` uses `inMemory`, the condition of every search, and leaves out withheld texts.
-   Then it closes the real database.
-3. It locks the copy. `limits.attach = 0` leaves no way to another file, the authorizer allows only
-   what a SELECT needs, and `query_only` and `hard_heap_limit` are set before that.
-4. Only then does it compile the agent's SQL.
+2. SQLite prepares the SELECT on a locked, empty schema. The authorizer records which tables it
+   reads. The program builds a separate in-memory database for execution, loading subjects and
+   chronological message keys only for referenced tables.
+3. A read-only transaction on a separate connection serves the keys and point reads from the same
+   snapshot. Only fixed Cake SQL runs there. Both reads use `inMemory` and exclude current turns.
+   Virtual columns fetch public fields on demand, one message at a time, with withheld text removed.
+   Only FTS queries build a scoped external-content index, which must tokenize every visible body:
+   sharing the global index would disclose private terms and statistics.
+4. On both in-memory databases, before compiling agent SQL, `limits.attach = 0` blocks attachments,
+   `query_only` blocks writes and the authorizer allows only reads, not direct calls to the point
+   reader. The process has one SQLite hard heap limit across all three connections.
 
 Tables and columns come from `memoryTables`, which also writes the operation's help. A
 result ends at 200 rows or `maxChars`, and says so. Cake kills the process after 10 seconds or when

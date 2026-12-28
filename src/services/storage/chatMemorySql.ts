@@ -24,8 +24,15 @@ export interface MemorySqlRequest {
 /** For the program, in its process. */
 export interface MemorySqlInput extends MemorySqlRequest {
   readonly database: string;
-  /** Selects everything the query can reach. */
-  readonly rows: { readonly sql: string; readonly values: readonly SQLInputValue[] };
+  /** Fixed Cake SQL: ordered keys (two arms) and scoped point reads (id, then scope). */
+  readonly rows: {
+    readonly sql: string;
+    readonly values: readonly SQLInputValue[];
+    readonly message: string;
+    readonly agent: string;
+    readonly messageText: string;
+    readonly agentText: string;
+  };
   readonly columns: { readonly messages: readonly string[]; readonly subjects: readonly string[] };
   readonly maxRows: number;
   readonly maxLifetimeMs: number;
@@ -51,7 +58,11 @@ const fail = (message: string) => new ChatMemoryError({ operation: "query", mess
 
 /** Adds what an agent needs to correct its query. */
 function explain(error: string, sql: string) {
-  if (/not authorized|authorization denied|too many attached databases/.test(error))
+  if (
+    /not authorized|authorization denied|too many attached databases|cannot (?:UPDATE|INSERT into) generated column/.test(
+      error,
+    )
+  )
     return "Only a SELECT can run here. Writing, PRAGMA, ATTACH and extensions are not possible.";
   if (/out of memory|too big/.test(error))
     return "The query needs too much memory. Select fewer or shorter values, or aggregate them.";
@@ -94,7 +105,7 @@ const runProgram = async (node: string, input: MemorySqlInput, signal: AbortSign
   });
 };
 
-/** Runs one SELECT on a copy of the given rows, in a process that ends with it. */
+/** Runs one SELECT in an isolated database, in a process that ends with it. */
 export const runMemorySql = Effect.fn("runMemorySql")(function* (
   node: string,
   database: string,

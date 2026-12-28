@@ -224,7 +224,7 @@ export const createSessionMemoryOperations = (
     topic: "memory",
     summary: "Run read-only SQL over past messages",
     guidance: [
-      "One SELECT for SQLite, with CTEs, window functions, JSON and FTS5. It runs on a copy that holds only the messages memory.search can find for you, without the one you are answering. Nothing can be written.",
+      "One SELECT for SQLite, with CTEs, window functions, JSON and FTS5. It sees only the messages memory.search can find for you, without the one you are answering. Nothing can be written.",
       ...tables,
       "rowid follows time, and is the same in messages and messages_fts. Join them on it to use MATCH, bm25(messages_fts) and snippet(messages_fts, -1, '', '', '…', 16).",
       `In MATCH, put a phrase or anything with punctuation in double quotes: MATCH '"cake://session" NOT draft'.`,

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { DatabaseSync, constants, type SQLInputValue, type SQLOutputValue } from "node:sqlite";
+import { DatabaseSync, constants, type SQLOutputValue } from "node:sqlite";
+import { getHeapStatistics } from "node:v8";
 import { Worker } from "node:worker_threads";
 import type { MemorySqlInput, MemorySqlOutput } from "./chatMemorySql";
 
@@ -9,8 +10,8 @@ import type { MemorySqlInput, MemorySqlOutput } from "./chatMemorySql";
  *
  * Cake starts this file from its source text, so it can import nothing but Node's modules.
  *
- * The query never runs on the real database. The rows that the chat may see are copied to an empty
- * one in memory, and the real one is closed before the query is even compiled.
+ * Agent SQL only sees an isolated in-memory schema. A second, never attached connection
+ * serves fixed, scoped Cake statements from one read-only snapshot.
  */
 const input: MemorySqlInput = JSON.parse(readFileSync(0, "utf8"));
 
@@ -20,64 +21,121 @@ new Worker(`setTimeout(() => process.kill(process.pid, "SIGKILL"), ${input.maxLi
 }).unref();
 
 const MEGABYTE = 1_048_576;
-/** For sorting and grouping, on top of the copy. */
 const QUERY_MEMORY = 256 * MEGABYTE;
 const LONGEST_VALUE = 32 * MEGABYTE;
 
-function copyVisibleRows() {
-  // Without attached databases there is no other file, also not for VACUUM INTO.
-  const copy = new DatabaseSync(":memory:", { limits: { attach: 0 } });
-  const { messages, subjects } = input.columns;
-  copy.exec(`
-    CREATE TABLE messages(${messages.join(", ")});
-    CREATE TABLE subjects(${subjects.join(", ")});
-    CREATE VIRTUAL TABLE messages_fts USING fts5(
-      text, attached, original, content='messages', tokenize='unicode61');`);
-  const insert = (table: string, columns: readonly string[]) => {
-    const statement = copy.prepare(
-      `INSERT INTO ${table} VALUES (${columns.map((name) => `:${name}`).join(", ")})`,
-    );
-    return (row: Record<string, SQLInputValue>) =>
-      statement.run(Object.fromEntries(columns.map((name) => [name, row[name] ?? null])));
-  };
+const keys = ["id", "subject_id", "turn_id"];
+const fields = new Set(input.columns.messages.filter((name) => !keys.includes(name)));
+
+const isText = (value: SQLOutputValue): value is string => typeof value === "string";
+
+// During reads SQLite computes virtual columns on demand. Even with arbitrary arguments,
+// this function can only return a public field from a visible message.
+function reader(real: DatabaseSync) {
+  const { message, agent, messageText, agentText, values } = input.rows;
+  const dialogue = real.prepare(message);
+  const reports = real.prepare(agent);
+  const dialogueText = real.prepare(messageText);
+  const reportText = real.prepare(agentText);
   const chats = new Map(input.chats.map((chat) => [chat.id, chat]));
-  // Swedish dates are ISO dates, which SQLite's date functions read.
   const clock = new Intl.DateTimeFormat("sv-SE", {
     timeZone: input.timeZone,
     dateStyle: "short",
     timeStyle: "medium",
   });
-  const real = new DatabaseSync(input.database, { readOnly: true, timeout: 2_000 });
-  try {
-    copy.exec("BEGIN");
-    const addMessage = insert("messages", messages);
-    for (const row of real.prepare(input.rows.sql).iterate(...input.rows.values)) {
-      const chat = chats.get(String(row.chat_id));
-      addMessage({
-        ...row,
-        at: clock.format(Number(row.created_at)),
-        chat: chat?.name ?? row.source_title ?? null,
-        ref:
-          row.ref ??
-          ((chat || row.source_title) && row.message_id
-            ? `${chat?.link ?? `cake://session/${encodeURIComponent(String(row.chat_id))}?message=`}${encodeURIComponent(String(row.message_id))}`
-            : null),
-      });
+  // A metadata filter must not fetch every body. Share one lookup per group of
+  // columns for the current id, even if SQLite interleaves them (SELECT *).
+  let last:
+    | {
+        id: string;
+        body?: Record<string, SQLOutputValue>;
+        metadata?: Record<string, SQLOutputValue>;
+      }
+    | undefined;
+  return (id: SQLOutputValue, field: SQLOutputValue) => {
+    // A single sqlite3_step (e.g. an aggregate) can retain callback handles until
+    // it returns. SQLite's hard_heap_limit does not account for those V8 allocations.
+    if (getHeapStatistics().used_heap_size > QUERY_MEMORY) throw new Error("out of memory");
+    if (!isText(id) || !isText(field) || !fields.has(field)) return null;
+    if (last?.id !== id) {
+      if (!/^[ma][0-9]+$/.test(id)) return null;
+      last = { id };
     }
-    const addSubject = insert("subjects", subjects);
-    for (const subject of input.subjects) addSubject({ ...subject });
-    copy.exec("COMMIT");
-  } finally {
-    real.close();
-  }
-  copy.exec(`
-    INSERT INTO messages_fts(messages_fts) VALUES ('rebuild');
+    const chatMessage = id.startsWith("m");
+    if (field === "text" || field === "attached" || field === "original") {
+      last.body ??= (chatMessage ? dialogueText : reportText).get(id.slice(1), ...values) ?? {};
+      return last.body[field] ?? null;
+    }
+    if (!last.metadata) {
+      const row = (chatMessage ? dialogue : reports).get(id.slice(1), ...values);
+      if (!row) return null;
+      const chat = chats.get(String(row.chat_id));
+      row.at = clock.format(Number(row.created_at));
+      row.chat = chat?.name ?? row.source_title ?? null;
+      row.ref ??=
+        (chat || row.source_title) && row.message_id
+          ? `${chat?.link ?? `cake://session/${encodeURIComponent(String(row.chat_id))}?message=`}${encodeURIComponent(String(row.message_id))}`
+          : null;
+      last.metadata = row;
+    }
+    return last.metadata[field] ?? null;
+  };
+}
+
+function schema() {
+  const db = new DatabaseSync(":memory:", { limits: { attach: 0 } });
+  // SQLite evaluates even VIRTUAL columns at INSERT time. No constraints or indexes
+  // use these values; install the real reader only after all keys are in place.
+  db.function("memory_field", { deterministic: true }, (_id, _field) => null);
+  const messages = input.columns.messages.map((name) =>
+    fields.has(name) ? `${name} AS (memory_field(id, '${name}')) VIRTUAL` : name,
+  );
+  db.exec(`
+    PRAGMA temp_store = MEMORY;
+    CREATE TABLE messages(${messages.join(", ")});
+    CREATE TABLE subjects(${input.columns.subjects.join(", ")});
+    CREATE VIRTUAL TABLE messages_fts USING fts5(
+      text, attached, original, content='messages', tokenize='unicode61');
     CREATE UNIQUE INDEX messages_by_id ON messages(id);
     CREATE INDEX messages_by_subject ON messages(subject_id);
     CREATE INDEX messages_by_turn ON messages(turn_id);
-    CREATE UNIQUE INDEX subjects_by_id ON subjects(id);
-    ANALYZE;`);
-  return copy;
+    CREATE UNIQUE INDEX subjects_by_id ON subjects(id);`);
+  return db;
+}
+
+function populate(db: DatabaseSync, real: DatabaseSync, tables: Set<string>) {
+  db.exec("BEGIN");
+  const stats = tables.has("sqlite_stat1");
+  if (stats || tables.has("subjects")) {
+    const columns = input.columns.subjects;
+    const insert = db.prepare(
+      `INSERT INTO subjects VALUES (${columns.map((name) => `:${name}`).join(", ")})`,
+    );
+    for (const subject of input.subjects) insert.run({ ...subject });
+  }
+  const fts = stats || [...tables].some((name) => name.startsWith("messages_fts"));
+  if (fts || tables.has("messages")) {
+    const insert = db.prepare(`INSERT INTO messages(${keys.join(", ")}) VALUES (?, ?, ?)`);
+    const { sql, values } = input.rows;
+    for (const row of real.prepare(sql).iterate(...values, ...values)) {
+      insert.run(row.id ?? null, row.subject_id ?? null, row.turn_id ?? null);
+    }
+    db.function("memory_field", { deterministic: true }, reader(real));
+    // External content: only postings, never another copy of the bodies. Global FTS
+    // would leak other chats through ranking, document counts and shadow tables.
+    if (fts) {
+      // Step once per row, not one FTS 'rebuild' that retains all callback results.
+      const index = db.prepare(
+        "INSERT INTO messages_fts(rowid, text, attached, original) VALUES (?, ?, ?, ?)",
+      );
+      for (const row of db
+        .prepare("SELECT rowid, text, attached, original FROM messages")
+        .iterate()) {
+        index.run(row.rowid ?? null, row.text ?? null, row.attached ?? null, row.original ?? null);
+      }
+    }
+  }
+  db.exec("COMMIT; ANALYZE");
 }
 
 /** What a SELECT needs. FTS5 itself asks for data_version, which only reads. */
@@ -88,23 +146,35 @@ const reading = new Set([
   constants.SQLITE_FUNCTION,
 ]);
 
-function lock(copy: DatabaseSync) {
-  const size = ["page_count", "page_size"].reduce(
-    (product, name) => product * Number(copy.prepare(`PRAGMA ${name}`).get()?.[name]),
-    1,
-  );
-  copy.limits.length = LONGEST_VALUE;
-  copy.exec(`
-    PRAGMA temp_store = MEMORY;
-    PRAGMA hard_heap_limit = ${String(size + QUERY_MEMORY)};
-    PRAGMA query_only = ON;`);
-  copy.setAuthorizer((action, name, detail) => {
+function lock(db: DatabaseSync, tables?: Set<string>) {
+  db.limits.length = LONGEST_VALUE;
+  db.exec("PRAGMA query_only = ON");
+  db.setAuthorizer((action, name, detail) => {
+    if (action === constants.SQLITE_READ && name) tables?.add(name);
     const allowed =
       (reading.has(action) &&
-        !(action === constants.SQLITE_FUNCTION && detail === "load_extension")) ||
+        !(
+          action === constants.SQLITE_FUNCTION &&
+          (detail === "load_extension" || detail === "memory_field")
+        )) ||
       (action === constants.SQLITE_PRAGMA && name === "data_version" && detail === null);
     return allowed ? constants.SQLITE_OK : constants.SQLITE_DENY;
   });
+}
+
+// Let SQLite resolve aliases, nested queries and FTS shadow tables. Never unlock a
+// connection that has seen agent SQL, even just for preparation.
+function referencedTables() {
+  const probe = schema();
+  try {
+    const tables = new Set<string>();
+    probe.exec("ANALYZE");
+    lock(probe, tables);
+    probe.prepare(input.sql);
+    return tables;
+  } finally {
+    probe.close();
+  }
 }
 
 const isNumeric = (value: SQLOutputValue): value is number | bigint =>
@@ -158,9 +228,14 @@ function answer(): MemorySqlOutput {
   if (!("setAuthorizer" in DatabaseSync.prototype))
     return { error: `memory.query needs Node 24.10 or later. Cake runs on ${process.version}` };
   try {
-    const copy = copyVisibleRows();
-    lock(copy);
-    return run(copy);
+    const real = new DatabaseSync(input.database, { readOnly: true, timeout: 2_000 });
+    real.limits.length = LONGEST_VALUE;
+    real.exec(`PRAGMA hard_heap_limit = ${QUERY_MEMORY}; PRAGMA temp_store = MEMORY; BEGIN`);
+    const tables = referencedTables();
+    const db = schema();
+    populate(db, real, tables);
+    lock(db);
+    return run(db);
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
   }

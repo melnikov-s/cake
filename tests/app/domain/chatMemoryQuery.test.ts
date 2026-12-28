@@ -302,7 +302,35 @@ describe("what SQL can reach", () => {
     ),
   );
 
-  it.effect("reads nothing but its copy, and writes nothing", () =>
+  it.effect("does not expose the point reader, even through aliases or nested SQL", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        yield* secrets;
+        for (const sql of [
+          "SELECT memory_field('m2', 'text')",
+          "WITH messages(id) AS (VALUES('m2')) SELECT MeMoRy_FiElD(id, 'chat_id') FROM messages",
+          "SELECT (SELECT memory_field('a1', 'text'))",
+          "SELECT * FROM main.agent_messages",
+          "SELECT * FROM pragma_table_info('messages')",
+        ])
+          expect(yield* refusal(chat, sql)).toMatch(/Only a SELECT|no such table/);
+        expect(
+          yield* values(
+            chat,
+            `WITH hits AS (
+          SELECT f.rowid FROM main."MESSAGES_FTS" AS f WHERE messages_fts MATCH 'own'
+        ) SELECT text FROM messages JOIN hits ON hits.rowid = messages.rowid`,
+          ),
+        ).toEqual(["own"]);
+        const excluded = yield* recall.query(from(chat, "t1"), {
+          sql: "SELECT count(*) FROM messages_fts_docsize",
+        });
+        expect(excluded.rows).toEqual([[0]]);
+      }),
+    ),
+  );
+
+  it.effect("reads nothing but its public schema, and writes nothing", () =>
     withPermanentChats(
       Effect.gen(function* () {
         yield* secrets;
@@ -393,6 +421,46 @@ describe("limits of a query", () => {
       }),
     ),
   );
+
+  it("fetches only the requested body, not the rest of a large project", () => {
+    const path = join(
+      import.meta.dirname,
+      "../../../src/services/storage/chat-memory-sql-program.ts",
+    );
+    // A full scan of payloads would raise integer overflow on any id except m19999.
+    const result = execFileSync(
+      electronAsNode,
+      ["--input-type=module-typescript", "--eval", readFileSync(path, "utf8")],
+      {
+        env: { ELECTRON_RUN_AS_NODE: "1" },
+        input: JSON.stringify({
+          sql: "SELECT text, (SELECT count(*) FROM messages WHERE role='user') FROM messages WHERE id='m19999' /* messages_fts */",
+          database: ":memory:",
+          timeZone: "UTC",
+          chats: [],
+          subjects: [],
+          rows: {
+            sql: `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<20000)
+            SELECT 'm'||i AS id, 's' AS subject_id, 't'||i AS turn_id FROM n`,
+            values: [],
+            messageText:
+              "SELECT CASE WHEN ? = '19999' THEN 'found' ELSE abs(-9223372036854775808) END AS text",
+            message: "SELECT 'user' AS role, ? AS created_at",
+            agent: "SELECT 1 WHERE 0",
+            agentText: "SELECT 1 WHERE 0",
+          },
+          columns: {
+            messages: Object.keys(memoryTables.messages),
+            subjects: Object.keys(memoryTables.subjects),
+          },
+          maxChars: 100,
+          maxRows: 1,
+          maxLifetimeMs: 5000,
+        }),
+      },
+    );
+    expect(JSON.parse(result.toString())).toMatchObject({ rows: [["found", 20000]] });
+  });
 
   it("ends on its own if Cake is gone", () => {
     const path = join(
