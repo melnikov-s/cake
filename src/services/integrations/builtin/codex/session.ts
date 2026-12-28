@@ -9,7 +9,8 @@ import type {
   OpenSessionRequest,
 } from "../../../../integration-sdk";
 import { startCodex, type CodexServer } from "../../codex-server";
-import { QueueStopped, queueUnsentNoticeId, SessionQueue } from "../../host-queue";
+import { queueUnsentNoticeId } from "../../../../contracts/conversations/conversation-notice";
+import { QueueStopped, SessionQueue } from "../../host-queue";
 import { frameIntegrationInput } from "../../input-context";
 import { completedReply } from "../../projection";
 import { Conversation, usageOf } from "./conversation";
