@@ -57,7 +57,13 @@ import { makeTestWorktreeService } from "../helpers/worktree-service";
  */
 
 const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    // `git status` would lock the index to refresh it, and make Git refuse a merge at that moment.
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+  }).trim();
 const minute = 60_000;
 type GitMoment = (cwd: string, args: ReadonlyArray<string>) => void | Promise<void>;
 type QueueServices = Effect.Services<

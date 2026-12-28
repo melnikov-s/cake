@@ -1590,6 +1590,19 @@ test("barge-in keeps the interrupted reply silent and speaks the next turn from 
     f.sendText("First answer. ");
     await expect.poll(() => f.speech.phrases()).toEqual(["First answer."]);
     await f.speech.speak();
+    // Without a reply that already plays, there is nothing to interrupt.
+    await expect
+      .poll(() =>
+        f.page.evaluate(
+          () =>
+            (
+              Reflect.get(globalThis, "conversationAudioFixture") as {
+                nodes: AudioBufferSourceNode[];
+              }
+            ).nodes.length,
+        ),
+      )
+      .toBe(1);
     // Drive barge-in through the real microphone port/VAD, not a Store method.
     await f.frames([[0.1, 8]]);
     await expect

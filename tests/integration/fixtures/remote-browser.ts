@@ -262,6 +262,8 @@ export const remoteBrowser = Effect.fn("RemoteBrowser.open")(function* (
                     "--use-fake-ui-for-media-stream",
                     "--use-fake-device-for-media-stream",
                     `--use-file-for-fake-audio-capture=${setup.microphone}%noloop`,
+                    // The speakers of a Mac with its lid closed do not advance the audio clock.
+                    "--disable-audio-output",
                   ]
                 : []),
             ],
