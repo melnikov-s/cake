@@ -1,5 +1,9 @@
 /* global clearTimeout, console, process, setTimeout */
 /** @import { SourceLauncherOptions } from "./source-launcher.mjs" */
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 
 /** Cake usually starts within ten seconds. This also ends a start that waits at an error dialog. */
 const START_TIMEOUT_MS = 120_000;
@@ -13,6 +17,8 @@ const DETAILS_LIMIT = 8_000;
  *
  * Messages from Cake: `cake:restart` names the next build's directory and what to hand over to it,
  * and `cake:started` says that this build works. Neither depends on the version of either side.
+ * The answer to the second is `cake:accepted`: from then on the previous build does not start again.
+ * `acknowledges` tells Cake to expect it, because earlier launchers do not answer.
  * @param {SourceLauncherOptions} options
  */
 export function superviseCake({
@@ -36,7 +42,7 @@ export function superviseCake({
         resolve({ next, started, timedOut, details: details.trim(), ...exit });
       };
       try {
-        child = spawn(directory, launch);
+        child = spawn(directory, { ...launch, acknowledges: true });
       } catch (error) {
         details = String(error?.stack ?? error);
         return finish({ code: 1 });
@@ -46,9 +52,12 @@ export function superviseCake({
         if (!started) details = (details + chunk).slice(-DETAILS_LIMIT);
       });
       child.on("message", (message) => {
-        if (message?.type === "cake:started") {
+        // After the timeout it is already being replaced.
+        if (message?.type === "cake:started" && !timedOut) {
           started = true;
           clearTimeout(timer);
+          // It may have ended since. Then nobody needs the answer.
+          child.send?.({ type: "cake:accepted" }, () => {});
         }
         if (message?.type === "cake:restart") {
           next = { directory: message.directory, handoff: message.handoff };
@@ -111,4 +120,26 @@ export function superviseCake({
       child?.kill(signal);
     },
   };
+}
+
+const readJson = async (path) => JSON.parse(await readFile(path, "utf8"));
+
+/** The build of the last update, unless `out/` was built from the same commit or a later one.
+ * @param {{ root: string; output: string; builds: string }} options */
+export async function installedUpdate({ root, output, builds }) {
+  try {
+    const { directory, commit } = await readJson(join(builds, "installed.json"));
+    if (!existsSync(join(directory, "out", "main", "main.js"))) return undefined;
+    if (!existsSync(join(output, "main", "main.js"))) return directory;
+    const built = await readJson(join(output, "main", "source-build.json"));
+    if (built.commit === commit) return undefined;
+    execFileSync("git", ["merge-base", "--is-ancestor", built.commit, commit], {
+      cwd: root,
+      stdio: "ignore",
+    });
+    return directory;
+  } catch {
+    // Without both commits there is no evidence that the update is newer.
+    return undefined;
+  }
 }

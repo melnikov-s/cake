@@ -520,9 +520,9 @@ removes the change first.
 
 Only a snapshot with a journal has application version 13 or session family version 14. The data is
 that of versions 12 and 13. An older build refuses the higher number, because it would ignore the
-journal. Until [an update is accepted](../development/source-updates.md#restarting), the new build
-starts no journal, so that the previous build can still read what the new one saved. It goes on
-with a journal that already exists.
+journal. Until [an update is accepted and used for the next
+start](../development/source-updates.md#restarting), the new build starts no journal, so that the
+previous build can still read what the new one saved. It goes on with a journal that already exists.
 
 To read a document outside Cake, apply its journal; tests use `tests/helpers/state-document.ts`. Do
 not edit a snapshot that names a journal: remove `journal` as well, and with it every change saved

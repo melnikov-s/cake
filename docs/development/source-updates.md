@@ -12,13 +12,14 @@ The icon never appears in a packaged app, in `pnpm dev`, in the headless server,
 
 - Cake sends `cake:restart` with the next build's directory and quits. The launcher starts that build.
 - The new build sends `cake:started` once recovery is done, sharing is on again and its window works. If it exits with an error before that, or needs more than two minutes, the previous build starts again and shows the reason.
+- The launcher answers `cake:started` with `cake:accepted`. From then on it does not return to the previous build. It says in `acknowledges` that it will answer, because launchers from before this did not.
 - A new build that exits with code 0 was quit by the user.
 
 The two sides may be of different versions, so keep these messages and the `CAKE_SOURCE_LAUNCH` variable compatible. A change to the launcher itself takes effect the next time the user starts Cake.
 
 ## Builds
 
-Each update is an export of one commit in `~/.cake/source-builds/<checkout>/`, with its own `node_modules` from that commit's lockfile. The checkout's `out/` and `node_modules` are never touched, and the build does not enter the validation queue. A build that has started replaces the earlier ones, and `installed.json` names it. The next `pnpm start` uses it unless `out/` has the same commit, a later one or one from another branch.
+Each update is an export of one commit in `~/.cake/source-builds/<checkout>/`, with its own `node_modules` from that commit's lockfile. The checkout's `out/` and `node_modules` are never touched, and the build does not enter the validation queue. A build that has started is named in `installed.json`, which is synced to disk, and then the earlier ones are deleted. If it can't be named, they stay. The next `pnpm start` uses it unless `out/` has the same commit, a later one or one from another branch.
 
 `update.log` in the same directory has the output of the last step.
 
@@ -29,4 +30,4 @@ Each update is an export of one commit in `~/.cake/source-builds/<checkout>/`, w
 - Agents' turns are recovered as after any other restart, see [restart recovery](../architecture/cake-storage.md#primary-session-restart-recovery). Background commands and terminals end.
 - Browser sharing comes back at the same port with the same browsers signed in. The launcher passes them on in memory, with session cookies only as hashes. Browsers that were signed out, or whose passkey was removed, during an update that failed stay signed out, and stopped sign-ins stay stopped. An ordinary restart restores sharing if it was online, but requires fresh sign-ins.
 - A browser page reloads once when another build answers it.
-- Going back to the previous build does not undo changes that the new one made to saved data. Until `cake:started` is sent, `startsUpdate()` is true and the new build must keep saved data in a form that the previous build reads: it starts no [journals](../architecture/cake-storage.md#large-documents). A migration that cannot wait makes the previous build refuse the data, and its storage stays unavailable until an update succeeds.
+- Going back to the previous build does not undo changes that the new one made to saved data. While `previousBuildMayReturn()` is true, the new build must keep saved data in a form that the previous build reads: it starts no [journals](../architecture/cake-storage.md#large-documents). That ends once the launcher has accepted the build and `installed.json` names it. If the launcher doesn't answer, it ends after the next `pnpm start`. If the build can't be named, it ends at a later start that can name it. A migration that cannot wait makes the previous build refuse the data, and its storage stays unavailable until an update succeeds.

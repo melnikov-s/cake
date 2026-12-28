@@ -1,10 +1,10 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { Effect } from "effect";
 import { expect, it, onTestFinished } from "vitest";
-import { superviseCake, type CakeLaunch } from "../../scripts/source-launcher.mjs";
+import { installedUpdate, superviseCake, type CakeLaunch } from "../../scripts/source-launcher.mjs";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
 import { BootstrapLive } from "../../src/main/BootstrapLive";
@@ -38,27 +38,50 @@ appendFileSync(join(process.env.CAKE_HOME, "results.jsonl"), JSON.stringify({
   mode: "previous", turns: turns.slice(200), open: todos.items.length, done: saved.total,
   failure: launch.failure?.message,
 }) + "\\n");
-if (!launch.failure) process.send({ type: "cake:restart", directory: "/update", handoff: {} });
+if (!launch.failure && !process.env.NEXT) process.send({ type: "cake:restart", directory: process.env.UPDATE, handoff: {} });
 process.disconnect();
 `;
 
-/** Updates from the previous build with the real launcher, and real processes on one CAKE_HOME. */
-async function update(mode: "exit" | "kill" | "accept") {
+type Mode = "exit" | "kill" | "accept" | "lost" | "old launcher" | "not installed";
+
+/** Updates from the previous build with the real launcher, and real processes on one CAKE_HOME.
+ * Then starts Cake again, with the build that `pnpm start` chooses. */
+async function update(mode: Mode) {
   const root = await mkdtemp(join(process.cwd(), ".source-update-test-"));
   onTestFinished(() => rm(root, { recursive: true, force: true }));
   const state = join(root, "state");
   const project = join(root, "project");
   await mkdir(state);
   await mkdir(project);
-  await writeFile(
-    join(root, "source-build.json"),
-    JSON.stringify({ commit: "update", mode: "slim" }),
-  );
-  await writeFile(join(root, "previous.mjs"), previousBuild);
+  // The checkout has the previous build in `out/`, and one commit more, which was built.
+  const checkout = join(root, "checkout");
+  const builds = join(root, "source-builds");
+  const updated = join(builds, "update");
+  const output = join(checkout, "out");
+  await mkdir(join(output, "main"), { recursive: true });
+  await mkdir(join(updated, "out", "main"), { recursive: true });
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=Cake", "-c", "user.email=cake@test", ...args], {
+      cwd: checkout,
+      encoding: "utf8",
+    }).trim();
+  git("init", "-q");
+  for (const directory of [output, join(updated, "out")]) {
+    git("commit", "-q", "--allow-empty", "-m", "Build");
+    await writeFile(
+      join(directory, "main", "source-build.json"),
+      JSON.stringify({ commit: git("rev-parse", "HEAD"), mode: "slim" }),
+    );
+  }
+  // `.js` is a module only where a package says so.
+  await writeFile(join(root, "package.json"), JSON.stringify({ type: "module" }));
+  await writeFile(join(output, "main", "main.js"), previousBuild);
+  // Nothing can replace a directory with a file.
+  if (mode === "not installed") await mkdir(join(builds, "installed.json"));
   await exec(process.execPath, [
     "--input-type=module",
     "--eval",
-    `import { build } from "esbuild"; import { serverBuildOptions } from "./scripts/build-server.mjs"; await build({ ...serverBuildOptions, entryPoints: ["tests/integration/fixtures/source-update-build.ts"], outfile: ${JSON.stringify(join(root, "update.mjs"))} });`,
+    `import { build } from "esbuild"; import { serverBuildOptions } from "./scripts/build-server.mjs"; await build({ ...serverBuildOptions, entryPoints: ["tests/integration/fixtures/source-update-build.ts"], outfile: ${JSON.stringify(join(updated, "out", "main", "main.js"))} });`,
   ]);
   await writeFile(
     join(state, "session-families.json"),
@@ -121,15 +144,15 @@ async function update(mode: "exit" | "kill" | "accept") {
     ),
   );
 
-  const launches: { directory: string; launch: CakeLaunch }[] = [];
-  const cake = superviseCake({
-    directory: "/previous",
-    spawn: (directory, launch) => {
-      launches.push({ directory, launch });
-      return spawn(
-        process.execPath,
-        [join(root, directory === "/update" ? "update.mjs" : "previous.mjs")],
-        {
+  const start = async (first: string, next = false) => {
+    const launches: { directory: string; launch: CakeLaunch }[] = [];
+    const cake = superviseCake({
+      directory: first,
+      spawn: (directory, given) => {
+        const { acknowledges, ...rest } = given;
+        const launch = mode === "old launcher" && !next ? rest : given;
+        launches.push({ directory, launch });
+        const child = spawn(process.execPath, [join(directory, "out", "main", "main.js")], {
           stdio: ["ignore", "ignore", "pipe", "ipc"],
           env: {
             PATH: process.env.PATH,
@@ -137,67 +160,108 @@ async function update(mode: "exit" | "kill" | "accept") {
             CAKE_HOME: root,
             PI_CODING_AGENT_DIR: join(root, "pi"),
             PROJECT: project,
-            MODE: mode,
-            CAKE_SOURCE_LAUNCH: JSON.stringify({
-              ...launch,
-              root: "/checkout",
-              builds: "/builds",
-              directory,
-            }),
+            UPDATE: updated,
+            MODE: next ? "next" : mode,
+            ...(next ? { NEXT: "1" } : null),
+            CAKE_SOURCE_LAUNCH: JSON.stringify({ ...launch, root: checkout, builds, directory }),
           },
-        },
-      );
-    },
-  });
-  expect(await cake.done).toBe(0);
-  const versions = await Promise.all(
-    ["application.json", "session-families.json"].map(
-      async (name) => JSON.parse(await readFile(join(state, name), "utf8")).version,
+        });
+        if (mode !== "lost" || next) return child;
+        const { emit } = child;
+        child.emit = (event, ...args) =>
+          event === "message" && args[0]?.type === "cake:started"
+            ? true
+            : emit.call(child, event, ...args);
+        return child;
+      },
+    });
+    expect(await cake.done).toBe(0);
+    return launches.map(({ directory }) => (directory === updated ? "update" : "previous"));
+  };
+  const saved = async () => ({
+    versions: await Promise.all(
+      ["application.json", "session-families.json"].map(
+        async (name) => JSON.parse(await readFile(join(state, name), "utf8")).version,
+      ),
     ),
-  );
+    journals: (await readdir(state)).filter((file) => file.endsWith(".journal")).length,
+  });
+
+  const started = await start(checkout);
+  const afterUpdate = await saved();
+  const chosen = await installedUpdate({ root: checkout, output, builds });
+  const [next] = await start(chosen ?? checkout, true);
   return {
-    started: launches.map(({ directory }) => directory),
+    started,
+    afterUpdate,
+    next,
+    afterNext: await saved(),
     results: (await readFile(join(root, "results.jsonl"), "utf8"))
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line)),
-    versions,
-    journals: (await readdir(state)).filter((file) => file.endsWith(".journal")).length,
   };
 }
 
-const trialTurns = ["trial-0", "trial-1", "trial-2"];
+const turns = (...names: string[]) =>
+  names.flatMap((name) => [0, 1, 2].map((index) => `${name}-${index}`));
+const whole = { versions: [12, 13], journals: 0 };
+const journaled = { versions: [13, 14], journals: 2 };
 
-it.each(["exit", "kill"] as const)(
+it.each([
+  ["exit", ["trial"]],
+  ["kill", ["trial"]],
+  // The build worked, and the launcher never learned about it.
+  ["lost", ["trial", "waiting"]],
+] as const)(
   "returns to a build without journals after a trial that saved records and to-dos (%s)",
-  async (mode) => {
-    const { started, results, versions, journals } = await update(mode);
-    expect(started).toEqual(["/previous", "/update", "/previous"]);
-    expect(results).toEqual([
-      { mode: "previous", turns: [], open: 55, done: 5 },
-      { mode, turns: trialTurns, open: 52 },
-      {
-        mode: "previous",
-        turns: trialTurns,
-        open: 52,
-        done: 8,
-        failure: "The new version stopped while it was starting.",
-      },
-    ]);
-    expect(versions).toEqual([12, 13]);
-    expect(journals).toBe(0);
+  async (mode, names) => {
+    const { started, results, afterUpdate, next } = await update(mode);
+    expect(started).toEqual(["previous", "update", "previous"]);
+    expect(results[0]).toEqual({ mode: "previous", turns: [], open: 55, done: 5 });
+    expect(results.filter((result) => result.mode === "previous").at(1)).toEqual({
+      mode: "previous",
+      turns: turns(...names),
+      open: 55 - names.length * 3,
+      done: 5 + names.length * 3,
+      failure: "The new version stopped while it was starting.",
+    });
+    expect(afterUpdate).toEqual(whole);
+    expect(next).toBe("previous");
   },
   60_000,
 );
 
-it("starts journals once the launcher has accepted the update", async () => {
-  const { started, results, versions, journals } = await update("accept");
-  expect(started).toEqual(["/previous", "/update"]);
+it("starts journals once the update is accepted and the next start uses it", async () => {
+  const { started, afterUpdate, next, afterNext, results } = await update("accept");
+  expect(started).toEqual(["previous", "update"]);
+  expect(afterUpdate).toEqual(journaled);
+  expect(next).toBe("update");
+  expect(afterNext).toEqual(journaled);
   expect(results.at(-1)).toEqual({
-    mode: "accept",
-    turns: [...trialTurns, "accepted-0", "accepted-1", "accepted-2"],
-    open: 49,
+    mode: "next",
+    turns: turns("trial", "settled", "next-settled"),
+    open: 46,
   });
-  expect(versions).toEqual([13, 14]);
-  expect(journals).toBe(2);
+}, 60_000);
+
+it("waits for the next start when the launcher does not answer", async () => {
+  const { started, afterUpdate, next, afterNext } = await update("old launcher");
+  expect(started).toEqual(["previous", "update"]);
+  expect(afterUpdate).toEqual(whole);
+  expect(next).toBe("update");
+  expect(afterNext).toEqual(journaled);
+}, 60_000);
+
+it("starts no journals when the next start would use the previous build", async () => {
+  const { started, afterUpdate, next, results } = await update("not installed");
+  expect(started).toEqual(["previous", "update"]);
+  expect(afterUpdate).toEqual(whole);
+  expect(next).toBe("previous");
+  expect(results.at(-1)).toEqual({
+    mode: "previous",
+    turns: turns("trial", "settled"),
+    open: 49,
+    done: 11,
+  });
 }, 60_000);

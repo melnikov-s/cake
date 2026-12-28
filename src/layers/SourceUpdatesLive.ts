@@ -22,15 +22,15 @@ export interface SourceUpdatesOptions {
   readonly handoff?: unknown;
   readonly failure?: SourceUpdateFailure;
   /** False when the launcher is gone. */
-  readonly send: (
-    message:
-      | { readonly type: "cake:started" }
-      | {
-          readonly type: "cake:restart";
-          readonly directory: string;
-          readonly handoff: typeof Handoff.Type;
-        },
-  ) => boolean;
+  readonly send: (message: {
+    readonly type: "cake:restart";
+    readonly directory: string;
+    readonly handoff: typeof Handoff.Type;
+  }) => boolean;
+  /** Tells the launcher that this build works. False unless it can no longer return to another. */
+  readonly started: () => Promise<boolean>;
+  /** No earlier build will run after this one. */
+  readonly settled: () => void;
   readonly quit: () => void;
   /** Ends this process as a failed start. */
   readonly abandon: (reason: string) => void;
@@ -84,10 +84,13 @@ export const makeSourceUpdatesLive = (options: SourceUpdatesOptions) =>
         else yield* restore.pipe(Effect.forkIn(lifetime));
         yield* recovery.awaitReady();
         if (options.trial) yield* Deferred.await(windowReady);
-        options.send({ type: "cake:started" });
-        yield* builds
-          .keepRunning()
-          .pipe(Effect.catch((error) => Effect.logWarning(error.message, error.details)));
+        const accepted = yield* Effect.promise(options.started);
+        yield* builds.selectRunning().pipe(
+          // Otherwise the next start decides again, with saved data that every build can read.
+          Effect.tap(() => Effect.sync(() => accepted && options.settled())),
+          Effect.andThen(builds.deleteOthers()),
+          Effect.catch((error) => Effect.logWarning(error.message, error.details)),
+        );
         yield* Deferred.succeed(settled, sharing);
       });
 

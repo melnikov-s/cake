@@ -1,14 +1,13 @@
 /* global console, process, setTimeout */
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import { cp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { queueElectronEntrypoint } from "./electron-run-queue.mjs";
-import { superviseCake } from "./source-launcher.mjs";
+import { installedUpdate, superviseCake } from "./source-launcher.mjs";
 
 // Interactive app: never apply the validation run deadline.
 await queueElectronEntrypoint({ timeoutMs: Infinity });
@@ -82,27 +81,6 @@ async function createStableSnapshot(runDirectory) {
   }
 }
 
-const readJson = async (path) => JSON.parse(await readFile(path, "utf8"));
-
-/** The build of the last update, unless `out/` was built from the same commit or a later one. */
-async function installedUpdate() {
-  try {
-    const { directory, commit } = await readJson(join(builds, "installed.json"));
-    if (!existsSync(join(directory, "out", "main", "main.js"))) return undefined;
-    if (!existsSync(join(output, "main", "main.js"))) return directory;
-    const built = await readJson(join(output, "main", "source-build.json"));
-    if (built.commit === commit) return undefined;
-    execFileSync("git", ["merge-base", "--is-ancestor", built.commit, commit], {
-      cwd: root,
-      stdio: "ignore",
-    });
-    return directory;
-  } catch {
-    // Without both commits there is no evidence that the update is newer.
-    return undefined;
-  }
-}
-
 async function createRunDirectory() {
   await stat(join(output, "main", "main.js")).catch(() => {
     throw new Error("Cake has not been built. Run `pnpm build` before `pnpm start`.");
@@ -139,7 +117,7 @@ function spawnCake(directory, launch) {
 }
 
 await removeAbandonedRuns();
-const installed = await installedUpdate();
+const installed = await installedUpdate({ root, output, builds });
 const runDirectory = installed ? undefined : await createRunDirectory();
 try {
   if (runDirectory) await fillRunDirectory(runDirectory);

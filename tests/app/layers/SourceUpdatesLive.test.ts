@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import { Deferred, Effect, Layer, Queue, Stream } from "effect";
+import { Deferred, Effect, Fiber, Layer, Queue, Stream } from "effect";
 import { expect, vi } from "vitest";
 import type { SourceUpdateStatus } from "../../../src/contracts/application/source-update";
 import { DesktopSharingError } from "../../../src/contracts/desktop/desktop-sharing-data";
@@ -23,6 +23,7 @@ const window = 2;
 const setup = Effect.fn("Test.setup")(function* (
   options: Partial<SourceUpdatesOptions> = {},
   resume: DesktopSharing["Service"]["resume"] = () => Effect.void,
+  selection: Effect.Effect<void, SourceBuildError> = Effect.void,
 ) {
   const changes = yield* Queue.unbounded<void>();
   const checkout = { commits: 0 };
@@ -30,10 +31,13 @@ const setup = Effect.fn("Test.setup")(function* (
   const host = {
     trial: false,
     send: vi.fn(() => true),
+    started: vi.fn(async () => true),
+    settled: vi.fn(),
     quit: vi.fn(),
     abandon: vi.fn(),
     ...options,
   };
+  const deleteOthers = vi.fn();
   const context = yield* Layer.build(
     makeSourceUpdatesLive(host).pipe(
       Layer.provide(
@@ -42,7 +46,8 @@ const setup = Effect.fn("Test.setup")(function* (
             newerCommits: () => Effect.sync(() => checkout.commits),
             checkoutChanges: () => Stream.fromQueue(changes),
             build: (onStep) => Effect.andThen(onStep("build"), Deferred.await(built)),
-            keepRunning: () => Effect.void,
+            selectRunning: () => selection,
+            deleteOthers: () => Effect.sync(() => void deleteOthers()),
           }),
           Layer.effect(
             ClientConnections,
@@ -70,6 +75,7 @@ const setup = Effect.fn("Test.setup")(function* (
     updates,
     sharing,
     host,
+    deleteOthers,
     built,
     settle: updates.settle(sharing).pipe(Effect.forkScoped),
     next: Queue.take(seen).pipe(Effect.timeout("2 seconds")),
@@ -89,9 +95,7 @@ it.live("starts ordinary restoration without waiting on a missing network", () =
     });
     yield* settle;
     yield* Deferred.await(started);
-    yield* Effect.promise(() =>
-      vi.waitFor(() => expect(host.send).toHaveBeenCalledWith({ type: "cake:started" })),
-    );
+    yield* Effect.promise(() => vi.waitFor(() => expect(host.started).toHaveBeenCalledOnce()));
   }).pipe(Effect.scoped),
 );
 
@@ -171,11 +175,9 @@ it.live("reports a new build as started once it shares again and shows its windo
     yield* Effect.sleep("20 millis");
     expect(sharing.resume).toHaveBeenCalledWith({ port: 4318, sessions: [] });
     // The page of a browser says nothing about the window.
-    expect(host.send).not.toHaveBeenCalled();
+    expect(host.started).not.toHaveBeenCalled();
     yield* updates.observe(window).pipe(Stream.runHead);
-    yield* Effect.promise(() =>
-      vi.waitFor(() => expect(host.send).toHaveBeenCalledWith({ type: "cake:started" })),
-    );
+    yield* Effect.promise(() => vi.waitFor(() => expect(host.started).toHaveBeenCalledOnce()));
     expect(host.abandon).not.toHaveBeenCalled();
   }).pipe(Effect.scoped),
 );
@@ -191,6 +193,35 @@ it.live("gives up a new build that can't share again, because its user may be aw
     yield* Effect.promise(() =>
       vi.waitFor(() => expect(host.abandon).toHaveBeenCalledWith(expect.stringContaining("Port"))),
     );
-    expect(host.send).not.toHaveBeenCalled();
+    expect(host.started).not.toHaveBeenCalled();
   }).pipe(Effect.scoped),
+);
+
+const notSelected = Effect.fail(new SourceBuildError({ message: "Disk full", details: "" }));
+it.live.each([
+  { accepted: true, selection: Effect.void, settled: 1, deleted: 1 },
+  // The launcher is gone or does not answer: it may still start the previous build.
+  { accepted: false, selection: Effect.void, settled: 0, deleted: 1 },
+  // The next start may choose the previous build, which must also still exist.
+  { accepted: true, selection: notSelected, settled: 0, deleted: 0 },
+])(
+  "is settled only once accepted and selected for the next start ($accepted, $settled)",
+  ({ accepted, selection, settled, deleted }) =>
+    Effect.gen(function* () {
+      const answer = yield* Deferred.make<boolean>();
+      const { updates, host, deleteOthers, sharing } = yield* setup(
+        { trial: true, started: () => Effect.runPromise(Deferred.await(answer)) },
+        undefined,
+        selection,
+      );
+      yield* updates.observe(window).pipe(Stream.runHead);
+      const settling = yield* updates.settle(sharing).pipe(Effect.forkScoped);
+      yield* Effect.sleep("20 millis");
+      expect(host.settled).not.toHaveBeenCalled();
+      expect(deleteOthers).not.toHaveBeenCalled();
+      yield* Deferred.succeed(answer, accepted);
+      yield* Fiber.join(settling);
+      expect(host.settled).toHaveBeenCalledTimes(settled);
+      expect(deleteOthers).toHaveBeenCalledTimes(deleted);
+    }).pipe(Effect.scoped),
 );

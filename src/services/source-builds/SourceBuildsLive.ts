@@ -170,18 +170,38 @@ export const makeSourceBuildsLive = (options: SourceBuildsOptions) =>
         },
       );
 
-      const keepRunning = Effect.fn("SourceBuilds.keepRunning")(
+      const selectRunning = Effect.fn("SourceBuilds.selectRunning")(
         function* () {
           if (!(yield* fileSystem.exists(builds))) return;
-          const updated = path.dirname(running) === builds;
-          if (updated)
+          const installed = path.join(builds, "installed.json");
+          if (path.dirname(running) === builds) {
+            // The build is only minutes old, and naming it is no use if its files get lost.
+            yield* spawner.exitCode(ChildProcess.make("/bin/sync"));
             yield* atomicWriteFile(
               fileSystem,
               path,
-              path.join(builds, "installed.json"),
+              installed,
               JSON.stringify({ directory: running, commit: options.build.commit }),
               (_stage, cause) => cause,
+              { sync: true },
             );
+          } else yield* fileSystem.remove(installed, { force: true });
+          yield* Effect.scoped(
+            Effect.flatMap(fileSystem.open(builds, { flag: "r" }), (handle) => handle.sync),
+          );
+        },
+        Effect.mapError(
+          (cause) =>
+            new SourceBuildError({
+              message: "Cake could not keep this version for its next start.",
+              details: messageOf(cause),
+            }),
+        ),
+      );
+
+      const deleteOthers = Effect.fn("SourceBuilds.deleteOthers")(
+        function* () {
+          if (!(yield* fileSystem.exists(builds))) return;
           for (const name of yield* fileSystem.readDirectory(builds)) {
             const entry = path.join(builds, name);
             if (entry === running || (yield* fileSystem.stat(entry)).type !== "Directory") continue;
@@ -197,6 +217,6 @@ export const makeSourceBuildsLive = (options: SourceBuildsOptions) =>
         ),
       );
 
-      return SourceBuilds.of({ newerCommits, checkoutChanges, build, keepRunning });
+      return SourceBuilds.of({ newerCommits, checkoutChanges, build, selectRunning, deleteOthers });
     }),
   );

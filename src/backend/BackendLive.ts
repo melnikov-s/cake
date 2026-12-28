@@ -155,8 +155,8 @@ export interface BackendLiveOptions {
   /** Tests cannot wait for the shipped limits. */
   readonly processLimits?: ProcessLimits;
   readonly chatCommandSeconds?: number;
-  /** True while a failed update can still return to the previous build. Saved data must stay
-   * readable for that build until then. */
+  /** True while an earlier build may still run after this one. Saved data must stay readable for
+   * that build until then. */
   readonly previousBuildMayReturn?: () => boolean;
   /** Tests replace the shipped built-in integrations. */
   readonly builtinIntegrations?: readonly BuiltinIntegration[];

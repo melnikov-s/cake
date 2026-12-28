@@ -7,7 +7,11 @@ function launcher() {
   const starts: {
     directory: string;
     launch: CakeLaunch;
-    process: EventEmitter & { stderr: EventEmitter; kill: (signal: string) => void };
+    process: EventEmitter & {
+      stderr: EventEmitter;
+      kill: (signal: string) => void;
+      send: (message: { readonly type: string }) => void;
+    };
   }[] = [];
   const cake = superviseCake({
     directory: "/first",
@@ -17,6 +21,7 @@ function launcher() {
       const process = Object.assign(new EventEmitter(), {
         stderr: new EventEmitter(),
         kill: vi.fn((signal: string) => void process.emit("exit", null, signal)),
+        send: vi.fn(),
       });
       starts.push({ directory, launch, process });
       return process;
@@ -64,7 +69,13 @@ it("starts the next build with what Cake handed over, and keeps it once it has s
     directory: "/second",
     launch: { trial: true, handoff: { sharing: { port: 1 } } },
   });
+  expect(latest().launch.acknowledges).toBe(true);
+  expect(latest().process.send).not.toHaveBeenCalled();
   latest().process.emit("message", { type: "cake:started" });
+  expect(latest().process.send).toHaveBeenCalledWith(
+    { type: "cake:accepted" },
+    expect.any(Function),
+  );
   await vi.advanceTimersByTimeAsync(5_000);
   expect(latest().process.kill).not.toHaveBeenCalled();
   // A crash later on is not a failed update.
@@ -134,4 +145,18 @@ it("still restarts after the user kept Cake open when the terminal asked it to s
   stop("SIGINT");
   await restart("/second");
   expect(latest().directory).toBe("/second");
+});
+
+it("does not accept a build which it already gave up", async () => {
+  const { restart, latest } = launcher();
+  await restart("/second");
+  const { process } = latest();
+  vi.mocked(process.kill).mockImplementation(() => {});
+  await vi.advanceTimersByTimeAsync(1_000);
+  // Sent just before the signal arrived.
+  process.emit("message", { type: "cake:started" });
+  process.emit("exit", null, "SIGKILL");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(process.send).not.toHaveBeenCalled();
+  expect(latest()).toMatchObject({ directory: "/first", launch: { trial: false } });
 });

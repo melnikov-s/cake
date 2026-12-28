@@ -161,11 +161,35 @@ it.live("keeps the running update for the next start and deletes the others", ()
     const running = join(builds, "new");
     mkdirSync(join(builds, "old/node_modules"), { recursive: true });
     mkdirSync(running);
-    yield* withBuilds((service) => service.keepRunning(), head, running);
+    yield* withBuilds((service) => service.selectRunning(), head, running);
+    expect(existsSync(join(builds, "old"))).toBe(true);
+    yield* withBuilds((service) => service.deleteOthers(), head, running);
     expect(readdirSync(builds).sort()).toEqual(["installed.json", basename(running)].sort());
     expect(JSON.parse(readFileSync(join(builds, "installed.json"), "utf8"))).toEqual({
       directory: running,
       commit: head,
     });
+  }),
+);
+
+it.live("fails when it can't name the running update for the next start", () =>
+  Effect.gen(function* () {
+    const running = join(builds, "new");
+    mkdirSync(running, { recursive: true });
+    mkdirSync(join(builds, "installed.json"));
+    const error = yield* withBuilds((service) => service.selectRunning(), undefined, running).pipe(
+      Effect.flip,
+    );
+    expect(error.message).toContain("could not keep this version");
+    expect(readdirSync(builds).sort()).toEqual(["installed.json", "new"]);
+  }),
+);
+
+it.live("no longer names an update when Cake runs from the checkout's own build", () =>
+  Effect.gen(function* () {
+    mkdirSync(builds);
+    writeFileSync(join(builds, "installed.json"), "{}");
+    yield* withBuilds((service) => service.selectRunning());
+    expect(readdirSync(builds)).toEqual([]);
   }),
 );
