@@ -284,7 +284,7 @@ export const windowControlDefinitions = {
       summary: "Launch independent Project Session",
       guidance: [
         sessionPurposeCreationGuidance,
-        'Owning Project Chat only: set landingHold: "agent-review" with worktreeName for review you will manage before landing. Use reply or notification. Never use for a human decision or blocker. After review, sessions.release-review {sessionId}, then request fresh validation and readiness.',
+        'Owning Project Chat only: set landingHold: "agent-review" with worktreeName for review you will manage before landing, because of a specific substantial risk. Use reply or notification. Never use for a human decision or blocker. After review, sessions.release-review {sessionId}, then request fresh readiness; unchanged, already validated work needs no repeated checks.',
         'Default for implementation/code changes ("do work"): create a fresh independent Project Session with its own scoped task and Cake-managed worktree, never sessions.fork or family children. workspacePath must be an authorized registered Project root; Project Chat targets only its own project. Pass worktreeName and a focused initialPrompt with meaningful context, constraints, relevant findings and acceptance checks; fresh sessions do not inherit conversation history.',
         "Not for investigation: use subagents.start, also with a requested different model, then hand off findings here.",
         "Pass todoId for work on an existing outcome, the same ID from investigation to implementation/review, or newTodo: true for new work. Session-completed work reopens for the new wave, Human Done stays closed.",

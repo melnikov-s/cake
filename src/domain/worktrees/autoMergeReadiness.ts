@@ -231,7 +231,7 @@ export const report = Effect.fn("AutoMerge.reportReadiness")(function* (
     return {
       eligible: false as const,
       reason:
-        "Project Chat has automatic landing on hold for agent review. After release, validate and declare fresh readiness in a new turn.",
+        "Project Chat has automatic landing on hold for agent review. After release, declare fresh readiness in a new turn. Checks that passed on the unchanged HEAD still count; check only later changes.",
     };
   const record = (yield* (yield* ManagedWorktrees).records()).find(
     (item) => item.worktreePath === target.workingDirectory,

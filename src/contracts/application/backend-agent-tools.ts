@@ -215,7 +215,7 @@ const definitions = [
       topic: "sessions",
       summary: "Release your Project Chat's agent review hold",
       guidance: [
-        "Only after completing the review. Does not merge, resolve, wake the worker or confer readiness. Send a new request for validation and fresh readiness.",
+        "Only after completing the review. Does not merge, resolve, wake the worker or confer readiness. Send a new request for fresh readiness; unchanged, already validated work needs no repeated checks.",
       ],
     },
   },

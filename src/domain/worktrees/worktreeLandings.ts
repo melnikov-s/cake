@@ -483,7 +483,7 @@ const performLanding: (
       conflictFiles: undefined,
     }));
     yield* automatic.revalidate(
-      `Cake cleanly rebased this worktree onto ${status.targetBranch}. HEAD is now ${outcome.commit}; the target branch has not been changed. Review the rebased changes and rerun task-scoped checks against the final HEAD.`,
+      `Cake cleanly rebased this worktree onto ${status.targetBranch}. HEAD is now ${outcome.commit}; the target branch has not been changed. Both sides changed some of the same files, or Cake could not compare them. Review those files and repeat only the checks for them against the final HEAD.`,
       "clean-rebase",
     );
     yield* update(operation.workspacePath, operation.operationId, (current) => ({
