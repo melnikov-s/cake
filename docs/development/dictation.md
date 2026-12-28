@@ -2,9 +2,9 @@
 
 A Cake text field has dictation only if it asks for it with `dictation`. Pass it when the
 text goes to a model as a message or prompt: chat composers, annotation and screenshot
-comments, queued and scheduled messages, answers to an agent's questions, automation
-prompts, the focus of a branch summary and a review's output prompt. Everything else has
-none: all of Settings, including instructions, and searches, names, paths, addresses,
+comments, queued and scheduled messages, answers to an agent's questions, the note to
+sessions sent back from the merge queue, automation prompts, the focus of a branch summary
+and a review's output prompt. Everything else has none: all of Settings, including instructions, and searches, names, paths, addresses,
 numbers and keys. **Try dictation** in Settings is the exception, because it tests the
 microphone. Password and other non-text input types never have it. A dialog that opens by
 itself uses `dictation="click"`: it listens after a click, not when it is focused
