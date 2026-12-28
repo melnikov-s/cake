@@ -188,7 +188,6 @@ test("committed dictation undoes as one edit and cannot be recovered after Send"
     const { root, configure, launch } = await dictationFixture({
       dictationEnabled: true,
       voiceSend: true,
-      silentOutput: true,
       providerUrl: server.baseUrl,
     });
     try {

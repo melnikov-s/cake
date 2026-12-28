@@ -1,28 +1,12 @@
 import { chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { Page } from "@playwright/test";
 import { _electron as electron } from "../../../scripts/queued-electron.mjs";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import { cakeWorkspaceSessionDirectory } from "../../../src/services/pi/runtime/session-discovery";
 import { store, windowStateChildren, windowStateDocument } from "../../fixtures/window-state";
 
 const repositoryRoot = resolve(import.meta.dirname, "../../..");
-
-/** Use Chromium's silent render clock in isolated composer tests. A hardware sink can
- * report a running AudioContext yet deliver no frames when Electron is in the background.
- * The fake input device, real audio worklet and recognition RPC remain in the path. */
-async function useSilentAudioOutput(page: Page) {
-  await page.evaluate(() => {
-    const NativeContext = window.AudioContext;
-    window.AudioContext = class extends NativeContext {
-      constructor(options?: AudioContextOptions) {
-        const silentOptions = { ...options, sinkId: { type: "none" } };
-        super(silentOptions);
-      }
-    };
-  });
-}
 
 /** Isolated profile with fake native dictation assets and a scriptable external recognizer. */
 export async function dictationFixture(
@@ -35,7 +19,6 @@ export async function dictationFixture(
     providerUrl?: string;
     utilityModel?: boolean;
     theme?: "dark" | "light";
-    silentOutput?: boolean;
     coldSession?: boolean;
   } = {},
 ) {
@@ -290,14 +273,6 @@ const reply = value => process.stdout.write(JSON.stringify(value) + '\\n');
             voices: [{ id: "me", name: "My voice", embedding: Array(256).fill(1 / 16) }],
           }),
         );
-    }
-    if (options.silentOutput) {
-      try {
-        await useSilentAudioOutput(await application.firstWindow());
-      } catch (error) {
-        await application.close();
-        throw error;
-      }
     }
     return application;
   };

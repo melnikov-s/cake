@@ -158,7 +158,6 @@ for (const [kind, method, enabled, succeeds] of [
       dictationEnabled: kind !== "typed",
       providerUrl: server.baseUrl,
       utilityModel: true,
-      silentOutput: true,
       theme: kind === "typed" ? "light" : "dark",
     });
     try {

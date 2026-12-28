@@ -59,7 +59,6 @@ test("Enter acknowledges filtered speech immediately and keeps the draft on fail
   const { root, model, configure, launch } = await dictationFixture({
     dictationEnabled: true,
     myVoice: true,
-    silentOutput: true,
   });
   await configure({ ready: true, speech: true, hold: true });
   const application = await launch();
@@ -97,7 +96,6 @@ test("adds an allowed sample in settings without losing the chat draft", async (
   const { root, configure, launch } = await dictationFixture({
     dictationEnabled: true,
     myVoice: true,
-    silentOutput: true,
   });
   try {
     const application = await launch();

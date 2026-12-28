@@ -17,6 +17,10 @@ export const _electron = {
    *
    * Every launch stays in the background: it cannot show or focus a window. `foreground` lifts
    * that for a test of native focus, and only when the user allowed it for this run.
+   *
+   * Launches play no sound. Dictation runs on the clock of the audio output, and with the lid
+   * closed the Mac's speakers report running but never advance it. Without an output device,
+   * Chromium uses its own clock.
    */
   async launch({ alongsideCurrentApplication = false, foreground = false, ...options } = {}) {
     if (foreground && process.env.CAKE_ELECTRON_FOREGROUND_TESTS !== "1")
@@ -32,7 +36,7 @@ export const _electron = {
     const preload = foreground || options.executablePath ? [] : ["-r", background];
     return playwrightElectron.launch({
       ...options,
-      args: [...preload, ...(options.args ?? [])],
+      args: [...preload, ...(options.args ?? []), "--disable-audio-output"],
       executablePath,
       env: {
         ...(options.env ?? process.env),

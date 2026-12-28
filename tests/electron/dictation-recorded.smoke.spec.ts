@@ -62,7 +62,7 @@ for (const filtered of [false, true]) {
     );
     if (!helper || !model || !librispeech) throw new Error("Missing native test fixtures");
     test.setTimeout(120_000);
-    const fixture = await dictationFixture({ silentOutput: true });
+    const fixture = await dictationFixture();
     try {
       const { pcm, enrollment } = await fixturePCM(fixture.root, librispeech);
       let application = await fixture.launch({ helper, model });
