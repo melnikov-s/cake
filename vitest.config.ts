@@ -1,26 +1,10 @@
-import { execFileSync } from "node:child_process";
-import { delimiter, dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { defineConfig } from "vitest/config";
+import { pathWithRealGit } from "./scripts/real-git-path.ts";
 import { standardDecorators } from "./scripts/vite-standard-decorators.ts";
 import { vitestCache } from "./scripts/vitest-cache.ts";
 import QuietReporter from "./scripts/vitest-quiet-reporter.ts";
 import { unitTestProjects } from "./scripts/vitest-unit-projects.ts";
-
-/**
- * On macOS `/usr/bin/git` is a launcher for the real Git, and the system checks it
- * again on every call. The hundreds of calls in these tests keep that check so busy
- * that starting any new program on the computer can take a minute.
- */
-function pathWithRealGit() {
-  const path = process.env.PATH ?? "";
-  if (process.platform !== "darwin") return path;
-  try {
-    const git = execFileSync("xcrun", ["--find", "git"], { encoding: "utf8" }).trim();
-    return `${dirname(git)}${delimiter}${path}`;
-  } catch {
-    return path;
-  }
-}
 
 /** The real backend and window in one jsdom process, on a stand-in for Electron itself. */
 const fullAppProject = {

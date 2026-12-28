@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { defineConfig } from "vitest/config";
+import { pathWithRealGit } from "./scripts/real-git-path.ts";
 import { standardDecorators } from "./scripts/vite-standard-decorators.ts";
 import { vitestCache } from "./scripts/vitest-cache.ts";
 import QuietReporter from "./scripts/vitest-quiet-reporter.ts";
@@ -14,6 +15,7 @@ export default defineConfig({
   test: {
     ...vitestCache(import.meta.dirname),
     include: ["tests/integration/**/*.test.{ts,tsx}"],
+    env: { PATH: pathWithRealGit() },
     globalSetup: ["./tests/integration/global-setup.ts"],
     setupFiles: ["./tests/setup.ts"],
     // Suites launch real backends, browsers and bundlers; CPU-count parallelism
