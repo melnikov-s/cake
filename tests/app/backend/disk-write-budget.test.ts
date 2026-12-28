@@ -41,12 +41,29 @@ const idleBackend = Effect.fn("test.idleBackend")(function* (
       Effect.andThen(Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)))),
       Effect.repeat({ times: count - 1 }),
     );
+  /**
+   * At this speed a read that takes 5 ms looks like one that takes a second, and is logged as
+   * slow. Those lines are not Cake's idle work; any other line is.
+   */
+  const logged = fs.readFileString(join(paths.logs, "server.log")).pipe(
+    Effect.orElseSucceed(() => ""),
+    Effect.map(
+      (text) =>
+        text.split("\n").filter((line) => line && !line.includes('"Slow storage read"')).length,
+    ),
+  );
   return yield* Effect.gen(function* () {
     yield* seconds(20);
     const before = diskWriteLedger.periods().lastDay;
+    const loggedBefore = yield* logged;
     yield* seconds(300);
+    const lines = (yield* logged) - loggedBefore;
     return overBudget(
-      writesBetween(before, diskWriteLedger.periods().lastDay),
+      writesBetween(before, diskWriteLedger.periods().lastDay).map((entry) =>
+        entry.file === "logs/server.log"
+          ? { ...entry, writes: Math.min(entry.writes, lines) }
+          : entry,
+      ),
       { bytes: 64_000, writesPerFile: 3 },
       [],
     );
