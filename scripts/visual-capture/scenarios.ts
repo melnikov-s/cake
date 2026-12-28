@@ -6571,7 +6571,11 @@ const compactReportSourcesScenario: VisualCaptureScenario = {
     const disclosure = cards.first().locator('[data-slot="response-disclosure"]');
     await disclosure.click();
     await expect(cards.first().getByText(/Installed the manual post-mortem skill/)).toBeVisible();
-    await expect(cards.first().locator('[data-slot="message-action-clearance"]')).toHaveCount(1);
+    // The header holds the open card's actions, so no row above it moves the header.
+    await expect(cards.first().locator('[data-slot="message-action-clearance"]')).toHaveCount(0);
+    await expect(cards.first().locator('[data-slot="session-message-actions-room"]')).toHaveCount(
+      1,
+    );
     if (state !== "expanded") await disclosure.click();
     if (state === "keyboard") {
       // Plain Tab is Cake's writing shortcut; Shift+Tab traverses native controls.
