@@ -32,7 +32,6 @@ import {
 } from "../../../src/services/storage/RuntimeRecoveryStorage";
 import { ReviewStorage } from "../../../src/services/storage/ReviewStorage";
 import { ScheduledMessageStorage } from "../../../src/services/storage/ScheduledMessageStorage";
-import { RuntimeRecoveryStorage } from "../../../src/services/storage/RuntimeRecoveryStorage";
 import type { ProjectSessionArchiveMetadata } from "../../../src/services/storage/SessionArchiveStorage";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import { WorktreeLandingCoordinatorLive } from "../../../src/services/worktrees/WorktreeLandingCoordinator";
