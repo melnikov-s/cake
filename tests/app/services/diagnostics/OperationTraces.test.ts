@@ -322,6 +322,8 @@ it("accepts only fixed forms from a browser", () => {
     { error: { type: "Error", hint: "x".repeat(61) } },
     { request: "a sentence" },
     { action: "click Buy milk" },
+    { sessionId: "a sentence" },
+    { partId: "x".repeat(161) },
     { trace: "../../etc" },
     { started: Array.from({ length: 9 }, () => "a.b") },
     { agoMs: -1 },

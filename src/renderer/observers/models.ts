@@ -4,6 +4,7 @@ import {
   CAKE_CHAT_SESSION_ID,
   isRetiredSideChat,
 } from "../../contracts/cake-chats/cake-chat-identity";
+import { reportConversationProblem } from "../diagnostics/conversation-problems";
 import { rendererStartupTiming } from "../lib/startup-timing";
 import { batch, effect as reactiveEffect, reaction, untracked, type Model } from "r-state-tree";
 import type {
@@ -119,6 +120,11 @@ interface ModelObservation {
   readonly replacementGroup?: string;
   readonly clear?: () => void;
   readonly failed?: (error: unknown) => void;
+  /**
+   * Receives an update that could not be applied, and the stream goes on. Only for a stream in
+   * which each update stands by itself and a later snapshot corrects whatever was missed.
+   */
+  readonly rejected?: (error: unknown) => void;
   /** An expected, final answer that the conversation itself shows: no retry, log or toast. */
   readonly refused?: (error: unknown) => boolean;
 }
@@ -237,7 +243,13 @@ export const createModelObserver = (
     const cancel = runtime.observe(
       stream,
       (value) => {
-        if (!stopped) apply(value);
+        if (stopped) return;
+        try {
+          apply(value);
+        } catch (error) {
+          if (!options.rejected) throw error;
+          options.rejected(error);
+        }
       },
       {
         onStopped: (error) => {
@@ -370,6 +382,13 @@ export const createModelObserver = (
       },
       failed: (error) => {
         model.observationError = failureMessage(error);
+      },
+      rejected: (cause) => {
+        const error = cause instanceof Error ? cause : new Error(String(cause));
+        // It stays until a snapshot applies, so the same failure is reported once until then.
+        if (model.observationError === error.message) return;
+        model.observationError = error.message;
+        reportConversationProblem(error, { sessionId: model.sessionId });
       },
     });
 

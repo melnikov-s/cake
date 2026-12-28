@@ -37,6 +37,9 @@ where a session group with more than 40 sessions ends, with "Show more" above th
 `paused` with Auto-merge off, and `collapsed`. A running batch takes all waiting work, so it renders the real list and Stores over made-up backend
 updates instead of a seeded backend.
 
+`chat-item-errors` shows a Project Chat with two items that could not be shown, one with its details open. It
+renders the real chat the same way, because Cake's own projections never produce such items.
+
 `automation-list`, `workboard-list`, `artifact-library`, `activity-history` and `mcp-project-servers` seed realistic
 lists: long titles, every state, failures and a second page. Use them to compare list layouts.
 

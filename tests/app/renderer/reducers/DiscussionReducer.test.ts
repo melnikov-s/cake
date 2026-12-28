@@ -97,17 +97,17 @@ describe("Discussion projection identity and transport validation", () => {
     sidecar[Symbol.dispose]();
   });
 
-  it("validates every catalog row before mutating the collection", () => {
-    const session = DiscussionCatalog.create({ sessionId: "session" });
-    expect(() =>
-      applyDiscussionCatalogUpdate(session, "session", {
-        _tag: "Snapshot",
-        revision: 1,
-        parentSessionId: "session",
-        threads: [thread("valid"), { ...thread("invalid"), parts: [{ kind: "nonsense" }] }],
-      }),
-    ).toThrow();
-    expect(session.threads).toHaveLength(0);
-    session[Symbol.dispose]();
+  it("keeps every side chat when one row has an unreadable preview item", () => {
+    using session = DiscussionCatalog.create({ sessionId: "session" });
+    applyDiscussionCatalogUpdate(session, "session", {
+      _tag: "Snapshot",
+      revision: 1,
+      parentSessionId: "session",
+      threads: [thread("valid"), { ...thread("damaged"), parts: [{ kind: "nonsense" }] }],
+    });
+    expect(session.threads.map(({ id }) => id)).toEqual(["valid", "damaged"]);
+    expect(session.threads[1]!.parts.map((part) => part.value)).toMatchObject([
+      { kind: "notice", itemError: true, detail: expect.stringContaining("nonsense") },
+    ]);
   });
 });

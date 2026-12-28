@@ -83,3 +83,10 @@ it("lets an unloaded session go without its models and find them again", () => {
   publish("first", listed);
   expect(session("first").modelOptions).toBe(modelOptions);
 });
+
+it("offers a model once when an integration lists it twice, and still loads the chat", () => {
+  const { projection, publish, names } = setup();
+  using _projection = projection;
+  publish("first", [listed[0]!, listed[1]!, { ...listed[0]!, name: "Again" }]);
+  expect(names("first")).toEqual(["GPT-5", "Other"]);
+});

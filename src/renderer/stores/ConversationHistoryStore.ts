@@ -5,6 +5,7 @@ import type { ProjectTodo } from "../../contracts/projects/project-todos";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import { todoMessageMatches } from "../lib/todo-message-matches";
 import { describeError } from "../lib/error-details";
+import { readableParts } from "../reducers/readableParts";
 
 /** Window-local paging workflow. Pi owns disk originals; Conversation owns their
  * transient projection. One request at a time; disposal cancels reads, never model runs. */
@@ -131,11 +132,13 @@ export class ConversationHistoryStore extends Store<{
       generation === this.generation &&
       model === this.props.model &&
       (!todos || cursor === this.nextCursor);
-    const read = (key: string) =>
-      ClientContext.consume(this)!.sessionChats.history(
+    const read = async (key: string) => {
+      const page = await ClientContext.consume(this)!.sessionChats.history(
         { sessionId: model.sessionId, cursor: key },
         { signal },
       );
+      return { ...page, parts: readableParts(page.parts, model.sessionId) };
+    };
     while (next !== undefined) {
       if (!current()) return;
       const key: string = next;

@@ -10,6 +10,7 @@ import type { Conversation } from "../models/Conversation";
 import type { ModelOption } from "../models/ModelOption";
 import { ModelOptionCatalog } from "../models/ModelOptionCatalog";
 import { RootProjection } from "../models/RootProjection";
+import { withoutRepeats } from "./readableParts";
 
 const sameRecords = Schema.toEquivalence(Schema.Array(modelOptionSchema));
 
@@ -41,11 +42,11 @@ export function applyModelOptions(
     ),
   );
   if (current && !inUse.has(current)) {
-    updateCatalog(current, records, integration);
+    updateCatalog(current, records, integration, session.sessionId);
     return;
   }
   const catalog = ModelOptionCatalog.create({ id: crypto.randomUUID() });
-  updateCatalog(catalog, records, integration);
+  updateCatalog(catalog, records, integration, session.sessionId);
   root.modelCatalogs.push(catalog);
   session.modelCatalog = catalog;
   // Sessions that closed or moved on leave their former catalog behind.
@@ -59,8 +60,14 @@ function updateCatalog(
   catalog: ModelOptionCatalog,
   records: readonly ModelOptionRecord[],
   integration: string | undefined,
+  sessionId: string,
 ) {
-  const options = records.map((record): Snapshot<ModelOption> => {
+  const distinct = withoutRepeats(
+    records,
+    (record) => modelOptionKey(record, integration),
+    sessionId,
+  );
+  const options = distinct.map((record): Snapshot<ModelOption> => {
     const {
       provider,
       id,

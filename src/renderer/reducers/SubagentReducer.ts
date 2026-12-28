@@ -5,8 +5,9 @@ import type {
   SubagentMetadata,
   SubagentWorkerTarget,
 } from "../../contracts/subagents/subagent-data";
-import { sessionUsageSchema, uiPartSchema } from "../../contracts/conversations/session-contract";
+import { sessionUsageSchema } from "../../contracts/conversations/session-contract";
 import type { SubagentCatalog } from "../models/SubagentCatalog";
+import { readableParts } from "./readableParts";
 
 export function applySubagentMetadata(
   model: SubagentCatalog,
@@ -38,7 +39,7 @@ export function applyWorkerTranscript(
   )
     throw new Error(`Subagent transcript identity collision: ${parentSessionId}/${handleId}`);
   const transcript = activity && {
-    parts: activity.parts.map((part) => Schema.decodeUnknownSync(uiPartSchema)(part)),
+    parts: readableParts(activity.parts, handleId),
     usage:
       activity.usage === undefined
         ? undefined

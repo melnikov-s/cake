@@ -7,7 +7,7 @@ const RETRY_MS = 5_000;
 const SAME_PROBLEM_MS = 60_000;
 const MAX_KNOWN = 100;
 
-type Problem = Pick<ClientReport, "kind" | "request" | "failure">;
+type Problem = Pick<ClientReport, "kind" | "request" | "failure" | "sessionId" | "partId">;
 type Waiting = Omit<ClientReport, "agoMs"> & { readonly at: number };
 /** False when there is no connection to send it over. */
 type Send = (report: ClientReport) => Promise<boolean>;

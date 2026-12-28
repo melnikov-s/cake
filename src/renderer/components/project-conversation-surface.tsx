@@ -33,14 +33,13 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
   const settings = root.settingsStore;
   const projectChatProps = (paneSession: ProjectSessionStore) => {
     const temporary = store.sessionRegistry.pendingSessions.isTemporary(paneSession.sessionId);
+    // The chat itself shows why its messages could not be loaded.
     const paneError =
       store.contextError(paneSession.sessionId) ??
       (paneSession.workspacePath === projectOpen.projectPath && projectOpen.error
         ? { message: projectOpen.error, details: projectOpen.errorDetails }
-        : undefined) ??
-      (paneSession.model.observationError
-        ? { message: paneSession.model.observationError, details: undefined }
         : undefined);
+    const unreadable = paneSession.model.observationError !== undefined;
     const errorMessage =
       paneError?.message ??
       paneSession.conversationSessionStore.composerStore.error ??
@@ -62,7 +61,7 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
           store.openingSession?.sourceSessionId === paneSession.sessionId
             ? store.openingSession.sessionId
             : undefined,
-        ready: paneSession.hydrated || temporary || Boolean(paneError),
+        ready: paneSession.hydrated || temporary || Boolean(paneError) || unreadable,
       },
       transcriptBehavior: projectTranscriptBehaviorFor(root, paneSession),
       empty: paneSession.hydrated ? (
@@ -81,7 +80,7 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
           message={paneError.message}
           details={paneError.details}
         />
-      ) : root.props.browserHost ? null : (
+      ) : root.props.browserHost || unreadable ? null : (
         <LoadingState label="Opening session" />
       ),
       error:

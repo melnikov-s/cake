@@ -3,6 +3,7 @@ import { createBackgroundWorkScenario } from "./background-work";
 import { createTodoRecommendationScenario } from "./todo-recommendation";
 import { createIncomingMessagesScenario } from "./incoming-messages";
 import { createSessionWaitsScenario } from "./session-waits";
+import { createChatItemErrorsScenario } from "./chat-item-errors";
 import { createIncomingMessageProposalsScenario } from "./incoming-message-proposals";
 import { createSessionOutcomesScenario } from "./session-outcomes";
 import { createWorkspacePanelGeometryScenario } from "./workspace-panel-geometry";
@@ -10937,6 +10938,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   queuedAgentPromptsScenario,
   createIncomingMessagesScenario(cakeChatScenario),
   createSessionWaitsScenario(cakeChatScenario),
+  createChatItemErrorsScenario(cakeChatScenario),
   createBackgroundWorkScenario(cakeChatScenario),
   backgroundTurnScenario,
   createTodoRecommendationScenario(cakeChatScenario),

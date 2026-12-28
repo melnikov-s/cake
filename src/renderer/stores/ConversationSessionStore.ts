@@ -502,6 +502,11 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
     const message = this.composerStore.error ?? this.configurationStore.error ?? fallback?.message;
     const details =
       this.composerStore.errorDetails ?? this.configurationStore.errorDetails ?? fallback?.details;
+    if (message === undefined && this.model.observationError)
+      return {
+        title: this.model.uiParts.length ? "This chat is not up to date" : "Could not open chat",
+        message: this.model.observationError,
+      };
     return { message, details };
   }
 

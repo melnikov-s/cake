@@ -38,6 +38,8 @@ import { SkillMessage } from "./skill-message";
 import { SourceAttachment } from "./source-attachment";
 import { WidgetItemAttachment } from "./widget-item-attachment";
 import { SessionMessage } from "./session-message";
+import { TranscriptItemBoundary } from "./transcript-item-boundary";
+import { TranscriptItemError } from "./transcript-item-error";
 import { parseSessionLink } from "../../contracts/conversations/message-reference";
 import { subagentTaskTitle } from "../../contracts/subagents/subagent-presentation";
 import { parseSubagentLink, subagentLink } from "../../contracts/subagents/subagent-reference";
@@ -487,6 +489,8 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
         onOpenSourceLocation={behavior.openSourceLocation}
       />
     );
+  if (part.itemError)
+    return <TranscriptItemError title={part.title} details={part.detail ?? part.title} />;
   return (
     <RetryNotice
       part={part}
@@ -558,25 +562,29 @@ export const TranscriptPart = observer(function TranscriptPart(props: {
         data-pending-incoming={props.part.pendingIncoming || undefined}
         aria-label={props.part.pendingIncoming ? "Pending incoming update" : undefined}
       >
-        <TranscriptPartContent {...props} part={part} />
+        <TranscriptItemBoundary sessionId={behavior.store.id} part={part}>
+          <TranscriptPartContent {...props} part={part} />
+        </TranscriptItemBoundary>
         {attachedSources.length > 0 && (
-          <div className="grid min-w-0 gap-2">
-            {attachedSources.map((source) => (
-              <SessionMessage
-                key={source.props.reference}
-                source={messageSourceIdentity(source.props.reference!, behavior)}
-                sources={[source]}
-                todo={
-                  behavior.hideTodoAssociations
-                    ? undefined
-                    : {
-                        origin: referenceTodoOrigin(source.props.reference!),
-                        todos: behavior.todos,
-                      }
-                }
-              />
-            ))}
-          </div>
+          <TranscriptItemBoundary sessionId={behavior.store.id} part={part}>
+            <div className="grid min-w-0 gap-2">
+              {attachedSources.map((source) => (
+                <SessionMessage
+                  key={source.props.reference}
+                  source={messageSourceIdentity(source.props.reference!, behavior)}
+                  sources={[source]}
+                  todo={
+                    behavior.hideTodoAssociations
+                      ? undefined
+                      : {
+                          origin: referenceTodoOrigin(source.props.reference!),
+                          todos: behavior.todos,
+                        }
+                  }
+                />
+              ))}
+            </div>
+          </TranscriptItemBoundary>
         )}
       </div>
     </InlineArtifactContext>

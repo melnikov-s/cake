@@ -8,6 +8,7 @@ import { BackgroundWorkRow } from "./background-work";
 import { ActivityGroup } from "./work-log-activity-group";
 import { ReviewRunMessage } from "./chat-transcript-elements";
 import { TranscriptPart } from "./chat-transcript-part";
+import { TranscriptItemBoundary } from "./transcript-item-boundary";
 import type { CanonicalTranscriptBehavior } from "./chat-message";
 import {
   transcriptAnchorId,
@@ -100,50 +101,52 @@ export const ChatTranscriptItem = memo(
           hidden={taskSection && !taskSection.expanded}
           className="col-start-1 row-start-2 min-w-0"
         >
-          {taskSection && !taskSection.expanded ? null : item.kind === "history-divider" ? (
-            <div
-              data-slot="history-divider"
-              role="separator"
-              className="border-t border-border/65"
-            />
-          ) : item.kind === "background-work" ? (
-            <BackgroundWorkRow
-              work={item}
-              behavior={behavior}
-              renderItem={(inner, innerIndex) => (
-                <ChatTranscriptItem
-                  key={inner.id}
-                  itemKey={inner.id}
-                  item={inner}
-                  index={innerIndex}
-                  arriving={false}
-                  errorFollowsUser={false}
-                  selected={
-                    containsSelection &&
-                    transcriptItemParts(inner).some(
-                      ({ id }) => id === behavior.store.transcriptInteraction.selectedMessageId,
-                    )
-                  }
-                  behavior={behavior}
-                  loadingStartedAt={undefined}
-                />
-              )}
-            />
-          ) : item.kind === "activity-group" ? (
-            <ActivityGroup groupId={item.id} parts={item.parts} behavior={behavior} />
-          ) : item.kind === "context-group" ? (
-            <div className="flex flex-wrap items-start gap-2" data-slot="context-group">
-              {item.parts.map((part) => (
-                <TranscriptPart key={part.id} part={part} behavior={behavior} />
-              ))}
-            </div>
-          ) : item.kind === "loading-state" ? (
-            <LoadingState startedAt={loadingStartedAt} />
-          ) : item.kind === "review-run" ? (
-            <ReviewRunMessage run={item} onOpen={behavior.onOpenReviewRun} />
-          ) : (
-            <TranscriptPart part={item} userContent={item.userContent} behavior={behavior} />
-          )}
+          <TranscriptItemBoundary sessionId={behavior.store.id} part={item}>
+            {taskSection && !taskSection.expanded ? null : item.kind === "history-divider" ? (
+              <div
+                data-slot="history-divider"
+                role="separator"
+                className="border-t border-border/65"
+              />
+            ) : item.kind === "background-work" ? (
+              <BackgroundWorkRow
+                work={item}
+                behavior={behavior}
+                renderItem={(inner, innerIndex) => (
+                  <ChatTranscriptItem
+                    key={inner.id}
+                    itemKey={inner.id}
+                    item={inner}
+                    index={innerIndex}
+                    arriving={false}
+                    errorFollowsUser={false}
+                    selected={
+                      containsSelection &&
+                      transcriptItemParts(inner).some(
+                        ({ id }) => id === behavior.store.transcriptInteraction.selectedMessageId,
+                      )
+                    }
+                    behavior={behavior}
+                    loadingStartedAt={undefined}
+                  />
+                )}
+              />
+            ) : item.kind === "activity-group" ? (
+              <ActivityGroup groupId={item.id} parts={item.parts} behavior={behavior} />
+            ) : item.kind === "context-group" ? (
+              <div className="flex flex-wrap items-start gap-2" data-slot="context-group">
+                {item.parts.map((part) => (
+                  <TranscriptPart key={part.id} part={part} behavior={behavior} />
+                ))}
+              </div>
+            ) : item.kind === "loading-state" ? (
+              <LoadingState startedAt={loadingStartedAt} />
+            ) : item.kind === "review-run" ? (
+              <ReviewRunMessage run={item} onOpen={behavior.onOpenReviewRun} />
+            ) : (
+              <TranscriptPart part={item} userContent={item.userContent} behavior={behavior} />
+            )}
+          </TranscriptItemBoundary>
         </div>
       </div>
     );

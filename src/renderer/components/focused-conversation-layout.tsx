@@ -4,6 +4,8 @@ import { LoadingState } from "@/components/ui/loading-state";
 import { SessionChatHomeButton } from "./session-chat-home-button";
 import { WorkspaceActions, WorkspaceChromeContext, WorkspaceHeader } from "./ui/workspace-header";
 import { cn } from "@/lib/utils";
+import { ConversationErrorBoundary } from "./conversation-error-boundary";
+import { ConversationViewError } from "./conversation-view-error";
 import type { SessionLayoutStore } from "../stores/SessionLayoutStore";
 import {
   FocusedConversationPane,
@@ -28,6 +30,29 @@ interface FocusedConversationLayoutProps<T extends PrimarySessionStore> {
 }
 
 export const FocusedConversationLayout = observer(function FocusedConversationLayout<
+  T extends PrimarySessionStore,
+>(props: FocusedConversationLayoutProps<T>) {
+  const sessionId = props.store.focusedSessionId;
+  if (!sessionId) return null;
+  return (
+    <ConversationErrorBoundary
+      sessionId={sessionId}
+      version={sessionId}
+      fallback={(error, retry) => (
+        <ConversationViewError
+          title="This chat could not be shown"
+          error={error}
+          sessionId={sessionId}
+          onRetry={retry}
+        />
+      )}
+    >
+      <FocusedConversationView {...props} />
+    </ConversationErrorBoundary>
+  );
+});
+
+const FocusedConversationView = observer(function FocusedConversationView<
   T extends PrimarySessionStore,
 >({
   store,

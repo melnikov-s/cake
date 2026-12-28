@@ -74,9 +74,9 @@ export const AutomationSessionSurface = observer(function AutomationSessionSurfa
             </Button>
           </div>
         </header>
-        {(session.error || session.model.observationError) && (
+        {session.error && (
           <Callout variant="error" role="alert" className="mx-8 mt-4">
-            {session.error ?? session.model.observationError}
+            {session.error}
           </Callout>
         )}
         <div className="min-h-0 flex-1">

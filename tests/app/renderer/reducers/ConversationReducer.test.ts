@@ -175,30 +175,68 @@ describe("Conversation authority isolation", () => {
     },
   );
 
-  it("names the collection and the ID when a snapshot repeats one, and keeps what was shown", () => {
+  it("shows an error for a repeated part and keeps the first of other repeated entries", () => {
     using model = Conversation.create({ sessionId: "session" });
-    const part = (id: string) => ({ id, kind: "context" as const, title: "Update", text: id });
+    const part = (id: string, text = id) => ({
+      id,
+      kind: "context" as const,
+      title: "Update",
+      text,
+    });
     const entry = { id: "entry", type: "message", preview: "", active: true };
     applyConversationUpdate(model, {
       _tag: "Snapshot",
       revision: 1,
-      snapshot: snapshot([part("shown")]),
+      snapshot: {
+        ...snapshot([
+          part("report", "first"),
+          part("report", "second"),
+          // The ID that the repeated part would get is taken.
+          part("report:repeat-2"),
+          { kind: "context" },
+        ]),
+        tree: [entry, { ...entry, preview: "again" }],
+      },
     });
-    const before = toSnapshot(model);
-    const apply = (changed: Partial<ConversationSnapshot>) => () =>
-      applyConversationUpdate(model, {
-        _tag: "Snapshot",
-        revision: 2,
-        snapshot: { ...snapshot([part("shown")]), ...changed },
-      });
+    expect(model.uiParts.map(({ id, kind }) => [id, kind])).toEqual([
+      ["report", "context"],
+      ["report:repeat-3", "notice"],
+      ["report:repeat-2", "context"],
+      ["unreadable-item-3", "notice"],
+    ]);
+    expect(model.uiParts[1]).toMatchObject({
+      itemError: true,
+      detail: expect.stringContaining("second"),
+    });
+    expect(model.tree.map(({ preview }) => preview)).toEqual([""]);
+  });
 
-    expect(apply({ parts: [part("shown"), part("report"), part("report")] })).toThrow(
-      "Conversation snapshot repeats an ID in parts: session:report",
-    );
-    expect(apply({ tree: [entry, entry] })).toThrow(
-      "Conversation snapshot repeats an ID in tree: session:entry",
-    );
-    expect(toSnapshot(model)).toEqual(before);
+  it("changes nothing that the transcript shows when a snapshot is rejected", () => {
+    using model = Conversation.create({ sessionId: "session" });
+    const text = (id: string) => ({
+      id,
+      entryId: id,
+      kind: "text" as const,
+      role: "user" as const,
+      text: id,
+      status: "complete" as const,
+    });
+    applyConversationSnapshot(model, snapshot([text("2"), text("3")]));
+    model.earlierParts.push(text("1"));
+    applyConversationUpdate(model, {
+      _tag: "Event",
+      revision: 1,
+      event: { _tag: "IncomingUpdated", sessionId: "session", parts: [text("waiting")] },
+    });
+    const shown = model.uiParts;
+    // Without the fault, this one drops the earlier page and admits the waiting message.
+    const next = {
+      ...snapshot([text("9"), text("waiting")]),
+      model: { provider: "openai", id: "gpt", name: "GPT" },
+    };
+    expect(() => applyConversationSnapshot(model, next)).toThrow(/RootProjection/);
+    expect(model.uiParts).toEqual(shown);
+    expect(model.earlierParts.map(({ id }) => id)).toEqual(["1"]);
   });
 
   it("rejects an initial Discussion snapshot whose inner Conversation identity disagrees", () => {

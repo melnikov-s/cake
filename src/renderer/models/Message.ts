@@ -95,6 +95,7 @@ export class Message extends Model {
   stopSource: Extract<UiPart, { kind: "notice" }>["stopSource"];
   detail: string | undefined;
   retryAt: number | undefined;
+  itemError: true | undefined;
   operationId: string | undefined;
   threadIds: string[] | undefined;
   commentCount: number | undefined;
@@ -209,6 +210,7 @@ export class Message extends Model {
         this.detail = part.detail;
         this.stopSource = part.stopSource;
         this.retryAt = part.retryAt;
+        this.itemError = part.itemError;
         return true;
       case "review-run":
         this.operationId = part.operationId;
@@ -361,6 +363,7 @@ export class Message extends Model {
           detail: this.detail,
           stopSource: this.stopSource,
           retryAt: this.retryAt,
+          ...(this.itemError ? { itemError: true } : null),
         };
       case "review-run":
         // SAFETY: snapshots and update() keep review status aligned with the part discriminant.

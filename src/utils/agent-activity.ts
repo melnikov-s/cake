@@ -232,6 +232,7 @@ function repeatsReport(
 const isTurnFailure = (part: UiPart) =>
   part.kind === "notice" &&
   part.tone === "error" &&
+  !part.itemError &&
   !part.pendingIncoming &&
   !isConversationNotice(part.id);
 

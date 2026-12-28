@@ -6,12 +6,15 @@ const request = Schema.String.check(
   Schema.isPattern(/^[a-zA-Z]+\.[a-zA-Z-]+$/),
 );
 
+const itemId = Schema.String.check(Schema.isPattern(/^[\w:.@-]{1,160}$/));
+export const isReportableId = Schema.is(itemId);
+
 /**
  * What went wrong in a window or browser tab. A remote browser can send anything, so every field
  * has a fixed form and none can carry a sentence.
  */
 export const ClientReport = Schema.Struct({
-  kind: Schema.Literals(["error", "rejection", "render", "startup", "request"]),
+  kind: Schema.Literals(["error", "rejection", "render", "startup", "request", "conversation"]),
   error: SafeError,
   /** Shared with the backend operations that the same user action started. */
   trace: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/))),
@@ -25,6 +28,9 @@ export const ClientReport = Schema.Struct({
   /** The request that failed. */
   request: Schema.optionalKey(request),
   failure: Schema.optionalKey(Schema.Literals(["transport", "rejected", "unexpected"])),
+  /** The conversation that could not show something, and the item in it. */
+  sessionId: Schema.optionalKey(itemId),
+  partId: Schema.optionalKey(itemId),
   /** The requests the same action had started. */
   started: Schema.optionalKey(Schema.Array(request).check(Schema.isMaxLength(8))),
   /** How long ago it happened. A tab without a connection reports later. */

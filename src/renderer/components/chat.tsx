@@ -1,6 +1,13 @@
 import { WidgetSlotLayout } from "./widget-slot-layout";
 import type { ComposerInputElement } from "../lib/composer-input-element";
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { observer, useOptionalStore } from "r-state-tree/react";
 import { flushSync } from "react-dom";
 import { cn } from "@/lib/utils";
@@ -13,6 +20,8 @@ import { ChatComposerInput, type ComposerMenuHandle } from "@/components/chat-co
 import type { ComposerFocusHandle, ComposerSubmitOrigin } from "./slash-command-combobox";
 import { useComposerEnterContinuation } from "../hooks/use-composer-enter-continuation";
 import { ChatHeader } from "./chat-header";
+import { ConversationErrorBoundary } from "./conversation-error-boundary";
+import { ConversationViewError } from "./conversation-view-error";
 import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
 import { ChatSubmitAction } from "@/components/chat-submit-action";
 import { ImagePreview } from "@/components/image-preview";
@@ -201,7 +210,27 @@ const DictationSubmission = observer(function DictationSubmission({ store }: { s
   );
 });
 
-export const Chat = observer(function Chat({
+export function Chat(props: ComponentProps<typeof ChatView>) {
+  const { store } = props;
+  return (
+    <ConversationErrorBoundary
+      sessionId={store.id}
+      version={store.id}
+      fallback={(error, retry) => (
+        <ConversationViewError
+          title="This chat could not be shown"
+          error={error}
+          sessionId={store.id}
+          onRetry={retry}
+        />
+      )}
+    >
+      <ChatView {...props} />
+    </ConversationErrorBoundary>
+  );
+}
+
+const ChatView = observer(function ChatView({
   store,
   header,
   transcriptBehavior,
@@ -651,28 +680,41 @@ export const Chat = observer(function Chat({
             ready={transcriptTransition?.ready}
             enabled={Boolean(transcriptTransition)}
           >
-            <ChatTranscript
-              store={store}
-              belowHeader={showHeader}
-              onBottomNavigationChange={setBottomNavigation}
-              behavior={messageBehavior}
-              subjectHistory={
-                history && subject
-                  ? (scroller) => (
-                      <SubjectHistory
-                        store={history}
-                        subjectId={subject.subjectId}
-                        exclude={store.id}
-                        scroller={scroller}
-                      />
-                    )
-                  : undefined
-              }
-              empty={empty}
-              footer={footer}
-              error={error}
-              key={store.id}
-            />
+            <ConversationErrorBoundary
+              sessionId={store.id}
+              version={store.id}
+              fallback={(error, retry) => (
+                <ConversationViewError
+                  title="The messages could not be shown"
+                  error={error}
+                  sessionId={store.id}
+                  onRetry={retry}
+                />
+              )}
+            >
+              <ChatTranscript
+                store={store}
+                belowHeader={showHeader}
+                onBottomNavigationChange={setBottomNavigation}
+                behavior={messageBehavior}
+                subjectHistory={
+                  history && subject
+                    ? (scroller) => (
+                        <SubjectHistory
+                          store={history}
+                          subjectId={subject.subjectId}
+                          exclude={store.id}
+                          scroller={scroller}
+                        />
+                      )
+                    : undefined
+                }
+                empty={empty}
+                footer={footer}
+                error={error}
+                key={store.id}
+              />
+            </ConversationErrorBoundary>
           </ContentTransition>
           {!composerVisible && store.scheduledMessageInteraction.messages.length > 0 && (
             <div className="border-t border-border bg-background px-6 py-2 max-[620px]:px-2.5">

@@ -485,6 +485,8 @@ export const uiPartSchema = Schema.Union([
     detail: Schema.optional(boundedText),
     stopSource: Schema.optional(TurnNoticeSource),
     retryAt: Schema.optional(nonNegativeInt),
+    /** Set by the renderer: stands in for an item it could not read, not for a failed turn. */
+    itemError: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
     ...partBase,

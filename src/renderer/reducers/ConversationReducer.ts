@@ -13,7 +13,6 @@ import {
   conversationSnapshotSchema,
   type UiPart,
   type ConversationSnapshot as RuntimeConversationSnapshot,
-  uiPartSchema,
 } from "../../contracts/conversations/session-contract";
 import { projectionId } from "../../utils/projection-id";
 import { isSystemPromptBaseline } from "../../utils/system-prompt-baseline";
@@ -21,6 +20,7 @@ import { modelOptionKey } from "../../utils/model-option-key";
 import type { Conversation } from "../models/Conversation";
 import { applyConversationCatalog } from "./ConversationCatalogReducer";
 import { applyModelOptions } from "./ModelOptionCatalogReducer";
+import { readableParts, withoutRepeats } from "./readableParts";
 import { applyPartUpdate, messageSnapshotChanges, removePart } from "./SessionPartReducer";
 
 export function applyConversationUpdate(model: Conversation, update: ConversationUpdate) {
@@ -28,14 +28,11 @@ export function applyConversationUpdate(model: Conversation, update: Conversatio
     assertConversationSnapshotIdentity(model, update.snapshot);
     batch(() => {
       applyConversationSnapshot(model, update.snapshot, false, update._tag === "Preview");
-      model.transcriptCurrent = true;
-      model.historyOnly = update._tag === "Preview";
       // A history preview precedes every live (re)acquisition, including retries after a
       // runtime start failure. Only a live snapshot proves the failure has recovered.
-      if (!model.historyOnly) {
-        model.observedSnapshotRevision += 1;
-        model.observationError = undefined;
-      }
+      if (update._tag === "Snapshot") return markLive(model);
+      model.transcriptCurrent = true;
+      model.historyOnly = true;
     });
     return;
   }
@@ -44,6 +41,13 @@ export function applyConversationUpdate(model: Conversation, update: Conversatio
   else if (update.event.sessionId !== model.sessionId)
     throw new Error(`Conversation event identity collision: ${model.sessionId}`);
   applyConversationEvent(model, update.event);
+}
+
+function markLive(model: Conversation) {
+  model.transcriptCurrent = true;
+  model.historyOnly = false;
+  model.observedSnapshotRevision += 1;
+  model.observationError = undefined;
 }
 
 function assertConversationSnapshotIdentity(model: Conversation, snapshot: ConversationSnapshot) {
@@ -112,10 +116,7 @@ export function applyDiscussionSessionUpdate(
     assertConversationSnapshotIdentity(model, update.snapshot.conversation);
     batch(() => {
       applyConversationSnapshot(model, update.snapshot.conversation, false);
-      model.historyOnly = false;
-      model.transcriptCurrent = true;
-      model.observationError = undefined;
-      model.observedSnapshotRevision += 1;
+      markLive(model);
     });
     return;
   }
@@ -130,8 +131,9 @@ const entryIdOf = (part: UiPart) =>
   "entryId" in part && part.entryId !== undefined ? part.entryId : undefined;
 
 /** A live snapshot is a bounded recent window. Retain what left it only after older history was
- * loaded, so the two stay contiguous; ordinary observation stays bounded. */
-function retainEvictedParts(model: Conversation, incoming: readonly UiPart[]) {
+ * loaded, so the two stay contiguous; ordinary observation stays bounded. Undefined when the
+ * two no longer meet. */
+function evictedParts(model: Conversation, incoming: readonly UiPart[]): UiPart[] | undefined {
   const ids = new Set(incoming.flatMap((part) => [part.id, entryIdOf(part) ?? part.id]));
   const known = new Set(model.earlierParts.map((part) => part.id));
   const current = model.parts.map((part) => part.value);
@@ -145,30 +147,12 @@ function retainEvictedParts(model: Conversation, incoming: readonly UiPart[]) {
     evicted = current.filter((part) => Number(entryIdOf(part)) < oldest);
     if (!evicted.length && current.length && incoming.length) {
       // Messages between the two are missing, so older history is read again from the new window.
-      model.earlierParts.splice(0);
-      return;
+      return undefined;
     }
   }
-  model.earlierParts.push(
-    ...evicted.filter(
-      (part) => !ids.has(part.id) && !known.has(part.id) && !isSystemPromptBaseline(part),
-    ),
+  return evicted.filter(
+    (part) => !ids.has(part.id) && !known.has(part.id) && !isSystemPromptBaseline(part),
   );
-}
-
-/** The library says only that some ID is repeated, not which one or where. */
-function namedDuplicate(snapshot: Snapshot<Conversation>, cause: unknown) {
-  for (const collection of ["parts", "resources", "resourceDiagnostics", "tree"] as const) {
-    const seen = new Set<unknown>();
-    for (const { id } of snapshot[collection] ?? []) {
-      if (id != null && seen.has(id))
-        return new Error(`Conversation snapshot repeats an ID in ${collection}: ${String(id)}`, {
-          cause,
-        });
-      seen.add(id);
-    }
-  }
-  return cause;
 }
 
 export function applyConversationSnapshot(
@@ -182,14 +166,15 @@ export function applyConversationSnapshot(
   const activeTurnIds =
     preserveActiveTurns || model.lifecycleObserved ? model.activeTurnIds.slice() : [];
   const compatibilityDiagnostics = model.extensionUi.compatibilityDiagnostics.slice();
-  const parsed = Schema.decodeUnknownSync(conversationSnapshotSchema)({
+  const decoded = Schema.decodeUnknownSync(conversationSnapshotSchema)({
     ...conversation,
+    parts: [],
     workspacePath: "",
   });
+  const parsed = { ...decoded, parts: readableParts(conversation.parts, model.sessionId) };
   const authoritative = untracked(() => conversationSnapshot(parsed, model));
   batch(() => {
-    if (model.earlierParts.length) retainEvictedParts(model, parsed.parts);
-    model.reconcileIncomingOrder(parsed.parts);
+    const evicted = model.earlierParts.length ? evictedParts(model, parsed.parts) : [];
     applyConversationCatalog(model, parsed, historyOnly);
     applyModelOptions(model, parsed.models, parsed.integration);
     const snapshot: Snapshot<Conversation> = {
@@ -203,11 +188,11 @@ export function applyConversationSnapshot(
         compatibilityDiagnostics,
       },
     };
-    try {
-      applySnapshot(model, snapshot);
-    } catch (cause) {
-      throw namedDuplicate(snapshot, cause);
-    }
+    applySnapshot(model, snapshot);
+    // Only now: a rejected snapshot leaves everything the transcript shows as it was.
+    if (evicted) model.earlierParts.push(...evicted);
+    else model.earlierParts.splice(0);
+    model.reconcileIncomingOrder(parsed.parts);
     model.options = parsed.options;
     model.effectiveOptions = parsed.effectiveOptions;
   });
@@ -278,6 +263,9 @@ function applyConversationEvent(model: Conversation, event: ConversationEvent) {
     batch(() => {
       applyConversationSnapshot(model, event.snapshot, true);
       model.transcriptSnapshotRevision += 1;
+      // The first snapshot of this subscription was rejected, and this one takes its place.
+      if (!model.transcriptCurrent || model.historyOnly) markLive(model);
+      else model.observationError = undefined;
     });
     return;
   }
@@ -286,11 +274,11 @@ function applyConversationEvent(model: Conversation, event: ConversationEvent) {
       model.incomingParts.splice(
         0,
         model.incomingParts.length,
-        ...event.parts.map((part) => Schema.decodeUnknownSync(uiPartSchema)(part)),
+        ...readableParts(event.parts, model.sessionId),
       );
       model.reconcileIncomingOrder(model.parts.map((part) => part.value));
     } else if (event._tag === "PartUpdated") {
-      const part = Schema.decodeUnknownSync(uiPartSchema)(event.part);
+      const part = readableParts([event.part], model.sessionId)[0]!;
       applyPartUpdate(model.parts, part, model.sessionId);
       for (let index = model.incomingParts.length - 1; index >= 0; index -= 1)
         if (model.incomingParts[index]!.id === part.id) model.incomingParts.splice(index, 1);
@@ -365,29 +353,37 @@ function conversationSnapshot(
     diagnostics: [...parsed.diagnostics],
     commands: parsed.commands.map((command) => ({ ...command })),
     usage: parsed.usage,
-    resources: parsed.compatibility.resources.map((resource) => ({
-      id: projectionId(parsed.sessionId, resource.id),
-      resource: { id: resource.id },
-      name: resource.name,
-      description: resource.description,
-      source: resource.source,
-      scope: resource.scope,
-      origin: resource.origin,
-      enabled: resource.enabled,
-      commands: [...resource.commands],
-      tools: [...resource.tools],
-    })),
-    resourceDiagnostics: parsed.compatibility.diagnostics.map((diagnostic) => ({
+    resources: withoutRepeats(parsed.compatibility.resources, ({ id }) => id, parsed.sessionId).map(
+      (resource) => ({
+        id: projectionId(parsed.sessionId, resource.id),
+        resource: { id: resource.id },
+        name: resource.name,
+        description: resource.description,
+        source: resource.source,
+        scope: resource.scope,
+        origin: resource.origin,
+        enabled: resource.enabled,
+        commands: [...resource.commands],
+        tools: [...resource.tools],
+      }),
+    ),
+    resourceDiagnostics: withoutRepeats(
+      parsed.compatibility.diagnostics,
+      ({ id }) => id,
+      parsed.sessionId,
+    ).map((diagnostic) => ({
       ...diagnostic,
       diagnosticKey: diagnostic.id,
       id: projectionId(parsed.sessionId, diagnostic.id),
     })),
-    tree: parsed.tree.map(({ id, parentId, ...entry }) => ({
-      ...entry,
-      piId: id,
-      parentPiId: parentId,
-      id: projectionId(parsed.sessionId, id),
-    })),
+    tree: withoutRepeats(parsed.tree, ({ id }) => id, parsed.sessionId).map(
+      ({ id, parentId, ...entry }) => ({
+        ...entry,
+        piId: id,
+        parentPiId: parentId,
+        id: projectionId(parsed.sessionId, id),
+      }),
+    ),
     extensionUi: {
       title: parsed.extensionUi.title,
       statuses: parsed.extensionUi.statuses.map((status) => ({ ...status })),
