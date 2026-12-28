@@ -6,7 +6,7 @@ import { basename, join } from "node:path";
 import { Readable } from "node:stream";
 import type { ReadableStream } from "node:stream/web";
 
-export const VSCODE_SERVER_VERSION = "1.102.1";
+export const VSCODE_SERVER_VERSION = "1.109.5";
 
 const DOWNLOAD_TIMEOUT = 10 * 60_000;
 
@@ -143,7 +143,7 @@ export async function resolveServerBinary(root: string, customPath?: string): Pr
 }
 
 export function releaseAssetUrl(asset: string): string {
-  return `${RELEASE_BASE}/v${VSCODE_SERVER_VERSION}/${asset}`;
+  return `${RELEASE_BASE}/openvscode-server-v${VSCODE_SERVER_VERSION}/${asset}`;
 }
 
 export function platformAssetName(platform = process.platform, arch = process.arch): string {

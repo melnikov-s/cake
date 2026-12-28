@@ -142,6 +142,14 @@ describe("Markdown rendering integration", () => {
 
   const todoId = "ed7e3267-19ed-4e44-8a9b-3c44dd8f790c";
 
+  it.each([
+    ["inside a tag", 'Before <b title="\udc00\udc00">bold text</b> after'],
+    ["in an HTML block", "<div>\nBefore bold \udc00\udc00 text after\n</div>"],
+  ])("renders inline HTML with consecutive low surrogates %s", (_position, source) => {
+    using fixture = renderMarkdown(source);
+    expect(fixture.container.textContent).toMatch(/Before\s+bold.*text\s+after/s);
+  });
+
   it("opens a to-do link and shows a wrong Cake link as its plain label", async () => {
     const openTodo = vi.fn();
     using fixture = renderMarkdown(

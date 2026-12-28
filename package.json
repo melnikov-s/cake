@@ -149,6 +149,8 @@
       "@earendil-works/pi-coding-agent>minimatch": "11.0.10",
       "@earendil-works/pi-coding-agent>semver": "7.8.6",
       "app-builder-lib>semver": "7.8.6",
+      "jsdom>parse5": "^8.1.1",
+      "@types/jsdom>parse5": "^8.1.1",
       "oxfmt>tinypool": "2.1.2"
     },
     "ignoredOptionalDependencies": [

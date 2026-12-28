@@ -635,8 +635,8 @@ export class VsCodeServerRuntime {
     if (this.disposed) throw new Error("The VS Code runtime has been disposed");
     const child = (this.props.spawnServer ?? spawn)(
       binary,
-      // code-server (the common local install) and openvscode-server differ in
-      // their listen/auth flags; both take the folder as the final positional.
+      // code-server (the common local install) and openvscode-server differ in their
+      // listen/auth flags, and openvscode-server ignores a positional folder.
       flavor === "codeserver"
         ? [
             "--bind-addr",
@@ -668,6 +668,7 @@ export class VsCodeServerRuntime {
             "--user-data-dir",
             userDataDir,
             "--disable-telemetry",
+            "--default-folder",
             workspacePath,
           ],
       {

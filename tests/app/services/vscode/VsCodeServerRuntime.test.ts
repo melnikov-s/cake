@@ -188,6 +188,32 @@ describe("VsCodeServerRuntime startup", () => {
     },
   );
 
+  it.each([
+    ["openvscode-server", ["--default-folder"]],
+    ["code-server", []],
+  ])("opens the workspace folder in %s", async (binary, folderFlag) => {
+    root = await mkdtemp(join(tmpdir(), "cake-vscode-runtime-"));
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      kill: vi.fn(() => {
+        child.emit("close", 0);
+        return true;
+      }),
+    });
+    const spawnServer = vi.fn((_binary: string, _args: string[]) => {
+      queueMicrotask(() => child.stdout.write("Extension host agent listening on 1234\n"));
+      return child;
+    });
+    runtime = createRuntime({ root, spawnServer: spawnServer as never });
+    const instance = await startRuntimeServer(runtime, root, `/fake/${binary}`);
+    const args = spawnServer.mock.calls[0]![1];
+    const userData = args.indexOf("--user-data-dir");
+    const telemetry = binary === "openvscode-server" ? ["--disable-telemetry"] : [];
+    expect(args.slice(userData + 2)).toEqual([...telemetry, ...folderFlag, root]);
+    await runtime.releaseServer(instance);
+  });
+
   it("kills a spawned server when startup is canceled", async () => {
     root = await mkdtemp(join(tmpdir(), "cake-vscode-runtime-"));
     const companionSource = "module.exports = {};\n";

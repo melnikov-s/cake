@@ -16,11 +16,18 @@ import {
 const run = promisify(execFile);
 
 describe("releaseAssetUrl", () => {
-  it("points at the gitpod-io release tag with the given asset", () => {
-    const url = releaseAssetUrl(platformAssetName("linux", "x64"));
-    expect(url).toContain("github.com/gitpod-io/openvscode-server/releases/download/");
-    expect(url).toContain(`v${VSCODE_SERVER_VERSION}/`);
-    expect(url.endsWith(`openvscode-server-v${VSCODE_SERVER_VERSION}-linux-x64.tar.gz`)).toBe(true);
+  // Literal addresses: each was confirmed to exist. Confirm them again when the version changes.
+  it.each([
+    [
+      "x64",
+      "https://github.com/gitpod-io/openvscode-server/releases/download/openvscode-server-v1.109.5/openvscode-server-v1.109.5-linux-x64.tar.gz",
+    ],
+    [
+      "arm64",
+      "https://github.com/gitpod-io/openvscode-server/releases/download/openvscode-server-v1.109.5/openvscode-server-v1.109.5-linux-arm64.tar.gz",
+    ],
+  ] as const)("points at the published Linux %s archive", (arch, url) => {
+    expect(releaseAssetUrl(platformAssetName("linux", arch))).toBe(url);
   });
 });
 
