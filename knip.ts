@@ -12,6 +12,8 @@ export default {
     "src/assets/vscode-companion/extension.js",
     "src/server/main.ts",
     "scripts/visual-capture/cli.ts",
+    "scripts/visual-capture/background-jobs-fixture.tsx",
+    "scripts/visual-capture/merge-queue-view-fixture.tsx",
     "scripts/visual-capture/session-waits-fixture.tsx",
     "scripts/visual-capture/chat-item-errors-fixture.tsx",
     "scripts/visual-capture/ephemeral-instructions-fixture.tsx",

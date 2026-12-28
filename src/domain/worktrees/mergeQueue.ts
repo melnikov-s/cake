@@ -999,7 +999,7 @@ const diagnose = Effect.fn("MergeQueue.diagnose")(function* (
         { worktreePath: request.workspacePath, commit: request.commit },
         tip,
       );
-      if (!replay.tip)
+      if (replay.tip === undefined)
         return `Cannot replay ${request.sessionId}: ${replay.conflicts?.join(", ") ?? "changes would be lost"}`;
       tip = replay.tip;
     }

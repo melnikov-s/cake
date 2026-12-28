@@ -156,7 +156,7 @@ const changeRun = (batchId: string, runId: string, next: (run: MergeCheckRun) =>
   }));
 
 /** The middle of the last runs that checked a whole batch with this command and passed. */
-export function estimateOf(
+function estimateOf(
   batches: ReadonlyArray<MergeBatchRecord>,
   projectPath: string,
   command: string,

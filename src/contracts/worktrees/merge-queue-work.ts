@@ -5,8 +5,7 @@ import { Schema } from "effect";
  * `rework`: its own work came back. `repair-target`: the target branch fails its check.
  * `repair-batch`: something else stopped a batch.
  */
-export const MergeQueueRole = Schema.Literals(["rework", "repair-target", "repair-batch"]);
-export type MergeQueueRole = typeof MergeQueueRole.Type;
+const MergeQueueRole = Schema.Literals(["rework", "repair-target", "repair-batch"]);
 
 export const MergeQueueWorker = Schema.Struct({
   sessionId: Schema.String,
