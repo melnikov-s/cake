@@ -32,6 +32,7 @@ it.concurrent.each([
   ["reports on Claude", "says which subagent a report is from, live and after a restart"],
   ["import", "opens with its dialogue from Pi Durable, once, also when another import fails"],
   ["lookups", "asks the agent to judge long lookups again, on Pi and Claude"],
+  ["command limit", "stops slow commands with their processes, on Pi and Claude, and nothing else"],
   ["forks", "starts side chats and subagent forks from its session"],
 ])(
   "one permanent chat (%s) %s",

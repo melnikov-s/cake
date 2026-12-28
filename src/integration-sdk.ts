@@ -301,13 +301,34 @@ export interface OpenSessionRequest extends SessionBinding {
    * result, where the model reads it before its next step.
    */
   readonly afterTool?: (output: IntegrationToolOutput) => string | undefined;
+  /**
+   * Present for a permanent chat, where no shell command may run long. Name the shell that runs
+   * your agent's commands, and have the agent use the program you get instead, also for commands in
+   * the background. Don't use it for anything else, such as MCP servers.
+   */
+  readonly limitShell?: LimitShell;
 }
+/**
+ * Answers with the path of a program that has the shell's name and takes the same arguments. At
+ * Cake's limit it stops the command with everything it started, says so in its output and exits
+ * with 124.
+ */
+export type LimitShell = (
+  /** Its path. */
+  shell: string,
+  options?: {
+    /** Limit only what writes to a terminal, if other programs can find this one by its name. */
+    readonly terminalOnly?: boolean;
+  },
+) => Promise<string>;
 /** What the model got from one tool call. */
 export interface IntegrationToolOutput {
   /** Without images. */
   readonly text: string;
   /** The arguments of the call, if it was to the `cake` tool. */
   readonly cakeCall?: Options;
+  /** It started a shell command that goes on in the background. */
+  readonly background?: boolean;
 }
 /** How full the context is during a reply. */
 export interface ReplyContext {

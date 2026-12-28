@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
 import { access, constants, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { Option, Schema } from "effect";
+import type { LimitShell } from "../../../../integration-sdk";
 
 /**
  * The oldest Antigravity CLI that Cake supports.
@@ -75,6 +76,20 @@ export function antigravityEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEn
     BROWSER: "false",
     PYTHONUNBUFFERED: "1",
   };
+}
+
+/**
+ * `agy` runs every command as `zsh -c` in a terminal and finds `zsh` on `PATH`, whatever `SHELL`
+ * says. That is not documented (checked with 1.6.4 on macOS; elsewhere Cake expects `bash`). An
+ * MCP server can be a shell script too, but talks over pipes and must keep running.
+ */
+export async function limitedEnvironment(
+  env: NodeJS.ProcessEnv,
+  limitShell: LimitShell,
+): Promise<NodeJS.ProcessEnv> {
+  const shell = process.platform === "darwin" ? "/bin/zsh" : "/bin/bash";
+  const directory = dirname(await limitShell(shell, { terminalOnly: true }));
+  return { ...env, PATH: [directory, env.PATH].filter(Boolean).join(delimiter) };
 }
 
 const homeDirectory = (env: NodeJS.ProcessEnv) => env.HOME ?? homedir();

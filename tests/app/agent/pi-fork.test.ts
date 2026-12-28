@@ -132,6 +132,7 @@ const parentAndFork = async () => {
       refusal: async () => undefined,
       continueElsewhere: () => false,
       afterTool: () => undefined,
+      limitShell: async (shell) => shell,
       setModel: async () => undefined,
     },
   });

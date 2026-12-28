@@ -110,14 +110,21 @@ const HookedCall = Schema.Struct({
   ]),
 });
 const decodeHookedCall = Schema.decodeUnknownOption(HookedCall);
+/** What Claude Code says when a command reaches the timeout that Claude gave it. */
+const movedAway = /^Command did not complete within its .* was moved to the background/;
 /** Claude Code gives a hook each result as the model reads it: a string or content blocks. */
 export function toolOutput(call: PostToolBatchToolCall): IntegrationToolOutput {
   const hooked = Option.getOrUndefined(decodeHookedCall(call));
   if (!hooked) return { text: "" };
   const { tool_name, tool_input, tool_response: response } = hooked;
+  const text = isString(response) ? response : response.map(({ text }) => text ?? "").join("");
   return {
-    text: isString(response) ? response : response.map(({ text }) => text ?? "").join(""),
+    text,
     ...(tool_name === cakeTool ? { cakeCall: tool_input } : null),
+    ...(tool_name === "Monitor" ||
+    (tool_name === "Bash" && (tool_input.run_in_background === true || movedAway.test(text)))
+      ? { background: true }
+      : null),
   };
 }
 /** `cake` refuses its operations one by one. */

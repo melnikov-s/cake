@@ -46,6 +46,7 @@ describe("compact Cake Chat guidance", () => {
       "one or two quick steps (rounds of tool calls) are usually cheaper",
     );
     expect(generated).toContain("finish it if the end is near, otherwise hand off the rest");
+    expect(generated).toContain("never run checks, builds, tests or measurements here");
     expect(generated).toContain("subagents.start, without being asked");
     expect(generated).toContain("Whenever something from the past might matter: memory.recall");
     expect(generated).toContain('User waiting: continuation "resume"');

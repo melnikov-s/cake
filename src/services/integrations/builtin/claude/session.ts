@@ -64,7 +64,9 @@ import {
   billedToPlan,
   ClaudeUnavailable,
   minimalEnvironment,
+  claudeShell,
   sessionSettings,
+  shellVariable,
   signedOut,
   userChoices,
 } from "./program";
@@ -760,11 +762,13 @@ export class ClaudeSession implements IntegrationSession {
     ]);
     const inbox = new Inbox();
     const options = await this.#options(instructions, transcript);
-    const { query, report } = await this.#claude.start(
-      inbox,
-      options,
-      sessionSettings(this.#request),
-    );
+    const { limitShell } = this.#request;
+    const { query, report } = await this.#claude.start(inbox, options, {
+      ...sessionSettings(this.#request),
+      ...(limitShell
+        ? { env: { [shellVariable]: await limitShell(await claudeShell(this.#claude.env)) } }
+        : null),
+    });
     if (!transcript) {
       try {
         await this.#claude.requireModel(this.#selection?.modelId, report);
@@ -1092,7 +1096,8 @@ export class ClaudeSession implements IntegrationSession {
     if (!afterTool || input.hook_event_name !== "PostToolBatch") return {};
     const additionalContext = input.tool_calls
       .flatMap((call) => afterTool(toolOutput(call)) ?? [])
-      .at(-1);
+      .filter((note, index, notes) => notes.indexOf(note) === index)
+      .join("\n\n");
     return additionalContext
       ? { hookSpecificOutput: { hookEventName: "PostToolBatch", additionalContext } }
       : {};

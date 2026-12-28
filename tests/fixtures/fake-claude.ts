@@ -1149,6 +1149,36 @@ function reportTask(type: string, status: string, ...left: string[]) {
   });
   backgroundTasks(...left);
 }
+/** Really runs the command, in the shell that Claude Code 2.1.358 would take. */
+async function runInShell({ command, background }: Fields) {
+  const { spawn } = await import("node:child_process");
+  const shell = flagSettings.env?.CLAUDE_CODE_SHELL ?? "/bin/sh";
+  const child = spawn(shell, ["-c", command], {
+    detached: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  for (const stream of [child.stdout, child.stderr])
+    stream.setEncoding("utf8").on("data", (chunk: string) => (output += chunk));
+  const ended = new Promise<string>((resolve) =>
+    child.once("close", (code) => resolve(code ? `Exit code ${code}\n${output}` : output)),
+  );
+  if (!background) {
+    await tool("Bash", { command, timeout: 600_000 }, await ended);
+    return say(text(await ended));
+  }
+  const input = { command, run_in_background: true };
+  backgroundTasks("local_bash");
+  await tool("Bash", input, "Command running in background with ID: shell.");
+  void (async () => {
+    const report = await ended;
+    while (turn) await pause();
+    reportTask("local_bash", report.startsWith("Exit code") ? "failed" : "completed");
+    await takeOwnTurn("shell", () => say(text(report)));
+    rest();
+  })();
+  await say(text("Started."));
+}
 class ApiError extends Error {}
 /** What still happens between a turn's result and the moment that Claude Code is idle. */
 let beforeRest: (() => Promise<unknown>) | undefined;
@@ -1445,7 +1475,9 @@ async function run(message: Fields) {
       const { command, input } = JSON.parse(current.text.slice("Call ".length));
       const answer = await cake(command, input ?? {}, current);
       await say(text(answer.content.map((block: Fields) => block.text ?? "").join("")));
-    } else await say(text(images ? `Saw ${images} image` : `Echo: ${current.text}`));
+    } else if (current.text.startsWith("Run in the shell "))
+      await runInShell(JSON.parse(current.text.slice("Run in the shell ".length)));
+    else await say(text(images ? `Saw ${images} image` : `Echo: ${current.text}`));
   } catch (error) {
     failure = error as Error;
   }

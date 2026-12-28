@@ -52,7 +52,9 @@ import type {
   IntegrationInput,
   IntegrationSession,
   IntegrationSnapshot,
+  LimitShell,
 } from "../../integration-sdk";
+import { backgroundLimitNote } from "../../services/cake-chats/limitedShell";
 import {
   CakeSessionRuntimes,
   type CakeSessionHandle,
@@ -165,6 +167,7 @@ export interface PermanentChatOptions {
   /** The user's prompts and skills, which the chat offers before it has a session. */
   readonly promptCommands: Effect.Effect<ConversationSnapshot["commands"], unknown>;
   readonly emit: (event: IntegrationEvent) => void;
+  readonly limitShell: LimitShell;
 }
 
 const hasId = (part: UiPart) => part.kind === "text" && part.entryId !== undefined;
@@ -287,6 +290,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   guidance,
   promptCommands,
   emit,
+  limitShell,
 }: PermanentChatOptions) {
   const { scope: memoryScope, address } = chat;
   const { chatId } = memoryScope;
@@ -659,7 +663,11 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         editsFiles: chatId === CAKE_CHAT_SESSION_ID,
         refusal: () => promise(refusal),
         continueElsewhere,
-        afterTool: lookups.count,
+        afterTool: (output) =>
+          [output.background ? backgroundLimitNote : undefined, lookups.count(output)]
+            .filter((note) => note !== undefined)
+            .join("\n\n") || undefined,
+        limitShell,
         setModel: (model) => promise(configure(model)),
       },
     },

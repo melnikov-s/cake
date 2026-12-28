@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { access, constants, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import type { AccountInfo } from "@anthropic-ai/claude-agent-sdk";
 import { Option, Schema } from "effect";
@@ -170,21 +170,48 @@ const UserSettings = Schema.fromJsonString(
   Schema.Struct({
     alwaysThinkingEnabled: Schema.optional(Schema.Boolean),
     enabledPlugins: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
+    env: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
   }),
 );
-
-/** The two choices in the user's Claude settings that Cake would otherwise override. */
-export async function userChoices(env: NodeJS.ProcessEnv) {
+async function readUserSettings(env: NodeJS.ProcessEnv) {
   const source = await readFile(join(configDirectory(env), "settings.json"), "utf8").catch(
     () => "{}",
   );
-  const settings = Option.getOrUndefined(Schema.decodeUnknownOption(UserSettings)(source));
+  return Option.getOrUndefined(Schema.decodeUnknownOption(UserSettings)(source));
+}
+
+/** The two choices in the user's Claude settings that Cake would otherwise override. */
+export async function userChoices(env: NodeJS.ProcessEnv) {
+  const settings = await readUserSettings(env);
   return {
     thinking: settings?.alwaysThinkingEnabled !== false,
     /** Claude Code reads AGENTS.md itself unless the user disabled the plugin that does it. */
     readsAgentsFile: !agentsPlugins.some((id) => settings?.enabledPlugins?.[id] === false),
   };
 }
+/**
+ * The program that Claude Code runs every command in, also in the background and for Monitor.
+ * Hooks and MCP servers don't use it.
+ */
+export const shellVariable = "CLAUDE_CODE_SHELL";
+/** The shell that Claude Code would choose. It runs only these two kinds. */
+export async function claudeShell(env: NodeJS.ProcessEnv): Promise<string> {
+  const settings = await readUserSettings(env);
+  for (const choice of [settings?.env?.[shellVariable], env[shellVariable], env.SHELL])
+    if (
+      Schema.is(Schema.String)(choice) &&
+      isAbsolute(choice) &&
+      /^(?:ba|z)sh$/.test(basename(choice))
+    )
+      try {
+        await access(choice, constants.X_OK);
+        return choice;
+      } catch {
+        // Claude Code takes another one too.
+      }
+  return process.platform === "darwin" ? "/bin/zsh" : "/bin/bash";
+}
+
 /**
  * For a session that starts with only what Cake tells it. Claude Code reads its instruction files
  * before Cake can change its settings, so these have to be there when it starts.

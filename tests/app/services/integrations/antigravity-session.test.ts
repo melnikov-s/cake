@@ -6,6 +6,7 @@ import { afterEach, expect } from "vitest";
 import type { UiPart } from "../../../../src/contracts/conversations/session-contract";
 import type { CakeIntegration } from "../../../../src/integration-sdk";
 import antigravity from "../../../../src/services/integrations/builtin/antigravity/adapter";
+import { makeLimitShell } from "../../../../src/services/cake-chats/limitedShell";
 import { CakeSessionRuntimes } from "../../../../src/services/integrations/CakeSessionRuntimes";
 import { listOriginals, readOriginal } from "../../../../src/services/integrations/history-sources";
 import { SessionCardStorage } from "../../../../src/services/storage/SessionCardStorage";
@@ -35,7 +36,10 @@ const directories = (root: string) => ({
   sessionDirectory: join(root, "sessions"),
 });
 
-const setup = Effect.fn("Test.setup")(function* (state?: FakeAgyState) {
+const setup = Effect.fn("Test.setup")(function* (
+  state?: FakeAgyState,
+  chatCommandSeconds?: number,
+) {
   const root = yield* temporaryRoot;
   const fake = installFakeAgy(root, state);
   yield* Effect.addFinalizer(() => Effect.promise(() => fake.ended()));
@@ -49,7 +53,14 @@ const setup = Effect.fn("Test.setup")(function* (state?: FakeAgyState) {
       yield* Effect.promise(async () => plugin.initialize?.({ dataDir }));
       return yield* inBackend(use, root, {
         ...plugin,
-        open: (request) => plugin.open({ ...request, dataDir }),
+        open: (request) =>
+          plugin.open({
+            ...request,
+            dataDir,
+            ...(chatCommandSeconds === undefined
+              ? null
+              : { limitShell: makeLimitShell(join(root, "shells"), chatCommandSeconds) }),
+          }),
       });
     });
   return { root, fake, env, cake };
@@ -66,6 +77,28 @@ const until = Effect.fn("Test.until")(function* <A, R>(
   }
   return yield* Effect.die(new Error("Timed out waiting for Antigravity session"));
 });
+
+it.live("stops a slow command in a permanent chat, and in no other session", () =>
+  Effect.gen(function* () {
+    const chat = yield* setup(undefined, 1);
+    yield* chat.cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        const quick = yield* session.ask("RUN_COMMAND echo quick; exit 3");
+        expect(quick.answer).toMatch(/^Exit code 3: .*quick\s*$/);
+        const slow = yield* session.ask("RUN_COMMAND echo begun; sleep 600 & sleep 600");
+        expect(slow.answer).toMatch(/^Exit code 124: .*begun\s+Cake stopped this command/);
+      }),
+    );
+    const other = yield* setup();
+    yield* other.cake(
+      Effect.gen(function* () {
+        const { answer } = yield* (yield* openSession).ask("RUN_COMMAND sleep 1.5; echo finished");
+        expect(answer).toMatch(/^Exit code 0: .*finished\s*$/);
+      }),
+    );
+  }),
+);
 
 it.live(
   "streams thinking, tools, pre-edit diff, non-zero command failure, usage, and resumes cleanly after restart",

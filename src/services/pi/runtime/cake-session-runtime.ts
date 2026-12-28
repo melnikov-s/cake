@@ -35,7 +35,11 @@ import { resolve } from "node:path";
 import { recordedTools } from "./fork-continuation";
 import { observeMessageBoardRequests } from "./message-board-extension";
 
-import { keepAutoCompactionDisabled, keepAutoCompactionEnabled } from "./settings-translation";
+import {
+  keepAutoCompactionDisabled,
+  keepAutoCompactionEnabled,
+  limitCommands,
+} from "./settings-translation";
 
 import type { PiTurnResult } from "../../../contracts/pi/turn-result-data";
 import type {
@@ -403,7 +407,10 @@ export async function createCakeSessionRuntime(
     ? SettingsManager.inMemory()
     : SettingsManager.create(options.cwd, agentDir, { projectTrusted: true });
   if (options.alwaysAutoCompact) keepAutoCompactionEnabled(settingsManager);
-  if (chatSource) keepAutoCompactionDisabled(settingsManager);
+  if (chatSource) {
+    keepAutoCompactionDisabled(settingsManager);
+    await limitCommands(settingsManager, chatSource.limitShell);
+  }
   const modelRuntime = await createPiModelRuntime(agentDir);
   const configurationState = createCakeSessionRuntimeConfigurationState(
     options.fastMode,

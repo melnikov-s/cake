@@ -6,6 +6,7 @@ import type {
   IntegrationCatalog,
   IntegrationCommand,
   IntegrationOption,
+  LimitShell,
   ModelSelection,
 } from "../../../../integration-sdk";
 import {
@@ -26,6 +27,7 @@ import {
   appDataDirectory,
   compareVersions,
   findAntigravity,
+  limitedEnvironment,
   minimumVersion,
   parseVersion,
   readAccountEmail,
@@ -215,6 +217,7 @@ export class AntigravityCli {
   async connect(
     cwd: string,
     handlers: AcpClientHandlers = {},
+    limitShell?: LimitShell,
   ): Promise<{
     readonly process: AcpProcess;
     readonly initialize: AcpInitializeResult;
@@ -222,7 +225,8 @@ export class AntigravityCli {
     readonly version: string;
   }> {
     const found = await findAntigravity(this.env);
-    const proc = new AcpProcess(found.path, ["acp"], { cwd, env: this.env }, handlers);
+    const env = limitShell ? await limitedEnvironment(this.env, limitShell) : this.env;
+    const proc = new AcpProcess(found.path, ["acp"], { cwd, env }, handlers);
     const ready = async () => {
       const initialize = await proc.initialize();
       const handshakeVersion = initialize.agentInfo?.version;
@@ -428,8 +432,13 @@ export class AntigravityCli {
     readonly mcpServers: readonly AcpMcpHttpServer[];
     readonly instructions?: string;
     readonly handlers: AcpClientHandlers;
+    readonly limitShell?: LimitShell;
   }) {
-    const { process: proc, initialize, version } = await this.connect(params.cwd, params.handlers);
+    const {
+      process: proc,
+      initialize,
+      version,
+    } = await this.connect(params.cwd, params.handlers, params.limitShell);
     const meta = buildSessionMeta(
       initialize,
       params.instructions,

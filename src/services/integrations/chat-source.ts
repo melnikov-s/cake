@@ -1,5 +1,5 @@
 import type { ExplicitCakeModelSelection } from "../../contracts/model-presets/cake-model-selection";
-import type { IntegrationToolOutput, ReplyContext } from "../../integration-sdk";
+import type { IntegrationToolOutput, LimitShell, ReplyContext } from "../../integration-sdk";
 
 /** Given to an ordinary session that a permanent chat or one of its side chats runs on. */
 export interface ChatSourceRuntime {
@@ -23,10 +23,12 @@ export interface ChatSourceRuntime {
   readonly continueElsewhere: (context: ReplyContext | "exceeded") => boolean;
   /**
    * Told what each tool gave the agent. Answers with a reminder to put after the result when the
-   * agent has looked up a lot in this turn. Pi and Claude tell it. Antigravity can't add to the
-   * results of its own tools.
+   * agent has looked up a lot in this turn, or with the time limit of a background command. Pi and
+   * Claude tell it. Antigravity can't add to the results of its own tools.
    */
   readonly afterTool: (output: IntegrationToolOutput) => string | undefined;
+  /** Gives the shell that the agent's commands run in, which stops them at the time limit. */
+  readonly limitShell: LimitShell;
   /** Chooses the chat's model. The session itself keeps the one it has. */
   readonly setModel: (model: ExplicitCakeModelSelection) => Promise<void>;
 }

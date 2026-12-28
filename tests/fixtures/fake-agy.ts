@@ -330,6 +330,36 @@ async function handlePrompt(id: number, params: Record<string, unknown>) {
       return;
     }
 
+    // Like the real program: in a terminal, with the shell that it finds on PATH.
+    const [, command] = /RUN_COMMAND (.*)/.exec(typedText) ?? [];
+    if (command) {
+      const { spawnSync } = await import("node:child_process");
+      const mac = process.platform === "darwin";
+      const { stdout, status } = spawnSync(
+        "script",
+        mac
+          ? ["-q", "/dev/null", "zsh", "-c", command]
+          : ["-qec", 'bash -c "$FAKE_AGY_COMMAND"', "/dev/null"],
+        {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+          env: { ...process.env, FAKE_AGY_COMMAND: command },
+        },
+      );
+      const reply = `Exit code ${status}: ${stdout}`;
+      notify(sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: reply },
+      });
+      writeTranscriptStep(sessionId, {
+        type: "PLANNER_RESPONSE",
+        model: currentModel,
+        content: reply,
+      });
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+      return;
+    }
+
     if (typedText.includes("CRASH_NOW")) {
       process.exit(1);
     }

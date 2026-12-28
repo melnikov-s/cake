@@ -511,7 +511,7 @@ export class AntigravitySession implements IntegrationSession {
   }
 
   async #launch(providedInstructions?: string): Promise<Live> {
-    const { workingDirectory, host } = this.#request;
+    const { workingDirectory, host, limitShell } = this.#request;
     const instructions = providedInstructions ?? (await this.#instructions());
     const toolHost = {
       tools: () => host.tools ?? [],
@@ -591,6 +591,7 @@ export class AntigravitySession implements IntegrationSession {
         mcpServers: mcp ? [mcp.server] : [],
         instructions,
         handlers,
+        ...(limitShell ? { limitShell } : null),
       });
     } catch (error) {
       await mcp?.close();

@@ -5,7 +5,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Cause, Effect, Fiber, Layer, Schedule, Schema, Stream } from "effect";
-import { makeBackendLive } from "../../../src/backend/BackendLive";
+import { makeBackendLive, type BackendLiveOptions } from "../../../src/backend/BackendLive";
 import { resolveCakePaths } from "../../../src/config/CakePaths";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import {
@@ -200,10 +200,15 @@ const realNow = Date.now;
 let ahead = 0;
 Date.now = () => realNow() + ahead;
 
-const until = <A, E, R>(what: string, read: Effect.Effect<A, E, R>, done: (value: A) => boolean) =>
+const until = <A, E, R>(
+  what: string,
+  read: Effect.Effect<A, E, R>,
+  done: (value: A) => boolean,
+  seconds = 6,
+) =>
   read.pipe(
     Effect.repeat({ schedule: Schedule.spaced("20 millis"), until: done }),
-    Effect.timeout("6 seconds"),
+    Effect.timeout(`${seconds} seconds`),
     Effect.tapError(() =>
       Effect.sync(() => console.error(`Timed out: ${what}`, server.events.slice(-5))),
     ),
@@ -213,10 +218,11 @@ const target = {
   sessionId: chatId,
   sessionDirectory: paths.cakeChat,
 };
-const idle = Effect.gen(function* () {
+const idleWithin = Effect.fnUntraced(function* (seconds?: number) {
   const sessions = yield* CakeSessionRuntimes;
-  yield* until("idle", sessions.currentTurnIds(target), (ids) => ids.length === 0);
+  yield* until("idle", sessions.currentTurnIds(target), (ids) => ids.length === 0, seconds);
 });
+const idle = idleWithin();
 const send = Effect.fn("Test.send")(function* (chat: CakeSessionHandle, text: string) {
   const turnId = yield* chat.prompt(text);
   yield* idle;
@@ -879,6 +885,134 @@ const looksUp = Effect.gen(function* () {
   assert.ok(onClaude >= 0);
   assert.doesNotMatch(JSON.stringify(parts.slice(onClaude)), /cake-reminder/);
   step("reminder on Claude");
+});
+
+/** What a command prints when Cake has stopped it. */
+const stoppedByCake =
+  /Cake stopped this command and everything it had started.* longer than 3 seconds\..*subagents\.start.*sessions\.create/;
+const pids = join(home, "pids.txt");
+/** Runs for ten minutes in two processes, and names both. */
+const slow = `sh -c 'echo $$ >> ${pids}; sleep 600 & echo $! >> ${pids}; wait'`;
+const assertNothingRuns = Effect.promise(async () => {
+  const started = (await readFile(pids, "utf8")).trim().split("\n").map(Number);
+  assert.equal(started.length, 2);
+  assert.deepEqual(started.filter(isRunning), []);
+  await rm(pids);
+});
+/** No command in the chat runs longer than its limit, which is three seconds here. */
+const limitsCommands = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const { provider, modelId, thinkingLevel } = second;
+  yield* setUtilityModel({ provider, modelId, thinkingLevel });
+  // Cake also asks the utility model to rank the to-dos, at any moment.
+  const requests = () =>
+    server.assistantRequests
+      .map((body): Request => JSON.parse(body))
+      .filter((item) => item.model === first.modelId);
+  const lastResult = () => {
+    const last = requests().at(-1)?.messages.at(-1);
+    assert.equal(last?.role, "tool");
+    return textOf(last?.content);
+  };
+  /** A busy computer needs seconds more to stop a command. */
+  const ended = idleWithin(20);
+  const runOnPi = Effect.fnUntraced(function* (command: string) {
+    const text = `Run ${command}`;
+    script.push({ to: text, reply: fixtureToolCall("command", "bash", { command, timeout: 600 }) });
+    yield* chat.prompt(text);
+    yield* ended;
+    return lastResult();
+  });
+  for (const command of [
+    `echo begun; ${slow}`,
+    `echo begun; ${slow} &`,
+    `echo begun; nohup ${slow} >/dev/null 2>&1 & disown`,
+    `echo begun; exec ${slow}`,
+  ]) {
+    const result = yield* runOnPi(command);
+    assert.match(result, /begun/);
+    assert.match(result, stoppedByCake);
+    assert.match(result, /exited with code 124/);
+    yield* assertNothingRuns;
+  }
+  step("slow commands on Pi");
+  assert.equal(yield* runOnPi("echo quick"), "quick\n");
+  assert.match(yield* runOnPi("echo wrong; exit 3"), /^wrong\n+Command exited with code 3$/);
+  step("quick commands on Pi");
+
+  // The chat waits for this Cake command, which takes longer than any shell command may.
+  const recallsSlowly = Effect.fnUntraced(function* (configuration: typeof first) {
+    const question = `Which color is the button on ${configuration.name}?`;
+    script.push({ to: question, reply: "", hold: true });
+    yield* askMemory(configuration, `Look it up on ${configuration.name}`, { question });
+    const lookup = yield* Effect.promise(() => server.nextTurn());
+    yield* Effect.sleep("4 seconds");
+    lookup.call("answer", findings("It is green.")).end();
+    yield* idle;
+  });
+  yield* recallsSlowly(first);
+  assert.match(lastResult(), /It is green/);
+  step("a waiting Cake command on Pi");
+
+  const task = "Run the long check.";
+  script.push({
+    to: task,
+    reply: fixtureToolCall("check", "bash", { command: "sleep 4; echo finished" }),
+  });
+  script.push({
+    to: "Hand this over",
+    reply: fixtureCakeCall("assign", {
+      command: "sessions.create",
+      input: {
+        workspacePath: project,
+        name: "Worker",
+        initialPrompt: task,
+        resultDelivery: "ignore",
+      },
+    }),
+  });
+  yield* send(chat, "Hand this over");
+  const ofWorker = Effect.sync(() => requests().filter((item) => lastUser(item).endsWith(task)));
+  yield* until("the Project Session starts", ofWorker, (all) => all.length > 0);
+  const [, answered] = yield* until("it has run the check", ofWorker, (all) => all.length > 1, 20);
+  assert.equal(textOf(answered?.messages.at(-1)?.content), "finished\n");
+  step("a long command in a Project Session");
+
+  yield* chat.applyConfiguration(choose(claude));
+  const say = Effect.fnUntraced(function* (text: string) {
+    yield* chat.prompt(text);
+    yield* ended;
+    return words((yield* chat.snapshot()).parts).at(-1) ?? "";
+  });
+  const run = (command: string, background = false) =>
+    say(`Run in the shell ${JSON.stringify({ command, background })}`);
+  const result = yield* run(`echo begun; ${slow}`);
+  assert.match(result, /Exit code 124\nbegun/);
+  assert.match(result, stoppedByCake);
+  yield* assertNothingRuns;
+  assert.equal(yield* run("echo quick"), "assistant: quick\n");
+  assert.deepEqual(
+    fake.log().filter(({ event }) => event === "hook-context"),
+    [],
+  );
+  fake.signal("shell-answer", "now");
+  assert.equal(yield* run(slow, true), "assistant: Started.");
+  assert.match(
+    fake.log().findLast(({ event }) => event === "hook-context")?.context,
+    /time limit of this chat also holds in the background.*exit code 124/,
+  );
+  yield* until(
+    "Claude hears that it was stopped",
+    chat.snapshot(),
+    ({ parts }) => stoppedByCake.test(words(parts).at(-1) ?? ""),
+    20,
+  );
+  yield* assertNothingRuns;
+  step("commands on Claude");
+  yield* idle;
+  yield* recallsSlowly(claude);
+  assert.match(words((yield* chat.snapshot()).parts).at(-1) ?? "", /It is green/);
+  step("a waiting Cake command on Claude");
 });
 
 const forkedWork = Effect.gen(function* () {
@@ -4194,10 +4328,14 @@ type Needs = Effect.Services<
   | typeof recallsMemory
   | typeof forkedWork
   | typeof looksUp
+  | typeof limitsCommands
   | typeof presentsArtifacts
   | ReturnType<typeof importedChat>
 >;
-const backend = <A, E>(run: Effect.Effect<A, E, Needs>) =>
+const backend = <A, E>(
+  run: Effect.Effect<A, E, Needs>,
+  options?: Pick<BackendLiveOptions, "chatCommandSeconds">,
+) =>
   Effect.runPromise(
     Effect.gen(function* () {
       yield* (yield* BackendRecovery).awaitReady();
@@ -4207,7 +4345,9 @@ const backend = <A, E>(run: Effect.Effect<A, E, Needs>) =>
       return yield* run;
     }).pipe(
       Effect.scoped,
-      Effect.provide(makeBackendLive({ paths, homeDirectory: home }, () => Layer.empty)),
+      Effect.provide(
+        makeBackendLive({ paths, homeDirectory: home, ...options }, () => Layer.empty),
+      ),
     ),
   );
 
@@ -4390,6 +4530,8 @@ try {
     await backend(forkedWork);
   } else if (process.env.CAKE_TEST_PART === "lookups") {
     await backend(looksUp);
+  } else if (process.env.CAKE_TEST_PART === "command limit") {
+    await backend(limitsCommands, { chatCommandSeconds: 3 });
   } else {
     const oldest = await backend(firstRun);
     assert.ok(oldest);

@@ -122,6 +122,11 @@ import { DurableChatImports } from "../services/cake-chats/DurableChatImports";
 import { runMemoryRecovery } from "../domain/project-sessions/sessionMemoryRecovery";
 import { importDurableChats } from "../domain/cake-chats/importDurableChats";
 import { CakeChatConfiguration } from "../services/cake-chats/CakeChatConfiguration";
+import {
+  chatCommandSeconds,
+  ChatShells,
+  makeLimitShell,
+} from "../services/cake-chats/limitedShell";
 import * as cakeChatLocations from "../domain/cake-chats/cakeChatLocations";
 import { resourceLogFile, runResourceMonitor } from "../domain/application/resourceUse";
 import { makeDiskWritesLive } from "../services/diagnostics/DiskWrites";
@@ -149,6 +154,7 @@ export interface BackendLiveOptions {
   readonly hostProcesses?: HostProcesses;
   /** Tests cannot wait for the shipped limits. */
   readonly processLimits?: ProcessLimits;
+  readonly chatCommandSeconds?: number;
   /** Tests replace the shipped built-in integrations. */
   readonly builtinIntegrations?: readonly BuiltinIntegration[];
 }
@@ -285,6 +291,14 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     TokenUsagesLive.pipe(Layer.provide(Layer.mergeAll(RegistryLive, PluginsLive, StorageLive))),
     PluginsLive,
     PermanentChatsLive.pipe(
+      Layer.provide(
+        Layer.succeed(ChatShells, {
+          limit: makeLimitShell(
+            join(paths.state, "limited-shells"),
+            options.chatCommandSeconds ?? chatCommandSeconds,
+          ),
+        }),
+      ),
       Layer.provide(
         IntegrationSessionsLive.pipe(
           Layer.provide(Layer.mergeAll(RegistryLive, StorageLive, NativeLive, GitLive)),

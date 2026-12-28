@@ -2543,6 +2543,21 @@ it.live("goes on with a read-only fork from the parent's session, prompt and too
   }),
 );
 
+it.live("runs the commands of a Project Session in a shell without a time limit", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        const command = { command: "echo finished" };
+        const { answer } = yield* session.ask(`Run in the shell ${JSON.stringify(command)}`);
+        expect(answer).toBe("finished\n");
+      }),
+    );
+    expect(JSON.stringify(controls(fake, "apply_flag_settings"))).not.toContain("SHELL");
+  }),
+);
+
 it.live("refuses file edits in a Project Chat, but offers the same tools as Cake Chat", () =>
   Effect.gen(function* () {
     const { root, fake, cake } = yield* setup();
@@ -2561,6 +2576,7 @@ it.live("refuses file edits in a Project Chat, but offers the same tools as Cake
           refusal: async () => refusal,
           continueElsewhere: () => false,
           afterTool: () => undefined,
+          limitShell: async (shell) => shell,
           setModel: async () => undefined,
         },
       });

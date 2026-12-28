@@ -41,6 +41,7 @@ import {
 } from "../services/integrations/CakeSessionRuntimes";
 import { openIntegrationSession } from "../services/integrations/session";
 import { CakeChatConfiguration } from "../services/cake-chats/CakeChatConfiguration";
+import { ChatShells } from "../services/cake-chats/limitedShell";
 import { DurableChatImports } from "../services/cake-chats/DurableChatImports";
 import { PiAgentResources } from "../services/pi/PiAgentResources";
 import { PiModels } from "../services/pi/PiModels";
@@ -204,6 +205,7 @@ export const PermanentChatsLive = Layer.effect(
   Effect.gen(function* () {
     const sessions = yield* CakeSessionRuntimes;
     const { location } = yield* CakeChatConfiguration;
+    const { limit: limitShell } = yield* ChatShells;
     const memory = yield* ChatMemoryStorage;
     const recovery = yield* RuntimeRecoveryStorage;
     const bindings = yield* SessionBindingStorage;
@@ -324,6 +326,7 @@ export const PermanentChatsLive = Layer.effect(
                   chat,
                   options,
                   emit,
+                  limitShell,
                   promptCommands: promptCommands(chat.workingDirectory).pipe(
                     Effect.provideService(PiAgentResources, resources),
                   ),

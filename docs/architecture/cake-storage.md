@@ -31,6 +31,7 @@ filtering for shared custom directories. Tests must explicitly isolate both home
 │   ├── recovery-intents/
 │   ├── session-bindings/          # Which integration owns each custom session, and its title
 │   ├── integration-data/<id>/     # Private to one integration; Cake never reads it
+│   ├── limited-shells/            # Programs that stop slow commands in permanent chats; made again when missing
 │   ├── saved-images/              # Images that messages link to, from deleted checkouts
 │   ├── session-cards/             # Cards Cake published in those sessions
 │   ├── private-workers/

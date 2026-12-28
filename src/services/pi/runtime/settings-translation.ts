@@ -1,5 +1,6 @@
 import {
   DEFAULT_COMPACTION_SETTINGS,
+  getShellConfig,
   type AgentSession,
   type SettingsManager,
 } from "@earendil-works/pi-coding-agent";
@@ -7,6 +8,7 @@ import type {
   PiSettingUpdate,
   PiSettings,
 } from "../../../contracts/conversations/session-contract";
+import type { LimitShell } from "../../../integration-sdk";
 
 /**
  * The value Pi has in effect: project over global over Pi's default. Per-model
@@ -81,6 +83,12 @@ export function keepAutoCompactionEnabled(settingsManager: SettingsManager) {
 /** For a chat's sessions: the chat compacts by starting a new one, never with a model call. */
 export function keepAutoCompactionDisabled(settingsManager: SettingsManager) {
   settingsManager.getCompactionEnabled = () => false;
+}
+
+/** For a chat's sessions: Pi runs every command in the shell that stops it at the time limit. */
+export async function limitCommands(settingsManager: SettingsManager, limitShell: LimitShell) {
+  const program = await limitShell(settingsManager.getShellPath() ?? getShellConfig().shell);
+  settingsManager.getShellPath = () => program;
 }
 
 /** Settings Pi reads but offers no public setter for; Cake writes them to the settings file. */
