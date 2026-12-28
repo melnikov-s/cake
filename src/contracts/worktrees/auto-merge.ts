@@ -72,6 +72,8 @@ export const AutoMergeRequest = Schema.Struct({
   /** Declared without `validationPassed`, because the merge queue checks it. Nothing else may merge
    * it, also when the project has no check command any more. */
   needsQueueCheck: Schema.optionalKey(Schema.Literal(true)),
+  /** The notice that told Project Chat why the merge queue stopped with this work in it. */
+  stopNoticeId: Schema.optionalKey(Schema.String),
 });
 export interface AutoMergeRequest extends Schema.Schema.Type<typeof AutoMergeRequest> {}
 

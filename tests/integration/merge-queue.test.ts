@@ -254,6 +254,25 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
       request,
       pass,
       startNow: mergeQueue.startNow(projects[0] ?? root),
+      /** What Project Chat can do about a queue that stopped. */
+      restart: Effect.suspend(() => mergeQueue.restart(projects[0] ?? root)),
+      /** The notices of stopped queues that wait for the next turn of a Project Chat. */
+      notices: storage
+        .state()
+        .pipe(
+          Effect.map(({ coordinatorDigest = [] }) =>
+            coordinatorDigest.filter(({ id }) => id.startsWith("merge-queue:")),
+          ),
+        ),
+      /** Project Chat had its turn with everything that waited for it. */
+      deliver: storage
+        .state()
+        .pipe(
+          Effect.flatMap(({ coordinatorDigest = [] }) =>
+            storage.removeDigest(coordinatorDigest.map(({ id }) => id)),
+          ),
+        ),
+      stuck: state.pipe(Effect.map(({ stoppedWork }) => [...(stoppedWork?.keys() ?? [])])),
       /** What the user does in Project settings. */
       choose: (sessionId: string | null) => mergeManager.assign(projects[0] ?? root, sessionId),
       save: (changes: Partial<ProjectSettings>) =>
@@ -461,7 +480,7 @@ const isPaused =
         ),
       );
 
-it("tells Project Chat that main fails its own check, and merges after a repair", async () => {
+it("wakes Project Chat once when main fails its own check, and merges after its repair", async () => {
   const project = setup();
   writeFileSync(join(project.root, "shared.txt"), "BROKEN\n");
   git(project.root, "commit", "-qam", "Break main");
@@ -472,30 +491,45 @@ it("tells Project Chat that main fails its own check, and merges after a repair"
       expect(queue?.problem?.summary).toBe("Check fails on main");
       expect(queue?.problem?.detail).toContain("this is BROKEN");
       expect(yield* cake.request("alpha")).toMatchObject({ state: "ready", readyToMerge: true });
-      expect((yield* cake.storage.state()).coordinatorDigest).toMatchObject([
+      expect(yield* cake.stuck).toEqual(["alpha"]);
+      const notices = yield* cake.notices;
+      expect(notices).toMatchObject([
         {
           coordinatorSessionId: projectChatSessionId(project.root),
-          userInputOnly: true,
+          status: "blocked",
           autoMergeOutcome: { merged: false, message: expect.stringContaining("fails on main") },
         },
       ]);
+      expect(notices[0]).not.toHaveProperty("userInputOnly");
+      expect(notices[0]?.autoMergeOutcome?.message).toContain("alpha work (alpha)");
+      expect(notices[0]?.autoMergeOutcome?.message).toContain("worktrees.restartMergeQueue");
       const before = project.checks().length;
       yield* cake.pass;
       yield* cake.pass;
       expect(project.checks()).toHaveLength(before);
+      expect(yield* cake.notices).toEqual(notices);
+
+      // It had its turn. The user tries the same main again, which fails in the same way.
+      yield* cake.deliver;
+      yield* cake.startNow;
+      yield* cake.until((item) => project.checks().length > before && item?.problem !== undefined);
+      yield* cake.pass;
+      expect(yield* cake.notices).toEqual([]);
+      expect(yield* cake.stuck).toEqual(["alpha"]);
 
       writeFileSync(join(project.root, "shared.txt"), "base\n");
       git(project.root, "commit", "-qam", "Repair main");
-      yield* cake.startNow;
+      expect(yield* cake.restart).toEqual({ sessionIds: ["alpha"] });
       yield* cake.until(settled);
       expect(yield* cake.request("alpha")).toMatchObject({ state: "landed" });
+      expect(yield* cake.stuck).toEqual([]);
     }),
   );
   expect(project.prompts).toEqual([]);
   expect(project.subjects()).toEqual(["Work of alpha", "Repair main", "Break main", "Base"]);
 }, 60_000);
 
-it("stops without blame when the check runs out of time, and tries again on request", async () => {
+it("stops without blame when the check runs out of time, and answers each restart of Project Chat", async () => {
   const project = setup({ mergeCheckTimeoutSeconds: 1 });
   writeFileSync(project.at("hold"), "");
   await project.start((cake) =>
@@ -506,15 +540,145 @@ it("stops without blame when the check runs out of time, and tries again on requ
         sessions: [{ sessionId: "alpha", inBatch: false }],
         problem: { summary: "Check ran out of time" },
       });
-      expect((yield* cake.storage.state()).coordinatorDigest ?? []).toEqual([]);
+      const told = { autoMergeOutcome: { message: expect.stringContaining("timed out") } };
+      expect(yield* cake.notices).toMatchObject([told]);
+      yield* cake.deliver;
+      yield* cake.restart;
+      yield* cake.until((item) => project.checks().length === 2 && item?.problem !== undefined);
+      expect(yield* cake.notices).toMatchObject([told]);
       expect(project.subjects()).toEqual(["Base"]);
       rmSync(project.at("hold"));
-      yield* cake.startNow;
+      yield* cake.restart;
       yield* cake.until(settled);
+      expect(yield* cake.notices).toEqual([]);
     }),
   );
   expect(project.prompts).toEqual([]);
   expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+}, 60_000);
+
+it("does not call main broken when the check of main alone crashes", async () => {
+  const project = setup({ mergeCheckCommand: "sh -c 'kill -SEGV $$'" });
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      const queue = yield* cake.until((item) => item?.problem !== undefined);
+      expect(queue?.problem?.summary).toBe("Check crashed");
+      expect(queue?.problem?.detail).not.toContain("fails on main");
+      expect(yield* cake.notices).toHaveLength(1);
+    }),
+  );
+  expect(project.prompts).toEqual([]);
+}, 60_000);
+
+it("keeps a stopped queue quiet while the user pauses it, and lets no one else resume it", async () => {
+  const project = setup();
+  writeFileSync(join(project.root, "shared.txt"), "BROKEN\n");
+  git(project.root, "commit", "-qam", "Break main");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.until((item) => item?.problem !== undefined);
+      expect(yield* cake.notices).toHaveLength(1);
+      yield* setEnabled(project.root, false);
+      yield* cake.pass;
+      expect(yield* cake.notices).toEqual([]);
+      expect(yield* cake.stuck).toEqual([]);
+      const refused = yield* cake.restart.pipe(Effect.flip);
+      expect(refused.message).toContain("only the user can resume");
+      const before = project.checks().length;
+      yield* cake.pass;
+      yield* cake.pass;
+      expect(project.checks()).toHaveLength(before);
+
+      yield* setEnabled(project.root, true);
+      yield* cake.pass;
+      expect(yield* cake.notices).toHaveLength(1);
+      expect(yield* cake.stuck).toEqual(["alpha"]);
+    }),
+  );
+}, 60_000);
+
+it("tells Project Chat again after a restart of Cake only of a stop that it has not heard of", async () => {
+  const project = setup();
+  writeFileSync(join(project.root, "shared.txt"), "BROKEN\n");
+  git(project.root, "commit", "-qam", "Break main");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.until((item) => item?.problem !== undefined);
+      expect(yield* cake.notices).toHaveLength(1);
+    }),
+  );
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.pass;
+      // The new check may pass, so the old notice is out of date.
+      expect(yield* cake.notices).toEqual([]);
+      yield* cake.until((item) => item?.problem !== undefined);
+      expect(yield* cake.notices).toHaveLength(1);
+      yield* cake.deliver;
+    }),
+  );
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.until((item) => item?.problem !== undefined);
+      expect(yield* cake.notices).toEqual([]);
+      expect(yield* cake.stuck).toEqual(["alpha"]);
+    }),
+  );
+}, 60_000);
+
+it("tells Project Chat of a batch that waits for uncommitted files, until they are gone", async () => {
+  const project = setup();
+  writeFileSync(join(project.root, "shared.txt"), "mine\n");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "shared.txt": "alpha\n" });
+      yield* cake.until((item) => item?.problem?.summary === "Waiting for shared.txt");
+      expect(yield* cake.stuck).toEqual(["alpha"]);
+      expect(yield* cake.notices).toHaveLength(1);
+      git(project.root, "checkout", "--", "shared.txt");
+      yield* cake.until(settled);
+      expect(yield* cake.notices).toEqual([]);
+    }),
+  );
+  expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+}, 60_000);
+
+it("tells Project Chat of work that no check command or merge manager will ever start", async () => {
+  const project = setup({ mergeBatchMinutes: 60 });
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" }, { minutesAgo: 1 });
+      expect((yield* cake.restart.pipe(Effect.flip)).message).toContain("not stopped");
+      yield* cake.pass;
+      expect(yield* cake.stuck).toEqual([]);
+
+      project.configure({ mergeCheckCommand: "" });
+      yield* cake.pass;
+      expect(yield* cake.stuck).toEqual(["alpha"]);
+      expect(yield* cake.notices).toMatchObject([
+        { autoMergeOutcome: { message: expect.stringContaining("no check command") } },
+      ]);
+
+      project.configure({ mergeCheckCommand: "true" });
+      project.manage("manager");
+      yield* cake.pass;
+      // The manager decides when this merges.
+      expect(yield* cake.stuck).toEqual([]);
+      expect(yield* cake.notices).toEqual([]);
+      expect((yield* cake.restart.pipe(Effect.flip)).message).toContain("merge manager");
+
+      project.closed.set("manager", "resolved");
+      yield* cake.pass;
+      expect(yield* cake.stuck).toEqual(["alpha"]);
+      expect(yield* cake.notices).toMatchObject([
+        { autoMergeOutcome: { message: expect.stringContaining("it is resolved") } },
+      ]);
+    }),
+  );
+  expect(project.checks()).toEqual([]);
 }, 60_000);
 
 it("merges nothing while Auto-merge is off, also during a check, and continues when it is on", async () => {

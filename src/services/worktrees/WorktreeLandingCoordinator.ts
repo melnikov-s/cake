@@ -42,6 +42,8 @@ export interface MergeBatchState {
   readonly stopped?: {
     readonly requestIds: ReadonlySet<string>;
     readonly problem: NonNullable<MergeQueue["problem"]>;
+    /** Where the target was. The same problem at another commit is another stop. */
+    readonly target?: string | undefined;
   };
   /** An interrupted merge that Cake can neither finish nor undo. It tries again on every pass, and
    * nothing else merges before. */
@@ -59,6 +61,8 @@ export interface WorktreeLandingCoordinatorState {
   /** By repository identity. */
   readonly mergeBatches?: ReadonlyMap<string, MergeBatchState>;
   readonly mergeQueues?: ReadonlyArray<MergeQueue>;
+  /** Sessions whose queued work nothing will merge until somebody acts, with the reason. */
+  readonly stoppedWork?: ReadonlyMap<string, string>;
   /** Current-run repair checkpoints keyed by immutable declaration ID. No restart replay. */
   readonly autoMergeRepairProgress?: ReadonlyMap<string, string>;
 }

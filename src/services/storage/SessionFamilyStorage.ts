@@ -114,9 +114,14 @@ export class SessionFamilyStorage extends Context.Service<
       request: AutoMergeRequest,
       queuedAt: number,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
-    /** One quiet line for a chat's next user message, unless it already waits there. */
-    readonly addDigest: (
-      item: CoordinatorDigestItem,
+    /** Tells a Project Chat once why its merge queue stopped with these declarations in it. */
+    readonly recordMergeQueueStop: (
+      requestIds: ReadonlyArray<string>,
+      notice: CoordinatorDigestItem,
+    ) => Effect.Effect<void, SessionFamilyStorageError>;
+    /** Takes back notices that did not arrive yet, and lets the same stops be told again. */
+    readonly clearMergeQueueStops: (
+      noticeIds: ReadonlyArray<string>,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
     readonly invalidateAutoMerge: (
       workspacePath: string,
@@ -1048,12 +1053,42 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
             };
           }),
       );
-      const addDigest = Effect.fn("SessionFamilyStorage.addDigest")((item: CoordinatorDigestItem) =>
-        update((document) =>
-          document.coordinatorDigest?.some((existing) => existing.id === item.id)
-            ? document
-            : { ...document, coordinatorDigest: [...(document.coordinatorDigest ?? []), item] },
-        ),
+      const recordMergeQueueStop = Effect.fn("SessionFamilyStorage.recordMergeQueueStop")(
+        (requestIds: ReadonlyArray<string>, notice: CoordinatorDigestItem) =>
+          update((document) => {
+            const affected = (document.autoMergeRequests ?? []).filter((item) =>
+              requestIds.includes(item.id),
+            );
+            if (affected.every((item) => item.stopNoticeId === notice.id)) return document;
+            const told = affected.some((item) => item.stopNoticeId === notice.id);
+            return {
+              ...document,
+              autoMergeRequests: document.autoMergeRequests?.map((item) =>
+                affected.includes(item) ? { ...item, stopNoticeId: notice.id } : item,
+              ),
+              ...(told
+                ? null
+                : { coordinatorDigest: [...(document.coordinatorDigest ?? []), notice] }),
+            };
+          }),
+      );
+      const clearMergeQueueStops = Effect.fn("SessionFamilyStorage.clearMergeQueueStops")(
+        (noticeIds: ReadonlyArray<string>) =>
+          update((document) => ({
+            ...document,
+            ...(document.coordinatorDigest && {
+              coordinatorDigest: document.coordinatorDigest.filter(
+                (item) => !noticeIds.includes(item.id),
+              ),
+            }),
+            ...(document.autoMergeRequests && {
+              autoMergeRequests: document.autoMergeRequests.map((item) =>
+                item.stopNoticeId !== undefined && noticeIds.includes(item.stopNoticeId)
+                  ? Struct.omit(item, ["stopNoticeId"])
+                  : item,
+              ),
+            }),
+          })),
       );
       const invalidateAutoMerge = Effect.fn("SessionFamilyStorage.invalidateAutoMerge")(
         (workspacePath: string, id?: string, message?: string, admittingSessionId?: string) =>
@@ -2464,7 +2499,8 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         recordAutoMerge,
         updateAutoMerge,
         queueAutoMerge,
-        addDigest,
+        recordMergeQueueStop,
+        clearMergeQueueStops,
         invalidateAutoMerge,
         recordCompletion,
         closeResolvedCompletions,

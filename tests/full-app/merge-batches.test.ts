@@ -504,7 +504,7 @@ it(
 );
 
 it(
-  "blames no session when the check also fails on main alone",
+  "wakes Project Chat when the check also fails on main alone, and goes on when it says so",
   async () => {
     const project = await startProject({}, "BROKEN");
     await project.configure();
@@ -515,14 +515,29 @@ it(
     project.advance(10);
     await eventually(async () => expect(await project.queue()).toMatch(/fails on main/i));
     expect(project.checks().map((check) => check.commit)).toContain(project.base);
-    await project.settle();
     expect(project.tip()).toBe(project.base);
     expect(project.received).toEqual([]);
 
+    // Nobody writes to Project Chat, because a message would take the notice along.
+    await eventually(() => {
+      project.advance(1);
+      expect(project.received).toHaveLength(1);
+    });
+    const [{ session, text } = { session: "", text: "" }] = project.received;
+    expect(session).toBe("Project Chat");
+    expect(text).toContain("The merge queue stopped: Check fails on main");
+    expect(text).toContain("Last line: this is BROKEN");
+    for (const name of ["Alpha", "Beta"]) expect(text).toContain(`${name} work`);
+
     await project.commitToMain("shared.txt", "repaired");
-    await project.cake.user.click(
-      (await project.openQueue()).getByRole("button", { name: "Start now" }),
+    const [restarted, again] = await project.ask(
+      cakeCall("worktrees.restartMergeQueue"),
+      cakeCall("worktrees.restartMergeQueue"),
     );
+    expect(JSON.parse(restarted!)).toEqual({
+      sessionIds: [expect.any(String), expect.any(String)],
+    });
+    expect(again).toContain("Nothing started");
     await project.resolved("Alpha", "Beta");
     expect(project.passed()).toContain(project.tip());
   },

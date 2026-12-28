@@ -76,6 +76,12 @@ export interface ManagedMergeQueue extends Schema.Schema.Type<typeof ManagedMerg
 export const StartMergeBatchResult = Schema.Struct({ batchId: Schema.String });
 export interface StartMergeBatchResult extends Schema.Schema.Type<typeof StartMergeBatchResult> {}
 
+/** The sessions whose work the queue tries again. */
+export const RestartMergeQueueResult = Schema.Struct({ sessionIds: Schema.Array(Schema.String) });
+export interface RestartMergeQueueResult extends Schema.Schema.Type<
+  typeof RestartMergeQueueResult
+> {}
+
 export interface MergeQueueControl {
   inspect(): Promise<ManagedMergeQueue>;
   startBatch(input: StartMergeBatchInput): Promise<StartMergeBatchResult>;

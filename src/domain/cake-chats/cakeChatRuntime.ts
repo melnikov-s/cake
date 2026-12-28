@@ -116,6 +116,7 @@ import type { PlanUsages } from "../../services/integrations/PlanUsages";
 import { TokenUsages } from "../../services/integrations/TokenUsages";
 import type { PiModels } from "../../services/pi/PiModels";
 import { makePiCallbackExecutor } from "../../services/pi/PiCallbackAdapter";
+import * as mergeQueue from "../worktrees/mergeQueue";
 import * as worktreeMerges from "../worktrees/worktreeMerges";
 import { WorktreeLandingCoordinator } from "../../services/worktrees/WorktreeLandingCoordinator";
 import { WorktreeLandingAgent } from "../../services/worktrees/WorktreeLandingAgent";
@@ -258,6 +259,7 @@ const CAKE_CHAT_OPERATIONS = [
   "projects.settings.update",
   "worktrees.merge",
   "worktrees.merge-and-resolve",
+  "worktrees.restartMergeQueue",
   "subagents.start",
   "subagents.follow-up",
   "subagents.abort",
@@ -820,6 +822,19 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
       cakeChatWorktrees: {
         merge: (reference, signal) => landWorktree(reference, signal, false),
         mergeAndResolve: (reference, signal) => landWorktree(reference, signal, true),
+        restartMergeQueue:
+          owningProjectChat && Option.isSome(landingCoordinator)
+            ? (signal) =>
+                run(
+                  mergeQueue
+                    .restart(owningProjectChat.path)
+                    .pipe(
+                      Effect.map(toJsonValue),
+                      Effect.provideService(WorktreeLandingCoordinator, landingCoordinator.value),
+                    ),
+                  { signal },
+                )
+            : undefined,
       },
       cakeChatProjects: {
         list: (input, signal) =>

@@ -32,6 +32,7 @@ import {
 } from "../../../src/services/storage/RuntimeRecoveryStorage";
 import { ReviewStorage } from "../../../src/services/storage/ReviewStorage";
 import { ScheduledMessageStorage } from "../../../src/services/storage/ScheduledMessageStorage";
+import { RuntimeRecoveryStorage } from "../../../src/services/storage/RuntimeRecoveryStorage";
 import type { ProjectSessionArchiveMetadata } from "../../../src/services/storage/SessionArchiveStorage";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import { WorktreeLandingCoordinatorLive } from "../../../src/services/worktrees/WorktreeLandingCoordinator";
@@ -341,6 +342,20 @@ export const start = Effect.fn("DelegatedWork.start")(function* (disk: Disk) {
   /** Resolves a session as a merge or a person does, or as the agent `by` does. */
   const resolve = (sessionId: string, by?: string) =>
     run(projectSessionLifecycle.resolve({ sessionId }, { resolvedBy: by }));
+  /** The user stopped Project Chat, so nothing wakes it. */
+  const stopChat = run(
+    Effect.flatMap(RuntimeRecoveryStorage, (recovery) =>
+      recovery.update({
+        sessionId: chatId,
+        workingDirectory: project,
+        sessionDirectory: "/chat",
+        profile: "CakeChatSession",
+        transcriptPersisted: true,
+        inputs: [],
+        state: "stopped",
+      }),
+    ),
+  );
   const remove = (sessionId: string) => run(projectSessionLifecycle.deleteResolved(sessionId));
   const todoOf = (sessionId: string) => run(todos.ofSession(sessionId));
   const setTodo = Effect.fn("DelegatedWork.setTodo")(function* (
@@ -370,6 +385,7 @@ export const start = Effect.fn("DelegatedWork.start")(function* (disk: Disk) {
     turnsOf,
     wakes,
     resolve,
+    stopChat,
     remove,
     todoOf,
     setTodo,

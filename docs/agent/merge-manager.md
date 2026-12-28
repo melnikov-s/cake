@@ -40,7 +40,7 @@ All three refuse every other session, side chats and private workers.
 - `worktrees.startMergeBatch {sessions: [{sessionId, commit}]}`: starts exactly these, or nothing. `commit` is the full ID from `worktrees.mergeQueue`. It is refused if one of them has a newer commit, left the queue, is still working or already merged, or if a batch is running or about to start in this repository. The merge manager's own work and that of its family is refused too.
 - `worktrees.requestCorrection {sessionId, commit, instructions}`: takes work out of the queue and prompts its session with the instructions and Cake's finding. The corrected commit joins the queue again.
 
-The result of a batch comes to the merge manager as a message. Do not poll.
+The result of a batch comes to the merge manager as a message. Do not poll. If the batch stopped without blaming a session, Project Chat is woken too, so that it can have the cause repaired. Only the merge manager, or the user with Start now, starts the next batch.
 
 Never merge, rebase, commit or push by hand to get around a refusal.
 

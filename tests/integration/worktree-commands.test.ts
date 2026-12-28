@@ -98,6 +98,19 @@ describe("WorktreeCommands", { timeout: 20_000 }, () => {
     });
   });
 
+  it.each([
+    { what: "a program in the script", script: "sh -c 'kill -KILL $$'; true", crashed: true },
+    { what: "the shell itself", script: "kill -SEGV $$", crashed: true },
+    { what: "nothing; it fails", script: "exit 1", crashed: false },
+    { what: "nothing; it fails with a high code", script: "exit 255", crashed: false },
+  ])("tells a crash from a failure when a signal ends $what", async ({ script, crashed }) => {
+    const { run } = await harness();
+    expect(await run({ label: "check", script })).toMatchObject({
+      _tag: "Failure",
+      failure: { reason: crashed ? "crash" : "exit" },
+    });
+  });
+
   it("resolves tools through Cake's own PATH rather than a login shell's", async () => {
     const { run, logPath } = await harness();
     const expected = (await execFileAsync("/bin/sh", ["-c", "command -v git"])).stdout.trim();

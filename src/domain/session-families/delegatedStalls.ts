@@ -172,6 +172,8 @@ function landingPending(
       (operation.phase !== "stalled" || operation.automatic)
     )
       return true;
+  // Its merge queue stopped, and nothing starts it again.
+  if (landing.stoppedWork?.has(sessionId)) return false;
   const request = document.autoMergeRequests?.findLast((item) => item.sessionId === sessionId);
   if (!request?.readyToMerge) return false;
   if (request.state === "landing") return true;
@@ -183,6 +185,19 @@ function landingPending(
       preference.epoch === request.epoch &&
       landing.autoMergeRunId === request.runId)
   );
+}
+
+/**
+ * The stop of the merge queue that keeps this session's work. The queue itself tells Project Chat,
+ * once for all sessions in it, so that notice counts as the wake of each.
+ */
+function queueStop({ sessionId }: Delegation, { document, landing }: Facts) {
+  const reason = landing.stoppedWork?.get(sessionId);
+  const noticeId =
+    reason === undefined
+      ? undefined
+      : document.autoMergeRequests?.findLast((item) => item.sessionId === sessionId)?.stopNoticeId;
+  return reason === undefined || noticeId === undefined ? undefined : { reason, noticeId };
 }
 
 /** What moves this session on without anyone's help, or undefined if nothing does. */
@@ -385,13 +400,19 @@ function makeReconciler() {
     const current = facts.delegations.find((item) => item.sessionId === sessionId);
     if (!current || nextStep(current, facts) || facts.live.get(current.chatId)?.working)
       return undefined;
-    const id = stallId(sessionId, last.newest);
-    if (facts.document.completionInbox?.some((item) => item.id === id)) {
+    const owner = current.chatId === CAKE_CHAT_SESSION_ID ? "Cake Chat" : "Project Chat";
+    const stop = queueStop(current, facts);
+    if (stop) {
       yield* flag(
         current,
-        id,
-        `${current.chatId === CAKE_CHAT_SESSION_ID ? "Cake Chat" : "Project Chat"} did not continue it`,
+        stallId(sessionId, `${last.newest} ${stop.noticeId}`),
+        `${owner} did not continue it after its merge queue stopped: ${stop.reason}`,
       );
+      return settled;
+    }
+    const id = stallId(sessionId, last.newest);
+    if (facts.document.completionInbox?.some((item) => item.id === id)) {
+      yield* flag(current, id, `${owner} did not continue it`);
       return settled;
     }
     yield* wake(current, facts.document, id, last);
@@ -464,7 +485,10 @@ function makeReconciler() {
           : { since: now, eventAt, todoId: todo?.id };
       watches.set(sessionId, watch);
       if (watch.settled) continue;
-      const queued = waiting.get(sessionId);
+      const stop = queueStop(delegation, facts);
+      const queued = stop
+        ? facts.document.coordinatorDigest?.find((item) => item.id === stop.noticeId)
+        : waiting.get(sessionId);
       const overdueAt = queued && Date.parse(queued.reportedAt) + STALL_WAKE_LIMIT_MS;
       if (facts.live.get(chatId)?.working || (overdueAt !== undefined && now < overdueAt)) {
         // The owner may be about to give the session a next step. Its idle time starts after that.

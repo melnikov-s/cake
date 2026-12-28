@@ -204,7 +204,10 @@ export const CoordinatorDigestItem = Schema.Struct({
 });
 /** A result its caller still has to hear, unlike reminders, board news and merge outcomes. */
 export const isOwedResult = (item: CoordinatorDigestItem) =>
-  !item.userInputOnly && !item.id.startsWith(STALL_PREFIX) && !item.id.startsWith("board:");
+  !item.userInputOnly &&
+  !item.autoMergeOutcome &&
+  !item.id.startsWith(STALL_PREFIX) &&
+  !item.id.startsWith("board:");
 export interface CoordinatorDigestItem extends Schema.Schema.Type<typeof CoordinatorDigestItem> {}
 /**
  * One open batch timer per recipient conversation. Opened when the first deferred update

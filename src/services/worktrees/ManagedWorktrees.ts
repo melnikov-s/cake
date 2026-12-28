@@ -66,7 +66,8 @@ export type MergeCheckResult =
   | { readonly passed: true }
   | {
       readonly passed: false;
-      readonly reason: "exit" | "timeout" | "start";
+      /** Only `exit` is a verdict on the commit. */
+      readonly reason: "exit" | "crash" | "timeout" | "start";
       /** The end of the output, and where all of it is. */
       readonly message: string;
     };

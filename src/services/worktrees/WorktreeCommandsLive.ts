@@ -8,6 +8,8 @@ import {
 
 const TAIL_BYTES = 4_096;
 const MESSAGE_TAIL_CHARACTERS = 2_000;
+/** A shell reports a program that signal N ended as 128 + N. */
+const endedBySignal = (exitCode: number) => exitCode > 128 && exitCode <= 128 + 64;
 
 const shellQuote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
@@ -86,14 +88,20 @@ export const makeWorktreeCommandsLive = (
                 forceKillAfter: "5 seconds",
               }),
             );
+            // The script started, so without an exit code a signal ended the shell itself.
+            const exitCode = handle.exitCode.pipe(
+              Effect.catch((cause) => fail("crash", `crashed: ${messageOf(cause)}`)),
+            );
             // Closing this scope on timeout terminates the script's whole process group.
             return request.timeout === undefined
-              ? Option.some(yield* handle.exitCode)
-              : yield* handle.exitCode.pipe(Effect.timeoutOption(request.timeout));
+              ? Option.some(yield* exitCode)
+              : yield* exitCode.pipe(Effect.timeoutOption(request.timeout));
           }),
         ).pipe(
           Effect.catch((cause) =>
-            fail("start", `could not run to completion: ${messageOf(cause)}`),
+            cause instanceof WorktreeCommandError
+              ? Effect.fail(cause)
+              : fail("start", `could not run to completion: ${messageOf(cause)}`),
           ),
         );
         if (Option.isNone(exit)) {
@@ -101,6 +109,8 @@ export const makeWorktreeCommandsLive = (
           return yield* fail("timeout", "timed out and was stopped");
         }
         yield* note(`# ${request.label} exited with ${exit.value}`);
+        if (endedBySignal(exit.value))
+          return yield* fail("crash", `crashed with exit code ${exit.value}`);
         if (exit.value !== 0) return yield* fail("exit", `failed with exit code ${exit.value}`);
         return logPath;
       });

@@ -961,6 +961,15 @@ Both decisions hold the lock of the Auto-merge switch, from that last look until
 saved or the session is told. So once the switch says off, no merge starts and none is half-done.
 Combining and checking never hold it.
 
+Every pass derives which queued work nothing will merge until somebody acts. `stoppedWork` in the
+coordinator state holds those sessions. `delegatedStalls` does not count them as landing. It takes
+the queue's notice for their wake, so its next step is Needs attention. `reportStops` adds one digest
+item per project and stop, which the ordinary update batch delivers. Its ID comes from the project,
+the problem and the target commit, and the declarations keep it as `stopNoticeId`, so the same stop
+wakes nobody twice, also after a restart. A pass takes back a notice whose stop ended before delivery.
+`mergeQueue.restart` only forgets the stopped batch and its notice. The timer then starts the work
+again, so a pause, a merge manager and every check still apply.
+
 [`MergeBatches`](../../src/services/worktrees/MergeBatches.ts) does the Git work. It resets, cleans
 and rebases only in checkouts that it made itself, whose worktree records carry `mergeBatch` and stay
 out of the renderer catalog. In the target checkout it only runs `git merge --ff-only`, under the same

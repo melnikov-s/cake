@@ -4,6 +4,7 @@ import type { RuntimeOperationApi } from "../../contracts/agent/cake-operation-a
 import type { CakeOperationDefinition } from "../../contracts/agent/cake-operation";
 import type { CakeChatWorktreeControl } from "../../contracts/agent/cake-operation-options";
 
+import { RestartMergeQueueResult } from "../../contracts/worktrees/merge-manager";
 import { WorktreeMergeAndResolveReport } from "../../contracts/worktrees/worktree-merge-data";
 
 const sessionIdSchema = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
@@ -103,7 +104,29 @@ export function createSessionWorktreeOperations(
 export function createCakeChatWorktreeOperations(
   control: CakeChatWorktreeControl,
 ): CakeOperationDefinition[] {
+  const { restartMergeQueue } = control;
   return [
+    ...(restartMergeQueue
+      ? [
+          {
+            command: "worktrees.restartMergeQueue",
+            topic: "worktrees",
+            summary: "Try the work in this project's stopped merge queue again",
+            guidance: [
+              "For when Cake told you that the merge queue stopped. Remove the cause first, for example have the target branch repaired. If the check failed by chance, crashed or ran out of time, you can call this at once. If it stops for the same reason again, find the cause instead of repeating this.",
+              "Cake combines and checks the work again, and merges only what passes. This skips no check and approves nothing.",
+              "Refused while the user has paused the queue, in a project with a merge manager, and when no batch has stopped.",
+              "Do not poll. Cake wakes you if the queue stops again.",
+            ],
+            // An empty Struct accepts any field, so a projectPath would silently mean this project.
+            inputSchema: Schema.Record(Schema.String, Schema.Never),
+            outputSchema: RestartMergeQueueResult,
+            examples: [{ input: {} }],
+            result: "The sessions whose work is tried again. Not proof of a merge.",
+            execute: (_input, context) => restartMergeQueue(context.signal),
+          } satisfies CakeOperationDefinition,
+        ]
+      : []),
     {
       command: "worktrees.merge-and-resolve",
       topic: "worktrees",

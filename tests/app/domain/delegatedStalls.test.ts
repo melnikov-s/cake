@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import { Effect, SubscriptionRef } from "effect";
+import { Effect, FiberMap, Layer, Schedule, SubscriptionRef } from "effect";
 import { describe, expect } from "vitest";
 import {
   CAKE_CHAT_SESSION_ID,
@@ -7,11 +7,16 @@ import {
 } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { messageReference } from "../../../src/contracts/conversations/message-reference";
 import type { ScheduledMessage } from "../../../src/contracts/scheduled-messages/scheduled-message-data";
+import { defaultProjectSettings } from "../../../src/contracts/application/application-data";
 import { shortId } from "../../../src/contracts/project-sessions/session-reference";
 import * as todos from "../../../src/domain/projects/projectTodos";
+import * as mergeQueue from "../../../src/domain/worktrees/mergeQueue";
 import { ScheduledMessages } from "../../../src/services/scheduled-messages/ScheduledMessages";
-import { RuntimeRecoveryStorage } from "../../../src/services/storage/RuntimeRecoveryStorage";
+import { ApplicationState } from "../../../src/services/storage/ApplicationState";
+import { WorktreeLandingAgent } from "../../../src/services/worktrees/WorktreeLandingAgent";
+import { WorktreeLandingCompletion } from "../../../src/services/worktrees/WorktreeLandingCompletion";
 import { WorktreeLandingCoordinator } from "../../../src/services/worktrees/WorktreeLandingCoordinator";
+import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
 
 import {
   cakeRun,
@@ -179,19 +184,7 @@ describe("delegated sessions without a next step", () => {
     Effect.gen(function* () {
       const cake = yield* start(makeDisk());
       const worker = yield* cake.handled();
-      yield* cake.run(
-        Effect.flatMap(RuntimeRecoveryStorage, (recovery) =>
-          recovery.update({
-            sessionId: chatId,
-            workingDirectory: project,
-            sessionDirectory: "/chat",
-            profile: "CakeChatSession",
-            transcriptPersisted: true,
-            inputs: [],
-            state: "stopped",
-          }),
-        ),
-      );
+      yield* cake.stopChat;
       yield* cake.pass(WAKE * 2);
       expect((yield* cake.todoOf(worker))?.needsAttention).not.toBe(true);
       yield* cake.pass(WAKE);
@@ -351,6 +344,141 @@ describe("delegated sessions without a next step", () => {
       const worker = yield* cake.handled();
       yield* nextSteps[name]!(cake, worker);
       const before = yield* cake.todoOf(worker);
+      yield* cake.pass(WAKE * 3);
+      expect(cake.turnsOf(chatId)).toHaveLength(1);
+      expect(yield* cake.todoOf(worker)).toEqual(before);
+    }),
+  );
+
+  /** Declares the work of an idle session and runs the real merge queue, whose batch ended so. */
+  const queueWork = Effect.fn("queueWork")(function* (
+    cake: Cake,
+    worker: string,
+    { batch, paused = false }: { batch: "stopped" | "running"; paused?: boolean },
+  ) {
+    yield* cake.run(
+      Effect.gen(function* () {
+        const landing = yield* WorktreeLandingCoordinator;
+        yield* (yield* ApplicationState).transact((state) =>
+          Effect.succeed({
+            ...state,
+            projects: state.projects.map((item) => ({
+              ...item,
+              autoMergeEnabled: !paused,
+              settings: { ...defaultProjectSettings(), mergeCheckCommand: "check" },
+            })),
+          }),
+        );
+        yield* cake.storage.recordAutoMerge({
+          id: "declaration",
+          sessionId: worker,
+          projectPath: project,
+          workspacePath: project,
+          epoch: "epoch",
+          commit: "a".repeat(40),
+          runId: "run",
+          state: "ready",
+          readyToMerge: true,
+          queuedAt: 0,
+        });
+        const requestIds = new Set(["declaration"]);
+        yield* SubscriptionRef.update(landing.state, (state) => ({
+          ...state,
+          autoMergeProjects: [
+            { projectPath: project, enabled: !paused, epoch: "epoch", status: "" },
+          ],
+          mergeBatches: new Map([
+            [
+              project,
+              batch === "stopped"
+                ? {
+                    stopped: {
+                      requestIds,
+                      problem: { summary: "Check fails on main", detail: "One test failed." },
+                    },
+                  }
+                : { running: { requestIds, activity: "checking" as const } },
+            ],
+          ]),
+        }));
+        if (batch === "running")
+          yield* FiberMap.run(landing.fibers, `merge-queue:${project}`, Effect.never);
+      }),
+    );
+    yield* cake
+      .run(
+        mergeQueue.runPass().pipe(
+          Effect.repeat(Schedule.spaced("1 second")),
+          Effect.provide([
+            fakeManagedWorktrees({
+              records: () =>
+                Effect.succeed([
+                  {
+                    projectPath: project,
+                    worktreePath: project,
+                    branch: "work",
+                    baseBranch: "main",
+                    createdAt: "1970-01-01T00:00:00.000Z",
+                  },
+                ]),
+            }),
+            Layer.mock(WorktreeLandingAgent, {}),
+            Layer.mock(WorktreeLandingCompletion, {}),
+          ]),
+        ),
+      )
+      .pipe(Effect.forkScoped);
+  });
+  const stops = (cake: Cake) =>
+    cake.turnsOf(chatId).filter(({ text }) => text.includes("Check fails on main"));
+
+  it.effect("wakes the owner once when the merge queue stops, and then asks the user", () =>
+    Effect.gen(function* () {
+      const cake = yield* start(makeDisk());
+      const worker = yield* cake.handled();
+      yield* queueWork(cake, worker, { batch: "stopped" });
+      yield* cake.pass(WAKE);
+      expect(stops(cake)).toHaveLength(1);
+      expect(stops(cake)[0]?.internal?._tag).toBe("UpdateBatch");
+      expect(stops(cake)[0]?.text).toContain("One test failed.");
+      expect(stops(cake)[0]?.text).toContain(worker);
+      // The owner still works on it.
+      yield* cake.pass(WAKE);
+      expect((yield* cake.todoOf(worker))?.needsAttention).not.toBe(true);
+      yield* cake.answer(chatId, "Noted.");
+      yield* cake.pass(WAKE);
+      expect(yield* cake.todoOf(worker)).toMatchObject({
+        needsAttention: true,
+        attentionReason: expect.stringContaining("merge queue stopped: Check fails on main"),
+      });
+      expect(cake.turnsOf(chatId)).toHaveLength(2);
+      expect(cake.turnsOf(worker)).toHaveLength(1);
+    }),
+  );
+
+  it.effect("asks the user about a stopped merge queue when its owner cannot be woken", () =>
+    Effect.gen(function* () {
+      const cake = yield* start(makeDisk());
+      const worker = yield* cake.handled();
+      yield* cake.stopChat;
+      yield* queueWork(cake, worker, { batch: "stopped" });
+      yield* cake.pass(WAKE * 2);
+      expect((yield* cake.todoOf(worker))?.needsAttention).not.toBe(true);
+      yield* cake.pass(WAKE);
+      expect((yield* cake.todoOf(worker))?.needsAttention).toBe(true);
+      expect(stops(cake)).toHaveLength(0);
+    }),
+  );
+
+  it.effect.each([
+    { batch: "running" as const, paused: false },
+    { batch: "stopped" as const, paused: true },
+  ])("leaves work in a queue alone (batch $batch, paused by the user: $paused)", (state) =>
+    Effect.gen(function* () {
+      const cake = yield* start(makeDisk());
+      const worker = yield* cake.handled();
+      const before = yield* cake.todoOf(worker);
+      yield* queueWork(cake, worker, state);
       yield* cake.pass(WAKE * 3);
       expect(cake.turnsOf(chatId)).toHaveLength(1);
       expect(yield* cake.todoOf(worker)).toEqual(before);

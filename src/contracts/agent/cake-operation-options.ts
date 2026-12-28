@@ -186,6 +186,8 @@ export interface AgentOperationControl {
 export interface CakeChatWorktreeControl {
   merge(sessionId: string, signal: AbortSignal): Promise<JsonValue>;
   mergeAndResolve(sessionId: string, signal: AbortSignal): Promise<JsonValue>;
+  /** Only for a permanent Project Chat, and only for its own project. */
+  restartMergeQueue?: ((signal: AbortSignal) => Promise<JsonValue>) | undefined;
 }
 
 export interface CakeOperationOptions extends Partial<CakeArtifactOperationOptions> {
