@@ -16,6 +16,7 @@ import {
   openResolvedSessionById,
   openSessionById,
 } from "./fixtures/workspace-navigation";
+import { openAgentActivity } from "./fixtures/agent-activity";
 
 const repository = resolve(import.meta.dirname, "../..");
 const sessionId = "0b5e6c1e-0000-4000-8000-000000000001";
@@ -205,7 +206,7 @@ test("screenshots in reports still load after Merge & resolve deleted their chec
 
     await openProjectChat(page, "Project");
     await expectLoaded(page.getByRole("img", { name: "Comparison" }));
-    const card = page
+    const card = (await openAgentActivity(page))
       .locator('[data-slot="session-message"]')
       .filter({ hasText: "Build the toolbar" });
     const disclosure = card.locator('[data-slot="response-disclosure"]').first();

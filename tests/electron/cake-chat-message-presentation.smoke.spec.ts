@@ -17,6 +17,7 @@ import { appendMessageReferences } from "../../src/contracts/conversations/messa
 import { protectedResponseNotice } from "../../src/contracts/conversations/reference-notification";
 import { openCakeChat, openProjectChat, openSession } from "./fixtures/workspace-navigation";
 import { reported, seedPermanentChat } from "../helpers/permanentChat";
+import { openAgentActivity } from "./fixtures/agent-activity";
 
 const repository = resolve(import.meta.dirname, "../..");
 const usage = {
@@ -309,7 +310,8 @@ for (const [delivery, theme] of [
       const verify = async (inputName: string, sessionId: string) => {
         await expect(page.getByRole("combobox", { name: inputName })).toBeVisible();
         await stubClipboard();
-        await expect(page.getByRole("status", { name: "Session results" })).toHaveCount(1);
+        const activity = await openAgentActivity(page);
+        await expect(activity.getByRole("status", { name: "Session results" })).toHaveCount(1);
         await expect(page.getByRole("button", { name: "Cake · session updates" })).toHaveCount(0);
         await expect(
           page.getByText(/\d+ sessions? you launched (?:is|are) still running\./),
@@ -386,7 +388,9 @@ for (const [delivery, theme] of [
         await expect
           .poll(() =>
             firstToggle.evaluate((button) => {
-              const viewport = button.closest(".transcript")!.getBoundingClientRect();
+              const viewport = button
+                .closest('[role="region"][aria-label="Agent activity"]')!
+                .getBoundingClientRect();
               return button.getBoundingClientRect().top - viewport.top;
             }),
           )
@@ -598,6 +602,7 @@ for (const [delivery, theme] of [
         "Follow-up stays here",
       );
       await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+      await openAgentActivity(page);
       const notification = page.locator(
         `[data-part-id="${partIds.get(projectId)!.get("notification")}"] [data-slot="session-message"]`,
       );

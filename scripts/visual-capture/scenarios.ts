@@ -5582,7 +5582,9 @@ const reportHeadersScenario: VisualCaptureScenario = {
         async () => {
           const geometry = await disclosure.evaluateAll((buttons) => {
             const button = buttons[0];
-            const scroller = button?.closest('.transcript, [aria-label="Agent activity"]');
+            const scroller = button?.closest(
+              '.transcript, [role="region"][aria-label="Agent activity"]',
+            );
             if (!button || !scroller) return undefined;
             const rect = button.getBoundingClientRect();
             const viewport = scroller.getBoundingClientRect();

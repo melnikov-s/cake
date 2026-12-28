@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { openAgentActivity } from "../../tests/electron/fixtures/agent-activity";
 import { createServer, type ServerResponse } from "node:http";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -1060,8 +1061,11 @@ export function createChatFirstNavigationScenario(
               .toBe(discussionSidecarId);
             // Released subagents reopen from their delivered report's source link; the Side
             // chats menu lists only side chats since 3eebcea3.
-            await page
-              .getByRole("complementary", { name: "Side chat", exact: true })
+            await (
+              await openAgentActivity(
+                page.getByRole("complementary", { name: "Side chat", exact: true }),
+              )
+            )
               .getByRole("region", { name: "Message from another session" })
               .filter({ hasText: nestedTask })
               .getByRole("link", { name: "Open source", exact: true })
@@ -1074,8 +1078,11 @@ export function createChatFirstNavigationScenario(
             ).toContainText("Selection-path audit");
           }
           if (state === "nested-subagent") {
-            await page
-              .getByRole("complementary", { name: "Side chat", exact: true })
+            await (
+              await openAgentActivity(
+                page.getByRole("complementary", { name: "Side chat", exact: true }),
+              )
+            )
               .getByRole("region", { name: "Message from another session" })
               .filter({ hasText: "Nested selection review" })
               .getByRole("link", { name: "Open source", exact: true })

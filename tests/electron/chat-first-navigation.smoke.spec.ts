@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { expect, test, type Locator } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
+import { openAgentActivity } from "./fixtures/agent-activity";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 const launchNavigation = (paths: { cakeHome: string; userData: string }) =>
@@ -248,7 +249,9 @@ test("Discussion-owned subagent launches through supported controls and its rele
     // The released worker's history opens from its delivered report (the Side chats menu
     // lists only side chats since 3eebcea3).
     const discussion = page.getByRole("complementary", { name: "Side chat", exact: true });
-    await discussion
+    await (
+      await openAgentActivity(discussion)
+    )
       .getByRole("region", { name: "Message from another session" })
       .filter({ hasText: "Nested discussion review" })
       .getByRole("link", { name: "Open source", exact: true })
