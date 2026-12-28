@@ -532,7 +532,9 @@ in an isolated app with the integrated backend workstream before claiming launch
 
 ### Sessions startup demand
 
-Normal launch selects Global Cake Chat with its To-dos accessory visible. Startup
+Normal desktop launch restores the last selected chat with its To-dos accessory visible.
+A missing or invalid destination defaults to Global Cake Chat. Browser addresses and
+the Cake Chat overlay do not resume the desktop selection. Startup
 normalization deliberately overrides the saved accessory tab/visibility while retaining
 its width, conversation drafts/history and tool-companion state. It is a startup policy,
 not a persisted-preference migration; explicit navigation and in-app tab choices after

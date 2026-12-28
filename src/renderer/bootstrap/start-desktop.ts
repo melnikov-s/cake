@@ -146,6 +146,8 @@ async function mountDesktop(
     connection,
     connection.remote ? connection : undefined,
   );
+  // Finish before controls, links or the first composer can select another destination.
+  if (!overlay) await rootStore.restoreDesktopConversation();
   // A failed window read cannot establish a legacy grant to everyone.
   // A valid encrypted policy, if present, supersedes this blocked fallback.
   if (!windowStateReady) rootStore.speechInputSettingsStore.setDictationVoiceIds([]);

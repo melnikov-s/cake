@@ -682,10 +682,31 @@ export class RootStore extends Store<{
       throw new Error("Cake could not open that session");
   }
 
+  /** Only the main desktop resumes a conversation. This is not a new history or Recents visit. */
+  async restoreDesktopConversation() {
+    const shell = this.appShellStore;
+    const sessionId = shell.savedProjectConversation;
+    if (!sessionId || sessionId === CAKE_CHAT_SESSION_ID) return;
+    // Don't acknowledge Global Chat while checking whether the previous destination still exists.
+    shell.selectWorkspace("home");
+    try {
+      if (isProjectChatSessionId(sessionId)) {
+        const chats = this.cakeChatCollectionStore;
+        const chat = await chats.lookup(sessionId);
+        if (chat.sessionId !== sessionId || !chat.projectPath) return;
+        chats.registry.load(sessionId).showPresentation("normal");
+        await chats.open(sessionId);
+      } else if (!(await this.projectWorkbenchStore.restoreDesktopSession(sessionId))) return;
+      shell.selectWorkspace("project-sessions");
+    } catch {
+      // A removed project or deleted session can outlive its catalog entry in window history.
+    } finally {
+      if (shell.workspace === "home") shell.selectWorkspace("cake-chat");
+    }
+  }
+
   initialize() {
     this.applicationControlStore.start();
-    // Navigation is established before mount. Delayed catalog hydration must
-    // neither restore a prior destination nor reinterpret an explicit navigation as startup.
     return Promise.resolve();
   }
 

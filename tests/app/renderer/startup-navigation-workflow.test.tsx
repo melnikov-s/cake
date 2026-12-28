@@ -6,6 +6,7 @@ import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-cha
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import { startupSnapshot } from "../../../src/renderer/bootstrap/startup-snapshot";
 import type { Client } from "../../../src/renderer/client/Client";
+import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { renderAppShellNavigation } from "./app-shell-navigation-fixture";
 
 beforeEach(() => {
@@ -97,7 +98,29 @@ function savedDestination(sessionId: string, presentationMode = "normal"): Store
 }
 const globalComposer = () => screen.getByRole("combobox", { name: "Message Cake Chat" });
 
-describe("unconditional global startup navigation", () => {
+it("ignores a removed Project Chat instead of opening the retained session or last interaction", async () => {
+  const saved = savedDestination(projectChatId);
+  const shell = saved.children!.appShellStore as StoreSnapshot;
+  shell.state = { ...shell.state, returnWorkspace: "project-sessions" };
+  using fixture = createRendererStoreFixture({ snapshot: saved });
+  await fixture.root.restoreDesktopConversation();
+  expect(fixture.root.appShellStore.activeConversation).toEqual({
+    kind: "cake-chat",
+    sessionId: CAKE_CHAT_SESSION_ID,
+  });
+  expect(fixture.root.sessionLayoutStore.history).toEqual(["alpha", projectChatId]);
+});
+
+it("does not resume the desktop destination in a browser with an explicit address", () => {
+  const saved = savedDestination("alpha");
+  const shell = saved.children!.appShellStore as StoreSnapshot;
+  shell.state = { ...shell.state, returnWorkspace: "project-sessions" };
+  using fixture = createRendererStoreFixture({ snapshot: saved, browserHost: true });
+  expect(fixture.root.appShellStore.savedProjectConversation).toBeUndefined();
+  expect(fixture.root.workspaceNavigatorStore.mode).toBe("sessions");
+});
+
+describe("startup without a saved workspace choice", () => {
   it.each([
     ["regular session", "alpha", "normal"],
     ["Project Chat", projectChatId, "normal"],

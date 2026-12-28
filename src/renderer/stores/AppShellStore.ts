@@ -144,8 +144,14 @@ export class AppShellStore extends Store<AppShellStoreProps> {
 
   @snapshot readonly navigationVersion = 4;
   workspace: ConversationWorkspace | "settings" | "artifact-library" | "automations" = "cake-chat";
-  /** Back navigation memory only; never an active selection in an application view. */
-  private returnWorkspace: ConversationWorkspace = "cake-chat";
+  /** The layout cursor owns the identity. Remember which layout to uncover, even in Settings. */
+  @snapshot private returnWorkspace: ConversationWorkspace = "cake-chat";
+
+  get savedProjectConversation() {
+    return this.returnWorkspace === "project-sessions"
+      ? this.props.focusedSessionId("project-sessions")
+      : undefined;
+  }
 
   get applicationSurface() {
     const workspace = this.workspace;

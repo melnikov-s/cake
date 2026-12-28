@@ -118,6 +118,7 @@ describe("navigation snapshot migrations", () => {
         state: {
           lastInteractedConversation: undefined,
           navigationVersion: 4,
+          returnWorkspace: "cake-chat",
           // Restoring old history or launching global Cake Chat is not a personal visit.
           recentVisits: [],
           sessionHistory: visits,

@@ -318,6 +318,30 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
     return { message: this.error, details: this.errorDetails };
   }
 
+  /** Validate the saved layout cursor before exposing its composer or observing its transcript. */
+  async restoreDesktopSession(sessionId: string) {
+    const options = { signal: this.signal };
+    const registry = this.sessionRegistry;
+    let workingDirectory: string;
+    if (registry.pendingSessions.isTemporary(sessionId)) {
+      // Unsent drafts have no backend session. Their project must still be registered.
+      const target = registry.findTarget(sessionId);
+      if (!target) return false;
+      const { projects } = await this.client.application.getState(options);
+      if (!projects.some(({ path }) => path === target.workspacePath)) return false;
+      workingDirectory = target.workspacePath;
+    } else {
+      const summary = await this.props.catalog.lookup(sessionId);
+      if (!summary || summary.sessionId !== sessionId) return false;
+      workingDirectory = summary.workingDirectory;
+      if (!this.integrationUnavailable(sessionId))
+        await this.client.projectSessions.open({ sessionId, workingDirectory }, options);
+    }
+    registry.load(sessionId, workingDirectory).showPresentation("normal");
+    this.projectOpenStore.activate(workingDirectory);
+    return true;
+  }
+
   /** Restore history without authorizing its checkout as a new Project. */
   async initialize(selection?: { workspacePath: string; sessionId: string }) {
     if (selection) {

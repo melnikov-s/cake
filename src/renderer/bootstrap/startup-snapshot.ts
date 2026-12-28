@@ -6,8 +6,8 @@ import { migrateNavigation } from "../persistence/migrate-navigation";
 import { migrateWorkspaceSidebarWidths } from "../persistence/migrate-workspace-sidebar-widths";
 
 /**
- * Startup policy, not a migration: retain conversation state, never restore a destination. In a
- * browser the page's address names the destination, and its Workspace panel stays as it was.
+ * Start with a safe Global Chat fallback. The main desktop validates the remembered workspace
+ * before rendering; browser addresses and the drop-down overlay choose their own destinations.
  */
 export function startupSnapshot(
   saved: StoreSnapshot | undefined,
@@ -26,6 +26,8 @@ export function startupSnapshot(
   if (Array.isArray(layout)) throw new Error("Invalid Cake Chat layout snapshot");
   const shellState = { ...shell?.state };
   delete shellState.workspace;
+  if (keepPanel || shellState.returnWorkspace !== "project-sessions")
+    delete shellState.returnWorkspace;
   delete shellState.coveringSurface;
   const retainedHistory = layout?.state?.history;
   const history = Array.isArray(retainedHistory) ? [...retainedHistory] : [];

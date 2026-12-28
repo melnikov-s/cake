@@ -278,8 +278,7 @@ async function openCake(paths: CakePaths, root: string, problems: unknown[]) {
   };
   try {
     await connected.promise;
-    // Cake always opens in Cake Chat.
-    await screen.findByRole("combobox", { name: "Message Cake Chat" });
+    await screen.findByRole("combobox", { name: /^Message(?: |$)/ });
   } catch (error) {
     await close().catch((failure: unknown) => problems.push(failure));
     throw error;
