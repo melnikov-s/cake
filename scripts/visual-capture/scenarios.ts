@@ -5207,7 +5207,10 @@ const subagentReportsScenario: VisualCaptureScenario = {
       const log = page.locator('[data-slot="activity-group"]').last();
       await log.locator(":scope > summary").click();
       await expect(log).toContainText("failed to start");
-      await expect(log.getByRole("button", { name: "Open subagent chat" })).toHaveCount(0);
+      // The same work log can hold a start that succeeded.
+      const failed = log.locator('[data-slot="subagent-call"][data-status="failed-to-start"]');
+      await expect(failed).toHaveCount(1);
+      await expect(failed.getByRole("button", { name: "Open subagent chat" })).toHaveCount(0);
       await log.scrollIntoViewIfNeeded();
     } else if (state === "side-chat") {
       const open = page.getByRole("button", { name: "Open subagent chat" }).last();
@@ -7593,33 +7596,31 @@ const compactSessionReportsScenario: VisualCaptureScenario = {
   async seed(paths, theme) {
     await sessionUpdateSpacingScenario.seed(paths, theme);
     const hash = createHash("sha256").update(paths.project).digest("hex");
-    const reports = [compactUpdateFixtures[0], compactUpdateFixtures[2]].map(
-      ({ sessionId, title }, index) => {
-        const threadId = randomUUID();
-        return encodeCrossSessionMessage(
-          appendMessageReferences(
-            formatCrossSessionReportText(
-              sessionId,
-              index ? "blocked" : "completed",
-              protectedResponseNotice,
-            ),
-            [`cake://session/${sessionId}?message=result`],
+    const reports = compactUpdateFixtures.slice(0, 3).map(({ sessionId, title }, index) => {
+      const threadId = randomUUID();
+      return encodeCrossSessionMessage(
+        appendMessageReferences(
+          formatCrossSessionReportText(
+            sessionId,
+            index === 2 ? "blocked" : "completed",
+            protectedResponseNotice,
           ),
-          {
-            version: 1,
-            messageId: randomUUID(),
-            threadId,
-            replyToMessageId: threadId,
-            sequence: 1,
-            expectsResponse: false,
-            sender: { sessionId, title, kind: "project-session" },
-          },
-        );
-      },
-    );
+          [`cake://session/${sessionId}?message=result`],
+        ),
+        {
+          version: 1,
+          messageId: randomUUID(),
+          threadId,
+          replyToMessageId: threadId,
+          sequence: 1,
+          expectsResponse: false,
+          sender: { sessionId, title, kind: "project-session" },
+        },
+      );
+    });
     await seedPermanentChat(
       paths.cakeHome,
-      dialogue([reports[0]!, "Reports received.", reports[1]!]),
+      dialogue([reports[0]!, "Reports received.", reports[1]!, "Header received.", reports[2]!]),
       { project: paths.project },
     );
   },
@@ -7630,17 +7631,25 @@ const compactSessionReportsScenario: VisualCaptureScenario = {
         .first()
         .click();
       await page.getByRole("combobox", { name: "Message Project Chat", exact: true }).focus();
-      await openAgentActivity(page);
       await page.mouse.move(1, 1);
     };
     await openChat();
+    await openAgentActivity(page);
     const cards = page.getByRole("region", { name: "Message from another session" });
-    await expect(cards).toHaveCount(2);
-    const reports = [compactUpdateFixtures[0], compactUpdateFixtures[2]].map((report) => ({
+    await expect(cards).toHaveCount(3);
+    // The blocked report stays in the chat; the finished ones are activity.
+    const activity = page.getByRole("region", { name: "Agent activity", exact: true });
+    await expect(
+      activity.getByRole("region", { name: "Message from another session" }),
+    ).toHaveCount(2);
+    const reports = compactUpdateFixtures.slice(0, 3).map((report, index) => ({
       ...report,
+      blocked: index === 2,
       card: cards.filter({ has: page.getByRole("button", { name: report.title, exact: true }) }),
     }));
-    for (const { sessionId, title, card } of reports) {
+    for (const { sessionId, title, card, blocked } of reports) {
+      // The open sheet covers the end of the chat.
+      await (blocked ? closeAgentActivity(page) : openAgentActivity(page));
       await expect(card).not.toContainText(/Open source|Open session/);
       const disclosure = card.getByRole("button", { name: title, exact: true });
       await disclosure.click();
@@ -7659,15 +7668,18 @@ const compactSessionReportsScenario: VisualCaptureScenario = {
       ).toContainText(`Result for ${title}`);
       await openChat();
     }
+    await openAgentActivity(page);
     // Compact rows are the collapsed cards: title, the inline source action, then badges at the
     // trailing edge (1a4dacc9).
-    await expect(cards).toHaveCount(2);
+    await expect(cards).toHaveCount(3);
     // By title: the list reuses its rows, so their order in the document can change on a collapse.
-    for (const { title, card } of reports) {
+    for (const { title, card, blocked } of reports) {
+      await (blocked ? closeAgentActivity(page) : openAgentActivity(page));
       if ((await card.getAttribute("data-state")) === "open")
         await card.getByRole("button", { name: title, exact: true }).click();
       await expect(card).toHaveAttribute("data-state", "closed");
     }
+    await openAgentActivity(page);
     if (state === "narrow") await page.setViewportSize({ width: 480, height: 700 });
     const geometry = await cards.evaluateAll((elements) =>
       elements.map((element) => {
@@ -7679,6 +7691,7 @@ const compactSessionReportsScenario: VisualCaptureScenario = {
           .getBoundingClientRect();
         const link = element.querySelector('a[aria-label="Open source"]')!.getBoundingClientRect();
         return {
+          inActivity: element.closest('[aria-label="Agent activity"]') !== null,
           titleRight: title.right,
           badgeLeft: badge.left,
           badgeRight: badge.right,
@@ -7692,7 +7705,8 @@ const compactSessionReportsScenario: VisualCaptureScenario = {
       expect(row.overflow).toBe(false);
       expect(row.titleRight).toBeLessThanOrEqual(row.linkLeft);
       expect(row.linkRight).toBeLessThanOrEqual(row.badgeLeft);
-      expect(Math.abs(row.badgeRight - geometry[0]!.badgeRight)).toBeLessThanOrEqual(1);
+      const first = geometry.find((other) => other.inActivity === row.inActivity)!;
+      expect(Math.abs(row.badgeRight - first.badgeRight)).toBeLessThanOrEqual(1);
     }
     await page.waitForFunction(() => document.fonts.status === "loaded");
     await page.mouse.move(1, 1);
@@ -7828,6 +7842,7 @@ const cakeChatSessionUpdatesScenario: VisualCaptureScenario = {
     await assistantMarkdownCode.prepare(page, "default");
     await startActivityFixtureSession(page, "docs-pass");
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
+    await leaveRail(page);
     const activity = page.getByRole("button", { name: "Activity, 1 running" });
     await expect(activity).toBeVisible();
     if (state === "open") {
