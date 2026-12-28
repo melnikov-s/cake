@@ -128,7 +128,7 @@ export const CakeChatComposerHeader = observer(function CakeChatComposerHeader({
   );
 });
 
-const textLayout = "flex min-h-10 min-w-0 flex-1 items-center gap-1.5 px-2 py-1 text-left text-xs";
+const textLayout = "flex min-h-10 min-w-0 flex-1 items-center px-2 py-1 text-left text-xs";
 
 const LineText = ({
   icon,
@@ -144,8 +144,8 @@ const LineText = ({
   /** The label is a question, which the user needs more than the details. */
   asks?: boolean;
 }) => (
-  <>
-    <span aria-hidden="true" className="shrink-0 self-start pt-1">
+  <span className="flex min-w-0 flex-1 items-start gap-1.5">
+    <span aria-hidden="true" className="flex h-[1lh] shrink-0 items-center">
       {icon}
     </span>
     <span className="min-w-0 flex-1">
@@ -164,7 +164,7 @@ const LineText = ({
         </span>
       )}
     </span>
-  </>
+  </span>
 );
 
 /** One to-do to act on: what it is, how many there are, and how to put it aside. The controls keep
