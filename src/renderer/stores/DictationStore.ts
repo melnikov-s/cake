@@ -42,6 +42,8 @@ export interface DictationTarget {
 export interface DictationSubmission {
   readonly target: DictationTarget;
   ready: boolean;
+  /** The person went back to the field before Cake accepted the message. */
+  refocused?: boolean;
 }
 interface Utterance {
   /** Short desktop-log correlation ID for this startup attempt; never content. */
@@ -650,6 +652,7 @@ export class DictationStore extends Store<{
     // Returning to the field that kept dictating while unfocused continues the same capture.
     if (this.target === target && this.engaged && this.capturing) {
       this.targetFocused = true;
+      if (this.submission && intentional) this.submission.refocused = true;
       return;
     }
     this.endUtterance(true, "focus-changed");
@@ -677,6 +680,7 @@ export class DictationStore extends Store<{
   blur(id: string, toIndicator = false) {
     if (this.target?.id !== id) return;
     this.targetFocused = false;
+    if (this.submission) this.submission.refocused = false;
     this.indicatorFocused = toIndicator;
     if (!this.enabled) {
       this.releaseTarget(id);
@@ -736,7 +740,8 @@ export class DictationStore extends Store<{
     this.submission = undefined;
     if (submitted) {
       this.stop(ticket.target.id);
-      ticket.target.submitted?.();
+      if (ticket.refocused) this.focus(ticket.target);
+      else ticket.target.submitted?.();
     } else this.resume(ticket.target.id);
   }
   /** Manual editing/cursor movement seals visible speech and starts a new insertion. */

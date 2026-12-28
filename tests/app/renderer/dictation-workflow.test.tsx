@@ -3785,6 +3785,26 @@ describe("Dictation writing-field workflow", () => {
     },
   );
 
+  it("dictates the next message when the person returns to the composer before admission", async () => {
+    const admitted = deferred<void>();
+    using f = renderDictation({ submissionReady: admitted.promise });
+    await f.user.type(message(), "First message");
+    await f.user.click(mode());
+    await f.user.click(message());
+    await f.user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(f.requests).toHaveLength(1));
+    await f.recognize(0, "");
+    await waitFor(() => expect(f.prompt).toHaveBeenCalledOnce());
+    await f.user.click(message());
+    await act(async () => admitted.resolve());
+    await waitFor(listening);
+    expect(document.activeElement).toBe(message());
+    await f.audio.push(new Float32Array(12_800).fill(0.1));
+    await f.recognize(1, "Second message");
+    expect(message().value).toBe("Second message");
+    expect(f.prompt).toHaveBeenCalledOnce();
+  });
+
   it("hides the indicator while admission is pending and releases ownership once admitted", async () => {
     const admitted = deferred<void>();
     using f = renderDictation({ submissionReady: admitted.promise });
