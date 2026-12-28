@@ -12,6 +12,7 @@ import {
   existingTaskScope,
   attachExisting,
   detachAdmission,
+  inheritedTodo,
 } from "../projects/projectTodos";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import type {
@@ -43,7 +44,10 @@ import { requireIntegrationModel } from "../model-presets/integration-model-cont
 export const createPrompted = Effect.fn("ProjectSessions.createPrompted")(function* (input: {
   readonly projectPath: string;
   readonly purpose?: SessionPurpose;
+  /** Without one, the session joins the open to-do that `source` works for. */
   readonly todoId?: string;
+  /** The session gets its own to-do instead. */
+  readonly newTodo?: boolean;
   readonly source?: CrossSessionMessageMetadata["sender"];
   readonly attachments?: readonly Attachment[];
   readonly name: string;
@@ -117,24 +121,31 @@ export const createPrompted = Effect.fn("ProjectSessions.createPrompted")(functi
       (error) => new ProjectSessionError({ operation: "createPrompted", message: error.message }),
     ),
   );
-  const todoScope = input.todoId
-    ? yield* existingTaskScope(
-        input.projectPath,
-        input.todoId,
-        input.source?.sessionId ?? input.requester?.sessionId,
-      ).pipe(
-        Effect.mapError(
-          (error) =>
-            new ProjectSessionError({ operation: "createPrompted", message: error.message }),
-        ),
-      )
-    : undefined;
+  const { todoId, todoScope } = yield* Effect.gen(function* () {
+    const todoId =
+      input.todoId ??
+      (input.source && !input.newTodo
+        ? yield* inheritedTodo(input.projectPath, input.source.sessionId)
+        : undefined);
+    const todoScope = todoId
+      ? yield* existingTaskScope(
+          input.projectPath,
+          todoId,
+          input.source?.sessionId ?? input.requester?.sessionId,
+        )
+      : undefined;
+    return { todoId, todoScope };
+  }).pipe(
+    Effect.mapError(
+      (error) => new ProjectSessionError({ operation: "createPrompted", message: error.message }),
+    ),
+  );
   const association = { kind: "session" as const, sessionId, title: input.name };
   let started = false;
   let attached = false;
   return yield* Effect.gen(function* () {
-    if (todoScope && input.todoId)
-      attached = yield* attachExisting(todoScope, input.todoId, association).pipe(
+    if (todoScope && todoId)
+      attached = yield* attachExisting(todoScope, todoId, association).pipe(
         Effect.mapError(
           (error) =>
             new ProjectSessionError({ operation: "createPrompted", message: error.message }),
@@ -252,12 +263,12 @@ export const createPrompted = Effect.fn("ProjectSessions.createPrompted")(functi
       status: "started" as const,
       ...(record ? { managedWorktree: record } : null),
       ...(input.landingHold ? { landingHold: input.landingHold } : null),
-      ...(input.todoId ? { todoId: input.todoId } : null),
+      ...(todoId ? { todoId } : null),
     };
   }).pipe(
     Effect.onExit((exit) =>
-      !started && attached && Exit.isFailure(exit) && todoScope && input.todoId
-        ? detachAdmission(todoScope, input.todoId, association).pipe(Effect.orDie)
+      !started && attached && Exit.isFailure(exit) && todoScope && todoId
+        ? detachAdmission(todoScope, todoId, association).pipe(Effect.orDie)
         : Effect.void,
     ),
   );

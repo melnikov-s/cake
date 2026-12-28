@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import { shortenIds } from "../../contracts/agent/agent-ids";
 import type { ApplicationState as State } from "../../contracts/application/application-data";
 import { ProjectError } from "../../contracts/projects/project-error";
+import { projectTodoSessionIds, type ProjectTodo } from "../../contracts/projects/project-todos";
 import {
   emptyTodoRecommendations,
   keepTodo,
@@ -22,6 +23,7 @@ import { ApplicationState } from "../../services/storage/ApplicationState";
 import { toJsonValue } from "../../utils/to-json-value";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { withDeliveryDeadline, withSendDeadline } from "../conversations/deliveryDeadlines";
+import { lookup } from "../project-sessions/projectSessionMetadata";
 import { workingIds } from "./projectActivity";
 
 const fail = (operation: string) => (message: string) => new ProjectError({ operation, message });
@@ -88,6 +90,28 @@ export const composerRecommendation = Effect.fn("TodoRecommendation.composerReco
 /** As many as the agent can rank, and some of those that follow. */
 const ORDER_SHOWN = 2 * RANKING_LIMIT;
 
+/** What tells the agent that Latest update may no longer hold. Reads the sessions' metadata, never
+ * their messages. */
+const textAge = Effect.fn("TodoRecommendation.textAge")(function* (item: ProjectTodo) {
+  const updatedAt = item.describedAt ?? item.modifiedAt;
+  const sessions = yield* Effect.forEach(
+    projectTodoSessionIds(item),
+    (sessionId) =>
+      lookup({ sessionId }).pipe(
+        Effect.map(({ modifiedAt, resolved }) =>
+          resolved || !updatedAt || modifiedAt > updatedAt
+            ? [{ sessionId, lastActiveAt: modifiedAt, resolved }]
+            : [],
+        ),
+        // A deleted session or a side chat says nothing about the text.
+        Effect.orElseSucceed(() => []),
+      ),
+    { concurrency: 4 },
+  );
+  const mayBeOld = sessions.flat();
+  return { ...(updatedAt ? { updatedAt } : null), ...(mayBeOld.length ? { mayBeOld } : null) };
+});
+
 /** Only the owning Project Chat has this operation. Answers with the order as it is afterwards. */
 export const recommend = Effect.fn("TodoRecommendation.recommend")(function* (
   scope: string,
@@ -114,13 +138,19 @@ export const recommend = Effect.fn("TodoRecommendation.recommend")(function* (
   const all = recommendTodos(...now);
   return {
     shown: recommendedNext(...now)?.id ?? null,
-    order: all.slice(0, ORDER_SHOWN).map(({ id, item, reason, nextStep, from }) => ({
-      id,
-      title: item.title,
-      reason,
-      nextStep,
-      from,
-    })),
+    order: yield* Effect.forEach(
+      all.slice(0, ORDER_SHOWN),
+      ({ id, item, reason, nextStep, from }) =>
+        Effect.map(textAge(item), (age) => ({
+          id,
+          title: item.title,
+          reason,
+          nextStep,
+          from,
+          ...age,
+        })),
+      { concurrency: 4 },
+    ),
     more: Math.max(0, all.length - ORDER_SHOWN),
   } satisfies TodoRecommendationOrder;
 });

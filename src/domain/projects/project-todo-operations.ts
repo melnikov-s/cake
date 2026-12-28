@@ -65,7 +65,7 @@ export function createProjectTodoRecommendationOperation(
       },
     ],
     result:
-      "`shown` is the to-do the composer recommends now: null while any needs attention, or if there is none to act on. `order` has those the user can act on, first to last, and `more` counts the rest. `from` says whose reason it is: you, outdated (you ranked it, but the to-do changed since) or rule (Cake's fallback, not ranked).",
+      "`shown` is the to-do the composer recommends now: null while any needs attention, or if there is none to act on. `order` has those the user can act on, first to last, and `more` counts the rest. `from` says whose reason it is: you, outdated (you ranked it, but the to-do changed since) or rule (Cake's fallback, not ranked). `updatedAt` is when Latest update was last written. `mayBeOld` lists linked sessions that were active after that or are resolved: check them before you say that the to-do waits for the user, then correct or close it, and rank again.",
     async execute(input, { signal }) {
       return recommend(await Schema.decodeUnknownPromise(TodoRecommendInput)(input), signal);
     },

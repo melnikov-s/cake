@@ -61,6 +61,18 @@ export const TodoRecommendationOrder = Schema.Struct({
       ...TodoRecommendation.fields,
       title: ProjectTodo.fields.title,
       from: Schema.Literals(["you", "outdated", "rule"]),
+      /** When Latest update was last written. */
+      updatedAt: Schema.optionalKey(Schema.String),
+      /** Linked sessions that did something since then, or are resolved. Left out if there are none. */
+      mayBeOld: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({
+            sessionId: Schema.String,
+            lastActiveAt: Schema.String,
+            resolved: Schema.Boolean,
+          }),
+        ),
+      ),
     }),
   ),
   more: Schema.Int,

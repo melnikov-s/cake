@@ -39,6 +39,7 @@ function todoRead(item: JsonObject, input: JsonObject): JsonObject {
       "sessions",
       "createdAt",
       "modifiedAt",
+      "describedAt",
       "completionReviews",
       "attentionSequence",
       "responses",

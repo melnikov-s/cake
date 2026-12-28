@@ -22,7 +22,7 @@ import type {
 } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
 import { projectTodoLayer } from "../helpers/projectTodoHarness";
-import { workLayer } from "../helpers/workLayer";
+import { linkedSessionLayer, workLayer } from "../helpers/workLayer";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 
 const scope = "/project";
@@ -49,6 +49,7 @@ async function backend(items: ProjectTodo[]) {
   const liveChanges = Effect.runSync(PubSub.unbounded<void>());
   const runtime = ManagedRuntime.make(
     Layer.mergeAll(
+      linkedSessionLayer(),
       projectTodoLayer({ initialTodos: { ...emptyProjectTodos(), items } }),
       fakeManagedWorktrees({ records: () => Effect.succeed([]) }),
       workLayer({

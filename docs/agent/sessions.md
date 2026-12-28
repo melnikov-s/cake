@@ -2,7 +2,7 @@
 
 ## Create
 
-Project Session: session.create {name,initialPrompt,worktreeName?}. Permanent chat: sessions.create with project. Family child: sessions.create-child {title,assignment:{description,body},resultDelivery}.
+Project Session: session.create {name,initialPrompt,worktreeName?,newTodo?}; it joins this session's open to-do unless newTodo: true. Permanent chat: sessions.create with project. Family child: sessions.create-child {title,assignment:{description,body},resultDelivery}.
 Use notification by default, reply for dependencies/owed answers. Launch asynchronously/non-blocking.
 Children share directory/index unless worktreeName isolates committed HEAD. Fixed directory; no manual worktree substitute. Independent creation without worktreeName uses the Project root.
 Permanent-chat code changes: sessions.create with context, constraints, acceptance checks and worktreeName. This creates a fresh independent Project Session, not a context fork/family child. Private subagents are bounded workers; exceptions below.

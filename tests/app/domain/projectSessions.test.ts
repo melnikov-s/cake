@@ -45,6 +45,8 @@ import { it } from "@effect/vitest";
 import { ActivityHistory } from "../../../src/services/storage/ActivityHistory";
 import type { ActivityKind } from "../../../src/contracts/application/activity-history";
 import { seedHistoricalTodo } from "../helpers/projectTodoHarness";
+import { sessionLink } from "../../../src/contracts/conversations/message-reference";
+import { upsertProject } from "../../../src/domain/application/application";
 import { Logger } from "effect";
 import { fullProjectTodos, projectTodoLayer } from "../helpers/projectTodoHarness";
 import { createPrompted } from "../../../src/domain/project-sessions/projectSessionCreation";
@@ -7140,6 +7142,54 @@ describe("Project Sessions domain", () => {
         );
         assert.equal(items[0]?.state, "open");
       }).pipe(Effect.provide(makeLayer(undefined, { applicationLayer: projectTodoLayer() }))),
+  );
+
+  it.effect.each(["a source", "the user closed", "another project's", "a peer's"] as const)(
+    "work that a session starts stays out of %s to-do",
+    (kind) =>
+      Effect.gen(function* () {
+        const caller = crypto.randomUUID();
+        const link = { kind: "session" as const, sessionId: caller, title: "Design" };
+        yield* upsertProject("/other", "Other");
+        const scope = kind === "another project's" ? "/other" : "/project";
+        const task = yield* seedHistoricalTodo(scope, {
+          title: "Design",
+          description: "",
+          associations: [
+            kind === "a source"
+              ? { kind: "source", ref: sessionLink(caller), title: "Design" }
+              : kind === "a peer's"
+                ? { ...link, sessionId: crypto.randomUUID() }
+                : link,
+          ],
+        });
+        if (kind === "the user closed")
+          yield* projectTodos.update(
+            scope,
+            { id: task.id, expectedRevision: task.revision, state: "done" },
+            true,
+          );
+        const before = yield* projectTodos.read(scope, task.id);
+        const result = yield* createPrompted({
+          projectPath: "/project",
+          name: "Build",
+          initialPrompt: "Build it.",
+          model: { provider: "test", modelId: "test", thinkingLevel: "off", fastMode: false },
+          source: { kind: "project-session", sessionId: caller, title: "Design" },
+        });
+        assert.equal("todoId" in result, false);
+        assert.deepEqual(yield* projectTodos.read(scope, task.id), before);
+        const own = yield* projectTodos.ofSession(result.sessionId);
+        assert.equal(own?.title, "Build");
+        assert.notEqual(own?.id, task.id);
+      }).pipe(
+        Effect.provide(
+          makeLayer(undefined, {
+            applicationLayer: projectTodoLayer(),
+            locate: (_id, { cwd }) => Effect.succeed(cwd === "/project" ? "active" : undefined),
+          }),
+        ),
+      ),
   );
 
   it.effect.each(["invalid", "unknown", "done", "wrong-project", "inaccessible"] as const)(

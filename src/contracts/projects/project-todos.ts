@@ -120,8 +120,9 @@ const uniqueAssociations = Schema.makeFilter(
     new Set(links.map(projectTodoAssociationKey)).size === links.length,
   { expected: "unique work associations" },
 );
+export const PROJECT_TODO_LINK_LIMIT = 20;
 const Associations = Schema.Array(ProjectTodoAssociation).check(
-  Schema.isMaxLength(20),
+  Schema.isMaxLength(PROJECT_TODO_LINK_LIMIT),
   uniqueAssociations,
 );
 
@@ -241,6 +242,9 @@ export const ProjectTodo = Schema.Struct({
   createdAt: Schema.optionalKey(Schema.String),
   /** Latest creation/content/lifecycle change; older saved items may have no timestamp. */
   modifiedAt: Schema.optionalKey(Schema.String),
+  /** When Latest update was last written, also if the text stayed the same. For text from before
+   * Cake saved this, the latest time it can have been written. */
+  describedAt: Schema.optionalKey(Schema.String),
   associations: Associations,
   /** Automatic exact originals are independent of the editable work/source list. */
   responses: Schema.optionalKey(
@@ -450,7 +454,7 @@ const ProjectTodoAssociationsInput = Schema.Array(
     }),
     ...otherAssociations,
   ]),
-).check(Schema.isMaxLength(20), uniqueAssociations);
+).check(Schema.isMaxLength(PROJECT_TODO_LINK_LIMIT), uniqueAssociations);
 /** The `cake://todo/<id>` link that opens the item. */
 const deepLink = Schema.optionalKey(Schema.String);
 const ProjectTodoSummary = Schema.Struct({

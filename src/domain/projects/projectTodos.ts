@@ -24,7 +24,10 @@ import {
   isCakeChatSessionId,
   cakeChatSideChatParentId,
 } from "../../contracts/cake-chats/cake-chat-identity";
-import { resolveSessionReference } from "../../contracts/project-sessions/session-reference";
+import {
+  resolveSessionReference,
+  shortId,
+} from "../../contracts/project-sessions/session-reference";
 import { ProjectError } from "../../contracts/projects/project-error";
 import {
   CAKE_CHAT_TODO_SCOPE,
@@ -40,6 +43,7 @@ import {
   projectTodoResultKeys,
   projectTodoAssociationKey,
   ProjectTodoCreate,
+  PROJECT_TODO_LINK_LIMIT,
   PROJECT_TODO_OPEN_LIMIT,
   openProjectTodoCount,
   PROJECT_TODO_TITLE_LIMIT,
@@ -67,6 +71,7 @@ function commit(
       ProjectTodo,
       | "title"
       | "description"
+      | "describedAt"
       | "status"
       | "remainingWork"
       | "state"
@@ -337,6 +342,8 @@ const change = Effect.fn("ProjectTodos.change")(function* (
             return {
               ...item,
               ...(!prior ? { createdAt: modifiedAt } : null),
+              // Other changes, such as a new link, must not make older text look current.
+              describedAt: item.describedAt ?? prior?.modifiedAt ?? modifiedAt,
               // Assign only when a request becomes actionable, never for content edits.
               // The serialized authority also orders arrivals sharing the same clock tick.
               ...(projectTodoCategory(item) === "attention" &&
@@ -431,6 +438,7 @@ export const applyReportDescription = Effect.fn("ProjectTodos.applyReportDescrip
   candidate: ProjectTodo,
   description: string,
 ) {
+  const describedAt = DateTime.formatIso(yield* DateTime.now);
   yield* change(scope, [], (value) =>
     Effect.succeed({
       ...value,
@@ -439,7 +447,7 @@ export const applyReportDescription = Effect.fn("ProjectTodos.applyReportDescrip
         item.state === "open" &&
         item.revision === candidate.revision &&
         item.description !== description
-          ? commit(item, { description }, "agent")
+          ? commit(item, { description, describedAt }, "agent")
           : item,
       ),
     }),
@@ -762,6 +770,9 @@ export const updateMany = Effect.fn("ProjectTodos.updateMany")(function* (
           {
             title: input.title ?? item.title,
             description: input.description ?? item.description,
+            ...(input.description !== undefined
+              ? { describedAt: DateTime.formatIso(yield* DateTime.now) }
+              : null),
             status: input.status ?? item.status,
             remainingWork,
             needsAttention,
@@ -1013,7 +1024,7 @@ export const surfaceUndelivered = Effect.fn("ProjectTodos.surfaceUndelivered")(f
       const shown = {
         completionReviews: { ...item.completionReviews, [key]: id },
         ...(link &&
-        item.associations.length < 20 &&
+        item.associations.length < PROJECT_TODO_LINK_LIMIT &&
         !item.associations.some(
           (other) => projectTodoAssociationKey(other) === projectTodoAssociationKey(link),
         )
@@ -1421,6 +1432,34 @@ function admissionError(item: ProjectTodo, kind: AssociationKind) {
   );
 }
 
+/** The open to-do that work started by this session joins if its agent names none. Without it, the
+ * to-do would neither hear about that work nor wait for it. Cake asks when there is no single answer. */
+export const inheritedTodo = Effect.fn("ProjectTodos.inheritedTodo")(function* (
+  projectPath: string,
+  sessionId: string,
+) {
+  const linked = yield* owners((yield* ApplicationState).snapshot(), sessionId);
+  // A project's list takes only work of that project, whatever an old link says.
+  const open = linked.flatMap(({ scope, item }) =>
+    item.state === "open" && (scope === projectPath || isCakeChatTodoScope(scope)) ? [item] : [],
+  );
+  const [item, ...others] = open;
+  if (!item) return undefined;
+  const choose =
+    "Repeat the call with the todoId it belongs to, or with newTodo: true for new work.";
+  if (others.length)
+    return yield* error(
+      `Nothing was started: this session works for several open to-dos: ${open
+        .map(({ id, title }) => `${shortId(id)} ${JSON.stringify(title)}`)
+        .join(", ")}. ${choose}`,
+    );
+  if (item.associations.length >= PROJECT_TODO_LINK_LIMIT)
+    return yield* error(
+      `Nothing was started: the to-do of this session, ${shortId(item.id)} ${JSON.stringify(item.title)}, can take no more links. ${choose}`,
+    );
+  return item.id;
+});
+
 /** Resolve only within the caller's task authority; never search unrelated project lists. */
 export const existingTaskScope = Effect.fn("ProjectTodos.existingTaskScope")(function* (
   projectPath: string | undefined,
@@ -1470,7 +1509,8 @@ export const attachExisting = Effect.fn("ProjectTodos.attachExisting")(function*
       if (failure) return yield* failure;
       const key = projectTodoAssociationKey(association);
       if (item.associations.some((link) => projectTodoAssociationKey(link) === key)) return value;
-      if (item.associations.length >= 20) return yield* error("To-do association list is full");
+      if (item.associations.length >= PROJECT_TODO_LINK_LIMIT)
+        return yield* error("To-do association list is full");
       attached = true;
       const reopen = item.state === "done";
       const updated = commit(

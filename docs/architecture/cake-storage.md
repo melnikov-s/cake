@@ -344,6 +344,8 @@ Chat, with `todos.recommend`. No other agent or background run ranks them.
 - Each entry has the revision of the to-do that the agent judged. If the to-do has another one now,
   or the entry has none, the entry keeps its place but shows the text of the rule in
   `todo-recommendations.ts`. That rule also orders the to-dos that the agent did not rank.
+- Each to-do has `describedAt`, when its Latest update was last written. The agent gets it with the
+  linked sessions that were active since then or are resolved, because that changes no revision.
 
 - `sessions.read` with a message ref reads the session behind it through its integration, with tool
   calls and reasoning on request. If that session is gone or was imported, it returns the saved
