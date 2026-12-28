@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { Cause, Effect, Fiber, Option, Schema, Stream } from "effect";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import * as agentControl from "../../../src/domain/application/agentControl";
@@ -17,11 +19,30 @@ const latePaces = { quick: "QUICK", settling: "SETTLING", late: "LATE", unsaid: 
 const paces: Record<string, string> = { ...latePaces, chained: "CHAINED" };
 /** Their Claude Code never says whether it is idle. */
 const silent = ["silent", "vanished", "unsaid"];
+/**
+ * In a project with a check command, finished work goes through the merge queue. Every check adds a
+ * line to `checks`, and fails with the words in `refuse`, except for what `main` already has.
+ */
+const queued = process.env.CAKE_TEST_MERGE_QUEUE === "1";
+const home = process.env.CAKE_HOME ?? "";
+const checks = join(home, "checks");
+const refuse = join(home, "refuse");
+const checked = () => (existsSync(checks) ? readFileSync(checks, "utf8").length : 0);
+const finishTask = queued ? "FINISH THE TASK, CHECKED BY CAKE" : "FINISH THE TASK";
+if (queued)
+  writeFileSync(
+    join(home, "check.sh"),
+    `echo checked >> '${checks}'
+[ ! -e '${refuse}' ] || [ "$(git rev-parse HEAD)" = "$(git rev-parse main)" ] || { cat '${refuse}'; exit 1; }
+`,
+  );
 const { project, fake, heard, git, until, backend, ready, delegate, requestOf, close } =
-  await startDelegation((task) =>
-    servers.includes(task) || task === "dismissed"
-      ? `FINISH THE TASK, LEAVE THE ${task === "dismissed" ? "AGENT" : "SERVER"} ${task}`
-      : `FINISH THE TASK, LEAVE THE ${paces[task] ?? "SLOW"} TESTS ${task}`,
+  await startDelegation(
+    (task) =>
+      servers.includes(task) || task === "dismissed"
+        ? `${finishTask}, LEAVE THE ${task === "dismissed" ? "AGENT" : "SERVER"} ${task}`
+        : `${finishTask}, LEAVE THE ${paces[task] ?? "SLOW"} TESTS ${task}`,
+    queued ? { mergeCheckCommand: `sh '${home}/check.sh'`, mergeBatchMinutes: 0 } : {},
   );
 /** What Claude Code calls the work that a stopped task left running. */
 const backgroundTaskOf: Record<string, string> = {
@@ -102,10 +123,19 @@ const answers = (task: SessionBinding, text: RegExp, whileRunning = true) =>
   );
 /** Waits until a turn has ended with this answer. */
 const answerOf = (task: SessionBinding, text: string) => answers(task, new RegExp(text), false);
+/** How far the merge queue's checks were when each task began. */
+const checkedBefore = new Map<string, number>();
+/** Not since the task began either: a declaration keeps when it joined, and every check a line. */
+const assertNeverQueued = Effect.fn("Test.assertNeverQueued")(function* (task: SessionBinding) {
+  assert.equal((yield* requestOf(task.sessionId))?.queuedAt, undefined);
+  assert.equal(checked(), checkedBefore.get(task.sessionId) ?? checked());
+});
 /** Starts a task, and returns once its turn has ended with the command still running. */
 const leave = Effect.fn("Test.leave")(function* (name: string) {
   if (silent.includes(name)) fake.set({ silentAboutState: true });
+  const before = checked();
   const task = yield* delegate(name);
+  checkedBefore.set(task.sessionId, before);
   yield* answerOf(task, running(name));
   if (silent.includes(name)) fake.set({});
   return task;
@@ -128,6 +158,7 @@ const assertUnfinished = Effect.fn("Test.assertUnfinished")(function* (
   yield* settle;
   yield* assertUnreported(name);
   yield* assertUnasked(task);
+  yield* assertNeverQueued(task);
 });
 /** As without background work: the chat has the last words, and the to-do asks for a review. */
 const assertFinished = Effect.fn("Test.assertFinished")(function* (
@@ -146,8 +177,15 @@ const landed = Effect.fn("Test.landed")(function* ({ sessionId }: SessionBinding
   const request = yield* until(requestOf(sessionId), (found) =>
     ["landed", "failed"].includes(found?.state ?? ""),
   );
-  assert.equal(request?.state, "landed", JSON.stringify(request));
-  assert.equal(git("rev-parse", "HEAD"), request?.commit);
+  if (!queued) {
+    assert.equal(request?.state, "landed", JSON.stringify(request));
+    return assert.equal(git("rev-parse", "HEAD"), request?.commit);
+  }
+  // Only the merge counts here. How the queue then resolves a session is not about waiting.
+  assert.equal(request?.outcome?.merged, true, JSON.stringify(request));
+  assert.ok(request.queuedAt, "It landed without the merge queue");
+  assert.equal(git("rev-parse", "HEAD"), request.outcome.landedCommit);
+  assert.ok(checked() > (checkedBefore.get(sessionId) ?? 0), "Nothing checked it");
 });
 
 /**
@@ -164,6 +202,7 @@ const assertWithdrawn = Effect.fn("Test.assertWithdrawn")(function* (
   yield* settle;
   assert.equal((yield* requestOf(task.sessionId))?.state, "canceled");
   assert.equal(git("rev-parse", "HEAD"), head);
+  yield* assertNeverQueued(task);
 });
 /** This very session reports a failure with this text, once, after `since` messages. */
 const hearsFailure = Effect.fn("Test.hearsFailure")(function* (
@@ -188,6 +227,7 @@ const broken = (name: string, end: string, reason?: string) =>
     yield* answers(task, /and the change is ready/);
     assert.equal((yield* requestOf(task.sessionId))?.state, "pending");
     const since = heard.length;
+    yield* assertNeverQueued(task);
     fake.signal(`${name}-end`, end);
     yield* assertWithdrawn(task, head);
     assert.equal(told(passed(name)), 0);
@@ -237,6 +277,7 @@ const scenarios = {
     // Not before the turn has ended.
     yield* settle;
     assert.equal((yield* requestOf(task.sessionId))?.state, "pending");
+    yield* assertNeverQueued(task);
     fake.signal("resumed-end", "now");
     yield* landed(task);
     yield* reported(task, passed("resumed"));
@@ -312,15 +353,14 @@ const scenarios = {
   }),
   // A server ends at Claude Code's time limit, and Claude then gets a turn.
   served: Effect.gen(function* () {
-    const task = yield* delegate("served");
-    yield* answerOf(task, running("served"));
+    const task = yield* leave("served");
     yield* Effect.sleep("3 seconds");
     assert.equal((yield* requestOf(task.sessionId))?.state, "pending");
     fake.signal("served", "limit");
     yield* Effect.sleep("3 seconds");
     assert.equal((yield* requestOf(task.sessionId))?.state, "pending");
     assert.equal((yield* statusOf(task)).info, "waiting-for-background");
-    yield* assertUnreported("served");
+    yield* assertUnfinished(task, "served");
     fake.signal("served-begin", "now");
     fake.signal("served-answer", "now");
     yield* landed(task);
@@ -355,7 +395,7 @@ const scenarios = {
         // A message continues it, and it lands once it is declared ready again.
         yield* agentControl.invoke(
           "sessions.send",
-          { sessionId: task.sessionId, text: "FINISH THE TASK", resultDelivery: "reply" },
+          { sessionId: task.sessionId, text: finishTask, resultDelivery: "reply" },
           chat,
         );
         yield* until(requestOf(task.sessionId), (request) => request?.readyToMerge === true);
@@ -478,12 +518,66 @@ const scenarios = {
   }),
 };
 
+/** The queue gives work back, and the turn that repairs it leaves its tests running too. */
+const returned = Effect.gen(function* () {
+  writeFileSync(refuse, `${finishTask}, LEAVE THE SLOW TESTS returnedAgain`);
+  const task = yield* leave("returned");
+  for (const [name, says] of [
+    ["returned", "completed"],
+    ["returned-answer", "now"],
+    ["returned-end", "now"],
+  ] as const)
+    fake.signal(name, says);
+  yield* answerOf(task, running("returnedAgain"));
+  rmSync(refuse);
+  const [first, before] = [yield* requestOf(task.sessionId), checked()];
+  yield* settle;
+  // It waits for the tests, instead of taking the end of the turn for a repair that failed.
+  assert.deepEqual(yield* requestOf(task.sessionId), first);
+  assert.deepEqual([first?.state, first?.readyToMerge], ["landing", false]);
+  assert.equal((yield* statusOf(task)).info, "waiting-for-background");
+  assert.equal(told("ended without new readiness"), 0);
+  fake.signal("returnedAgain", "completed");
+  fake.signal("returnedAgain-answer", "now");
+  const repaired = yield* until(requestOf(task.sessionId), (found) => found?.id !== first?.id);
+  yield* settle;
+  // Not before that turn has ended.
+  assert.equal((yield* requestOf(task.sessionId))?.queuedAt, undefined);
+  assert.equal(checked(), before);
+  fake.signal("returnedAgain-end", "now");
+  yield* landed(task);
+  assert.notEqual(repaired?.commit, first?.commit);
+  assert.equal(told("ended without new readiness"), 0);
+});
+/** Whatever decides over landing, once more through the merge queue. */
+const inQueue = [
+  "resumed",
+  "late",
+  "chained",
+  "failing",
+  "lost",
+  "served",
+  "unsaid",
+  "silent",
+  "vanished",
+  "cut",
+  "unheard",
+  "revoked",
+];
+type Scenario = (typeof scenarios)[keyof typeof scenarios] | typeof returned;
+const selected: Record<string, Scenario> = queued
+  ? {
+      ...Object.fromEntries(Object.entries(scenarios).filter(([name]) => inQueue.includes(name))),
+      returned,
+    }
+  : scenarios;
+
 let left: { task: SessionBinding; head: string; since: number } | undefined;
 try {
   await Effect.runPromise(
     Effect.gen(function* () {
       yield* ready;
-      for (const [name, scenario] of Object.entries(scenarios)) yield* attempt(name, scenario);
+      for (const [name, scenario] of Object.entries(selected)) yield* attempt(name, scenario);
       const head = git("rev-parse", "HEAD");
       const task = yield* leave("restarted");
       yield* attempt(

@@ -5,7 +5,11 @@ import { join } from "node:path";
 import { Effect, Layer, Schedule } from "effect";
 import { makeBackendLive } from "../../../src/backend/BackendLive";
 import { resolveCakePaths } from "../../../src/config/CakePaths";
-import { defaultApplicationState } from "../../../src/contracts/application/application-data";
+import {
+  defaultApplicationState,
+  defaultProjectSettings,
+  type ProjectSettings,
+} from "../../../src/contracts/application/application-data";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { acquireAvailable } from "../../../src/domain/cake-chats/cakeChatTargets";
 import { IntegrationPlugins } from "../../../src/services/integrations/plugins/IntegrationPlugins";
@@ -25,7 +29,10 @@ import { installFakeClaude } from "../../helpers/fakeClaude";
  * The production backend with its shipped integrations and real stores. A Project Chat on Pi gives
  * worktree tasks to a fake Claude. `instructions` says what each named task asks of it.
  */
-export async function startDelegation(instructions: (task: string) => string) {
+export async function startDelegation(
+  instructions: (task: string) => string,
+  settings: Partial<ProjectSettings> = {},
+) {
   const home = process.env.CAKE_HOME;
   const helper = process.env.CAKE_FAKE_CLAUDE_PROGRAM;
   assert.ok(home && helper && home === process.env.HOME);
@@ -89,6 +96,7 @@ export async function startDelegation(instructions: (task: string) => string) {
             addedAt: timestamp,
             lastOpenedAt: timestamp,
             autoMergeEnabled: true,
+            settings: { ...defaultProjectSettings(), ...settings },
           },
         ],
         modelPresets: [pi, claude],

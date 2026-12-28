@@ -1109,7 +1109,9 @@ async function finishTask(current: Turn) {
   git("add", "feature.txt");
   git("commit", "-m", "Claude's change");
   await tool("Bash", { command: "git commit" }, git("log", "-1", "--format=%s"));
-  const ready = { readyToMerge: true, taskCompleted: true, validationPassed: true };
+  // Where a merge queue runs the final checks, agents don't claim that they did.
+  const claim = current.text.includes("CHECKED BY CAKE") ? null : { validationPassed: true };
+  const ready = { readyToMerge: true, taskCompleted: true, ...claim };
   const declare = (by: Turn) => cake("worktrees.reportReadiness", ready, by);
   const [, pace, tests] =
     /LEAVE THE (SLOW|LATE|QUICK|SETTLING|CHAINED) TESTS (\w+)/.exec(current.text) ?? [];
