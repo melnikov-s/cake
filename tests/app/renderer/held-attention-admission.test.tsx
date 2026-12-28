@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { renderTranscriptContent } from "./render-transcript-content";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { applySnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
 import { Effect, Deferred } from "effect";
@@ -18,7 +19,10 @@ import { ToastHost } from "../../../src/renderer/components/toast-host";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import { appendMessageReferences } from "../../../src/contracts/conversations/message-reference-forwarding";
 import { subagentLink } from "../../../src/contracts/subagents/subagent-reference";
-import { passiveNoticeParts } from "../../../src/services/pi/runtime/internal-input-projection";
+import {
+  openedTodoParts,
+  passiveNoticeParts,
+} from "../../../src/services/pi/runtime/internal-input-projection";
 import {
   heldAttentionHarness,
   originalRef,
@@ -28,6 +32,7 @@ import {
 } from "../helpers/heldAttentionHarness";
 import { snapshot } from "../helpers/piRuntimeFixture";
 import { projectRecord } from "./fixtures/catalog-fixtures";
+import { openAgentActivity } from "./open-agent-activity";
 import { createRendererStoreFixture, unmountOnDispose } from "./renderer-store-fixture";
 
 afterEach(cleanup);
@@ -185,7 +190,11 @@ it.each([
         applyConversationUpdate(session.model, {
           _tag: "Snapshot",
           revision: 1,
-          snapshot: { ...snapshot, sessionId: chat, parts },
+          snapshot: {
+            ...snapshot,
+            sessionId: chat,
+            parts: [...parts, ...openedTodoParts(submission?.internal, "admitted")],
+          },
         });
         session.conversationSessionStore.chatStore.transcriptInteraction.setTranscriptScrollPosition(
           { kind: "top" },
@@ -199,6 +208,8 @@ it.each([
             />,
           ),
         );
+        // The user opened these reports, so they are not routine activity.
+        expect(screen.queryByRole("button", { name: /^Agent activity/ })).toBeNull();
         backend.state.sourceAvailable = false;
         await act(async () =>
           fireEvent.click(screen.getByRole("button", { name: "Source session unavailable" })),
@@ -332,8 +343,9 @@ it("the actual contextual worker card reads its exact public ref, not its parent
       />,
     ),
   );
+  const activity = await openAgentActivity(userEvent.setup());
   expect(reads).toEqual([]);
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Research merge" })));
+  await act(async () => fireEvent.click(activity.getByRole("button", { name: "Research merge" })));
   expect(await screen.findByText(originalText)).toBeTruthy();
   expect(reads).toEqual([ref]);
 });

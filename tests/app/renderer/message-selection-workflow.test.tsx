@@ -3,6 +3,7 @@ import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ConversationSnapshot } from "../../../src/contracts/conversations/conversation-data";
+import { formatSessionDigestReminder } from "../../../src/contracts/cake-chats/session-digest-reminder";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import { Chat } from "../../../src/renderer/components/chat";
 import { MarkdownLinkProvider } from "../../../src/renderer/components/ai-elements/markdown";
@@ -33,12 +34,14 @@ const conversation: UiPart[] = [
       messageId: "00000000-0000-4000-8000-000000000001",
       threadId: "00000000-0000-4000-8000-000000000002",
       sequence: 1,
-      expectsResponse: false,
+      expectsResponse: true,
       sender: { sessionId: "sender", title: "Other session", kind: "project-session" },
     },
   },
   text("assistant-2", "assistant"),
-  { ...text("report", "user"), subagentReport: researchOrigin },
+  // A routine report is in the activity pill, so the arrows pass it by.
+  { ...text("routine-report", "user"), subagentReport: researchOrigin },
+  { ...text("report", "user"), subagentReport: { ...researchOrigin, status: "error" } },
   text("user-3", "user"),
   { ...text("queued", "user"), deliveryState: "queued" },
   { ...text("steering", "user"), deliveryState: "steering" },
@@ -141,7 +144,8 @@ describe("Transcript message keyboard selection", () => {
     expect(left.selected()).toBeUndefined();
   });
 
-  it("includes visible session notifications, not skill inputs or injected context", async () => {
+  it("includes visible session notifications, not skill inputs, injected context or routine updates", async () => {
+    const update = { reference: "other", sessionId: "other", title: "Other session" };
     using fixture = renderSplitPanes([
       { id: "skill", kind: "skill", name: "review", content: "Review this" },
       { id: "context", kind: "context", title: "Environment", text: "Injected context" },
@@ -150,7 +154,17 @@ describe("Transcript message keyboard selection", () => {
         id: "notification",
         kind: "context",
         title: "Session updates",
-        text: "<system-reminder>\nCake session updates\n- [Other session](cake://session/other) finished\n</system-reminder>",
+        text: formatSessionDigestReminder({
+          lines: [{ ...update, status: "blocked", summary: "Which region?" }],
+        })!,
+      },
+      {
+        id: "routine",
+        kind: "context",
+        title: "Session updates",
+        text: formatSessionDigestReminder({
+          lines: [{ ...update, status: "completed", summary: "Merged" }],
+        })!,
       },
     ]);
     const { user, left } = fixture;

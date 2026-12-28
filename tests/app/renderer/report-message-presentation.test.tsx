@@ -44,6 +44,8 @@ it("extracts the exact wrapped send prose without treating routing or commands a
       />
     </MarkdownLinkProvider>,
   );
+  // Incoming messages start collapsed.
+  await userEvent.setup().click(screen.getByRole("button", { expanded: false }));
   expect(screen.getByText(/Scoped validation surfaced baseline debt/)).toBeDefined();
   expect(view.container.textContent).not.toContain("project-chat:b8b");
   expect(view.container.textContent).not.toContain('"command"');

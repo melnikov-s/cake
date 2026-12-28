@@ -139,9 +139,18 @@ describe("Transcript native/control adapter integration", () => {
     expect(store.selectPreviousMessage()).toBe(false);
   });
 
-  it("stops at user-role messages that agents and other people sent", () => {
+  it("stops at user-role messages that agents and other people sent, except routine ones", () => {
+    const request = {
+      version: 1,
+      messageId: "00000000-0000-4000-8000-000000000001",
+      threadId: "00000000-0000-4000-8000-000000000002",
+      sequence: 1,
+      expectsResponse: true,
+      sender: { sessionId: "other", title: "Worker", kind: "project-session" },
+    } as const;
     using fixture = transcriptAdapter([
-      { ...user, id: "agent", agentSource: { title: "Worker", href: "cake://session/other" } },
+      { ...user, id: "agent", crossSession: request },
+      { ...user, id: "routine", agentSource: { title: "Worker", href: "cake://session/other" } },
       { ...user, id: "person", sender: { isCurrentUser: false, name: "Sam" } },
       { ...user, id: "own" },
     ]);

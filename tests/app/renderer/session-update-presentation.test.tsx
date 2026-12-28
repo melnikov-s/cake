@@ -21,6 +21,7 @@ import {
 import { projectSessionEntries } from "../../../src/services/pi/runtime/session-projection";
 import { readMessageReference } from "../../../src/services/pi/runtime/message-references";
 import { renderChatSurface } from "./chat-surface-workflow-fixture";
+import { openAgentActivity } from "./open-agent-activity";
 
 const title = "Exclude Project Chat from working-session badge";
 const base = {
@@ -52,6 +53,16 @@ function show(text: string) {
   const parts = projectSessionEntries(parent.getEntries());
   return { ...renderChatSurface({ parts }), parent, parts };
 }
+/** The updates of the chat itself, or of the pill when they are routine. */
+async function results(fixture: ReturnType<typeof show>, routine: boolean) {
+  if (!routine) {
+    expect(screen.queryByRole("button", { name: /^Agent activity/ })).toBeNull();
+    return screen.getByRole("status", { name: "Session results" });
+  }
+  expect(screen.queryByRole("status", { name: "Session results" })).toBeNull();
+  const activity = await openAgentActivity(fixture.user);
+  return activity.getByRole("status", { name: "Session results" });
+}
 afterEach(cleanup);
 
 it.each([
@@ -75,7 +86,7 @@ it.each([
     expect(entry?.autoMergeOutcome).toEqual(outcome);
     expect(sessionDigestReceiptIds(text)).toEqual(["exact-receipt"]);
     using fixture = show(text);
-    const batch = screen.getByRole("status", { name: "Session results" });
+    const batch = await results(fixture, merged && resolutionSucceeded);
     expect(within(batch).getByText(title)).toBeTruthy();
     expect(within(batch).getByText(label)).toBeTruthy();
     expect(batch.querySelector('[data-slot="session-message"]')).toBeNull();
@@ -112,7 +123,7 @@ it.each([
     expect(entry?.autoMergeOutcome).toBeUndefined();
     expect(entry?.needsReview).toBe(needsReview);
     using fixture = show(text);
-    const batch = screen.getByRole("status", { name: "Session results" });
+    const batch = await results(fixture, !needsReview);
     expect(batch.textContent).not.toContain("Merged and resolved");
     if (needsReview) {
       expect(within(batch).getByText("Auto-merge needs review")).toBeTruthy();
@@ -122,13 +133,13 @@ it.each([
   },
 );
 
-it("does not promote historical fallback IDs or unlinked telemetry into a title", () => {
+it("does not promote historical fallback IDs or unlinked telemetry into a title", async () => {
   const text = reminder({ ...base, merged: true, resolutionSucceeded: true }).replace(
     title,
     "Session producer",
   );
   using fixture = show(text);
-  const batch = screen.getByRole("status", { name: "Session results" });
+  const batch = await results(fixture, true);
   expect(within(batch).getByText("Source session unavailable")).toBeTruthy();
   expect(batch.textContent).not.toContain("Session producer");
 });
@@ -160,10 +171,10 @@ it.each(["Named source review", "cake / Project Chat", undefined])(
   },
 );
 
-it("keeps successful unlinked telemetry quiet without a misleading navigation target", () => {
+it("keeps successful unlinked telemetry quiet without a misleading navigation target", async () => {
   const raw = "Auto-merge backend outcome: merged=true; resolutionSucceeded=true";
   using fixture = show(`<system-reminder>\nCake session updates\n${raw}\n</system-reminder>`);
-  const batch = screen.getByRole("status", { name: "Session results" });
+  const batch = await results(fixture, true);
   expect(batch.textContent).not.toContain(raw);
   expect(within(batch).getByText("Session update")).toBeTruthy();
   expect(within(batch).queryByRole("link")).toBeNull();

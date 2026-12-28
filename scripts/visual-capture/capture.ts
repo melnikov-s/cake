@@ -17,6 +17,7 @@ import {
   phoneDictationScenario,
   preparePhoneDictation,
 } from "./phone-dictation.ts";
+import { browserAgentActivityScenario } from "./agent-activity.ts";
 import { browserIncomingMessagesScenario } from "./incoming-messages.ts";
 import { messageTriggersScenario, seedMessageTriggers } from "./message-triggers.ts";
 import { phoneScreensScenario, seedPhoneScreens } from "./phone-screens.ts";
@@ -27,6 +28,12 @@ import {
   browserSidebarSessionGroupsScenario,
   seedLongSessionGroups,
 } from "./sidebar-session-groups.ts";
+
+/** Browser scenarios that show the same chat as a desktop one. */
+const sharedScenario = (name: string) =>
+  name === browserIncomingMessagesScenario.name || name === browserAgentActivityScenario.name
+    ? findVisualCaptureScenario(name.replace("browser-", ""))
+    : undefined;
 
 export interface CaptureVisualDependencies {
   readonly repositoryRoot?: string;
@@ -94,11 +101,8 @@ export async function captureVisual(
         await seedLongSessionGroups(paths, options.theme);
       else if (browserScenario.name === messageTriggersScenario.name)
         await seedMessageTriggers(paths, options.state);
-      else if (browserScenario.name === browserIncomingMessagesScenario.name)
-        disposeScenario = await findVisualCaptureScenario("incoming-messages")!.seed(
-          paths,
-          options.theme,
-        );
+      else if (sharedScenario(browserScenario.name))
+        disposeScenario = await sharedScenario(browserScenario.name)!.seed(paths, options.theme);
       else await seedBrowserVisual(paths, ["tools", "artifact"].includes(options.state));
       if (browserScenario.name === browserPlanUsageScenario.name) await seedPlanUsage(paths);
       const png = await captureBrowserPage(repositoryRoot, paths, options, browserScenario.name);
@@ -330,8 +334,8 @@ async function captureBrowserPage(
           : undefined;
       await page.goto(origin);
       if (dictation) await preparePhoneDictation(page, options.state, dictation);
-      else if (scenario === browserIncomingMessagesScenario.name)
-        await findVisualCaptureScenario("incoming-messages")!.prepare(page, options.state);
+      else if (sharedScenario(scenario))
+        await sharedScenario(scenario)!.prepare(page, options.state);
       else await prepareBrowserVisual(page, scenario, options.state);
       return options.homeScreen
         ? await captureHomeScreen(page, options)
