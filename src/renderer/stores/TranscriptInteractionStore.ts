@@ -11,7 +11,10 @@ export interface TranscriptInteractionStoreProps {
   parts(): UiPart[];
   loading(): boolean;
   userMessagePresentation?: UserMessagePresentationCapabilities;
-  /** Permanent chats only: close or reopen the topic behind a heading. */
+  /** The activity pill shows this part instead of the transcript. */
+  inActivity?(partId: string): boolean;
+  /** Opens the activity pill at this part; false when the transcript shows it. */
+  revealActivity?(partId: string): boolean;
 }
 
 /**
@@ -50,6 +53,10 @@ function isSelectableMessage(part: UiPart) {
   return part.kind === "context" && sessionNotificationEntries(part.text).length > 0;
 }
 
+/** The part id can change when a live or pending message settles into history. */
+const incomingKey = (part: Extract<UiPart, { kind: "text" }>) =>
+  part.crossSession?.messageId ?? part.renderKey ?? part.id;
+
 function messageRenderKey(part: UiPart | undefined) {
   // A skill and its accompanying user text share an input renderKey but are distinct rows.
   return (part?.kind === "text" || part?.kind === "skill") && part.renderKey
@@ -75,15 +82,45 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
   /** Incoming messages start collapsed. Kept here because virtualized rows unmount. */
   private readonly expandedIncoming = observable(new Set<string>());
 
+  /** A linked activity entry the pill still has to show. */
+  activityReveal: ReadonlySet<string> | undefined;
+  /** To-do focus shows every matching message in the transcript itself. */
+  private fullTranscripts = 0;
+
   incomingDisclosure(part: Extract<UiPart, { kind: "text" }>) {
-    // The part id can change when a live or pending message settles into history.
-    const key = part.crossSession?.messageId ?? part.renderKey ?? part.id;
+    return this.disclosure(incomingKey(part));
+  }
+
+  disclosure(key: string) {
     return {
       open: this.expandedIncoming.has(key),
       onToggle: () => {
         if (!this.expandedIncoming.delete(key)) this.expandedIncoming.add(key);
       },
     };
+  }
+
+  openActivity(entryId: string, message?: Extract<UiPart, { kind: "text" }>) {
+    this.expandedIncoming.add(message ? incomingKey(message) : entryId);
+    this.activityReveal = new Set([entryId]);
+  }
+
+  completeActivityReveal() {
+    this.activityReveal = undefined;
+  }
+
+  /** The transcript shows activity too, until the returned function is called. */
+  retainFullTranscript() {
+    this.fullTranscripts++;
+    return () => {
+      this.fullTranscripts--;
+    };
+  }
+
+  private isSelectable(part: UiPart) {
+    return (
+      isSelectableMessage(part) && (this.fullTranscripts > 0 || !this.props.inActivity?.(part.id))
+    );
   }
 
   imageExpanded(partId: string) {
@@ -293,6 +330,7 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
 
   /** Selects and reveals a linked message, superseding any saved scroll anchor. */
   navigateToMessage(messageId: string) {
+    if (!this.fullTranscripts && this.props.revealActivity?.(messageId)) return;
     this.cancelResultReveal();
     this.transcriptScrollPosition = undefined;
     this.selectMessage(messageId, "navigation");
@@ -315,7 +353,7 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
     const parts = this.props.parts();
     const before = this.selectedMessageIndex ?? parts.length;
     const target =
-      parts.findLast((part, index) => index < before && isSelectableMessage(part)) ??
+      parts.findLast((part, index) => index < before && this.isSelectable(part)) ??
       (this.selectedMessageIndex === undefined ? undefined : parts[this.selectedMessageIndex]);
     if (!target) return false;
     this.selectMessage(target.id, "keyboard");
@@ -331,7 +369,7 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
     if (selected === undefined) return false;
     const target = this.props
       .parts()
-      .find((part, index) => index > selected && isSelectableMessage(part));
+      .find((part, index) => index > selected && this.isSelectable(part));
     if (target) this.selectMessage(target.id, "keyboard");
     else this.clearMessageSelection();
     return true;

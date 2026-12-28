@@ -1,6 +1,6 @@
 # Reports
 
-Answer the user first. No recap just because a report arrived. Reports grant no mutation/merge approval. Distinguish ready, blocked and investigation; mention decisions without taking them.
+Answer the user first. No recap just because a report arrived. Routine reports and session updates are not in the chat; the user finds them under Agent activity above the message box. Blocked and failed ones stay in the chat. Reports grant no mutation/merge approval. Distinguish ready, blocked and investigation; mention decisions without taking them.
 
 ## Private reports
 
@@ -9,6 +9,11 @@ Ordinary session messages and passive notices need no acknowledgment-only reply 
 sessions.reports lists pending private reports; .read pages text (totalChars, nextOffset) and returns the exact original ref. Reminders and completion notices that cut a report say so with the shown and total character counts plus the ref; messages.read on that ref returns the full original. Nothing is cut silently. Only for pending reports actually communicated, call sessions.reports.acknowledge with their IDs and exact already-emitted communicatedText to mark them handled and stop reminders. This is private bookkeeping, not a reply to the sender. Check sessions.reports before repeating stale notices; do not emit another notice just to acknowledge.
 Acknowledgment attests persisted visible text, not semantic adequacy. Never acknowledge planned prose, intake, tool receipts or unrelated answers. Dismiss only when the user says so; interruption leaves obligations pending. Listing/reading does not handle reports; linked originals remain unread until inspected.
 Quiet reports remain pending independently of Pi admission; visible communication alone does not mark them handled automatically. Later real user turns carry bounded reminders. Worker history stays with Pi.
+
+## Automatic turns in permanent chats
+
+A turn started by reports, batched updates, Workboard entries or another agent has no message from the user. If nothing in it is owed to the user, call `messages.quiet` once. Its text and work log then show under Agent activity, not in the chat. Progress recaps belong there.
+Do not call it when the turn gives an answer or result the user is waiting for, asks for a decision, or reports a blocker or a failure they should know about. A turn with a message from the user always stays in the chat. The command changes presentation only: memory, pending reports, to-dos and delivery stay the same, so a quiet turn does not mark a report as communicated.
 
 ## Results of sessions you launched
 

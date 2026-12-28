@@ -60,6 +60,9 @@ export const InternalInput = Schema.TaggedUnion({
 });
 export type InternalInput = Schema.Schema.Type<typeof InternalInput>;
 
+/** Title of the transcript row for a Workboard delivery. */
+export const workboardDeliveryTitle = "Workboard";
+
 /** The user opened a to-do from the chat. Its text is a prompt for the agent only. */
 export const OpenedTodo = Schema.Union([
   InternalInput.cases.AttentionItem,

@@ -11,7 +11,16 @@ import type {
   NestedToolCall,
   UiPart,
 } from "../../contracts/conversations/session-contract";
+import {
+  sessionDigestParts,
+  sessionNotificationEntries,
+} from "../../contracts/cake-chats/session-digest-reminder";
+import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
+import { quietTurnCommand } from "../../contracts/conversations/quiet-turn";
+import { pendingReportBody } from "../../contracts/conversations/reference-notification";
+import { updateBatchTitle } from "../../contracts/conversations/update-batch";
 import { SubagentReportOrigin } from "../../contracts/subagents/subagent-data";
+import { splitContextReminders } from "../pi/runtime/session-context-reminders";
 import type { IntegrationPart, IntegrationSnapshot } from "../../integration-sdk";
 import { internalInputPart } from "../pi/runtime/internal-input-projection";
 import type { SessionCardStorage } from "../storage/SessionCardStorage";
@@ -39,6 +48,24 @@ function inputOrigin(text: string, internal: InternalInput | undefined): InputOr
     }
     case "WorkboardDelivery":
       return internal;
+    case "UpdateBatch":
+      return {
+        _tag: "UpdateBatch",
+        reports: [
+          ...(internal.updates ?? []).map(({ id, source }) => ({ id, source })),
+          ...[...(internal.reportNotices ?? []), ...internal.notices].map(
+            ({ id, crossSession }) => ({
+              id,
+              ...(crossSession?.sourceMessageRef
+                ? { sourceMessageRef: crossSession.sourceMessageRef }
+                : null),
+            }),
+          ),
+        ].flatMap((report) => {
+          const place = pendingReportBody(text, report.id);
+          return place ? [{ ...report, ...place }] : [];
+        }),
+      };
     default:
       return undefined;
   }
@@ -54,24 +81,66 @@ export function inputCard(input: {
   return origin && { kind: "input", callId: inputCardId(input.turnId), origin };
 }
 
-/** The row Pi sessions have for the same message. */
-function inputRow(part: TextPart, origin: InputOrigin): UiPart {
+const decodeBody = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String));
+
+/** The reports and session updates of a batch, each on its own row. */
+function batchRows(
+  part: TextPart,
+  { reports }: Extract<InputOrigin, { _tag: "UpdateBatch" }>,
+): UiPart[] {
+  const digest = splitContextReminders(part.text).reminders.find(
+    ({ text }) => sessionNotificationEntries(text).length > 0,
+  );
+  const rows: UiPart[] = digest ? sessionDigestParts(digest.text) : [];
+  for (const { id, start, end, source, sourceMessageRef } of reports) {
+    const body = Option.getOrUndefined(decodeBody(part.text.slice(start, end)));
+    if (body === undefined) continue;
+    const row = { ...part, id: `passive-${id}`, renderKey: `passive-${id}` };
+    if (source) {
+      rows.push({ ...row, text: body, renderAs: "markdown", agentSource: source });
+      continue;
+    }
+    const message = parseCrossSessionMessage(body);
+    if (message)
+      rows.push({
+        ...row,
+        text: message.text,
+        renderAs: "markdown",
+        crossSession: {
+          ...message.metadata,
+          ...(sourceMessageRef ? { sourceMessageRef } : null),
+        },
+      });
+  }
+  // Whatever could not be read is still there, as Cake sent it.
+  return rows.length
+    ? rows
+    : [{ id: part.id, kind: "context", title: updateBatchTitle, text: part.text }];
+}
+
+/** The rows Pi sessions have for the same message. */
+function inputRows(part: TextPart, origin: InputOrigin): UiPart[] {
   switch (origin._tag) {
     case "SubagentCompletion":
-      return { ...part, renderAs: "markdown", subagentReport: origin.report };
+      return [{ ...part, renderAs: "markdown", subagentReport: origin.report }];
     case "AgentUpdate":
-      return {
-        ...part,
-        text: part.text.slice(origin.start, origin.end),
-        renderAs: "markdown",
-        agentSource: origin.source,
-      };
+      return [
+        {
+          ...part,
+          text: part.text.slice(origin.start, origin.end),
+          renderAs: "markdown",
+          agentSource: origin.source,
+        },
+      ];
     case "WorkboardDelivery":
-      return internalInputPart(origin, part.id);
+      return [internalInputPart(origin, part.id)];
+    case "UpdateBatch":
+      return batchRows(part, origin);
   }
 }
 
 function cardFields(card: ToolCard, sessionId: string) {
+  if (card.kind === "quiet-turn") return { command: quietTurnCommand };
   if (card.kind === "interview")
     return {
       interview: { id: card.callId, sessionId, request: card.request },
@@ -103,7 +172,7 @@ export function withCards(part: UiPart, cards: SessionCards, sessionId: string):
   if (!cards.size) return [part];
   if (part.kind === "text" && part.role === "user" && part.turnId !== undefined) {
     const sent = cards.get(inputCardId(part.turnId));
-    return [sent?.kind === "input" ? inputRow(part, sent.origin) : part];
+    return sent?.kind === "input" ? inputRows(part, sent.origin) : [part];
   }
   if (part.kind !== "tool") return [part];
   const toolCard = (callId: string) => {

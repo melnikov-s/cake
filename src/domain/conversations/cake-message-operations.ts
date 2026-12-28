@@ -10,6 +10,7 @@ import {
   MessageReadResult,
 } from "../../contracts/conversations/message-reference";
 import type { CakeOperationDefinition } from "../../contracts/agent/cake-operation";
+import { quietTurnCommand } from "../../contracts/conversations/quiet-turn";
 
 /** Shared by Project Sessions and Cake Chat; composition supplies the trusted controls. */
 export function createMessageOperations(
@@ -103,3 +104,25 @@ export function createMessageOperations(
     },
   ];
 }
+
+/** For permanent chats, whose turns often only handle what their workers sent. */
+export const quietTurnOperation: CakeOperationDefinition = {
+  command: quietTurnCommand,
+  topic: "messages",
+  summary: "Keep a routine automatic turn out of the chat",
+  guidance: [
+    "Call it once in a turn that reports, batched updates, Workboard entries or an agent's message started, when nothing in the turn is owed to the user. Its text and work log then show under Agent activity above the message box, not in the chat.",
+    "Never for an answer or result the user is waiting for, a decision, a blocker, a failure they should know about or anything that needs attention. Those stay in the chat, so do not call it.",
+    "It changes presentation only. Memory, report handling, to-dos and delivery to other agents are the same. A turn with a message from the user always stays in the chat.",
+  ],
+  inputSchema: Schema.Struct({}),
+  examples: [{ input: {} }],
+  result: "quiet: true",
+  async execute(_input, { withoutRow }) {
+    if (withoutRow)
+      throw new Error(
+        "Cake could not find this call in the conversation, so the turn stays in it.",
+      );
+    return { quiet: true };
+  },
+};

@@ -1,3 +1,4 @@
+import { ChatTranscriptBehaviorContext } from "./agent-activity-context";
 import { WidgetSlotLayout } from "./widget-slot-layout";
 import type { ComposerInputElement } from "../lib/composer-input-element";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -44,6 +45,8 @@ import { chatRecordingTarget } from "../dictation/recording-target";
 import { useIntegrationIdentity } from "../lib/use-integration-identity";
 import { RootStore } from "../stores/RootStore";
 import type { ChatStore } from "../stores/ChatStore";
+
+const noBehavior: ChatTranscriptBehavior = {};
 
 function formatCompactTokenCount(tokens: number | null | undefined) {
   if (tokens === null || tokens === undefined) return "Unknown";
@@ -608,85 +611,89 @@ export const Chat = observer(function Chat({
     </div>
   );
   return (
-    <WidgetSlotLayout enabled={Boolean(widgets)}>
-      {widgets?.top}
-      <div className="flex min-h-0 min-w-0 flex-1">
-        {widgets?.left}
-        <div
-          ref={layoutRef}
-          data-slot="chat"
-          data-composer-focus-enabled={composerVisible && composerFocusEnabled}
-          onKeyDownCapture={handleMessageSelectionKey}
-          // Promoting re-renders the composer, so let the field take the typed text first.
-          onInput={() => queueMicrotask(promoteConversation)}
-          onPaste={promoteConversation}
-          onPointerDownCapture={promoteConversation}
-          className={cn(
-            "relative grid h-full w-full max-w-full min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)_auto] overflow-hidden",
-            compact && "chat-layout-compact",
-            className,
-          )}
-        >
-          {showHeader && <ChatHeader>{header}</ChatHeader>}
-          <ContentTransition
-            contentKey={transcriptTransition?.contentKey ?? store.id}
-            requestedKey={transcriptTransition?.requestedKey}
-            ready={transcriptTransition?.ready}
-            enabled={Boolean(transcriptTransition)}
+    <ChatTranscriptBehaviorContext value={transcriptBehavior ?? noBehavior}>
+      <WidgetSlotLayout enabled={Boolean(widgets)}>
+        {widgets?.top}
+        <div className="flex min-h-0 min-w-0 flex-1">
+          {widgets?.left}
+          <div
+            ref={layoutRef}
+            data-slot="chat"
+            data-composer-focus-enabled={composerVisible && composerFocusEnabled}
+            onKeyDownCapture={handleMessageSelectionKey}
+            // Promoting re-renders the composer, so let the field take the typed text first.
+            onInput={() => queueMicrotask(promoteConversation)}
+            onPaste={promoteConversation}
+            onPointerDownCapture={promoteConversation}
+            className={cn(
+              "relative grid h-full w-full max-w-full min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)_auto] overflow-hidden",
+              compact && "chat-layout-compact",
+              className,
+            )}
           >
-            <ChatTranscript
-              store={store}
-              belowHeader={showHeader}
-              onBottomNavigationChange={setBottomNavigation}
-              behavior={
-                transcriptBehavior?.canReplyToMessage && composerVisible
-                  ? {
-                      ...transcriptBehavior,
-                      onReplyToMessage: (entryId) => {
-                        flushSync(() => store.replyToMessage(entryId));
-                        requestAnimationFrame(() => {
-                          const input = composerInputRef.current;
-                          if (!input) return;
-                          // Reply is an explicit writing action, like clicking the input itself.
-                          input.focus();
-                          input.setSelectionRange(input.value.length, input.value.length);
-                          input.scrollTop = input.scrollHeight;
-                        });
-                      },
-                    }
-                  : transcriptBehavior
-              }
-              subjectHistory={
-                history && subject
-                  ? (scroller) => (
-                      <SubjectHistory
-                        store={history}
-                        subjectId={subject.subjectId}
-                        exclude={store.id}
-                        scroller={scroller}
-                      />
-                    )
-                  : undefined
-              }
-              empty={empty}
-              footer={footer}
-              error={error}
-              key={store.id}
-            />
-          </ContentTransition>
-          {!composerVisible && store.scheduledMessageInteraction.messages.length > 0 && (
-            <div className="border-t border-border bg-background px-6 py-2 max-[620px]:px-2.5">
-              <IncomingMessagesBar store={store} />
-            </div>
-          )}
-          {composer}
+            {showHeader && <ChatHeader>{header}</ChatHeader>}
+            <ContentTransition
+              contentKey={transcriptTransition?.contentKey ?? store.id}
+              requestedKey={transcriptTransition?.requestedKey}
+              ready={transcriptTransition?.ready}
+              enabled={Boolean(transcriptTransition)}
+            >
+              <ChatTranscript
+                store={store}
+                belowHeader={showHeader}
+                onBottomNavigationChange={setBottomNavigation}
+                behavior={
+                  transcriptBehavior?.canReplyToMessage && composerVisible
+                    ? {
+                        ...transcriptBehavior,
+                        onReplyToMessage: (entryId) => {
+                          flushSync(() => store.replyToMessage(entryId));
+                          requestAnimationFrame(() => {
+                            const input = composerInputRef.current;
+                            if (!input) return;
+                            // Reply is an explicit writing action, like clicking the input itself.
+                            input.focus();
+                            input.setSelectionRange(input.value.length, input.value.length);
+                            input.scrollTop = input.scrollHeight;
+                          });
+                        },
+                      }
+                    : transcriptBehavior
+                }
+                subjectHistory={
+                  history && subject
+                    ? (scroller) => (
+                        <SubjectHistory
+                          store={history}
+                          subjectId={subject.subjectId}
+                          exclude={store.id}
+                          scroller={scroller}
+                        />
+                      )
+                    : undefined
+                }
+                empty={empty}
+                footer={footer}
+                error={error}
+                key={store.id}
+              />
+            </ContentTransition>
+            {!composerVisible &&
+              (store.agentActivity.length > 0 ||
+                store.scheduledMessageInteraction.messages.length > 0) && (
+                <div className="border-t border-border bg-background px-6 py-2 max-[620px]:px-2.5">
+                  <IncomingMessagesBar store={store} />
+                </div>
+              )}
+            {composer}
+          </div>
+          {widgets?.right}
         </div>
-        {widgets?.right}
-      </div>
-      {widgets?.bottom}
-      <SharedRunDialog store={store.sharedRunPrompt} />
-      {store.configuration && <ModelSwitchDialog configuration={store.configuration} />}
-      {store.scheduleMessage && <ScheduleMessageDialog store={store.scheduleMessage} />}
-    </WidgetSlotLayout>
+        {widgets?.bottom}
+        <SharedRunDialog store={store.sharedRunPrompt} />
+        {store.configuration && <ModelSwitchDialog configuration={store.configuration} />}
+        {store.scheduleMessage && <ScheduleMessageDialog store={store.scheduleMessage} />}
+      </WidgetSlotLayout>
+    </ChatTranscriptBehaviorContext>
   );
 });

@@ -2,7 +2,10 @@ import {
   createSessionReadOperations,
   createSessionHandoffOperation,
 } from "../domain/conversations/session-read-operations";
-import { createMessageOperations } from "../domain/conversations/cake-message-operations";
+import {
+  createMessageOperations,
+  quietTurnOperation,
+} from "../domain/conversations/cake-message-operations";
 import { createAutomationOperations } from "../domain/automations/cake-automation-operations";
 import { createAttachmentReferenceOperations } from "../domain/conversations/cake-attachment-operations";
 import type {
@@ -272,6 +275,7 @@ export function coordinatorCakeOperations(
       ...(options.messageReferenceControl
         ? createMessageOperations(options.messageReferenceControl)
         : []),
+      quietTurnOperation,
       ...(options.sessionReadControl
         ? createSessionReadOperations(options.sessionReadControl)
         : []),

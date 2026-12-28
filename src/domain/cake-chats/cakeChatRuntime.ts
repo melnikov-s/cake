@@ -178,6 +178,7 @@ const CAKE_CHAT_OPERATIONS = [
   "messages.read",
   "messages.open",
   "messages.present",
+  "messages.quiet",
   "app.state",
   "app.user-selection",
   "settings.cake-chat.get",

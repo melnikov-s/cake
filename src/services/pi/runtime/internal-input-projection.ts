@@ -7,6 +7,7 @@ import {
   InternalInput,
   isOpenedTodo,
   type OpenedTodo,
+  workboardDeliveryTitle,
 } from "../../../contracts/conversations/internal-input";
 import type { UiPart } from "../../../contracts/conversations/session-contract";
 import type { AgentUpdate } from "../../../contracts/conversations/agent-update";
@@ -210,7 +211,7 @@ export function internalInputPart(
   return {
     id,
     kind: "context",
-    title: "Workboard",
+    title: workboardDeliveryTitle,
     text: `Coordination entries ${origin.sequences.map((sequence) => `#${sequence}`).join(", ")}. Application context, not a user request.`,
   };
 }

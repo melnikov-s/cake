@@ -74,6 +74,7 @@ import {
 } from "../lib/transcript-presentation-rows";
 import { cn } from "../lib/utils";
 import { chatHeaderSpaceClassName, chatHeaderSurfaceClassName } from "./chat-header";
+import { UpdateScopeContext } from "./agent-activity-context";
 import { TaskSectionRail } from "./task-section-rail";
 import { isTopicPlaceholder } from "../../utils/topic-title";
 import { HistoryEdge } from "./history-edge";
@@ -300,8 +301,18 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
     () => (transcriptVisible && !focused ? navigatorStore?.retain() : undefined),
     [navigatorStore, transcriptVisible, focused],
   );
+  // The section rail marks unread conversation. What moved to the activity pill is not that.
+  const activityIds = focused
+    ? []
+    : store.agentActivity.flatMap(({ parts }) => parts.flatMap(messageEntryIds));
+  useEffect(() => navigatorStore?.see(activityIds));
   const historical = !focused ? navigatorStore?.window : undefined;
-  const parts = focused ? store.parts : store.transcriptParts;
+  // To-do focus gathers everything about its to-dos, including routine reports.
+  const parts = focused ? store.parts : store.conversationParts;
+  useLayoutEffect(
+    () => (focused ? store.transcriptInteraction.retainFullTranscript() : undefined),
+    [focused, store],
+  );
   const loadingStartedAt = store.transcriptInteraction.loadingStartedAt;
   const visibleParts = store.hideThinking
     ? parts.filter((part) => part.kind !== "reasoning")
@@ -1121,187 +1132,189 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
       projectPath={behavior.projectPath}
       stateSessionId={behavior.messageReferenceSessionId}
     >
-      {behavior.showSelectionContextMenu && scroller && (
-        <TranscriptSelectionActions
-          key={store.id}
-          store={store}
-          ownerId={selectionOwnerId}
-          isCurrent={isCurrent}
-          annotating={Boolean(selectionOverlays)}
-          showContextMenu={behavior.showSelectionContextMenu}
-          onChat={messageComments && sideChat ? openSelectionDraft : undefined}
-          onAnnotate={store.canAnnotate ? openAnnotation : undefined}
-        />
-      )}
-      {selectionOverlays}
-      {showsList ? (
-        <div className="relative h-full min-h-0 min-w-0" onCopy={copyMessageReferences}>
-          {!focused && navigatorStore && (
-            <div
+      <UpdateScopeContext value={focused ? "all" : "conversation"}>
+        {behavior.showSelectionContextMenu && scroller && (
+          <TranscriptSelectionActions
+            key={store.id}
+            store={store}
+            ownerId={selectionOwnerId}
+            isCurrent={isCurrent}
+            annotating={Boolean(selectionOverlays)}
+            showContextMenu={behavior.showSelectionContextMenu}
+            onChat={messageComments && sideChat ? openSelectionDraft : undefined}
+            onAnnotate={store.canAnnotate ? openAnnotation : undefined}
+          />
+        )}
+        {selectionOverlays}
+        {showsList ? (
+          <div className="relative h-full min-h-0 min-w-0" onCopy={copyMessageReferences}>
+            {!focused && navigatorStore && (
+              <div
+                className={cn(
+                  "absolute start-10 z-20 max-w-sm",
+                  belowHeader ? "top-12 touch:top-16" : "top-2",
+                )}
+              >
+                <SectionIndexNotice navigator={navigatorStore} />
+              </div>
+            )}
+            {indexedCount + localMarks.length > 0 && behavior.todos && navigatorStore && (
+              <ScrollNavigator
+                indexed={navigatorIndex?.marks ?? []}
+                indexedCount={indexedCount}
+                local={localMarks}
+                activeRows={activeNavigatorRows}
+                todos={behavior.todos}
+                navigator={navigatorStore}
+                listRef={listRef}
+                scroller={scroller}
+                lastItemKey={itemKeys.at(-1)!}
+                lastStickyIndex={stickyIndices.at(-1)!}
+                hasEarlier={hasEarlier}
+                hasNewer={Boolean(historical)}
+                onReaderScroll={resetNavigatorBrowsing}
+                onJump={jumpFromNavigator}
+              />
+            )}
+            <LegendList<TranscriptRow>
+              ref={attachList}
+              // Clicking the transcript focuses it (not the body) so its pane keeps
+              // keyboard message selection and keyboard scrolling. Not a tab stop.
+              tabIndex={-1}
+              role="region"
+              aria-label="Conversation"
+              data-transcript-selection-owner={selectionOwnerId}
+              data-transcript-loaded-parts={parts.length}
+              className={cn(scrollerClassName, belowHeader && chatHeaderSurfaceClassName)}
+              contentContainerClassName="transcript-content mx-auto w-full max-w-[75rem] min-w-0 px-12 in-[.chat-layout-compact]:px-4 phone:px-3"
+              data={rows}
+              // The list retains the actual header node, not a second overlay. Its
+              // sticky origin is the transcript scrollport, below the workspace chrome.
+              stickyHeaderIndices={stickyIndices}
+              // Row inputs beyond the item (selection, behaviors, sections) change per render.
+              extraData={renderItem}
+              keyExtractor={(row) => row.key}
+              itemsAreEqual={transcriptRowsMatch}
+              getItemType={(row) =>
+                row.kind === "message"
+                  ? row.item.kind === "text"
+                    ? row.item.role
+                    : row.item.kind
+                  : row.kind
+              }
+              renderItem={renderItem}
+              recycleItems={false}
+              estimatedItemSize={120}
+              drawDistance={480}
+              {...(opening.current?.atEnd === false
+                ? {
+                    initialScrollIndex: {
+                      index: opening.current.index,
+                      viewOffset: opening.current.viewOffset,
+                    },
+                  }
+                : { initialScrollAtEnd: true })}
+              maintainScrollAtEnd={follow.maintainScrollAtEnd}
+              maintainScrollAtEndThreshold={0}
+              maintainVisibleContentPosition={{ data: true, size: true }}
+              onUserScroll={() => {
+                navigatorTarget.current = undefined;
+                resetNavigatorBrowsing.current?.();
+                store.transcriptInteraction.cancelResultReveal();
+              }}
+              onScroll={() => {
+                updateHeadingDock();
+                recordPosition();
+              }}
+              onItemSizeChanged={follow.update}
+              ListHeaderComponent={
+                <>
+                  {headerSpace}
+                  {subjectHistory?.(scroller)}
+                  {focusSources}
+                  {earlierEdge}
+                  <div
+                    aria-hidden
+                    className={
+                      belowHeader ? "h-3" : "h-[42px] in-[.chat-layout-compact]:h-5 phone:h-5"
+                    }
+                    data-slot="transcript-top-space"
+                  />
+                </>
+              }
+              ListFooterComponent={
+                <ChatTranscriptFooter
+                  footer={
+                    historical ? (
+                      <HistoryEdge
+                        side="newer"
+                        scroller={scroller}
+                        page={historical.newerCursor}
+                        loading={navigatorStore?.loading === "newer"}
+                        paused={edgesPaused || navigatorStore?.loading !== undefined}
+                        error={navigatorStore?.edgeErrors.newer}
+                        onLoad={() => navigatorStore?.loadNewer()}
+                      />
+                    ) : (
+                      footer
+                    )
+                  }
+                  error={historical ? undefined : error}
+                />
+              }
+            />
+          </div>
+        ) : (
+          <div
+            ref={setScroller}
+            tabIndex={-1}
+            data-transcript-selection-owner={selectionOwnerId}
+            className={cn(scrollerClassName, belowHeader && chatHeaderSurfaceClassName)}
+          >
+            {headerSpace}
+            {earlierEdge}
+            <Conversation
               className={cn(
-                "absolute start-10 z-20 max-w-sm",
-                belowHeader ? "top-12 touch:top-16" : "top-2",
+                "px-6 pb-[210px] max-[620px]:px-4 phone:px-3",
+                belowHeader ? "pt-3" : "pt-[42px] phone:pt-5",
               )}
             >
-              <SectionIndexNotice navigator={navigatorStore} />
-            </div>
-          )}
-          {indexedCount + localMarks.length > 0 && behavior.todos && navigatorStore && (
-            <ScrollNavigator
-              indexed={navigatorIndex?.marks ?? []}
-              indexedCount={indexedCount}
-              local={localMarks}
-              activeRows={activeNavigatorRows}
-              todos={behavior.todos}
-              navigator={navigatorStore}
-              listRef={listRef}
-              scroller={scroller}
-              lastItemKey={itemKeys.at(-1)!}
-              lastStickyIndex={stickyIndices.at(-1)!}
-              hasEarlier={hasEarlier}
-              hasNewer={Boolean(historical)}
-              onReaderScroll={resetNavigatorBrowsing}
-              onJump={jumpFromNavigator}
-            />
-          )}
-          <LegendList<TranscriptRow>
-            ref={attachList}
-            // Clicking the transcript focuses it (not the body) so its pane keeps
-            // keyboard message selection and keyboard scrolling. Not a tab stop.
-            tabIndex={-1}
-            role="region"
-            aria-label="Conversation"
-            data-transcript-selection-owner={selectionOwnerId}
-            data-transcript-loaded-parts={parts.length}
-            className={cn(scrollerClassName, belowHeader && chatHeaderSurfaceClassName)}
-            contentContainerClassName="transcript-content mx-auto w-full max-w-[75rem] min-w-0 px-12 in-[.chat-layout-compact]:px-4 phone:px-3"
-            data={rows}
-            // The list retains the actual header node, not a second overlay. Its
-            // sticky origin is the transcript scrollport, below the workspace chrome.
-            stickyHeaderIndices={stickyIndices}
-            // Row inputs beyond the item (selection, behaviors, sections) change per render.
-            extraData={renderItem}
-            keyExtractor={(row) => row.key}
-            itemsAreEqual={transcriptRowsMatch}
-            getItemType={(row) =>
-              row.kind === "message"
-                ? row.item.kind === "text"
-                  ? row.item.role
-                  : row.item.kind
-                : row.kind
-            }
-            renderItem={renderItem}
-            recycleItems={false}
-            estimatedItemSize={120}
-            drawDistance={480}
-            {...(opening.current?.atEnd === false
-              ? {
-                  initialScrollIndex: {
-                    index: opening.current.index,
-                    viewOffset: opening.current.viewOffset,
-                  },
-                }
-              : { initialScrollAtEnd: true })}
-            maintainScrollAtEnd={follow.maintainScrollAtEnd}
-            maintainScrollAtEndThreshold={0}
-            maintainVisibleContentPosition={{ data: true, size: true }}
-            onUserScroll={() => {
-              navigatorTarget.current = undefined;
-              resetNavigatorBrowsing.current?.();
-              store.transcriptInteraction.cancelResultReveal();
-            }}
-            onScroll={() => {
-              updateHeadingDock();
-              recordPosition();
-            }}
-            onItemSizeChanged={follow.update}
-            ListHeaderComponent={
-              <>
-                {headerSpace}
-                {subjectHistory?.(scroller)}
-                {focusSources}
-                {earlierEdge}
-                <div
-                  aria-hidden
-                  className={
-                    belowHeader ? "h-3" : "h-[42px] in-[.chat-layout-compact]:h-5 phone:h-5"
-                  }
-                  data-slot="transcript-top-space"
+              {focused ? (
+                <>
+                  {focusSources}
+                  {initialFocusError ? (
+                    <Callout variant="error" role="alert">
+                      {initialFocusError}
+                    </Callout>
+                  ) : !pagingError && focusPending && (firstFocusPage || !focusHistory.page) ? (
+                    <p role="status" className="text-sm text-muted-foreground">
+                      {initialFocusPending ? "Loading messages…" : "Checking earlier messages…"}
+                    </p>
+                  ) : !pagingError && !focusPending && !hasLinkedSources ? (
+                    <p role="status" className="text-sm text-muted-foreground">
+                      No messages tagged to this to-do.
+                    </p>
+                  ) : null}
+                </>
+              ) : subjectHistory ? (
+                subjectHistory(scroller)
+              ) : (
+                empty
+              )}
+              {showAssistantLoading && <LoadingState startedAt={loadingStartedAt} />}
+              {footer}
+              {error?.message && (
+                <ErrorNotice
+                  title={error.title ?? "Operation failed"}
+                  message={error.message}
+                  details={error.details}
+                  onDismiss={error.onDismiss}
                 />
-              </>
-            }
-            ListFooterComponent={
-              <ChatTranscriptFooter
-                footer={
-                  historical ? (
-                    <HistoryEdge
-                      side="newer"
-                      scroller={scroller}
-                      page={historical.newerCursor}
-                      loading={navigatorStore?.loading === "newer"}
-                      paused={edgesPaused || navigatorStore?.loading !== undefined}
-                      error={navigatorStore?.edgeErrors.newer}
-                      onLoad={() => navigatorStore?.loadNewer()}
-                    />
-                  ) : (
-                    footer
-                  )
-                }
-                error={historical ? undefined : error}
-              />
-            }
-          />
-        </div>
-      ) : (
-        <div
-          ref={setScroller}
-          tabIndex={-1}
-          data-transcript-selection-owner={selectionOwnerId}
-          className={cn(scrollerClassName, belowHeader && chatHeaderSurfaceClassName)}
-        >
-          {headerSpace}
-          {earlierEdge}
-          <Conversation
-            className={cn(
-              "px-6 pb-[210px] max-[620px]:px-4 phone:px-3",
-              belowHeader ? "pt-3" : "pt-[42px] phone:pt-5",
-            )}
-          >
-            {focused ? (
-              <>
-                {focusSources}
-                {initialFocusError ? (
-                  <Callout variant="error" role="alert">
-                    {initialFocusError}
-                  </Callout>
-                ) : !pagingError && focusPending && (firstFocusPage || !focusHistory.page) ? (
-                  <p role="status" className="text-sm text-muted-foreground">
-                    {initialFocusPending ? "Loading messages…" : "Checking earlier messages…"}
-                  </p>
-                ) : !pagingError && !focusPending && !hasLinkedSources ? (
-                  <p role="status" className="text-sm text-muted-foreground">
-                    No messages tagged to this to-do.
-                  </p>
-                ) : null}
-              </>
-            ) : subjectHistory ? (
-              subjectHistory(scroller)
-            ) : (
-              empty
-            )}
-            {showAssistantLoading && <LoadingState startedAt={loadingStartedAt} />}
-            {footer}
-            {error?.message && (
-              <ErrorNotice
-                title={error.title ?? "Operation failed"}
-                message={error.message}
-                details={error.details}
-                onDismiss={error.onDismiss}
-              />
-            )}
-          </Conversation>
-        </div>
-      )}
+              )}
+            </Conversation>
+          </div>
+        )}
+      </UpdateScopeContext>
     </ConversationMarkdownProvider>
   );
 });

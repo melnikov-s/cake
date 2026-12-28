@@ -4,6 +4,7 @@ import { InterviewDefinition, InterviewResult } from "../interviews/interview";
 import { SubagentReportOrigin } from "../subagents/subagent-data";
 import { AgentUpdate } from "./agent-update";
 import { InternalInput } from "./internal-input";
+import { MessageReference } from "./message-reference";
 
 /** Names the row a card belongs to: the part ID of a tool call, or `inputCardId` of a message. */
 export const SessionCardCallId = Schema.String.check(
@@ -23,6 +24,19 @@ export const InputOrigin = Schema.TaggedUnion({
     end: position,
   },
   WorkboardDelivery: InternalInput.cases.WorkboardDelivery.fields,
+  UpdateBatch: {
+    reports: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        /** Where the report's JSON string is in the message. */
+        start: position,
+        end: position,
+        /** The worker that wrote it. Another session is named in the report itself. */
+        source: Schema.optionalKey(AgentUpdate.fields.source),
+        sourceMessageRef: Schema.optionalKey(MessageReference),
+      }),
+    ),
+  },
 });
 export type InputOrigin = typeof InputOrigin.Type;
 
@@ -50,6 +64,8 @@ export const SessionCard = Schema.Union([
     callId: SessionCardCallId,
     origin: InputOrigin,
   }),
+  /** The agent called `messages.quiet`. */
+  Schema.Struct({ kind: Schema.Literal("quiet-turn"), callId: SessionCardCallId }),
 ]);
 export type SessionCard = typeof SessionCard.Type;
 /** A tool call can have the same ID as the message that led to it. */

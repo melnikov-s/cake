@@ -45,6 +45,7 @@ import type { ScheduleMessageStore } from "./ScheduleMessageStore";
 import { PromptCacheStore } from "./PromptCacheStore";
 import { SharedRunPromptStore } from "./SharedRunPromptStore";
 import { senderLabels } from "../../contracts/conversations/message-sender";
+import { splitAgentActivity, type AgentActivityEntry } from "../../utils/agent-activity";
 import type { ContextInspectorStore } from "./ContextInspectorStore";
 import type { TranscriptAttachmentImagesStore } from "./TranscriptAttachmentImagesStore";
 import {
@@ -411,6 +412,8 @@ export class ChatStore extends Store<ChatStoreProps> {
       // Selection must use the same visible projection as the transcript, not queued inputs.
       parts: () => this.transcriptParts,
       loading: () => this.loading,
+      inActivity: (partId) => this.activityPartIds.has(partId),
+      revealActivity: (partId) => this.revealActivity(partId),
       userMessagePresentation: this.props.userMessagePresentation,
     });
   }
@@ -465,6 +468,47 @@ export class ChatStore extends Store<ChatStoreProps> {
   get transcriptParts() {
     const historical = this.projectChatScrollNavigator?.window;
     return historical ? visibleTranscriptParts(historical.parts) : this.parts;
+  }
+  @computed
+  private get activitySplit() {
+    return splitAgentActivity(this.transcriptParts, this.id);
+  }
+  /** The transcript without routine agent traffic, which the activity pill holds. */
+  get conversationParts() {
+    return this.activitySplit.conversation;
+  }
+  /** Oldest first. While an older part of the chat is shown, its entries join the current ones. */
+  @computed
+  get agentActivity(): readonly AgentActivityEntry[] {
+    const shown = this.activitySplit.entries;
+    if (!this.projectChatScrollNavigator?.window) return shown;
+    const current = splitAgentActivity(this.parts, this.id).entries;
+    const known = new Set(current.map((entry) => entry.id));
+    return [...shown.filter((entry) => !known.has(entry.id)), ...current];
+  }
+  /** Parts shown only by the activity pill. */
+  @computed
+  private get activityPartIds(): ReadonlySet<string> {
+    const shown = new Set(this.conversationParts.map((part) => part.id));
+    return new Set(
+      this.agentActivity.flatMap(({ parts }) =>
+        parts.flatMap((part) => (shown.has(part.id) ? [] : [part.id])),
+      ),
+    );
+  }
+  /** Opens the activity pill at a linked message. False when the chat itself shows it. */
+  private revealActivity(partId: string) {
+    if (!this.activityPartIds.has(partId)) return false;
+    const entry = this.agentActivity.find(({ parts }) => parts.some(({ id }) => id === partId));
+    if (!entry) return false;
+    const part = entry.parts.find(({ id }) => id === partId);
+    const sources = this.messageSources.filter((source) => source.props.partId === partId);
+    for (const source of sources) if (!source.expanded) source.toggle();
+    this.transcriptInteraction.openActivity(
+      entry.id,
+      entry.kind === "message" && part?.kind === "text" ? part : undefined,
+    );
+    return true;
   }
   /** What to call each person in this conversation, telling apart those who share a name. */
   @computed

@@ -13,7 +13,10 @@ import {
   splitSessionDigestReminder,
 } from "../../../contracts/cake-chats/session-digest-reminder";
 import { splitReferenceNotifications } from "../../../contracts/conversations/reference-notification";
-import { splitUpdateBatchReminder } from "../../../contracts/conversations/update-batch";
+import {
+  splitUpdateBatchReminder,
+  updateBatchTitle,
+} from "../../../contracts/conversations/update-batch";
 import { reviewChatReminder } from "../../../contracts/reviews/review-chat-context";
 import { stripChatContext } from "../../../contracts/cake-chats/chat-context";
 import type { InternalInput } from "../../../contracts/conversations/internal-input";
@@ -53,7 +56,7 @@ export function splitContextReminders(text: string, origin?: InternalInput) {
   if (digest.reminder && sessionNotificationEntries(digest.reminder).length)
     reminders.push({ title: "Cake · session updates", text: digest.reminder });
   if (todos.reminder) reminders.push(projectTodoContextPresentation(todos.reminder));
-  if (batch.reminder) reminders.push({ title: "Cake · batched updates", text: batch.reminder });
+  if (batch.reminder) reminders.push({ title: updateBatchTitle, text: batch.reminder });
   if (withoutResponse !== text) {
     const block = responseModeReminderBoundary(text)?.reminder;
     if (block) reminders.push({ title: "Cake · response mode", text: block });

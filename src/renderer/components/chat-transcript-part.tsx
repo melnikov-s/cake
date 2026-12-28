@@ -1,4 +1,7 @@
+import { useContext } from "react";
 import { observer } from "r-state-tree/react";
+import { isRoutineUpdate } from "../../utils/agent-activity";
+import { UpdateScopeContext } from "./agent-activity-context";
 import type { UserContentPart } from "../../utils/chat-transcript-items";
 import { InlineArtifactContext } from "./inline-artifact-context";
 import { Markdown } from "@/components/ai-elements/markdown";
@@ -79,6 +82,7 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
   live?: boolean;
   omitToolDiff?: boolean;
 }) {
+  const updateScope = useContext(UpdateScopeContext);
   if (behavior.plainText && part.kind === "text")
     return (
       <ChatTextMessage
@@ -403,7 +407,11 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
           title={part.text || behavior.todos?.transcriptTodos.get(part.taskTodoId)?.title}
         />
       );
-    const updates = behavior.store.sessionUpdates.filter((entry) => entry.props.partId === part.id);
+    const updates = behavior.store.sessionUpdates.filter(
+      ({ props }) =>
+        props.partId === part.id &&
+        (updateScope === "all" || isRoutineUpdate(props.entry) === (updateScope === "activity")),
+    );
     if (updates.length)
       return (
         <SessionResultNotice>

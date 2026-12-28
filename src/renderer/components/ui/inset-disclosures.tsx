@@ -28,6 +28,8 @@ export interface InsetDisclosureSection {
   preview?: ReactNode;
   /** The preview says enough: its badge is only a neutral count, and only of several. */
   quiet?: boolean;
+  /** Long content, such as full reports, gets a taller sheet. */
+  tall?: boolean;
   /** Independent controls that remain available when the disclosure is collapsed. */
   actions?: ReactNode;
   /** Secondary controls shown inside the expanded panel header rather than the resting strip. */
@@ -121,11 +123,16 @@ export function InsetDisclosures({
     // Keep the reveal inside this bounded list, without moving the conversation or focus.
     if (!panel.contains(document.activeElement)) {
       const last = rows.at(-1);
-      if (last)
+      if (last) {
+        const view = panel.getBoundingClientRect();
+        const row = last.getBoundingClientRect();
+        const heading = panel.firstElementChild?.getBoundingClientRect().height ?? 0;
+        // A row taller than the list shows its start.
         panel.scrollTop += Math.max(
           0,
-          last.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom,
+          Math.min(row.bottom - view.bottom, row.top - view.top - heading),
         );
+      }
     }
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     const timing = { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
@@ -210,7 +217,8 @@ export function InsetDisclosures({
             hidden={!open}
             onPointerDownCapture={markInside}
             className={cn(
-              "absolute inset-x-0 bottom-full z-30 mb-3 max-h-[min(14rem,30vh)] min-w-0 overflow-y-auto overscroll-contain rounded-[12px] border border-hairline bg-popover/95 shadow-[inset_0_1px_0_var(--surface-rim),0_16px_40px_-10px_hsl(var(--shadow)/0.6)] backdrop-blur-xl",
+              "absolute inset-x-0 bottom-full z-30 mb-3 min-w-0 overflow-y-auto overscroll-contain rounded-[12px] border border-hairline bg-popover/95 shadow-[inset_0_1px_0_var(--surface-rim),0_16px_40px_-10px_hsl(var(--shadow)/0.6)] backdrop-blur-xl",
+              section.tall ? "max-h-[min(34rem,60dvh)]" : "max-h-[min(14rem,30vh)]",
               !open && "hidden",
             )}
           >
@@ -222,9 +230,11 @@ export function InsetDisclosures({
                       {section.icon}
                     </span>
                     <span className="truncate font-semibold text-foreground">{section.label}</span>
-                    <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
-                      {section.count}
-                    </span>
+                    {section.count > 0 && (
+                      <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
+                        {section.count}
+                      </span>
+                    )}
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
                     {section.panelActions}

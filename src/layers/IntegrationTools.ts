@@ -16,6 +16,7 @@ import type {
 } from "../contracts/agent/cake-operation-options";
 import { artifactPointerSchema } from "../contracts/artifacts/artifact-contract";
 import type { ChatConfiguration } from "../contracts/conversations/session-contract";
+import { quietTurnCommand } from "../contracts/conversations/quiet-turn";
 import { SessionCardCallId, type SessionCard } from "../contracts/conversations/session-card";
 import { InterviewEntry } from "../contracts/interviews/interview";
 import type {
@@ -285,7 +286,7 @@ export function createIntegrationTools(input: {
     };
     calls.set(toolCallId, call);
     try {
-      return await registry.invoke(value, {
+      const invocation = await registry.invoke(value, {
         runtime: { sessionId },
         toolCallId,
         ...(call.identified && cards ? null : { withoutRow: true as const }),
@@ -300,6 +301,9 @@ export function createIntegrationTools(input: {
           }
         },
       });
+      if (value.command === quietTurnCommand)
+        await save({ kind: "quiet-turn", callId: toolCallId });
+      return invocation;
     } finally {
       calls.delete(toolCallId);
     }

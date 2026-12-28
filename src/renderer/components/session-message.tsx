@@ -27,6 +27,7 @@ import { FullscreenSurface } from "./fullscreen-surface";
 export const SessionMessage = observer(function SessionMessage({
   source,
   title: explicitTitle,
+  label,
   relation = "request",
   badges = [],
   preview,
@@ -42,6 +43,8 @@ export const SessionMessage = observer(function SessionMessage({
   source?: { sessionId?: string; title?: string; href?: string };
   /** Overrides the title resolved from the source session. */
   title?: string;
+  /** Names the region when the message is not from another session. */
+  label?: string;
   relation?: "request" | "reply" | "notice";
   badges?: readonly CrossSessionBadge[];
   /** Markdown whose opening text previews the collapsed message. */
@@ -135,7 +138,8 @@ export const SessionMessage = observer(function SessionMessage({
       role="region"
       data-slot="session-message"
       aria-label={
-        relation === "notice" ? "Notice about another session" : "Message from another session"
+        label ??
+        (relation === "notice" ? "Notice about another session" : "Message from another session")
       }
       data-state={open ? "open" : "closed"}
       className={!open ? "gap-0" : undefined}

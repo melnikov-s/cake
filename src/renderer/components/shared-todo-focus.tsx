@@ -96,6 +96,7 @@ export const SharedTodoFocus = observer(function SharedTodoFocus({
       ? { ...reportedError, onDismiss: () => store.dismissFooterNotice(errorKey) }
       : undefined;
   useLayoutEffect(() => (visible ? store.retainTranscript() : undefined), [store, visible]);
+  useLayoutEffect(() => store.transcriptInteraction.retainFullTranscript(), [store]);
   useLayoutEffect(() => {
     const node = scroller.current;
     if (!visible || !node || !content.current) return;
