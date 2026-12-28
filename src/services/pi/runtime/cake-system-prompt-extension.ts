@@ -7,7 +7,7 @@ import { withoutTerminalDocumentation } from "./pi-documentation";
 export function createCakeSystemPromptExtension(
   relationshipPrompt?: () => Promise<string>,
   personalInstructions?: () => Promise<string>,
-  handoffDialogue?: (maxChars?: number) => string,
+  handoffDialogue?: (maxChars?: number) => Promise<string>,
 ): ExtensionFactory {
   return (pi) => {
     pi.on("before_agent_start", async (event, ctx) => {
@@ -19,7 +19,7 @@ export function createCakeSystemPromptExtension(
         // Pi estimates four characters/token. Reserve half the window for the
         // rest of the system prompt, the native conversation and the answer.
         const window = ctx.model?.contextWindow;
-        const dialogue = handoffDialogue?.(window ? window * 2 : undefined);
+        const dialogue = await handoffDialogue?.(window ? window * 2 : undefined);
         options.sections.session_relationship = dialogue
           ? `${relationship}\n\n${dialogue}`
           : relationship;

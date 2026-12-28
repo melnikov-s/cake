@@ -14,6 +14,7 @@ import {
   projectChatSessionId,
   projectLocation,
 } from "../../../src/domain/cake-chats/cakeChatLocations";
+import { subjectDialogue } from "../../../src/domain/project-sessions/subjectSessions";
 import { focus } from "../../../src/domain/cake-chats/sharedTodoConversation";
 import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
 import { DurableChatImports } from "../../../src/services/cake-chats/DurableChatImports";
@@ -46,7 +47,9 @@ const noLinkedSessions = Layer.mergeAll(
     resolvedSessionDirectory: "/fixture/resolved",
   }),
   Layer.mock(SessionArchiveStorage, {}),
-  Layer.mock(SessionFamilyStorage, {}),
+  Layer.mock(SessionFamilyStorage, {
+    state: () => Effect.succeed({ families: [], turns: [], spawnedSessions: [] }),
+  }),
   Layer.mock(SubagentStorage, {
     history: {
       list: () => Effect.die("Unexpected worker read"),
@@ -160,6 +163,14 @@ it("pages what both chats said about a to-do, and checks access for every page",
           [global, other],
         ] as const)
           assert.match(String(yield* Effect.flip(focus(caller, project, id))), /not available/);
+        const visit = yield* subjectDialogue(
+          scope,
+          { chatId: project, subjectId: id, mode: "continue" },
+          ["live"],
+        );
+        const history = yield* visit(800);
+        assert.match(history, /message 48"\nuser: "message 49"/);
+        assert.ok(!history.includes('message 0"'));
         allowed = false;
         assert.match(
           String(yield* Effect.flip(focus(global, scope, id, page.before))),

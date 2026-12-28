@@ -327,14 +327,17 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
         .pipe(
           Effect.mapError((cause) => compositionError("acquireOptions", cause)),
         )).sessionPurposes?.find((item) => item.sessionId === sessionId)?.subject;
-  const inherited = subject
+  const dialogue = subject
     ? yield* subjectDialogue(
         location.projectPath,
         subject,
         handoff?.sessionIds ?? [sessionId],
         prior,
       ).pipe(Effect.mapError((cause) => compositionError("acquireOptions", cause)))
-    : prior;
+    : undefined;
+  const inherited = dialogue
+    ? (maxChars?: number) => run(dialogue(maxChars))
+    : prior && (async (maxChars?: number) => prior(maxChars));
   const relationshipPrompt =
     family && member?.parentSessionId
       ? renderProjectSessionPrompt(childSessionFamilyPromptTemplate, {

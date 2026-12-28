@@ -290,6 +290,8 @@ export class ChatMemoryStorage extends Context.Service<
       readonly sideChatId?: string;
       readonly before?: string;
       readonly limit: number;
+      /** Only for prompt excerpts. Normal history reads return the original text. */
+      readonly maxTextChars?: number;
     }) => Result<ChatMessagePage>;
     /** The same with what agents said to each other. */
     readonly subjectRecords: (input: {
@@ -606,10 +608,13 @@ const decodeId = Schema.decodeUnknownSync(
 
 const sourceColumns = `session_id AS sessionId, chat_id AS chatId, side_chat_id AS sideChatId,
   integration, started_at AS startedAt, reason`;
-const messageColumns = `m.id, m.key, m.chat_id AS chatId, m.side_chat_id AS sideChatId, m.role, m.text,
+const dialogueColumns = (
+  text: string,
+) => `m.id, m.key, m.chat_id AS chatId, m.side_chat_id AS sideChatId, m.role, ${text} AS text,
   m.created_at AS createdAt, m.turn_id AS turnId, m.source_session_id AS sourceSessionId,
   (SELECT title FROM project_sources WHERE session_id=m.source_session_id) AS sourceTitle,
   m.message_id AS messageId, m.interim, m.subject_id AS subjectId`;
+const messageColumns = dialogueColumns("m.text");
 const agentMessageColumns = `m.id, m.key, m.chat_id AS chatId, m.side_chat_id AS sideChatId,
   m.direction, m.agent, m.agent_title AS agentTitle, m.text, m.missing, m.created_at AS createdAt,
   m.turn_id AS turnId, m.source_session_id AS sourceSessionId, m.ref, m.subject_id AS subjectId`;
@@ -1352,12 +1357,16 @@ function makeOperations(db: DatabaseSync) {
       sideChatId,
       before,
       limit,
+      maxTextChars,
     }: Parameters<ChatMemoryStorage["Service"]["subjectMessages"]>[0]): ChatMessagePage {
       const [at, id] = before === undefined ? [Number.MAX_SAFE_INTEGER, 0] : readCursor(before);
       const rows = all(
-        `SELECT ${messageColumns} FROM messages m
+        `SELECT ${maxTextChars === undefined ? messageColumns : dialogueColumns("substr(m.text,1,?)")} FROM messages m
+         WHERE m.id IN (SELECT m.id FROM messages m
          WHERE ${visible} AND ${belongsTo("m")} AND (? IS NULL OR EXISTS(SELECT 1 FROM subjects WHERE id=? AND chat_id=?)) AND (m.created_at, m.id) < (?, ?)
-         ORDER BY m.created_at DESC, m.id DESC LIMIT ?`,
+         ORDER BY m.created_at DESC, m.id DESC LIMIT ?)
+         ORDER BY m.created_at DESC, m.id DESC`,
+        ...(maxTextChars === undefined ? [] : [maxTextChars]),
         sideChatId ?? null,
         subjectId,
         subjectId,

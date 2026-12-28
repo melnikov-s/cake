@@ -26,7 +26,7 @@ interface HostOptions extends IntegrationToolOptions, AgentResourceOptions {
   initialConfiguration?: ChatConfiguration;
   personalInstructions?(): Promise<string>;
   sessionRelationshipPrompt?(): Promise<string>;
-  handoffDialogue?(maxChars?: number): string;
+  handoffDialogue?(maxChars?: number): Promise<string>;
   cakeChatSystemPrompt?(): string;
   chatSource?: ChatSourceRuntime;
 }
@@ -156,7 +156,7 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
         const window = catalog?.models.find(
           (row) => row.provider === model?.provider && row.id === model.modelId,
         )?.contextWindow;
-        dialogue = runtime.handoffDialogue(window && window > 0 ? window * 2 : undefined);
+        dialogue = await runtime.handoffDialogue(window && window > 0 ? window * 2 : undefined);
       }
       const instructions = [
         runtime.isolatedSystemPrompt ?? (cakeTools ? runtime.cakeChatSystemPrompt?.() : undefined),

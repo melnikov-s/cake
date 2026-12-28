@@ -26,20 +26,16 @@ interface Message {
   readonly subjectId?: string;
 }
 
-function fit({ label, text, role }: Message, available: number) {
+function fit({ label, text }: Message, available: number) {
   if (label.length + text.length <= available) {
     const line = label + quote(text);
     if (line.length <= available) return { line, truncated: false };
   }
-  // Keep the goal and closing constraints of a long assignment, not just its tail.
+  // Keep opening context and closing constraints or conclusions, even for a long reply.
   let size = Math.min(text.length, available - label.length - 8);
   while (size > 1) {
     const half = Math.floor(size / 2);
-    const line =
-      label +
-      (role === "assistant"
-        ? `… ${quote(text.slice(-size))}`
-        : `${quote(text.slice(0, half))} … ${quote(text.slice(-half))}`);
+    const line = label + `${quote(text.slice(0, half))} … ${quote(text.slice(-half))}`;
     if (line.length <= available) return { line, truncated: true };
     size = Math.floor(size / 2);
   }

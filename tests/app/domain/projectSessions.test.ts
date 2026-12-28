@@ -10368,8 +10368,9 @@ describe("custom-integration Project Session restart recovery", () => {
                 sessionId: latest,
                 newSession: false,
               });
-              assert.ok(options.runtime.handoffDialogue);
-              const prompt = options.runtime.handoffDialogue();
+              const dialogue = options.runtime.handoffDialogue;
+              assert.ok(dialogue);
+              const prompt = yield* Effect.promise(() => dialogue());
               assert.equal(prompt.split("question-restartable").length, 2);
               assert.ok(prompt.indexOf("answer-restartable") < prompt.indexOf("question-second"));
               const current = yield* projectSessionOperations.acquireTarget(

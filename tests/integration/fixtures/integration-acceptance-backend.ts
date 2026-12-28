@@ -434,8 +434,13 @@ try {
         const last = yield* handoff({ sessionId: current, configuration: scripted });
         assert.equal((yield* lookup({ sessionId })).handoff?.currentSessionId, last.sessionId);
         const options = yield* acquireOptions({ location, ...last, newSession: false });
-        assert.ok(options.runtime.handoffDialogue);
-        const prompt = options.runtime.handoffDialogue();
+        const dialogue = options.runtime.handoffDialogue;
+        assert.ok(dialogue);
+        const prompt = yield* Effect.promise(() => dialogue());
+        if (subjectHandoff) {
+          assert.ok(prompt.length <= 16_000);
+          assert.match(prompt, /last detail/);
+        }
         assert.equal(prompt.split("Scripted answer: Remember the lilac door").length, 2);
         assert.match(prompt, /memory\.read \{subjectId:/);
         assert.ok(prompt.indexOf("What color?") > prompt.indexOf("Remember the lilac door"));
