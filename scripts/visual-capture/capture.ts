@@ -18,6 +18,7 @@ import {
   preparePhoneDictation,
 } from "./phone-dictation.ts";
 import { browserBackgroundWorkScenario } from "./background-work.ts";
+import { browserModelPickerSettingsScenario } from "./model-picker-settings.ts";
 import { browserTodoRecommendationScenario } from "./todo-recommendation.ts";
 import { browserIncomingMessagesScenario } from "./incoming-messages.ts";
 import { messageTriggersScenario, seedMessageTriggers } from "./message-triggers.ts";
@@ -38,6 +39,7 @@ const sharedScenario = (name: string) =>
     browserIncomingMessagesScenario,
     browserBackgroundWorkScenario,
     browserTodoRecommendationScenario,
+    browserModelPickerSettingsScenario,
   ]
     .map((scenario): string => scenario.name)
     .includes(name)
@@ -292,6 +294,7 @@ async function captureBrowserPage(
     env: {
       ...process.env,
       ...planUsageEnvironment(paths),
+      ...sharedScenario(scenario)?.environment?.({ ...paths, home: paths.cakeHome }),
       HOME: paths.cakeHome,
       CAKE_HOME: paths.cakeHome,
       PI_CODING_AGENT_DIR: join(paths.cakeHome, "pi"),

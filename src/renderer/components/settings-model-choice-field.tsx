@@ -61,6 +61,8 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
   const pluginGroups =
     plugin && catalog.integrations.available(owner) ? catalog.groupsFor(owner) : [];
   const showIntegration = catalog.integrations.hasCustom;
+  const ownerLabel = showIntegration ? integrationName(catalog, owner) : undefined;
+  const ownerIdentity = showIntegration ? catalog.integrations.identity(owner) : undefined;
   const loadOwner = (id: string) => {
     if (id === "pi") void catalog.coordinator.ensureLoaded();
     else void catalog.ensureLoaded();
@@ -171,7 +173,9 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
               }}
               // Browsing an empty catalog does not apply the integration's default.
               integrationOptions={pluginGroups.length > 0}
-              ownerLabel={showIntegration ? integrationName(catalog, owner) : undefined}
+              ownerLabel={ownerLabel}
+              ownerIdentity={ownerIdentity}
+              facts={ownerIdentity && `Integration: ${ownerLabel}`}
               integrationChoice={(showModels) =>
                 showIntegration && (
                   <IntegrationChoice

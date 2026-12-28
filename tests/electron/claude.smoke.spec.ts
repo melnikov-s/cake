@@ -118,9 +118,9 @@ test("Claude is off until turned on, explains itself, and runs a complete sessio
     await back(page);
 
     await createSessionInProject(page, /^Project\b/i);
-    const configuration = page.getByRole("button", { name: "Model configuration", exact: true });
+    const configuration = page.getByRole("button", { name: /^Model configuration/ });
     const picker = page.getByRole("dialog", { name: "Model configuration", exact: true });
-    // No integration name means Pi, also when Claude is on. This is only the preset's name.
+    // No integration icon means Pi, also when Claude is on. This is only the preset's name.
     await expect(configuration).toHaveText("Local Pi");
     await capture(page, "pi-button");
     await configuration.click();
@@ -132,8 +132,13 @@ test("Claude is off until turned on, explains itself, and runs a complete sessio
     if (await apply.isVisible()) await apply.click();
     else await page.keyboard.press("Escape");
     // The button alone tells what runs, which model and how hard it thinks.
-    const button = () => page.getByRole("button", { name: "Model configuration", exact: true });
-    await expect(button()).toHaveText("Claude CodeDefault (recommended)Default effort");
+    const button = () => page.getByRole("button", { name: /^Model configuration/ });
+    await expect(button()).toHaveText("Default (recommended)Default effort");
+    await expect(button()).toHaveAccessibleName("Model configuration, Claude Code");
+    await expect(button().locator('[data-slot="integration-icon"]')).toHaveAttribute(
+      "data-icon",
+      "image",
+    );
     /** The parts of the button that have no room for all of their text. */
     const shortened = () =>
       button()
@@ -157,12 +162,12 @@ test("Claude is off until turned on, explains itself, and runs a complete sessio
     await expect(transcript().getByText("The greeting now says")).toBeVisible({ timeout: 20_000 });
     await expect(stop()).toHaveCount(0);
     // Once Claude runs, it tells what its default is.
-    await expect(button()).toHaveText("Claude CodeDefault (Opus)Medium");
+    await expect(button()).toHaveText("Default (Opus)Medium");
     await capture(page, "claude-button-default");
     await button().click();
     await picker.getByRole("combobox", { name: "Effort" }).selectOption("high");
     await picker.getByRole("button", { name: "Apply", exact: true }).click();
-    await expect(button()).toHaveText("Claude CodeDefault (Opus)High");
+    await expect(button()).toHaveText("Default (Opus)High");
     const active = page.locator('[data-slot="session-pane"][data-focused="true"]');
     const sessionId = await active.getAttribute("data-session-id");
     if (!sessionId) throw new Error("The session has no ID");
@@ -238,7 +243,7 @@ test("Claude is off until turned on, explains itself, and runs a complete sessio
     await expect(widget().contentFrame().locator("#count")).toHaveText("Count 3");
     await expect(question().filter({ hasText: "Submitted" })).toHaveCount(1);
     await expect(pruned()).toBeVisible();
-    await expect(button()).toHaveText("Claude CodeDefault (Opus)High");
+    await expect(button()).toHaveText("Default (Opus)High");
     // With little room everything stays on screen, and the full facts are one hover away.
     await page.getByRole("button", { name: "Close Workspace", exact: true }).click();
     for (const width of [1280, 900, 760, 480, 420]) {
@@ -287,7 +292,7 @@ test("Claude is off until turned on, explains itself, and runs a complete sessio
     await expect(
       page.locator(`[data-slot="session-pane"][data-session-id="${sessionId}"]`),
     ).toHaveCount(0);
-    await expect(button()).toHaveText("Claude CodeDefault (Opus)High");
+    await expect(button()).toHaveText("Default (Opus)High");
     await openSessionById(page, sessionId);
     await capture(page, "claude-after-restart");
 

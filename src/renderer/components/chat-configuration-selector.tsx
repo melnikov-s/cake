@@ -6,10 +6,12 @@ import type {
 } from "../../contracts/conversations/session-contract";
 import { isSecretOption } from "../../contracts/models/model-options";
 import { effortSummary, optionText } from "../lib/model-settings";
+import { useIntegrationIdentity } from "../lib/use-integration-identity";
 import type { ChatConfigurationStore } from "../stores/ChatConfigurationStore";
 import { ModelIntegrationFilter } from "./model-integration-filter";
-import { ModelPicker, modelChipClassName } from "./model-picker";
+import { ModelPicker, modelChipClassName, modelChipIconClassName } from "./model-picker";
 import { Button } from "./ui/button";
+import { IntegrationIcon } from "./ui/integration-icon";
 import { TooltipBubble, useTooltip } from "./ui/tooltip";
 
 type OptionFields = ModelOption["options"];
@@ -62,6 +64,14 @@ function effortOf(
   );
 }
 
+/** What the chip shows for the agent it names; undefined for Pi, and until its name is known. */
+function useAgentIdentity(configuration: ChatConfigurationStore) {
+  return useIntegrationIdentity(
+    configuration.catalog.integrations,
+    configuration.agentLabel ? configuration.integration : undefined,
+  );
+}
+
 const inlineOptionLimit = 2;
 const inlineOptionLength = 20;
 
@@ -72,6 +82,8 @@ const ReadOnlyConfigurationChip = observer(function ReadOnlyConfigurationChip({
   configuration: ChatConfigurationStore;
 }) {
   const session = configuration.session;
+  const agent = configuration.agentLabel;
+  const agentIdentity = useAgentIdentity(configuration);
   const model = session?.model;
   const identity = model && { provider: model.provider, modelId: model.modelId };
   const effort = effortOf(configuration, session?.options, identity);
@@ -80,6 +92,7 @@ const ReadOnlyConfigurationChip = observer(function ReadOnlyConfigurationChip({
     session?.options ? integrationOptionFields(configuration, identity) : undefined,
   ).filter(({ id }) => id !== effort?.id);
   const details = [
+    ...(agent && agentIdentity ? [`Integration: ${agent}`] : []),
     ...(effort ? [`${effort.label}: ${effort.text}`] : []),
     ...options.map((option) => option.detail),
   ].join("\n");
@@ -99,7 +112,12 @@ const ReadOnlyConfigurationChip = observer(function ReadOnlyConfigurationChip({
       }}
       onBlur={hide}
     >
-      <span className="truncate text-muted-foreground">{configuration.agentLabel}</span>
+      {agent && agentIdentity && (
+        <IntegrationIcon
+          integration={{ ...agentIdentity, name: agent }}
+          className={modelChipIconClassName}
+        />
+      )}
       {model && <span className="truncate">{model.name}</span>}
       {effort && <span className="truncate text-muted-foreground">{effort.text}</span>}
       {inline
@@ -152,6 +170,7 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
   const status = configuration.integrationStatus;
   const sessionConfiguration = configuration.currentConfiguration;
   const agent = configuration.agentLabel;
+  const agentIdentity = useAgentIdentity(configuration);
   const effectiveConfiguration = configuration.needsModelSelection
     ? undefined
     : configuration.deferred
@@ -240,7 +259,8 @@ export const ChatConfigurationSelector = observer(function ChatConfigurationSele
       className={className}
       integrationOptions={plugin}
       catalogOptions={plugin ? () => integrationOptionFields(configuration) : undefined}
-      ownerLabel={agent}
+      ownerLabel={agentIdentity && agent}
+      ownerIdentity={agentIdentity}
       effort={effort?.text}
       facts={agent ? facts : undefined}
       integrationChoice={(showModels) =>

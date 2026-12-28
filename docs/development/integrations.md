@@ -45,7 +45,7 @@ Add an entry only once its adapter works; users see every entry. Tests supply th
 
 ## Icons
 
-An icon marks every session that runs on an integration. Pi sessions have none, so any icon means "not Pi". It leads the line under the title in session lists and search, and appears in the bar above the composer. The left rail's tiles are too small for it, so they name the integration in their tooltip. The `#` picker shows it in its integration selector, on each section and beside each integration's presets and matches; the inserted chip names the integration in text only.
+An icon marks every session that runs on an integration. Pi sessions have none, so any icon means "not Pi". It leads the line under the title in session lists and search, and appears in the bar above the composer and on the model button below it. The left rail's tiles are too small for it, so they name the integration in their tooltip. The `#` picker shows it in its integration selector, on each section and beside each integration's presets and matches; the inserted chip names the integration in text only.
 
 **Which icon is shown**, for example for Aquifer:
 
@@ -81,7 +81,7 @@ A company can install a launcher named `claude` that adds settings of its own, s
 
 A project's Claude settings, or a variable such as `ANTHROPIC_AUTH_TOKEN`, can choose a different account than the one in Settings. Cake passes those on, because company gateways need them. Each session therefore checks its own report, and shows a warning that names the account unless the report is clearly a subscription.
 
-**Model button.** It reads "Claude Code · Opus · High": what the session runs on, its model and its reasoning effort. Pi sessions show no first part, so no name means Pi. Claude Code reports the effort it really uses, after the user's own settings and company limits, and Cake shows that instead of the choice. Before Claude Code has answered, or in a draft, an untouched setting reads "Default effort": Cake never guesses the level. The report comes with all of the user's Claude settings, so `inUse` in `claude.ts` keeps only the model and effort.
+**Model button.** It shows the [integration's icon](#icons), then "Opus" and "High": what the session runs on, its model and its reasoning effort. The integration's name, such as Claude Code, is in the tooltip and the accessible name. Pi sessions show no icon. Claude Code reports the effort it really uses, after the user's own settings and company limits, and Cake shows that instead of the choice. Before Claude Code has answered, or in a draft, an untouched setting reads "Default effort": Cake never guesses the level. The report comes with all of the user's Claude settings, so `inUse` in `claude.ts` keeps only the model and effort.
 
 **Model dialog.** It looks and works the same for every model. Integrations and Pi only supply data: Pi a list of levels and whether Fast mode exists, an integration its options. `describeModelSettings` in `src/renderer/lib/model-settings.ts` turns either into the same list of rows, with effort first. An integration's effort option always reads "Effort", with its levels capitalized; its other options keep their own labels and values. An option left alone reads "Default", with the level only if the catalog declares one. Nothing changes until **Apply**.
 

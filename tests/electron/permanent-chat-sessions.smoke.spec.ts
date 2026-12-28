@@ -207,7 +207,7 @@ test("a permanent chat on ordinary sessions shows headings, Focus, its context, 
     await capture("6-side-chat-merged");
 
     // Another integration can be chosen here, and starts with the next message.
-    const configuration = page.getByRole("button", { name: "Model configuration", exact: true });
+    const configuration = page.getByRole("button", { name: /^Model configuration/ });
     await configuration.click();
     const picker = page.getByRole("dialog", { name: "Model configuration", exact: true });
     await picker.getByRole("combobox", { name: "Integration" }).click();
@@ -217,7 +217,7 @@ test("a permanent chat on ordinary sessions shows headings, Focus, its context, 
     const apply = picker.getByRole("button", { name: "Apply", exact: true });
     if (await apply.isVisible()) await apply.click();
     else await page.keyboard.press("Escape");
-    await expect(configuration).toContainText("Claude Code");
+    await expect(configuration).toHaveAccessibleName("Model configuration, Claude Code");
     await expect(meter).toHaveAccessibleDescription(/Starts fresh: the model changed/);
     const asked = server.assistantRequests.length;
     await send("Is anything left to do?");

@@ -86,6 +86,7 @@ My Sessions lists unresolved families containing a User Session across registere
 projects, with each row's project icon beside its title. My Sessions counts, on the tab
 and the section label, count each family once and leave out its child sessions. Everywhere a session is listed, and
 in the bar above the composer, a small icon marks one that runs on an integration;
+the model button leads with the same icon and names the integration in its tooltip;
 Pi sessions stay unmarked. In a session row it leads the metadata line, smaller than and
 never beside the project icon. The left rail names it only in the tooltip. Parents start collapsed;
 search reveals matching descendants and their ancestors. Unread settled roots come

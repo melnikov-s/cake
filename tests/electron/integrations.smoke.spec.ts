@@ -316,8 +316,8 @@ test("a default chosen in Settings starts new sessions on its integration, acros
     await page.getByRole("button", { name: "Back to chat", exact: true }).click();
 
     await createSessionInProject(page, /^Project\b/i);
-    const model = page.getByRole("button", { name: "Model configuration", exact: true });
-    await expect(model).toContainText("Scripted");
+    const model = page.getByRole("button", { name: /^Model configuration/ });
+    await expect(model).toHaveAccessibleName(/Scripted/);
     await capture(page, "default-draft");
     await send(page, "First");
     await expect(page.getByText("Scripted answer: First", { exact: true })).toBeVisible();
@@ -390,7 +390,7 @@ test("the first install and last removal change the model picker of ordinary ses
       await expect(page.getByRole("button", { name: /^Integrations\b/ })).toHaveCount(0);
       await page.getByRole("button", { name: "Back to chat", exact: true }).click();
       // An explicitly chosen draft must offer recovery, not silently switch owners.
-      const selection = page.getByRole("button", { name: "Model configuration", exact: true });
+      const selection = page.getByRole("button", { name: /^Model configuration/ });
       await expect(selection).toContainText("Unavailable");
       await selection.click();
       const draftPicker = page.getByRole("dialog", { name: "Model configuration" });
@@ -448,7 +448,9 @@ for (const owner of ["pi", "rich"] as const) {
         ).toHaveCount(1);
         if (owner === "rich") {
           const pane = page.locator('[data-slot="session-pane"]');
-          await expect(pane.locator("form").getByText(/^rich[ -]fixture$/i)).toBeVisible();
+          await expect(
+            pane.locator("form").getByRole("img", { name: /^rich[ -]fixture$/i }),
+          ).toBeVisible();
           await expect(pane.getByTestId("integration-badge")).toHaveText(/^rich[ -]fixture$/i);
           await expect(pane.getByRole("button", { name: "Model configuration" })).toHaveCount(0);
           await capture(page, "rich-bound");

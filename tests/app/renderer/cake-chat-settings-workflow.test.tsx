@@ -143,7 +143,9 @@ it("picks an explicit worker integration and options without reusing colliding m
       expect.anything(),
     ),
   );
-  expect(trigger.textContent).toContain(plugin.name);
+  expect(trigger.getAttribute("aria-label")).toBe(
+    `Subagent default model configuration, ${plugin.name}`,
+  );
   expect(screen.queryByLabelText("Integration")).toBeNull();
   expect(screen.queryByRole("button", { name: /Remote model/ })).toBeNull();
   await user.keyboard("{Escape}");
@@ -153,7 +155,9 @@ it("picks an explicit worker integration and options without reusing colliding m
   await user.click(screen.getByRole("button", { name: /Local model/ }));
   expect(screen.queryByLabelText("Tone")).toBeNull();
   await user.click(screen.getByRole("button", { name: "Cancel" }));
-  expect(trigger.textContent).toContain(plugin.name);
+  expect(trigger.getAttribute("aria-label")).toBe(
+    `Subagent default model configuration, ${plugin.name}`,
+  );
   expect(save).toHaveBeenCalledTimes(1);
 
   await act(async () => {
@@ -222,9 +226,11 @@ it("restores an explicit worker owner without presets and never implies an empty
   fixture.root.navigationStore.showSettings();
   using _view = unmountOnDispose(render(<SettingsPage settings={settings} />));
   const trigger = await screen.findByRole("button", {
-    name: "Subagent default model configuration",
+    name: `Subagent default model configuration, ${plugin.name}`,
   });
-  expect(trigger.textContent).toContain(plugin.name);
+  expect(trigger.getAttribute("aria-label")).toBe(
+    `Subagent default model configuration, ${plugin.name}`,
+  );
   expect(trigger.textContent).toContain("saved");
   expect(list).not.toHaveBeenCalled();
   await user.click(trigger);

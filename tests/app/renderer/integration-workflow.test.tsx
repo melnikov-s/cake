@@ -196,7 +196,7 @@ describe("Integration settings and project sessions", () => {
         }),
       );
       const { chatStore } = owner.conversationSessionStore;
-      expect(screen.getByRole("button", { name: "Model configuration" }).textContent).toContain(
+      expect(screen.getByRole("button", { name: /^Model configuration/ }).textContent).toContain(
         model.name,
       );
       expect(config.supportsQueue).toBe(true);
@@ -507,7 +507,7 @@ describe("Integration settings and project sessions", () => {
       await act(async () => {
         await directory.change({ path: "/trusted.ts" });
       });
-      // No name on the button means Pi, also when there is a choice.
+      // No icon on the button means Pi, also when there is a choice.
       expect(trigger.hasAttribute("aria-description")).toBe(false);
       expect(trigger.innerHTML).toBe(plain[0]);
       if (kind === "draft") expect(screen.getByLabelText("Integration")).toBeTruthy();
@@ -1147,8 +1147,8 @@ describe("Integration settings and project sessions", () => {
     using _summary = unmountOnDispose(
       render(<ChatConfigurationSelector configuration={chat.composerConfiguration!} />),
     );
-    expect(screen.queryByRole("button", { name: "Model configuration" })).toBeNull();
-    expect(screen.getByText(plugin.name)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Model configuration/ })).toBeNull();
+    expect(await screen.findByRole("img", { name: plugin.name })).toBeTruthy();
     await config.selectConfiguration({
       provider: base.provider,
       modelId: base.id,
@@ -1219,7 +1219,8 @@ describe("Integration settings and project sessions", () => {
       thinkingLevel: "off",
       fastMode: false,
     });
-    expect(trigger.textContent).toContain(plugin.name);
+    expect(trigger.getAttribute("aria-label")).toBe(`Model configuration, ${plugin.name}`);
+    expect(trigger.querySelector('[data-slot="integration-icon"]')).toBeTruthy();
     await user.click(trigger);
     expect(choice().textContent).toBe("All");
     await user.click(screen.getByText("Change model"));

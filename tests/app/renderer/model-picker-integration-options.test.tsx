@@ -27,6 +27,9 @@ const bound = {
   integration: plugin.id,
 };
 const list = async () => [pi, plugin];
+const modelButton = () => screen.getByRole("button", { name: /^Model configuration/ });
+const iconOf = (element: HTMLElement) =>
+  element.querySelector('[data-slot="integration-icon"]')?.getAttribute("data-icon");
 afterEach(cleanup);
 
 function renderBound(
@@ -71,7 +74,7 @@ describe("Model picker integration options", () => {
     using _fixture = fixture;
     await fixture.root.modelCatalogStore.ensureLoaded();
     using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
-    await user.click(screen.getByRole("button", { name: "Model configuration" }));
+    await user.click(modelButton());
     const dialog = within(screen.getByRole("dialog"));
     expect(dialog.getByText("Change model")).toBeTruthy();
     expect(dialog.queryByLabelText("Effort")).toBeNull();
@@ -129,7 +132,7 @@ describe("Model picker integration options", () => {
     expect(request()).toMatchObject({ integration: plugin.id, provider: "", modelId: "" });
 
     using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
-    await user.click(screen.getByRole("button", { name: "Model configuration" }));
+    await user.click(modelButton());
     const dialog = within(screen.getByRole("dialog"));
     expect(dialog.getByText("Default model")).toBeTruthy();
     expect(dialog.getByText("Scripted: Integration default")).toBeTruthy();
@@ -149,7 +152,7 @@ describe("Model picker integration options", () => {
       }),
     );
 
-    await user.click(screen.getByRole("button", { name: "Model configuration" }));
+    await user.click(modelButton());
     expect(within(screen.getByRole("dialog")).getByLabelText("Tone")).toHaveProperty(
       "value",
       "brief",
@@ -163,17 +166,20 @@ describe("Model picker integration options", () => {
     await fixture.root.modelCatalogStore.ensureLoaded();
     expect(config.canConfigure).toBe(false);
     using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
-    expect(screen.queryByRole("button", { name: "Model configuration" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Model configuration/ })).toBeNull();
     const chip = screen.getByText("Scripted model", { exact: false }).parentElement!;
-    expect(chip.textContent).toBe("ScriptedScripted modelbriefstaging");
-    expect(chip.getAttribute("aria-description")).toBe("Tone: brief\nEnvironment: staging");
+    expect(chip.textContent).toBe("Scripted modelbriefstaging");
+    expect(within(chip).getByRole("img", { name: "Scripted" })).toBeTruthy();
+    expect(chip.getAttribute("aria-description")).toBe(
+      "Integration: Scripted\nTone: brief\nEnvironment: staging",
+    );
     await user.hover(chip);
     expect((await screen.findByRole("tooltip")).textContent).toBe(
-      "Tone: brief\nEnvironment: staging",
+      "Integration: Scripted\nTone: brief\nEnvironment: staging",
     );
   });
 
-  it("summarizes many or long bound options and keeps raw keys without a catalog", () => {
+  it("summarizes many or long bound options and keeps raw keys without a catalog", async () => {
     const { fixture, config } = renderBound(
       { tone: "brief", environment: "staging", verbose: true },
       {},
@@ -181,15 +187,18 @@ describe("Model picker integration options", () => {
     using _fixture = fixture;
     using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
     const chip = screen.getByText("Scripted model", { exact: false }).parentElement!;
-    // Without a loaded directory, the owner and option labels fall back to their IDs.
-    expect(chip.textContent).toBe("scriptedScripted model3 options");
+    // Without a catalog, the option labels fall back to their IDs.
+    expect(chip.textContent).toBe("Scripted model3 options");
+    expect(iconOf(chip)).toBeUndefined();
     expect(chip.getAttribute("aria-description")).toBe(
       "tone: brief\nenvironment: staging\nverbose: On",
     );
+    // The integration is named once the directory answers.
+    expect(await within(chip).findByRole("img", { name: "Scripted" })).toBeTruthy();
   });
 
   describe("names what a session runs on, its model and its effort", () => {
-    const agent = { ...plugin, agentName: "Scripted Agent" };
+    const agent = { ...plugin, agentName: "Scripted Agent", icon: "lake" as const };
     const effort = {
       id: "effort",
       type: "select" as const,
@@ -244,8 +253,10 @@ describe("Model picker integration options", () => {
       using _fixture = fixture;
       await fixture.root.modelCatalogStore.integrations.load();
       using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
-      const button = screen.getByRole("button", { name: "Model configuration" });
-      await waitFor(() => expect(button.textContent).toBe(`Scripted AgentThinker${shown}`));
+      const button = modelButton();
+      await waitFor(() => expect(button.textContent).toBe(`Thinker${shown}`));
+      expect(iconOf(button)).toBe("lake");
+      expect(button.getAttribute("aria-label")).toBe("Model configuration, Scripted Agent");
       expect(button.getAttribute("aria-description")).toBe(
         `Integration: Scripted Agent\nModel: Thinker\nEffort: ${shown}`,
       );
@@ -260,9 +271,9 @@ describe("Model picker integration options", () => {
       using _fixture = fixture;
       await fixture.root.modelCatalogStore.ensureLoaded();
       using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
-      expect(screen.getByRole("button", { name: "Model configuration" }).textContent).toBe(
-        "ScriptedScripted model",
-      );
+      expect(modelButton().textContent).toBe("Scripted model");
+      // An integration without an icon of its own gets the plug.
+      expect(iconOf(modelButton())).toBe("fallback");
     });
 
     it("reads the model catalog only if the agent does not report its options", async () => {
@@ -318,10 +329,10 @@ describe("Model picker integration options", () => {
         }),
       );
       using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
-      const button = screen.getByRole("button", { name: "Model configuration" });
-      expect(button.textContent).toBe("Scripted AgentThinkerDefault effort");
+      const button = modelButton();
+      expect(button.textContent).toBe("ThinkerDefault effort");
       await act(() => config.selectPreset(preset));
-      expect(button.textContent).toBe("Scripted AgentThinkerHigh");
+      expect(button.textContent).toBe("ThinkerHigh");
       expect(button.getAttribute("aria-description")).toContain("Preset: Deep work");
     });
 
@@ -340,8 +351,11 @@ describe("Model picker integration options", () => {
       await fixture.root.modelCatalogStore.ensureLoaded();
       using _view = unmountOnDispose(render(<ChatConfigurationSelector configuration={config} />));
       const chip = screen.getByText("Thinker", { exact: false }).parentElement!;
-      expect(chip.textContent).toBe("Scripted AgentThinkerMediumbrief");
-      expect(chip.getAttribute("aria-description")).toBe("Effort: Medium\nTone: brief");
+      expect(chip.textContent).toBe("ThinkerMediumbrief");
+      expect(within(chip).getByRole("img", { name: "Scripted Agent" })).toBeTruthy();
+      expect(chip.getAttribute("aria-description")).toBe(
+        "Integration: Scripted Agent\nEffort: Medium\nTone: brief",
+      );
     });
   });
 

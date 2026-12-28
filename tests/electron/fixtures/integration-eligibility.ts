@@ -104,7 +104,7 @@ export async function settingsEligibility(page: Page) {
 
 /** Moves the open chat from the default preset to another one. */
 export async function choosePreset(page: Page, from: { name: string }, to: { name: string }) {
-  const trigger = page.getByRole("button", { name: "Model configuration", exact: true });
+  const trigger = page.getByRole("button", { name: /^Model configuration/ });
   await expect(trigger).toContainText(from.name.split(" ")[0]!);
   await trigger.click();
   const picker = page.getByRole("dialog", { name: "Model configuration", exact: true });
@@ -126,7 +126,7 @@ export async function modelChoice(
     | "removed"
     | "missing-default",
 ) {
-  const trigger = page.getByRole("button", { name: "Model configuration", exact: true });
+  const trigger = page.getByRole("button", { name: /^Model configuration/ });
   const permanent = kind === "permanent" || kind === "project-chat";
   const plain = kind !== "mixed-draft" && kind !== "bound-pi";
   if (plain) {
@@ -161,7 +161,7 @@ export async function modelChoice(
     await capture(page, "new-session-picker");
     await model.click();
     await picker.getByRole("button", { name: "Apply", exact: true }).click();
-    await expect(trigger).toContainText("Rich fixture");
+    await expect(trigger).toHaveAccessibleName("Model configuration, Rich fixture");
   } else if (permanent) {
     // A permanent chat can change its model and integration at any time.
     await expect(choice).toHaveText("All");

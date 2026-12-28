@@ -119,7 +119,10 @@ export interface ModelPickerProps {
   ariaLabel?: string;
   className?: string;
   error?: string;
+  /** What the button says its model runs on. */
   ownerLabel?: string;
+  /** Shown instead of `ownerLabel`, which stays in the button's accessible name. */
+  ownerIdentity?: IntegrationIdentity;
   /** What the button says about reasoning effort for an integration's session. */
   effort?: string;
   /** The button's facts in full, for when there is no room for them. */
@@ -147,6 +150,10 @@ interface PresetEntry {
 /** The model chip frame, shared by the picker trigger and the read-only ModelSummary. */
 export const modelChipClassName =
   "inline-flex h-7 max-w-[320px] min-w-0 items-center gap-1.5 rounded-[7px] border border-transparent bg-transparent px-2 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.06]";
+
+/** The integration's icon in that frame. The chip's own tooltip names it, so hovering must not also
+ * bring up the icon's native title. */
+export const modelChipIconClassName = "pointer-events-none mr-0.5";
 
 function modelKey(provider: string, modelId: string) {
   return `${provider}/${modelId}`;
@@ -204,6 +211,7 @@ export const ModelPicker = observer(function ModelPicker({
   error,
   triggerTrailing,
   ownerLabel,
+  ownerIdentity,
   effort,
   facts,
   integrationChoice,
@@ -618,13 +626,13 @@ export const ModelPicker = observer(function ModelPicker({
           className={cn(
             modelChipClassName,
             "hover:bg-muted/70 hover:text-foreground transition-colors",
-            // Room for all three facts wherever the composer has it.
+            // Room for the model and its effort wherever the composer has it.
             effort && "max-w-[min(26rem,100%)]",
             className,
           )}
           data-cake-hint-key="m"
-          aria-label={ariaLabel}
-          aria-description={facts ?? ownerLabel}
+          aria-label={ownerLabel ? `${ariaLabel}, ${ownerLabel}` : ariaLabel}
+          aria-description={facts}
           onMouseEnter={(event) => {
             if (!open) showFacts(event.currentTarget);
           }}
@@ -637,22 +645,25 @@ export const ModelPicker = observer(function ModelPicker({
           onBlur={hideFacts}
         >
           <span className="flex min-w-0 items-center gap-1">
-            {ownerLabel && (
-              <span
-                className={cn(
-                  "max-w-32 truncate text-muted-foreground",
-                  effort ? "min-w-0" : "shrink-0",
-                )}
-              >
-                {ownerLabel}
-              </span>
+            {ownerIdentity ? (
+              <IntegrationIcon
+                integration={ownerIdentity}
+                decorative
+                className={modelChipIconClassName}
+              />
+            ) : (
+              ownerLabel && (
+                <span className="max-w-32 shrink-0 truncate text-muted-foreground">
+                  {ownerLabel}
+                </span>
+              )
             )}
 
             <span
               className={cn(
                 "truncate font-semibold text-foreground",
                 // The model's name gives way first. Anything less than nearly all of the
-                // shrinking would cut a letter off the other two as well.
+                // shrinking would cut a letter off the effort as well.
                 effort && "min-w-6 shrink-[99999]",
               )}
             >

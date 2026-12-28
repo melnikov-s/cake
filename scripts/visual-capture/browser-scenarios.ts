@@ -6,6 +6,7 @@ import { browserRail } from "../../tests/integration/fixtures/browser-navigation
 import { phoneScreensScenario, preparePhoneScreen } from "./phone-screens.ts";
 import { phoneDictationScenario } from "./phone-dictation.ts";
 import { browserBackgroundWorkScenario } from "./background-work.ts";
+import { browserModelPickerSettingsScenario } from "./model-picker-settings.ts";
 import { browserTodoRecommendationScenario } from "./todo-recommendation.ts";
 import { browserIncomingMessagesScenario } from "./incoming-messages.ts";
 import { messageTriggersScenario, prepareMessageTriggers } from "./message-triggers.ts";
@@ -75,6 +76,7 @@ export const browserVisualScenarios = [
   browserIncomingMessagesScenario,
   browserBackgroundWorkScenario,
   browserTodoRecommendationScenario,
+  browserModelPickerSettingsScenario,
   {
     name: "browser-vscode",
     description:

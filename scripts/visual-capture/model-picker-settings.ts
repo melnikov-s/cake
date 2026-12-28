@@ -44,6 +44,12 @@ const models = {
   harbor: { row: /^Harbor Deep/, name: "Harbor Deep" },
 } as const;
 
+export const browserModelPickerSettingsScenario = {
+  name: "browser-model-picker-settings",
+  description: "The model button of a draft in the browser app and on phones",
+  states: ["pi-button", "claude-button", "harbor-button"],
+} as const;
+
 /** The same model dialog for a Pi model, a Claude Code model and a custom integration's model. */
 export function createModelPickerSettingsScenario(
   base: VisualCaptureScenario,
@@ -56,6 +62,7 @@ export function createModelPickerSettingsScenario(
         `${owner}-selected`,
         `${owner}-configure`,
         `${owner}-untouched`,
+        `${owner}-button`,
       ]),
       "claude-exhausted",
     ],
@@ -135,7 +142,7 @@ export function createModelPickerSettingsScenario(
         .getByRole("dialog", { name: "New session", exact: true })
         .getByRole("option", { name: /^Project\b/ })
         .click();
-      const trigger = page.getByRole("button", { name: "Model configuration", exact: true });
+      const trigger = page.getByRole("button", { name: /^Model configuration/ });
       const dialog = page.getByRole("dialog", { name: "Model configuration", exact: true });
       const openModel = async () => {
         await trigger.click();
@@ -160,6 +167,11 @@ export function createModelPickerSettingsScenario(
           page.getByRole("button", { name: "Hand off to another integration…" }),
         ).toBeVisible();
       }
+      if (view === "button") {
+        await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+        await expect(trigger).toContainText(model.name);
+        await expect(dialog).toHaveCount(0);
+      }
       if (view === "selected") {
         await dialog.getByRole("button", { name: "Apply", exact: true }).click();
         await expect(trigger).toContainText(model.name);
@@ -172,6 +184,8 @@ export function createModelPickerSettingsScenario(
     region: (page, state) =>
       state === "claude-exhausted"
         ? page.locator('[data-slot="session-pane"]')
-        : page.getByRole("dialog", { name: "Model configuration", exact: true }),
+        : state.endsWith("-button")
+          ? page.locator('[data-slot="composer-dock"]:visible')
+          : page.getByRole("dialog", { name: "Model configuration", exact: true }),
   };
 }

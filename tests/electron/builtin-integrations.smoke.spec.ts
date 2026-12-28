@@ -113,7 +113,7 @@ test("a built-in integration starts off, loads only while on, and keeps its choi
     await capture(page, "builtin-off");
     await back(page);
     await createSessionInProject(page, /^Project\b/i);
-    const configuration = page.getByRole("button", { name: "Model configuration", exact: true });
+    const configuration = page.getByRole("button", { name: /^Model configuration/ });
     const picker = page.getByRole("dialog", { name: "Model configuration", exact: true });
     await configuration.click();
     await expect(picker).toBeVisible();
@@ -141,7 +141,8 @@ test("a built-in integration starts off, loads only while on, and keeps its choi
     const apply = picker.getByRole("button", { name: "Apply", exact: true });
     if (await apply.isVisible()) await apply.click();
     else await page.keyboard.press("Escape");
-    await expect(configuration).toContainText(builtin.name);
+    await expect(configuration).toHaveAccessibleName(`Model configuration, ${builtin.name}`);
+    await expect(icon(configuration)).toHaveAttribute("data-icon", "lake");
     const input = page.getByRole("combobox", { name: "Message", exact: true });
     await input.fill("Hello");
     await input.press("Enter");
