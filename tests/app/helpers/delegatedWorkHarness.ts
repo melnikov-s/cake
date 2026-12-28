@@ -14,6 +14,7 @@ import * as sessionChats from "../../../src/domain/conversations/sessionChats";
 import { createPrompted } from "../../../src/domain/project-sessions/projectSessionCreation";
 import { findLocation } from "../../../src/domain/project-sessions/projectSessionMetadata";
 import { acquireOptions } from "../../../src/domain/project-sessions/projectSessionRuntime";
+import * as runtimeRecovery from "../../../src/domain/project-sessions/runtimeRecovery";
 import * as todos from "../../../src/domain/projects/projectTodos";
 import * as delegatedStalls from "../../../src/domain/session-families/delegatedStalls";
 import * as sessionFamilies from "../../../src/domain/session-families/sessionFamilies";
@@ -25,6 +26,10 @@ import { IntegrationRegistry } from "../../../src/services/integrations/Integrat
 import { makeCakeSessionRuntimesLayer } from "../../../src/services/pi/CakeSessionRuntimes";
 import { ScheduledMessages } from "../../../src/services/scheduled-messages/ScheduledMessages";
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
+import {
+  RuntimeRecoveryStorage,
+  type RuntimeRecoveryRecord,
+} from "../../../src/services/storage/RuntimeRecoveryStorage";
 import { ReviewStorage } from "../../../src/services/storage/ReviewStorage";
 import { ScheduledMessageStorage } from "../../../src/services/storage/ScheduledMessageStorage";
 import type { ProjectSessionArchiveMetadata } from "../../../src/services/storage/SessionArchiveStorage";
@@ -54,6 +59,7 @@ interface Disk {
   todos?: ProjectTodos;
   cakeChatTodos?: ProjectTodos;
   scheduled: readonly ScheduledMessage[];
+  recovery: readonly RuntimeRecoveryRecord[];
   readonly histories: Map<string, IntegrationMessage[]>;
   readonly resolved: Map<string, ProjectSessionArchiveMetadata>;
   /** Inputs that an agent has read, as its transcript tells. */
@@ -62,6 +68,7 @@ interface Disk {
 export const makeDisk = (): Disk => ({
   files: new Map(),
   scheduled: [],
+  recovery: [],
   histories: new Map(),
   resolved: new Map(),
   read: new Set(),
@@ -140,7 +147,7 @@ export const start = Effect.fn("DelegatedWork.start")(function* (disk: Disk) {
         },
       });
     },
-  }).pipe(Layer.provideMerge(makeRuntimeRecoveryStorageTestLayer()));
+  }).pipe(Layer.provideMerge(makeRuntimeRecoveryStorageTestLayer(disk.recovery)));
   const context = yield* Layer.build(
     Layer.mergeAll(
       makeHeadlessProjectSessionRuntimeMechanismTestLayer(),
@@ -251,8 +258,14 @@ export const start = Effect.fn("DelegatedWork.start")(function* (disk: Disk) {
   const storage = Context.get(context, SessionFamilyStorage);
   yield* run(Effect.flatMap(ScheduledMessages, (scheduled) => scheduled.initialize()));
   yield* run(
-    sessionFamilies.initialize("/cake/sessions", "/cake/resolved", () => Effect.succeed(false)),
+    sessionFamilies.initialize("/cake/sessions", "/cake/resolved", (sessionId, turnId) =>
+      Effect.gen(function* () {
+        const saved = yield* (yield* RuntimeRecoveryStorage).get(sessionId);
+        return saved?.inputs.some((input) => !turnId || input.turnId === turnId) ?? false;
+      }),
+    ),
   );
+  yield* run(runtimeRecovery.initialize());
   yield* run(sessionFamilies.runWorker).pipe(Effect.forkScoped);
   yield* run(delegatedStalls.runWorker).pipe(Effect.forkScoped);
 
@@ -374,6 +387,9 @@ export const cakeRun = <A, E, R>(
       const cake = yield* start(disk);
       const result = yield* use(cake);
       disk.todos = yield* cake.run(todos.list(project));
+      disk.recovery = yield* cake.run(
+        Effect.flatMap(RuntimeRecoveryStorage, (recovery) => recovery.list()),
+      );
       return result;
     }),
   );

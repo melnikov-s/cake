@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import type { ProjectSessionLocation } from "../../contracts/project-sessions/project-session-data";
 import { listOriginals, readOriginal } from "../../services/integrations/history-sources";
 
@@ -38,6 +39,32 @@ export const lastMessage = Effect.fn("Conversations.lastMessage")(function* (
     if (text) return { newest, text, ref } satisfies LastMessage;
   }
   return { newest } satisfies LastMessage;
+});
+
+/** Whether a session has read a request, as far as its last user messages tell. */
+export const hasRead = Effect.fn("Conversations.hasRead")(function* (
+  sessionId: string,
+  {
+    workingDirectory,
+    sessionDirectory,
+  }: Pick<ProjectSessionLocation, "workingDirectory" | "sessionDirectory">,
+  requestMessageId: string,
+) {
+  const target = { sessionId, workingDirectory, sessionDirectory };
+  const roles = ["user"] as const;
+  const { total } = yield* listOriginals(target, { sessionId, roles, limit: 1 });
+  const offset = Math.max(0, total - LOOK_BACK);
+  const { messages } = yield* listOriginals(target, {
+    sessionId,
+    roles,
+    offset,
+    limit: LOOK_BACK,
+  });
+  for (const { entryId } of messages.toReversed()) {
+    const { text } = yield* readOriginal(target, { entryId, maxChars: 20_000 });
+    if (parseCrossSessionMessage(text)?.metadata.messageId === requestMessageId) return true;
+  }
+  return false;
 });
 
 export const excerpt = (text: string) =>

@@ -1774,7 +1774,13 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         report: CakeChatLaunchReport,
       ) =>
         spawnedSessions.map((spawn) =>
-          spawn.sessionId === sessionId ? { ...spawn, lastReport: report } : spawn,
+          spawn.sessionId === sessionId
+            ? {
+                ...spawn,
+                // A digest line may be longer. It must not make its own delivery fail.
+                lastReport: { ...report, summary: report.summary.slice(0, 500) },
+              }
+            : spawn,
         );
       const fenceResolution = Effect.fn("SessionFamilyStorage.fenceResolution")(
         (sessionIds: readonly string[], pending: boolean, resolvedBy?: string) =>

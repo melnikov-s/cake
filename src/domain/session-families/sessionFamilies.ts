@@ -1,6 +1,7 @@
 import * as workboardDeliveries from "./workboardDeliveries";
 import * as undeliveredResults from "./undeliveredResults";
 import * as updateBatches from "./updateBatches";
+import { isResolved } from "../project-sessions/projectSessionResolution";
 import * as projectTodoAttention from "../projects/projectTodoAttention";
 import { Cause, Effect, Schedule } from "effect";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
@@ -71,6 +72,18 @@ export const initialize = Effect.fn("SessionFamilies.initialize")(function* <E, 
       });
       yield* storage.removeUnmaterializedChild(child.sessionId);
     }
+  }
+  // Resolve settles what a session still owes. An older Cake left turns of finished sessions open,
+  // and could file a report about one with its caller and then fail to settle it.
+  for (const turn of initial.turns) {
+    const filed =
+      turn.deliveryError !== undefined &&
+      turn.resultDelivery === "notification" &&
+      initial.completionInbox?.some((item) => item.id === turn.turnId);
+    if ((turn.outcome && !filed) || initial.pendingWithdrawals?.includes(turn.sessionId)) continue;
+    if (!(yield* isResolved(turn.sessionId))) continue;
+    yield* storage.settleTurn(turn.turnId, "aborted");
+    yield* storage.completeNotice(turn.turnId);
   }
   const state = yield* storage.state();
   const sessionsWithTurns = new Set(state.turns.map((turn) => turn.sessionId));

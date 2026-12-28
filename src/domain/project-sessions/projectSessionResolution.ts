@@ -17,3 +17,10 @@ export const resolutionNamespace = Effect.fn("ProjectSessions.resolutionNamespac
     family ? { ...location, cwd: family.workingDirectory } : location,
   );
 });
+
+/** Whether a session, or the family it belongs to, was resolved, wherever its files are now. */
+export const isResolved = Effect.fn("ProjectSessions.isResolved")(function* (sessionId: string) {
+  const family = yield* (yield* SessionFamilyStorage).familyForMember(sessionId);
+  const archive = yield* SessionArchiveStorage;
+  return (yield* archive.resolvedProjectEntry(family?.parentSessionId ?? sessionId)) !== undefined;
+});

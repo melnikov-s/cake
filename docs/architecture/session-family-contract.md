@@ -304,6 +304,13 @@ Results and declared outcomes speak for themselves and carry none.
 `makeDeadTurns` finds turns that nothing will settle anymore: after a minute, those of a session
 whose recovery is blocked or whose runtime is not open settle as `failed`. A queue that the user
 paused is not one of these.
+A session ends once, so each requester gets one report for all of its open requests. A request that
+the session read before an answer that its requester already has settles with that answer, silently.
+
+A session can finish with a request still open: a person's "continue" starts a new turn, and the
+answer settles that one. Such sessions, resolved by a Cake that did not settle open requests yet, are
+closed at startup without a report: `sessionFamilies.initialize` drops their turns, and
+`runtimeRecovery.initialize` withdraws their saved inputs instead of continuing them.
 
 Deleting a session keeps its owed results too. The transcript is gone, so the notice carries the
 report text instead of a link. Removing a project keeps what its sessions owe to conversations

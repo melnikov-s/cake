@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { Clock, Effect, Option, Queue, Stream, SubscriptionRef } from "effect";
+import { Clock, Effect, Option, Queue, Stream, Struct, SubscriptionRef } from "effect";
 import type { ApplicationState as ApplicationStateValue } from "../../contracts/application/application-data";
 import {
   CAKE_CHAT_SESSION_ID,
@@ -7,6 +7,7 @@ import {
   isPermanentChatId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
+import { messageReference } from "../../contracts/conversations/message-reference";
 import { UPDATE_BATCH_WINDOW_MS } from "../../contracts/conversations/update-batch";
 import { currentSessionOutcome } from "../../contracts/project-sessions/session-reporting";
 import { shortId } from "../../contracts/project-sessions/session-reference";
@@ -21,6 +22,7 @@ import {
   focusSessionIds,
   NOTICE_DELIVERY_MAX_FAILURES,
   STALL_PREFIX,
+  type FamilyTurn,
   type SessionFamilyDocument,
   type SpawnedSession,
 } from "../../contracts/session-families/session-family-document";
@@ -42,7 +44,7 @@ import {
   WorktreeLandingCoordinator,
   type WorktreeLandingCoordinatorState,
 } from "../../services/worktrees/WorktreeLandingCoordinator";
-import { excerpt, lastMessage, type LastMessage } from "../conversations/lastMessage";
+import { excerpt, hasRead, lastMessage, type LastMessage } from "../conversations/lastMessage";
 import { archiveLocation, findLocation } from "../project-sessions/projectSessionMetadata";
 import { resolutionNamespace } from "../project-sessions/projectSessionResolution";
 import { runningWorkChanges, workerActive, workingSessions } from "../projects/projectActivity";
@@ -485,6 +487,32 @@ function makeReconciler() {
   });
 }
 
+/** The session's answer to a request, if the requester already has it as another request's result. */
+const deliveredAnswer = Effect.fn("DelegatedStalls.deliveredAnswer")(
+  function* (turn: FamilyTurn, document: SessionFamilyDocument) {
+    const { sessionId, senderSessionId, requestMessageId } = turn;
+    const location = yield* findLocation({ sessionId });
+    const { newest, text, ref } = yield* lastMessage(sessionId, location);
+    return text !== undefined &&
+      ref === messageReference(sessionId, newest) &&
+      document.completionInbox?.some(
+        (item) =>
+          item.sessionId === sessionId &&
+          item.coordinatorSessionId === senderSessionId &&
+          item.resultMessageRef === ref,
+      ) &&
+      // A request that it never read has no answer yet.
+      (yield* hasRead(sessionId, location, requestMessageId))
+      ? { text, resultMessageRef: ref }
+      : undefined;
+  },
+  Effect.timeout("10 seconds"),
+  // The requester must hear of the session even if it cannot be read.
+  Effect.catch((error) =>
+    Effect.logDebug("Could not look for a delivered answer", error).pipe(Effect.as(undefined)),
+  ),
+);
+
 /**
  * A session that lost its agent, or that Cake could not resume, never settles its turns. After the
  * grace period they fail, so that whoever waits for them hears of it through normal delivery.
@@ -493,13 +521,13 @@ function makeDeadTurns() {
   const since = new Map<string, number>();
   return Effect.fn("DelegatedStalls.settleDeadTurns")(function* () {
     const storage = yield* SessionFamilyStorage;
-    const { turns, pendingWithdrawals } = yield* storage.state();
-    const open = turns.filter(
+    const document = yield* storage.state();
+    const open = document.turns.filter(
       (turn) =>
         !turn.outcome &&
         !turn.reported &&
         !isPermanentChatId(turn.sessionId) &&
-        !pendingWithdrawals?.includes(turn.sessionId),
+        !document.pendingWithdrawals?.includes(turn.sessionId),
     );
     const openIds = new Set(open.map(({ turnId }) => turnId));
     for (const id of since.keys()) if (!openIds.has(id)) since.delete(id);
@@ -508,7 +536,7 @@ function makeDeadTurns() {
     const recovery = yield* Effect.serviceOption(RuntimeRecoveryStorage);
     const now = yield* Clock.currentTimeMillis;
     let next: number | undefined;
-    for (const { turnId, sessionId } of open) {
+    for (const [sessionId, turns] of Map.groupBy(open, (turn) => turn.sessionId)) {
       const saved =
         busy.has(sessionId) || Option.isNone(recovery)
           ? undefined
@@ -519,24 +547,56 @@ function makeDeadTurns() {
         saved?.state !== "stopped" &&
         (saved?.state === "blocked" || !live.has(sessionId));
       if (!dead) {
-        since.delete(turnId);
+        for (const { turnId } of turns) since.delete(turnId);
         continue;
       }
-      const from = since.get(turnId) ?? now;
-      since.set(turnId, from);
-      if (now < from + STALL_GRACE_MS) {
-        next = Math.min(next ?? Infinity, from + STALL_GRACE_MS);
-        continue;
+      const failed: string[] = [];
+      const answered = new Set<string>();
+      for (const turn of turns) {
+        const { turnId } = turn;
+        const from = since.get(turnId) ?? now;
+        since.set(turnId, from);
+        if (now < from + STALL_GRACE_MS) {
+          next = Math.min(next ?? Infinity, from + STALL_GRACE_MS);
+          continue;
+        }
+        const answer = yield* deliveredAnswer(turn, document);
+        if (!answer) {
+          failed.push(turnId);
+          continue;
+        }
+        // Delivery drops a result that the requester already has.
+        yield* storage.settleTurn(turnId, "complete", { outcome: "result", ...answer });
+        answered.add(turnId);
       }
-      yield* storage.settleTurn(turnId, "failed", {
-        outcome: "failed",
-        text: saved?.issue
-          ? `Cake could not go on with the session: ${saved.issue}`
-          : "The session lost its agent before it finished. Send it a message to continue.",
-      });
-      yield* Effect.logWarning("A session can't finish its turn; telling its requester").pipe(
-        Effect.annotateLogs({ sessionId, turnId }),
-      );
+      // Its saved input would block the finished session again at every start.
+      if (answered.size && saved && Option.isSome(recovery)) {
+        const inputs = saved.inputs.filter(({ turnId }) => !answered.has(turnId));
+        yield* recovery.value.update(
+          inputs.length
+            ? { ...saved, inputs }
+            : { ...Struct.omit(saved, ["issue"]), state: "complete", inputs },
+        );
+      }
+      for (const turnId of failed) {
+        yield* storage.settleTurn(
+          turnId,
+          "failed",
+          {
+            outcome: "failed",
+            text: saved?.issue
+              ? `Cake could not go on with the session: ${saved.issue}`
+              : "The session lost its agent before it finished. Send it a message to continue.",
+          },
+          undefined,
+          undefined,
+          // The session ended once, so each requester gets one report for all of its requests.
+          failed.length > 1 ? failed : undefined,
+        );
+        yield* Effect.logWarning("A session can't finish its turn; telling its requester").pipe(
+          Effect.annotateLogs({ sessionId, turnId }),
+        );
+      }
     }
     return next;
   });

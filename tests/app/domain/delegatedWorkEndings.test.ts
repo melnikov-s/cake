@@ -47,6 +47,36 @@ const request = (sessionId: string, senderSessionId: string, fields: Partial<Fam
   ...fields,
 });
 
+const gone = "/project/.worktrees/removed";
+const unavailable = "The interrupted session's Working Directory is unavailable.";
+
+/** Leaves the inputs of these turns unfinished in a directory that no longer exists. */
+const interrupt = (cake: Cake, sessionId: string, turns: readonly FamilyTurn[]) =>
+  cake.run(
+    Effect.gen(function* () {
+      const recovery = yield* RuntimeRecoveryStorage;
+      yield* recovery.update({
+        sessionId,
+        workingDirectory: gone,
+        sessionDirectory: "/cake/sessions",
+        profile: "ProjectSession",
+        transcriptPersisted: true,
+        state: "blocked",
+        issue: `Error: ${unavailable} Restore it before continuing.`,
+        inputs: turns.map(({ turnId }) => ({
+          turnId,
+          text: "Refactor the parser.",
+          delivery: "prompt" as const,
+          attachments: [],
+          markdown: true,
+        })),
+      });
+      for (const turn of turns) yield* cake.storage.recordTurn(turn);
+    }),
+  );
+const saved = (cake: Cake, sessionId: string) =>
+  cake.run(Effect.flatMap(RuntimeRecoveryStorage, (recovery) => recovery.get(sessionId)));
+
 describe("whoever delegated a task hears how it ended", () => {
   it.effect("gets the result once if a merge resolves the session before the batch is due", () =>
     Effect.gen(function* () {
@@ -391,6 +421,146 @@ describe("a merge outcome that comes in a batch", () => {
           failure: { message: expect.stringContaining("Nothing this turn received") },
         },
       });
+    }),
+  );
+});
+
+describe("a session that finished with a request still open", () => {
+  // A message from the user continued it, so its answer settled that message's turn only.
+  it.effect.each(["still open", "reported by the build that raised the alarm"])(
+    "is not continued or reported after it was resolved (%s)",
+    (state) =>
+      Effect.gen(function* () {
+        const disk = makeDisk();
+        const worker = yield* cakeRun(disk, (cake) =>
+          Effect.gen(function* () {
+            const sessionId = yield* cake.handled();
+            yield* cake.resolve(sessionId);
+            yield* cake.pass(5);
+            const turns = [
+              request(sessionId, chatId, { resultDelivery: "notification" }),
+              request(sessionId, chatId, { resultDelivery: "notification" }),
+            ].map((turn) =>
+              state === "still open"
+                ? turn
+                : {
+                    ...turn,
+                    outcome: "failed" as const,
+                    report: { outcome: "failed" as const, text: unavailable },
+                    deliveryError: "Expected a value with a length of at most 500",
+                    deliveryFailureCount: 2,
+                  },
+            );
+            yield* interrupt(cake, sessionId, turns);
+            if (state !== "still open")
+              for (const { turnId } of turns)
+                yield* cake.storage.recordCompletion({
+                  id: turnId,
+                  coordinatorSessionId: chatId,
+                  sessionId,
+                  title: "Refactor the parser",
+                  summary: unavailable,
+                  resultText: unavailable,
+                  kind: "blocked",
+                  reportedAt: "2026-01-01T00:00:00.000Z",
+                });
+            const todo = yield* cake.todoOf(sessionId);
+            if (todo) yield* cake.run(todos.completeResolved(project, [todo]));
+            expect((yield* cake.todoOf(sessionId))?.state).toBe("done");
+            return sessionId;
+          }),
+        );
+        for (let restart = 0; restart < 2; restart++)
+          yield* cakeRun(disk, (cake) =>
+            Effect.gen(function* () {
+              expect((yield* cake.storage.state()).turns).toEqual([]);
+              yield* cake.pass(BATCH);
+              expect(cake.inputs).toEqual([]);
+              const todo = yield* cake.todoOf(worker);
+              expect(todo?.state).toBe("done");
+              expect(todo?.needsAttention ?? false).toBe(false);
+              expect(todo?.status ?? "").not.toContain("Undelivered");
+              const record = yield* saved(cake, worker);
+              expect(record).toMatchObject({ state: "stopped", inputs: [] });
+              expect(record?.issue).toBeUndefined();
+              expect(record?.withdrawnInputs).toHaveLength(2);
+            }),
+          );
+      }),
+  );
+
+  it.effect("is not reported as failed if its requester already has the answer", () =>
+    Effect.gen(function* () {
+      const disk = makeDisk();
+      const worker = yield* cakeRun(disk, (cake) =>
+        Effect.gen(function* () {
+          const sessionId = yield* cake.handled();
+          // The launch prompt, which the session has read.
+          yield* interrupt(cake, sessionId, [
+            request(sessionId, chatId, { requestMessageId: sessionId }),
+          ]);
+          return sessionId;
+        }),
+      );
+      yield* cakeRun(disk, (cake) =>
+        Effect.gen(function* () {
+          yield* cake.pass(90);
+          expect(cake.inputs).toEqual([]);
+          expect((yield* cake.storage.state()).turns).toEqual([]);
+          expect((yield* cake.todoOf(worker))?.needsAttention ?? false).toBe(false);
+          const record = yield* saved(cake, worker);
+          expect(record).toMatchObject({ state: "complete", inputs: [] });
+          expect(record?.issue).toBeUndefined();
+        }),
+      );
+    }),
+  );
+});
+
+describe("an interrupted session whose directory is gone", () => {
+  it.effect("is reported once for all its requests, and the report counts as delivered", () =>
+    Effect.gen(function* () {
+      const disk = makeDisk();
+      // Longer than the summary of a launch may be.
+      const words = `Halfway through the parser. ${"One more detail. ".repeat(60)}`.trim();
+      const worker = yield* cakeRun(disk, (cake) =>
+        Effect.gen(function* () {
+          const sessionId = yield* cake.launch();
+          yield* cake.answer(sessionId, words);
+          yield* cake.pass(BATCH);
+          yield* cake.answer(chatId, "Go on.");
+          // Neither request was read, so the delivered answer is not theirs.
+          yield* interrupt(cake, sessionId, [
+            request(sessionId, chatId, { resultDelivery: "notification" }),
+            request(sessionId, chatId, { resultDelivery: "notification" }),
+          ]);
+          return sessionId;
+        }),
+      );
+      yield* cakeRun(disk, (cake) =>
+        Effect.gen(function* () {
+          yield* cake.pass(90);
+          const state = yield* cake.storage.state();
+          expect(state.turns).toEqual([]);
+          expect(state.coordinatorDigest).toHaveLength(1);
+          expect(state.coordinatorDigest?.[0]).toMatchObject({
+            sessionId: worker,
+            status: "failed",
+          });
+          yield* cake.pass(BATCH);
+          expect(cake.turnsOf(chatId)).toHaveLength(1);
+          const [message] = told(cake, unavailable);
+          expect(JSON.stringify(message)).toContain("Halfway through the parser.");
+          expect((yield* cake.todoOf(worker))?.attentionReason ?? "").not.toContain("Undelivered");
+          yield* cake.answer(chatId, "Noted.");
+        }),
+      );
+      yield* cakeRun(disk, (cake) =>
+        Effect.gen(function* () {
+          yield* cake.pass(90);
+          expect(told(cake, unavailable)).toHaveLength(0);
+        }),
+      );
     }),
   );
 });

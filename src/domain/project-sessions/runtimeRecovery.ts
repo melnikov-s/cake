@@ -1,4 +1,4 @@
-import { Effect, Option } from "effect";
+import { Effect, Option, Struct } from "effect";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import { startupDiagnostics } from "../../services/diagnostics/startup-diagnostics";
@@ -6,6 +6,7 @@ import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRunt
 import { RuntimeRecoveryStorage } from "../../services/storage/RuntimeRecoveryStorage";
 import { acquireTarget } from "./projectSessionOperations";
 import { locations } from "./projectSessionLocations";
+import { isResolved } from "./projectSessionResolution";
 import * as cakeChatTargets from "../cake-chats/cakeChatTargets";
 
 /** Reconcile unfinished intents, including earlier failed recovery; observing a chat is not admission. */
@@ -57,6 +58,17 @@ export const initialize = Effect.fn("RuntimeRecovery.initialize")(function* () {
           if (record.profile === "CakeChatSession") {
             const handle = yield* cakeChatTargets.acquireAvailable(record.sessionId);
             yield* handle.recover(record.inputs, record.state === "stopped");
+            return;
+          }
+          // A resolved session is over. An older Cake kept its open inputs; withdraw them, as
+          // Resolve does now, so that a restored session does not replay them either.
+          if (yield* isResolved(record.sessionId)) {
+            yield* storage.update({
+              ...Struct.omit(record, ["issue", "background"]),
+              state: "stopped",
+              inputs: [],
+              withdrawnInputs: [...(record.withdrawnInputs ?? []), ...record.inputs],
+            });
             return;
           }
           const binding = Option.isSome(bindings)
@@ -143,6 +155,7 @@ export const initialize = Effect.fn("RuntimeRecovery.initialize")(function* () {
     const reopened = yield* Effect.result(
       Effect.scoped(
         Effect.gen(function* () {
+          if (yield* isResolved(sessionId)) return;
           // Private workers, automations and side chats live elsewhere; their owners restore them.
           const location = yield* findLocation(binding);
           if (location) yield* acquireTarget(location, sessionId, false);
