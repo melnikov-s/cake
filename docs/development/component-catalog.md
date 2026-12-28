@@ -121,14 +121,14 @@ sheet lists waiting messages first, with the queue's rows and actions, then
 [`AgentActivityList`](../../src/renderer/components/agent-activity.tsx) with the history,
 newest first. Chats without activity or attention render `IncomingMessagesBar`.
 
-[`splitAgentActivity`](../../src/utils/agent-activity.ts) decides what is routine and
-leaves the transcript for that list: finished, stopped and running worker reports,
-session replies and results, merged work, Workboard deliveries, questions of workers to a
-permanent chat, and turns in which the agent called `messages.quiet`. Blocked and failed
-work, requests this chat has to work on, reports of a to-do the user opened, and every
-turn with a message from the user stay in the conversation. It reads recorded provenance
-and commands, never prose, and keeps what it cannot classify in the conversation. To-do
-focus shows both.
+[`splitAgentActivity`](../../src/utils/agent-activity.ts) decides what leaves the
+transcript for that list. In Cake Chat and Project Chats that is every message from a
+session or subagent, and the whole turn it started; text after `messages.show-result`
+returns to the conversation. Side chats and Project Sessions keep the turns, and also
+blocked and failed work. Requests this chat has to work on, reports of a to-do the user
+opened, open questions, errors and every turn with a message from the user stay in the
+conversation. It reads recorded provenance and commands, never prose, and keeps what it
+cannot classify in the conversation. To-do focus shows both.
 
 [`ComposerCap`](../../src/renderer/components/ui/composer-cap.tsx) frames supporting
 controls attached above the shared composer. Activity occupies its top band, with

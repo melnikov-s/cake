@@ -48,6 +48,7 @@ import {
 import { SubagentEnvironment } from "../../services/subagents/SubagentEnvironment";
 import type { SubagentRecord } from "../../services/storage/SubagentStorage";
 import { subagentTaskTitle } from "../../contracts/subagents/subagent-presentation";
+import type { ParentMessage } from "../../contracts/conversations/agent-update";
 import type { RuntimeRecoveryInput } from "../../services/storage/RuntimeRecoveryStorage";
 import { asSubagentError as asError } from "./subagent-error-message";
 import {
@@ -72,6 +73,8 @@ import {
 import { workerCapture } from "../project-sessions/sessionMemory";
 import { expireWhenIdle } from "./subagentLifetime";
 const HANDLE_LIFETIME = "30 minutes";
+const blockedSubagent =
+  "This subagent is blocked until it gets an answer. Answer it through its handle if you can. If only the user can decide, set needsAttention on its to-do with the exact question: this turn is not in the chat.";
 const systemPrompt = (task: SubagentTask, cakeTools: boolean) =>
   subagentSystemPrompt(task.instructions, { cakeTools });
 
@@ -371,14 +374,14 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
       (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
     );
     const parentHandle = lazy ? undefined : yield* acquireParent;
-    const parentMessage = (text: string) =>
+    const parentMessage = ({ text, blocked }: ParentMessage) =>
       prepared.parent.runEffect(
         acquireParent.pipe(
           Effect.flatMap((parent) =>
             parent.submit({
               turnId: crypto.randomUUID(),
               delivery: "follow-up",
-              text: `Message from subagent ${shortId(handleId)} (${prepared.input.task.slice(0, 500)}):\n\n${text}\n\nReply through this subagent's handle if a response is needed.`,
+              text: `Message from subagent ${shortId(handleId)} (${prepared.input.task.slice(0, 500)}):\n\n${text}\n\n${blocked ? blockedSubagent : "Reply through this subagent's handle if a response is needed."}`,
               attachments: [],
               markdown: true,
               internal: {
@@ -389,6 +392,7 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
                   source: {
                     title: subagentTaskTitle(prepared.input.task),
                     href: subagentLink(prepared.parent.parentSessionId, handleId),
+                    ...(blocked ? { blocked: true as const } : null),
                   },
                 },
               },

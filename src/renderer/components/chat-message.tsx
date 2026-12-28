@@ -54,6 +54,7 @@ import { SubagentReportAssignment } from "./subagent-report-assignment";
 import { subagentTaskTitle } from "../../contracts/subagents/subagent-presentation";
 import { parseSubagentLink } from "../../contracts/subagents/subagent-reference";
 import {
+  subagentBlockedBadge,
   subagentReportBadge,
   subagentReportFindings,
   subagentReportHeading,
@@ -316,7 +317,13 @@ export const ChatTextMessage = forwardRef<
           source={agentSource ?? part.crossSession?.sender ?? reportSource}
           title={report ? subagentTaskTitle(report.task) : workerTitle}
           relation={crossSession?.relation}
-          badges={report ? [subagentReportBadge(report)] : crossSession?.badges}
+          badges={
+            report
+              ? [subagentReportBadge(report)]
+              : agentSource?.blocked
+                ? [subagentBlockedBadge]
+                : crossSession?.badges
+          }
           preview={text}
           open={disclosure?.open}
           onToggle={disclosure?.onToggle}

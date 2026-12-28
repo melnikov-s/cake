@@ -149,7 +149,7 @@ export const PROJECT_TODO_LINK_GUIDANCE =
 
 /** Only explicit human requests own actionable attention; routine reports use the inbox. */
 export const PROJECT_TODO_ATTENTION_GUIDANCE =
-  "Explicit human requests only: set needsAttention with an action-oriented attentionReason and a stable attentionRequestId (e.g. its exact result ref). Reuse the ID for retries/rewording; use a new ID only for a genuinely new request (reasons may repeat). Never revive/reword a dismissed request. Cake surfaces verified delegated completion separately; routine reports do not flag attention. X clears attention without delivering held reports. Attention never approves merging or changes lifecycle. Completion clears it; reopening starts Active.";
+  "Set needsAttention only when the user should see or decide something: a result ready for them, a decision, a blocker only they can clear, or a review they asked for. Give an action-oriented attentionReason that names the subject and a stable attentionRequestId (e.g. its exact result ref); put the answer in Latest update. Reuse the ID for retries/rewording; use a new ID only for a genuinely new request (reasons may repeat). Never revive/reword a dismissed request. Cake surfaces verified delegated completion separately; progress and routine reports do not flag attention, nor does a result you showed in the chat. X clears attention without delivering held reports. Attention never approves merging or changes lifecycle. Completion clears it; reopening starts Active.";
 
 const ProjectTodoAttentionReason = Schema.String.check(
   Schema.isTrimmed(),

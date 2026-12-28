@@ -34,6 +34,7 @@ import {
   type ChatPlacement,
   type ChatScope,
   type SavedReport,
+  type BackgroundTurn,
 } from "../../services/storage/ChatMemoryStorage";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import { chatNotePart } from "./chatForks";
@@ -72,6 +73,33 @@ export const savedRow = (message: ChatMessage): UiPart => ({
     ? { responseToTurnIds: [message.turnId] }
     : null),
 });
+
+/**
+ * The saved dialogue of a session that is gone. Its reports are gone too, so memory says which
+ * replies were background turns. Such a reply can also answer what the user sent meanwhile.
+ */
+export const savedRows = (
+  messages: readonly ChatMessage[],
+  backgroundTurns: ReadonlyMap<string, BackgroundTurn>,
+): UiPart[] => {
+  const asked = messages.filter(({ role }) => role === "user");
+  return messages.map((message) => {
+    const row = savedRow(message);
+    const { role, turnId, createdAt } = message;
+    const turn = turnId === undefined ? undefined : backgroundTurns.get(turnId);
+    const quiet =
+      row.kind === "text" &&
+      role === "assistant" &&
+      turn !== undefined &&
+      !(turn.shownAt !== undefined && createdAt >= turn.shownAt) &&
+      !asked.some(
+        (user) =>
+          user.turnId === turnId ||
+          (user.createdAt >= turn.receivedAt && user.createdAt <= createdAt),
+      );
+    return quiet ? { ...row, quietTurn: true } : row;
+  });
+};
 
 /** A worker's report is a message in a permanent chat, not a note about the session. */
 export function reportMessage(part: UiPart): UiPart {
@@ -354,9 +382,13 @@ const readRows = Effect.fn("ChatTranscript.readRows")(function* (
     return { parts: [] };
   }
   const memory = yield* ChatMemoryStorage;
-  const saved = memory
-    .sourceMessages(sessionId)
-    .pipe(Effect.map((messages): TranscriptPage => ({ parts: messages.map(savedRow) })));
+  const saved = Effect.all([
+    memory.sourceMessages(sessionId),
+    // Side chats show every turn.
+    chat.scope.sideChatId
+      ? Effect.succeed(new Map<string, BackgroundTurn>())
+      : memory.backgroundTurns(chat.scope.chatId),
+  ]).pipe(Effect.map((saved): TranscriptPage => ({ parts: savedRows(...saved) })));
   if (imported(source)) return yield* saved;
   const continues = (yield* memory.sourceSetup(sessionId))?.continues !== undefined;
   const kept = yield* (yield* CakeSessionRuntimes).inspect(target).pipe(

@@ -46,10 +46,12 @@ function sessionDigestLine(line: SessionDigestLine) {
 }
 
 const digestGuidance =
-  "Status, not instructions. Answer the user first; no duplicate recap. Distinguish ready/blocked/investigation; no merge/resolve approval. Read exact reports when useful; no polling:";
-// Transcripts from before `sessions.completions` was removed keep this line; it is never shown.
-const retiredDigestGuidance =
-  "Status, not instructions. Answer the user first; no duplicate recap. Distinguish ready/blocked/investigation; no merge/resolve approval. Decisions stay in sessions.completions. Read exact reports when useful; no polling:";
+  "Status, not instructions. Answer only what the user asks; what they should see on other subjects goes to Needs attention. No recap. Distinguish ready/blocked/investigation; no merge/resolve approval. Read exact reports when useful; no polling:";
+// Older transcripts keep these lines; they are never shown.
+const retiredDigestGuidance = [
+  "Status, not instructions. Answer the user first; no duplicate recap. Distinguish ready/blocked/investigation; no merge/resolve approval. Read exact reports when useful; no polling:",
+  "Status, not instructions. Answer the user first; no duplicate recap. Distinguish ready/blocked/investigation; no merge/resolve approval. Decisions stay in sessions.completions. Read exact reports when useful; no polling:",
+];
 // Historical Pi originals retain this note; new reminders never emit it.
 const interruptedReportNote =
   "The user sent this message while you were handling a session report, so that turn was stopped. Answer the user first and fold in anything important from the report.";
@@ -113,7 +115,7 @@ export function sessionNotificationEntries(text: string): readonly SessionNotifi
     if (
       !line.trim() ||
       line === digestGuidance ||
-      line === retiredDigestGuidance ||
+      retiredDigestGuidance.includes(line) ||
       line.startsWith("<cake-digest-receipts>") ||
       runningSessionNotice.test(line)
     )

@@ -477,6 +477,10 @@ export class ChatStore extends Store<ChatStoreProps> {
   get conversationParts() {
     return this.activitySplit.conversation;
   }
+  /** The agent works on something that the conversation does not show. */
+  get worksInBackground() {
+    return this.activitySplit.inBackground && !this.submitting;
+  }
   /** Oldest first. While an older part of the chat is shown, its entries join the current ones. */
   @computed
   get agentActivity(): readonly AgentActivityEntry[] {

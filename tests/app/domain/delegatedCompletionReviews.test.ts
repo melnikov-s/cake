@@ -11,10 +11,13 @@ import type {
   SessionFamilyDocument,
   SessionRelationship,
 } from "../../../src/contracts/session-families/session-family-document";
+import { sessionLink } from "../../../src/contracts/conversations/message-reference";
+import type { AutoMergeRequest } from "../../../src/contracts/worktrees/auto-merge";
 import { ApplicationWriteError } from "../../../src/contracts/storage/application-storage-errors";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { makeReconciler } from "../../../src/domain/worktrees/delegatedCompletionReviews";
 import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
+import { ChatMemoryStorage } from "../../../src/services/storage/ChatMemoryStorage";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import {
   WorktreeLandingCoordinator,
@@ -220,6 +223,7 @@ it.effect("runs a due source-idle review without rebuilding the unchanged plan",
             projectPath: path,
             workspacePath: "/tree",
             epoch: "epoch",
+            commit: "a".repeat(40),
             runId: "run",
             state: "ready",
             readyToMerge: true,
@@ -342,3 +346,47 @@ it.effect("retries independent archive changes and typed write failures without 
     expect(test.counts()).toEqual({ writes: 1, archiveReads: 4 });
   }).pipe(Effect.provide(test.layer));
 });
+
+it.effect(
+  "does not flag a result that the user read in the chat, but still flags a failure",
+  () => {
+    const [shown, failed, unread] = [sessionId(1), sessionId(2), sessionId(3)];
+    const test = fixture(
+      [todo("shown", shown), todo("failed", failed), todo("unread", unread)],
+      [shown, failed, unread].map(relationship),
+    );
+    test.updateDocument((document) => ({
+      ...document,
+      autoMergeRequests: [
+        {
+          id: `turn-${failed}`,
+          sessionId: failed,
+          projectPath: path,
+          workspacePath: "/tree",
+          runId: "run",
+          epoch: "epoch",
+          readyToMerge: true,
+          state: "failed",
+          message: "Merge conflict in the toolbar",
+          settledAt,
+        } satisfies AutoMergeRequest,
+      ],
+    }));
+    const memory = Layer.mock(ChatMemoryStorage, {
+      wasShown: (agent) => Effect.succeed(agent !== sessionLink(unread)),
+    });
+    return Effect.gen(function* () {
+      yield* test.reconcile;
+      const items = test.application().projects[0]?.todos?.items ?? [];
+      expect(items.map((item) => [item.id, item.needsAttention ?? false])).toEqual([
+        ["shown", false],
+        ["failed", true],
+        ["unread", true],
+      ]);
+      // Read once: the decision is recorded, so later passes leave the to-do alone.
+      expect(items[0]?.completionReviews).toEqual({
+        [shown]: `delegated-completion:turn-${shown}`,
+      });
+    }).pipe(Effect.provide(Layer.merge(test.layer, memory)));
+  },
+);

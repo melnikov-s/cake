@@ -19,7 +19,7 @@ const turnText = (entry: AgentActivityEntry) =>
     .join("\n\n");
 
 /** Its own words, because a phone shows no preview beside a title. */
-export const quietTurnTitle = (entry: AgentActivityEntry) =>
+export const backgroundTurnTitle = (entry: AgentActivityEntry) =>
   markdownSummary(turnText(entry)) ?? "Background work";
 
 function EntryItems({
@@ -44,7 +44,7 @@ function EntryItems({
   ));
 }
 
-const QuietTurn = observer(function QuietTurn({
+const BackgroundTurn = observer(function BackgroundTurn({
   entry,
   behavior,
 }: {
@@ -54,8 +54,8 @@ const QuietTurn = observer(function QuietTurn({
   const text = turnText(entry);
   return (
     <SessionMessage
-      label="Quiet turn"
-      title={quietTurnTitle(entry)}
+      label="Background work"
+      title={backgroundTurnTitle(entry)}
       preview={text || undefined}
       {...behavior.store.transcriptInteraction.disclosure(entry.id)}
     >
@@ -64,7 +64,7 @@ const QuietTurn = observer(function QuietTurn({
   );
 });
 
-/** Everything agents sent to this chat that needs nothing from the user, newest first. */
+/** What agents sent to this chat and what it did about it, newest first. */
 export const AgentActivityList = observer(function AgentActivityList({
   store,
 }: {
@@ -108,7 +108,7 @@ export const AgentActivityList = observer(function AgentActivityList({
             <div key={entry.id} role="listitem" data-inset-item={entry.id} className="min-w-0">
               {entry.kind === "turn" ? (
                 <div className="pb-2">
-                  <QuietTurn entry={entry} behavior={behaviorFor(entry)} />
+                  <BackgroundTurn entry={entry} behavior={behaviorFor(entry)} />
                 </div>
               ) : (
                 <EntryItems entry={entry} behavior={behaviorFor(entry)} />

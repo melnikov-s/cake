@@ -17,7 +17,7 @@ import {
 } from "../../contracts/cake-chats/session-digest-reminder";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { passiveNoticePartId } from "../../contracts/conversations/passive-notice";
-import { quietTurnCommand } from "../../contracts/conversations/quiet-turn";
+import { showResultCommand } from "../../contracts/conversations/show-result";
 import { pendingReportBody } from "../../contracts/conversations/reference-notification";
 import { updateBatchTitle } from "../../contracts/conversations/update-batch";
 import { SubagentReportOrigin } from "../../contracts/subagents/subagent-data";
@@ -142,7 +142,7 @@ function inputRows(part: TextPart, origin: InputOrigin): UiPart[] {
 }
 
 function cardFields(card: ToolCard, sessionId: string) {
-  if (card.kind === "quiet-turn") return { command: quietTurnCommand };
+  if (card.kind === "show-result") return { command: showResultCommand };
   if (card.kind === "interview")
     return {
       interview: { id: card.callId, sessionId, request: card.request },

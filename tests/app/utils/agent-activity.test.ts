@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
+import {
+  CAKE_CHAT_SESSION_ID,
+  memorySideChatId,
+} from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { formatSessionDigestReminder } from "../../../src/contracts/cake-chats/session-digest-reminder";
 import { formatCrossSessionReportText } from "../../../src/contracts/conversations/cross-session-message";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
@@ -27,7 +30,8 @@ const tool = (id: string, fields: Partial<Extract<UiPart, { kind: "tool" }>> = {
   state: "success",
   ...fields,
 });
-const quiet = tool("quiet", { command: "messages.quiet" });
+const show = tool("show", { command: "messages.show-result" });
+const sideChat = memorySideChatId(projectChat, "33333333-3333-4333-8333-333333333333");
 const crossSession = (
   fields: Partial<NonNullable<TextPart["crossSession"]>> = {},
 ): NonNullable<TextPart["crossSession"]> => ({
@@ -113,21 +117,26 @@ describe("messages from agents", () => {
       });
     });
 
-    it("stays with a failed report", () => {
+    it("stays with a failed report where that is in the chat", () => {
       const failed = text("report", { subagentReport: { ...researchOrigin, status: "error" } });
-      expect(split([completion, failed]).chat).toEqual(["completion", "report"]);
+      expect(split([completion, failed], sideChat).chat).toEqual(["completion", "report"]);
+      expect(split([completion, failed])).toEqual({ chat: [], activity: [["report"]] });
     });
 
     it.each([researchOrigin.handleId, shortId(researchOrigin.handleId)])(
       "stays when it completes a loaded start (%s)",
       (handleId) => {
         const parts = [start(JSON.stringify({ handleId })), completion, report];
-        expect(split(parts).chat).toEqual(["start", "completion"]);
+        expect(split([text("question"), ...parts]).chat).toEqual([
+          "question",
+          "start",
+          "completion",
+        ]);
       },
     );
   });
 
-  it.each<[string, TextPart, string?]>([
+  it.each<[string, TextPart]>([
     [
       "a failed subagent",
       text("report", { subagentReport: { ...researchOrigin, status: "error" } }),
@@ -139,6 +148,13 @@ describe("messages from agents", () => {
         crossSession: crossSession({ replyToMessageId }),
       }),
     ]),
+  ])("shows %s only where no Needs attention list can hold it", (_name, part) => {
+    expect(split([part])).toEqual({ chat: [], activity: [["report"]] });
+    for (const id of [sideChat, "session"])
+      expect(split([part], id)).toEqual({ chat: ["report"], activity: [] });
+  });
+
+  it.each<[string, TextPart, string?]>([
     [
       "the assignment of a Project Session",
       text("report", { crossSession: crossSession({ expectsResponse: true }) }),
@@ -177,18 +193,14 @@ describe("messages from agents", () => {
   });
 
   it("shows a digest wherever one of its updates belongs", () => {
-    expect(split([digest(update("a", "completed"))])).toEqual({
-      chat: [],
-      activity: [["digest"]],
-    });
-    expect(split([digest(update("a", "blocked"), update("b", "failed"))])).toEqual({
-      chat: ["digest"],
-      activity: [],
-    });
-    expect(split([digest(update("a", "completed"), update("b", "blocked"))])).toEqual({
-      chat: ["digest"],
-      activity: [["digest"]],
-    });
+    const completed = digest(update("a", "completed"));
+    const blocked = digest(update("a", "blocked"), update("b", "failed"));
+    const mixed = digest(update("a", "completed"), update("b", "blocked"));
+    for (const part of [completed, blocked, mixed])
+      expect(split([part])).toEqual({ chat: [], activity: [["digest"]] });
+    expect(split([completed], sideChat)).toEqual({ chat: [], activity: [["digest"]] });
+    expect(split([blocked], sideChat)).toEqual({ chat: ["digest"], activity: [] });
+    expect(split([mixed], sideChat)).toEqual({ chat: ["digest"], activity: [["digest"]] });
   });
 });
 
@@ -200,33 +212,42 @@ it("moves an FYI to a Project Session to activity: it is not what the session wo
   });
 });
 
-describe("quiet turns", () => {
-  it("moves the text and work of an automatic turn to activity as one entry", () => {
+describe("turns that agents start", () => {
+  const asked = [text("question"), answer("answer")];
+
+  it("stay out of the chat, also when the user asked for the result earlier", () => {
     expect(
-      split([
-        text("question"),
-        answer("answer"),
-        report,
-        tool("read"),
-        quiet,
-        answer("recap"),
-        text("next"),
-        answer("reply"),
-      ]),
+      split([...asked, report, tool("read"), answer("recap"), text("next"), answer("reply")]),
     ).toEqual({
       chat: ["question", "answer", "next", "reply"],
-      activity: [["report"], ["read", "quiet", "recap"]],
+      activity: [["report"], ["read", "recap"]],
     });
   });
 
-  it("finds the call inside another tool", () => {
+  it("show the answer after the agent's call, and nothing before it", () => {
+    expect(
+      split([...asked, report, answer("checking"), show, answer("result"), tool("todo")]),
+    ).toEqual({
+      chat: ["question", "answer", "result"],
+      activity: [["report"], ["checking", "show", "todo"]],
+    });
+  });
+
+  it("leave no entry when the call was their only other work", () => {
+    expect(split([...asked, report, show, answer("result")])).toEqual({
+      chat: ["question", "answer", "result"],
+      activity: [["report"]],
+    });
+  });
+
+  it("find the call inside another tool, and show what follows a published artifact", () => {
     const script = tool("script", {
       nestedCalls: {
         calls: [
           {
             id: "nested",
             name: "cake",
-            command: "messages.quiet",
+            command: "messages.show-result",
             input: "{}",
             state: "success",
             outputAvailability: "live",
@@ -234,26 +255,52 @@ describe("quiet turns", () => {
         ],
       },
     });
-    expect(split([report, script, answer("recap")]).chat).toEqual([]);
+    const chart = tool("chart", { artifactId: "chart" });
+    expect(split([report, script, chart, answer("result")]).chat).toEqual(["chart", "result"]);
+    expect(split([report, chart, answer("recap")]).chat).toEqual([]);
   });
 
-  it("keeps questions, artifacts and errors of the turn in the chat", () => {
+  it("show nothing when Cake refused the call", () => {
+    const refused = tool("show", { command: "messages.show-result", state: "error" });
+    expect(split([report, refused, answer("recap")]).chat).toEqual([]);
+  });
+
+  it("keep errors in the chat", () => {
     const error: UiPart = {
       id: "error",
       kind: "notice",
       tone: "error",
       title: "Model request failed",
     };
-    expect(
-      split([report, quiet, tool("chart", { artifactId: "chart" }), error, answer("recap")]),
-    ).toEqual({ chat: ["chart", "error"], activity: [["report"], ["quiet", "recap"]] });
+    expect(split([report, error, answer("recap")])).toEqual({
+      chat: ["error"],
+      activity: [["report"], ["recap"]],
+    });
   });
 
+  it("stay in the chat of a side chat and a Project Session", () => {
+    for (const id of [sideChat, "session"])
+      expect(split([report, answer("recap")], id)).toEqual({
+        chat: ["recap"],
+        activity: [["report"]],
+      });
+  });
+
+  it("are in the background until they show something", () => {
+    const inBackground = (parts: UiPart[]) => splitAgentActivity(parts, projectChat).inBackground;
+    expect(inBackground([...asked, report])).toBe(true);
+    expect(inBackground([...asked, report, answer("recap")])).toBe(true);
+    expect(inBackground([...asked, report, show])).toBe(false);
+    expect(inBackground([...asked, report, answer("recap"), text("next")])).toBe(false);
+    expect(inBackground([text("question"), tool("read"), report])).toBe(false);
+  });
+});
+
+describe("answers to the user", () => {
   it.each<[string, UiPart[]]>([
-    ["the user asked", [text("question"), quiet, answer("answer")]],
-    ["the user sent it with updates", [report, text("question"), quiet, answer("answer")]],
+    ["came with updates", [report, text("question"), answer("answer")]],
     [
-      "the user scheduled it",
+      "was scheduled",
       [
         text("scheduled", {
           scheduled: {
@@ -263,34 +310,57 @@ describe("quiet turns", () => {
             sendAt: "2026-01-02T00:00:00Z",
           },
         }),
-        quiet,
         answer("answer"),
       ],
     ],
     [
-      "it also answers the user's earlier message",
+      "came while the agent handled a report",
+      [report, tool("read"), text("question"), answer("answer")],
+    ],
+    [
+      "is named by an answer that a report preceded",
       [
         text("question", { turnId: "turn" }),
-        tool("read"),
+        answer("interim"),
         report,
-        quiet,
         answer("answer", { responseToTurnIds: ["turn"] }),
       ],
     ],
-    ["the call failed", [report, { ...quiet, state: "error" } as UiPart, answer("answer")]],
-    ["the agent did not say so", [report, answer("answer")]],
-    ["its start is not loaded", [quiet, answer("answer")]],
-  ])("stays in the chat when %s", (_name, parts) => {
+    [
+      "is from another chat",
+      [
+        text("request", {
+          crossSession: crossSession({
+            expectsResponse: true,
+            sender: { sessionId: CAKE_CHAT_SESSION_ID, title: "Cake Chat", kind: "cake-chat" },
+          }),
+        }),
+        answer("answer"),
+      ],
+    ],
+    ["is on a page that is not loaded", [answer("answer")]],
+  ])("stay in the chat when the message %s", (_name, parts) => {
     expect(split(parts).chat).toContain("answer");
   });
 
-  it("keeps a running answer to the user when a worker's preview arrives", () => {
-    const preview = text("preview", { subagentReport: researchOrigin, pendingIncoming: true });
-    expect(split([text("question"), tool("read"), preview, quiet, answer("answer")]).chat).toEqual([
-      "question",
-      "read",
-      "quiet",
-      "answer",
-    ]);
+  it("stay in the chat when a report or its preview arrives during the work", () => {
+    const completion = tool("completion", { command: "subagents.completion" });
+    for (const arrival of [
+      [report],
+      [completion, report],
+      [{ ...report, pendingIncoming: true as const }],
+    ])
+      expect(split([text("question"), tool("read"), ...arrival, answer("answer")])).toEqual({
+        chat: ["question", "read", "answer"],
+        activity: [["report"]],
+      });
+  });
+});
+
+it("keeps saved replies of background turns in activity", () => {
+  const recap = answer("recap", { quietTurn: true, responseToTurnIds: ["report-turn"] });
+  expect(split([text("question"), answer("answer"), recap, answer("shown")])).toEqual({
+    chat: ["question", "answer", "shown"],
+    activity: [["recap"]],
   });
 });

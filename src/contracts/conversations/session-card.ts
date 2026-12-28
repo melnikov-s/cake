@@ -64,8 +64,8 @@ export const SessionCard = Schema.Union([
     callId: SessionCardCallId,
     origin: InputOrigin,
   }),
-  /** The agent called `messages.quiet`. */
-  Schema.Struct({ kind: Schema.Literal("quiet-turn"), callId: SessionCardCallId }),
+  /** The agent called `messages.show-result`. */
+  Schema.Struct({ kind: Schema.Literal("show-result"), callId: SessionCardCallId }),
 ]);
 export type SessionCard = typeof SessionCard.Type;
 /** A tool call can have the same ID as the message that led to it. */

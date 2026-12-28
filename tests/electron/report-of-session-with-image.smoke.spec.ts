@@ -20,7 +20,7 @@ const worker = "Find the uneven toolbar button";
 const report =
   "The second button is 2 px lower than the others. Its icon has a bottom margin that the rest do not have.";
 
-test("a Project Chat shows the whole report of a session that it gave an image", async ({}, info) => {
+test("a Project Chat answers from the report of a session that it gave an image", async ({}, info) => {
   test.setTimeout(120_000);
   const root = await mkdtemp(join(tmpdir(), "cake-image-report-"));
   const project = join(root, "project");
@@ -28,13 +28,20 @@ test("a Project Chat shows the whole report of a session that it gave an image",
   const userData = join(root, "user-data");
   const server = await startFixtureModelServer({
     assistant(body) {
-      const { messages } = JSON.parse(body) as { messages: { role: string }[] };
+      const { messages } = JSON.parse(body) as { messages: { role: string; content?: unknown }[] };
       if (body.includes("Which button is uneven? Look at the image.")) {
         // The worker has the pixels. The chat, which has the same words in its call, has only the ID.
         if (body.includes("image_url")) return fixtureTextReply(report);
       }
       const asked = JSON.stringify(messages.findLast(({ role }) => role === "user"));
-      if (asked.includes(report)) return fixtureTextReply("It is the second one. Shall I fix it?");
+      if (asked.includes(report)) {
+        if (JSON.stringify(messages.at(-1)).includes("shown"))
+          return fixtureTextReply("It is the second one. Shall I fix it?");
+        // The user still discusses the to-do that the session works for.
+        const [, todoId] =
+          /"todo":\{"id":"([0-9a-f-]+)"/.exec(JSON.stringify(messages).replaceAll("\\", "")) ?? [];
+        return fixtureCakeCall("show", { command: "messages.show-result", input: { todoId } });
+      }
       const [, input] = /cake-task-input>.*?([0-9a-f]{8}-[0-9a-f-]{27})/.exec(asked) ?? [];
       return messages.at(-1)?.role === "user" && input
         ? fixtureCakeCall("look", {
@@ -123,6 +130,9 @@ test("a Project Chat shows the whole report of a session that it gave an image",
     await message.getByRole("button", { name: worker, exact: true }).click({ timeout: 30_000 });
     await expect(message.getByText(report)).toBeVisible();
     await expect(transcript.getByText("It is the second one. Shall I fix it?")).toBeVisible();
+    // It is the to-do under discussion, so the answer is in the chat and nothing waits for a click.
+    await expect(transcript.getByText("It is the second one. Shall I fix it?")).toHaveCount(1);
+    await expect(page.getByRole("button", { name: /^Open attention/ })).toHaveCount(0);
     await expect(transcript.getByText(/sent a response|response unavailable/)).toHaveCount(0);
     // The report brings no file with it.
     await expect(message.getByRole("img", { name: "toolbar.png" })).toHaveCount(0);

@@ -250,9 +250,9 @@ it("shows a batch as the reports in it, so a blocked one can be told apart", () 
   ]);
 });
 
-it("marks the row of a quiet turn's call", () => {
-  const cards = indexCards([{ kind: "quiet-turn", callId: "quiet" }]);
-  expect(withCards(row("quiet"), cards, "chat")).toEqual([
-    { ...row("quiet"), command: "messages.quiet" },
+it("marks the row of a call that shows a background result", () => {
+  const cards = indexCards([{ kind: "show-result", callId: "show" }]);
+  expect(withCards(row("show"), cards, "chat")).toEqual([
+    { ...row("show"), command: "messages.show-result" },
   ]);
 });

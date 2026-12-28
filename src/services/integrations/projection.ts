@@ -136,6 +136,7 @@ function displayPart(value: UiPart): UiPart {
         "backgroundInputId",
         "speechEnd",
         "agentSource",
+        "quietTurn",
         "scheduled",
         "taskTodoId",
         "topicTitle",

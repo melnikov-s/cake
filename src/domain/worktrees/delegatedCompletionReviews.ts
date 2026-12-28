@@ -1,15 +1,21 @@
-import { Clock, Effect, SubscriptionRef } from "effect";
+import { Clock, Effect, Option, SubscriptionRef } from "effect";
 import type { ApplicationState as ApplicationStateValue } from "../../contracts/application/application-data";
 import type {
   SessionFamilyDocument,
   SessionRelationship,
 } from "../../contracts/session-families/session-family-document";
-import { completionPrefix, mergeReview } from "../../contracts/worktrees/completion-review";
+import {
+  completionPrefix,
+  isRoutineMergeReview,
+  mergeReview,
+} from "../../contracts/worktrees/completion-review";
+import { sessionLink } from "../../contracts/conversations/message-reference";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
 import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
 import { isDirectProjectChatDelegation } from "../../contracts/worktrees/auto-merge-delegation";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
 import { ApplicationState } from "../../services/storage/ApplicationState";
+import { ChatMemoryStorage } from "../../services/storage/ChatMemoryStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import {
   WorktreeLandingCoordinator,
@@ -169,6 +175,16 @@ function decision(
     : undefined;
 }
 
+/** The user read this result in the chat. A failure still needs them. */
+const wasShown = Effect.fn("DelegatedCompletionReviews.wasShown")(function* (
+  sessionId: string,
+  { reason, settledAt }: ReviewDecision,
+) {
+  const memory = yield* Effect.serviceOption(ChatMemoryStorage);
+  if (Option.isNone(memory) || settledAt === null || !isRoutineMergeReview(reason)) return false;
+  return yield* memory.value.wasShown(sessionLink(sessionId), Date.parse(settledAt));
+});
+
 interface ReviewInputs {
   readonly document: SessionFamilyDocument;
   readonly application: ApplicationStateValue;
@@ -265,14 +281,15 @@ export function makeReconciler() {
                   .pipe(Effect.catch(() => Effect.succeed(undefined)))
               : undefined;
           const disposition =
-            status &&
-            status.record.projectPath === projectPath &&
-            status.record.worktreePath === review.workspacePath &&
-            status.aheadCount === 0 &&
-            status.dirtyCount === 0 &&
-            !status.merging &&
-            !status.rebasing &&
-            !status.landingOperationId
+            (yield* wasShown(sessionId, review)) ||
+            (status &&
+              status.record.projectPath === projectPath &&
+              status.record.worktreePath === review.workspacePath &&
+              status.aheadCount === 0 &&
+              status.dirtyCount === 0 &&
+              !status.merging &&
+              !status.rebasing &&
+              !status.landingOperationId)
               ? ("clean" as const)
               : ("review" as const);
           const latest = yield* storage.state();

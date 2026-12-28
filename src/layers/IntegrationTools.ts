@@ -16,8 +16,8 @@ import type {
 } from "../contracts/agent/cake-operation-options";
 import { artifactPointerSchema } from "../contracts/artifacts/artifact-contract";
 import type { ChatConfiguration } from "../contracts/conversations/session-contract";
-import { quietTurnOperation } from "../domain/conversations/cake-message-operations";
-import { quietTurnCommand } from "../contracts/conversations/quiet-turn";
+import { parentMessageBlocked, type ParentMessage } from "../contracts/conversations/agent-update";
+import { showResultCommand } from "../contracts/conversations/show-result";
 import { SessionCardCallId, type SessionCard } from "../contracts/conversations/session-card";
 import { InterviewEntry } from "../contracts/interviews/interview";
 import type {
@@ -38,7 +38,7 @@ import { coordinatorCakeOperations, projectCakeOperations } from "./AgentOperati
 export interface IntegrationToolOptions extends CakeOperationOptions {
   sessionId?: string;
   sessionReferences?: SessionReferenceControl;
-  messageParent?(text: string): Promise<void>;
+  messageParent?(message: ParentMessage): Promise<void>;
   fork?: ForkContinuation;
   compileArtifactBrowser?(
     language: WidgetTemplate["language"],
@@ -109,6 +109,7 @@ function sessionApi(
 
 const parentInput = Schema.Struct({
   text: Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(16000)),
+  blocked: Schema.optionalKey(Schema.Boolean.annotate({ description: parentMessageBlocked })),
 });
 
 /** Skill renderers are compiled on first use, so opening a session costs nothing extra. */
@@ -186,7 +187,7 @@ export function createIntegrationTools(input: {
     const deliver = async (value: Options, signal?: AbortSignal) => {
       lifetime.throwIfAborted();
       signal?.throwIfAborted();
-      await send(Schema.decodeUnknownSync(parentInput)(value).text);
+      await send(Schema.decodeUnknownSync(parentInput)(value));
       return { delivered: true };
     };
     tools.push({
@@ -269,6 +270,7 @@ export function createIntegrationTools(input: {
   );
   if (!definitions.length && !options.fork) return { tools, interruptCalls, closeQuestions };
   const registry = new CakeOperationRegistry(definitions, options.sessionReferences);
+  const showsResults = definitions.some(({ command }) => command === showResultCommand);
   const invoke = async (
     value: Options,
     callId: string | undefined,
@@ -303,8 +305,8 @@ export function createIntegrationTools(input: {
         },
       });
       // An unknown command returns help instead of failing.
-      if (value.command === quietTurnCommand && definitions.includes(quietTurnOperation))
-        await save({ kind: "quiet-turn", callId: toolCallId });
+      if (value.command === showResultCommand && showsResults)
+        await save({ kind: "show-result", callId: toolCallId });
       return invocation;
     } finally {
       calls.delete(toolCallId);

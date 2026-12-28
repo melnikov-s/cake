@@ -38,6 +38,7 @@ export class Message extends Model {
   backgroundInputId: string | undefined;
   incompleteResponse: boolean | undefined;
   responseToTurnIds: readonly string[] | undefined;
+  quietTurn: true | undefined;
   text: string | undefined;
   content: string | undefined;
   status: PartStatus | undefined;
@@ -135,6 +136,7 @@ export class Message extends Model {
         this.queuedInput = part.queuedInput;
         this.response = part.response;
         this.responseToTurnIds = part.responseToTurnIds;
+        this.quietTurn = part.quietTurn;
         this.taskTodoId = part.taskTodoId;
         this.topicTitle = part.topicTitle;
         this.topic = part.topic;
@@ -258,6 +260,7 @@ export class Message extends Model {
           ...(this.backgroundInputId ? { backgroundInputId: this.backgroundInputId } : null),
           ...(this.incompleteResponse ? { incompleteResponse: true } : null),
           ...(this.responseToTurnIds ? { responseToTurnIds: this.responseToTurnIds } : null),
+          ...(this.quietTurn ? { quietTurn: true } : null),
           text: this.text!,
           status: this.status as TextStatus,
           deliveryState: this.deliveryState,

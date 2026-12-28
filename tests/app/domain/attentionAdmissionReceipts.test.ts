@@ -24,6 +24,8 @@ it("retries the same durable request after an interrupted handoff without anothe
     ).rejects.toThrow("Interrupted after durable admission");
     expect(f.submissions).toHaveLength(1);
     expect(f.submissions[0]?.delivery).toBe("prompt");
+    // The turn that prepared the answer is not in the chat, so the click brings it along.
+    expect(f.submissions[0]?.text).toContain('"description":"Findings"');
     expect((await f.runtime.runPromise(todos.read(scope, item.id))).needsAttention).toBe(true);
     // Pi-owned receipt survives interruption; activation has no local in-flight memory.
     f.receipts.set(f.submissions[0]!.turnId, "consumed");

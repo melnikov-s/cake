@@ -410,7 +410,8 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
     const updates = behavior.store.sessionUpdates.filter(
       ({ props }) =>
         props.partId === part.id &&
-        (updateScope === "all" || isRoutineUpdate(props.entry) === (updateScope === "activity")),
+        (updateScope === "all" ||
+          isRoutineUpdate(props.entry, behavior.store.id) === (updateScope === "activity")),
     );
     if (updates.length)
       return (

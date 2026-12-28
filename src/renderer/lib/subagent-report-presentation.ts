@@ -1,5 +1,5 @@
 import type { SubagentReportOrigin } from "../../contracts/subagents/subagent-data";
-import type { CrossSessionBadge } from "./cross-session-presentation";
+import { sessionStatusBadge, type CrossSessionBadge } from "./cross-session-presentation";
 
 /** Hide only Cake's exact generated envelope, never a guessed paragraph of findings.
  * Delivery text and persisted originals retain the assignment for agent context. */
@@ -24,6 +24,11 @@ export function subagentReportHeading(report: SubagentReportOrigin): string {
       return "Subagent running";
   }
 }
+
+export const subagentBlockedBadge: CrossSessionBadge = {
+  ...sessionStatusBadge("blocked"),
+  description: "The worker asked its parent for an answer it could not finish without.",
+};
 
 /** The worker's status on its report card, beside the worker's name. */
 export function subagentReportBadge(report: SubagentReportOrigin): CrossSessionBadge {

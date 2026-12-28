@@ -3506,6 +3506,19 @@ describe("Subagents", () => {
           assert.equal(origin.update.source.title, "Audit messaging");
           assert.match(origin.update.source.href, /^cake:\/\/subagent\/parent\//);
         }
+        yield* Effect.promise(() =>
+          tool.execute(
+            "blocked-call",
+            { text, blocked: true } as never,
+            undefined,
+            undefined,
+            {} as never,
+          ),
+        );
+        while ((yield* Ref.get(fixture.parentMessages)).length === 1) yield* Effect.yieldNow;
+        assert.match((yield* Ref.get(fixture.parentMessages))[1] ?? "", /blocked until it gets/);
+        const blocked = (yield* Ref.get(fixture.parentOrigins))[1];
+        assert.equal(blocked?._tag === "AgentUpdate" && blocked.update.source.blocked, true);
         assert.equal(
           (yield* (yield* SessionFamilyStorage).state()).deferredReferences?.length ?? 0,
           0,

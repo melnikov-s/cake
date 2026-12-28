@@ -52,6 +52,40 @@ export const answeredTurn = Effect.fn("ChatMemory.answeredTurn")(function* (
   return (yield* currentMessage(context))?.turnId ?? (yield* executing(context)).at(-1);
 });
 
+const useAttention =
+  "Nothing is shown. If the user should see the result, put it in the to-do's Latest update and set needsAttention with todos.update.";
+
+/**
+ * Lets the current background turn show its result. It must belong to what the user discusses now,
+ * not to what they discussed at launch. Only their own messages and clicks change that, so a report
+ * or its filing cannot.
+ */
+export const showResult = Effect.fn("ChatMemory.showResult")(function* (
+  context: FilingContext,
+  todoId: string,
+) {
+  const { scope } = context;
+  // The text of these turns is in the chat already.
+  if (scope.sideChatId || (yield* currentMessage(context))) return;
+  const memory = yield* ChatMemoryStorage;
+  const turnIds = yield* executing(context);
+  if ((yield* memory.openedTurns(scope.chatId)).some(({ turnId }) => turnIds.includes(turnId)))
+    return;
+  const current = yield* memory.currentSubject(scope);
+  if (current?.id !== todoId)
+    return yield* fail(`The user is not discussing to-do ${todoId} now. ${useAttention}`);
+  if (!(yield* memory.reportedTodos(scope, turnIds)).includes(todoId))
+    return yield* fail(
+      `Nothing this turn received is from a session or subagent of to-do ${todoId}. ${useAttention}`,
+    );
+  yield* memory.saveShownTurns(scope, turnIds, yield* Clock.currentTimeMillis);
+  const list = yield* todoScopeOf(current.chatId);
+  if (list !== undefined)
+    yield* projectTodos
+      .settleShownResult(list, todoId)
+      .pipe(Effect.mapError((error) => fail(error.message)));
+});
+
 const viewOf = Effect.fnUntraced(function* (subject: ChatSubject | undefined, id: string) {
   const [view] = subject ? yield* describeSubjects([subject]) : [];
   if (!view) return yield* fail(`Unknown subject ${id}`);

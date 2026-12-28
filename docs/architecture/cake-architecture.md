@@ -557,6 +557,8 @@ is a refactoring signal, not precedent.
   handoff (e.g. `resultDelivery: ignore`) needs structured readiness to qualify. Report delivery
   and acknowledgment do not gate automatic landing or flag merge attention. A 60-second wait for
   the worktree to become available can flag attention.
+  A result that `messages.show-result` put into the chat settles its routine completion notice, or
+  keeps it from appearing; failures are still flagged.
   Existing human attention, snooze and completion take precedence. Projection doesn't wake chat or
   consume any report, and a stable decision ID survives restart and dismissal. Legacy repair is
   conservative: only unambiguous outstanding readiness is backfilled, not older prose or outcomes

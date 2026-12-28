@@ -1,10 +1,17 @@
+import assert from "node:assert/strict";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
+import { TestClock } from "effect/testing";
+import type { ChatMessage } from "../../../src/contracts/cake-chats/chat-memory";
 import type { InternalInput } from "../../../src/contracts/conversations/internal-input";
 import type { StartedWork } from "../../../src/contracts/cake-chats/chat-memory-operations";
 import { CAKE_CHAT_TODO_SCOPE } from "../../../src/contracts/projects/project-todos";
+import { mergeReview } from "../../../src/contracts/worktrees/completion-review";
+import { rememberReceived } from "../../../src/domain/cake-chats/chatAgentMessages";
 import * as filing from "../../../src/domain/cake-chats/chatMemoryFiling";
+import { savedRows } from "../../../src/domain/cake-chats/chatTranscript";
 import * as todos from "../../../src/domain/projects/projectTodos";
+import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import { ChatMemoryStorage, type ChatScope } from "../../../src/services/storage/ChatMemoryStorage";
 import {
   answer,
@@ -343,6 +350,165 @@ describe("filing the message that started work", () => {
         expect(yield* filing.currentTodoFor(during(cakeChat, "g3"), project)).toMatchObject({
           title: "Everywhere",
         });
+      }),
+    ),
+  );
+});
+
+describe("showing a background result", () => {
+  const worker = (sessionId: string) => ({
+    description: "",
+    associations: [{ kind: "session" as const, sessionId, title: "Worker" }],
+  });
+  /** A worker's report starts a turn of its own, which Cake files under the worker's to-do. */
+  const report = Effect.fnUntraced(function* (turnId: string, at: number, sessionId: string) {
+    const input = {
+      turnId,
+      text: "Done",
+      internal: {
+        _tag: "AgentUpdate" as const,
+        update: {
+          id: turnId,
+          text: "Done",
+          source: { title: "Worker", href: `cake://session/${sessionId}` },
+        },
+      },
+    };
+    const subject = yield* filing.reportedTodo(chat, input);
+    if (subject) yield* (yield* ChatMemoryStorage).placeTurn(chat, { id: turnId, at }, subject);
+    yield* rememberReceived(chat, "session", input, at);
+  });
+  const twoSubjects = Effect.gen(function* () {
+    const attachments = yield* todos.create(project, {
+      title: "Duplicate attachments",
+      ...worker("attachments-worker"),
+    });
+    const timing = yield* todos.create(project, {
+      title: "Slow startup",
+      ...worker("timing-worker"),
+    });
+    const about = (id: string) => ({
+      subject: { _tag: "Todo" as const, id, chatId: chat.chatId },
+    });
+    return { attachments: attachments.id, timing: timing.id, about };
+  });
+  /** The chat as it is restored after its session is gone. */
+  const restored = Effect.gen(function* () {
+    const memory = yield* ChatMemoryStorage;
+    const messages: readonly ChatMessage[] = yield* memory.sourceMessages("session");
+    return savedRows(messages, yield* memory.backgroundTurns(chat.chatId)).flatMap((row) =>
+      row.kind === "text" && !row.quietTurn ? [row.text] : [],
+    );
+  });
+
+  it.effect("shows the result of the to-do under discussion, and only from the call on", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        const { attachments, about } = yield* twoSubjects;
+        yield* TestClock.setTime(30);
+        yield* ask(chat, "t1", 10, about(attachments));
+        yield* answer(chat, "t1", 11);
+        yield* report("r1", 20, "attachments-worker");
+        yield* answer(chat, "r1", 21, { text: "Checking the report", messageId: "e1" });
+        // Cake flagged the finished work by itself. An inline result needs no such item.
+        const plan = todos.planDelegatedReviews((yield* ApplicationState).snapshot())({
+          sessionId: "attachments-worker",
+          id: "delegated-completion:r1",
+          reason: mergeReview.disabled,
+          settledAt: null,
+        });
+        assert.ok(plan);
+        yield* todos.reviewDelegatedResult(plan, Effect.succeed("review"));
+        expect((yield* todos.read(project, attachments)).needsAttention).toBe(true);
+        yield* filing.showResult(during(chat, "r1"), attachments);
+        expect((yield* todos.read(project, attachments)).needsAttention).toBe(false);
+        expect(
+          yield* (yield* ChatMemoryStorage).wasShown("cake://session/attachments-worker", 20),
+        ).toBe(true);
+        expect(
+          yield* (yield* ChatMemoryStorage).wasShown("cake://session/attachments-worker", 21),
+        ).toBe(false);
+        yield* answer(chat, "r1", 31, { text: "Two uploads share a key", messageId: "e2" });
+        // Routine work on the same to-do stays quiet.
+        yield* report("r2", 40, "attachments-worker");
+        yield* answer(chat, "r2", 41, { text: "Review has started", messageId: "e3" });
+        expect(yield* restored).toEqual(["question t1", "answer t1", "Two uploads share a key"]);
+      }),
+    ),
+  );
+
+  it.effect("keeps the result of another to-do out of the chat, and retrievable", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        const { attachments, timing, about } = yield* twoSubjects;
+        // The user asked for the timing result, then went on to attachments.
+        yield* ask(chat, "t1", 10, about(timing));
+        yield* answer(chat, "t1", 11);
+        yield* ask(chat, "t2", 20, about(attachments));
+        yield* answer(chat, "t2", 21);
+        yield* report("r1", 30, "timing-worker");
+        const now = during(chat, "r1");
+        expect(yield* failure(filing.showResult(now, timing))).toContain("needsAttention");
+        // Naming the current to-do does not help, nor does filing the turn under it.
+        expect(yield* failure(filing.showResult(now, attachments))).toContain("needsAttention");
+        yield* filing.setSubject(now, { todoId: attachments });
+        expect(yield* failure(filing.showResult(now, attachments))).toContain("needsAttention");
+        yield* filing.setSubject(now, { todoId: timing });
+        yield* answer(chat, "r1", 31, { text: "Startup waits for the font" });
+        const memory = yield* ChatMemoryStorage;
+        expect((yield* memory.currentSubject(chat))?.id).toBe(attachments);
+        const chatRows = ["question t1", "answer t1", "question t2", "answer t2"];
+        expect(yield* restored).toEqual(chatRows);
+        expect(yield* keysOf(timing)).toContain("Startup waits for the font");
+
+        // Asking for it gives an ordinary answer.
+        yield* ask(chat, "t3", 40, about(timing));
+        yield* filing.showResult(during(chat, "t3"), timing);
+        yield* answer(chat, "t3", 41, { text: "The font blocks startup" });
+        expect(yield* restored).toEqual([...chatRows, "question t3", "The font blocks startup"]);
+      }),
+    ),
+  );
+
+  it.effect("uses the subject at delivery, not at launch", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        const { attachments, timing, about } = yield* twoSubjects;
+        yield* ask(chat, "t1", 10, about(attachments));
+        yield* report("r1", 20, "timing-worker");
+        expect(yield* failure(filing.showResult(during(chat, "r1"), timing))).toContain(
+          "not discussing",
+        );
+        yield* ask(chat, "t2", 30, about(timing));
+        yield* report("r2", 40, "timing-worker");
+        yield* filing.showResult(during(chat, "r2"), timing);
+      }),
+    ),
+  );
+
+  it.effect("treats a worker without a to-do as uncertain", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        const { attachments, about } = yield* twoSubjects;
+        yield* ask(chat, "t1", 10, about(attachments));
+        yield* report("r1", 20, "stranger");
+        expect(yield* failure(filing.showResult(during(chat, "r1"), attachments))).toContain(
+          "Nothing this turn received",
+        );
+      }),
+    ),
+  );
+
+  it.effect("restores the answer to a message that arrived during background work", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        const { attachments, about } = yield* twoSubjects;
+        yield* ask(chat, "t1", 10, about(attachments));
+        yield* report("r1", 20, "attachments-worker");
+        yield* answer(chat, "r1", 21, { text: "Reading the report", messageId: "e1" });
+        yield* ask(chat, "t2", 25, about(attachments));
+        yield* answer(chat, "r1", 26, { text: "Yes, both files", messageId: "e2" });
+        expect(yield* restored).toEqual(["question t1", "question t2", "Yes, both files"]);
       }),
     ),
   );

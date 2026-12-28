@@ -217,14 +217,14 @@ export function InsetDisclosures({
             hidden={!open}
             onPointerDownCapture={markInside}
             className={cn(
-              "absolute inset-x-0 bottom-full z-30 mb-3 min-w-0 overflow-y-auto overscroll-contain rounded-[12px] border border-hairline bg-popover/95 shadow-[inset_0_1px_0_var(--surface-rim),0_16px_40px_-10px_hsl(var(--shadow)/0.6)] backdrop-blur-xl",
+              "absolute inset-x-0 bottom-full z-30 mb-3 min-w-0 overflow-y-auto overscroll-contain rounded-[12px] border border-hairline bg-popover shadow-[inset_0_1px_0_var(--surface-rim),0_16px_40px_-10px_hsl(var(--shadow)/0.6)]",
               section.tall ? "max-h-[min(34rem,60dvh)]" : "max-h-[min(14rem,30vh)]",
               !open && "hidden",
             )}
           >
             {open && (
               <>
-                <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-hairline bg-popover/95 px-3 py-2 backdrop-blur-md">
+                <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-hairline bg-popover px-3 py-2">
                   <div className="flex min-w-0 items-center gap-2 text-xs">
                     <span aria-hidden="true" className="flex shrink-0 text-muted-foreground">
                       {section.icon}

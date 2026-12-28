@@ -5,6 +5,8 @@ import { expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { vi } from "vitest";
 import type { CakeArtifactV1 } from "../../../src/contracts/artifacts/artifact-contract";
+import type { ChatMemoryControl } from "../../../src/contracts/cake-chats/chat-memory-operations";
+import type { ParentMessage } from "../../../src/contracts/conversations/agent-update";
 import type { SessionCard } from "../../../src/contracts/conversations/session-card";
 import type { CakeIntegration } from "../../../src/integration-sdk";
 import { openSessionCards } from "../../../src/services/integrations/cards";
@@ -242,6 +244,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const cwd = yield* directory();
+      const sent: ParentMessage[] = [];
       const runtime = {
         cwd,
         agentDir: cwd,
@@ -249,8 +252,8 @@ it.effect(
         isolatedSystemPrompt: "Worker rules",
         auxiliary: true,
         allowedCakeOperations: [],
-        messageParent: async (text: string) => {
-          expect(text).toBe("update");
+        messageParent: async (message: ParentMessage) => {
+          sent.push(message);
         },
       };
       const host = yield* makeIntegrationHost({ runtime }, integration);
@@ -265,6 +268,11 @@ it.effect(
           () => host.tools?.[0]?.execute({ text: " update " }) ?? Promise.resolve(null),
         ),
       ).toEqual({ delivered: true });
+      yield* Effect.promise(
+        () =>
+          host.tools?.[0]?.execute({ text: "Which key?", blocked: true }) ?? Promise.resolve(null),
+      );
+      expect(sent).toEqual([{ text: "update" }, { text: "Which key?", blocked: true }]);
       const report = yield* makeIntegrationHost(
         { runtime: { ...runtime, reportOnly: true } },
         integration,
@@ -434,12 +442,36 @@ const widget = {
 };
 
 /** A host over in-memory artifacts, with every Pi model path rigged to fail the test. */
+const unused = async () => {
+  throw new Error("Unused");
+};
+const unusedChatMemory: ChatMemoryControl = {
+  link: unused,
+  related: unused,
+  outline: unused,
+  health: unused,
+  setSubject: unused,
+  renameTopic: unused,
+  search: unused,
+  discussed: unused,
+  read: unused,
+  query: unused,
+  promoteTopic: unused,
+  recall: unused,
+  currentTodoFor: unused,
+  fileWork: unused,
+  recordSent: unused,
+  showResult: unused,
+};
+const currentTodo = "10000000-0000-4000-8000-000000000001";
+const otherTodo = "10000000-0000-4000-8000-000000000002";
 const interactiveHost = Effect.fn("Test.interactiveHost")(function* (
   acceptsImages = true,
   permanentChat = false,
 ) {
   const cwd = yield* directory();
   const saved: SessionCard[] = [];
+  const shown: string[] = [];
   const persisted: CakeArtifactV1[] = [];
   const answer = Promise.withResolvers<{ answer: string } | undefined>();
   const asked = vi.fn();
@@ -463,7 +495,18 @@ const interactiveHost = Effect.fn("Test.interactiveHost")(function* (
         cwd,
         agentDir: cwd,
         sessionId: "caller",
-        ...(permanentChat ? { globalControl: { tools: [], invoke: async () => ({}) } } : null),
+        ...(permanentChat
+          ? {
+              globalControl: { tools: [], invoke: async () => ({}) },
+              chatMemory: {
+                ...unusedChatMemory,
+                showResult: async (todoId: string) => {
+                  if (todoId !== currentTodo) throw new Error("The user is not discussing it");
+                  shown.push(todoId);
+                },
+              },
+            }
+          : null),
         requestInterview: async (_record, signal) => {
           asked();
           return Promise.race([
@@ -525,7 +568,7 @@ const interactiveHost = Effect.fn("Test.interactiveHost")(function* (
   });
   const cake = host.tools?.find((tool) => tool.name === "cake");
   if (!cake) throw new Error("Missing Cake tool");
-  return { cake, answer, asked, saving, saved, persisted, pi, host };
+  return { cake, answer, asked, saving, saved, shown, persisted, pi, host };
 });
 
 it.effect("keeps an integration's question open past five minutes and saves the late answer", () =>
@@ -582,20 +625,26 @@ it.effect("keeps working for integrations that only use execute, without cards o
   }),
 );
 
-it.effect("records a permanent chat's quiet turn on the row of the call", () =>
+it.effect("marks the row from which a permanent chat shows a background result", () =>
   Effect.gen(function* () {
-    const { cake, saved } = yield* interactiveHost(true, true);
+    const { cake, saved, shown } = yield* interactiveHost(true, true);
     const ordinary = yield* interactiveHost();
     yield* Effect.promise(async () => {
-      const quiet = { command: "messages.quiet" };
-      await cake.call({ command: "messages.quiet.help" }, { callId: "help" });
+      const show = (todoId: string) => ({ command: "messages.show-result", input: { todoId } });
+      await cake.call({ command: "messages.show-result.help" }, { callId: "help" });
+      await expect(cake.call(show(otherTodo), { callId: "refused" })).rejects.toThrow(
+        "not discussing",
+      );
       expect(saved).toEqual([]);
-      expect((await cake.call(quiet, { callId: "row-1" })).value).toEqual({ quiet: true });
-      expect(saved).toEqual([{ kind: "quiet-turn", callId: "row-1" }]);
-      // Without a row the chat could not tell which turn it is, so the agent must know.
-      await expect(cake.execute(quiet)).rejects.toThrow("the turn stays in it");
-      // A Project Session's turns are its own work.
-      await ordinary.cake.call(quiet, { callId: "row-1" }).catch(() => undefined);
+      expect((await cake.call(show(currentTodo), { callId: "row-1" })).value).toEqual({
+        shown: true,
+      });
+      expect(saved).toEqual([{ kind: "show-result", callId: "row-1" }]);
+      // Without a row the chat could not tell where the result starts, so the agent must know.
+      await expect(cake.execute(show(currentTodo))).rejects.toThrow("cannot show it");
+      expect(shown).toEqual([currentTodo]);
+      // A Project Session's turns are all in its chat.
+      await ordinary.cake.call(show(currentTodo), { callId: "row-1" }).catch(() => undefined);
       expect(ordinary.saved).toEqual([]);
     });
   }),

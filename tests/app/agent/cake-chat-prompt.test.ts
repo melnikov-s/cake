@@ -29,7 +29,8 @@ describe("compact Cake Chat guidance", () => {
     expect(generated).toContain(
       'waiting for the answer is an immediate dependency: continuation "resume"',
     );
-    expect(generated).toContain("give the user the answer, not a notice");
+    expect(generated).toContain("messages.show-result {todoId}, then write the answer once");
+    expect(generated).toContain("Never add results on other subjects");
     expect(generated).toContain("only when a brief can't carry what is needed");
     expect(generated).not.toMatch(/explicit request|notification by default/);
   });

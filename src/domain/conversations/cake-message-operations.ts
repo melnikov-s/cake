@@ -10,7 +10,9 @@ import {
   MessageReadResult,
 } from "../../contracts/conversations/message-reference";
 import type { CakeOperationDefinition } from "../../contracts/agent/cake-operation";
-import { quietTurnCommand } from "../../contracts/conversations/quiet-turn";
+import { showResultCommand } from "../../contracts/conversations/show-result";
+import type { ChatMemoryControl } from "../../contracts/cake-chats/chat-memory-operations";
+import { ProjectTodo } from "../../contracts/projects/project-todos";
 
 /** Shared by Project Sessions and Cake Chat; composition supplies the trusted controls. */
 export function createMessageOperations(
@@ -105,24 +107,27 @@ export function createMessageOperations(
   ];
 }
 
-/** For permanent chats, whose turns often only handle what their workers sent. */
-export const quietTurnOperation: CakeOperationDefinition = {
-  command: quietTurnCommand,
+const ShowResultInput = Schema.Struct({ todoId: ProjectTodo.fields.id });
+
+/** For permanent chats, where turns that agents start stay out of the conversation. */
+export const createShowResultOperation = (
+  memory: Pick<ChatMemoryControl, "showResult">,
+): CakeOperationDefinition => ({
+  command: showResultCommand,
   topic: "messages",
-  summary: "Keep a routine automatic turn out of the chat",
+  summary: "Show a background result on the to-do the user discusses now",
   guidance: [
-    "Call it once in a turn that reports, batched updates, Workboard entries or an agent's message started, when nothing in the turn is owed to the user. Its text and work log then show under Agent activity above the message box, not in the chat.",
-    "Never for an answer or result the user is waiting for, a decision, a blocker, a failure they should know about or anything that needs attention. Those stay in the chat, so do not call it.",
-    "It changes presentation only. Memory, report handling, to-dos and delivery to other agents are the same. A turn with a message from the user always stays in the chat.",
+    "A turn without a user message stays under Agent activity. When such a turn brings a useful result for the to-do the user is discussing now, call this once and then write the answer: only text after the call is in the chat.",
+    "Cake accepts it only if a session or subagent of that to-do reported in this turn and the user's newest message or click is about the same to-do. If it refuses, the result belongs in Needs attention.",
+    "Not for progress, coordination or a result that needs nothing from the user. In a turn with a user message you do not need it.",
   ],
-  inputSchema: Schema.Struct({}),
-  examples: [{ input: {} }],
-  result: "quiet: true",
-  async execute(_input, { withoutRow }) {
+  inputSchema: ShowResultInput,
+  examples: [{ input: { todoId: "10000000-0000-4000-8000-000000000001" } }],
+  result: "shown: true. Write the answer next.",
+  async execute(input, { signal, withoutRow }) {
     if (withoutRow)
-      throw new Error(
-        "Cake could not find this call in the conversation, so the turn stays in it.",
-      );
-    return { quiet: true };
+      throw new Error("Cake could not find this call in the conversation, so it cannot show it.");
+    await memory.showResult(Schema.decodeUnknownSync(ShowResultInput)(input).todoId, signal);
+    return { shown: true };
   },
-};
+});

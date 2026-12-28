@@ -480,4 +480,7 @@ export interface ChatMemoryControl extends SessionMemoryControl {
   fileWork(work: StartedWork, signal: AbortSignal): Promise<WorkTodo | null | undefined>;
   /** Saves what the agent said to another agent. Never fails the work, nor stops with it. */
   recordSent(work: SentWork): Promise<void>;
+  /** Shows the rest of the current background turn in the chat. Fails if its result does not
+   * belong to the to-do that the user discusses now. */
+  showResult(todoId: string, signal: AbortSignal): Promise<void>;
 }

@@ -352,6 +352,8 @@ export const uiPartSchema = Schema.Union([
     turnId: Schema.optionalKey(stringRange(1, 256)),
     /** Exact SDK input receipts this assistant response answers; not inferred from chronology. */
     responseToTurnIds: Schema.optionalKey(Schema.Array(stringRange(1, 256))),
+    /** A saved reply of a background turn, which the chat does not show. Its report is gone. */
+    quietTurn: Schema.optionalKey(Schema.Literal(true)),
     text: boundedText,
     status: Schema.Literals(["streaming", "complete", "error"]),
     renderAs: Schema.optional(Schema.Literal("markdown")),

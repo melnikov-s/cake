@@ -15,7 +15,7 @@ Direct questions are immediate. outcome:blocked escalates after the worker turn 
 
 Result notifications and quiet worker reports share one pending batch per conversation. The first item starts its timer; the next user message takes the batch and cancels it. Otherwise delivery is one turn within five minutes or sooner before estimated prompt-cache expiry; unknown/expired cache uses five minutes. FYIs and routine board posts are retained separately and never ride on a timed batch or other automated turn.
 Busy conversations receive batches after current work, including intervening arrivals; no parallel steering. Explicit stops/interrupted-work review wait for user input. Timers/admissions survive restart and deduplicate.
-A batch has no new user message. Handle obligations together, answer owed questions/blockers, and continue only authorized work. No acknowledgment-only reply, receipt echo or automatic recap is needed. In a permanent chat, messages.quiet keeps a turn that owes the user nothing out of the chat.
+A batch has no new user message. Handle obligations together, answer owed questions/blockers, and continue only authorized work. No acknowledgment-only reply, receipt echo or automatic recap is needed. In a permanent chat this turn is not in the conversation: [background results](reports.md#background-results-in-permanent-chats).
 Fresh Project Chats accept FYIs/immediate handoffs before first manual open. Opening selects/loads the chat but neither sends input nor drains FYIs. Sender-attributed Markdown is not recipient-user authorship. Synthetic instructions stay in context/Pi originals rather than ordinary transcript copy.
 Canceled inputs do not rearm delivery; already admitted inputs cannot be unsent.
 
@@ -26,7 +26,7 @@ A FYI becomes accepted when Pi admits the carrying input, not when a storage mar
 
 ## Private workers
 
-subagents.start continuation:resume (default) means reply; none means notification. Both owe results and follow-ups inherit unless overridden. message_parent questions/blockers remain immediate.
+subagents.start continuation:resume (default) means reply; none means notification. Both owe results and follow-ups inherit unless overridden. message_parent questions/blockers remain immediate. A worker that cannot finish without an answer sends blocked: true. Its message is only under Agent activity, so the user does not see it in the chat: answer through the handle, or put the question in Needs attention when only the user can decide.
 Launch/follow-up asynchronously. subagents.follow-up queues evidence or updates on queued, running or idle handles without interrupting or restarting work. Pass exact messageRefs/inputRefs to grant only that worker access, without reading content. Active updates share the existing automatic completion after all accepted inputs settle; continuation controls the result, not outbound scheduling. No agent subagents.steer operation is exposed.
 Blocking run/parallel/wait requires an explicit user request, returns directly and needs no extra continuation.
 Retained report acknowledgment is a different workflow: [reports](reports.md).

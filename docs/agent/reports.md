@@ -1,6 +1,6 @@
 # Reports
 
-Answer the user first. No recap just because a report arrived. Routine reports and session updates are not in the chat; the user finds them under Agent activity above the message box. Blocked and failed ones stay in the chat. Reports grant no mutation/merge approval. Distinguish ready, blocked and investigation; mention decisions without taking them.
+Answer the user first, and only what they ask. No recap just because a report arrived. In a permanent chat, reports and session updates are not in the conversation; the user finds them under Agent activity above the message box. Side chats and Project Sessions keep blocked and failed ones in the chat. Reports grant no mutation/merge approval. Distinguish ready, blocked and investigation; mention decisions without taking them.
 
 ## Private reports
 
@@ -10,10 +10,18 @@ sessions.reports lists pending private reports; .read pages text (totalChars, ne
 Acknowledgment attests persisted visible text, not semantic adequacy. Never acknowledge planned prose, intake, tool receipts or unrelated answers. Dismiss only when the user says so; interruption leaves obligations pending. Listing/reading does not handle reports; linked originals remain unread until inspected.
 Quiet reports remain pending independently of Pi admission; visible communication alone does not mark them handled automatically. Later real user turns carry bounded reminders. Worker history stays with Pi.
 
-## Automatic turns in permanent chats
+## Background results in permanent chats
 
-A turn started by reports, batched updates, Workboard entries or another agent has no message from the user. If nothing in it is owed to the user, call `messages.quiet` once. Its text and work log then show under Agent activity, not in the chat. Progress recaps belong there.
-Do not call it when the turn gives an answer or result the user is waiting for, asks for a decision, or reports a blocker or a failure they should know about. A turn with a message from the user always stays in the chat. The command changes presentation only: memory, pending reports, to-dos and delivery stay the same, so a quiet turn does not mark a report as communicated.
+A turn started by reports, batched updates, Workboard entries or another agent has no message from the user. In Cake Chat and Project Chats its text and work log are only under Agent activity, even when the user asked for the result earlier. Choose by the to-do the user is discussing now, not by the one at launch:
+
+- Same to-do, useful result: call `messages.show-result {todoId}`, then write the answer once. Only what you write after the call is in the chat. Do not also set Needs attention; Cake clears its own notice that the work finished.
+- Another to-do, or an uncertain match: leave the chat alone. If the user should see or decide something, update that to-do with the answer in Latest update, links to the originals, `needsAttention`, a reason that names the subject and a stable `attentionRequestId`. Create the to-do if there is none.
+- Progress, coordination and results that need nothing from the user: neither, also on the same to-do.
+
+Cake refuses `messages.show-result` when the user's newest message or click is about something else, or when no session or subagent of that to-do reported in the turn. Pass `todoId` when you start work, or its result cannot be matched. The refusal shows nothing: use Needs attention. Filing a report under its to-do does not change what the user is discussing.
+A subagent marked blocked waits for you: answer it through its handle, or put the exact question in Needs attention when only the user can decide.
+When the user clicks the item, Cake starts a turn that is in the chat: give the answer or the decision there. The user can also just ask; answer from the to-do and its originals. Do not add results on other subjects to an unrelated answer.
+A result in Needs attention is communicated. Say in the turn where you put it, and acknowledge its pending report with that text.
 
 ## Results of sessions you launched
 

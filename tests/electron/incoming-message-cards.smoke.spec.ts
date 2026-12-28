@@ -255,8 +255,6 @@ test("session outcome rows fit their transcript at narrow and wide window widths
   try {
     const page = await app.firstWindow();
     await scenario.prepare(page, "default");
-    // Merged work is activity; what still needs the user stays in the chat. Both must fit.
-    await openAgentActivity(page);
     const rows = page
       .getByRole("status", { name: "Session results" })
       .locator('[data-slot="session-system-update"]');

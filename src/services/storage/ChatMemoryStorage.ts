@@ -11,8 +11,11 @@ import {
   projectFilter,
 } from "./projectMemory";
 export type { SessionCapture, SessionHealth } from "./projectMemory";
-import { isProjectChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
-import { sessionLink } from "../../contracts/conversations/message-reference";
+import {
+  isPermanentChatId,
+  isProjectChatSessionId,
+} from "../../contracts/cake-chats/cake-chat-identity";
+import { parseSessionLink, sessionLink } from "../../contracts/conversations/message-reference";
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
@@ -75,6 +78,13 @@ interface MemoryTextSearch {
 }
 
 /** A turn that the user started by opening a to-do instead of writing. */
+/** A turn that a session or subagent started, not the user. */
+export interface BackgroundTurn {
+  readonly receivedAt: number;
+  /** When the agent began to show its result in the chat. */
+  readonly shownAt?: number;
+}
+
 export interface OpenedTurn {
   readonly turnId: string;
   /** The to-do it is filed under now. A turn can also move to a topic. */
@@ -197,6 +207,20 @@ export class ChatMemoryStorage extends Context.Service<
       subject: ChatSubjectTarget,
     ) => Result<ChatSubject>;
     readonly openedTurns: (chatId: string) => Result<readonly OpenedTurn[]>;
+    readonly saveShownTurns: (
+      scope: ChatScope,
+      turnIds: readonly string[],
+      at: number,
+    ) => Result<void>;
+    /** Turns that sessions or subagents started, by turn ID. */
+    readonly backgroundTurns: (chatId: string) => Result<ReadonlyMap<string, BackgroundTurn>>;
+    /** Whether a turn showed what this agent sent since then. */
+    readonly wasShown: (agent: string, since: number) => Result<boolean>;
+    /** The to-dos of the agents whose messages these turns brought. */
+    readonly reportedTodos: (
+      scope: ChatScope,
+      turnIds: readonly string[],
+    ) => Result<readonly string[]>;
     /** Messages in a session that were nothing but a subagent's report, each with its turn. */
     readonly subagentReports: (sourceSessionId: string) => Result<readonly SavedReport[]>;
     /** Moves whole turns, with the replies saved so far. A topic left without messages is gone. */
@@ -337,7 +361,7 @@ export class ChatMemoryStorage extends Context.Service<
 >()("cake/services/storage/ChatMemoryStorage") {}
 
 export const CHAT_MEMORY_DATABASE = "chat-memory.sqlite";
-const version = 7;
+const version = 8;
 const topicMovesSchema = `CREATE TABLE IF NOT EXISTS pending_topic_moves(
   topic TEXT PRIMARY KEY, chat TEXT NOT NULL, todo TEXT NOT NULL
 ) STRICT;
@@ -348,6 +372,11 @@ CREATE INDEX IF NOT EXISTS converted_targets ON converted_topics(target);
 INSERT OR IGNORE INTO converted_topics SELECT topic,todo FROM pending_topic_moves JOIN subjects ON id=todo AND chat_id=chat;`;
 /** Version 3 added what the user opened, whose text in the session is only a prompt. */
 const openedTodoSchema = "ALTER TABLE turn_subjects ADD COLUMN opened_todo TEXT;";
+/** Version 8 added which background turns showed a result in the chat, and since when. */
+const shownTurnsSchema = `CREATE TABLE IF NOT EXISTS shown_turns (
+  chat_id TEXT NOT NULL, turn_id TEXT NOT NULL, created_at INTEGER NOT NULL,
+  PRIMARY KEY (chat_id, turn_id)
+) STRICT;`;
 /** Version 2 added these. Nothing that version 1 saved changes. */
 const agentMessageSchema = `
   CREATE TABLE agent_messages (
@@ -439,7 +468,7 @@ function openDatabase(path: string) {
     if (saved < version)
       db.exec(
         `BEGIN IMMEDIATE; ${saved === 0 ? schema : ""} ${saved < 2 ? agentMessageSchema : ""}
-         ${saved < 3 ? openedTodoSchema : ""} ${projectMemorySchema} ${topicMovesSchema} PRAGMA user_version = ${version}; COMMIT;`,
+         ${saved < 3 ? openedTodoSchema : ""} ${projectMemorySchema} ${topicMovesSchema} ${shownTurnsSchema} PRAGMA user_version = ${version}; COMMIT;`,
       );
     return db;
   } catch (error) {
@@ -951,6 +980,52 @@ function makeOperations(db: DatabaseSync) {
         );
         return decodeSubject({ ...empty, firstMessageAt: at, lastMessageAt: at, messageCount: 0 });
       }),
+    saveShownTurns({ chatId }: ChatScope, turnIds: readonly string[], at: number) {
+      db.prepare(
+        `INSERT INTO shown_turns SELECT ?, value, ? FROM json_each(?) WHERE true
+         ON CONFLICT(chat_id, turn_id) DO NOTHING`,
+      ).run(chatId, at, JSON.stringify(turnIds));
+    },
+    backgroundTurns(chatId: string): ReadonlyMap<string, BackgroundTurn> {
+      const turns = new Map<string, BackgroundTurn>();
+      for (const row of all(
+        `SELECT m.turn_id, m.agent, m.created_at, s.created_at AS shown_at
+         FROM agent_messages m LEFT JOIN shown_turns s
+           ON s.chat_id = m.chat_id AND s.turn_id = m.turn_id
+         WHERE m.chat_id = ? AND m.side_chat_id IS NULL AND m.direction = 'received'
+           AND m.turn_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM turn_subjects opened WHERE opened.chat_id = m.chat_id
+             AND opened.turn_id = m.turn_id AND opened.opened = 1)
+         ORDER BY m.created_at, m.id`,
+        chatId,
+      )) {
+        const turnId = String(row.turn_id);
+        const sender = parseSessionLink(String(row.agent))?.sessionId;
+        // Another permanent chat asks for the user, and a lookup is saved under the chat itself.
+        if (turns.has(turnId) || (sender && isPermanentChatId(sender))) continue;
+        turns.set(turnId, {
+          receivedAt: Number(row.created_at),
+          ...(row.shown_at === null ? null : { shownAt: Number(row.shown_at) }),
+        });
+      }
+      return turns;
+    },
+    wasShown: (agent: string, since: number) =>
+      db
+        .prepare(
+          `SELECT 1 FROM agent_messages m JOIN shown_turns s
+             ON s.chat_id = m.chat_id AND s.turn_id = m.turn_id
+           WHERE m.agent = ? AND m.direction = 'received' AND m.created_at >= ? LIMIT 1`,
+        )
+        .get(agent, since) !== undefined,
+    reportedTodos: (scope: ChatScope, turnIds: readonly string[]) =>
+      all(
+        `SELECT DISTINCT subject_id AS id FROM agent_messages
+         WHERE chat_id = ? AND side_chat_id IS ? AND direction = 'received' AND follows_turn = 0
+           AND turn_id IN (SELECT value FROM json_each(?))`,
+        ...inScope(scope),
+        JSON.stringify(turnIds),
+      ).map((row) => String(row.id)),
     openedTurns: (chatId: string): readonly OpenedTurn[] =>
       all(
         `SELECT t.turn_id AS turnId, t.opened_todo AS opened,
@@ -1526,6 +1601,10 @@ export const makeChatMemoryStorageLive = (
         placeTurn: (scope, turn, subject) =>
           writing(effect("placeTurn")(scope, turn, subject), () => [scope.chatId]),
         openedTurns: effect("openedTurns"),
+        saveShownTurns: effect("saveShownTurns"),
+        backgroundTurns: effect("backgroundTurns"),
+        wasShown: effect("wasShown"),
+        reportedTodos: effect("reportedTodos"),
         subagentReports: effect("subagentReports"),
         file: (scope, turnIds, subject) =>
           writing(effect("file")(scope, turnIds, subject), () => [scope.chatId]),

@@ -126,6 +126,7 @@ another session's baseline.
 | `messages`                                           | User and assistant text, and user comments. Never tool calls or automatic inputs             |
 | `agent_messages`                                     | What the chat's agent and other agents said to each other, with a link to the original       |
 | `subjects`                                           | Topics with their titles, and the IDs of to-dos. To-dos stay in their own storage            |
+| `shown_turns`                                        | Background turns that showed a result with `messages.show-result`, and since when            |
 | `turn_subjects`                                      | Where a turn was filed before it had messages, and what the user opened to start it          |
 | `sources`                                            | The ordinary sessions each chat or side chat ran on, their integration, and why started      |
 | `notes`                                              | What happened outside the main chat, for its agent and its transcript                        |
@@ -683,7 +684,7 @@ messages Cake sent there by itself. A card has the tool call ID and either the q
 its validated answer, or an artifact pointer. A message has its turn ID and its source: the
 subagent's ID, task, status, model and usage for a report, a title and link for an agent's
 update, the Workboard entries, or for a batch of updates where each one starts and ends in the
-message. A turn in which the agent called `messages.quiet` has a card with that call's ID. No card
+message. A turn in which the agent called `messages.show-result` has a card with that call's ID. No card
 has message text or an artifact payload. Pi sessions keep the same facts as custom entries
 in Pi history and have no file here. A permanent chat has one file for each such session it has
 run on. Artifact cleanup counts these sessions and pointers as

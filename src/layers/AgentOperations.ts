@@ -4,7 +4,7 @@ import {
 } from "../domain/conversations/session-read-operations";
 import {
   createMessageOperations,
-  quietTurnOperation,
+  createShowResultOperation,
 } from "../domain/conversations/cake-message-operations";
 import { createAutomationOperations } from "../domain/automations/cake-automation-operations";
 import { createAttachmentReferenceOperations } from "../domain/conversations/cake-attachment-operations";
@@ -275,7 +275,7 @@ export function coordinatorCakeOperations(
       ...(options.messageReferenceControl
         ? createMessageOperations(options.messageReferenceControl)
         : []),
-      quietTurnOperation,
+      ...(chatMemory ? [createShowResultOperation(chatMemory)] : []),
       ...(options.sessionReadControl
         ? createSessionReadOperations(options.sessionReadControl)
         : []),

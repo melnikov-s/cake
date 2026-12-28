@@ -5169,8 +5169,7 @@ const subagentReportsScenario: VisualCaptureScenario = {
         : state === "aborted-report"
           ? "Subagent aborted"
           : "Subagent complete";
-    // A failed subagent stays in the chat; the others are activity.
-    if (state !== "failed-report") await openAgentActivity(page);
+    await openAgentActivity(page);
     const report = page.getByRole("article", { name: heading, exact: true });
     const disclosure = report.getByRole("button", {
       name: "Planner workflow update",
@@ -5568,13 +5567,7 @@ const reportHeadersScenario: VisualCaptureScenario = {
         has: page.getByRole("button", { name: title, exact: true }),
       })
       .filter({ has: page.getByText(badge, { exact: true }) });
-    await expect(page.locator('[data-slot="subagent-report"]').first()).toBeVisible({
-      timeout: 20_000,
-    });
-    // Failed subagents stay in the chat; the others are activity.
-    const scroller = state.startsWith("failed")
-      ? page.locator('.transcript:not([data-slot="content-transition-outgoing"] *)')
-      : await openAgentActivity(page);
+    const scroller = await openAgentActivity(page);
     const disclosure = card.locator('[data-slot="response-disclosure"]');
     // A mounted tall card can have its header thousands of pixels outside the
     // viewport. Reveal the actual header with reader input, not DOM presence.
@@ -6966,11 +6959,7 @@ const sessionMessageVariantsScenario: VisualCaptureScenario = {
         "visual-capture-project",
         "How should agents capture Cake UI changes?",
       );
-    await page
-      .locator('[data-slot="session-message"]')
-      .first()
-      .waitFor({ state: "visible", timeout: 20_000 });
-    // The blocked report stays in the chat. The notice and the answers are activity, newest first.
+    // Reports, the notice and the answers are activity, newest first.
     const activity = await openAgentActivity(page);
     await expect(
       activity.getByRole("region", { name: "Notice about another session" }).first(),
@@ -7457,6 +7446,7 @@ const sessionUpdateSpacingScenario: VisualCaptureScenario = {
         .getByRole("button", { name: /^Open Project Chat for / })
         .first()
         .click();
+      await openAgentActivity(page);
       await expect(page.getByRole("status", { name: "Session results" })).toBeVisible();
       await page.getByRole("combobox", { name: "Message Project Chat", exact: true }).focus();
       await page.mouse.move(1, 1);
@@ -7551,6 +7541,8 @@ const sessionUpdateSpacingScenario: VisualCaptureScenario = {
           "false",
         );
         await page.getByRole("button", { name: "Close Workspace", exact: true }).click();
+        // Reading the to-do closed the sheet.
+        await openAgentActivity(page);
       }
       const link = batch.getByRole("link", { name: "Open session", exact: true }).nth(index);
       await expect(link).toHaveText("");
@@ -7589,7 +7581,7 @@ const sessionUpdateSpacingScenario: VisualCaptureScenario = {
     await page.waitForFunction(() => document.fonts.status === "loaded");
     await page.mouse.move(1, 1);
   },
-  region: (page) => page.locator(".transcript"),
+  region: (page) => page.locator("body"),
 };
 
 const compactSessionReportsScenario: VisualCaptureScenario = {
@@ -7641,19 +7633,12 @@ const compactSessionReportsScenario: VisualCaptureScenario = {
     await openAgentActivity(page);
     const cards = page.getByRole("region", { name: "Message from another session" });
     await expect(cards).toHaveCount(3);
-    // The blocked report stays in the chat; the finished ones are activity.
-    const activity = page.getByRole("region", { name: "Agent activity", exact: true });
-    await expect(
-      activity.getByRole("region", { name: "Message from another session" }),
-    ).toHaveCount(2);
-    const reports = compactUpdateFixtures.slice(0, 3).map((report, index) => ({
+    const reports = compactUpdateFixtures.slice(0, 3).map((report) => ({
       ...report,
-      blocked: index === 2,
       card: cards.filter({ has: page.getByRole("button", { name: report.title, exact: true }) }),
     }));
-    for (const { sessionId, title, card, blocked } of reports) {
-      // The open sheet covers the end of the chat.
-      await (blocked ? closeAgentActivity(page) : openAgentActivity(page));
+    for (const { sessionId, title, card } of reports) {
+      await openAgentActivity(page);
       await expect(card).not.toContainText(/Open source|Open session/);
       const disclosure = card.getByRole("button", { name: title, exact: true });
       await disclosure.click();
@@ -7677,8 +7662,7 @@ const compactSessionReportsScenario: VisualCaptureScenario = {
     // trailing edge (1a4dacc9).
     await expect(cards).toHaveCount(3);
     // By title: the list reuses its rows, so their order in the document can change on a collapse.
-    for (const { title, card, blocked } of reports) {
-      await (blocked ? closeAgentActivity(page) : openAgentActivity(page));
+    for (const { title, card } of reports) {
       if ((await card.getAttribute("data-state")) === "open")
         await card.getByRole("button", { name: title, exact: true }).click();
       await expect(card).toHaveAttribute("data-state", "closed");
@@ -7695,7 +7679,6 @@ const compactSessionReportsScenario: VisualCaptureScenario = {
           .getBoundingClientRect();
         const link = element.querySelector('a[aria-label="Open source"]')!.getBoundingClientRect();
         return {
-          inActivity: element.closest('[aria-label="Agent activity"]') !== null,
           titleRight: title.right,
           badgeLeft: badge.left,
           badgeRight: badge.right,
@@ -7709,8 +7692,7 @@ const compactSessionReportsScenario: VisualCaptureScenario = {
       expect(row.overflow).toBe(false);
       expect(row.titleRight).toBeLessThanOrEqual(row.linkLeft);
       expect(row.linkRight).toBeLessThanOrEqual(row.badgeLeft);
-      const first = geometry.find((other) => other.inActivity === row.inActivity)!;
-      expect(Math.abs(row.badgeRight - first.badgeRight)).toBeLessThanOrEqual(1);
+      expect(Math.abs(row.badgeRight - geometry[0]!.badgeRight)).toBeLessThanOrEqual(1);
     }
     await page.waitForFunction(() => document.fonts.status === "loaded");
     await page.mouse.move(1, 1);

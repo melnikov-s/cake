@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { clearCompletedProjectTodoSelection } from "../../utils/project-todo-selection";
+import { isRoutineMergeReview } from "../../contracts/worktrees/completion-review";
 import type { ProjectTodoContextReceipt } from "../../contracts/projects/project-todo-context";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { Clock, DateTime, Effect, Option, Schema } from "effect";
@@ -833,6 +834,27 @@ export function isCompletionReview(item: ProjectTodo) {
     Object.values(item.completionReviews ?? {}).includes(item.attentionRequestId),
   );
 }
+
+/** The user has the result in the chat, so Cake's own notice that the work finished is settled.
+ * Failures and what an agent or the user asked for stay. */
+export const settleShownResult = Effect.fn("ProjectTodos.settleShownResult")(function* (
+  scope: string,
+  id: string,
+) {
+  yield* change(scope, [id], (value) =>
+    Effect.succeed({
+      ...value,
+      items: value.items.map((item) =>
+        item.id === id &&
+        item.needsAttention &&
+        isCompletionReview(item) &&
+        isRoutineMergeReview(item.attentionReason ?? "")
+          ? commit(item, { needsAttention: false }, "agent")
+          : item,
+      ),
+    }),
+  );
+});
 
 interface DelegatedResult {
   readonly sessionId: string;

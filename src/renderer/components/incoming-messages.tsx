@@ -5,12 +5,12 @@ import { queuedPromptText } from "../lib/queued-prompts";
 import { textPreview } from "../lib/text-preview";
 import { crossSessionPresentation, sessionStatusBadge } from "../lib/cross-session-presentation";
 import { meaningfulSessionTitle } from "../lib/session-source-label";
-import { subagentReportBadge } from "../lib/subagent-report-presentation";
+import { subagentBlockedBadge, subagentReportBadge } from "../lib/subagent-report-presentation";
 import { shortId } from "../../contracts/project-sessions/session-reference";
 import { sessionNotificationEntries } from "../../contracts/cake-chats/session-digest-reminder";
 import { subagentTaskTitle } from "../../contracts/subagents/subagent-presentation";
 import { isRoutineUpdate, type AgentActivityEntry } from "../../utils/agent-activity";
-import { AgentActivityList, quietTurnTitle } from "./agent-activity";
+import { AgentActivityList, backgroundTurnTitle } from "./agent-activity";
 import { IncomingPrompts } from "./queued-prompts";
 import { ComposerCap } from "./ui/composer-cap";
 import { ScheduledRows } from "./scheduled-prompts";
@@ -18,11 +18,13 @@ import { ClockIcon, InboxIcon } from "./ui/icons";
 import { InsetDisclosures, type InsetDisclosureSection } from "./ui/inset-disclosures";
 
 /** What the pill says about the newest activity while nothing waits. */
-function latestActivity(entry: AgentActivityEntry): string {
-  if (entry.kind === "turn") return quietTurnTitle(entry);
+function latestActivity(entry: AgentActivityEntry, chatId: string): string {
+  if (entry.kind === "turn") return backgroundTurnTitle(entry);
   const [part] = entry.parts;
   if (part?.kind === "context") {
-    const update = sessionNotificationEntries(part.text).find(isRoutineUpdate);
+    const update = sessionNotificationEntries(part.text).find((update) =>
+      isRoutineUpdate(update, chatId),
+    );
     return update
       ? [update.title, update.status && sessionStatusBadge(update.status).label]
           .filter(Boolean)
@@ -30,7 +32,10 @@ function latestActivity(entry: AgentActivityEntry): string {
       : part.title;
   }
   if (part?.kind !== "text") return "Background work";
-  if (part.agentSource) return part.agentSource.title;
+  if (part.agentSource)
+    return [part.agentSource.title, part.agentSource.blocked && subagentBlockedBadge.label]
+      .filter(Boolean)
+      .join(" · ");
   if (part.subagentReport)
     return `${subagentTaskTitle(part.subagentReport.task)} · ${subagentReportBadge(part.subagentReport).label}`;
   if (!part.crossSession) return "Message";
@@ -57,7 +62,7 @@ function agentActivitySection(
   const title = next
     ? textPreview(labelComposerReferences(queuedPromptText(next))) ||
       `${next.attachments.length} attachment${next.attachments.length === 1 ? "" : "s"}`
-    : textPreview(labelComposerReferences(latestActivity(latest!)));
+    : textPreview(labelComposerReferences(latestActivity(latest!, store.id)));
   const label = next ? "Messages from other sessions" : "Agent activity";
   const name = next
     ? `${count} message${count === 1 ? "" : "s"} from other sessions`

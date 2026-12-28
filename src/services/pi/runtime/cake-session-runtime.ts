@@ -7,6 +7,7 @@ import {
 import type { ForkContinuation } from "../../storage/SessionBindingStorage";
 import type { IntegrationHost } from "../../../integration-sdk";
 import { createSubagentParentTool } from "../subagent-parent-tool";
+import type { ParentMessage } from "../../../contracts/conversations/agent-update";
 import { retiredSessionModel } from "./retired-session-model";
 import type { InternalInput } from "../../../contracts/conversations/internal-input";
 import {
@@ -214,7 +215,7 @@ export interface CakeSessionRuntimeOptions {
   isolatedSystemPrompt?: string;
   /** Explicit SDK tools available only to this runtime. */
   customTools?: ToolDefinition[];
-  messageParent?: (text: string) => Promise<void>;
+  messageParent?: (message: ParentMessage) => Promise<void>;
   /** Offers the `cake` tool only once something was shared for it to read. */
   hasSharedInputs?(): Promise<boolean>;
   integrationHost?: IntegrationHost;
