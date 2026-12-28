@@ -18,6 +18,10 @@ const turnText = (entry: AgentActivityEntry) =>
     .flatMap((part) => (part.kind === "text" && part.text.trim() ? [part.text] : []))
     .join("\n\n");
 
+/** Its own words, because a phone shows no preview beside a title. */
+export const quietTurnTitle = (entry: AgentActivityEntry) =>
+  markdownSummary(turnText(entry)) ?? "Background work";
+
 function EntryItems({
   entry,
   behavior,
@@ -51,7 +55,7 @@ const QuietTurn = observer(function QuietTurn({
   return (
     <SessionMessage
       label="Quiet turn"
-      title={text ? "Progress update" : "Background work"}
+      title={quietTurnTitle(entry)}
       preview={text || undefined}
       {...behavior.store.transcriptInteraction.disclosure(entry.id)}
     >
@@ -121,6 +125,3 @@ export const AgentActivityList = observer(function AgentActivityList({
     </ConversationMarkdownProvider>
   );
 });
-
-/** The summary of a quiet turn, for the pill. */
-export const quietTurnSummary = (entry: AgentActivityEntry) => markdownSummary(turnText(entry));

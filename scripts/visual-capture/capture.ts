@@ -102,7 +102,10 @@ export async function captureVisual(
       else if (browserScenario.name === messageTriggersScenario.name)
         await seedMessageTriggers(paths, options.state);
       else if (sharedScenario(browserScenario.name))
-        disposeScenario = await sharedScenario(browserScenario.name)!.seed(paths, options.theme);
+        disposeScenario = await sharedScenario(browserScenario.name)!.seed(
+          { ...paths, home: paths.cakeHome },
+          options.theme,
+        );
       else await seedBrowserVisual(paths, ["tools", "artifact"].includes(options.state));
       if (browserScenario.name === browserPlanUsageScenario.name) await seedPlanUsage(paths);
       const png = await captureBrowserPage(repositoryRoot, paths, options, browserScenario.name);

@@ -9,6 +9,7 @@ import { parseSessionLink } from "../contracts/conversations/message-reference";
 import { isPassiveNoticePartId } from "../contracts/conversations/passive-notice";
 import { quietTurnCommand } from "../contracts/conversations/quiet-turn";
 import type { UiPart } from "../contracts/conversations/session-contract";
+import { shortId } from "../contracts/project-sessions/session-reference";
 import { parseSubagentLink } from "../contracts/subagents/subagent-reference";
 import { updateBatchTitle } from "../contracts/conversations/update-batch";
 
@@ -126,6 +127,24 @@ function turnsOf(parts: readonly UiPart[]) {
   return turns;
 }
 
+/**
+ * Pi's history has a tool row before a report whose start it does not contain. The report says the
+ * same. With the start on another loaded page, the row completes that start's work log instead.
+ */
+function repeatsReport(part: UiPart, next: UiPart | undefined, parts: readonly UiPart[]) {
+  if (part.kind !== "tool" || part.command !== "subagents.completion") return false;
+  const report =
+    next?.kind === "text" || next?.kind === "context" ? next.subagentReport : undefined;
+  if (!report || report.status === "error") return false;
+  const names = [report.handleId, JSON.stringify(shortId(report.handleId))];
+  return !parts.some(
+    (candidate) =>
+      candidate.kind === "tool" &&
+      candidate.command === "subagents.start" &&
+      names.some((name) => candidate.input.includes(name) || candidate.output?.includes(name)),
+  );
+}
+
 /** Text and work of the agent itself; what it published for the user stays in the chat. */
 function isTurnOutput(part: UiPart) {
   switch (part.kind) {
@@ -158,7 +177,8 @@ export function splitAgentActivity(
         : [],
     ),
   );
-  for (const turn of turnsOf(parts)) {
+  const rows = parts.filter((part, index) => !repeatsReport(part, parts[index + 1], parts));
+  for (const turn of turnsOf(rows)) {
     // A reply can also cover a message the user sent while the agent was working.
     const answersUser = turn.parts.some(
       (part) => part.kind === "text" && part.responseToTurnIds?.some((id) => userTurnIds.has(id)),

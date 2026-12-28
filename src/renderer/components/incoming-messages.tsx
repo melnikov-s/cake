@@ -10,7 +10,7 @@ import { shortId } from "../../contracts/project-sessions/session-reference";
 import { sessionNotificationEntries } from "../../contracts/cake-chats/session-digest-reminder";
 import { subagentTaskTitle } from "../../contracts/subagents/subagent-presentation";
 import { isRoutineUpdate, type AgentActivityEntry } from "../../utils/agent-activity";
-import { AgentActivityList, quietTurnSummary } from "./agent-activity";
+import { AgentActivityList, quietTurnTitle } from "./agent-activity";
 import { IncomingPrompts } from "./queued-prompts";
 import { ComposerCap } from "./ui/composer-cap";
 import { ScheduledRows } from "./scheduled-prompts";
@@ -19,7 +19,7 @@ import { InsetDisclosures, type InsetDisclosureSection } from "./ui/inset-disclo
 
 /** What the pill says about the newest activity while nothing waits. */
 function latestActivity(entry: AgentActivityEntry): string {
-  if (entry.kind === "turn") return quietTurnSummary(entry) ?? "Background work";
+  if (entry.kind === "turn") return quietTurnTitle(entry);
   const [part] = entry.parts;
   if (part?.kind === "context") {
     const update = sessionNotificationEntries(part.text).find(isRoutineUpdate);

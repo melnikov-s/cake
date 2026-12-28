@@ -73,7 +73,9 @@ it("shows restored reports and quiet turns only in the pill, newest first, with 
   const rows = sheet().getAllByRole("listitem");
   expect(rows).toHaveLength(3);
   expect(within(rows[0]!).getByRole("button", { name: "Session completed" })).toBeDefined();
-  const recap = within(rows[1]!).getByRole("button", { name: "Progress update" });
+  const recap = within(rows[1]!).getByRole("button", {
+    name: "Two workers are still running.",
+  });
   await view.user.click(recap);
   expect(within(rows[1]!).getAllByText("Two workers are still running.").length).toBeGreaterThan(0);
   await view.user.click(within(rows[2]!).getByRole("button", { name: /^Compare Godot/ }));

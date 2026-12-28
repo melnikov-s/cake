@@ -3,6 +3,7 @@ import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-cha
 import { formatSessionDigestReminder } from "../../../src/contracts/cake-chats/session-digest-reminder";
 import { formatCrossSessionReportText } from "../../../src/contracts/conversations/cross-session-message";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
+import { shortId } from "../../../src/contracts/project-sessions/session-reference";
 import { splitAgentActivity } from "../../../src/utils/agent-activity";
 import { researchOrigin } from "../../fixtures/subagent-report";
 
@@ -99,6 +100,31 @@ describe("messages from agents", () => {
       chat: ["question", "answer"],
       activity: [["report"]],
     });
+  });
+
+  describe("the tool row before a report whose start is not loaded", () => {
+    const completion = tool("completion", { command: "subagents.completion" });
+    const start = (output: string) => tool("start", { command: "subagents.start", output });
+
+    it("goes away with the routine report that repeats it", () => {
+      expect(split([text("question"), answer("answer"), completion, report])).toEqual({
+        chat: ["question", "answer"],
+        activity: [["report"]],
+      });
+    });
+
+    it("stays with a failed report", () => {
+      const failed = text("report", { subagentReport: { ...researchOrigin, status: "error" } });
+      expect(split([completion, failed]).chat).toEqual(["completion", "report"]);
+    });
+
+    it.each([researchOrigin.handleId, shortId(researchOrigin.handleId)])(
+      "stays when it completes a loaded start (%s)",
+      (handleId) => {
+        const parts = [start(JSON.stringify({ handleId })), completion, report];
+        expect(split(parts).chat).toEqual(["start", "completion"]);
+      },
+    );
   });
 
   it.each<[string, TextPart, string?]>([

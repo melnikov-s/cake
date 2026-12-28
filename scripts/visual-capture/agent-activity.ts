@@ -59,51 +59,55 @@ export function createAgentActivityScenario(base: VisualCaptureScenario): Visual
     states,
     async seed(paths, theme) {
       const close = await base.seed(paths, theme);
-      await seedPermanentChat(paths.cakeHome, [
-        asked("Speed up the checkout page. Start with the price lookup.", 1),
-        replied(
-          "I started two sessions: one batches the price lookup, the other checks every caller. I'll tell you when the page is faster.",
-          2,
-        ),
-        subagentReport(
-          3,
-          "Find every caller of the price lookup",
-          "Six files call it, all of them in the basket.\n\n- `loadPrices` runs once per row.\n- The [checkout notes](https://example.com/checkout) describe the batch endpoint.",
-        ),
-        ...toolCalled("quiet-1", "cake", { command: "messages.quiet" }, "quiet: true", 4, {
-          details: { command: "messages.quiet", result: { quiet: true } },
-        }),
-        replied(
-          "The caller audit is done. The batching session has the list and is still working.",
-          5,
-        ),
-        sessionReport(
-          1,
-          "Batch the price lookup",
-          "completed",
-          "All six callers use the batch endpoint. The tests pass.",
-        ),
-        ...toolCalled("quiet-2", "cake", { command: "messages.quiet" }, "quiet: true", 12, {
-          details: { command: "messages.quiet", result: { quiet: true } },
-        }),
-        replied("Batching is finished. I asked for a review before it lands.", 13),
-        sessionReport(
-          2,
-          "Keep old prices visible",
-          "blocked",
-          "Old prices can stay for one second or until the new ones arrive. Which one should it be?",
-        ),
-        replied(
-          "The checkout page now loads prices in one request. One decision is left: should old prices stay for one second, or until the new ones arrive?",
-          21,
-        ),
-        sessionReport(
-          3,
-          "Review the batched lookup",
-          "completed",
-          "No findings. The change is ready.",
-        ),
-      ]);
+      await seedPermanentChat(
+        paths.cakeHome,
+        [
+          asked("Speed up the checkout page. Start with the price lookup.", 1),
+          replied(
+            "I started two sessions: one batches the price lookup, the other checks every caller. I'll tell you when the page is faster.",
+            2,
+          ),
+          subagentReport(
+            3,
+            "Find every caller of the price lookup",
+            "Six files call it, all of them in the basket.\n\n- `loadPrices` runs once per row.\n- The [checkout notes](https://example.com/checkout) describe the batch endpoint.",
+          ),
+          ...toolCalled("quiet-1", "cake", { command: "messages.quiet" }, "quiet: true", 4, {
+            details: { command: "messages.quiet", result: { quiet: true } },
+          }),
+          replied(
+            "The caller audit is done. The batching session has the list and is still working.",
+            5,
+          ),
+          sessionReport(
+            1,
+            "Batch the price lookup",
+            "completed",
+            "All six callers use the batch endpoint. The tests pass.",
+          ),
+          ...toolCalled("quiet-2", "cake", { command: "messages.quiet" }, "quiet: true", 12, {
+            details: { command: "messages.quiet", result: { quiet: true } },
+          }),
+          replied("Batching is finished. I asked for a review before it lands.", 13),
+          sessionReport(
+            2,
+            "Keep old prices visible",
+            "blocked",
+            "Old prices can stay for one second or until the new ones arrive. Which one should it be?",
+          ),
+          replied(
+            "The checkout page now loads prices in one request. One decision is left: should old prices stay for one second, or until the new ones arrive?",
+            21,
+          ),
+          sessionReport(
+            3,
+            "Review the batched lookup",
+            "completed",
+            "No findings. The change is ready.",
+          ),
+        ],
+        { home: paths.home },
+      );
       return close;
     },
     async prepare(page, state) {
@@ -118,6 +122,7 @@ export function createAgentActivityScenario(base: VisualCaptureScenario): Visual
       await expect(
         transcript.getByText(/The caller audit is done|Batching is finished/),
       ).toHaveCount(0);
+      await expect(transcript.getByRole("button", { name: /Work log/ })).toHaveCount(0);
       const pill = page.getByRole("button", { name: /^Agent activity: Review the batched lookup/ });
       await expect(pill).toBeVisible();
       if (state !== "default") {

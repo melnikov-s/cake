@@ -184,8 +184,15 @@ export function createIncomingMessagesScenario(base: VisualCaptureScenario): Vis
       if (state === "list") {
         await messages.click();
         await expect(
-          page.getByRole("region", { name: "Messages from other sessions" }).getByRole("listitem"),
+          page
+            .getByRole("region", { name: "Messages from other sessions" })
+            .getByRole("list", { name: "Waiting messages" })
+            .getByRole("listitem"),
         ).toHaveCount(2);
+        // The report that started this turn is history, below the waiting ones.
+        await expect(
+          page.getByRole("list", { name: "Agent activity" }).getByRole("listitem"),
+        ).toHaveCount(1);
       }
       const edges = await page.locator(".workbench-composer").evaluate((element) => {
         const bar = element

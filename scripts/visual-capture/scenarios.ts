@@ -126,6 +126,8 @@ import { makeTaskInputStorageLive } from "../../src/services/storage/TaskInputSt
 
 interface ScenarioFixturePaths {
   readonly cakeHome: string;
+  /** The home folder of the app, if it is not this process's own. */
+  readonly home?: string;
   readonly project: string;
   readonly userData: string;
 }
@@ -4689,6 +4691,7 @@ const cakeChatScenario: VisualCaptureScenario = {
         "Will I still see my original conversation history?",
         "Yes. Your original messages and replies remain visible here. Topics help the model find relevant originals after the active context resets.",
       ]),
+      { home: paths.home },
     );
   },
   async prepare(page, state) {
