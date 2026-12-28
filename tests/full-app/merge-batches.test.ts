@@ -714,6 +714,12 @@ it(
       Beta: [commit("beta", "beta")],
     });
     expect(await project.queue()).toMatch(/starts in (?:2[89]|30) min/);
+    const [facts] = await project.ask(cakeCall("worktrees.mergeQueue"));
+    expect(JSON.parse(facts!), "Project Chat sees what the user sees").toMatchObject({
+      batchStart: "automatic",
+      decides: true,
+      sessions: [{ title: "Alpha work" }, { title: "Beta work" }],
+    });
     const view = await project.openQueue();
     view.getByRole("button", { name: "Alpha work" });
     view.getByRole("button", { name: "Beta work" });

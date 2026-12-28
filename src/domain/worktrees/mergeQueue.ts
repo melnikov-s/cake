@@ -300,7 +300,7 @@ export const cameBackUnchanged = Effect.fn("MergeQueue.cameBackUnchanged")(funct
  * who decided this may send the same commit back again.
  */
 export const giveBack = Effect.fn("MergeQueue.giveBack")(function* (
-  { request, record, projectPath }: Member,
+  { request, record, projectPath }: Pick<Member, "request" | "record" | "projectPath">,
   problem: string,
   evidence: string,
   cause: Omit<MergeReturn, "at">,
@@ -476,7 +476,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
     updateBatch(repository, (state) => ({
       ...state,
       running: {
-        ...Struct.pick(state.running ?? {}, ["stoppedBy"]),
+        ...(state.running?.stoppedBy ? { stoppedBy: state.running.stoppedBy } : null),
         batchId,
         requestIds: ids,
         activity,

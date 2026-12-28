@@ -46,7 +46,7 @@ it("echoes Sessions search input before recursive filtering and only publishes t
   );
   const input = screen.getByRole<HTMLInputElement>("searchbox", { name: "Search sessions" });
   const initialRows = store
-    .rowGroups("/project", () => true)
+    .rowGroups("/project", () => ({ autoMerge: true, mergeQueue: false }))
     .flatMap(({ active }) => active.flatMap(({ rows }) => rows.map(({ node }) => node.key)));
   rows.mockClear();
 
@@ -77,7 +77,7 @@ it("echoes Sessions search input before recursive filtering and only publishes t
   expect(store.query("/project")).toBe("");
   expect(
     store
-      .rowGroups("/project", () => true)
+      .rowGroups("/project", () => ({ autoMerge: true, mergeQueue: false }))
       .flatMap(({ active }) => active.flatMap(({ rows }) => rows.map(({ node }) => node.key))),
   ).toEqual(initialRows);
 });

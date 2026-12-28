@@ -105,6 +105,7 @@ import { ArtifactStorage } from "../../services/storage/ArtifactStorage";
 import { MessageBoardStorage } from "../../services/storage/MessageBoardStorage";
 import { RuntimeRecoveryStorage } from "../../services/storage/RuntimeRecoveryStorage";
 import { resolutionNamespace } from "./projectSessionResolution";
+import { MergeQueueStorage } from "../../services/storage/MergeQueueStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import {
   familyMember,
@@ -195,6 +196,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
   const recoveryStorage = yield* Effect.serviceOption(RuntimeRecoveryStorage);
   const landingCoordinator = yield* Effect.serviceOption(WorktreeLandingCoordinator);
   const landingAgent = yield* Effect.serviceOption(WorktreeLandingAgent);
+  const mergeQueueStorage = yield* Effect.serviceOption(MergeQueueStorage);
   const landingCompletion = yield* Effect.serviceOption(WorktreeLandingCompletion);
   const configuration = yield* ProjectSessionConfiguration;
   const runtimeHost = yield* ProjectSessionRuntimeHost;
@@ -1094,12 +1096,14 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
         !sideChatSessionId &&
         projectSettings?.worktreeLanding !== "pull-request" &&
         Option.isSome(landingCoordinator) &&
-        Option.isSome(landingAgent)
+        Option.isSome(landingAgent) &&
+        Option.isSome(mergeQueueStorage)
           ? makeMergeQueueControl({ sessionId, projectPath: location.projectPath }, (effect) =>
               run(
                 effect.pipe(
                   Effect.provideService(WorktreeLandingCoordinator, landingCoordinator.value),
                   Effect.provideService(WorktreeLandingAgent, landingAgent.value),
+                  Effect.provideService(MergeQueueStorage, mergeQueueStorage.value),
                 ),
               ),
             )

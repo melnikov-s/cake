@@ -397,7 +397,7 @@ describe("delegated sessions without a next step", () => {
                       problem: { summary: "Check fails on main", detail: "One test failed." },
                     },
                   }
-                : { running: { requestIds, activity: "checking" as const } },
+                : { running: { batchId: "batch", requestIds, activity: "checking" as const } },
             ],
           ]),
         }));

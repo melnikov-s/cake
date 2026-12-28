@@ -21,6 +21,7 @@ import { SubagentRpc } from "../protocol/SubagentRpc";
 import { DiscussionRpc } from "../protocol/DiscussionRpc";
 import { CakeChatRpc } from "../protocol/CakeChatRpc";
 import { IntegrationPluginsRpc } from "../protocol/IntegrationPluginsRpc";
+import { ManagedWorktreeRpc } from "../protocol/ManagedWorktreeRpc";
 import { ProjectSessionRpc } from "../protocol/ProjectSessionRpc";
 import { ProjectTodoRpc } from "../protocol/ProjectTodoRpc";
 import { applicationStateHandlers } from "./ApplicationStateHandlers";
@@ -57,6 +58,7 @@ export const makeBackendRpcHandlersLive = (
     CakeChatRpc,
     ProjectTodoRpc,
     IntegrationPluginsRpc,
+    ManagedWorktreeRpc,
     ProjectSessionRpc,
   );
   const separateTags = [...separateGroups.requests.values()].map((rpc) => rpc._tag);
@@ -70,7 +72,6 @@ export const makeBackendRpcHandlersLive = (
     ...filesystemHandlers,
     ...attachmentUploadHandlers,
     ...terminalHandlers,
-    ...managedWorktreeHandlers,
     ...applicationStateHandlers,
     ...artifactHandlers,
     ...interviewHandlers,
@@ -94,6 +95,7 @@ export const makeBackendRpcHandlersLive = (
     IntegrationPluginsRpc.middleware(RendererConnectionMiddleware).toLayer(
       integrationPluginsHandlers,
     ),
+    ManagedWorktreeRpc.middleware(RendererConnectionMiddleware).toLayer(managedWorktreeHandlers),
     ProjectSessionRpc.middleware(RendererConnectionMiddleware).toLayer(projectSessionHandlers),
     ProjectTodoRpc.middleware(RendererConnectionMiddleware).toLayer(projectTodoHandlers),
     DiscussionRpc.middleware(RendererConnectionMiddleware).toLayer(discussionHandlers),

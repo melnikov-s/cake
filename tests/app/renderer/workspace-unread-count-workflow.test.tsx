@@ -250,7 +250,7 @@ describe("Workspace Sessions unread count", () => {
     });
     expect(
       navigator
-        .rowGroups(navigatorProjectPath, () => true)
+        .rowGroups(navigatorProjectPath, () => ({ autoMerge: true, mergeQueue: false }))
         .flatMap((group) => group.active.flatMap((section) => section.rows)),
     ).toHaveLength(0);
     expectCounts(100, 100);

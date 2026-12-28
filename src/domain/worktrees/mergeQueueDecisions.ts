@@ -16,6 +16,7 @@ import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
 import {
   WorktreeLandingCoordinator,
   type BatchSelection,
+  type WorktreeLandingCoordinatorState,
 } from "../../services/worktrees/WorktreeLandingCoordinator";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { setEnabled, whileSwitchHeld } from "./autoMergeReadiness";
@@ -51,7 +52,8 @@ export const refuse = (message: string) =>
 export const asRefusal = Effect.mapError((error: { readonly message: string }) =>
   refuse(error.message),
 );
-const originOf = ({ by }: MergeQueueDecider) => (by === "user" ? "user" : "agent");
+const originOf = ({ by }: MergeQueueDecider) =>
+  by === "user" ? ("user" as const) : ("agent" as const);
 
 /** Asked on every call, so taking a role away works at once. */
 export const authorize = Effect.fn("MergeQueue.authorize")(function* (decider: MergeQueueDecider) {
@@ -239,7 +241,7 @@ export const stopBatch = Effect.fn("MergeQueue.stopBatch")(function* (decider: M
   );
   const stop = SubscriptionRef.modify(
     coordination,
-    (state): readonly [string | undefined, typeof state] => {
+    (state): readonly [string | undefined, WorktreeLandingCoordinatorState] => {
       const batch = state.mergeBatches?.get(repository);
       if (!batch?.running && !batch?.selected && !batch?.startNow)
         return ["no batch is running", state];

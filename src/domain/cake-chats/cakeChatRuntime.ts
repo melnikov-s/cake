@@ -97,6 +97,7 @@ import {
   CakeChatConfiguration,
   type CakeChatRuntimeConfiguration,
 } from "../../services/cake-chats/CakeChatConfiguration";
+import { MergeQueueStorage } from "../../services/storage/MergeQueueStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { SessionCoordination } from "../../services/session-catalogs/SessionCoordination";
 import * as sessionFamilyAdmission from "../session-families/sessionFamilyAdmission";
@@ -379,6 +380,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
   );
   const landingCoordinator = yield* Effect.serviceOption(WorktreeLandingCoordinator);
   const landingAgent = yield* Effect.serviceOption(WorktreeLandingAgent);
+  const mergeQueueStorage = yield* Effect.serviceOption(MergeQueueStorage);
   const landingCompletion = yield* Effect.serviceOption(WorktreeLandingCompletion);
   const chatConfiguration = yield* Effect.serviceOption(CakeChatConfiguration);
   const todoReports = yield* Effect.serviceOption(ProjectTodoReports);
@@ -866,7 +868,10 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
             : undefined,
       },
       mergeQueueControl:
-        owningProjectChat && Option.isSome(landingCoordinator) && Option.isSome(landingAgent)
+        owningProjectChat &&
+        Option.isSome(landingCoordinator) &&
+        Option.isSome(landingAgent) &&
+        Option.isSome(mergeQueueStorage)
           ? makeMergeQueueControl(
               { sessionId: target.sessionId, projectPath: owningProjectChat.path },
               (effect) =>
@@ -874,6 +879,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                   effect.pipe(
                     Effect.provideService(WorktreeLandingCoordinator, landingCoordinator.value),
                     Effect.provideService(WorktreeLandingAgent, landingAgent.value),
+                    Effect.provideService(MergeQueueStorage, mergeQueueStorage.value),
                   ),
                 ),
             )
