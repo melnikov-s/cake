@@ -23,12 +23,12 @@ const readStack = `(() => {
   try { return new Error().stack } finally { Error.stackTraceLimit = limit }
 })()`;
 
-/** Without Cake's own directory, and without lines that name any other. */
-const withoutPaths = (/** @type {string} */ stack) =>
+/** Only code of Cake, its packages and Node: evaluated code and other files are never written down. */
+const ownCode = (/** @type {string} */ stack) =>
   stack
     .split("\n")
     .map((line) => line.replace("file://", "").replace(root, ""))
-    .filter((line) => !/[\s(]\//.test(line))
+    .filter((line) => /[\s(](?:(?:out|src|node_modules)\/|node:)/.test(line))
     .join("\n");
 
 /**
@@ -43,7 +43,7 @@ async function lookAtMainThread() {
       expression: readStack,
       returnByValue: true,
     });
-    return withoutPaths(String(result.value));
+    return ownCode(String(result.value));
   } catch {
     return "";
   } finally {

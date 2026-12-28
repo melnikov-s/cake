@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, get } from "node:http";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
@@ -399,7 +399,13 @@ it.live(
       const { stateDirectory, notices, logs, provide } = yield* profile();
       const { report, evidence } = yield* Effect.gen(function* () {
         yield* Effect.sleep("1500 millis");
-        yield* Effect.sync(() => block(4_500));
+        const written = yield* Effect.sync(() => {
+          block(4_500);
+          return readFileSync(join(stateDirectory, "unfinished-freeze.json"), "utf8");
+        });
+        expect(written).toContain("out/main/planted.js");
+        expect(written).not.toMatch(/ResourceMonitors|tests\/|anonymous/);
+        expect(written).not.toContain(process.cwd());
         yield* Effect.sleep("2500 millis");
         yield* checkResourceUse(monitorOptions());
         const incidents = yield* ResourceIncidents;
