@@ -54,6 +54,12 @@ it.each([
   ["before-restart", "is unfinished until Cake quits"],
   ["restarted", "is finished, but no longer ready, after a restart of Cake"],
   ["served", "is finished once Claude Code has ended a server at its time limit"],
+  ["unsaid", "goes on in a late turn also if Claude Code doesn't tell its state"],
+  [
+    "silent",
+    "fails visibly, and never lands, if nothing tells whether a turn follows a time limit",
+  ],
+  ["vanished", "fails visibly, and never lands, if its server is gone without a word"],
   ["cut", "takes no turn if it is stopped between the end of its server and that turn"],
   ["unheard", "takes no turn then either if Claude Code doesn't answer the Stop"],
   ["halted", "is stopped by the user together with its command"],

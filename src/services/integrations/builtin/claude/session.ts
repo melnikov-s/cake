@@ -204,6 +204,12 @@ const cancelAll = (query: Query) => {
   return interrupt({ cancelQueued: true });
 };
 
+const unclear = {
+  title: "Cake can’t tell whether Claude goes on",
+  detail:
+    "Something in the background ended, and this Claude Code doesn’t say whether Claude will continue. Send a message to continue.",
+};
+
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Why a turn did not succeed. */
@@ -260,8 +266,13 @@ export class ClaudeSession implements IntegrationSession {
   /** So is anything else in the background, such as a shell command. */
   #backgroundCommands = false;
   #backgroundTasks: readonly BackgroundTask[] = [];
-  /** Something in the background ended, and Claude can still get a turn to read its report. */
-  #unreadReport = false;
+  /**
+   * Something in the background ended, and Claude can still get a turn to read its report. It is
+   * unclear whether it does if the task was stopped or left without a report.
+   */
+  #unreadReport: "expected" | "unclear" | undefined;
+  /** The user stops what runs in the background. */
+  #halting = false;
   /** Something runs in the background or did, and Claude Code can still go on with a turn. */
   #goesOn = false;
   /** What Claude Code last said it is doing. It is idle only once no turn follows by itself. */
@@ -795,7 +806,7 @@ export class ClaudeSession implements IntegrationSession {
     this.#backgroundAgents = false;
     this.#backgroundCommands = false;
     this.#backgroundTasks = [];
-    this.#unreadReport = false;
+    this.#unreadReport = undefined;
     this.#goesOn = false;
     this.#programState = undefined;
     if (this.#live === live) this.#live = undefined;
@@ -861,7 +872,7 @@ export class ClaudeSession implements IntegrationSession {
       case "stream_event": {
         if (message.parent_tool_use_id) return;
         this.#working();
-        if (message.event.type === "message_start") this.#unreadReport = false;
+        if (message.event.type === "message_start") this.#unreadReport = undefined;
         const part = this.#conversation.stream(message.event);
         if (part) this.#showSoon(part);
         return;
@@ -948,7 +959,7 @@ export class ClaudeSession implements IntegrationSession {
     switch (message.subtype) {
       case "init":
         this.#tellsReads = message.capabilities?.includes("msg_lifecycle_v1") === true;
-        this.#unreadReport = false;
+        this.#unreadReport = undefined;
         if (this.#unread().length) this.#publish();
         // The start of every turn. The model can take a while to say its first word.
         return this.#working();
@@ -961,7 +972,12 @@ export class ClaudeSession implements IntegrationSession {
       case "background_tasks_changed": {
         // Always the complete list. A command can run for as long as the session does.
         const tasks = message.tasks.filter(({ ambient }) => !ambient);
+        const left = this.#backgroundTasks.some(
+          ({ task_id: id }) => !tasks.some(({ task_id }) => task_id === id),
+        );
         this.#backgroundTasks = tasks;
+        // Only its state could tell that no turn follows.
+        if (left && !this.#programState) this.#unreadReport ??= "unclear";
         const agents = tasks.some(({ task_type }) => agentTasks.has(task_type));
         const commands = tasks.some(({ task_type }) => !agentTasks.has(task_type));
         const same = agents === this.#backgroundAgents && commands === this.#backgroundCommands;
@@ -974,12 +990,12 @@ export class ClaudeSession implements IntegrationSession {
       case "session_state_changed":
         this.#programState = message.state;
         // It never says so between a report and the turn that reads it.
-        if (message.state === "idle") this.#unreadReport = false;
+        if (message.state === "idle") this.#unreadReport = undefined;
         return void this.#noteOver();
       case "task_notification":
-        // Without its state, nothing would tell that no turn follows a task that was stopped.
-        if (!message.ambient && (message.status !== "stopped" || this.#programState))
-          this.#unreadReport = true;
+        if (message.ambient) return;
+        if (message.status !== "stopped") this.#unreadReport = "expected";
+        else this.#unreadReport ??= "unclear";
         return;
       case "task_progress":
         // The steps of an agent in the background reach Cake in no other way.
@@ -1001,16 +1017,25 @@ export class ClaudeSession implements IntegrationSession {
     if (
       !this.#goesOn ||
       this.#backgroundTasks.length ||
-      this.#unreadReport ||
+      this.#unreadReport === "expected" ||
       this.#active.size ||
       this.#autonomous ||
-      // A version that doesn't tell its state has nothing more to say after a turn.
-      (this.#programState !== undefined && this.#programState !== "idle")
+      this.#halting ||
+      (this.#programState && (this.#unreadReport || this.#programState !== "idle"))
     )
       return false;
+    if (this.#unreadReport) this.#doubt();
     this.#goesOn = false;
     this.#publish();
     return true;
+  }
+
+  /** Claude Code never told its state, so a task must not count as done on a guess. */
+  #doubt() {
+    this.#unreadReport = undefined;
+    const message = `${unclear.title}. ${unclear.detail}`;
+    this.#conversation.notice({ id: randomUUID(), tone: "warning", ...unclear });
+    this.#request.emit({ type: "own-turn-ended", outcome: "failed", message });
   }
 
   /** Something arrived that no message of the user's asked for. */
@@ -1263,6 +1288,7 @@ export class ClaudeSession implements IntegrationSession {
   async #stopBackground() {
     const live = this.#live;
     if (!live || !this.#goesOn) return;
+    this.#halting = true;
     const stops = this.#backgroundTasks.map(({ task_id }) => live.query.stopTask(task_id));
     const stopped = await within(
       stopTimeout,
@@ -1277,9 +1303,10 @@ export class ClaudeSession implements IntegrationSession {
         })
         .catch(() => false),
     );
+    this.#halting = false;
     if (this.#live !== live) return;
     if (stopped) {
-      this.#unreadReport = false;
+      this.#unreadReport = undefined;
       return void this.#noteOver();
     }
     // Nothing is lost that the user didn't stop.

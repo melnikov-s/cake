@@ -12,9 +12,11 @@ import { startDelegation } from "./claude-delegation";
 
 // Delegated Claude workers that end their turn while a command of theirs goes on. Each task is
 // named after what then happens, and reports by itself, so that one failure hides no other.
-const servers = ["served", "cut", "unheard", "lost", "restarted"];
-const latePaces = { quick: "QUICK", settling: "SETTLING", late: "LATE" };
+const servers = ["served", "silent", "vanished", "cut", "unheard", "lost", "restarted"];
+const latePaces = { quick: "QUICK", settling: "SETTLING", late: "LATE", unsaid: "LATE" };
 const paces: Record<string, string> = { ...latePaces, chained: "CHAINED" };
+/** Their Claude Code never says whether it is idle. */
+const silent = ["silent", "vanished", "unsaid"];
 const { project, fake, heard, git, until, backend, ready, delegate, requestOf, close } =
   await startDelegation((task) =>
     servers.includes(task) || task === "dismissed"
@@ -102,8 +104,10 @@ const answers = (task: SessionBinding, text: RegExp, whileRunning = true) =>
 const answerOf = (task: SessionBinding, text: string) => answers(task, new RegExp(text), false);
 /** Starts a task, and returns once its turn has ended with the command still running. */
 const leave = Effect.fn("Test.leave")(function* (name: string) {
+  if (silent.includes(name)) fake.set({ silentAboutState: true });
   const task = yield* delegate(name);
   yield* answerOf(task, running(name));
+  if (silent.includes(name)) fake.set({});
   return task;
 });
 const assertUnreported = (name: string) =>
@@ -244,11 +248,12 @@ const scenarios = {
     Object.keys(latePaces).map((name) => [
       name,
       Effect.gen(function* () {
-        if (name !== "late") fake.signal(name, "completed");
-        const task = yield* delegate(name);
+        const after = name === "late" || name === "unsaid";
+        if (!after) fake.signal(name, "completed");
+        const task = yield* after ? leave(name) : delegate(name);
         yield* answers(task, new RegExp(running(name)));
         yield* until(statusOf(task), ({ info }) => info === "waiting-for-background");
-        if (name === "late") fake.signal(name, "completed");
+        if (after) fake.signal(name, "completed");
         yield* Effect.sleep("3 seconds");
         yield* assertUnfinished(task, name);
         assert.equal((yield* statusOf(task)).info, "waiting-for-background");
@@ -321,6 +326,43 @@ const scenarios = {
     yield* landed(task);
     yield* reported(task, "The change is ready. The served server has ended.");
   }),
+  // Nothing tells whether a turn follows. The task fails instead of landing, and says why.
+  ...Object.fromEntries(
+    Object.entries({ silent: "limit", vanished: "gone" }).map(([name, end]) => [
+      name,
+      Effect.gen(function* () {
+        const head = git("rev-parse", "HEAD");
+        const task = yield* leave(name);
+        yield* assertUnfinished(task, name);
+        assert.equal((yield* requestOf(task.sessionId))?.state, "pending");
+        const since = heard.length;
+        // A window shows it right there.
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* (yield* CakeSessionRuntimes).acquireSession(task.sessionId);
+            fake.signal(name, end);
+            yield* answers(task, /can’t tell whether Claude goes on/);
+          }),
+        );
+        yield* assertWithdrawn(task, head);
+        yield* hearsFailure(task, since, "Send a message to continue");
+        assert.equal(told(running(name)), 0);
+        assert.deepEqual(yield* statusOf(task), {
+          info: "idle",
+          outcome: "failed",
+          list: "failed",
+        });
+        // A message continues it, and it lands once it is declared ready again.
+        yield* agentControl.invoke(
+          "sessions.send",
+          { sessionId: task.sessionId, text: "FINISH THE TASK", resultDelivery: "reply" },
+          chat,
+        );
+        yield* until(requestOf(task.sessionId), (request) => request?.readyToMerge === true);
+        yield* landed(task);
+      }),
+    ]),
+  ),
   // The user stops it after its server has ended and before Claude begins to read about that. The
   // turn never comes, also if Claude Code doesn't answer the Stop.
   ...Object.fromEntries(

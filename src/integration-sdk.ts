@@ -790,7 +790,8 @@ export type IntegrationEvent =
   | { readonly type: "background-lost" }
   /**
    * A turn that your agent took by itself failed or was interrupted, or its program ended in a
-   * turn. Inputs of Cake's still get their own `settled`. Emit it before the snapshot that shows
+   * turn. Or background work ended, and you can't tell whether such a turn follows. Inputs of
+   * Cake's still get their own `settled`. Emit it before the snapshot that shows
    * the end. A delegated task that went on in that turn ends like it, so nothing of it lands.
    */
   | {

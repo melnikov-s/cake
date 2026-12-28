@@ -1011,7 +1011,8 @@ const rest = (again = false) => {
 
 /**
  * A task that works on after the turn that started it. The signal `name` ends it, and says how:
- * `completed`, `failed`, `stopped`, or `limit` if Claude Code stops it at its time limit. Claude
+ * `completed`, `failed`, `stopped`, `gone` if it leaves without a report, or `limit` if Claude
+ * Code stops it at its time limit. Claude
  * then takes a turn by itself to read the report, unless the task was just stopped. That turn
  * begins at the signal `<name>-begin` if it is `late`, and the model answers in it at the signal
  * `<name>-answer`. The order of the events is that of Claude Code 2.1.358.
@@ -1027,8 +1028,9 @@ async function backgroundTask(
   const stopped = Promise.withResolvers<string>();
   stopTask = () => stopped.resolve("stopped");
   const ended = await Promise.race([signal(name), stopped.promise]);
-  reportTask(type, ended === "limit" ? "stopped" : ended);
   agentRuns = false;
+  if (ended === "gone") return backgroundTasks();
+  reportTask(type, ended === "limit" ? "stopped" : ended);
   if (ended === "stopped") {
     await pause(60);
     return rest(true);
