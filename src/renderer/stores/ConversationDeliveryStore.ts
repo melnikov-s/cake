@@ -203,7 +203,12 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
    * Returns a message that was not sent. While its chat is not on screen, the outbox keeps it where
    * the person sees it and a closed app does not lose it.
    */
-  giveBack(id: string, message: OutgoingMessage, error?: unknown) {
+  giveBack(
+    id: string,
+    message: OutgoingMessage,
+    error?: unknown,
+    draftAttachments?: readonly Attachment[],
+  ) {
     if (error instanceof MessageDropped) return;
     const { outbox } = this;
     if (outbox && !this.composers)
@@ -215,7 +220,8 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     if (error !== undefined && !(error instanceof MessageTakenBack)) this.reportError(error);
     const { text, attachments } = restoreOriginal({
       ...message.input,
-      attachments: message.input.attachments ?? [],
+      // Only the local draft retains the reply target on each attachment.
+      attachments: draftAttachments ?? message.input.attachments ?? [],
     });
     // An edit stays an edit, unless the person has typed something else since.
     if (!("entryId" in message.input) || this.props.hasDraft())
@@ -360,7 +366,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
         return;
       }
       // The person gets back what they said, not the cleaned text.
-      this.giveBack(operationId, this.props.outgoing(input).message, error);
+      this.giveBack(operationId, this.props.outgoing(input).message, error, input.attachments);
     };
     let stallTimer: ReturnType<typeof setTimeout> | undefined;
     try {

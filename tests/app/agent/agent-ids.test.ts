@@ -303,6 +303,7 @@ const otherIds: Readonly<Record<string, string>> = {
   topicId: "memory topic",
   turnIds: "memory messages",
   voiceIds: "voices",
+  "worktrees.startMergeBatch.repair.target": "full Git commit ID",
 };
 /** Fields called only `id`. */
 const otherPlainIds: Readonly<Record<string, string>> = {
@@ -372,12 +373,22 @@ describe("commands that take an ID", () => {
         (looksLikeId.test(key) || mentionsId.test(description)) &&
         !agentIdKind(command, key) &&
         !(key in otherIds) &&
+        !(`${command}.${path.join(".")}` in otherIds) &&
         !(/^ids?$/.test(key) && command in otherPlainIds) &&
         !nestedPlainId.test(path.join(".")),
     );
     // A new field for a session, to-do or subagent belongs in `agentIdKind`. Any other ID
     // belongs in `otherIds`.
     expect(unknown.map(({ command, path }) => `${command} ${path.join(".")}`)).toEqual([]);
+  });
+
+  it("keeps the full Git target when shortening a merge repair's session IDs", () => {
+    const target = "a".repeat(40);
+    const input = { repair: { target }, sessions: [{ sessionId: session }] };
+    expect(shortenIds("worktrees.startMergeBatch", input)).toEqual({
+      repair: { target },
+      sessions: [{ sessionId: "f80c961e" }],
+    });
   });
 
   it("accept the short form and the full form", () => {
