@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { Schema } from "effect";
+import { queueUnsentNoticeId } from "../../contracts/conversations/conversation-notice";
 import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
 import { toolPruneCommand } from "../../contracts/project-sessions/session-compaction";
 import type {
@@ -19,7 +20,6 @@ import { isCrossSessionInput, withReadUnknown } from "./input-context";
 import { completedReply } from "./projection";
 
 type QueueNotice = Extract<IntegrationPart, { kind: "notice" }>;
-export const queueUnsentNoticeId = "cake-queue-unsent";
 
 export class QueueStopped extends Error {}
 

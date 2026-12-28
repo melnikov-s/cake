@@ -9,6 +9,7 @@ import type { ForkContinuation } from "../../storage/SessionBindingStorage";
 import type { IntegrationHost } from "../../../integration-sdk";
 import { createSubagentParentTool } from "../subagent-parent-tool";
 import type { ParentMessage } from "../../../contracts/conversations/agent-update";
+import { abortCleanupNoticeId } from "../../../contracts/conversations/conversation-notice";
 import { retiredSessionModel } from "./retired-session-model";
 import type { InternalInput } from "../../../contracts/conversations/internal-input";
 import {
@@ -639,7 +640,7 @@ export async function createCakeSessionRuntime(
   let stoppedParts: UiPart[] | undefined;
   let abortFailure: unknown;
   const cancellationNotice = (): UiPart => ({
-    id: "abort-cleanup",
+    id: abortCleanupNoticeId,
     kind: "notice",
     tone: abortFailure ? "error" : "info",
     title: abortFailure ? "Cancellation cleanup failed" : "Cancellation requested",
@@ -771,7 +772,7 @@ export async function createCakeSessionRuntime(
       abortFailure = error;
       pendingStop = undefined;
       if (error) emitPart(cancellationNotice());
-      else removePart("abort-cleanup");
+      else removePart(abortCleanupNoticeId);
     },
     beforeIdleTurn: async () => {
       await resources.drainReloads();

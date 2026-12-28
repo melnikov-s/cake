@@ -59,11 +59,14 @@ export const backgroundTurnScenario: VisualCaptureScenario = {
     await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible({
       timeout: 30_000,
     });
-    await expect(page.getByRole("button", { name: /^Agent activity/ })).toBeVisible();
+    const work = transcript.getByRole("button", { name: `Background work, running: ${task}` });
+    await expect(work).toBeVisible();
     await composer.fill("Does it also happen offline?");
     await composer.press("Enter");
     await expect(page.getByText("Does it also happen offline?")).toBeVisible();
-    await expect(transcript.getByText("Churning")).toBeVisible();
+    // The row is the only sign of work.
+    await expect(work.locator('[data-slot="loading-state"]')).toBeVisible();
+    await expect(transcript.locator('[data-slot="loading-state"]')).toHaveCount(1);
     await expect(transcript.getByText(finding)).toHaveCount(0);
     await page.waitForFunction(() => document.fonts.status === "loaded");
     await page.mouse.move(1, 1);

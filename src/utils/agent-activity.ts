@@ -8,30 +8,47 @@ import { workboardDeliveryTitle } from "../contracts/conversations/internal-inpu
 import { parseSessionLink } from "../contracts/conversations/message-reference";
 import { isPassiveNoticePartId } from "../contracts/conversations/passive-notice";
 import { showResultCommand } from "../contracts/conversations/show-result";
+import { isConversationNotice } from "../contracts/conversations/conversation-notice";
 import type { UiPart } from "../contracts/conversations/session-contract";
 import { shortId } from "../contracts/project-sessions/session-reference";
 import { parseSubagentLink } from "../contracts/subagents/subagent-reference";
 import { updateBatchTitle } from "../contracts/conversations/update-batch";
+import { isSystemPromptBaseline } from "./system-prompt-baseline";
+import { isWorkLogPart } from "./work-log-groups";
 
 type TextPart = Extract<UiPart, { kind: "text" }>;
 
-/** A message from an agent, or the work of a turn that such messages started. */
-export interface AgentActivityEntry {
+/**
+ * One minimized row of the conversation: messages from agents and the turns they started, in
+ * order, with nothing from the user between them.
+ */
+export interface BackgroundWork {
+  readonly kind: "background-work";
   readonly id: string;
-  readonly kind: "message" | "turn";
-  readonly parts: readonly UiPart[];
+  readonly parts: UiPart[];
+  /** How many turns are in it. Messages that joined another turn are none. */
+  readonly turns: number;
+  /** How many of them ended in an error. */
+  readonly failed: number;
+  readonly originalHistory?: true;
 }
 
-export interface AgentActivitySplit {
-  /** What the conversation shows. */
-  readonly conversation: UiPart[];
-  /** What it leaves to the activity pill, oldest first. */
-  readonly entries: readonly AgentActivityEntry[];
+export type ConversationRow = UiPart | BackgroundWork;
+
+export interface ArrangedConversation {
+  /** What the chat shows, in order. */
+  readonly rows: readonly ConversationRow[];
+  /** The row of the newest turn, if the chat shows nothing else of that turn. */
+  readonly newest: BackgroundWork | undefined;
 }
+
+/** The part id can change when a live or pending message settles into history. */
+export const partKey = (part: UiPart) =>
+  part.kind === "text" ? (part.crossSession?.messageId ?? part.renderKey ?? part.id) : part.id;
 
 /**
- * Background work never writes into a permanent chat by itself: what needs the user is in Needs
- * attention. A side chat or Project Session has no such list, so it keeps blocked and failed work.
+ * Background work stays minimized in a permanent chat: what needs the user is in Needs attention.
+ * A side chat or Project Session has no such list, so it shows blocked and failed work.
  */
 const pullsResults = isCakeChatSessionId;
 
@@ -119,8 +136,11 @@ interface Turn {
   /** Undefined when the turn began before the loaded history. */
   source?: InputSource;
   openedTodo: boolean;
-  /** Set for saved replies, which have no input before them that says where their turn starts. */
-  savedQuiet?: string;
+  /**
+   * Which background turn a reply is known to be of, when its input is gone or on an earlier
+   * page; null for other replies, and undefined until there is one.
+   */
+  quiet?: string | null;
   parts: UiPart[];
   /** Messages that reached the agent while it was already working in this turn. */
   joined: Set<UiPart>;
@@ -142,28 +162,37 @@ function turnsOf(parts: readonly UiPart[]) {
   let working = false;
   for (const part of parts) {
     const source = inputSource(part);
-    const savedQuiet =
-      part.kind === "text" && part.quietTurn ? (part.responseToTurnIds?.[0] ?? part.id) : undefined;
+    const quiet =
+      part.kind !== "text" || part.role !== "assistant"
+        ? undefined
+        : part.quietTurn
+          ? (part.responseToTurnIds?.[0] ?? part.id)
+          : null;
     let turn = turns.at(-1);
     const joins = turn !== undefined && source === "agent" && working;
-    if (!turn || (source && !receiving && !joins) || savedQuiet !== turn.savedQuiet) {
-      turn = {
-        openedTodo: false,
-        parts: [],
-        joined: new Set(),
-        ...(savedQuiet ? { source: "agent", savedQuiet } : null),
-      };
+    const anotherTurn =
+      quiet !== undefined &&
+      quiet !== turn?.quiet &&
+      (turn?.quiet !== undefined || (quiet !== null && turn?.source === "user"));
+    if (!turn || (source && !receiving && !joins) || anotherTurn) {
+      turn = { openedTodo: false, parts: [], joined: new Set() };
       turns.push(turn);
     }
+    if (quiet !== undefined) turn.quiet = quiet;
+    if (quiet) turn.source ??= "agent";
+    // Pi adds a row of its own before a report. It is not the agent's work.
+    const work =
+      !source &&
+      part.kind !== "context" &&
+      !part.pendingIncoming &&
+      !(part.kind === "tool" && part.command === "subagents.completion");
     if (joins) turn.joined.add(part);
     else if (source) {
       receiving = true;
       if (turn.source !== "user") turn.source = source;
-    } else if (part.kind !== "context" && !part.pendingIncoming) receiving = false;
-    // Pi adds a row of its own before a report. It is not the agent's work.
+    } else if (work) receiving = false;
     if (source === "user") working = false;
-    else if (!source && part.kind !== "context" && !part.pendingIncoming)
-      if (part.kind !== "tool" || part.command !== "subagents.completion") working = isWork(part);
+    else if (work) working = isWork(part);
     if (part.kind === "context" && part.taskTodoId) turn.openedTodo = true;
     turn.parts.push(part);
   }
@@ -171,13 +200,13 @@ function turnsOf(parts: readonly UiPart[]) {
 }
 
 /**
- * Pi's history has a tool row before a report whose start it does not contain. The report says the
- * same. With the start on another loaded page, the row completes that start's work log instead.
+ * Pi's history has a tool row before a report, which says the same. The row only completes the
+ * entry of the subagent's start while both are in one work log.
  */
 function repeatsReport(
   part: UiPart,
   next: UiPart | undefined,
-  parts: readonly UiPart[],
+  rows: readonly ConversationRow[],
   conversationId: string,
 ) {
   if (part.kind !== "tool" || part.command !== "subagents.completion") return false;
@@ -185,15 +214,28 @@ function repeatsReport(
     next?.kind === "text" || next?.kind === "context" ? next.subagentReport : undefined;
   if (!report || (report.status === "error" && !pullsResults(conversationId))) return false;
   const names = [report.handleId, JSON.stringify(shortId(report.handleId))];
-  return !parts.some(
-    (candidate) =>
+  const last = rows.at(-1);
+  const before = last?.kind === "background-work" ? last.parts : rows;
+  for (let index = before.length - 1; index >= 0; index--) {
+    const candidate = before[index]!;
+    if (candidate.kind === "background-work" || !isWorkLogPart(candidate)) return true;
+    if (
       candidate.kind === "tool" &&
       candidate.command === "subagents.start" &&
-      names.some((name) => candidate.input.includes(name) || candidate.output?.includes(name)),
-  );
+      names.some((name) => candidate.input.includes(name) || candidate.output?.includes(name))
+    )
+      return false;
+  }
+  return true;
 }
 
-/** Text and work of the agent. An open question or an error stays in the chat. */
+const isTurnFailure = (part: UiPart) =>
+  part.kind === "notice" &&
+  part.tone === "error" &&
+  !part.pendingIncoming &&
+  !isConversationNotice(part.id);
+
+/** Text, work and failure of the agent. An open question stays in the chat. */
 function isTurnOutput(part: UiPart) {
   switch (part.kind) {
     case "text":
@@ -203,26 +245,30 @@ function isTurnOutput(part: UiPart) {
       return true;
     case "tool":
       return !part.interview;
+    case "context":
+      return !part.taskTodoId && !isSystemPromptBaseline(part);
     default:
-      return false;
+      return isTurnFailure(part);
   }
 }
 
 /** What a turn says to the user, apart from the work behind it. */
 const isAnswer = (part: UiPart) =>
   part.kind === "text" ||
+  isTurnFailure(part) ||
   (part.kind === "tool" && Boolean(part.artifactId || part.messageReference));
 
 /**
- * Separates agent traffic from the conversation. It reads only provenance Cake recorded and the
- * agent's own calls, never prose. Whatever is uncertain stays in the chat.
+ * Puts agent traffic into minimized rows at its place in the conversation. It reads only
+ * provenance Cake recorded and the agent's own calls, never prose. Whatever is uncertain is shown.
  */
-export function splitAgentActivity(
+export function arrangeConversation(
   parts: readonly UiPart[],
   conversationId: string,
-): AgentActivitySplit {
-  const conversation: UiPart[] = [];
-  const entries: AgentActivityEntry[] = [];
+): ArrangedConversation {
+  const rows: ConversationRow[] = [];
+  let newest: BackgroundWork | undefined;
+  let position = 0;
   const userTurnIds = new Set(
     parts.flatMap((part) =>
       part.kind === "text" && part.turnId !== undefined && inputSource(part) === "user"
@@ -230,28 +276,53 @@ export function splitAgentActivity(
         : [],
     ),
   );
-  const rows = parts.filter(
-    (part, index) => !repeatsReport(part, parts[index + 1], parts, conversationId),
-  );
-  for (const turn of turnsOf(rows)) {
+  for (const turn of turnsOf(parts)) {
     // A reply can also cover a message the user sent while the agent was working.
     const answersUser = turn.parts.some(
       (part) => part.kind === "text" && part.responseToTurnIds?.some((id) => userTurnIds.has(id)),
     );
     const background = pullsResults(conversationId) && turn.source === "agent" && !answersUser;
-    const output: UiPart[] = [];
     let shown = false;
+    let counted = false;
+    let ending: UiPart | undefined;
+    const last = rows.at(-1);
+    // Turns directly after each other share a row, and a turn has one row for all of its work.
+    let row: { -readonly [Key in keyof BackgroundWork]: BackgroundWork[Key] } | undefined =
+      last?.kind === "background-work" ? last : undefined;
+    const minimize = (part: UiPart) => {
+      if (!row || Boolean(row.originalHistory) !== Boolean(part.originalHistory)) {
+        row = {
+          kind: "background-work",
+          id: `background-${partKey(part)}`,
+          parts: [],
+          turns: 0,
+          failed: 0,
+          ...(part.originalHistory ? { originalHistory: true } : null),
+        };
+        rows.push(row);
+      }
+      row.parts.push(part);
+      if (!background || counted) return;
+      counted = true;
+      row.turns++;
+    };
+    const show = (part: UiPart) => {
+      rows.push(part);
+      // What the agent does after the user answered it comes after that answer.
+      if (!background || (part.kind === "tool" && part.interview)) row = undefined;
+    };
     for (const part of turn.parts) {
+      if (repeatsReport(part, parts[++position], rows, conversationId)) continue;
+      if (background && part.kind !== "context" && !part.pendingIncoming) ending = part;
       if (background && isTurnOutput(part) && !(shown && isAnswer(part))) {
-        output.push(part);
+        minimize(part);
         shown ||= showsResult(part);
         continue;
       }
       if (part.kind === "text" && isRoutineMessage(part, conversationId)) {
         // Reports held for a to-do are what the user opened.
-        if (turn.openedTodo && !part.pendingIncoming && !turn.joined.has(part))
-          conversation.push(part);
-        else entries.push({ id: part.id, kind: "message", parts: [part] });
+        if (turn.openedTodo && !part.pendingIncoming && !turn.joined.has(part)) show(part);
+        else minimize(part);
         continue;
       }
       if (part.kind === "context" && !part.taskTodoId) {
@@ -262,16 +333,15 @@ export function splitAgentActivity(
           ? updates.some(isRoutine)
           : inputSource({ ...part, pendingIncoming: false }) === "agent" &&
             (pullsResults(conversationId) || part.subagentReport?.status !== "error");
-        if (routine) entries.push({ id: part.id, kind: "message", parts: [part] });
+        if (routine) minimize(part);
         // Each side shows only its own updates of a mixed digest.
-        if (!routine || !updates.every(isRoutine)) conversation.push(part);
+        if (!routine || !updates.every(isRoutine)) show(part);
         continue;
       }
-      conversation.push(part);
+      show(part);
     }
-    // The call that shows a result is no work to read about.
-    if (output.some((part) => part.kind !== "tool" || part.command !== showResultCommand))
-      entries.push({ id: `turn-${output[0]!.id}`, kind: "turn", parts: output });
+    if (row && counted && !shown && ending && isTurnFailure(ending)) row.failed++;
+    newest = background && !shown ? row : undefined;
   }
-  return { conversation, entries };
+  return { rows, newest };
 }

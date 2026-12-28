@@ -12,9 +12,13 @@ export function isCompactedWorkLogPart(part: UiPart): boolean {
   return isWorkLogPart(part) && "origin" in part && part.origin === "compacted";
 }
 
-export function workLogGroupKey(index: number): string {
-  return `activity-${index}`;
+/** `row` names the background work that the group is in. */
+export function workLogGroupKey(index: number, row?: string): string {
+  return row === undefined ? `activity-${index}` : `${row}:activity-${index}`;
 }
+
+/** A key without a row says a position, which another group can take when the transcript changes. */
+export const isPositionalGroupKey = (key: string) => key.startsWith("activity-");
 
 /** Stable work-log group keys based on transcript order, independent of live part IDs. */
 export function workLogGroupKeys(parts: readonly UiPart[]): string[] {

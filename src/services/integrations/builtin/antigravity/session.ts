@@ -11,13 +11,13 @@ import type {
   ModelSelection,
   OpenSessionRequest,
 } from "../../../../integration-sdk";
+import { queueUnsentNoticeId } from "../../../../contracts/conversations/conversation-notice";
 import {
   neverReadMessage,
   notDeliveredNotice,
   readUnknownMessage,
   returnedNotice,
   QueueStopped,
-  queueUnsentNoticeId,
   SessionQueue,
 } from "../../host-queue";
 import type { AcpConfigOption, AcpInitializeResult, AcpProcess, AcpPromptResult } from "./acp";

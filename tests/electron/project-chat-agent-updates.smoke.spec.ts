@@ -7,7 +7,7 @@ import { expect, test } from "@playwright/test";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
 import { installLocalModelHttpGuard } from "./main-harness";
-import { openAgentActivity } from "./fixtures/agent-activity";
+import { openBackgroundWork } from "./fixtures/background-work";
 import { isRankingRequest } from "./fixtures/fixture-model";
 
 function reply(response: ServerResponse, content: string | { name: string; arguments: object }) {
@@ -210,7 +210,7 @@ for (const timing of ["next-user", "timer"] as const)
           .locator('[data-slot="session-message"]')
           .filter({ has: page.getByRole("heading", { name: heading, exact: true }) });
       const expandIncoming = async (heading: string) => {
-        await openAgentActivity(page);
+        await openBackgroundWork(page);
         const update = page.locator('[data-slot="session-message"]').filter({ hasText: heading });
         const disclosure = update.locator(
           '[data-slot="response-header"] > [data-slot="response-disclosure"]',
@@ -367,7 +367,7 @@ for (const timing of ["next-user", "timer"] as const)
           .filter({ has: page.getByText("Another genuine user message", { exact: true }) })
           .locator('[data-slot="message-label"]'),
       ).toHaveText("You");
-      await openAgentActivity(page);
+      await openBackgroundWork(page);
       await expect(card("Investigation findings")).toHaveCount(1);
       expect(
         await app.evaluate(({ BrowserWindow }) =>

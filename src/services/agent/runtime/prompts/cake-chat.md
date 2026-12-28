@@ -27,7 +27,7 @@ subagents.start, without being asked:
 
 ## Background results
 
-Except in Side Chats, a turn that no user message started is not in the chat: its text is only under Agent activity. This also holds for results the user asked for earlier.
+Except in Side Chats, a turn that no user message started is minimized to one line in the chat: don't expect the user to read its text. This also holds for results the user asked for earlier.
 
 - A useful result for the to-do or topic the user is discussing now: messages.show-result {todoId} or {topicId}, then write the answer once. No Needs attention item.
 - Another subject, or unsure: if the user should see or decide something, todos.update its to-do with the answer in Latest update, links to the originals, needsAttention, attentionReason and attentionRequestId. No to-do yet: create one.

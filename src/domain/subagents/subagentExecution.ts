@@ -1,5 +1,6 @@
 import { shortId } from "../../contracts/project-sessions/session-reference";
 import { personalInstructions } from "../../contracts/application/personal-instructions";
+import { restartRecoveryNoticeId } from "../../contracts/conversations/conversation-notice";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import {
@@ -77,7 +78,7 @@ const HANDLE_LIFETIME = "30 minutes";
 export const noConversation =
   "This subagent has no saved conversation to continue, for example because it was canceled before its first turn. Start a new subagent with the full task.";
 const blockedSubagent =
-  "This subagent is blocked until it gets an answer. Answer it through its handle if you can. If only the user can decide, set needsAttention on its to-do with the exact question: this turn is not in the chat.";
+  "This subagent is blocked until it gets an answer. Answer it through its handle if you can. If only the user can decide, set needsAttention on its to-do with the exact question: this turn is minimized in the chat.";
 const systemPrompt = (task: SubagentTask, cakeTools: boolean) =>
   subagentSystemPrompt(task.instructions, { cakeTools });
 
@@ -123,7 +124,9 @@ export const observeTurn = Effect.fn("Subagents.observeTurn")(function* (
         if (event.type === "snapshot-updated") {
           const issue = event.snapshot.parts.find(
             (part) =>
-              part.id === "restart-recovery" && part.kind === "notice" && part.tone === "error",
+              part.id === restartRecoveryNoticeId &&
+              part.kind === "notice" &&
+              part.tone === "error",
           );
           if (issue?.kind === "notice") {
             yield* Deferred.fail(

@@ -189,9 +189,9 @@ export function createIncomingMessagesScenario(base: VisualCaptureScenario): Vis
             .getByRole("list", { name: "Waiting messages" })
             .getByRole("listitem"),
         ).toHaveCount(2);
-        // The report that started this turn is history, below the waiting ones.
+        // The report that started this turn is in the chat.
         await expect(
-          page.getByRole("list", { name: "Agent activity" }).getByRole("listitem"),
+          page.locator('.transcript [data-slot="background-work"][data-status="running"]'),
         ).toHaveCount(1);
       }
       const edges = await page.locator(".workbench-composer").evaluate((element) => {

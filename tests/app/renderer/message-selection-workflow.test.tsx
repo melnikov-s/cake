@@ -39,7 +39,7 @@ const conversation: UiPart[] = [
     },
   },
   text("assistant-2", "assistant"),
-  // A routine report is in the activity pill, so the arrows pass it by.
+  // A routine report is minimized, so the arrows pass it by.
   { ...text("routine-report", "user"), subagentReport: researchOrigin },
   { ...text("report", "user"), subagentReport: { ...researchOrigin, status: "error" } },
   text("user-3", "user"),

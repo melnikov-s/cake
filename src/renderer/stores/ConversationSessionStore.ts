@@ -382,6 +382,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       setDraft: (value) => this.composerStore.draftStore.setText(value),
       submitting: () =>
         this.composerStore.deliveryStore.sendingNow || this.model.activeTurnIds.length > 0,
+      turnActive: () => this.model.activeTurnIds.length > 0,
       sendStalled: () => this.composerStore.deliveryStore.sendStalled,
       takeBackMessage: (id) => void this.composerStore.deliveryStore.takeBack(id),
       cancelStalledSend: () => this.composerStore.deliveryStore.cancelStalledSend(),

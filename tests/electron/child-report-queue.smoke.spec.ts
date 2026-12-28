@@ -166,10 +166,8 @@ test("canceling child reports retires their outbox entries and Stop stays stoppe
     const reports = page.getByRole("region", { name: "Messages from other sessions" });
     const waiting = page.getByRole("list", { name: "Waiting messages" }).getByRole("listitem");
     await expect(waiting).toHaveCount(20);
-    // The report that started this turn is history, below the waiting ones.
-    await expect(
-      page.getByRole("list", { name: "Agent activity" }).getByRole("listitem"),
-    ).toHaveCount(1);
+    // The report that started this turn is in the chat.
+    await expect(page.locator('.transcript [data-slot="background-work"]')).toHaveCount(1);
     // Reports must scroll inside the list rather than crowding out the conversation.
     for (const viewport of [
       { width: 1100, height: 900 },

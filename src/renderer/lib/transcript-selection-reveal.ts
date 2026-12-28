@@ -17,3 +17,15 @@ export function revealTranscriptSelection(
     return list.scrollToIndex({ index, animated: false, viewOffset: start, viewPosition: 0 });
   return list.scrollIndexIntoView({ index, animated: false, viewportMargin: { start, end } });
 }
+
+/** The list knows only the row of background work. The selected message can be far down in it. */
+export function revealInBackgroundWork(scroller: HTMLElement, start: number, end: number) {
+  const message = scroller.querySelector(
+    '[data-slot="background-work"] [data-slot="transcript-item"][aria-current="true"]',
+  );
+  if (!message) return;
+  const view = scroller.getBoundingClientRect();
+  const { top, bottom } = message.getBoundingClientRect();
+  if (top < view.top + start || bottom > view.bottom - end)
+    scroller.scrollTop += top - view.top - start;
+}

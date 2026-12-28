@@ -5,7 +5,7 @@ import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { emptyProjectTodos, type ProjectTodo } from "../../../src/contracts/projects/project-todos";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { renderTranscriptContent as render } from "./render-transcript-content";
-import { openAgentActivity } from "./open-agent-activity";
+import { openBackgroundWork } from "./open-background-work";
 import userEvent from "@testing-library/user-event";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -312,7 +312,7 @@ describe("exact response presentation", () => {
       </MarkdownLinkProvider>,
     );
     const user = userEvent.setup();
-    await openAgentActivity(user);
+    await openBackgroundWork(user);
     const batch = screen.getByRole("status", { name: "Session results" });
     const titles = [
       "Review and land ready Cake changes",
@@ -505,7 +505,7 @@ describe("exact response presentation", () => {
         </StoreProvider>,
       );
       const user = userEvent.setup();
-      if (delivery === "receipt") await openAgentActivity(user);
+      if (delivery === "receipt") await openBackgroundWork(user);
       const disclosure = view.container.querySelector<HTMLButtonElement>(
         '[data-slot="response-disclosure"]',
       )!;
@@ -700,7 +700,7 @@ describe("exact response presentation", () => {
     const user = userEvent.setup();
     let view = show();
     expect(inspect).not.toHaveBeenCalled();
-    await openAgentActivity(user);
+    await openBackgroundWork(user);
     const delivered = screen.getByRole("region", { name: "Message from another session" });
     expect(delivered.textContent).toContain("Worker summary");
     expect(delivered.textContent).not.toContain("Referenced Cake messages");
@@ -781,7 +781,7 @@ describe("exact response presentation", () => {
     // Reprojecting the persisted original tool result reconstructs the same reference.
     expect(projectSessionEntries(parent.getEntries())[0]).toMatchObject({ messageReference: ref });
     view = show();
-    await openAgentActivity(user);
+    await openBackgroundWork(user);
     expect(original()).toBeTruthy();
     view.unmount();
   });
@@ -911,7 +911,7 @@ describe("exact response presentation", () => {
       expect(inspect).not.toHaveBeenCalled();
       const user = userEvent.setup();
       // A source the agent linked in its answer stays with the answer.
-      if (delivery !== "assistant") await openAgentActivity(user);
+      if (delivery !== "assistant") await openBackgroundWork(user);
       const toggle = view.container.querySelector<HTMLButtonElement>(
         '[data-slot="session-message"] [data-slot="response-disclosure"]',
       )!;
@@ -1095,7 +1095,7 @@ describe("exact response presentation", () => {
           />,
         );
         const user = userEvent.setup();
-        await openAgentActivity(user);
+        await openBackgroundWork(user);
         const card = screen.getByRole("region", { name: "Message from another session" });
         const reads = inspect.mock.calls.length;
         if (state === "missing") {

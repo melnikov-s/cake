@@ -7,7 +7,7 @@ import { expect, test } from "@playwright/test";
 import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
 import { inDisplayOrder } from "./fixtures/transcript-order";
 import { withSystemClipboard } from "./clipboard-harness";
-import { closeAgentActivity, openAgentActivity } from "./fixtures/agent-activity";
+import { closeBackgroundWork, openBackgroundWork } from "./fixtures/background-work";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
@@ -128,13 +128,13 @@ for (const state of ["default", "project", "reference"]) {
     try {
       const page = await application.firstWindow();
       await scenario.prepare(page, state);
-      // A Project Session shows what it was sent. In Cake Chat a report is activity, newest first.
+      // A Project Session shows what it was sent. In Cake Chat a report is background work.
       const inActivity = state !== "project";
-      const incoming = (inActivity ? await openAgentActivity(page) : page).getByRole("region", {
+      const incoming = (inActivity ? await openBackgroundWork(page) : page).getByRole("region", {
         name: "Message from another session",
       });
       // Virtualized rows are not in DOM order (fc455223).
-      const card = inActivity ? incoming.last() : await inDisplayOrder(incoming, "first");
+      const card = inActivity ? incoming.first() : await inDisplayOrder(incoming, "first");
       const disclosure = card.locator('[data-slot="response-disclosure"]');
       await expect(disclosure).toHaveAttribute("aria-expanded", String(!inActivity));
       if (inActivity) await disclosure.click();
@@ -169,7 +169,7 @@ for (const state of ["default", "project", "reference"]) {
         expect(copied).not.toContain("cake-session-message");
       });
       if (state === "reference") {
-        const reply = incoming.first();
+        const reply = incoming.last();
         await expect(reply.locator('[data-slot="message-source"]')).toHaveCount(0);
         await expect(reply).not.toContainText("Referenced Cake messages");
         await expect(reply).not.toContainText("messages.read");
@@ -201,7 +201,7 @@ for (const state of ["default", "project", "reference"]) {
         await original.press("Enter");
         await expect(original).toHaveAttribute("aria-expanded", "false");
       }
-      if (inActivity) await closeAgentActivity(page);
+      if (inActivity) await closeBackgroundWork(page);
       // Attached reminders now precede the user input and can be above the virtualized window.
       await page.locator(".transcript").hover();
       await page.mouse.wheel(0, -3000);
@@ -226,7 +226,7 @@ for (const state of ["default", "project", "reference"]) {
         ).toBeVisible();
         await expect(card).toBeVisible();
       }
-      if (inActivity) await openAgentActivity(page);
+      if (inActivity) await openBackgroundWork(page);
       await card.scrollIntoViewIfNeeded();
       const source = card.getByRole("link", {
         name: "Open session",

@@ -21,7 +21,7 @@ import {
 import { projectSessionEntries } from "../../../src/services/pi/runtime/session-projection";
 import { readMessageReference } from "../../../src/services/pi/runtime/message-references";
 import { renderChatSurface } from "./chat-surface-workflow-fixture";
-import { openAgentActivity } from "./open-agent-activity";
+import { openBackgroundWork } from "./open-background-work";
 
 const title = "Exclude Project Chat from working-session badge";
 const base = {
@@ -56,11 +56,11 @@ function show(text: string) {
 /** The updates of the chat itself, or of the pill when they are routine. */
 async function results(fixture: ReturnType<typeof show>, routine: boolean) {
   if (!routine) {
-    expect(screen.queryByRole("button", { name: /^Agent activity/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Background work/ })).toBeNull();
     return screen.getByRole("status", { name: "Session results" });
   }
   expect(screen.queryByRole("status", { name: "Session results" })).toBeNull();
-  const activity = await openAgentActivity(fixture.user);
+  const activity = await openBackgroundWork(fixture.user);
   return activity.getByRole("status", { name: "Session results" });
 }
 afterEach(cleanup);

@@ -4,11 +4,16 @@ import { TaskSectionRail } from "./task-section-rail";
 import { LoadingState } from "@/components/ui/loading-state";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import { cn } from "../lib/utils";
+import { BackgroundWorkRow } from "./background-work";
 import { ActivityGroup } from "./work-log-activity-group";
 import { ReviewRunMessage } from "./chat-transcript-elements";
 import { TranscriptPart } from "./chat-transcript-part";
 import type { CanonicalTranscriptBehavior } from "./chat-message";
-import { transcriptAnchorId, type TranscriptItem } from "../../utils/chat-transcript-items";
+import {
+  transcriptAnchorId,
+  transcriptItemParts,
+  type TranscriptItem,
+} from "../../utils/chat-transcript-items";
 
 interface ChatTranscriptItemProps {
   /** Stable row identity (the React/list key) used for reveals. */
@@ -35,6 +40,8 @@ function sameItem(left: TranscriptItem, right: TranscriptItem) {
     return sameParts(left.parts, right.parts);
   if (left.kind === "context-group" && right.kind === "context-group")
     return sameParts(left.parts, right.parts);
+  if (left.kind === "background-work" && right.kind === "background-work")
+    return sameParts(left.parts, right.parts);
   return left.kind === "loading-state" || left.kind === "history-divider";
 }
 
@@ -46,12 +53,14 @@ export const ChatTranscriptItem = memo(
     index,
     arriving,
     errorFollowsUser,
-    selected,
+    selected: containsSelection,
     behavior,
     loadingStartedAt,
     taskSection,
   }: ChatTranscriptItemProps) {
     const row = useRef<HTMLDivElement>(null);
+    // Background work marks the selected message in it.
+    const selected = containsSelection && item.kind !== "background-work";
     return (
       <div
         ref={row}
@@ -96,6 +105,29 @@ export const ChatTranscriptItem = memo(
               data-slot="history-divider"
               role="separator"
               className="border-t border-border/65"
+            />
+          ) : item.kind === "background-work" ? (
+            <BackgroundWorkRow
+              work={item}
+              behavior={behavior}
+              renderItem={(inner, innerIndex) => (
+                <ChatTranscriptItem
+                  key={inner.id}
+                  itemKey={inner.id}
+                  item={inner}
+                  index={innerIndex}
+                  arriving={false}
+                  errorFollowsUser={false}
+                  selected={
+                    containsSelection &&
+                    transcriptItemParts(inner).some(
+                      ({ id }) => id === behavior.store.transcriptInteraction.selectedMessageId,
+                    )
+                  }
+                  behavior={behavior}
+                  loadingStartedAt={undefined}
+                />
+              )}
             />
           ) : item.kind === "activity-group" ? (
             <ActivityGroup groupId={item.id} parts={item.parts} behavior={behavior} />

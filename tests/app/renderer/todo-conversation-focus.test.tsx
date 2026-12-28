@@ -16,6 +16,7 @@ import { ChatTranscript } from "../../../src/renderer/components/chat-transcript
 import { ProjectTodosPanel } from "../../../src/renderer/components/project-todos-panel";
 import { ProjectTodoSelectionBar } from "../../../src/renderer/components/project-todo-selection-bar";
 import { applyPartUpdate } from "../../../src/renderer/reducers/SessionPartReducer";
+import { openBackgroundWork } from "./open-background-work";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { activeProjection, todoArchive } from "./fixtures/todo-archive";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
@@ -636,10 +637,11 @@ it("keeps reports and their cards in the discussion they arrive in", async () =>
     expect(session.todos.focusedItems).toEqual([]);
     expect(headings().map((h) => h.getAttribute("aria-label"))).toEqual(["Task A"]);
     await u.click(headings()[0]!);
-    expect(screen.queryByText("a-continuation")).toBeNull();
-    expect(screen.queryByText("Unknown source")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Background work/ })).toBeNull();
     await u.click(headings()[0]!);
-    expect(screen.getByText("a-continuation")).toBeDefined();
+    const work = await openBackgroundWork(u);
+    expect(work.getByText("a-continuation")).toBeDefined();
+    expect(headings()).toHaveLength(1);
     expect(session.todos.focusedItems).toEqual([]);
     expect(session.model.uiParts.map((part) => part.id)).toEqual(parts.map((part) => part.id));
   } finally {

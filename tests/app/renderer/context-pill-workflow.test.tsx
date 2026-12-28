@@ -23,7 +23,7 @@ import { addPresentationModeReminder } from "../../../src/contracts/conversation
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { inMessage } from "./message-queries";
-import { openAgentActivity } from "./open-agent-activity";
+import { openBackgroundWork } from "./open-background-work";
 
 const usage = {
   input: 0,
@@ -83,7 +83,7 @@ describe("Context visibility through the authoritative projection and shared Cha
       />,
     );
     try {
-      const activity = await openAgentActivity(userEvent.setup());
+      const activity = await openBackgroundWork(userEvent.setup());
       expect(activity.getByRole("button", { name: "Workboard" })).toBeTruthy();
       expect(screen.queryByText("You", { exact: true })).toBeNull();
       expect(view.container.textContent).not.toContain("family-board-private");
@@ -160,7 +160,7 @@ describe("Context visibility through the authoritative projection and shared Cha
     try {
       expect(screen.getByText("My next question", inMessage)).toBeTruthy();
       expect(screen.queryByRole("status", { name: "Session results" })).toBeNull();
-      await openAgentActivity(userEvent.setup());
+      await openBackgroundWork(userEvent.setup());
       expect(screen.getByRole("status", { name: "Session results" })).toBeTruthy();
       expect(
         screen.getByRole("button", { name: "Review result" }).getAttribute("aria-expanded"),
@@ -198,7 +198,7 @@ describe("Context visibility through the authoritative projection and shared Cha
           addSessionDigestReminder(
             "My newly sent question",
             formatSessionDigestReminder({
-              // Blocked results stay in the conversation; routine ones go to the activity pill.
+              // Blocked results stay in the conversation; routine ones are minimized.
               lines: [
                 {
                   reference: "first",

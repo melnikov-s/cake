@@ -20,6 +20,7 @@ import {
 } from "effect";
 import { ConversationLifecycle, TurnId } from "../../contracts/conversations/conversation-data";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
+import { backgroundLostNoticeId } from "../../contracts/conversations/conversation-notice";
 import { toolPruneCommand } from "../../contracts/project-sessions/session-compaction";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
 import type {
@@ -1987,7 +1988,7 @@ function withLostBackground(snapshot: ConversationSnapshot): ConversationSnapsho
   const at = snapshot.parts.findLastIndex((part) => !("queuedInput" in part)) + 1;
   const notice: UiPart = {
     kind: "notice",
-    id: "cake-background-lost",
+    id: backgroundLostNoticeId,
     tone: "error",
     title: "Background command lost",
     detail: lostBackground,

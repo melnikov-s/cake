@@ -2,6 +2,7 @@ import type { NativePendingMessages } from "./cake-session-runtime";
 import { randomUUID } from "node:crypto";
 import { parseScheduledMessage } from "../../../contracts/conversations/scheduled-message-envelope";
 import type { InternalInput } from "../../../contracts/conversations/internal-input";
+import { commandErrorNoticeId } from "../../../contracts/conversations/conversation-notice";
 import { splitContextReminders } from "./session-context-reminders";
 import { isAutomaticInput } from "./internal-input-projection";
 import type { ConversationResponseMode } from "../../../contracts/conversations/response-mode-reminders";
@@ -371,7 +372,7 @@ export function createCakeSessionRuntimeTurnController(input: {
             if (item.command)
               input.emitPart({
                 kind: "notice",
-                id: `command-error-${item.itemId}`,
+                id: commandErrorNoticeId(item.itemId),
                 tone: "error",
                 title: "Queued command failed",
                 detail: `${item.command}: ${error instanceof Error ? error.message : String(error)}`,

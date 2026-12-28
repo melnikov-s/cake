@@ -21,7 +21,7 @@ import { wheelIntoView } from "./fixtures/pointer";
 import { rendererFixturePlugin } from "./fixtures/renderer-fixture-build";
 import { expect, test } from "./fixtures/shared-cake";
 import { withSystemClipboard } from "./clipboard-harness";
-import { openAgentActivity } from "./fixtures/agent-activity";
+import { openBackgroundWork } from "./fixtures/background-work";
 
 test.describe.configure({ mode: "parallel" });
 
@@ -267,19 +267,7 @@ for (const theme of ["light", "dark"] as const) {
       BrowserWindow.getAllWindows()[0]?.setContentSize(1100, 1000),
     );
     await scenario.prepare(page, "default");
-    // What still needs the user stays in the chat, and each of its rows reveals only its own link.
-    const kept = page
-      .locator(".transcript")
-      .getByRole("status", { name: "Session results" })
-      .locator('[data-slot="session-system-update"]');
-    await expect(kept).toHaveCount(2);
-    const keptLinks = kept.getByRole("link", { name: "Open session", exact: true });
-    for (let index = 0; index < 2; index++) {
-      await kept.nth(index).hover();
-      for (let other = 0; other < 2; other++)
-        await expect(keptLinks.nth(other)).toHaveCSS("opacity", index === other ? "1" : "0");
-    }
-    const activity = await openAgentActivity(page);
+    const activity = await openBackgroundWork(page);
     const batch = activity.getByRole("status", { name: "Session results" });
     const card = batch.locator('[data-slot="session-message-card"]');
     // Open source sits in the shared message action bar, which owns the hover reveal.
@@ -290,7 +278,13 @@ for (const theme of ["light", "dark"] as const) {
     const disclosure = card.getByRole("button", { name: "Worker findings stay readable" });
     const rows = batch.locator('[data-slot="session-system-update"]');
     const rowLinks = rows.getByRole("link", { name: "Open session", exact: true });
-    await expect(rows).toHaveCount(2);
+    await expect(rows).toHaveCount(4);
+    // Each row reveals only its own link.
+    for (let index = 0; index < 4; index++) {
+      await rows.nth(index).hover();
+      for (let other = 0; other < 4; other++)
+        await expect(rowLinks.nth(other)).toHaveCSS("opacity", index === other ? "1" : "0");
+    }
     await expect(disclosure).toHaveAttribute("aria-expanded", "false");
     // A collapsed card is one compact row whose source action stays inline and visible
     // (1a4dacc9); expanded cards reveal the shared action bar on their own hover.
@@ -351,7 +345,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page.getByRole("heading", { name: "Original findings" })).toBeVisible();
 
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).first().click();
-    await openAgentActivity(page);
+    await openBackgroundWork(page);
     // An update names its linked Session by the current title.
     const rowTitle = rows.nth(1).getByRole("link", {
       name: "Successful report source",
@@ -370,7 +364,7 @@ for (const theme of ["light", "dark"] as const) {
     );
 
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).first().click();
-    await openAgentActivity(page);
+    await openBackgroundWork(page);
     await page.getByRole("combobox", { name: "Message Cake Chat", exact: true }).focus();
     await page.mouse.move(1, 1);
     await expect(sourceActions).toHaveCSS("opacity", "0");

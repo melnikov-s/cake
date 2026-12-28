@@ -45,7 +45,11 @@ import type { ScheduleMessageStore } from "./ScheduleMessageStore";
 import { PromptCacheStore } from "./PromptCacheStore";
 import { SharedRunPromptStore } from "./SharedRunPromptStore";
 import { senderLabels } from "../../contracts/conversations/message-sender";
-import { splitAgentActivity, type AgentActivityEntry } from "../../utils/agent-activity";
+import {
+  arrangeConversation,
+  type BackgroundWork,
+  type ConversationRow,
+} from "../../utils/agent-activity";
 import type { ContextInspectorStore } from "./ContextInspectorStore";
 import type { TranscriptAttachmentImagesStore } from "./TranscriptAttachmentImagesStore";
 import {
@@ -133,6 +137,8 @@ export interface ChatStoreProps {
   attachmentImages?(): TranscriptAttachmentImagesStore;
   streaming(): boolean;
   submitting(): boolean;
+  /** The agent has a turn to do, also before it answers. */
+  turnActive?(): boolean;
   /** A send has waited long enough that the person may want to cancel it. */
   sendStalled?(): boolean;
   cancelStalledSend?(): void;
@@ -414,8 +420,8 @@ export class ChatStore extends Store<ChatStoreProps> {
       // Selection must use the same visible projection as the transcript, not queued inputs.
       parts: () => this.transcriptParts,
       loading: () => this.loading,
-      inActivity: (partId) => this.activityPartIds.has(partId),
-      revealActivity: (partId) => this.revealActivity(partId),
+      inBackground: (partId) => this.backgroundPartIds.has(partId),
+      openBackgroundWork: (partId) => this.openBackgroundWork(partId),
       userMessagePresentation: this.props.userMessagePresentation,
     });
   }
@@ -472,45 +478,48 @@ export class ChatStore extends Store<ChatStoreProps> {
     return historical ? visibleTranscriptParts(historical.parts) : this.parts;
   }
   @computed
-  private get activitySplit() {
-    return splitAgentActivity(this.transcriptParts, this.id);
+  private get arrangement() {
+    return arrangeConversation(this.transcriptParts, this.id);
   }
-  /** The transcript without routine agent traffic, which the activity pill holds. */
-  get conversationParts() {
-    return this.activitySplit.conversation;
+  /** What the transcript shows: messages and work, with background work in rows of its own. */
+  get conversationRows(): readonly ConversationRow[] {
+    return this.arrangement.rows;
   }
-  /** Oldest first. While an older part of the chat is shown, its entries join the current ones. */
+  /** The transcript without its background work. */
   @computed
-  get agentActivity(): readonly AgentActivityEntry[] {
-    const shown = this.activitySplit.entries;
-    if (!this.projectChatScrollNavigator?.window) return shown;
-    const current = splitAgentActivity(this.parts, this.id).entries;
-    const known = new Set(current.map((entry) => entry.id));
-    return [...shown.filter((entry) => !known.has(entry.id)), ...current];
+  get conversationParts(): UiPart[] {
+    return this.conversationRows.filter((row) => row.kind !== "background-work");
   }
-  /** Parts shown only by the activity pill. */
+  /** Everything in the rows of background work, also what a mixed digest shows in the chat too. */
   @computed
-  private get activityPartIds(): ReadonlySet<string> {
+  get backgroundParts(): readonly UiPart[] {
+    return this.conversationRows.flatMap((row) =>
+      row.kind === "background-work" ? row.parts : [],
+    );
+  }
+  /** The background work that the agent does now, while nothing else in the chat says so. */
+  get runningBackgroundWork(): BackgroundWork | undefined {
+    const active = this.streaming || (this.props.turnActive?.() ?? false);
+    return active && !this.projectChatScrollNavigator?.window ? this.arrangement.newest : undefined;
+  }
+  /** Parts that only a row of background work shows. */
+  @computed
+  private get backgroundPartIds(): ReadonlySet<string> {
     const shown = new Set(this.conversationParts.map((part) => part.id));
-    return new Set(
-      this.agentActivity.flatMap(({ parts }) =>
-        parts.flatMap((part) => (shown.has(part.id) ? [] : [part.id])),
-      ),
-    );
+    return new Set(this.backgroundParts.flatMap(({ id }) => (shown.has(id) ? [] : [id])));
   }
-  /** Opens the activity pill at a linked message. False when the chat itself shows it. */
-  private revealActivity(partId: string) {
-    if (!this.activityPartIds.has(partId)) return false;
-    const entry = this.agentActivity.find(({ parts }) => parts.some(({ id }) => id === partId));
-    if (!entry) return false;
-    const part = entry.parts.find(({ id }) => id === partId);
-    const sources = this.messageSources.filter((source) => source.props.partId === partId);
-    for (const source of sources) if (!source.expanded) source.toggle();
-    this.transcriptInteraction.openActivity(
-      entry.id,
-      entry.kind === "message" && part?.kind === "text" ? part : undefined,
-    );
-    return true;
+  /** Opens the background work around a linked message, and that message in it. */
+  private openBackgroundWork(partId: string) {
+    if (!this.backgroundPartIds.has(partId)) return;
+    for (const row of this.conversationRows) {
+      if (row.kind !== "background-work") continue;
+      const part = row.parts.find(({ id }) => id === partId);
+      if (!part) continue;
+      for (const source of this.messageSources)
+        if (source.props.partId === partId && !source.expanded) source.toggle();
+      this.transcriptInteraction.openWork(row, part.kind === "text" ? part : undefined);
+      return;
+    }
   }
   /** What to call each person in this conversation, telling apart those who share a name. */
   @computed

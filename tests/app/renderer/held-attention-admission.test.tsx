@@ -32,7 +32,7 @@ import {
 } from "../helpers/heldAttentionHarness";
 import { snapshot } from "../helpers/piRuntimeFixture";
 import { projectRecord } from "./fixtures/catalog-fixtures";
-import { openAgentActivity } from "./open-agent-activity";
+import { openBackgroundWork } from "./open-background-work";
 import { createRendererStoreFixture, unmountOnDispose } from "./renderer-store-fixture";
 
 afterEach(cleanup);
@@ -209,7 +209,7 @@ it.each([
           ),
         );
         // The user opened these reports, so they are not routine activity.
-        expect(screen.queryByRole("button", { name: /^Agent activity/ })).toBeNull();
+        expect(screen.queryByRole("button", { name: /^Background work/ })).toBeNull();
         backend.state.sourceAvailable = false;
         await act(async () =>
           fireEvent.click(screen.getByRole("button", { name: "Source session unavailable" })),
@@ -343,7 +343,7 @@ it("the actual contextual worker card reads its exact public ref, not its parent
       />,
     ),
   );
-  const activity = await openAgentActivity(userEvent.setup());
+  const activity = await openBackgroundWork(userEvent.setup());
   expect(reads).toEqual([]);
   await act(async () => fireEvent.click(activity.getByRole("button", { name: "Research merge" })));
   expect(await screen.findByText(originalText)).toBeTruthy();

@@ -17,7 +17,7 @@ import {
   phoneDictationScenario,
   preparePhoneDictation,
 } from "./phone-dictation.ts";
-import { browserAgentActivityScenario } from "./agent-activity.ts";
+import { browserBackgroundWorkScenario } from "./background-work.ts";
 import { browserTodoRecommendationScenario } from "./todo-recommendation.ts";
 import { browserIncomingMessagesScenario } from "./incoming-messages.ts";
 import { messageTriggersScenario, seedMessageTriggers } from "./message-triggers.ts";
@@ -32,7 +32,11 @@ import {
 
 /** Browser scenarios that show the same chat as a desktop one. */
 const sharedScenario = (name: string) =>
-  [browserIncomingMessagesScenario, browserAgentActivityScenario, browserTodoRecommendationScenario]
+  [
+    browserIncomingMessagesScenario,
+    browserBackgroundWorkScenario,
+    browserTodoRecommendationScenario,
+  ]
     .map((scenario): string => scenario.name)
     .includes(name)
     ? findVisualCaptureScenario(name.replace("browser-", ""))

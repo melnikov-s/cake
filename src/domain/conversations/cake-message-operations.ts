@@ -109,7 +109,7 @@ export function createMessageOperations(
   ];
 }
 
-/** For permanent chats, where turns that agents start stay out of the conversation. */
+/** For permanent chats, where turns that agents start stay minimized. */
 export const createShowResultOperation = (
   memory: Pick<ChatMemoryControl, "showResult">,
 ): CakeOperationDefinition => ({
@@ -117,7 +117,7 @@ export const createShowResultOperation = (
   topic: "messages",
   summary: "Show a background result on what the user discusses now",
   guidance: [
-    "A turn without a user message stays under Agent activity. When such a turn brings a useful result for the to-do or topic the user is discussing now, call this once with its ID and then write the answer: only text after the call is in the chat.",
+    "A turn without a user message is minimized in the chat. When such a turn brings a useful result for the to-do or topic the user is discussing now, call this once with its ID and then write the answer: only text after the call is shown in full.",
     "Cake accepts it only if this turn brought a report about what the user's newest message or click is about: from work started under that to-do or topic, or linked to the to-do before the report arrived. A topic that you promote in this turn has the to-do's ID. If Cake refuses, the result belongs in Needs attention.",
     "Not for progress, coordination or a result that needs nothing from the user. In a turn with a user message you do not need it.",
   ],

@@ -28,8 +28,6 @@ export interface InsetDisclosureSection {
   preview?: ReactNode;
   /** The preview says enough: its badge is only a neutral count, and only of several. */
   quiet?: boolean;
-  /** Long content, such as full reports, gets a taller sheet. */
-  tall?: boolean;
   /** Independent controls that remain available when the disclosure is collapsed. */
   actions?: ReactNode;
   /** Secondary controls shown inside the expanded panel header rather than the resting strip. */
@@ -217,8 +215,7 @@ export function InsetDisclosures({
             hidden={!open}
             onPointerDownCapture={markInside}
             className={cn(
-              "absolute inset-x-0 bottom-full z-30 mb-3 min-w-0 overflow-y-auto overscroll-contain rounded-[12px] border border-hairline bg-popover shadow-[inset_0_1px_0_var(--surface-rim),0_16px_40px_-10px_hsl(var(--shadow)/0.6)]",
-              section.tall ? "max-h-[min(34rem,60dvh)]" : "max-h-[min(14rem,30vh)]",
+              "absolute inset-x-0 bottom-full z-30 mb-3 max-h-[min(14rem,30vh)] min-w-0 overflow-y-auto overscroll-contain rounded-[12px] border border-hairline bg-popover shadow-[inset_0_1px_0_var(--surface-rim),0_16px_40px_-10px_hsl(var(--shadow)/0.6)]",
               !open && "hidden",
             )}
           >

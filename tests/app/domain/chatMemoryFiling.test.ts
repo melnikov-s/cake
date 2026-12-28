@@ -14,7 +14,7 @@ import { subagentLink } from "../../../src/contracts/subagents/subagent-referenc
 import { subagentCompletionInput } from "../../../src/contracts/subagents/subagent-report";
 import { rememberReceived, rememberSent } from "../../../src/domain/cake-chats/chatAgentMessages";
 import * as filing from "../../../src/domain/cake-chats/chatMemoryFiling";
-import { savedRows } from "../../../src/domain/cake-chats/chatTranscript";
+import { savedRows, timeline, withQuietStart } from "../../../src/domain/cake-chats/chatTranscript";
 import { workerCapture } from "../../../src/domain/project-sessions/sessionMemory";
 import * as todos from "../../../src/domain/projects/projectTodos";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
@@ -712,6 +712,41 @@ describe("showing a background result", () => {
         yield* ask(chat, "t2", 25, about(attachments));
         yield* answer(chat, "r1", 26, { text: "Yes, both files", messageId: "e2" });
         expect(yield* restored).toEqual(["question t1", "question t2", "Yes, both files"]);
+      }),
+    ),
+  );
+
+  it.effect("knows a background turn whose start is on an earlier page", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        const { attachments, about } = yield* twoSubjects;
+        yield* ask(chat, "t1", 10, about(attachments));
+        yield* answer(chat, "t1", 11, { messageId: "e1" });
+        yield* report("r1", 20, "attachments-worker");
+        yield* answer(chat, "r1", 21, { text: "Review has started", messageId: "e2" });
+        const row = (entryId: string, role: "user" | "assistant" = "assistant") => ({
+          id: entryId,
+          entryId,
+          kind: "text" as const,
+          role,
+          text: entryId,
+          status: "complete" as const,
+        });
+        const times = yield* timeline(
+          { address: chat.chatId, scope: chat, workingDirectory: "/", sessionDirectory: "/" },
+          "session",
+        );
+        const quiet = (...rows: ReturnType<typeof row>[]) =>
+          withQuietStart(rows, times).flatMap((part) =>
+            part.kind === "text" && part.quietTurn ? [part.id] : [],
+          );
+        // Memory has only the last reply of a turn; what came before it is of the same turn.
+        expect(quiet(row("interim"), row("e2"), row("next", "user"), row("unsaved"))).toEqual([
+          "interim",
+          "e2",
+        ]);
+        expect(quiet(row("interim"), row("e1"), row("next", "user"), row("e2"))).toEqual([]);
+        expect(quiet(row("e1"), row("interim"), row("e2"))).toEqual(["interim", "e2"]);
       }),
     ),
   );

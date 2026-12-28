@@ -5,7 +5,7 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { encodeCrossSessionMessage } from "../../src/contracts/conversations/cross-session-message";
 import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
-import { openAgentActivity } from "./fixtures/agent-activity";
+import { openBackgroundWork } from "./fixtures/background-work";
 
 const repository = resolve(import.meta.dirname, "../..");
 const longReport = [
@@ -23,7 +23,7 @@ const longReport = [
 
 const title = "Fix the flaky build";
 
-/** A report in Cake Chat, where it is agent activity. */
+/** A report in Cake Chat, where it is background work. */
 async function seedReport(cakeHome: string) {
   const sessions = join(cakeHome, "pi", "sessions");
   const [workspace] = await readdir(sessions);
@@ -105,9 +105,8 @@ for (const surface of ["chat", "activity"] as const) {
         BrowserWindow.getAllWindows()[0]!.setContentSize(1200, 1100),
       );
       await scenario.prepare(page, inActivity ? "dropdowns" : "project");
-      const scroller = inActivity
-        ? await openAgentActivity(page)
-        : page.locator(".transcript").last();
+      const scroller = page.locator(".transcript").last();
+      if (inActivity) await openBackgroundWork(page);
       await app.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows()[0]!.setContentSize(1200, 800),
       );
@@ -121,9 +120,7 @@ for (const surface of ["chat", "activity"] as const) {
       const toggle = card.locator('[data-slot="response-disclosure"]');
       const offsetInView = (locator: typeof toggle) =>
         locator.evaluate((node) => {
-          const viewport = node
-            .closest('.transcript, [role="region"][aria-label="Agent activity"]')!
-            .getBoundingClientRect();
+          const viewport = node.closest(".transcript")!.getBoundingClientRect();
           const rect = node.getBoundingClientRect();
           return { top: rect.top - viewport.top, bottom: rect.bottom - viewport.bottom };
         });
@@ -144,16 +141,7 @@ for (const surface of ["chat", "activity"] as const) {
       await toggle.scrollIntoViewIfNeeded();
       await expect.poll(async () => (await offsetInView(toggle)).bottom).toBeLessThan(0);
       const collapsedAt = await place();
-      // The sheet sits on the message box, so it grows upwards with a report and takes the row along.
-      const expectInPlace = () =>
-        inActivity
-          ? expect
-              .poll(async () => {
-                const { top, bottom } = await offsetInView(toggle);
-                return top >= 0 && bottom <= 0;
-              })
-              .toBe(true)
-          : expect.poll(place).toBe(collapsedAt);
+      const expectInPlace = () => expect.poll(place).toBe(collapsedAt);
       await toggle.click();
       const last = card.getByText("Final line of the long report.");
       await expect(last).toBeAttached();

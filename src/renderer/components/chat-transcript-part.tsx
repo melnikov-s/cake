@@ -1,7 +1,7 @@
 import { useContext } from "react";
 import { observer } from "r-state-tree/react";
 import { isRoutineUpdate } from "../../utils/agent-activity";
-import { UpdateScopeContext } from "./agent-activity-context";
+import { UpdateScopeContext } from "./update-scope-context";
 import type { UserContentPart } from "../../utils/chat-transcript-items";
 import { InlineArtifactContext } from "./inline-artifact-context";
 import { Markdown } from "@/components/ai-elements/markdown";
@@ -411,7 +411,7 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
       ({ props }) =>
         props.partId === part.id &&
         (updateScope === "all" ||
-          isRoutineUpdate(props.entry, behavior.store.id) === (updateScope === "activity")),
+          isRoutineUpdate(props.entry, behavior.store.id) === (updateScope === "background")),
     );
     if (updates.length)
       return (

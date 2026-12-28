@@ -5,7 +5,7 @@ import type {
   WorkLogViewMode,
 } from "../../contracts/conversations/session-contract";
 import { workLogChangeChunks } from "../../utils/turn-diff";
-import { workLogGroupKeys } from "../../utils/work-log-groups";
+import { isPositionalGroupKey, workLogGroupKeys } from "../../utils/work-log-groups";
 import { ClientContext } from "./context/ClientContext";
 import { ChatPresentationContext } from "./context/ChatPresentationContext";
 import { HostConnectionContext } from "./context/HostConnectionContext";
@@ -138,7 +138,8 @@ export class WorkLogPresentationStore extends Store<WorkLogPresentationStoreProp
     }
     const retainedGroupIds = new Set(workLogGroupKeys(parts));
     for (const groupId of this.groupOverrides.keys()) {
-      if (!retainedGroupIds.has(groupId)) this.groupOverrides.delete(groupId);
+      if (isPositionalGroupKey(groupId) && !retainedGroupIds.has(groupId))
+        this.groupOverrides.delete(groupId);
     }
     if (this.timingActive) this.startTick();
     else this.stopTick();

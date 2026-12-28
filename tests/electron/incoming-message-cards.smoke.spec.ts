@@ -8,7 +8,7 @@ import { parseVisualCaptureArguments } from "../../scripts/visual-capture/argume
 import { captureVisual } from "../../scripts/visual-capture/capture";
 import { createSessionOutcomesScenario } from "../../scripts/visual-capture/session-outcomes";
 import { withSystemClipboard } from "./clipboard-harness";
-import { closeAgentActivity, openAgentActivity } from "./fixtures/agent-activity";
+import { openBackgroundWork } from "./fixtures/background-work";
 
 for (const [scenario, state] of [
   ["incoming-report-recap", "fullscreen"],
@@ -178,8 +178,6 @@ for (const theme of ["dark", "light"] as const)
       const doneStatus = rail
         .locator("..")
         .getByRole("button", { name: "Reopen: Fix the flaky build", exact: true });
-      // The heading is in the conversation, which the open sheet covers.
-      await closeAgentActivity(page);
       await rail.click();
       // To-dos live in the shared Workspace accessory since chat-first navigation (582d0fc7).
       const panel = page.getByRole("complementary", { name: "Workspace", exact: true });
@@ -192,7 +190,7 @@ for (const theme of ["dark", "light"] as const)
       await panel.getByRole("button", { name: "Mark done: Fix the flaky build" }).click();
       await page.getByRole("button", { name: "Close Workspace", exact: true }).click();
       await expect(doneStatus).toBeVisible();
-      await openAgentActivity(page);
+      await openBackgroundWork(page);
       await toggle(batch).click();
       await expect(batch.getByText(/Draft ready for review/).last()).toBeVisible();
       await toggle(batch).click();
@@ -210,7 +208,7 @@ for (const theme of ["dark", "light"] as const)
       await page.reload();
       await page.getByRole("button", { name: "Cake Chat", exact: true }).first().click();
       await expect(doneStatus).toBeVisible();
-      await openAgentActivity(page);
+      await openBackgroundWork(page);
       await expect(report).toBeVisible();
       await expect(sourceToggle).toHaveAttribute("aria-expanded", "false");
       const titleLinkAfterReload = source.getByRole("link", {

@@ -22,6 +22,7 @@ import {
   type ConversationLifecycle,
 } from "../../contracts/conversations/conversation-data";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
+import { restartRecoveryNoticeId } from "../../contracts/conversations/conversation-notice";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
 import { jsonValueSchema } from "../../contracts/serialization/json-contract";
@@ -154,9 +155,9 @@ export function createSessionRuntimeHandle(input: {
     return {
       ...value,
       parts: [
-        ...value.parts.filter((part) => part.id !== "restart-recovery"),
+        ...value.parts.filter((part) => part.id !== restartRecoveryNoticeId),
         {
-          id: "restart-recovery",
+          id: restartRecoveryNoticeId,
           kind: "notice" as const,
           tone: "error" as const,
           title:

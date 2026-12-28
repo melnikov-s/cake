@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
-import { openAgentActivity } from "./open-agent-activity";
+import { openBackgroundWork } from "./open-background-work";
 import userEvent from "@testing-library/user-event";
 import { Effect, Layer, ManagedRuntime } from "effect";
 import { applySnapshot } from "r-state-tree";
@@ -285,10 +285,9 @@ async function renderChat(kind: ChatKind) {
       </>
     </StoreProvider>,
   );
-  await waitFor(() =>
-    expect(view.container.querySelector('[data-part-id="standalone-original"]')).not.toBeNull(),
-  );
   const user = userEvent.setup();
+  await screen.findByRole("button", { name: /^Background work/ });
+  await openBackgroundWork(user);
   const groupFor = (partId: string) =>
     [...view.container.querySelectorAll(`[data-part-id="${partId}"]`)]
       .map((part) => part.querySelector<HTMLElement>('[data-slot="result-todo-done"]'))
@@ -354,11 +353,6 @@ async function renderChat(kind: ChatKind) {
   };
 }
 
-async function showActivity(user: ReturnType<typeof userEvent.setup>) {
-  if (screen.getByRole("button", { name: /^Agent activity/ }).ariaExpanded === "false")
-    await openAgentActivity(user);
-}
-
 it("keeps report footers passive for completed, interim, request, notice and exact-source cards", async () => {
   await using f = await renderChat("Project Chat");
   for (const [partId, title] of [
@@ -369,8 +363,6 @@ it("keeps report footers passive for completed, interim, request, notice and exa
     ["notice", "Benchmark startup"],
     ["standalone-original", "Fix the build"],
   ]) {
-    // Routine reports are in the activity pill, which a click in the pane closes.
-    if (partId !== "standalone-original") await showActivity(f.user);
     const part = f.view.container.querySelector<HTMLElement>(`[data-part-id="${partId}"]`)!;
     const collapsed = within(part).queryAllByRole("button", { expanded: false })[0];
     if (collapsed) await f.user.click(collapsed);
@@ -380,13 +372,11 @@ it("keeps report footers passive for completed, interim, request, notice and exa
     await f.user.click(within(group).getByRole("button", { name: `View linked to-do: ${title}` }));
     expect(await f.paneState(title!)).toBe("open");
   }
-  await showActivity(f.user);
   expect(f.groupFor("unlinked-report")).toBeNull();
   expect(f.groupFor("different-source")).toBeNull();
   expect(f.mutateUser).not.toHaveBeenCalled();
   await f.clickPane("Mark done", "Fix the build");
   expect((await f.read(f.items.sessionTodo.id)).state).toBe("done");
-  await showActivity(f.user);
   expect(within(f.groupFor("session-progress")!).getByText("View completed to-do")).toBeDefined();
 });
 
@@ -875,32 +865,32 @@ it.each(chats)(
 );
 
 it.each(chats)(
-  "groups consecutive incoming work by task and updates the existing rail after agent edits and session completion in %s",
+  "keeps background work in the section around it and updates that rail after agent edits and session completion in %s",
   async (kind) => {
     await using f = await renderChat(kind);
     const headingAction = kind === "Project Chat" ? "Focus to-do" : "Show in To-do";
-    // Reports have no subject of their own: each goes with the reply to it.
-    const reply = (id: string, todoId: string): UiPart => ({
+    const message = (id: string, role: "user" | "assistant", todoId: string): UiPart => ({
       id,
       entryId: id,
       kind: "text",
-      role: "assistant",
+      role,
       text: "Noted.",
       status: "complete",
       taskTodoId: todoId,
     });
-    const at = (id: string) => parts.findIndex((part) => part.id === id);
+    const { workerTodo, sessionTodo } = f.items;
     act(() =>
       applyConversationSnapshot(f.chat.model, {
         sessionId: f.chat.sessionId,
         sessionFile: "/chat.sqlite",
         parts: [
-          ...parts.slice(0, at("session-progress")),
-          reply("about research", f.items.workerTodo.id),
-          ...parts.slice(at("session-progress"), at("different-source")),
-          reply("about the build", f.items.sessionTodo.id),
-          parts[at("different-source")]!,
-          reply("about startup", f.items.sourceTodo.id),
+          message("ask research", "user", workerTodo.id),
+          message("research", "assistant", workerTodo.id),
+          ...parts,
+          // The subject of a background reply is in its row, which has no headings.
+          message("about the build", "assistant", sessionTodo.id),
+          message("more research", "user", workerTodo.id),
+          message("ask build", "user", sessionTodo.id),
         ],
         models: [],
         thinkingLevel: "off",
@@ -921,6 +911,8 @@ it.each(chats)(
     expect(
       screen.getAllByRole("button", { name: `${headingAction}: Research options` }),
     ).toHaveLength(1);
+    const row = f.view.container.querySelector('[data-slot="background-work"]')!;
+    expect(row.querySelector('[data-slot$="-section-header"]')).toBeNull();
     const count = f.view.container.querySelectorAll("[data-part-id]").length;
     await f.commit(
       projectTodos.update(f.scope, {
@@ -1019,10 +1011,8 @@ it.each(["Project Session", "Project Chat side chat", "Cake Chat side chat", "Ca
         </>
       </StoreProvider>,
     );
-    await waitFor(() =>
-      expect(view.container.querySelector('[data-part-id="standalone-original"]')).not.toBeNull(),
-    );
-    await openAgentActivity(f.user);
+    await screen.findAllByRole("button", { name: /^Background work/ });
+    await openBackgroundWork(f.user);
     expect(
       view.container.querySelectorAll('[data-slot="session-message-card"]').length,
     ).toBeGreaterThan(3);

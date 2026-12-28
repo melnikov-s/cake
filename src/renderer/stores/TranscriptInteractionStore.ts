@@ -2,7 +2,7 @@ import { Store, computed, observable } from "r-state-tree";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import { sessionNotificationEntries } from "../../contracts/cake-chats/session-digest-reminder";
 import { taskDiscussionPartId } from "../../contracts/cake-chats/cake-chat-identity";
-import { isIncomingRequest } from "../../utils/agent-activity";
+import { isIncomingRequest, partKey, type BackgroundWork } from "../../utils/agent-activity";
 
 export interface UserMessagePresentationCapabilities {
   setMarkdown(entryId: string, renderAsMarkdown: boolean): Promise<void>;
@@ -12,10 +12,10 @@ export interface TranscriptInteractionStoreProps {
   parts(): UiPart[];
   loading(): boolean;
   userMessagePresentation?: UserMessagePresentationCapabilities;
-  /** The activity pill shows this part instead of the transcript. */
-  inActivity?(partId: string): boolean;
-  /** Opens the activity pill at this part; false when the transcript shows it. */
-  revealActivity?(partId: string): boolean;
+  /** Only a row of background work shows this part. */
+  inBackground?(partId: string): boolean;
+  /** Opens the background work that has this part, if it is only there. */
+  openBackgroundWork?(partId: string): void;
 }
 
 /**
@@ -54,10 +54,6 @@ function isSelectableMessage(part: UiPart) {
   return part.kind === "context" && sessionNotificationEntries(part.text).length > 0;
 }
 
-/** The part id can change when a live or pending message settles into history. */
-const incomingKey = (part: Extract<UiPart, { kind: "text" }>) =>
-  part.crossSession?.messageId ?? part.renderKey ?? part.id;
-
 function messageRenderKey(part: UiPart | undefined) {
   // A skill and its accompanying user text share an input renderKey but are distinct rows.
   return (part?.kind === "text" || part?.kind === "skill") && part.renderKey
@@ -83,16 +79,16 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
   /** Incoming messages the reader opened or closed. Kept here because virtualized rows unmount. */
   private readonly toggledIncoming = observable(new Set<string>());
 
-  /** A linked activity entry the pill still has to show. */
-  activityReveal: ReadonlySet<string> | undefined;
+  /** Everything in the background work that the reader opened. Its row can grow at both ends. */
+  private readonly openedWork = observable(new Set<string>());
   /** To-do focus shows every matching message in the transcript itself. */
   private fullTranscripts = 0;
 
   /** Reports start collapsed. What this chat was asked to do starts open. */
   incomingDisclosure(part: Extract<UiPart, { kind: "text" }>) {
     return this.disclosure(
-      incomingKey(part),
-      !this.props.inActivity?.(part.id) && isIncomingRequest(part),
+      partKey(part),
+      !this.props.inBackground?.(part.id) && isIncomingRequest(part),
     );
   }
 
@@ -105,16 +101,21 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
     };
   }
 
-  openActivity(entryId: string, message?: Extract<UiPart, { kind: "text" }>) {
-    this.toggledIncoming.add(message ? incomingKey(message) : entryId);
-    this.activityReveal = new Set([entryId]);
+  workOpen({ parts }: BackgroundWork) {
+    return this.openedWork.size > 0 && parts.some((part) => this.openedWork.has(partKey(part)));
   }
 
-  completeActivityReveal() {
-    this.activityReveal = undefined;
+  openWork({ parts }: BackgroundWork, message?: Extract<UiPart, { kind: "text" }>) {
+    for (const part of parts) this.openedWork.add(partKey(part));
+    if (message) this.toggledIncoming.add(partKey(message));
   }
 
-  /** The transcript shows activity too, until the returned function is called. */
+  toggleWork(work: BackgroundWork) {
+    if (this.workOpen(work)) for (const part of work.parts) this.openedWork.delete(partKey(part));
+    else this.openWork(work);
+  }
+
+  /** The transcript shows all parts by themselves, until the returned function is called. */
   retainFullTranscript() {
     this.fullTranscripts++;
     return () => {
@@ -124,7 +125,7 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
 
   private isSelectable(part: UiPart) {
     return (
-      isSelectableMessage(part) && (this.fullTranscripts > 0 || !this.props.inActivity?.(part.id))
+      isSelectableMessage(part) && (this.fullTranscripts > 0 || !this.props.inBackground?.(part.id))
     );
   }
 
@@ -335,7 +336,7 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
 
   /** Selects and reveals a linked message, superseding any saved scroll anchor. */
   navigateToMessage(messageId: string) {
-    if (!this.fullTranscripts && this.props.revealActivity?.(messageId)) return;
+    if (!this.fullTranscripts) this.props.openBackgroundWork?.(messageId);
     this.cancelResultReveal();
     this.transcriptScrollPosition = undefined;
     this.selectMessage(messageId, "navigation");

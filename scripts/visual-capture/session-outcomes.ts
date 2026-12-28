@@ -1,4 +1,4 @@
-import { openAgentActivity } from "../../tests/electron/fixtures/agent-activity";
+import { openBackgroundWork } from "../../tests/electron/fixtures/background-work";
 import { mkdir, writeFile } from "node:fs/promises";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { windowState } from "../../tests/fixtures/window-state";
@@ -162,7 +162,7 @@ export function createSessionOutcomesScenario(): VisualCaptureScenario {
     },
     async prepare(page, state) {
       await page.getByRole("button", { name: "Open Cake Chat", exact: true }).first().click();
-      const activity = await openAgentActivity(page);
+      const activity = await openBackgroundWork(page);
       const batch = activity.getByRole("status", { name: "Session results" });
       await expect(batch).toBeVisible();
       await page.getByRole("combobox", { name: "Message Cake Chat", exact: true }).focus();
@@ -176,6 +176,6 @@ export function createSessionOutcomesScenario(): VisualCaptureScenario {
       }
       await page.waitForFunction(() => document.fonts.status === "loaded");
     },
-    region: (page) => page.getByRole("region", { name: "Agent activity", exact: true }),
+    region: (page) => page.getByRole("group", { name: "Background work", exact: true }),
   };
 }

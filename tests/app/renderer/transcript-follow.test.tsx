@@ -8,9 +8,10 @@ import { useTranscriptFollow } from "../../../src/renderer/lib/transcript-follow
 afterEach(cleanup);
 
 function fakeList() {
-  // SAFETY: the follow hook only calls cancelScroll, scrollToEnd and getState().listen.
+  // SAFETY: the follow hook only calls these.
   return {
     cancelScroll: vi.fn(),
+    anchorVisibleContent: vi.fn(),
     scrollToEnd: vi.fn(async () => undefined),
     getState: () => ({ listen: () => () => undefined }),
   } as unknown as LegendListRef;
@@ -54,6 +55,10 @@ it("stops following when the reader expands a disclosure, so its header stays in
   act(() => fireEvent.click(screen.getByRole("button", { name: "Long report" })));
   expect(screen.getByRole("status")).toHaveProperty("textContent", "released");
   expect(list.cancelScroll).toHaveBeenCalledOnce();
+  // Also when it is inside a long item that starts above the view, and when it closes again.
+  expect(list.anchorVisibleContent).toHaveBeenCalledOnce();
+  act(() => fireEvent.click(screen.getByRole("button", { name: "Open report" })));
+  expect(list.anchorVisibleContent).toHaveBeenCalledTimes(2);
 });
 
 it("stops following when the reader opens a details summary", () => {

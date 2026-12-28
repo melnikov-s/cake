@@ -74,21 +74,14 @@ export const savedRow = (message: ChatMessage): UiPart => ({
     : null),
 });
 
-/**
- * The saved dialogue of a session that is gone. Its reports are gone too, so memory says which
- * replies were background turns. Such a reply can also answer what the user sent meanwhile.
- */
-export const savedRows = (
-  messages: readonly ChatMessage[],
-  backgroundTurns: ReadonlyMap<string, BackgroundTurn>,
-): UiPart[] => {
+type BackgroundTurns = ReadonlyMap<string, BackgroundTurn>;
+
+/** A reply of a background turn can also answer what the user sent meanwhile. */
+function isQuietReply(messages: readonly ChatMessage[], backgroundTurns: BackgroundTurns) {
   const asked = messages.filter(({ role }) => role === "user");
-  return messages.map((message) => {
-    const row = savedRow(message);
-    const { role, turnId, createdAt } = message;
+  return ({ role, turnId, createdAt }: ChatMessage) => {
     const turn = turnId === undefined ? undefined : backgroundTurns.get(turnId);
-    const quiet =
-      row.kind === "text" &&
+    return (
       role === "assistant" &&
       turn !== undefined &&
       !(turn.shownAt !== undefined && createdAt >= turn.shownAt) &&
@@ -96,8 +89,23 @@ export const savedRows = (
         (user) =>
           user.turnId === turnId ||
           (user.createdAt >= turn.receivedAt && user.createdAt <= createdAt),
-      );
-    return quiet ? { ...row, quietTurn: true } : row;
+      )
+    );
+  };
+}
+
+/**
+ * The saved dialogue of a session that is gone. Its reports are gone too, so memory says which
+ * replies were background turns.
+ */
+export const savedRows = (
+  messages: readonly ChatMessage[],
+  backgroundTurns: BackgroundTurns,
+): UiPart[] => {
+  const isQuiet = isQuietReply(messages, backgroundTurns);
+  return messages.map((message) => {
+    const row = savedRow(message);
+    return row.kind === "text" && isQuiet(message) ? { ...row, quietTurn: true } : row;
   });
 };
 
@@ -150,6 +158,8 @@ export interface Timeline {
   readonly opened: ReadonlyMap<string, OpenedTurn>;
   /** The turns that a subagent's report started. */
   readonly reports: ReadonlyMap<string, SavedReport>;
+  /** The saved replies of background turns. */
+  readonly quiet: ReadonlySet<string>;
 }
 /** The other fields are missing for a turn from before Cake saved what was opened. */
 type OpenedTurn = OpenedTodo | { readonly _tag?: undefined; readonly todoId: string };
@@ -159,7 +169,13 @@ export const noTimeline: Timeline = {
   subjects: { byMessage: new Map(), byTurn: new Map() },
   opened: new Map(),
   reports: new Map(),
+  quiet: new Set(),
 };
+/** A side chat shows every turn. */
+const backgroundTurns = Effect.fn("ChatTranscript.backgroundTurns")(function* (scope: ChatScope) {
+  const none: BackgroundTurns = new Map();
+  return scope.sideChatId ? none : yield* (yield* ChatMemoryStorage).backgroundTurns(scope.chatId);
+});
 export const timeline = Effect.fn("ChatTranscript.timeline")(function* (
   { scope }: PermanentChat,
   sessionId: string,
@@ -184,7 +200,13 @@ export const timeline = Effect.fn("ChatTranscript.timeline")(function* (
     if (messageId) byMessage.set(messageId, label);
     if (turnId && (role === "user" || !byTurn.has(turnId))) byTurn.set(turnId, label);
   }
+  const isQuiet = isQuietReply(messages, yield* backgroundTurns(scope));
   return {
+    quiet: new Set(
+      messages.flatMap((message) =>
+        message.messageId && isQuiet(message) ? [message.messageId] : [],
+      ),
+    ),
     // Notes tell the main chat about its side chats, so a side chat has none.
     notes: scope.sideChatId ? [] : yield* memory.notes(scope.chatId),
     subjects: { byMessage, byTurn },
@@ -228,6 +250,26 @@ export function withNotes(
     result.push(row);
   }
   return [...result, ...waiting.map(chatNotePart)];
+}
+
+/**
+ * A page can start in the middle of a turn, whose input is on the page before it. Marks what the
+ * agent says there if it is a background turn, so that the page shows it like the whole turn.
+ */
+export function withQuietStart(rows: readonly UiPart[], { quiet, sentAt }: Timeline): UiPart[] {
+  const input = rows.findIndex(isUserRow);
+  const end = input < 0 ? rows.length : input;
+  let isQuiet = false;
+  const start = rows
+    .slice(0, end)
+    .toReversed()
+    .map((row): UiPart => {
+      if (row.kind !== "text") return row;
+      // Memory has only the last reply of a turn. What the agent said before it goes with it.
+      if (row.entryId !== undefined && sentAt.has(row.entryId)) isQuiet = quiet.has(row.entryId);
+      return isQuiet ? { ...row, quietTurn: true } : row;
+    });
+  return [...start.toReversed(), ...rows.slice(end)];
 }
 
 const isUserRow = (row: UiPart) => row.kind === "text" && row.role === "user";
@@ -382,13 +424,9 @@ const readRows = Effect.fn("ChatTranscript.readRows")(function* (
     return { parts: [] };
   }
   const memory = yield* ChatMemoryStorage;
-  const saved = Effect.all([
-    memory.sourceMessages(sessionId),
-    // Side chats show every turn.
-    chat.scope.sideChatId
-      ? Effect.succeed(new Map<string, BackgroundTurn>())
-      : memory.backgroundTurns(chat.scope.chatId),
-  ]).pipe(Effect.map((saved): TranscriptPage => ({ parts: savedRows(...saved) })));
+  const saved = Effect.all([memory.sourceMessages(sessionId), backgroundTurns(chat.scope)]).pipe(
+    Effect.map((saved): TranscriptPage => ({ parts: savedRows(...saved) })),
+  );
   if (imported(source)) return yield* saved;
   const continues = (yield* memory.sourceSetup(sessionId))?.continues !== undefined;
   const kept = yield* (yield* CakeSessionRuntimes).inspect(target).pipe(
@@ -454,7 +492,7 @@ const windowPage = Effect.fn("ChatTranscript.windowPage")(function* (
     from ?? (before === undefined ? found - rowsBefore : before - rowsPerPage),
   );
   const end = Math.min(rows.length, before ?? start + rowsPerPage);
-  const own = rows.slice(start, end);
+  const own = withQuietStart(rows.slice(start, end), times);
   const next = sources[index + 1];
   const previous = sources[index - 1];
   const notice = start === 0 ? compactionNotice(source) : undefined;
@@ -502,7 +540,7 @@ export const page = Effect.fn("ChatTranscript.page")(function* (
   const start = rows.cursor === undefined && !at?.native ? Math.max(0, end - rowsPerPage) : 0;
   const older = sources[index - 1];
   const until = at?.until ?? sources[index + 1]?.startedAt;
-  const own = all.slice(start, end);
+  const own = withQuietStart(all.slice(start, end), times);
   const more =
     start > 0 ? { before: start } : rows.cursor === undefined ? undefined : { native: rows.cursor };
   if (more) {

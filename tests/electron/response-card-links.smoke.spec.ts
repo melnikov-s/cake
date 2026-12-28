@@ -10,7 +10,7 @@ import { encodeCrossSessionMessage } from "../../src/contracts/conversations/cro
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { openProjectChat, openSession } from "./fixtures/workspace-navigation";
 import { asked, seedPermanentChat } from "../helpers/permanentChat";
-import { openAgentActivity } from "./fixtures/agent-activity";
+import { openBackgroundWork } from "./fixtures/background-work";
 
 const repository = resolve(import.meta.dirname, "../..");
 
@@ -117,7 +117,7 @@ test("Project Chat response cards route conversation links, report missing files
     await openProjectChat(page, "visual-capture-project");
     // The card names the linked Session by its current title.
     const sessionTitle = "Make Excalidraw diagram creation fast and discoverable";
-    await openAgentActivity(page);
+    await openBackgroundWork(page);
     const card = page.locator('[data-slot="session-message"]').filter({ hasText: sessionTitle });
     await card.getByRole("button", { name: sessionTitle, exact: true }).click();
     await expect(card.getByRole("link", { name: "boards.read", exact: true })).toHaveCount(0);
@@ -127,7 +127,7 @@ test("Project Chat response cards route conversation links, report missing files
     const preview = page.getByRole("dialog", { name: /reference\.md$/ });
     await expect(preview).toContainText("Useful document content.");
     await preview.getByRole("button", { name: "Exit fullscreen" }).click();
-    await openAgentActivity(page);
+    await openBackgroundWork(page);
     // A sourced update links its source as "Open source" (dc869d46).
     await card.getByRole("link", { name: "Open source", exact: true }).click();
     await expect(page.getByText("Original diagram investigation", { exact: true })).toBeVisible();

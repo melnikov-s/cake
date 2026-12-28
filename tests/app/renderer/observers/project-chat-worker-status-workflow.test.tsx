@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
-import { openAgentActivity } from "../open-agent-activity";
+import { openBackgroundWork } from "../open-background-work";
 import userEvent from "@testing-library/user-event";
 import { Deferred, Effect, Stream, SubscriptionRef } from "effect";
 import { StoreProvider } from "r-state-tree/react";
@@ -383,7 +383,7 @@ it("evicts a cold Project Chat's worker parts and reopens exact worker links acr
   expect(partCount()).toBe(0);
   // At this viewport the navigator overlays the transcript rather than sharing its row.
   act(() => root.workspaceNavigatorStore.close());
-  const activity = await openAgentActivity(f.user);
+  const activity = await openBackgroundWork(f.user);
   const source = await activity.findByRole("link", { name: "Open source" });
   expect(source.getAttribute("href")).toBe(subagentLink(sessionId, handleId));
   act(() => source.focus());

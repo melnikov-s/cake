@@ -1,5 +1,5 @@
-import { createAgentActivityScenario } from "./agent-activity";
 import { backgroundTurnScenario } from "./background-turn";
+import { createBackgroundWorkScenario } from "./background-work";
 import { createTodoRecommendationScenario } from "./todo-recommendation";
 import { createIncomingMessagesScenario } from "./incoming-messages";
 import { createIncomingMessageProposalsScenario } from "./incoming-message-proposals";
@@ -46,9 +46,9 @@ import { openAutomations, seedAutomationVisualFixture } from "../../tests/fixtur
 import { chooseNextNativeMenuItem } from "../../tests/electron/fixtures/native-menu";
 import { provokeRendererCrash } from "../../tests/electron/renderer-crash-fixture.ts";
 import {
-  closeAgentActivity,
-  openAgentActivity,
-} from "../../tests/electron/fixtures/agent-activity";
+  closeBackgroundWork,
+  openBackgroundWork,
+} from "../../tests/electron/fixtures/background-work";
 import { openSideChatList } from "../../tests/electron/fixtures/side-chats";
 import { showTodos } from "../../tests/electron/fixtures/workspace-navigation";
 import { pointAtWidgetControl } from "../../tests/electron/fixtures/inline-widget.ts";
@@ -5171,7 +5171,7 @@ const subagentReportsScenario: VisualCaptureScenario = {
         : state === "aborted-report"
           ? "Subagent aborted"
           : "Subagent complete";
-    await openAgentActivity(page);
+    await openBackgroundWork(page);
     const report = page.getByRole("article", { name: heading, exact: true });
     const disclosure = report.getByRole("button", {
       name: "Planner workflow update",
@@ -5203,7 +5203,7 @@ const subagentReportsScenario: VisualCaptureScenario = {
       await expect(report.getByText(investigatorOrigin.task, { exact: true })).toBeHidden();
       await assignment.blur();
     }
-    if (state === "failed-start" || state === "side-chat") await closeAgentActivity(page);
+    if (state === "failed-start" || state === "side-chat") await closeBackgroundWork(page);
     if (state === "failed-start") {
       const log = page.locator('[data-slot="activity-group"]').last();
       await log.locator(":scope > summary").click();
@@ -5411,7 +5411,7 @@ const resultTodoActionsScenario: VisualCaptureScenario = {
       .getByRole("button", { name: /^Open Project Chat for / })
       .first()
       .click();
-    const report = (await openAgentActivity(page)).locator('[data-slot="session-message"]');
+    const report = (await openBackgroundWork(page)).locator('[data-slot="session-message"]');
     await expect(report).toBeVisible({ timeout: 20_000 });
     await report.locator('[data-slot="response-disclosure"]').click();
     await page.waitForFunction(() => document.fonts.status === "loaded");
@@ -5569,7 +5569,8 @@ const reportHeadersScenario: VisualCaptureScenario = {
         has: page.getByRole("button", { name: title, exact: true }),
       })
       .filter({ has: page.getByText(badge, { exact: true }) });
-    const scroller = await openAgentActivity(page);
+    await openBackgroundWork(page);
+    const scroller = page.locator(".transcript").last();
     const disclosure = card.locator('[data-slot="response-disclosure"]');
     // A mounted tall card can have its header thousands of pixels outside the
     // viewport. Reveal the actual header with reader input, not DOM presence.
@@ -5580,9 +5581,7 @@ const reportHeadersScenario: VisualCaptureScenario = {
         async () => {
           const geometry = await disclosure.evaluateAll((buttons) => {
             const button = buttons[0];
-            const scroller = button?.closest(
-              '.transcript, [role="region"][aria-label="Agent activity"]',
-            );
+            const scroller = button?.closest(".transcript");
             if (!button || !scroller) return undefined;
             const rect = button.getBoundingClientRect();
             const viewport = scroller.getBoundingClientRect();
@@ -5634,10 +5633,6 @@ const reportHeadersScenario: VisualCaptureScenario = {
           badgeLeft: badge.left,
           badgeTop: badge.top,
           badgeBottom: badge.bottom,
-          card: element
-            .closest('[data-slot="session-message-card"]')!
-            .getBoundingClientRect()
-            .toJSON() as { top: number; bottom: number; left: number; right: number },
           height: bounds.height,
           lineHeight: parseFloat(style.lineHeight),
           textOverflow: style.textOverflow,
@@ -5655,25 +5650,13 @@ const reportHeadersScenario: VisualCaptureScenario = {
     const fullscreen = card.getByRole("button", { name: `View message fullscreen: ${title}` });
     await expect(fullscreen).toBeVisible();
     const fullscreenBounds = (await fullscreen.boundingBox())!;
-    if (state === "collapsed") {
-      // Inline between the title and the status badge, within the header row.
-      expect(fullscreenBounds.x).toBeGreaterThanOrEqual(geometry.right);
-      expect(fullscreenBounds.x + fullscreenBounds.width).toBeLessThanOrEqual(geometry.badgeLeft);
-      expect(fullscreenBounds.y).toBeGreaterThanOrEqual(geometry.rowTop - 1);
-      expect(fullscreenBounds.y + fullscreenBounds.height).toBeLessThanOrEqual(
-        geometry.rowBottom + 1,
-      );
-    } else {
-      // An open card's shared action bar floats outside the card (0303fc2b): above it,
-      // beside it, or below it, never over the title or body.
-      const { card: box } = geometry;
-      expect(
-        fullscreenBounds.y + fullscreenBounds.height <= box.top ||
-          fullscreenBounds.y >= box.bottom ||
-          fullscreenBounds.x + fullscreenBounds.width <= box.left ||
-          fullscreenBounds.x >= box.right,
-      ).toBe(true);
-    }
+    // Between the title and the status badge, within the header row.
+    expect(fullscreenBounds.x).toBeGreaterThanOrEqual(geometry.right);
+    expect(fullscreenBounds.x + fullscreenBounds.width).toBeLessThanOrEqual(geometry.badgeLeft);
+    expect(fullscreenBounds.y).toBeGreaterThanOrEqual(geometry.rowTop - 1);
+    expect(fullscreenBounds.y + fullscreenBounds.height).toBeLessThanOrEqual(
+      geometry.rowBottom + 1,
+    );
     await fullscreen.click();
     const reader = page.getByRole("dialog", { name: title, exact: true });
     await expect(reader).toContainText("The report remains readable.");
@@ -6058,7 +6041,7 @@ const incomingTaskSectionsScenario: VisualCaptureScenario = {
     await expect(page.getByRole("navigation", { name: "Conversation identity" })).toContainText(
       "Cake Chat",
     );
-    await openAgentActivity(page);
+    await openBackgroundWork(page);
     const report = page.getByRole("article", { name: "Subagent complete", exact: true });
     await expect(report).toBeVisible({ timeout: 20_000 });
     if (state === "pane" || state === "done" || state === "done-tooltip") {
@@ -6235,7 +6218,7 @@ const sessionMessagesScenario: VisualCaptureScenario = {
       await expect(page.getByRole("navigation", { name: "Conversation identity" })).toContainText(
         "Cake Chat",
       );
-      await openAgentActivity(page);
+      await openBackgroundWork(page);
     }
     await expect(
       page.getByRole("region", { name: "Message from another session" }).first(),
@@ -6522,7 +6505,7 @@ const compactReportSourcesScenario: VisualCaptureScenario = {
       "How should agents capture Cake UI changes?",
     );
     const blocked = page.locator(".transcript").getByRole("status", { name: "Session results" });
-    const activity = page.getByRole("region", { name: "Agent activity", exact: true });
+    const activity = page.getByRole("group", { name: "Background work", exact: true });
     const batch = activity.getByRole("status", { name: "Session results" });
     const cards = batch.locator('[data-slot="session-message"]');
     // The detailed catalog is demand-loaded by Sessions, not by the title-only search dialog.
@@ -6542,9 +6525,9 @@ const compactReportSourcesScenario: VisualCaptureScenario = {
         '[data-slot="conversation-navigator-row"][data-session-id="visual-report-source"]',
       ),
     ).toHaveCount(1);
-    // The blocked update stays in the chat, and the two finished ones are activity.
+    // The blocked update is shown, and the two finished ones are minimized.
     await expect(blocked.locator('[data-slot="session-message"]')).toHaveCount(1);
-    await openAgentActivity(page);
+    await openBackgroundWork(page);
     await expect(cards).toHaveCount(2);
     await expect(cards.first().locator('[data-slot="response-disclosure"]')).toHaveAttribute(
       "aria-expanded",
@@ -6696,7 +6679,7 @@ const incomingReportRecapScenario: VisualCaptureScenario = {
       "visual-capture-project",
       "Check this report without approving or merging anything.",
     );
-    await openAgentActivity(page);
+    await openBackgroundWork(page);
     await expect(page.locator('[data-slot="session-message"]')).toHaveCount(1);
     const disclosure = page.locator('[data-slot="response-disclosure"]');
     await expect(disclosure).toHaveCount(1);
@@ -6961,12 +6944,12 @@ const sessionMessageVariantsScenario: VisualCaptureScenario = {
         "visual-capture-project",
         "How should agents capture Cake UI changes?",
       );
-    // Reports, the notice and the answers are activity, newest first.
-    const activity = await openAgentActivity(page);
+    // Reports, the notice and the answers are background work.
+    const activity = await openBackgroundWork(page);
     await expect(
       activity.getByRole("region", { name: "Notice about another session" }).first(),
     ).toBeVisible();
-    const newest = activity.getByRole("region", { name: "Message from another session" }).first();
+    const newest = activity.getByRole("region", { name: "Message from another session" }).last();
     if (state.endsWith("reference") || state.endsWith("original")) {
       const response = newest.locator('[data-slot="response-disclosure"]');
       await response.scrollIntoViewIfNeeded();
@@ -7133,7 +7116,7 @@ const sessionUpdateReportsScenario: VisualCaptureScenario = {
         .first()
         .locator('[data-slot="response-disclosure"]')
         .click();
-    const batch = (await openAgentActivity(page)).getByRole("status", { name: "Session results" });
+    const batch = (await openBackgroundWork(page)).getByRole("status", { name: "Session results" });
     await expect(batch.getByRole("button")).toHaveCount(6);
     await page.getByRole("combobox", { name: "Message Cake Chat", exact: true }).focus();
     await page.mouse.move(1, 1);
@@ -7448,7 +7431,7 @@ const sessionUpdateSpacingScenario: VisualCaptureScenario = {
         .getByRole("button", { name: /^Open Project Chat for / })
         .first()
         .click();
-      await openAgentActivity(page);
+      await openBackgroundWork(page);
       await expect(page.getByRole("status", { name: "Session results" })).toBeVisible();
       await page.getByRole("combobox", { name: "Message Project Chat", exact: true }).focus();
       await page.mouse.move(1, 1);
@@ -7543,8 +7526,7 @@ const sessionUpdateSpacingScenario: VisualCaptureScenario = {
           "false",
         );
         await page.getByRole("button", { name: "Close Workspace", exact: true }).click();
-        // Reading the to-do closed the sheet.
-        await openAgentActivity(page);
+        await openBackgroundWork(page);
       }
       const link = batch.getByRole("link", { name: "Open session", exact: true }).nth(index);
       await expect(link).toHaveText("");
@@ -7632,7 +7614,7 @@ const compactSessionReportsScenario: VisualCaptureScenario = {
       await page.mouse.move(1, 1);
     };
     await openChat();
-    await openAgentActivity(page);
+    await openBackgroundWork(page);
     const cards = page.getByRole("region", { name: "Message from another session" });
     await expect(cards).toHaveCount(3);
     const reports = compactUpdateFixtures.slice(0, 3).map((report) => ({
@@ -7640,7 +7622,7 @@ const compactSessionReportsScenario: VisualCaptureScenario = {
       card: cards.filter({ has: page.getByRole("button", { name: report.title, exact: true }) }),
     }));
     for (const { sessionId, title, card } of reports) {
-      await openAgentActivity(page);
+      await openBackgroundWork(page);
       await expect(card).not.toContainText(/Open source|Open session/);
       const disclosure = card.getByRole("button", { name: title, exact: true });
       await disclosure.click();
@@ -7659,7 +7641,7 @@ const compactSessionReportsScenario: VisualCaptureScenario = {
       ).toContainText(`Result for ${title}`);
       await openChat();
     }
-    await openAgentActivity(page);
+    await openBackgroundWork(page);
     // Compact rows are the collapsed cards: title, the inline source action, then badges at the
     // trailing edge (1a4dacc9).
     await expect(cards).toHaveCount(3);
@@ -7669,7 +7651,7 @@ const compactSessionReportsScenario: VisualCaptureScenario = {
         await card.getByRole("button", { name: title, exact: true }).click();
       await expect(card).toHaveAttribute("data-state", "closed");
     }
-    await openAgentActivity(page);
+    await openBackgroundWork(page);
     if (state === "narrow") await page.setViewportSize({ width: 480, height: 700 });
     const geometry = await cards.evaluateAll((elements) =>
       elements.map((element) => {
@@ -11022,7 +11004,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   queuedAttentionScenario,
   queuedAgentPromptsScenario,
   createIncomingMessagesScenario(cakeChatScenario),
-  createAgentActivityScenario(cakeChatScenario),
+  createBackgroundWorkScenario(cakeChatScenario),
   backgroundTurnScenario,
   createTodoRecommendationScenario(cakeChatScenario),
   scheduledPromptsScenario,

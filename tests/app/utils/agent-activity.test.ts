@@ -4,10 +4,11 @@ import {
   memorySideChatId,
 } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { formatSessionDigestReminder } from "../../../src/contracts/cake-chats/session-digest-reminder";
+import { chatProblemNoticeId } from "../../../src/contracts/conversations/conversation-notice";
 import { formatCrossSessionReportText } from "../../../src/contracts/conversations/cross-session-message";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import { shortId } from "../../../src/contracts/project-sessions/session-reference";
-import { splitAgentActivity } from "../../../src/utils/agent-activity";
+import { arrangeConversation } from "../../../src/utils/agent-activity";
 import { researchOrigin } from "../../fixtures/subagent-report";
 
 type TextPart = Extract<UiPart, { kind: "text" }>;
@@ -59,13 +60,15 @@ const digest = (...lines: ReturnType<typeof update>[]): UiPart => ({
   text: formatSessionDigestReminder({ lines })!,
 });
 
-function split(parts: UiPart[], conversationId = projectChat) {
-  const { conversation, entries } = splitAgentActivity(parts, conversationId);
-  return {
-    chat: conversation.map(({ id }) => id),
-    activity: entries.map(({ parts }) => parts.map(({ id }) => id)),
-  };
-}
+/** The rows in order, with background work as the list of what is in it. */
+const arrange = (parts: UiPart[], conversationId = projectChat) =>
+  arrangeConversation(parts, conversationId).rows.map((row) =>
+    row.kind === "background-work" ? row.parts.map(({ id }) => id) : row.id,
+  );
+const work = (parts: UiPart[]) =>
+  arrangeConversation(parts, projectChat).rows.flatMap((row) =>
+    row.kind === "background-work" ? [row] : [],
+  );
 
 describe("messages from agents", () => {
   it.each<[string, TextPart]>([
@@ -99,11 +102,9 @@ describe("messages from agents", () => {
       "a waiting preview",
       text("report", { crossSession: crossSession({ replyToMessageId }), pendingIncoming: true }),
     ],
-  ])("moves %s to activity", (_name, part) => {
-    expect(split([text("question"), answer("answer"), part])).toEqual({
-      chat: ["question", "answer"],
-      activity: [["report"]],
-    });
+  ])("minimize %s where it arrived", (_name, part) => {
+    const parts = [text("question"), answer("answer"), part, text("next"), answer("reply")];
+    expect(arrange(parts)).toEqual(["question", "answer", ["report"], "next", "reply"]);
   });
 
   describe("the tool row before a report whose start is not loaded", () => {
@@ -111,26 +112,43 @@ describe("messages from agents", () => {
     const start = (output: string) => tool("start", { command: "subagents.start", output });
 
     it("goes away with the routine report that repeats it", () => {
-      expect(split([text("question"), answer("answer"), completion, report])).toEqual({
-        chat: ["question", "answer"],
-        activity: [["report"]],
-      });
+      expect(arrange([text("question"), answer("answer"), completion, report])).toEqual([
+        "question",
+        "answer",
+        ["report"],
+      ]);
+    });
+
+    it("goes away when the start is in an earlier work log, loaded or not", () => {
+      const parts = [start(researchOrigin.handleId), answer("started"), completion, report];
+      expect(arrange([text("question"), ...parts])).toEqual([
+        "question",
+        "start",
+        "started",
+        ["report"],
+      ]);
+      expect(arrange([text("question"), completion, report, answer("answer")])).toEqual([
+        "question",
+        ["report"],
+        "answer",
+      ]);
     });
 
     it("stays with a failed report where that is in the chat", () => {
       const failed = text("report", { subagentReport: { ...researchOrigin, status: "error" } });
-      expect(split([completion, failed], sideChat).chat).toEqual(["completion", "report"]);
-      expect(split([completion, failed])).toEqual({ chat: [], activity: [["report"]] });
+      expect(arrange([completion, failed], sideChat)).toEqual(["completion", "report"]);
+      expect(arrange([completion, failed])).toEqual([["report"]]);
     });
 
     it.each([researchOrigin.handleId, shortId(researchOrigin.handleId)])(
-      "stays when it completes a loaded start (%s)",
+      "stays when it completes a start in the same work log (%s)",
       (handleId) => {
         const parts = [start(JSON.stringify({ handleId })), completion, report];
-        expect(split([text("question"), ...parts]).chat).toEqual([
+        expect(arrange([text("question"), ...parts])).toEqual([
           "question",
           "start",
           "completion",
+          ["report"],
         ]);
       },
     );
@@ -149,9 +167,8 @@ describe("messages from agents", () => {
       }),
     ]),
   ])("shows %s only where no Needs attention list can hold it", (_name, part) => {
-    expect(split([part])).toEqual({ chat: [], activity: [["report"]] });
-    for (const id of [sideChat, "session"])
-      expect(split([part], id)).toEqual({ chat: ["report"], activity: [] });
+    expect(arrange([part])).toEqual([["report"]]);
+    for (const id of [sideChat, "session"]) expect(arrange([part], id)).toEqual(["report"]);
   });
 
   it.each<[string, TextPart, string?]>([
@@ -174,7 +191,7 @@ describe("messages from agents", () => {
     ],
     ["the user's own message about a blocked worker", text("report")],
   ])("keeps %s in the chat", (_name, part, conversationId) => {
-    expect(split([part], conversationId)).toEqual({ chat: ["report"], activity: [] });
+    expect(arrange([part], conversationId)).toEqual(["report"]);
   });
 
   it("keeps the reports of an opened to-do with it", () => {
@@ -186,58 +203,66 @@ describe("messages from agents", () => {
       taskTodoId: "40000000-0000-4000-8000-000000000001",
       openedFrom: "attention",
     };
-    expect(split([report, opened, answer("answer")])).toEqual({
-      chat: ["report", "opened", "answer"],
-      activity: [],
-    });
+    expect(arrange([report, opened, answer("answer")])).toEqual(["report", "opened", "answer"]);
   });
 
   it("shows a digest wherever one of its updates belongs", () => {
     const completed = digest(update("a", "completed"));
     const blocked = digest(update("a", "blocked"), update("b", "failed"));
     const mixed = digest(update("a", "completed"), update("b", "blocked"));
-    for (const part of [completed, blocked, mixed])
-      expect(split([part])).toEqual({ chat: [], activity: [["digest"]] });
-    expect(split([completed], sideChat)).toEqual({ chat: [], activity: [["digest"]] });
-    expect(split([blocked], sideChat)).toEqual({ chat: ["digest"], activity: [] });
-    expect(split([mixed], sideChat)).toEqual({ chat: ["digest"], activity: [["digest"]] });
+    for (const part of [completed, blocked, mixed]) expect(arrange([part])).toEqual([["digest"]]);
+    expect(arrange([completed], sideChat)).toEqual([["digest"]]);
+    expect(arrange([blocked], sideChat)).toEqual(["digest"]);
+    expect(arrange([mixed], sideChat)).toEqual([["digest"], "digest"]);
   });
 });
 
-it("moves an FYI to a Project Session to activity: it is not what the session works on", () => {
+it("minimizes an FYI to a Project Session: it is not what the session works on", () => {
   const notice = text("passive-fyi", { crossSession: crossSession() });
-  expect(split([notice, text("question")], "session")).toEqual({
-    chat: ["question"],
-    activity: [["passive-fyi"]],
-  });
+  expect(arrange([notice, text("question")], "session")).toEqual([["passive-fyi"], "question"]);
 });
 
 describe("turns that agents start", () => {
   const asked = [text("question"), answer("answer")];
 
-  it("stay out of the chat, also when the user asked for the result earlier", () => {
+  it("are one row at their place, also when the user asked for the result earlier", () => {
     expect(
-      split([...asked, report, tool("read"), answer("recap"), text("next"), answer("reply")]),
-    ).toEqual({
-      chat: ["question", "answer", "next", "reply"],
-      activity: [["report"], ["read", "recap"]],
-    });
+      arrange([...asked, report, tool("read"), answer("recap"), text("next"), answer("reply")]),
+    ).toEqual(["question", "answer", ["report", "read", "recap"], "next", "reply"]);
+  });
+
+  it("share a row until the user sends something", () => {
+    const later = text("later", { subagentReport: researchOrigin });
+    const turns = [report, answer("recap"), later, tool("read"), answer("recap-2")];
+    expect(arrange([...asked, ...turns])).toEqual([
+      "question",
+      "answer",
+      ["report", "recap", "later", "read", "recap-2"],
+    ]);
+    expect(
+      arrange([report, answer("recap"), text("next"), answer("reply"), ...turns.slice(2)]),
+    ).toEqual([["report", "recap"], "next", "reply", ["later", "read", "recap-2"]]);
+  });
+
+  it("keep their row's identity while it grows", () => {
+    const [before] = work([...asked, report]);
+    const [after] = work([...asked, report, answer("recap"), digest(update("a", "completed"))]);
+    expect(after?.id).toBe(before?.id);
   });
 
   it("show the answer after the agent's call, and nothing before it", () => {
     expect(
-      split([...asked, report, answer("checking"), show, answer("result"), tool("todo")]),
-    ).toEqual({
-      chat: ["question", "answer", "result"],
-      activity: [["report"], ["checking", "show", "todo"]],
-    });
+      arrange([...asked, report, answer("checking"), show, answer("result"), tool("todo")]),
+    ).toEqual(["question", "answer", ["report", "checking", "show", "todo"], "result"]);
   });
 
-  it("leave no entry when the call was their only other work", () => {
-    expect(split([...asked, report, show, answer("result")])).toEqual({
-      chat: ["question", "answer", "result"],
-      activity: [["report"]],
-    });
+  it("start another row after a shown answer", () => {
+    const later = text("later", { subagentReport: researchOrigin });
+    expect(arrange([report, show, answer("result"), later, answer("recap")])).toEqual([
+      ["report", "show"],
+      "result",
+      ["later", "recap"],
+    ]);
   });
 
   it("find the call inside another tool, and show what follows a published artifact", () => {
@@ -256,34 +281,85 @@ describe("turns that agents start", () => {
       },
     });
     const chart = tool("chart", { artifactId: "chart" });
-    expect(split([report, script, chart, answer("result")]).chat).toEqual(["chart", "result"]);
-    expect(split([report, chart, answer("recap")]).chat).toEqual([]);
+    expect(arrange([report, script, chart, answer("result")])).toEqual([
+      ["report", "script"],
+      "chart",
+      "result",
+    ]);
+    expect(arrange([report, chart, answer("recap")])).toEqual([["report", "chart", "recap"]]);
   });
 
   it("show nothing when Cake refused the call", () => {
     const refused = tool("show", { command: "messages.show-result", state: "error" });
-    expect(split([report, refused, answer("recap")]).chat).toEqual([]);
+    expect(arrange([report, refused, answer("recap")])).toEqual([["report", "show", "recap"]]);
   });
 
-  it("keep errors in the chat", () => {
-    const error: UiPart = {
-      id: "error",
-      kind: "notice",
-      tone: "error",
-      title: "Model request failed",
-    };
-    expect(split([report, error, answer("recap")])).toEqual({
-      chat: ["error"],
-      activity: [["report"], ["recap"]],
+  const error = (id: string): UiPart => ({ id, kind: "notice", tone: "error", title: "Failed" });
+
+  it("have failed when they end in an error, which is in their row", () => {
+    expect(arrange([report, tool("read"), error("e1")])).toEqual([["report", "read", "e1"]]);
+    const later = text("later", { subagentReport: researchOrigin });
+    expect(work([report, tool("read"), error("e1"), later, answer("recap")])).toMatchObject([
+      { turns: 2, failed: 1 },
+    ]);
+    expect(work([report, error("e1"), answer("recap")])).toMatchObject([{ turns: 1, failed: 0 }]);
+  });
+
+  it("leave errors about the chat or its queue in the chat", () => {
+    expect(arrange([report, answer("recap"), error(chatProblemNoticeId)])).toEqual([
+      ["report", "recap"],
+      chatProblemNoticeId,
+    ]);
+  });
+
+  it("show an error that ends an answer in the chat", () => {
+    expect(arrange([report, show, answer("result"), error("e1")])).toEqual([
+      ["report", "show"],
+      "result",
+      "e1",
+    ]);
+    expect(arrange([report, text("question"), error("e1")])).toEqual([
+      ["report"],
+      "question",
+      "e1",
+    ]);
+  });
+
+  it("leave a question for the user in the chat, and go on after its answer", () => {
+    const interview = tool("interview", {
+      interview: {
+        id: "interview",
+        sessionId: projectChat,
+        request: {
+          protocol: "cake.request/v1",
+          id: "key",
+          title: "Which key?",
+          responseSchema: { type: "object", properties: { key: { type: "string" } } },
+          view: { type: "form", fields: [{ id: "key", label: "Key", type: "text" }] },
+          fallback: { markdown: "Which key?" },
+        },
+      },
     });
+    expect(arrange([report, tool("read"), interview, tool("edit"), answer("recap")])).toEqual([
+      ["report", "read"],
+      "interview",
+      ["edit", "recap"],
+    ]);
   });
 
   it("stay in the chat of a side chat and a Project Session", () => {
     for (const id of [sideChat, "session"])
-      expect(split([report, answer("recap")], id)).toEqual({
-        chat: ["recap"],
-        activity: [["report"]],
-      });
+      expect(arrange([report, answer("recap")], id)).toEqual([["report"], "recap"]);
+  });
+
+  it("are the newest work until they show something or the user sends something", () => {
+    const newest = (parts: UiPart[]) =>
+      arrangeConversation(parts, projectChat).newest?.parts.map(({ id }) => id);
+    expect(newest([...asked, report])).toEqual(["report"]);
+    expect(newest([...asked, report, answer("recap")])).toEqual(["report", "recap"]);
+    expect(newest([...asked, report, show])).toBeUndefined();
+    expect(newest([...asked, report, answer("recap"), text("next")])).toBeUndefined();
+    expect(newest([text("question"), tool("read"), report])).toBeUndefined();
   });
 });
 
@@ -331,7 +407,7 @@ describe("answers to the user", () => {
     ],
     ["is on a page that is not loaded", [answer("answer")]],
   ])("stay in the chat when the message %s", (_name, parts) => {
-    expect(split(parts).chat).toContain("answer");
+    expect(arrange(parts)).toContain("answer");
   });
 
   it("stay in the chat when a report or its preview arrives during the work", () => {
@@ -341,17 +417,35 @@ describe("answers to the user", () => {
       [completion, report],
       [{ ...report, pendingIncoming: true as const }],
     ])
-      expect(split([text("question"), tool("read"), ...arrival, answer("answer")])).toEqual({
-        chat: ["question", "read", "answer"],
-        activity: [["report"]],
-      });
+      expect(arrange([text("question"), tool("read"), ...arrival, answer("answer")])).toEqual([
+        "question",
+        "read",
+        ["report"],
+        "answer",
+      ]);
   });
 });
 
-it("keeps saved replies of background turns in activity", () => {
+it("minimizes saved replies of background turns", () => {
   const recap = answer("recap", { quietTurn: true, responseToTurnIds: ["report-turn"] });
-  expect(split([text("question"), answer("answer"), recap, answer("shown")])).toEqual({
-    chat: ["question", "answer", "shown"],
-    activity: [["recap"]],
-  });
+  expect(arrange([text("question"), answer("answer"), recap, answer("shown")])).toEqual([
+    "question",
+    "answer",
+    ["recap"],
+    "shown",
+  ]);
+});
+
+it("minimizes all of a background turn that began on an earlier page", () => {
+  const checking = answer("checking", { quietTurn: true });
+  const recap = answer("recap", { quietTurn: true, responseToTurnIds: ["report-turn"] });
+  const page = [tool("read"), checking, tool("edit"), recap, text("next"), answer("reply")];
+  expect(arrange(page)).toEqual([["read", "checking", "edit", "recap"], "next", "reply"]);
+  expect(arrange([text("question"), answer("answer"), report, ...page])).toEqual([
+    "question",
+    "answer",
+    ["report", "read", "checking", "edit", "recap"],
+    "next",
+    "reply",
+  ]);
 });

@@ -19,9 +19,9 @@ import type { VisualCaptureScenario } from "./scenarios";
 const states = ["default", "open", "report"] as const;
 
 /** The same chat in the browser app, which alone has the phone layout. */
-export const browserAgentActivityScenario = {
-  name: "browser-agent-activity",
-  description: "Agent traffic in one pill beside Needs attention, at phone size",
+export const browserBackgroundWorkScenario = {
+  name: "browser-background-work",
+  description: "Background work minimized in the chat, at phone size",
   states,
 } as const;
 
@@ -69,11 +69,11 @@ const timingTodo = {
  * The user asked why startup is slow, then went on to duplicate attachments. The timing result
  * waits in Needs attention. The attachments result is in the chat, because it was under discussion.
  */
-export function createAgentActivityScenario(base: VisualCaptureScenario): VisualCaptureScenario {
+export function createBackgroundWorkScenario(base: VisualCaptureScenario): VisualCaptureScenario {
   return {
-    name: "agent-activity",
+    name: "background-work",
     description:
-      "A result on the discussed to-do in the chat, another one in Needs attention, and all agent traffic in one pill",
+      "A result on the discussed to-do in the chat, another one in Needs attention, and all other background work minimized where it happened",
     states,
     async seed(paths, theme) {
       const close = await base.seed(paths, theme);
@@ -135,6 +135,14 @@ export function createAgentActivityScenario(base: VisualCaptureScenario): Visual
             "Old uploads have no size. Should I read it from the file?",
           ),
           replied("I told the session to read the size from the file.", 21),
+          sessionReport(3, "Add the size to the upload key", "completed", "The key has the size."),
+          replied("The fix is committed. Its checks still run.", 31),
+          sessionReport(4, "Check the upload tests", "completed", "All 48 upload tests pass."),
+          replied("The tests pass, so the fix can land.", 41),
+          sessionReport(5, "Land the upload fix", "failed", "The branch has a conflict."),
+          replied("I asked the session to resolve the conflict.", 51),
+          asked("Can old uploads still collide?", 60, { todoId: attachmentsTodo }),
+          replied("No. The session reads the size of old uploads from the file.", 61),
         ],
         { home: paths.home },
       );
@@ -149,24 +157,22 @@ export function createAgentActivityScenario(base: VisualCaptureScenario): Visual
       });
       await expect(transcript.locator('[data-slot="session-message"]')).toHaveCount(0);
       await expect(
-        transcript.getByText(/Startup waits for the font|I told the session/),
+        transcript.getByText(/^Startup waits for the font|I told the session/),
       ).toHaveCount(0);
-      await expect(transcript.getByRole("button", { name: /Work log/ })).toHaveCount(0);
       await expect(
         page.getByRole("button", { name: "Open attention: Slow startup" }),
       ).toBeVisible();
-      const pill = page.getByRole("button", { name: /^Agent activity/ });
-      await expect(pill).toBeVisible();
+      const rows = transcript.getByRole("button", { name: /^Background work, done/ });
+      await expect(rows.last()).toBeVisible();
       if (state !== "default") {
-        await pill.click();
-        const sheet = page.getByRole("region", { name: "Agent activity" });
-        await expect(sheet.getByRole("listitem")).toHaveCount(5);
+        const row = state === "open" ? rows.last() : rows.first();
+        await row.scrollIntoViewIfNeeded();
+        await row.click();
+        const work = transcript.getByRole("group", { name: "Background work", exact: true });
+        await expect(work).toBeVisible();
         if (state === "report") {
-          const report = sheet.getByRole("button", {
-            name: "Find what startup waits for",
-          });
-          await report.click();
-          const link = sheet.getByRole("link", { name: "startup trace" });
+          await work.getByRole("button", { name: "Find what startup waits for" }).click();
+          const link = work.getByRole("link", { name: "startup trace" });
           await link.scrollIntoViewIfNeeded();
           await expect(link).toBeVisible();
         }

@@ -12,7 +12,7 @@ Requested file deliverables remain files, not decorative HTML. Ordinary plans/re
 
 The system prompt lists every Cake link form. Build a link from its form and the ID in a result; message refs are links already. Any other cake:// link shows only its label. Reports: exact original ref labeled "Full agent response"; never internal reminder/private Pi ID.
 Subagent links use the public parent/handle and exact original message when available. If only a public conversation ref exists, use it without inventing a message.
-messages.present explicitly shows a source without rereading; source expansion is not model inspection. Incoming reports need no recap or relay: they are under Agent activity above the message box. Side chats and Project Sessions keep blocked and failed ones in the chat.
+messages.present explicitly shows a source without rereading; source expansion is not model inspection. Incoming reports need no recap or relay: they are minimized at their place in the conversation. Side chats and Project Sessions show blocked and failed ones in full.
 artifacts.present shows existing content; do not regenerate it. Presentation is not inspection.
 A result with shown:false was not displayed: the call had no conversation row. Do not tell the user it is visible.
 Permanent chats can present accessible cross-session references, linking as needed; Project Sessions need an effective link first. Repeated presentation adds an inline surface, not a source revision. Widgets use live lineage state even with pinned source.

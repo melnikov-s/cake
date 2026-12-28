@@ -13,7 +13,7 @@ import {
   writeFixtureModels,
 } from "./fixtures/fixture-model";
 import { openProjectChat } from "./fixtures/workspace-navigation";
-import { openAgentActivity } from "./fixtures/agent-activity";
+import { openBackgroundWork } from "./fixtures/background-work";
 
 const repository = resolve(import.meta.dirname, "../..");
 const worker = "Find the uneven toolbar button";
@@ -122,10 +122,13 @@ test("a Project Chat answers from the report of a session that it gave an image"
     await composer.press("Enter");
 
     const transcript = page.getByRole("region", { name: "Conversation" }).first();
-    const activity = await openAgentActivity(page);
+    await expect(transcript.locator('[data-slot="background-work"]')).toBeVisible({
+      timeout: 30_000,
+    });
     await expect(
       transcript.getByRole("region", { name: "Message from another session" }),
     ).toHaveCount(0);
+    const activity = await openBackgroundWork(page);
     const message = activity.getByRole("region", { name: "Message from another session" });
     await message.getByRole("button", { name: worker, exact: true }).click({ timeout: 30_000 });
     await expect(message.getByText(report)).toBeVisible();

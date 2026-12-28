@@ -19,7 +19,7 @@ import {
   openProjectChat,
   openSettings,
 } from "./fixtures/workspace-navigation";
-import { openAgentActivity } from "./fixtures/agent-activity";
+import { openBackgroundWork } from "./fixtures/background-work";
 
 const repository = resolve(import.meta.dirname, "../..");
 const task = "Compare the two sign-in pages";
@@ -118,7 +118,7 @@ test("a Claude chat shows a subagent's report as its card, also after a restart"
     const transcript = page.getByRole("region", { name: "Conversation" }).first();
     const card = (view: Page) => view.locator('[data-slot="subagent-report"]');
     const shown = async (view: Page) => {
-      await openAgentActivity(view);
+      await openBackgroundWork(view);
       await expect(card(view)).toHaveCount(1, { timeout: 30_000 });
       await expect(card(view).getByText("Completed", { exact: true })).toBeVisible();
       await expect(card(view).getByText(task, { exact: true }).first()).toBeVisible();

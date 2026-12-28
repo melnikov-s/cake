@@ -26,6 +26,7 @@ import {
   type UiPart,
 } from "../../contracts/conversations/session-contract";
 import { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
+import { chatProblemNoticeId } from "../../contracts/conversations/conversation-notice";
 import { TurnStop } from "../../contracts/conversations/turn-stop";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import type {
@@ -85,6 +86,7 @@ import {
   sourceRows,
   withMemory,
   withNotes,
+  withQuietStart,
   withSubjects,
   noTimeline,
   timeline,
@@ -387,7 +389,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       base.parts,
       current?.setup?.continues !== undefined && base.historyCursor === undefined,
     );
-    const rows = chatRows(received);
+    const rows = withQuietStart(chatRows(received), times);
     const known = new Set(rows.map(({ id }) => id));
     savedMessages = new Set(
       received.map(messageKey).flatMap((message) => (message?.saved ? [message.key] : [])),
@@ -418,7 +420,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       ? [
           {
             kind: "notice",
-            id: "chat-problem",
+            id: chatProblemNoticeId,
             tone: "error",
             title: "The next message could not start",
             detail: `${problem} The queue is paused.`,

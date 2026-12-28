@@ -14,6 +14,7 @@
  *    would start again within a pixel of the end; Cake requires the reader to
  *    actually return to the end. So does the reader expanding content in the
  *    transcript (a disclosure or `<details>`): what they opened stays where it is.
+ *    Closing it keeps the pressed control in place too.
  *    A Work log is the exception: it is bounded and scrolls inside itself.
  * 3. A selected message or a fullscreen reader over the transcript pauses
  *    following, so new output cannot move them (`paused`).
@@ -152,20 +153,23 @@ export function useTranscriptFollow({
     const pointerEnd = () => {
       if (Number.isNaN(state.current.input)) input(0);
     };
-    // Expansion is reading input too: release before the content grows, so the
-    // list keeps the opened content in place instead of pinning its end.
-    const expand = (event: MouseEvent) => {
+    // Opening and closing is reading input too: release before the content changes, so the
+    // list keeps the pressed control in place instead of pinning its end.
+    const disclose = (event: MouseEvent) => {
       const control =
-        event.target instanceof Element
-          ? event.target.closest('[aria-expanded="false"], details:not([open]) > summary')
-          : null;
-      if (!control || !scroller.contains(control)) return;
-      // A Work log is bounded and scrolls inside itself, so opening it (or anything in it)
-      // cannot push what the reader opened out of view; following continues.
-      if (control.closest('[data-slot="activity-group"]')) return;
-      if (state.current.released || state.current.paused) return;
-      current.cancelScroll();
-      release();
+        event.target instanceof Element ? event.target.closest("[aria-expanded], summary") : null;
+      if (!control || !scroller.contains(control) || state.current.paused) return;
+      const opens = control.matches('[aria-expanded="false"], details:not([open]) > summary');
+      if (!state.current.released) {
+        // A Work log is bounded and scrolls inside itself, so opening it (or anything in it)
+        // cannot push what the reader opened out of view; following continues.
+        if (!opens || control.closest('[data-slot="activity-group"]')) return;
+        current.cancelScroll();
+        release();
+      }
+      // By itself the list holds the first item that starts in view. The control can be in a
+      // longer one that starts above it.
+      current.anchorVisibleContent();
     };
     const embedded = (event: Event) => {
       if (!(event instanceof CustomEvent) || (event.detail !== -1 && event.detail !== 1)) return;
@@ -197,7 +201,7 @@ export function useTranscriptFollow({
     scroller.addEventListener("touchstart", touchStart, options);
     scroller.addEventListener("touchmove", touchMove, options);
     scroller.addEventListener("pointerdown", pointer, options);
-    scroller.addEventListener("click", expand, options);
+    scroller.addEventListener("click", disclose, options);
     document.addEventListener("pointerup", pointerEnd, options);
     document.addEventListener("pointercancel", pointerEnd, options);
     scroller.addEventListener("transcript-reader-input", embedded, options);
@@ -209,7 +213,7 @@ export function useTranscriptFollow({
       scroller.removeEventListener("touchstart", touchStart, options);
       scroller.removeEventListener("touchmove", touchMove, options);
       scroller.removeEventListener("pointerdown", pointer, options);
-      scroller.removeEventListener("click", expand, options);
+      scroller.removeEventListener("click", disclose, options);
       document.removeEventListener("pointerup", pointerEnd, options);
       document.removeEventListener("pointercancel", pointerEnd, options);
       scroller.removeEventListener("transcript-reader-input", embedded, options);

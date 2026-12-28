@@ -1,4 +1,5 @@
 import type { UiPart } from "../contracts/conversations/session-contract";
+import type { BackgroundWork, ConversationRow } from "./agent-activity";
 import { systemPromptBaselineFirst } from "./system-prompt-baseline";
 import { isCompactedWorkLogPart, isWorkLogPart, workLogGroupKey } from "./work-log-groups";
 
@@ -9,6 +10,7 @@ export type TranscriptContentPart = UiPart & { userContent?: readonly UserConten
 
 export type TranscriptItem =
   | TranscriptContentPart
+  | BackgroundWork
   | { kind: "history-divider"; id: string }
   | { kind: "activity-group"; id: string; parts: UiPart[] }
   | { kind: "context-group"; id: string; parts: Extract<UiPart, { kind: "context" }>[] }
@@ -65,11 +67,18 @@ export function transcriptAnchorId(item: TranscriptItem) {
 export const messageAnchorId = (item: TranscriptItem) =>
   (item.kind === "text" ? item.entryId : undefined) ?? transcriptAnchorId(item);
 
-/** The saved messages a row shows. */
-export const messageEntryIds = (item: TranscriptItem) =>
-  transcriptItemParts(item).flatMap((part) =>
+export const entryIds = (parts: readonly UiPart[]) =>
+  parts.flatMap((part) =>
     part.kind === "text" && part.entryId !== undefined ? [part.entryId] : [],
   );
+
+/** The saved messages a row shows. Background work is none of the conversation's messages. */
+export const messageEntryIds = (item: TranscriptItem) =>
+  item.kind === "background-work" ? [] : entryIds(transcriptItemParts(item));
+
+/** The row that shows a part. A digest with updates for both is in background work and the chat. */
+export const transcriptItemIndex = (items: readonly TranscriptItem[], partId: string) =>
+  items.findLastIndex((item) => transcriptItemParts(item).some((part) => part.id === partId));
 
 export function isTranscriptHumanTurn(
   item: TranscriptItem,
@@ -111,8 +120,10 @@ export function transcriptItemKeys(items: readonly TranscriptItem[]): string[] {
 
 /** Compose human turns as header, attachments, annotations, then optional body.
  * Keep agent-authored transport messages and standalone tool images separate. */
-export function groupUserMessageContent(parts: readonly UiPart[]): TranscriptContentPart[] {
-  const ordered: TranscriptContentPart[] = [];
+export function groupUserMessageContent(
+  parts: readonly ConversationRow[],
+): (TranscriptContentPart | BackgroundWork)[] {
+  const ordered: (TranscriptContentPart | BackgroundWork)[] = [];
   for (let index = 0; index < parts.length; index++) {
     const part = parts[index]!;
     if (
@@ -149,7 +160,11 @@ export function groupUserMessageContent(parts: readonly UiPart[]): TranscriptCon
   return ordered;
 }
 
-export function groupTranscriptParts(parts: readonly UiPart[]): TranscriptItem[] {
+/** `row` names the background work that the parts are in. */
+export function groupTranscriptParts(
+  parts: readonly ConversationRow[],
+  row?: string,
+): TranscriptItem[] {
   // Empty live/older projected text must not leave a bubble, actions or a spacer.
   // Filter parts, not turns: tools, reasoning, attachments and notices remain.
   parts = parts.filter(
@@ -165,15 +180,18 @@ export function groupTranscriptParts(parts: readonly UiPart[]): TranscriptItem[]
   if (inherited.length) {
     const own = parts.filter((part) => !part.originalHistory);
     return [
-      ...groupTranscriptDialogue(inherited),
+      ...groupTranscriptDialogue(inherited, row),
       ...(own.length ? [{ kind: "history-divider" as const, id: "history-divider" }] : []),
-      ...groupTranscriptDialogue(own),
+      ...groupTranscriptDialogue(own, row),
     ];
   }
-  return groupTranscriptDialogue(parts);
+  return groupTranscriptDialogue(parts, row);
 }
 
-function groupTranscriptDialogue(parts: readonly UiPart[]): TranscriptItem[] {
+function groupTranscriptDialogue(
+  parts: readonly ConversationRow[],
+  row: string | undefined,
+): TranscriptItem[] {
   const items: TranscriptItem[] = [];
   let activity: UiPart[] = [];
   let activityCompacted: boolean | undefined;
@@ -188,7 +206,7 @@ function groupTranscriptDialogue(parts: readonly UiPart[]): TranscriptItem[] {
     if (activity.length === 0) return;
     items.push({
       kind: "activity-group",
-      id: workLogGroupKey(activityGroupIndex++),
+      id: workLogGroupKey(activityGroupIndex++, row),
       parts: activity,
     });
     activity = [];
@@ -203,7 +221,7 @@ function groupTranscriptDialogue(parts: readonly UiPart[]): TranscriptItem[] {
       continue;
     }
     flushContext();
-    if (isWorkLogPart(part)) {
+    if (part.kind !== "background-work" && isWorkLogPart(part)) {
       const compacted = isCompactedWorkLogPart(part);
       if (activity.length > 0 && compacted !== activityCompacted) flushActivity();
       activityCompacted = compacted;

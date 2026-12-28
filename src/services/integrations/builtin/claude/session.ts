@@ -25,11 +25,11 @@ import type {
   OpenSessionRequest,
   ToolPruneOutcome,
 } from "../../../../integration-sdk";
+import { queueUnsentNoticeId } from "../../../../contracts/conversations/conversation-notice";
 import {
   neverReadMessage,
   notDeliveredNotice,
   QueueStopped,
-  queueUnsentNoticeId,
   returnedNotice,
   SessionQueue,
 } from "../../host-queue";

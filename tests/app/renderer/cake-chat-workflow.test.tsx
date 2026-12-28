@@ -9,7 +9,7 @@ import { Chat } from "../../../src/renderer/components/chat";
 import { ProjectRail } from "../../../src/renderer/components/project-rail";
 import type { RootStore } from "../../../src/renderer/stores/RootStore";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
-import { openAgentActivity } from "./open-agent-activity";
+import { openBackgroundWork } from "./open-background-work";
 import { SideChatLayout } from "../../../src/renderer/components/side-chat-layout";
 import { applyConversationSnapshot } from "../../../src/renderer/reducers/ConversationReducer";
 import { applySubagentUpdate } from "./fixtures/subagent-projection-fixture";
@@ -117,7 +117,7 @@ it("renders authoritative live and replayed reports as Markdown subagent respons
     </>,
   );
   expect(view.container.querySelector('[data-slot="subagent-report"]')).toBeNull();
-  await openAgentActivity(userEvent.setup());
+  await openBackgroundWork(userEvent.setup());
   const assertReport = async (alreadyExpanded = false) => {
     expect(chat.model.parts).toHaveLength(2);
     expect(chat.conversationSessionStore.chatStore.parts).toHaveLength(2);
@@ -200,6 +200,7 @@ it("renders authoritative live and replayed reports as Markdown subagent respons
     },
   };
   project([...workerTranscript(), progress]);
+  await openBackgroundWork(userEvent.setup());
   const progressCard = () =>
     view.container.querySelector<HTMLElement>('[data-part-id="progress"]')!;
   expect(

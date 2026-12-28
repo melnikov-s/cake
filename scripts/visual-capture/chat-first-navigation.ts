@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { openAgentActivity } from "../../tests/electron/fixtures/agent-activity";
+import { openBackgroundWork } from "../../tests/electron/fixtures/background-work";
 import { createServer, type ServerResponse } from "node:http";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -1062,7 +1062,7 @@ export function createChatFirstNavigationScenario(
             // Released subagents reopen from their delivered report's source link; the Side
             // chats menu lists only side chats since 3eebcea3.
             await (
-              await openAgentActivity(
+              await openBackgroundWork(
                 page.getByRole("complementary", { name: "Side chat", exact: true }),
               )
             )
@@ -1079,7 +1079,7 @@ export function createChatFirstNavigationScenario(
           }
           if (state === "nested-subagent") {
             await (
-              await openAgentActivity(
+              await openBackgroundWork(
                 page.getByRole("complementary", { name: "Side chat", exact: true }),
               )
             )

@@ -169,8 +169,8 @@ projections needed by a surface. References do not transfer ownership.
   waiting reports and messages from other agents. Stop holds the queue, except
   when it ends a turn that the user did not start and their message waits. After Send now the
   queue goes on. While a turn started by a report or
-  another agent runs, the chat shows the usual working indicator, and the work itself is only
-  under Agent activity.
+  another agent runs, its minimized row in the chat shows the usual working indicator, and the
+  work itself is inside that row.
   Scheduled delivery and report outboxes retain their separately defined intents.
 - **Instructions & prompts → Post-process prompts on send** opts ordinary composer
   submissions into utility-model copyediting. The preference defaults off, including

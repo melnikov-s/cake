@@ -52,7 +52,7 @@ import * as projectTodoAttention from "../../../src/domain/projects/projectTodoA
 import * as projectTodos from "../../../src/domain/projects/projectTodos";
 import { createProjectChatScrollNavigator } from "../../../src/renderer/lib/project-chat-scroll-navigator";
 import { chatSections } from "../../../src/renderer/lib/transcript-task-sections";
-import { splitAgentActivity } from "../../../src/utils/agent-activity";
+import { arrangeConversation } from "../../../src/utils/agent-activity";
 import { groupTranscriptParts } from "../../../src/utils/chat-transcript-items";
 import {
   CakeSessionRuntimes,
@@ -2951,9 +2951,9 @@ const waitsBehindReports = Effect.fn("Test.waitsBehindReports")(function* (
   });
   const endStep = () => (onClaude ? fake.signal("command", "go") : server.release());
   const shown = Effect.map(chat.snapshot(), ({ parts }) =>
-    words(splitAgentActivity(parts, chatId).conversation),
+    words(arrangeConversation(parts, chatId).rows.filter((row) => row.kind !== "background-work")),
   );
-  /** Sent once, and answered in the chat, not only under Agent activity. */
+  /** Sent once, and answered in the chat, not only in minimized background work. */
   const answered = Effect.fnUntraced(function* (turnId: string, text: string) {
     yield* settled(turnId, "complete");
     assert.equal(timesGiven(text), 1, JSON.stringify(given()));

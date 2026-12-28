@@ -43,9 +43,11 @@ import {
 } from "./chat-transcript-parts";
 import {
   isTranscriptHumanTurn,
+  entryIds,
   messageAnchorId,
   messageEntryIds,
   transcriptAnchorId,
+  transcriptItemIndex,
   transcriptItemParts,
   sameTranscriptItem,
   transcriptItemKeys,
@@ -66,7 +68,10 @@ import {
 import { SeenMessagesContext } from "./seen-messages";
 import { ScrollNavigator, type ScrollNavigatorMark } from "./scroll-navigator";
 import { copyMessageReferences } from "../lib/selected-text";
-import { revealTranscriptSelection } from "../lib/transcript-selection-reveal";
+import {
+  revealInBackgroundWork,
+  revealTranscriptSelection,
+} from "../lib/transcript-selection-reveal";
 import {
   transcriptPresentationRows,
   transcriptRowsEqual,
@@ -74,7 +79,7 @@ import {
 } from "../lib/transcript-presentation-rows";
 import { cn } from "../lib/utils";
 import { chatHeaderSpaceClassName, chatHeaderSurfaceClassName } from "./chat-header";
-import { UpdateScopeContext } from "./agent-activity-context";
+import { UpdateScopeContext } from "./update-scope-context";
 import { TaskSectionRail } from "./task-section-rail";
 import { isTopicPlaceholder } from "../../utils/topic-title";
 import { HistoryEdge } from "./history-edge";
@@ -301,25 +306,23 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
     () => (transcriptVisible && !focused ? navigatorStore?.retain() : undefined),
     [navigatorStore, transcriptVisible, focused],
   );
-  // The section rail marks unread conversation. What moved to the activity pill is not that.
-  const activityIds = focused
-    ? []
-    : store.agentActivity.flatMap(({ parts }) => parts.flatMap(messageEntryIds));
-  useEffect(() => navigatorStore?.see(activityIds));
+  // The section rail marks unread conversation. Background work is not that.
+  const backgroundIds = focused ? [] : entryIds(store.backgroundParts);
+  useEffect(() => navigatorStore?.see(backgroundIds));
   const historical = !focused ? navigatorStore?.window : undefined;
   // To-do focus gathers everything about its to-dos, including routine reports.
   const parts = focused ? store.parts : store.conversationParts;
+  const rowsShown = focused ? store.parts : store.conversationRows;
   useLayoutEffect(
     () => (focused ? store.transcriptInteraction.retainFullTranscript() : undefined),
     [focused, store],
   );
   const loadingStartedAt = store.transcriptInteraction.loadingStartedAt;
-  const visibleParts = store.hideThinking
-    ? parts.filter((part) => part.kind !== "reasoning")
-    : parts;
   const showAssistantLoading =
     !historical &&
     (!focused || matchingParts.at(-1) === store.parts.at(-1)) &&
+    // A row of background work shows the same loading state itself.
+    (focused || !store.runningBackgroundWork) &&
     chatWorkIsActive(
       parts,
       store.streaming,
@@ -328,7 +331,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
         behavior.waitingForUser || behavior.interviews?.some((interview) => interview.requested),
       ),
     );
-  const groupedParts = groupTranscriptParts(parts);
+  const groupedParts = groupTranscriptParts(rowsShown);
   const visibleGroupedParts = store.hideThinking
     ? groupedParts.flatMap((item): TranscriptItem[] => {
         if (item.kind === "reasoning") return [];
@@ -466,11 +469,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
     );
   };
   const revealMessageId = resultPartId ?? selectedMessageId;
-  const revealIndex = revealMessageId
-    ? allItems.findIndex((item) =>
-        transcriptItemParts(item).some((part) => part.id === revealMessageId),
-      )
-    : -1;
+  const revealIndex = revealMessageId ? transcriptItemIndex(allItems, revealMessageId) : -1;
   const selectedHiddenSection = rowOwnsTodo(revealIndex) ? sectionViews[revealIndex] : undefined;
   const revealSectionKey =
     !focused &&
@@ -588,9 +587,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
     // Follow an explicit result request in the live/paged transcript, not a detached window.
     if (resultReveal && historical && !presentedFullscreens) navigatorStore?.returnToRecent();
   }, [resultReveal, historical, presentedFullscreens, navigatorStore]);
-  const resultItemIndex = resultPartId
-    ? items.findIndex((item) => transcriptItemParts(item).some((part) => part.id === resultPartId))
-    : -1;
+  const resultItemIndex = resultPartId ? transcriptItemIndex(items, resultPartId) : -1;
   const resultItemKey = resultItemIndex < 0 ? undefined : itemKeys[resultItemIndex];
   // Explicit message navigation may need an older original. Focus uses the same
   // owned pager but probes for exact matches before publishing pages.
@@ -631,11 +628,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
     () => ({ ...transcriptBehavior, onReplyToMessage: undefined }),
     [transcriptBehavior],
   );
-  const selectedItemIndex = selectedMessageId
-    ? items.findIndex((item) =>
-        transcriptItemParts(item).some((part) => part.id === selectedMessageId),
-      )
-    : -1;
+  const selectedItemIndex = selectedMessageId ? transcriptItemIndex(items, selectedMessageId) : -1;
   const navigationItemIndex = messageSelection?.origin === "navigation" ? selectedItemIndex : -1;
   const selecting = selectedMessageId !== undefined;
   const covered = presentedFullscreens > 0;
@@ -796,7 +789,9 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
         viewOffset: revealMargin(list, resultItemKey),
       });
   }, [resultReveal, resultItemKey, stopFollowing]);
-  const showsList = visibleParts.length > 0 && !(focused && items.length === 0);
+  const showsList =
+    rowsShown.some((row) => !store.hideThinking || row.kind !== "reasoning") &&
+    !(focused && items.length === 0);
   // Until the list has placed its content, its position says nothing about the reader.
   const [placed, setPlaced] = useState(false);
   useEffect(() => {
@@ -833,11 +828,10 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
     // The composer dock overlays the bottom of the transcript.
     const dock =
       Number.parseFloat(getComputedStyle(scroller).getPropertyValue("--composer-dock-height")) || 0;
-    void revealTranscriptSelection(list, {
-      index,
-      key: selectedItemKey,
-      start: revealMargin(list, selectedItemKey),
-      end: dock + selectionRevealMargin,
+    const start = revealMargin(list, selectedItemKey);
+    const end = dock + selectionRevealMargin;
+    void revealTranscriptSelection(list, { index, key: selectedItemKey, start, end }).then(() => {
+      if (list === listRef.current) revealInBackgroundWork(scroller, start, end);
     });
   }, [messageSelection, scroller, selectedItemKey, stopFollowing]);
   // Clicking anywhere outside the selected message ends the selection; clicks

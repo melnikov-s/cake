@@ -17,7 +17,7 @@ import { appendMessageReferences } from "../../src/contracts/conversations/messa
 import { protectedResponseNotice } from "../../src/contracts/conversations/reference-notification";
 import { openCakeChat, openProjectChat, openSession } from "./fixtures/workspace-navigation";
 import { reported, seedPermanentChat } from "../helpers/permanentChat";
-import { openAgentActivity } from "./fixtures/agent-activity";
+import { openBackgroundWork } from "./fixtures/background-work";
 
 const repository = resolve(import.meta.dirname, "../..");
 const usage = {
@@ -310,7 +310,7 @@ for (const [delivery, theme] of [
       const verify = async (inputName: string, sessionId: string) => {
         await expect(page.getByRole("combobox", { name: inputName })).toBeVisible();
         await stubClipboard();
-        const activity = await openAgentActivity(page);
+        const activity = await openBackgroundWork(page);
         await expect(activity.getByRole("status", { name: "Session results" })).toHaveCount(1);
         await expect(page.getByRole("button", { name: "Cake · session updates" })).toHaveCount(0);
         await expect(
@@ -388,9 +388,7 @@ for (const [delivery, theme] of [
         await expect
           .poll(() =>
             firstToggle.evaluate((button) => {
-              const viewport = button
-                .closest('[role="region"][aria-label="Agent activity"]')!
-                .getBoundingClientRect();
+              const viewport = button.closest(".transcript")!.getBoundingClientRect();
               return button.getBoundingClientRect().top - viewport.top;
             }),
           )
@@ -602,7 +600,7 @@ for (const [delivery, theme] of [
         "Follow-up stays here",
       );
       await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
-      await openAgentActivity(page);
+      await openBackgroundWork(page);
       const notification = page.locator(
         `[data-part-id="${partIds.get(projectId)!.get("notification")}"] [data-slot="session-message"]`,
       );

@@ -113,22 +113,27 @@ from those same rows, omitting the disclosure when none remain. Activity-only ca
 join the composer without reserved vertical space.
 
 [`messageSections`](../../src/renderer/components/incoming-messages.tsx) gives the bar one
-pill for messages from other sessions, workers and Cake; the queue above the composer
-holds only what the user sent, scheduled or opened. While messages wait, the pill shows
-the title of the one delivered next, and a count for several. Otherwise it shows the
-newest agent activity. Beside Needs attention it shrinks to an icon at the right end. Its
-sheet lists waiting messages first, with the queue's rows and actions, then
-[`AgentActivityList`](../../src/renderer/components/agent-activity.tsx) with the history,
-newest first. Chats without activity or attention render `IncomingMessagesBar`.
+pill for messages from other sessions that wait for the agent, and one for scheduled
+messages; the queue above the composer holds only what the user sent, scheduled or opened.
+The first pill shows the title of the message delivered next, and a count for several.
+Beside Needs attention it shrinks to an icon at the right end. It goes away when nothing
+waits: a delivered message has its place in the transcript. Chats without attention
+render `IncomingMessagesBar`.
 
-[`splitAgentActivity`](../../src/utils/agent-activity.ts) decides what leaves the
-transcript for that list. In Cake Chat and Project Chats that is every message from a
-session or subagent, and the whole turn it started; text after `messages.show-result`
-returns to the conversation. Side chats and Project Sessions keep the turns, and also
-blocked and failed work. Requests this chat has to work on, reports of a to-do the user
-opened, open questions, errors and every turn with a message from the user stay in the
-conversation. It reads recorded provenance and commands, never prose, and keeps what it
-cannot classify in the conversation. To-do focus shows both.
+[`BackgroundWorkRow`](../../src/renderer/components/background-work.tsx) is one minimized
+line of the transcript for work that no message from the user started: what it was about,
+and whether it runs, is done or failed. While it runs it has the chat's only loading state.
+It opens only when the reader clicks it or follows a link to a message inside, and then
+shows the messages, work logs and text in order.
+
+[`arrangeConversation`](../../src/utils/agent-activity.ts) decides what goes into those
+rows. In Cake Chat and Project Chats that is every message from a session or subagent, and
+the whole turn it started; text after `messages.show-result` is an ordinary answer. Turns
+with nothing from the user between them share a row. Side chats and Project Sessions show
+the turns, and also blocked and failed work. Requests this chat has to work on, reports of
+a to-do the user opened, open questions, errors of the chat itself and every turn with a
+message from the user are shown. It reads recorded provenance and commands, never prose,
+and shows what it cannot classify. To-do focus has no such rows.
 
 [`ComposerCap`](../../src/renderer/components/ui/composer-cap.tsx) frames supporting
 controls attached above the shared composer. Activity occupies its top band, with
@@ -294,7 +299,7 @@ the whole message with no height cap or nested scroller, then a footer with the 
 to-do titles. The sender's title links to the exact original when available, otherwise
 the source conversation; title navigation is independent of disclosure.
 Requests in the conversation start expanded so immediate prompts
-remain readable. Reports and every card under Agent activity start collapsed; what the
+remain readable. Reports and every card inside background work start collapsed; what the
 reader opens stays open while the chat updates. Exact originals load lazily. Done checkboxes stay
 in the row, so associations remain visible when collapsed. The shared top-right fullscreen
 control opens the same content in `FullscreenSurface` with a scrolling reader. Exact references
