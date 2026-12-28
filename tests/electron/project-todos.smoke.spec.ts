@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
+import { projectChatSessionId } from "../../src/domain/cake-chats/cakeChatLocations";
 import { shortId } from "../../src/contracts/project-sessions/session-reference";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
@@ -27,6 +28,7 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
   const stream = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
   const reviewId = "00000000-0000-4000-8000-000000000011";
+  const earlierResponse = `cake://session/${encodeURIComponent(projectChatSessionId(project))}?message=1`;
   const standaloneTodoId = "038a885a-659d-46fb-8630-73b8701c1793";
   const standaloneSessionId = "00000000-0000-4000-8000-000025fa8baa";
   const server = createServer(async (request, response) => {
@@ -267,6 +269,11 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
                         title: "Investigation report",
                       },
                     ],
+                    responses: {
+                      refs: [earlierResponse],
+                      representative: earlierResponse,
+                      score: 1,
+                    },
                   },
                 ],
               },
@@ -340,17 +347,19 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
     await linked
       .getByRole("button", { name: /^Show \d links? for Implement startup improvement$/ })
       .click();
-    // docs/agent/todo-details.md promises this link. Soft, so that its absence does not hide what
-    // follows.
-    await expect
-      .soft(linked.getByRole("link", { name: "Agent response" }))
-      .toHaveAttribute("href", /^cake:\/\/session\/project-chat.*\?message=/);
+    // Cake no longer links the chat's own replies (24ed0088d); Focus shows them.
+    await expect(linked.getByRole("listitem")).toHaveCount(1);
     await expect(linked.getByRole("link", { name: "First implementation" })).toHaveAttribute(
       "href",
       "cake://session/linked-a",
     );
     const review = panel.locator(`[data-todo-id="${reviewId}"]`);
-    await review.getByRole("button", { name: "Show 1 link for Review conversations" }).click();
+    // A link recorded before that still shows.
+    await review.getByRole("button", { name: "Show 2 links for Review conversations" }).click();
+    await expect(review.getByRole("link", { name: "Agent response" })).toHaveAttribute(
+      "href",
+      earlierResponse,
+    );
     await expect(review.getByRole("link", { name: "Investigation report" })).toHaveAttribute(
       "href",
       "cake://session/linked-a?message=report",
@@ -376,17 +385,21 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
     await input.click();
     await input.pressSequentially("INPUT_SELECTED");
     await input.press("Enter");
-    await expect(input).toHaveValue("");
     await expect
       .poll(() => requests.some((request) => latestUser(request).includes("INPUT_SELECTED")))
       .toBe(true);
-    await expect(reviewFocus).toHaveAttribute("aria-pressed", "true");
+    // A message sent from Focus opens a session of its own (9ddf27d89).
     const pane = page.locator('[data-slot="session-pane"]');
     const transcript = pane.locator(".transcript").last();
     const selected = transcript.getByText("INPUT_SELECTED", { exact: true });
+    const exitFocus = page.getByRole("button", { name: "Exit Focus", exact: true });
+    await expect(exitFocus).toBeVisible();
+    await expect(input).toHaveCount(0);
     await expect(selected).toBeVisible();
     expect(
-      latestUser(requests.findLast((request) => latestUser(request).includes("INPUT_SELECTED"))!),
+      JSON.stringify(
+        requests.findLast((request) => latestUser(request).includes("INPUT_SELECTED"))!.messages,
+      ),
     ).toContain(shortId(reviewId));
     await page.screenshot({ path: testInfo.outputPath("todo-sent.png") });
     stream.resolve();
@@ -395,19 +408,25 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
     finish.resolve();
     const answer = transcript.getByText("Streaming selected answer complete.", { exact: true });
     await expect(answer).toBeVisible();
-    await pane.getByRole("button", { name: "All messages", exact: true }).click();
+    await exitFocus.click();
+    await expect(input).toHaveValue("");
+    await showTodos(page);
     await expect(reviewFocus).toHaveAttribute("aria-pressed", "false");
-    await answer.hover();
-    await answer
-      .locator('xpath=ancestor::*[@data-slot="transcript-item"]')
-      .getByRole("button", { name: "Reply to message" })
-      .click();
-    await send("INPUT_QUOTE");
+    // The exchange belongs to the to-do, not to the Project Chat it started from.
+    await expect(selected).toHaveCount(0);
     await review.hover();
     await review
       .getByRole("button", { name: "Attach to-do as context: Review conversations" })
       .click();
     await send("INPUT_DIRECT");
+    // Replying to the to-do's response assigns the turn to the to-do as well.
+    const direct = transcript.getByText("Finished INPUT_DIRECT", { exact: true });
+    await direct.hover();
+    await direct
+      .locator('xpath=ancestor::*[@data-slot="transcript-item"]')
+      .getByRole("button", { name: "Reply to message" })
+      .click();
+    await send("INPUT_QUOTE");
     await reviewFocus.press("Enter");
     await expect(selected).toBeVisible();
     await expect(answer).toBeVisible();
@@ -510,7 +529,8 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
       await expect(transcript.getByText(marker, { exact: true })).toBeVisible();
       await expect(transcript.getByText(`Finished ${marker}`, { exact: true })).toBeVisible();
     }
-    await expect(transcript.getByText("Finished RESOLVE_LINKED", { exact: true })).toHaveCount(0);
+    // A message sent without a to-do continues the one discussed before it.
+    await expect(transcript.getByText("Finished RESOLVE_LINKED", { exact: true })).toBeVisible();
     expect(requests.length).toBe(requestsBeforeReload);
   } finally {
     stream.resolve();

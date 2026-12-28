@@ -11,6 +11,7 @@ import {
   expectActivityStripAboveComposer,
   verifyInlineActivity,
 } from "./fixtures/activity-disclosure";
+import { openBackgroundWork } from "./fixtures/background-work";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
@@ -330,6 +331,14 @@ test("Cake Chat delegates to a project-context worker in the existing live subag
     await composer.click();
     await composer.pressSequentially("Research Godot and Three.js without a project");
     await page.getByRole("button", { name: "Send", exact: true }).click();
+    // A report arrives in a minimized row of background work.
+    const openReport = async () => {
+      await expect(
+        page.getByRole("button", { name: /^Background work, done: Compare Godot and Three\.js/ }),
+      ).toBeVisible({ timeout: 20_000 });
+      await openBackgroundWork(page);
+    };
+    await openReport();
     // The project worker's report is also in this chat; select the general researcher's.
     const report = page.locator('[data-slot="subagent-report"]').filter({ hasText: "Godot" });
     await expect(report.getByText("Completed", { exact: true })).toBeVisible({ timeout: 20_000 });
@@ -376,6 +385,7 @@ test("Cake Chat delegates to a project-context worker in the existing live subag
     expect(JSON.stringify(researchRequests)).toContain(shippedPrompt);
     await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
     await page.reload();
+    await openReport();
     await expect(disclosure).toHaveAttribute("aria-expanded", "false", { timeout: 20_000 });
     await expect(report.locator('[data-slot="message-content"]')).toHaveCount(0);
     await disclosure.click();

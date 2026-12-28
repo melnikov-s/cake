@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { windowState } from "../fixtures/window-state";
 import { createSessionInProject } from "./fixtures/workspace-navigation";
@@ -86,8 +86,19 @@ test("capture handoff reveals and focuses Chat without leaving Browser or VS Cod
       await expect(overlay.getByRole("toolbar", { name: "Screen capture tools" })).toBeVisible();
       return overlay;
     };
+    const press = async (overlay: Page, name: "Attach full display" | "Cancel") => {
+      const closed = overlay.waitForEvent("close");
+      // The click closes its own window, which can beat Playwright's confirmation of the click.
+      await overlay
+        .getByRole("button", { name, exact: true })
+        .click()
+        .catch((error: unknown) => {
+          if (!overlay.isClosed()) throw error;
+        });
+      await closed;
+    };
     let overlay = await openCapture();
-    await overlay.getByRole("button", { name: "Attach full display", exact: true }).click();
+    await press(overlay, "Attach full display");
     await expect(composer).toBeFocused();
     const expectedDraft = "Keep this unsent draft";
     const images = page.getByRole("button", { name: /^View [a-z0-9]{3}\.png enlarged$/ });
@@ -97,10 +108,10 @@ test("capture handoff reveals and focuses Chat without leaving Browser or VS Cod
     overlay = await openCapture();
     // Opening/canceling capture must not dismiss the captured fullscreen content.
     await expect(page.getByRole("dialog")).toHaveCount(1);
-    await overlay.getByRole("button", { name: "Cancel", exact: true }).click();
+    await press(overlay, "Cancel");
     await expect(page.getByRole("dialog")).toHaveCount(1);
     overlay = await openCapture();
-    await overlay.getByRole("button", { name: "Attach full display", exact: true }).click();
+    await press(overlay, "Attach full display");
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(composer).toBeFocused();
     await composer.pressSequentially(" Ready to discuss");
@@ -121,9 +132,7 @@ test("capture handoff reveals and focuses Chat without leaving Browser or VS Cod
       for (const tab of [/^(?:Project|All) Sessions\b/, /^To-dos\b/, /^Chat$/]) {
         await tabs.getByRole("button", { name: tab }).click();
         const overlay = await openCapture();
-        const closed = overlay.waitForEvent("close");
-        await overlay.getByRole("button", { name: "Attach full display", exact: true }).click();
-        await closed;
+        await press(overlay, "Attach full display");
         await expect(workspace).toBeVisible();
         await expect(tabs.getByRole("button", { name: "Chat", exact: true })).toHaveAttribute(
           "aria-pressed",

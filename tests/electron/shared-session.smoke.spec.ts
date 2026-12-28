@@ -1,4 +1,4 @@
-import { appendFile, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
@@ -155,6 +155,10 @@ test("a session several people use names them, and asks before stopping their wo
 
     await send("Check the build again");
     await expect(stop()).toBeVisible();
+    // Stop shows before the service has the message. If Bob wrote first, the run would be his.
+    await expect
+      .poll(() => readFile(join(room, "messages.json"), "utf8"))
+      .toContain("Check the build again");
     await colleague({ from: bob, text: "Please look at the flaky login test too." });
     await expect(label("flaky login test")).toHaveText("Bob Lee");
     await colleague({ finish: "The build fails because a fixture is missing. I fixed it." });

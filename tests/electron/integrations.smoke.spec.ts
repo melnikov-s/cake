@@ -240,11 +240,12 @@ test("scripted session streams, reconnects and stops; cold catalog and reinstall
       await expect(search.getByRole("option", { name: /Unopened row 127/ })).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(search).toHaveCount(0);
-      // Cake Chat is on screen and runs on the default too, so it reads the models. Nothing else runs.
+      // Cake Chat is on screen and runs on the default too, so it reads the models. Memory recovery
+      // reads the saved history of every session ("inspect"). Nothing is opened or run.
       const sinceRestart = async () =>
         (await calls())
           .slice(start)
-          .filter((call) => !["close", "catalog"].includes(call.operation));
+          .filter((call) => !["close", "catalog", "inspect"].includes(call.operation));
       expect(await sinceRestart()).toEqual([]);
       await openSessionById(page, id);
       await expect(page.getByText("Scripted answer: Second turn", { exact: true })).toBeVisible();
@@ -290,7 +291,8 @@ test("scripted session streams, reconnects and stops; cold catalog and reinstall
         nativeRef: ref,
         turnId: inputs[0]!.turnId,
       });
-      expect(new Set(log.map((call) => call.nativeRef).filter(Boolean))).toEqual(new Set([ref]));
+      const used = log.filter((call) => call.operation !== "inspect");
+      expect(new Set(used.map((call) => call.nativeRef).filter(Boolean))).toEqual(new Set([ref]));
       expect(assistantRequests).toHaveLength(0);
     },
   );

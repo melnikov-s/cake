@@ -502,9 +502,21 @@ async function checkRestart() {
     Effect.gen(function* () {
       const sessions = yield* CakeSessionRuntimes;
       if (lifecycle) {
+        // Memory recovery reads the saved history of every session once, also of those the person
+        // never opens: it cannot tell otherwise whether an external history changed. It starts none.
+        const sinceRestart = Effect.promise(calls).pipe(Effect.map((log) => log.slice(before)));
+        const recovered = yield* sinceRestart.pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("50 millis"),
+            until: (log) => new Set(log.map((call) => call.nativeRef)).size >= 129,
+          }),
+          Effect.timeout("15 seconds"),
+        );
+        assert.equal(recovered.length, 129);
+        assert.deepEqual(new Set(recovered.map((call) => call.operation)), new Set(["inspect"]));
         const rows = yield* sessions.catalog(location).pipe(Stream.runCollect);
         assert.equal(rows.length, 129);
-        assert.deepEqual((yield* Effect.promise(calls)).slice(before), []);
+        assert.deepEqual(yield* sinceRestart, recovered);
       }
       const restored = yield* Effect.scoped(
         Effect.gen(function* () {
@@ -540,7 +552,12 @@ async function checkRestart() {
   assert.equal(server.assistantRequests.length, lifecycle ? 0 : piParent ? 3 : 1);
   if (lifecycle)
     assert.deepEqual(
-      new Set(log.map((call) => call.nativeRef).filter(Boolean)),
+      new Set(
+        log
+          .filter((call) => call.operation !== "inspect")
+          .map((call) => call.nativeRef)
+          .filter(Boolean),
+      ),
       new Set([`remote://fixture/${sessionId}:1`]),
     );
   else if (!piParent)

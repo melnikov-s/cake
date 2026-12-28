@@ -572,6 +572,17 @@ try {
             Effect.retry(Schedule.spaced("10 millis")),
             Effect.timeout("15 seconds"),
           );
+          // Admission acknowledges a report before the parent's turn shows it. Leaving during that
+          // turn would also make the next start run it again.
+          yield* (yield* RuntimeRecoveryStorage).get(sessionId).pipe(
+            Effect.flatMap((intent) =>
+              intent?.state === "complete" && intent.inputs.length === 0
+                ? Effect.void
+                : Effect.fail("waiting for the parent to answer the report"),
+            ),
+            Effect.retry(Schedule.spaced("10 millis")),
+            Effect.timeout("15 seconds"),
+          );
           // Inspecting the worker is explicit demand; terminal workers stay lazy at startup.
           const result = yield* Schema.decodeUnknownEffect(SubagentResult)(
             yield* subagents.wait(sessionId, record.handleId),

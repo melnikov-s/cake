@@ -10,7 +10,8 @@ import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-i
 import { shortId } from "../../src/contracts/project-sessions/session-reference";
 import { projectChatSessionId } from "../../src/domain/cake-chats/cakeChatLocations";
 import { installLocalModelHttpGuard } from "./main-harness";
-import { openCakeChat } from "./fixtures/workspace-navigation";
+import { openBackgroundWork } from "./fixtures/background-work";
+import { leaveRail, openCakeChat } from "./fixtures/workspace-navigation";
 
 type ModelRequest = { messages: Array<{ role: string; content: unknown }> };
 const chunk = (delta: object, finish_reason: string | null = null) =>
@@ -256,7 +257,9 @@ for (const timing of ["next-user", "timer"] as const)
         await page
           .getByRole("button", { name: "Open Project Chat for passive-project", exact: true })
           .click({ timeout: 20_000 });
+        await leaveRail(page);
         await expect(selected()).toHaveAttribute("data-session-id", passiveId, { timeout: 20_000 });
+        await openBackgroundWork(selected());
         const pending = selected().locator('[data-pending-incoming="true"]');
         await expect(pending).toHaveCount(1);
         await expect(pending).toContainText("PASSIVE_HANDOFF");
@@ -275,6 +278,7 @@ for (const timing of ["next-user", "timer"] as const)
         expect(requests).toHaveLength(3);
         await page.getByRole("link", { name: "Passive project", exact: true }).click();
         await expect(selected()).toHaveAttribute("data-session-id", passiveId);
+        await openBackgroundWork(selected());
         await expect(selected().locator('[data-pending-incoming="true"]')).toContainText(
           "PASSIVE_HANDOFF",
         );
@@ -284,14 +288,18 @@ for (const timing of ["next-user", "timer"] as const)
       await expect(page.getByText("Retained handoff processed.", { exact: true })).toBeVisible();
       await expect(selected().locator('[data-pending-incoming="true"]')).toHaveCount(0);
       const handoff = () =>
-        page
-          .locator('[data-slot="session-message"]')
-          .filter({ has: page.getByRole("heading", { name: "Project vision", exact: true }) });
+        page.locator('[data-slot="session-message"]').filter({ hasText: "PASSIVE_HANDOFF" });
       const verifyHandoff = async () => {
+        await openBackgroundWork(selected());
         await expect(handoff()).toHaveCount(1);
+        // Like every message in background work, it starts collapsed.
+        const disclosure = handoff().getByRole("button", { name: "Cake Chat", exact: true });
+        await expect(disclosure).toBeVisible();
+        if ((await disclosure.getAttribute("aria-expanded")) === "false") await disclosure.click();
+        await expect(disclosure).toHaveAttribute("aria-expanded", "true");
         await expect(
-          handoff().getByRole("button", { name: "Cake Chat", exact: true }),
-        ).toHaveAttribute("aria-expanded", "true");
+          handoff().getByRole("heading", { name: "Project vision", exact: true }),
+        ).toBeVisible();
         // The sender's exact response is linked by the shared Open source action (dc869d46),
         // which the card reveals on hover.
         await handoff().hover();
@@ -314,6 +322,7 @@ for (const timing of ["next-user", "timer"] as const)
       await page
         .getByRole("button", { name: "Open Project Chat for passive-project", exact: true })
         .click();
+      await leaveRail(page);
       await verifyHandoff();
       const deliveredRequest = requests.at(-1);
       expect(JSON.stringify(deliveredRequest)).toContain(CAKE_CHAT_SESSION_ID);

@@ -496,7 +496,8 @@ test("the Scroll Navigator bottom cue tracks the content fold on scroll, resize 
     await expect.poll(gap).toBeGreaterThan(6);
     await expectEdges(navigator, true, false);
     await expect(stop).toHaveAttribute("aria-current", "location");
-    await page.setViewportSize({ width: 1440, height: 1250 });
+    // Tall enough for another exchange above the recommended to-do and the message box.
+    await page.setViewportSize({ width: 1440, height: 1400 });
     await expectEdges(navigator, false, false);
 
     // Button sends leave the released reading position alone. One streaming

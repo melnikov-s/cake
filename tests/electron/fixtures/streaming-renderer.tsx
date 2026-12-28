@@ -54,6 +54,17 @@ const parts = Array.from({ length: 200 }, (_, i): UiPart => {
       input: "ls src",
       output: "renderer\n".repeat(50),
     };
+  // A result the agent presented. Unlike a report, it stays outside the minimized rows.
+  if (i % 10 === 4)
+    return {
+      kind: "tool",
+      id,
+      name: "cake",
+      state: "success",
+      input: JSON.stringify({ command: "messages.present" }),
+      output: "",
+      messageReference: `cake://session/job-${j}?message=123`,
+    };
   if (i % 10 === 5)
     return { kind: "reasoning", id, text: "Check report. ".repeat(20), status: "complete" };
   const report = i % 10 === 6 || (dense && i % 10 === 8);
@@ -84,6 +95,15 @@ const parts = Array.from({ length: 200 }, (_, i): UiPart => {
         }
       : {}),
   };
+});
+// The streamed answer is to the user. An answer to a report would be minimized background work.
+parts.push({
+  kind: "text",
+  id: "question",
+  status: "complete",
+  entryId: "201",
+  role: "user",
+  text: "Send me the findings.",
 });
 const thought: UiPart = {
   id: "thought",

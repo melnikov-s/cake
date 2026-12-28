@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { expect, test, type Locator } from "@playwright/test";
 import { contrastRatio } from "../../src/utils/vscode-theme";
+import { openBackgroundWork } from "./fixtures/background-work";
 import { rendererFixturePlugin } from "./fixtures/renderer-fixture-build";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import type { InsetFixtureControls } from "./inset-composer-fixture";
@@ -372,6 +373,11 @@ test("warning contrast in the transcript and composer", async () => {
     const pending = page.locator('[data-pending-incoming="true"]');
     const badge = attention.getByText("Needs attention", { exact: true });
     const icon = attention.locator("svg").first();
+    await openBackgroundWork(page);
+    // The composer covers the opened row until the reader scrolls.
+    await page
+      .locator(".transcript")
+      .evaluate((transcript) => transcript.scrollTo(0, transcript.scrollHeight));
     await expect(blocked).toHaveCount(2);
     await expect(pending.getByText("Merge blocked")).toBeVisible();
     await expect(badge).toBeVisible();

@@ -12,8 +12,11 @@ const button = (chat: Chat, expanded?: boolean) =>
 
 /** Clicks the mounted rows of this state, one at a time, because a click moves the others. */
 async function toggle(chat: Chat, expanded: boolean) {
-  await expect(button(chat).first()).toBeVisible({ timeout: 30_000 });
-  while ((await button(chat, expanded).count()) > 0) await button(chat, expanded).first().click();
+  // A chat that is still opening can take its rows away for a moment and mount them again.
+  await expect(async () => {
+    while ((await button(chat, expanded).count()) > 0) await button(chat, expanded).first().click();
+    await expect(button(chat, !expanded).first()).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 30_000 });
 }
 
 /** Opens the minimized rows of background work and returns what is in them. */

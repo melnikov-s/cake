@@ -84,7 +84,10 @@ test("VS Code navigation has no rail gap and reveals from both DOM and native ed
     await expect(rail).toHaveAttribute("data-auto-hide", "true");
     await expect.poll(width).toBe(0);
     expect((await workspace.boundingBox())!.x).toBe(0);
-    await expect(page.locator("html")).toHaveAttribute("data-title-bar", "vscode");
+    // The first editor waits for code-server to start.
+    await expect(page.locator("html")).toHaveAttribute("data-title-bar", "vscode", {
+      timeout: 30_000,
+    });
     const before = await workspace.boundingBox();
     const nativeBounds = () =>
       application.evaluate(({ BrowserWindow }) =>
