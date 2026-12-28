@@ -1,5 +1,6 @@
 export const electronCapacity: number;
 export function electronQueuePath(): string;
+export function electronCapturePath(): string;
 export interface ElectronQueueState {
   capacity: number;
   /** Slots in use: one per worker of each admitted run. */
@@ -24,6 +25,8 @@ export function queueElectronEntrypoint(options?: {
   workers?: number;
   /** Node arguments of the admitted command. Default: this process's own. */
   args?: string[];
+  queuePath?: string;
+  unlimited?: boolean;
 }): Promise<void>;
 export function electronCommandLine(
   argv: string[],
@@ -59,6 +62,8 @@ export function runElectronCommand(
     signal?: AbortSignal;
     /** Most applications the run can use at once; it starts with as many as are free. Default 1. */
     workers?: number;
+    /** Start at once, whatever the capacity. Needs a `queuePath` of its own. */
+    unlimited?: boolean;
     /** Give Cake a temporary profile and state, except where `env` names them. */
     temporaryState?: boolean;
     /** Isolated database for process tests only; production uses the machine path. */

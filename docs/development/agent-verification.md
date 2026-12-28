@@ -35,11 +35,17 @@ Cake's repository tooling runs at most **three tests, builds or measurements at
 once by default**, across this checkout and all linked worktrees on the same user
 account, plus **one quick check** (format, lint, Knip or typecheck) and **two
 focused test runs**. These have their own slots so that they never wait behind a long
-run. There is only one quick slot because a single typecheck can use over 4 GB of
+run. [Screenshots](#screenshots-and-the-queue) don't wait at all. There is only one quick
+slot because a single typecheck can use over 4 GB of
 memory. A focused run is `pnpm test`, `pnpm test:integration` or
-`pnpm validation:run -- vitest run` with one to five paths of existing test files. It
-gets one test worker, so both slots together add no more workers than one ordinary
-run. Directories, partial names, more files, and options such as `--watch` or
+`pnpm validation:run -- vitest run` with the paths of up to 20 existing test files. Files
+that start the whole app count as four: those in `tests/integration` and
+`tests/full-app`, and `*workflow.test.*`. So at most five of them fit. A focused run
+gets one test worker and about 1 GB, so both slots together add no more workers than one
+ordinary run. If both are taken when it starts and the main lane has room, it runs there.
+The limit is about time: on a busy Mac 20 ordinary files took 16 seconds, five
+workflow files over a minute and five full-app files seven. Directories, partial names,
+more files, and options such as `--watch` or
 `--coverage` use the main lane. Canonical `pnpm`
 scripts wait before starting validators, stream output normally, and return the
 child's status. Queue messages show ticket, position, and running/capacity; the
@@ -59,9 +65,9 @@ pnpm validation:run -- oxfmt path/to/changed-file.ts
 Capacity is a positive integer stored in SQLite under
 `/tmp/cake-validation-<uid>/<hash-of-real-git-common-directory>.sqlite`, outside
 all worktrees. Changing it affects all waiting callers within one admission tick,
-never interrupts running work, and leaves the quick and focused slots alone. Their
-registries are the `.quick.sqlite` and `.focused.sqlite` files beside it, and `status`
-reports them as `quick` and `focused`.
+never interrupts running work, and leaves the other slots alone. Their
+registries are the `.quick.sqlite`, `.focused.sqlite` and `.captureBuild.sqlite` files
+beside it, and `status` reports them under those names.
 Worktrees with older scripts use only the main registry, for every check, so both
 versions count its slots alike. Do not delete a live registry: removing it can split
 admission between old and new database handles. OS temp cleanup resets capacity on
@@ -69,7 +75,8 @@ next use. A shared filesystem across different hosts is not supported.
 
 Coverage: focused/full Vitest, integration/native/packaged tests, TypeScript's
 native Go compiler, lint/audit/formatting, all build/package variants, Electron
-E2E, visual capture, performance collection/checking and measurement scripts.
+E2E, the builds of visual captures, performance collection/checking and measurement
+scripts.
 `build:start[:slim]` gates its build, then releases validation admission before
 starting the long-lived application. Development servers, interactive
 `dev/start/electron:run`, installation hooks, theme-independent metadata
@@ -83,7 +90,8 @@ Within a lane, formatting/Oxlint and focused unit tests have priority zero,
 typecheck/Knip/custom commands and focused integration tests priority one, and
 full tests/builds/E2E/performance work priority two. Through `validation:run --`,
 `oxfmt`, `oxlint`, `knip` and `tsc` use the quick lane; anything else except a focused
-run, and any `--watch`, uses the main one. Priority is a 30-second
+run, and any `--watch`, uses the main one. `pnpm test:electron:run --list` uses the quick
+lane: it starts no application, but loading every spec takes 1 GB. Priority is a 30-second
 arrival-time credit per tier: a heavy ticket older by 60 seconds outranks a new
 fast ticket. Equal scores use FIFO. This only reorders waiting work, never
 preempts a running job, and eventually admits older work even under a stream of
@@ -104,6 +112,7 @@ Canonical validation is admitted **before** it reaches the Electron gate.
 Nested detached Electron groups register with the enclosing validation admission
 before starting, so its lane is retained until their cleanup finishes. Arbitrary
 custom tools that daemonize outside the owned process group are not supervised.
+Visual captures are the exception: they pass neither limit.
 Do not wrap a gated validator inside an independently acquired `electron:run`;
 that reverses lock order. Use `pnpm test:electron:run` or
 `pnpm validation:run -- <command> [args...]` for additional validators.
@@ -117,6 +126,42 @@ symlinked paths and isolated Cake profiles. Independent clones have different
 Git common directories and are not coordinated.
 `pnpm test:validation` uses serial Node tests and fake jobs to verify the real
 cross-process boundary without compiling Cake or launching Electron.
+
+#### Screenshots and the queue
+
+`pnpm visual:capture <scenario>` starts at once, whatever else runs, also when several
+sessions take screenshots. It takes no slot of the main lane or of the Electron limit.
+`--list`, `--help` and mistyped options answer at once too.
+
+Only the build that a capture starts has a limit: **two at once**, in a lane of its own.
+Its line in the output is `build for a screenshot`. `--no-build` skips it. Measured in
+December 2026 on a Mac with 16 GB, as the memory of all processes of the captures:
+
+| Captures at once | While building | While the app runs | macOS memory pressure     |
+| ---------------- | -------------- | ------------------ | ------------------------- |
+| 1                | 1.7 GB         | 1.0 GB             | normal                    |
+| 2                | 3.3 GB         | 1.9 GB             | normal                    |
+| 4                | 6.8 GB         | 4.0 GB             | warning during the builds |
+
+A browser scenario peaks at 1.4 GB. A build stays near its peak for a few seconds. Four
+builds caused the warning with little else running, and a typecheck can need 4 GB at the
+same time, so two is the limit. A capture that waits to build holds about 0.35 GB. The
+number of open applications has no limit, so each further capture adds up to 1 GB.
+
+These use the main lane:
+
+- a capture with `CAKE_BUILD_MODE=full`, because it compiles Swift
+- specs that take many screenshots, such as `layout-captures.smoke.spec.ts`
+
+Within one checkout, captures take turns, and a command that writes `out/` has it to
+itself: a build, a capture that builds, `pnpm test:integration` or `pnpm test:electron`.
+`pnpm test:electron:run`, `pnpm test:packaged` and `--no-build` captures read `out/`
+together. A command that has to wait says so. Other checkouts are not affected. The locks
+are the `cake-*-lock.sqlite` files in the checkout's Git directory, and macOS releases
+them when their process ends. `pnpm validation:run -- ...` and `pnpm dev` don't take them.
+
+A worktree with older scripts still queues its captures in the main lane and the Electron
+limit. It ignores the new registries, so both versions count the old ones alike.
 
 ### Checks on a task branch
 

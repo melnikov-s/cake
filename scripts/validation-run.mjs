@@ -2,25 +2,35 @@
 import { existsSync } from "node:fs";
 import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { lockCheckout } from "./checkout-lock.mjs";
+import { captureWork } from "./visual-capture/arguments.ts";
 import { isValidationRun, runInherited, runValidationCommand } from "./validation-queue.mjs";
 
 // One source of truth for maintained validation commands. Steps are sequential;
 // nested pnpm scripts inherit the same admission. Extra CLI args go to the final
 // step, matching the old shell-script semantics without quoting/interpolation.
+// `out` says that a command writes or reads this checkout's build, which it then has to itself
+// or shares with other readers.
 export const validationCommands = {
-  build: { priority: 2, steps: [["node", "scripts/build.mjs", "full"]] },
-  "build:slim": { priority: 2, steps: [["node", "scripts/build.mjs", "slim"]] },
+  build: { out: "writes", priority: 2, steps: [["node", "scripts/build.mjs", "full"]] },
+  "build:slim": { out: "writes", priority: 2, steps: [["node", "scripts/build.mjs", "slim"]] },
   "dist:mac": {
+    out: "writes",
     priority: 2,
     steps: [
       ["pnpm", "build"],
       ["pnpm", "package:mac"],
     ],
   },
-  "package:mac": { priority: 2, steps: [["node", "scripts/package-mac.mjs"]] },
-  "build:dictation": { priority: 2, steps: [["node", "scripts/build-dictation.mjs"]] },
-  "build:speech": { priority: 2, steps: [["node", "scripts/build-speech.mjs"]] },
+  "package:mac": { out: "writes", priority: 2, steps: [["node", "scripts/package-mac.mjs"]] },
+  "build:dictation": {
+    out: "writes",
+    priority: 2,
+    steps: [["node", "scripts/build-dictation.mjs"]],
+  },
+  "build:speech": { out: "writes", priority: 2, steps: [["node", "scripts/build-speech.mjs"]] },
   "build:server": {
+    out: "writes",
     priority: 2,
     steps: [
       ["node", "scripts/build-server.mjs"],
@@ -28,6 +38,7 @@ export const validationCommands = {
     ],
   },
   "build:browser": {
+    out: "writes",
     priority: 2,
     steps: [["vite", "build", "--config", "vite.browser.config.ts"]],
   },
@@ -73,6 +84,7 @@ export const validationCommands = {
   test: { priority: 2, steps: [["vitest", "run"]] },
   "test:affected": { priority: 2, steps: [["node", "scripts/affected-tests.ts"]] },
   "test:integration": {
+    out: "writes",
     priority: 2,
     steps: [["vitest", "run", "--config", "vitest.integration.config.ts"]],
   },
@@ -103,6 +115,7 @@ export const validationCommands = {
     ],
   },
   "test:electron": {
+    out: "writes",
     priority: 2,
     steps: [
       ["pnpm", "build:slim"],
@@ -112,6 +125,7 @@ export const validationCommands = {
     ],
   },
   "test:electron:full": {
+    out: "writes",
     priority: 2,
     steps: [
       ["pnpm", "build"],
@@ -120,24 +134,29 @@ export const validationCommands = {
       ["env", "CAKE_ELECTRON_RUN_TIMEOUT_MINUTES=180", "playwright", "test"],
     ],
   },
-  "test:electron:run": { priority: 2, steps: [["playwright", "test"]] },
+  "test:electron:run": { out: "reads", priority: 2, steps: [["playwright", "test"]] },
   "test:packaged": {
+    out: "reads",
     priority: 2,
     steps: [["playwright", "test", "tests/electron/packaged-app.smoke.spec.ts"]],
   },
   "perf:collect": {
+    out: "writes",
     priority: 2,
     steps: [["node", "scripts/performance/user-performance.ts", "collect"]],
   },
   "perf:check": {
+    out: "writes",
     priority: 2,
     steps: [["node", "scripts/performance/user-performance.ts", "check"]],
   },
   "measure:session-churn": {
+    out: "writes",
     priority: 2,
     steps: [["node", "scripts/measure-session-churn.ts"]],
   },
   "measure:session-switch": {
+    out: "writes",
     priority: 2,
     steps: [["node", "scripts/measure-session-switching.mjs"]],
   },
@@ -157,6 +176,7 @@ export const validationCommands = {
   // Beside other jobs, one checker finishes sooner than the default four, which repeat
   // each other's work on shared types and take cores from running tests.
   typecheck: { lane: "quick", priority: 1, steps: [["tsc", "--noEmit", "--checkers", "1"]] },
+  // Takes its own locks in run.mjs, for as long as the application runs.
   "visual:capture": { priority: 2, steps: [["node", "scripts/visual-capture/run.mjs"]] },
 };
 
@@ -177,7 +197,12 @@ export function validationPriority(name, args) {
 // Tools that get the quick lane when run through `validation:run --`.
 const quickTools = new Set(["oxfmt", "oxlint", "knip", "tsc"]);
 
-const maxFocusedFiles = 5;
+// One worker keeps every focused run near 1 GB, so what counts is how long it holds its slot.
+// Files that start the whole app take many times as long as other ones.
+const maxFocusedCost = 20;
+const slowTests = /(^|\/)tests\/(integration|full-app)\/|workflow\.test\.[cm]?[jt]sx?$/;
+const focusedCost = (files) =>
+  files.reduce((cost, file) => cost + (slowTests.test(file) ? 4 : 1), 0);
 // Vitest options whose value is the next argument, so it is not taken for a file.
 const valueOptions =
   /^(-t|--testNamePattern|-c|--config|--reporter|--outputFile|--project|--exclude|--maxWorkers|--pool|--environment|--testTimeout|--hookTimeout|--retry|--bail)$/;
@@ -200,7 +225,7 @@ function namesFewTestFiles(args) {
   const files = testNames(args);
   return (
     files.length > 0 &&
-    files.length <= maxFocusedFiles &&
+    focusedCost(files) <= maxFocusedCost &&
     !args.some((arg) => unfocusedOptions.test(arg)) &&
     // Vitest matches names by substring, so one that is not a file can select many.
     files.every((file) => /\.test\.[cm]?[jt]sx?$/.test(file) && existsSync(file))
@@ -244,15 +269,20 @@ export function misplacedTests(name, args) {
   ].join("\n");
 }
 
-// A watcher never finishes, so it must not hold the quick lane's only slot.
-export function validationLane(name, args) {
+// A watcher never finishes, so it must not hold the quick lane's only slot. No lane: starts at once.
+export function validationLane(name, args, env = process.env) {
+  if (name === "visual:capture")
+    // A full build compiles Swift, which can take minutes.
+    return captureWork(args) === "build" && env.CAKE_BUILD_MODE === "full" ? "main" : undefined;
   if (namesFewTestFiles(vitestArguments(name, args))) return "focused";
   const quick =
     name === "--"
       ? quickTools.has(args[0])
       : validationCommands[name]?.lane === "quick" ||
         // Choosing tests takes seconds; running them does not.
-        (name === "test:affected" && args.some((arg) => /^--(list|why|help)(=|$)/.test(arg)));
+        (name === "test:affected" && args.some((arg) => /^--(list|why|help)(=|$)/.test(arg))) ||
+        // Loads every spec, which takes 1 GB, but starts no application.
+        (name === "test:electron:run" && args.includes("--list"));
   return quick && !args.some((arg) => /^(-w|--watch)(=|$)/.test(arg)) ? "quick" : "main";
 }
 
@@ -273,7 +303,11 @@ if (process.argv[1] === modulePath) {
     } else {
       const entry = validationCommands[name];
       if (!entry) throw new Error(`Unknown validation script: ${name}`);
-      if (isValidationRun()) {
+      const lane = validationLane(name, args);
+      if (!lane || isValidationRun()) {
+        // Inside the admission, so a command never waits for a slot while others wait for its build.
+        if (entry.out)
+          process.once("exit", await lockCheckout("out", { shared: entry.out === "reads" }));
         for (const [index, step] of entry.steps.entries()) {
           const [command, ...stepArgs] = step;
           const code = await runInherited(command, [
@@ -290,7 +324,7 @@ if (process.argv[1] === modulePath) {
           process.execPath,
           [modulePath, name, ...args],
           {
-            lane: validationLane(name, args),
+            lane,
             priority: validationPriority(name, args),
             label: `pnpm ${name}`,
           },

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fork, spawnSync } from "node:child_process";
+import { fork, spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   globSync,
@@ -34,6 +34,7 @@ import "./electron-process-cleanup.test.mjs";
 const clientPath = resolve("tests/fixtures/validation-queue-client.mjs");
 const jobPath = resolve("tests/fixtures/validation-queue-job.mjs");
 const runnerPath = resolve("scripts/validation-run.mjs");
+const lockPath = resolve("scripts/checkout-lock.mjs");
 const controlPath = resolve("scripts/validation-queue-control.mjs");
 const manifest = JSON.parse(readFileSync("package.json", "utf8"));
 
@@ -61,7 +62,7 @@ function fixture(t, { capacity = 1 } = {}) {
     for (const registry of registries) {
       assert.equal(validationQueueState(registry).running, 0);
       await rm(registry, { force: true });
-      for (const lane of ["quick", "focused"]) {
+      for (const lane of ["quick", "focused", "captureBuild"]) {
         assert.equal(sideQueueState(lane, registry).running, 0);
         await rm(sideQueuePath(lane, registry), { force: true });
       }
@@ -422,7 +423,7 @@ test(
 );
 
 test(
-  "two focused test runs go beside full main and quick lanes; a third waits, and each reports its times",
+  "two focused test runs go beside full main and quick lanes; a third waits, unless the main lane has room; each reports its times",
   { timeout: 60_000 },
   async (t) => {
     const f = fixture(t);
@@ -449,10 +450,155 @@ test(
     await success(first);
     assert.match(first.stderr(), /released #\d+: waited \d+s, ran \d+s/);
     await f.started("third");
-    for (const [name, client] of Object.entries({ second, third, suite, typecheck })) {
+    f.release("suite");
+    await success(suite);
+    // The main lane is free now, so a further one goes there instead of waiting.
+    const fourth = f.start("fourth", { lane: "focused" });
+    await f.started("fourth");
+    assert.equal(validationQueueState(f.path).running, 1);
+    for (const [name, client] of Object.entries({ second, third, fourth, typecheck })) {
       f.release(name);
       await success(client);
     }
+  },
+);
+
+test(
+  "screenshots start at once while the main lane is full, and only a third build waits",
+  { timeout: 60_000 },
+  async (t) => {
+    const f = fixture(t);
+    const cwd = repo(f.root, "repo");
+    const path = validationQueuePath(cwd);
+    f.registries.add(path);
+    setValidationQueueCapacity(1, path);
+    // Stands in for the harness, which `visual:capture` runs from the current checkout.
+    mkdirSync(join(cwd, "scripts/visual-capture"), { recursive: true });
+    writeFileSync(
+      join(cwd, "scripts/visual-capture/run.mjs"),
+      `process.argv.splice(2, 1, ${JSON.stringify(f.root)}, process.argv[2]);
+      process.argv.length = 4;
+      await import(${JSON.stringify(jobPath)});`,
+    );
+    const suite = f.start("suite", { cwd, queuePath: path, priority: 2 });
+    await f.started("suite");
+    const waiting = f.start("waiting", { cwd, queuePath: path, priority: 0 });
+    await f.event(waiting, "queued");
+
+    const capture = (name, env = {}) => {
+      const child = spawn(process.execPath, [runnerPath, "visual:capture", name], {
+        cwd,
+        env: { ...process.env, ...env },
+      });
+      let stderr = "";
+      child.stderr.on("data", (chunk) => (stderr += chunk));
+      const exit = new Promise((done) => child.once("exit", (code) => done(code)));
+      t.after(async () => {
+        child.kill();
+        await exit;
+      });
+      return { exit, stderr: () => stderr };
+    };
+    const shots = ["shot-1", "shot-2", "shot-3", "shot-4"];
+    const captures = shots.map((name) => capture(name));
+    for (const name of [...shots]) await f.started(name);
+    assert.deepEqual(validationQueueState(path), { capacity: 1, running: 1, queued: 1 });
+    for (const name of shots) f.release(name);
+    for (const { exit, stderr } of captures) {
+      assert.equal(await exit, 0, stderr());
+      assert.doesNotMatch(stderr(), /queued/);
+    }
+    // One that compiles Swift takes a main slot.
+    const full = capture("full", { CAKE_BUILD_MODE: "full" });
+    await eventually(() => /queued #\d+ pnpm visual:capture/.test(full.stderr()), full.stderr());
+    f.absent("full");
+
+    const builds = ["build-1", "build-2", "build-3"];
+    const clients = [];
+    for (const name of builds) {
+      clients.push(f.start(name, { cwd, queuePath: path, lane: "captureBuild" }));
+      await f.event(clients.at(-1), name === "build-3" ? "queued" : "running");
+    }
+    assert.match(clients[2].stderr(), /position 1 \(2\/2 captureBuild running\)/);
+    f.release("build-1");
+    await f.started("build-3");
+    for (const name of builds) f.release(name);
+    for (const client of clients) await success(client);
+    f.release("suite");
+    await success(suite);
+    for (const name of ["waiting", "full"]) {
+      await f.started(name);
+      f.release(name);
+    }
+    await success(waiting);
+    assert.equal(await full.exit, 0);
+  },
+);
+
+test(
+  "a checkout's build has one writer or several readers; a dead holder and a child don't block",
+  { timeout: 30_000 },
+  async (t) => {
+    const f = fixture(t);
+    const first = repo(f.root, "first");
+    const second = join(f.root, "second");
+    git(first, "worktree", "add", "-q", "--detach", second);
+    const hold = (name, cwd, shared, child = "") => {
+      const holder = spawn(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import { lockCheckout } from ${JSON.stringify(lockPath)};
+          await lockCheckout("out", { shared: ${shared} });
+          ${child}
+          await import(${JSON.stringify(jobPath)});`,
+          "script",
+          f.root,
+          name,
+        ],
+        { cwd },
+      );
+      let stderr = "";
+      holder.stderr.on("data", (chunk) => (stderr += chunk));
+      const exit = new Promise((done) => holder.once("exit", done));
+      t.after(async () => {
+        holder.kill("SIGKILL");
+        await exit;
+      });
+      return { holder, exit, waiting: () => /waiting: another command/.test(stderr) };
+    };
+    const reader = hold("reader", first, true);
+    hold("reader-2", first, true);
+    await f.started("reader");
+    await f.started("reader-2");
+    const writer = hold("writer", first, false);
+    await eventually(writer.waiting, "The writer never waited");
+    f.absent("writer");
+    // Another worktree has its own build.
+    hold("elsewhere", second, false);
+    await f.started("elsewhere");
+    f.release("reader");
+    await reader.exit;
+    await delay(600);
+    f.absent("writer");
+    f.release("reader-2");
+    await f.started("writer");
+    const next = hold(
+      "next",
+      first,
+      false,
+      `const { spawnSync } = await import("node:child_process");
+      const nested = spawnSync(process.execPath, ["--input-type=module", "-e",
+        'import { lockCheckout } from ${JSON.stringify(lockPath)}; await lockCheckout("out");'],
+        { timeout: 10_000 });
+      if (nested.status !== 0) process.exit(1);`,
+    );
+    await eventually(next.waiting, "The next writer never waited");
+    writer.holder.kill("SIGKILL");
+    await f.started("next");
+    f.release("next");
+    assert.equal(await next.exit, 0);
   },
 );
 
@@ -573,6 +719,7 @@ for (const [outer, inner] of [
   ["quick", "main"],
   ["main", "focused"],
   ["focused", "main"],
+  ["main", "captureBuild"],
 ]) {
   test(
     `a ${inner} command nested in a ${outer} job reuses that job's slot`,
@@ -612,12 +759,37 @@ test("format, lint and typecheck use the quick lane; tests, builds and watchers 
   assert.equal(validationLane("--", ["tsc", "--noEmit", "--watch"]), "main");
 });
 
+test("a screenshot has no lane, unless it compiles Swift; listing starts nothing", () => {
+  for (const args of [
+    ["home", "--state", "hover"],
+    ["home", "--no-build"],
+    ["--list"],
+    ["--help"],
+    // Mistakes, which the command reports at once.
+    [],
+    ["home", "--unknown", "x"],
+  ])
+    assert.equal(validationLane("visual:capture", args, {}), undefined, args.join(" "));
+  const full = { CAKE_BUILD_MODE: "full" };
+  assert.equal(validationLane("visual:capture", ["home"], full), "main");
+  assert.equal(validationLane("visual:capture", ["home", "--no-build"], full), undefined);
+  assert.equal(validationLane("visual:capture", ["--list"], full), undefined);
+  assert.equal(validationLane("test:electron:run", ["--list"]), "quick");
+  // This one builds first.
+  assert.equal(validationLane("test:electron", ["--list"]), "main");
+});
+
 test("only a run that names a few existing test files uses the focused lane", () => {
   const file = "tests/app/electron-run-queue.test.ts";
   const other = "tests/app/affected-tests.test.ts";
   const integration = "tests/integration/application-storage.test.ts";
+  const workflow = "tests/app/renderer/project-todos-workflow.test.tsx";
   for (const [name, args] of [
     ["test", [file]],
+    ["test", Array(20).fill(file)],
+    ["test", Array(5).fill(workflow)],
+    ["test", [...Array(4).fill("tests/full-app/harness.test.ts"), ...Array(4).fill(file)]],
+    ["test:integration", Array(5).fill(integration)],
     ["test", [`${file}:12`, other, "--reporter=default"]],
     ["test", ["-t", "specific case", file, "--maxWorkers", "1"]],
     ["test:integration", [integration]],
@@ -632,12 +804,14 @@ test("only a run that names a few existing test files uses the focused lane", ()
     ["test", [file, "tests/app/renderer"]],
     // Not a path, so Vitest would run every file whose name contains it.
     ["test", ["queue.test.ts"]],
-    ["test", Array(6).fill(file)],
+    ["test", Array(21).fill(file)],
+    ["test", Array(6).fill(workflow)],
+    ["test:integration", Array(6).fill(integration)],
+    ["test", [...Array(5).fill("tests/full-app/harness.test.ts"), file]],
     ["test", [file, "--watch"]],
     ["test", [file, "--coverage.enabled"]],
     ["test:affected", [file]],
     ["test:electron:run", [file]],
-    ["visual:capture", [file]],
     ["--", ["vitest", file]],
     ["--", ["node", file]],
   ])
@@ -882,6 +1056,7 @@ test(
         queued: 0,
         quick: { capacity: 1, running: 0, queued: 0 },
         focused: { capacity: 2, running: 0, queued: 0 },
+        captureBuild: { capacity: 2, running: 0, queued: 0 },
       });
     }
   },

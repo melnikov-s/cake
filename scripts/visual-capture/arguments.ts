@@ -82,6 +82,17 @@ export function parseVisualCaptureArguments(
   return { ...options, scenario: positionals[0] };
 }
 
+/** What a command does: print something, take a screenshot of an existing build, or build first. */
+export function captureWork(arguments_: readonly string[]): "none" | "capture" | "build" {
+  try {
+    const { help, list, build } = parseVisualCaptureArguments(arguments_);
+    return help || list ? "none" : build ? "build" : "capture";
+  } catch {
+    // The command reports the mistake and stops.
+    return "none";
+  }
+}
+
 function applyOption(
   options: VisualCaptureOptions,
   name: string,

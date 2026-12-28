@@ -27,6 +27,11 @@ export function electronQueuePath() {
   return join("/tmp", `cake-electron-runs-${process.getuid()}.sqlite`);
 }
 
+/** Where screenshots are recorded, for supervision and cleanup only. They never wait for a slot. */
+export function electronCapturePath() {
+  return electronQueuePath().replace(/\.sqlite$/, ".captures.sqlite");
+}
+
 function ownerAlive(row) {
   try {
     process.kill(row.owner, 0);
@@ -286,6 +291,7 @@ function duration(ms) {
  * Run one complete validation workflow. The supervisor survives caller death.
  * `workers` is the most applications the run can use at once. It starts with as many as are free,
  * at least one, and its command reads the number from CAKE_ELECTRON_WORKERS.
+ * `unlimited` runs start at once; use a `queuePath` of their own, or they take slots from others.
  * Interactive apps (dev, start) pass `timeoutMs: Infinity` so they are never
  * killed by the validation deadline.
  */
@@ -338,6 +344,7 @@ export function runElectronCommand(command, args, options = {}) {
       timeoutMs: timeoutMs === Infinity ? null : timeoutMs,
       validation: options.validation,
       workers,
+      unlimited: options.unlimited,
       temporaryState: options.temporaryState,
       removeAfterRun: options.removeAfterRun,
     });
@@ -448,8 +455,10 @@ async function supervise() {
               )
               .all();
         const head = waiting[0];
-        if (state.running < state.capacity && head?.id === id) {
-          const slots = Math.min(request.workers, state.capacity - state.running);
+        if ((request.unlimited || state.running < state.capacity) && head?.id === id) {
+          const slots = request.unlimited
+            ? request.workers
+            : Math.min(request.workers, state.capacity - state.running);
           db.prepare("INSERT INTO admissions(request_id) VALUES (?)").run(id);
           db.prepare("INSERT INTO request_slots(request_id, slots) VALUES (?, ?)").run(id, slots);
           admitted = true;
@@ -487,7 +496,7 @@ async function supervise() {
       return;
     }
     console.error(
-      `[cake:${tag}] running #${id} (${admittedState.running}/${admittedState.capacity}${lane}): ${validation?.label ?? `${request.command} ${request.args.join(" ")}`}`,
+      `[cake:${tag}] running #${id} (${admittedState.running}${request.unlimited ? " at once, no limit" : `/${admittedState.capacity}${lane}`}): ${validation?.label ?? `${request.command} ${request.args.join(" ")}`}`,
     );
     notify({ type: "running", id, ...admittedState });
     if (request.workers > 1)

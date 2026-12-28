@@ -59,6 +59,7 @@ function start(
     mode?: string;
     timeoutMs?: number | "Infinity";
     workers?: number;
+    unlimited?: boolean;
     command?: string;
     cleanupFault?: "EIO" | "EPERM";
     temporaryState?: NodeJS.ProcessEnv;
@@ -81,6 +82,7 @@ function start(
         cwd: options.cwd ?? root,
         timeoutMs: options.timeoutMs ?? 15_000,
         workers: options.workers,
+        unlimited: options.unlimited,
         temporaryState: options.temporaryState !== undefined,
         removeAfterRun: options.removeAfterRun,
       }),
@@ -549,6 +551,17 @@ it("atomically limits a burst of simultaneous independent callers to three slots
   await empty();
 }, 30_000);
 
+it("starts unlimited runs at once, and leaves no ticket behind", async () => {
+  const shots = ["shot-0", "shot-1", "shot-2"].map((name) => start(name, { unlimited: true }));
+  for (let i = 0; i < shots.length; i++) await started(`shot-${i}`);
+  expect(electronQueueState(queuePath)).toEqual({ capacity: 1, running: 3, queued: 0 });
+  shots[0]!.process.send({ cancel: true });
+  expect(await shots[0]!.exit).toBe(130);
+  for (let i = 1; i < shots.length; i++) await release(`shot-${i}`);
+  await Promise.all(shots.map((client) => client.exit));
+  await empty();
+}, 30_000);
+
 it("applies live capacity changes without stopping active runs or admitting above a reduced limit", async () => {
   const first = start("first");
   const a = await started("first");
@@ -617,8 +630,13 @@ it("routes maintained Playwright imports and package launch commands through the
   expect(readFileSync("scripts/start-snapshot.mjs", "utf8")).toContain(
     "await queueElectronEntrypoint({ timeoutMs: Infinity })",
   );
-  for (const path of ["scripts/visual-capture/run.mjs", "playwright.performance.config.ts"])
-    expect(readFileSync(path, "utf8")).toContain("await queueElectronEntrypoint()");
+  expect(readFileSync("playwright.performance.config.ts", "utf8")).toContain(
+    "await queueElectronEntrypoint()",
+  );
+  // Screenshots are supervised too, but have no limit.
+  expect(readFileSync("scripts/visual-capture/run.mjs", "utf8")).toContain(
+    "await queueElectronEntrypoint({ queuePath: electronCapturePath(), unlimited: true })",
+  );
   // The main suite may pass a whole-suite deadline but must still enter the gate.
   expect(readFileSync("playwright.config.ts", "utf8")).toMatch(/await queueElectronEntrypoint\(/);
 });

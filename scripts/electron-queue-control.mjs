@@ -2,6 +2,7 @@ import process from "node:process";
 import console from "node:console";
 import {
   electronCapacity,
+  electronCapturePath,
   electronQueueState,
   setElectronQueueCapacity,
 } from "./electron-run-queue.mjs";
@@ -12,6 +13,7 @@ if (command === "--help" || command === "help") {
   console.log(
     `Applications open at once over all runs, ${electronCapacity} by default. Reducing it lets existing runs finish.`,
   );
+  console.log("Screenshots have no limit; `captures` says how many run now.");
 } else {
   if (
     extra.length ||
@@ -23,5 +25,6 @@ if (command === "--help" || command === "help") {
     throw new Error("Electron queue capacity must be a positive integer.");
   const state =
     command === "status" ? electronQueueState() : setElectronQueueCapacity(Number(value));
-  console.log(JSON.stringify(state));
+  const captures = electronQueueState(electronCapturePath()).running;
+  console.log(JSON.stringify({ ...state, captures }));
 }

@@ -103,6 +103,7 @@ export const affectedTestRules: AffectedTestRule[] = [
   {
     files: [
       "scripts/{validation,electron}-*.mjs",
+      "scripts/checkout-lock.mjs",
       "tests/tooling/**",
       "tests/fixtures/validation-queue-*.mjs",
     ],

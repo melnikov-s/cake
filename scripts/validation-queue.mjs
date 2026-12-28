@@ -49,6 +49,9 @@ const sideLanes = {
   // A few named test files. One worker each, so both slots together add no more
   // workers than one ordinary test run.
   focused: { capacity: 2, env: { VITEST_MAX_WORKERS: "1" } },
+  // The build a screenshot starts. Screenshots themselves have no limit. A build peaks at
+  // 1.7 GB for a few seconds; four at once brought a 16 GB Mac to a memory warning.
+  captureBuild: { capacity: 2 },
 };
 const sideSuffix = new RegExp(`\\.(${Object.keys(sideLanes).join("|")})\\.sqlite$`);
 
@@ -134,22 +137,34 @@ export function runInherited(command, args, options = {}) {
   });
 }
 
+const hasRoom = ({ running, queued, capacity }) => running + queued < capacity;
+
+// A few test files may also run in the main lane, so they don't wait while it has free slots.
+function chooseLane(lane, path) {
+  return lane === "focused" &&
+    !hasRoom(sideQueueState(lane, path)) &&
+    hasRoom(validationQueueState(path))
+    ? "main"
+    : lane;
+}
+
 export async function runValidationCommand(command, args, options = {}) {
   const path = options.queuePath ?? validationQueuePath(options.cwd);
   const priority = options.priority ?? 1;
   if (![0, 1, 2].includes(priority)) throw new Error("Validation priority must be 0, 1 or 2.");
   if (isValidationRun(path)) return runInherited(command, args, options);
-  const side = sideLanes[options.lane];
+  const lane = chooseLane(options.lane, path);
+  const side = sideLanes[lane];
   return runElectronCommand(command, args, {
     ...options,
     ...(side?.env && { env: { ...(options.env ?? process.env), ...side.env } }),
-    queuePath: side ? sideQueuePath(options.lane, path) : path,
+    queuePath: side ? sideQueuePath(lane, path) : path,
     // Unlike automated Electron runs, compilation has no arbitrary deadline.
     timeoutMs: Infinity,
     validation: {
       priority,
       label: options.label ?? command,
-      ...(side && { lane: options.lane, capacity: side.capacity }),
+      ...(side && { lane, capacity: side.capacity }),
     },
   });
 }

@@ -150,7 +150,10 @@ Electron admission.
 - macOS has one clipboard for all applications. A test that really copies, cuts or pastes does so
   inside `withSystemClipboard` from `tests/electron/clipboard-harness.ts`, which takes turns across
   workers and runs and restores what the user had there.
-- Visual-capture CLI, snapshot `pnpm start`, `start:direct`, `dev`, `dev:agent`, and
+- `pnpm visual:capture` is supervised the same way but
+  [doesn't wait or take a slot](agent-verification.md#screenshots-and-the-queue). `status`
+  counts running captures as `captures`.
+- Snapshot `pnpm start`, `start:direct`, `dev`, `dev:agent`, and
   `dev:manual` use the same gate. Performance/session-switching tools inherit it through
   their Playwright invocation.
 - Playwright launches import `_electron` from `scripts/queued-electron.mjs`. Its executable

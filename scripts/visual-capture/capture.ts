@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { _electron as electron } from "../queued-electron.mjs";
+import { runValidationCommand } from "../validation-queue.mjs";
 import { chromium, devices, webkit, type ElectronApplication } from "@playwright/test";
 import {
   findBrowserVisualScenario,
@@ -372,9 +373,8 @@ async function captureBrowserPage(
 }
 
 async function buildBrowserApplication(repositoryRoot: string) {
-  await runBuild(repositoryRoot, [process.execPath, "scripts/build-server.mjs"]);
-  await runBuild(repositoryRoot, [
-    process.execPath,
+  await runBuild(repositoryRoot, process.execPath, ["scripts/build-server.mjs"]);
+  await runBuild(repositoryRoot, process.execPath, [
     "node_modules/vite/bin/vite.js",
     "build",
     "--config",
@@ -382,35 +382,27 @@ async function buildBrowserApplication(repositoryRoot: string) {
   ]);
 }
 
-function runBuild(repositoryRoot: string, command: string[]) {
-  return new Promise<void>((done, fail) => {
-    const child = spawn(command[0]!, command.slice(1), { cwd: repositoryRoot, stdio: "inherit" });
-    child.once("error", fail);
-    child.once("exit", (code) =>
-      code === 0 ? done() : fail(new Error(`Browser build failed with exit code ${code}`)),
-    );
-  });
+function buildCompiledApplication(repositoryRoot: string) {
+  return runBuild(
+    repositoryRoot,
+    process.platform === "win32" ? "pnpm.cmd" : "pnpm",
+    ["exec", "electron-vite", "build", "--logLevel", "warn"],
+    { ...process.env, CAKE_BUILD_MODE: process.env.CAKE_BUILD_MODE ?? "slim" },
+  );
 }
 
-function buildCompiledApplication(repositoryRoot: string) {
-  return new Promise<void>((resolvePromise, reject) => {
-    const executable = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
-    const child = spawn(executable, ["exec", "electron-vite", "build", "--logLevel", "warn"], {
-      cwd: repositoryRoot,
-      env: { ...process.env, CAKE_BUILD_MODE: process.env.CAKE_BUILD_MODE ?? "slim" },
-      stdio: "inherit",
-    });
-    child.once("error", (cause) =>
-      reject(new Error(`Could not start the Cake build: ${cause.message}`, { cause })),
-    );
-    child.once("exit", (code, signal) => {
-      if (code === 0) resolvePromise();
-      else
-        reject(
-          new Error(
-            `Cake build failed${signal ? ` with signal ${signal}` : ` with exit code ${code ?? "unknown"}`}`,
-          ),
-        );
-    });
+/** The build is the heavy part of a capture, so only this waits for a slot. */
+async function runBuild(
+  repositoryRoot: string,
+  command: string,
+  args: string[],
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  const code = await runValidationCommand(command, args, {
+    cwd: repositoryRoot,
+    env,
+    lane: "captureBuild",
+    label: "build for a screenshot",
   });
+  if (code !== 0) throw new Error(`Cake build failed with exit code ${code}`);
 }

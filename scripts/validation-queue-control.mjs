@@ -12,7 +12,7 @@ if (command === "--help" || command === "help") {
   console.log(usage);
   console.log("Three shared Cake validation slots by default. Reductions never stop running work.");
   console.log(
-    "Separate, and not changed by capacity: one quick slot for format, lint and typecheck, and two focused slots for runs that name a few test files.",
+    "Separate, and not changed by capacity: one quick slot for format, lint and typecheck, two focused slots for runs that name a few test files, and two for the builds of screenshots. Screenshots themselves never wait.",
   );
 } else {
   if (
@@ -30,6 +30,7 @@ if (command === "--help" || command === "help") {
         : setValidationQueueCapacity(Number(value))),
       quick: sideQueueState("quick"),
       focused: sideQueueState("focused"),
+      captureBuild: sideQueueState("captureBuild"),
     }),
   );
 }
