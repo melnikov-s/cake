@@ -210,7 +210,8 @@ saved pages. Recovery never starts an agent to read history.
 - `messages.show-result` accepts a turn only if `current_reports` has it and the user still
   discusses the subject of that `user_turn_id`. Cake decides when the report arrives, before the
   agent can file or link anything. Both tables name turns, so work follows when its turn is filed
-  elsewhere or its topic becomes a to-do.
+  elsewhere or its topic becomes a to-do. An auto-merge outcome in a batch counts as a report of
+  its session here, although it is not saved as a message.
 - A report is saved in full, also when its session has files the user attached. `missing: withheld`
   marks older rows, from when Cake left that text out. Sender, time and link are kept, and `ref`
   still opens the original.

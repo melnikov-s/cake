@@ -53,6 +53,7 @@ export const prepareUserMessage = Effect.fn("CakeChatDigest.prepareUserMessage")
   return {
     text: addSessionDigestReminder(text, reminder),
     digestIds: items.map((item) => item.id),
+    autoMergeSessionIds: items.flatMap((item) => (item.autoMergeOutcome ? [item.sessionId] : [])),
     /** For the memory of a permanent chat. An item without a report is a lifecycle fact. */
     sessionReports: items.flatMap((item): SessionReport[] => {
       // Items saved before Cake kept the report have only its first line.

@@ -1,7 +1,18 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { it } from "@effect/vitest";
 import { Effect } from "effect";
 import { describe, expect } from "vitest";
 import type { FamilyTurn } from "../../../src/contracts/session-families/session-family-document";
+import { rememberReceived } from "../../../src/domain/cake-chats/chatAgentMessages";
+import { rememberUserMessage } from "../../../src/domain/cake-chats/chatMemory";
+import * as filing from "../../../src/domain/cake-chats/chatMemoryFiling";
+import * as todos from "../../../src/domain/projects/projectTodos";
+import {
+  ChatMemoryStorage,
+  makeChatMemoryStorageLive,
+} from "../../../src/services/storage/ChatMemoryStorage";
 import { RuntimeRecoveryStorage } from "../../../src/services/storage/RuntimeRecoveryStorage";
 import {
   cakeRun,
@@ -12,6 +23,7 @@ import {
   project,
   start,
 } from "../helpers/delegatedWorkHarness";
+import { electronAsNode } from "../helpers/permanentChatFixture";
 
 type Cake = Effect.Success<ReturnType<typeof start>>;
 
@@ -273,6 +285,112 @@ describe("a result whose requester is resolved", () => {
       expect(todo?.attentionReason).toMatch(/^Undelivered: /);
       // It can still be sent once the cause is fixed.
       expect((yield* cake.storage.state()).turns).toHaveLength(1);
+    }),
+  );
+});
+
+describe("a merge outcome that comes in a batch", () => {
+  /** The user discusses `subject` while a batch brings that `merged` landed, with the result of
+   * another session. `show` is what the chat's agent calls in that turn. */
+  const batchWithMerge = Effect.fn("Test.batchWithMerge")(function* (
+    cake: Cake,
+    merged: string,
+    subject: string,
+  ) {
+    const directory = yield* Effect.acquireRelease(
+      Effect.promise(() => mkdtemp(join(tmpdir(), "cake-merge-outcome-"))),
+      (path) => Effect.promise(() => rm(path, { force: true, recursive: true })),
+    );
+    const other = yield* cake.launch();
+    // What a merge does: it resolves the session, closes its to-do and saves the outcome.
+    yield* cake.storage.recordAutoMerge({
+      id: "declaration",
+      sessionId: merged,
+      coordinatorSessionId: chatId,
+      projectPath: project,
+      workspacePath: "/tree",
+      epoch: "epoch",
+      commit: "a".repeat(40),
+      runId: "run",
+      state: "landing",
+      readyToMerge: true,
+    });
+    yield* cake.resolve(merged);
+    // This archive is a fake that lists no resolved sessions, so the to-do is closed here.
+    const finished = yield* cake.todoOf(merged);
+    if (finished) yield* cake.run(todos.completeResolved(project, [finished]));
+    yield* cake.storage.updateAutoMerge("declaration", "landed", undefined, {
+      targetBranch: "main",
+      landedCommit: "b".repeat(40),
+      merged: true,
+      resolutionSucceeded: true,
+      message: "Merged and resolved",
+    });
+    yield* cake.answer(other, last);
+    yield* cake.pass(BATCH);
+    const batch = cake.turnsOf(chatId).at(-1);
+    expect(batch?.internal?._tag).toBe("UpdateBatch");
+    expect(batch?.text).toContain("auto-merge:declaration");
+    expect(batch?.text).toContain(last);
+
+    const scope = { chatId };
+    const memory = makeChatMemoryStorageLive(directory, { node: electronAsNode });
+    return yield* cake.run(
+      Effect.gen(function* () {
+        yield* (yield* ChatMemoryStorage).startSource({
+          ...scope,
+          sessionId: "source",
+          integration: "pi",
+          startedAt: 1,
+          reason: "first",
+        });
+        yield* rememberUserMessage(scope, {
+          turnId: "question",
+          createdAt: 10,
+          text: "This ID is repeated",
+          sourceSessionId: "source",
+          subject: { _tag: "Todo", id: subject, chatId },
+        });
+        if (batch) yield* rememberReceived(scope, "source", { ...batch, turnId: "batch" }, 20);
+        const show = (todoId: string) =>
+          filing.showResult({ scope, executingTurnIds: () => Effect.succeed(["batch"]) }, todoId);
+        return yield* Effect.all(
+          { merged: show((yield* todos.ofSession(merged))?.id ?? ""), subject: show(subject) },
+          { mode: "result" },
+        );
+      }).pipe(Effect.provide(memory)),
+    );
+  });
+
+  it.effect("can be shown if its session worked for the to-do under discussion", () =>
+    Effect.gen(function* () {
+      const cake = yield* start(makeDisk());
+      const worker = yield* cake.handled();
+      const id = (yield* cake.todoOf(worker))?.id ?? "";
+      const shown = yield* batchWithMerge(cake, worker, id);
+      expect(yield* cake.todoOf(worker)).toMatchObject({ id, state: "done" });
+      expect(shown.subject).toMatchObject({ _tag: "Success" });
+    }),
+  );
+
+  it.effect("stays out of the chat if the user discusses another to-do", () =>
+    Effect.gen(function* () {
+      const cake = yield* start(makeDisk());
+      const worker = yield* cake.handled();
+      const { id } = yield* cake.run(
+        todos.create(project, { title: "Slow startup", description: "" }),
+      );
+      const shown = yield* batchWithMerge(cake, worker, id);
+      expect(shown).toMatchObject({
+        merged: {
+          _tag: "Failure",
+          failure: { message: expect.stringContaining("not discussing") },
+        },
+        subject: {
+          _tag: "Failure",
+          failure: { message: expect.stringContaining("Nothing this turn received") },
+        },
+      });
     }),
   );
 });

@@ -25,6 +25,8 @@ export const InternalInput = Schema.TaggedUnion({
     updates: Schema.optionalKey(Schema.Array(AgentUpdate)),
     reportNotices: Schema.optionalKey(Schema.Array(PassiveNotice)),
     sessionReports: Schema.optionalKey(Schema.Array(SessionReport)),
+    /** The sessions whose auto-merge outcome is in the digest. No agent said it, so it is no report. */
+    autoMergeSessionIds: Schema.optionalKey(Schema.Array(Schema.String)),
   },
   /** The user asked to discuss the composer pick; there are no held reports. */
   RecommendedTodo: {
@@ -75,7 +77,8 @@ export const isOpenedTodo = (origin: InternalInput | undefined): origin is Opene
 /** The session that answers has the digest, so its transcript needs no second copy. */
 export function withoutSessionReports(origin: InternalInput): InternalInput {
   if (origin._tag === "UserWithReminders") return Struct.omit(origin, ["sessionReports"]);
-  if (origin._tag === "UpdateBatch") return Struct.omit(origin, ["sessionReports"]);
+  if (origin._tag === "UpdateBatch")
+    return Struct.omit(origin, ["sessionReports", "autoMergeSessionIds"]);
   return origin;
 }
 

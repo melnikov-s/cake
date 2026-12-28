@@ -257,6 +257,14 @@ export const sentTextField = (command: string) => sentText.get(command);
 const isGenericTitle = (title: string) =>
   !title || title === "Task session" || /^Session \S+$/.test(title);
 
+/** The to-do that another session or subagent works for, open or done. */
+const todoOf = Effect.fnUntraced(function* (agent: string) {
+  const worker = parseSubagentLink(agent);
+  if (worker) return yield* projectTodos.ofSubagent(worker.parentSessionId, worker.handleId);
+  const sessionId = parseSessionLink(agent)?.sessionId;
+  return sessionId ? yield* projectTodos.ofSession(sessionId) : undefined;
+});
+
 const save = Effect.fn("ChatMemory.saveAgentMessages")(function* (
   scope: ChatScope,
   direction: AgentMessageSave["direction"],
@@ -272,11 +280,7 @@ const save = Effect.fn("ChatMemory.saveAgentMessages")(function* (
     Effect.fnUntraced(function* (message) {
       const worker = parseSubagentLink(message.agent);
       const sessionId = parseSessionLink(message.agent)?.sessionId;
-      const todo = worker
-        ? yield* projectTodos.ofSubagent(worker.parentSessionId, worker.handleId)
-        : sessionId
-          ? yield* projectTodos.ofSession(sessionId)
-          : undefined;
+      const todo = yield* todoOf(message.agent);
       const target = todo && (yield* todoTarget(scope.chatId, todo.id));
       const linked = todo?.associations.find((link) =>
         link.kind === "session"
@@ -303,12 +307,23 @@ const save = Effect.fn("ChatMemory.saveAgentMessages")(function* (
     }),
   );
   yield* memory.saveAgentMessages(saved);
-  if (direction === "received" && carried.turnId && !scope.sideChatId)
-    yield* memory.saveCurrentReports(
-      scope.chatId,
-      carried.turnId,
-      saved.map(({ agent, todo }) => ({ agent, ...(todo ? { todoId: todo.id } : null) })),
-    );
+});
+
+/** Notes which work the turn brought news of, so that it can show a result on the current subject. */
+const saveReporters = Effect.fn("ChatMemory.saveReporters")(function* (
+  { chatId, sideChatId }: ChatScope,
+  turnId: string,
+  agents: readonly string[],
+) {
+  if (sideChatId || !agents.length) return;
+  const reports = yield* Effect.forEach(
+    new Set(agents),
+    Effect.fnUntraced(function* (agent) {
+      const todo = yield* todoOf(agent);
+      return { agent, ...(todo ? { todoId: todo.id } : null) };
+    }),
+  );
+  yield* (yield* ChatMemoryStorage).saveCurrentReports(chatId, turnId, reports);
 });
 
 /** Memory is not what the chat waits for, so a message that cannot be saved stops nothing. */
@@ -327,13 +342,15 @@ export const rememberReceived = Effect.fn("ChatMemory.rememberReceived")(functio
   input: Parameters<typeof receivedMessages>[1],
   arrivedAt: number,
 ) {
-  yield* save(
-    scope,
-    "received",
-    { turnId: input.turnId, sourceSessionId },
-    receivedMessages(scope.sideChatId ?? scope.chatId, input),
-    arrivedAt,
-  );
+  const { turnId, internal } = input;
+  const messages = receivedMessages(scope.sideChatId ?? scope.chatId, input);
+  yield* save(scope, "received", { turnId, sourceSessionId }, messages, arrivedAt);
+  // Cake wrote the merge outcome, so it is no message, but it is news of that session's work.
+  const landed = internal?._tag === "UpdateBatch" ? (internal.autoMergeSessionIds ?? []) : [];
+  yield* saveReporters(scope, turnId, [
+    ...messages.map(({ agent }) => agent),
+    ...landed.map((id) => sessionLink(id)),
+  ]);
 }, logged);
 
 export const rememberSent = Effect.fn("ChatMemory.rememberSent")(function* (

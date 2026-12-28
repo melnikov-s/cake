@@ -202,6 +202,9 @@ const deliverBatch = Effect.fn("UpdateBatches.deliverBatch")(function* (
               ...(digest.sessionReports.length && handle.profile === "CakeChatSession"
                 ? { sessionReports: digest.sessionReports }
                 : null),
+              ...(digest.autoMergeSessionIds.length && handle.profile === "CakeChatSession"
+                ? { autoMergeSessionIds: digest.autoMergeSessionIds }
+                : null),
             },
           });
           yield* storage.closeUpdateBatch(recipientSessionId, turnId);
