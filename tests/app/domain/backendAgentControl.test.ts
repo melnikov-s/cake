@@ -28,6 +28,10 @@ import { decodeArtifactLineageId } from "../../../src/contracts/artifacts/artifa
 import { ArtifactViews } from "../../../src/services/artifacts/ArtifactViews";
 import { ArtifactStorage } from "../../../src/services/storage/ArtifactStorage";
 import type { InternalInput } from "../../../src/contracts/conversations/internal-input";
+import { scheduledMessageHandlers } from "../../../src/ipc/server/ScheduledMessageHandlers";
+import { projectSnapshot } from "../../../src/services/integrations/projection";
+import { projectQueuedMessages } from "../../../src/services/pi/runtime/queued-message-projection";
+import { queuedPrompts } from "../../../src/renderer/lib/queued-prompts";
 import { it } from "@effect/vitest";
 import { TestClock } from "effect/testing";
 import {
@@ -6183,6 +6187,77 @@ it.effect(
       });
       expect(f.requestCalls).toEqual([]);
     }),
+);
+
+it.effect("a waiting message shows whether the user or the agent of its chat scheduled it", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture(true);
+    const chat = projectChatSessionId("/project");
+    const call = yield* chatControl(f, chat);
+    yield* scheduledMessages.initialize().pipe(Effect.provide(f.context));
+    yield* call("sessions.schedule", { text: "From the agent", delaySeconds: 10 });
+    // SAFETY: the fixture context provides everything that scheduling in a chat reads.
+    yield* scheduledMessageHandlers["scheduledMessages.schedule"]({
+      targetSessionId: chat,
+      createdBySessionId: chat,
+      text: "From the user",
+      sendAt: "1970-01-01T00:00:20.000Z",
+    }).pipe(Effect.provide(f.context)) as Effect.Effect<ScheduledMessage>;
+    const [agent, user] = f.storedSchedules();
+    assert.ok(agent && user);
+    // Saved before Cake recorded who scheduled a message.
+    const { scheduledBy: _, ...unknown } = user;
+    const older = (id: string, text: string, sendAt: string, createdBySessionId: string) => ({
+      ...unknown,
+      id,
+      text,
+      sendAt,
+      createdBySessionId,
+    });
+    yield* Context.get(f.context, ScheduledMessages).transact((current) =>
+      Effect.succeed([
+        ...current,
+        older(
+          "10000000-0000-4000-8000-000000000001",
+          "Older, from this chat",
+          "1970-01-01T00:00:30.000Z",
+          chat,
+        ),
+        older(
+          "10000000-0000-4000-8000-000000000002",
+          "Older, from a session",
+          "1970-01-01T00:00:40.000Z",
+          source,
+        ),
+      ]),
+    );
+    // SAFETY: the fixture context provides the worker's chat and Project Session services.
+    yield* Effect.forkScoped(
+      scheduledMessages.runWorker.pipe(Effect.provide(f.context)) as Effect.Effect<never>,
+    );
+    for (const [text, incoming] of [
+      ["From the agent", true],
+      ["From the user", false],
+      ["Older, from this chat", false],
+      ["Older, from a session", true],
+    ] as const) {
+      yield* TestClock.adjust("10 seconds");
+      const delivered = yield* Queue.take(f.prompts);
+      expect(delivered.sessionId).toBe(chat);
+      // Pi holds its own queue. Cake holds that of a permanent chat and of other integrations.
+      for (const parts of [
+        projectQueuedMessages([], [delivered.text]),
+        projectSnapshot(
+          { sessionId: chat, integrationId: "cake.claude", nativeRef: "" },
+          { streaming: true, messages: [] },
+          { queue: true },
+          "/project",
+          [{ turnId: crypto.randomUUID(), text: delivered.text, delivery: "follow-up" }],
+        ).parts,
+      ])
+        expect(queuedPrompts(parts, chat)).toMatchObject([{ text, incoming, editable: false }]);
+    }
+  }).pipe(Effect.scoped),
 );
 
 it.effect("a Project Session schedules to itself when it omits sessionId", () =>

@@ -114,14 +114,17 @@ export const invoke = Effect.fn("ScheduledMessageControl.invoke")(
               });
         const condition = input.when && (yield* resolveCondition(input.when, caller));
         const message = yield* scheduledMessages
-          .schedule({
-            targetSessionId,
-            createdBySessionId: caller.sessionId,
-            ...(input.text === undefined ? null : { text: input.text }),
-            ...(model ? { model } : null),
-            ...(condition ? { condition } : null),
-            ...timing,
-          })
+          .schedule(
+            {
+              targetSessionId,
+              createdBySessionId: caller.sessionId,
+              ...(input.text === undefined ? null : { text: input.text }),
+              ...(model ? { model } : null),
+              ...(condition ? { condition } : null),
+              ...timing,
+            },
+            "agent",
+          )
           .pipe(provide);
         return toJsonValue({
           ok: true,

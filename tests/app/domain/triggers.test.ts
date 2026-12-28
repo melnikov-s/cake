@@ -373,11 +373,14 @@ const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk(
       saved.messages.filter((item) => item.targetSessionId === sessionId && !item.attempt?.read),
     schedule: (input: Partial<ScheduleMessageInput>) =>
       only(
-        scheduledMessages.schedule({
-          targetSessionId: chat,
-          text: "Go on",
-          ...input,
-        }) as Effect.Effect<ScheduledMessage, ScheduledMessageError>,
+        scheduledMessages.schedule(
+          {
+            targetSessionId: chat,
+            text: "Go on",
+            ...input,
+          },
+          "user",
+        ) as Effect.Effect<ScheduledMessage, ScheduledMessageError>,
       ),
     /** What the user reads in a chat about messages that were given up. */
     notices: (sessionId = chat) =>

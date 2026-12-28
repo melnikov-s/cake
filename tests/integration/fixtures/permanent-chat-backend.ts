@@ -268,11 +268,14 @@ const headings = (parts: readonly UiPart[]) =>
 
 /** A scheduled message is sent once, and its schedule hears that the chat read it. */
 const scheduled = Effect.fn("Test.scheduled")(function* (chat: CakeSessionHandle, text: string) {
-  const schedule = yield* scheduledMessages.schedule({
-    targetSessionId: chatId,
-    text,
-    sendAt: new Date(Date.now() + 200).toISOString(),
-  });
+  const schedule = yield* scheduledMessages.schedule(
+    {
+      targetSessionId: chatId,
+      text,
+      sendAt: new Date(Date.now() + 200).toISOString(),
+    },
+    "user",
+  );
   yield* until("the schedule is done", scheduledMessages.list(chatId), (left) =>
     left.every(({ id }) => id !== schedule.id),
   );
@@ -3744,11 +3747,14 @@ const chatGptRunsOut = Effect.gen(function* () {
 
   const message = "You have hit your ChatGPT usage limit (plus plan). Try again in ~42 min.";
   script.push({ reply: `data: ${JSON.stringify({ error: { message } })}\n\n` });
-  const { id } = yield* scheduledMessages.schedule({
-    targetSessionId: chatId,
-    text: "Check the build",
-    sendAt: new Date(Date.now() + minute).toISOString(),
-  });
+  const { id } = yield* scheduledMessages.schedule(
+    {
+      targetSessionId: chatId,
+      text: "Check the build",
+      sendAt: new Date(Date.now() + minute).toISOString(),
+    },
+    "user",
+  );
   ahead += minute;
   yield* until(
     "the refused message waits for the reset",
@@ -3776,13 +3782,16 @@ const givenUp = ({ parts }: { readonly parts: readonly UiPart[] }) =>
 const waitsInVain = Effect.gen(function* () {
   const chat = yield* acquireAvailable(chatId);
   const asked = server.assistantRequests.length;
-  yield* scheduledMessages.schedule({
-    targetSessionId: chatId,
-    text: "Go on with GPT",
-    model: choose(second),
-    condition: { _tag: "PlanLimitHit", plan: { id: "cake.claude", name: "Claude" } },
-    until: new Date(Date.now() + 10 * minute).toISOString(),
-  });
+  yield* scheduledMessages.schedule(
+    {
+      targetSessionId: chatId,
+      text: "Go on with GPT",
+      model: choose(second),
+      condition: { _tag: "PlanLimitHit", plan: { id: "cake.claude", name: "Claude" } },
+      until: new Date(Date.now() + 10 * minute).toISOString(),
+    },
+    "user",
+  );
   assert.deepEqual(givenUp(yield* chat.snapshot()), []);
   ahead += 11 * minute;
   yield* until("the notice", chat.snapshot(), (now) => givenUp(now).length === 1);

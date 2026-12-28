@@ -19,17 +19,25 @@ export function queuedPromptText(entry: Pick<QueuedPrompt, "text" | "source">): 
 
 type TextPart = Extract<UiPart, { kind: "text" }>;
 
+/** Older messages don't say who scheduled them. Those of this chat stay with the user, who may have
+ * written them. Only an agent schedules from another chat. */
+const isScheduledByAgent = (
+  { scheduledBy, createdBySessionId }: NonNullable<TextPart["scheduled"]>,
+  sessionId: string,
+) =>
+  scheduledBy === undefined
+    ? createdBySessionId !== undefined && createdBySessionId !== sessionId
+    : scheduledBy === "agent";
+
 function provenanceOf(part: TextPart, sessionId: string): QueuedPrompt["provenance"] {
   const internal = part.queuedInput?.internal;
-  // The user's own schedules name their chat, and so do those its agent made there.
-  const scheduledBy = part.scheduled?.createdBySessionId;
   if (
     part.crossSession ||
     part.subagentReport ||
     part.agentSource ||
     internal === "SubagentCompletion" ||
     internal === "AgentUpdate" ||
-    (scheduledBy !== undefined && scheduledBy !== sessionId)
+    (part.scheduled && isScheduledByAgent(part.scheduled, sessionId))
   )
     return "agent";
   if (internal === "AttentionItem") return "attention";

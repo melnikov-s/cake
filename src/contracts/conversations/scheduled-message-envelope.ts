@@ -2,6 +2,10 @@ import { Option, Schema } from "effect";
 import type { ScheduledMessage } from "../scheduled-messages/scheduled-message-data";
 import { boundedId, isoTimestamp, TriggerCause } from "../triggers/trigger-data";
 
+/** Who scheduled it, as Cake saw it. An agent schedules in its own chat like the user does. */
+export const ScheduledBy = Schema.Literals(["user", "agent"]);
+export type ScheduledBy = typeof ScheduledBy.Type;
+
 /** Cake-owned provenance carried by an ordinary Pi user message that a schedule delivered. */
 export const ScheduledMessageOrigin = Schema.Struct({
   version: Schema.Literal(1),
@@ -11,6 +15,8 @@ export const ScheduledMessageOrigin = Schema.Struct({
   /** What set off a message that waited for an event. */
   cause: Schema.optionalKey(TriggerCause),
   createdBySessionId: Schema.optionalKey(boundedId),
+  /** Absent in messages from before Cake recorded it. */
+  scheduledBy: Schema.optionalKey(ScheduledBy),
 });
 export interface ScheduledMessageOrigin extends Schema.Schema.Type<typeof ScheduledMessageOrigin> {}
 
@@ -18,7 +24,10 @@ const prefix = "<cake-scheduled-message>";
 const suffix = "</cake-scheduled-message>";
 
 export function scheduledMessageOrigin(
-  message: Pick<ScheduledMessage, "id" | "createdAt" | "cause" | "createdBySessionId"> & {
+  message: Pick<
+    ScheduledMessage,
+    "id" | "createdAt" | "cause" | "createdBySessionId" | "scheduledBy"
+  > & {
     readonly sendAt: string;
   },
 ): ScheduledMessageOrigin {
@@ -31,6 +40,7 @@ export function scheduledMessageOrigin(
     ...(message.createdBySessionId === undefined
       ? null
       : { createdBySessionId: message.createdBySessionId }),
+    ...(message.scheduledBy === undefined ? null : { scheduledBy: message.scheduledBy }),
   };
 }
 

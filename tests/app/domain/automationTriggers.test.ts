@@ -270,19 +270,25 @@ const loopFixture = Effect.fn("AutomationTriggersTest.loopFixture")(function* ()
     }),
     /** Waits for a time far ahead, so only its admission counts. */
     later: (createdBySessionId: string, targetSessionId: string) =>
-      scheduledMessages.schedule({
-        targetSessionId,
-        createdBySessionId,
-        text: "Go on",
-        sendAt: "2040-01-01T00:00:00.000Z",
-      }),
+      scheduledMessages.schedule(
+        {
+          targetSessionId,
+          createdBySessionId,
+          text: "Go on",
+          sendAt: "2040-01-01T00:00:00.000Z",
+        },
+        "agent",
+      ),
     whenever: (sessionId: string, targetSessionId: string) =>
-      scheduledMessages.schedule({
-        targetSessionId,
-        text: "Go on",
-        condition: after(sessionId),
-        repeat: true,
-      }),
+      scheduledMessages.schedule(
+        {
+          targetSessionId,
+          text: "Go on",
+          condition: after(sessionId),
+          repeat: true,
+        },
+        "user",
+      ),
   };
 });
 const setsOffItself = /started this work and waits for that chat/;

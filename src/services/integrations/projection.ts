@@ -22,6 +22,7 @@ import {
   type SessionUsage,
 } from "../../contracts/conversations/session-contract";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
+import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
 import { InternalInput } from "../../contracts/conversations/internal-input";
 import { readMessageSender } from "../../contracts/conversations/message-sender";
 import type { SessionCards } from "../../contracts/conversations/session-card";
@@ -287,7 +288,8 @@ export function projectSnapshot(
           ...readUnknownNotice(queue),
           ...queue.map((item) => {
             const cross = parseCrossSessionMessage(item.text);
-            const text = item.displayText ?? cross?.text ?? item.text;
+            const scheduled = parseScheduledMessage(item.text);
+            const text = item.displayText ?? cross?.text ?? scheduled?.text ?? item.text;
             const row: Extract<UiPart, { kind: "text" }> = {
               kind: "text",
               id: `queue:${item.turnId}`,
@@ -295,6 +297,7 @@ export function projectSnapshot(
               text,
               status: "complete",
               ...(cross ? { crossSession: cross.metadata } : null),
+              ...(scheduled ? { scheduled: scheduled.origin } : null),
               deliveryState: item.delivery === "steer" ? "steering" : "queued",
               queuedInput: {
                 itemId: item.turnId,

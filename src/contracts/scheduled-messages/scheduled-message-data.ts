@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { SessionChatConfiguration } from "../conversations/conversation-data";
+import { ScheduledBy } from "../conversations/scheduled-message-envelope";
 import {
   boundedId,
   isoTimestamp,
@@ -66,6 +67,8 @@ export const ScheduledMessage = Schema.Struct({
   cancelRequested: Schema.optionalKey(Schema.Boolean),
   deliveryError: Schema.optionalKey(Schema.String),
   createdBySessionId: Schema.optionalKey(boundedId),
+  /** Absent in messages from before Cake recorded it. */
+  scheduledBy: Schema.optionalKey(ScheduledBy),
   repeatEverySeconds: Schema.optionalKey(ScheduleRepeatSeconds),
   repeatUntil: Schema.optionalKey(isoTimestamp),
 }).check(

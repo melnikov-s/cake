@@ -816,11 +816,14 @@ describe("Cake Chat side-chat merge", () => {
     return Effect.gen(function* () {
       yield* scheduledMessages.initialize();
       yield* discussed;
-      const scheduled = yield* scheduledMessages.schedule({
-        targetSessionId: sideChatId,
-        text: "Check the build",
-        sendAt: "2099-02-02T09:00:00.000Z",
-      });
+      const scheduled = yield* scheduledMessages.schedule(
+        {
+          targetSessionId: sideChatId,
+          text: "Check the build",
+          sendAt: "2099-02-02T09:00:00.000Z",
+        },
+        "user",
+      );
       yield* discussionSessions.merge(target);
       assert.deepEqual(fixture.savedSchedules(), [
         { ...scheduled, targetSessionId: target.parentSessionId },

@@ -76,6 +76,7 @@ import type { PiTurnResult } from "../../../src/contracts/pi/turn-result-data";
 import { splitContextReminders } from "../../../src/services/pi/runtime/session-context-reminders";
 import * as subagents from "../../../src/domain/subagents/subagents";
 import { parseCrossSessionMessage } from "../../../src/contracts/conversations/cross-session-message";
+import { queuedPrompts } from "../../../src/renderer/lib/queued-prompts";
 import { projectQueuedMessages } from "../../../src/services/pi/runtime/queued-message-projection";
 import { projectSessionEntries } from "../../../src/services/pi/runtime/session-projection";
 import { RuntimeRecoveryInput } from "../../../src/services/storage/RuntimeRecoveryStorage";
@@ -3321,6 +3322,84 @@ describe("Subagents", () => {
           "complete",
         );
         yield* Effect.forEach(running.slice(1), (turn) => Deferred.succeed(turn.gate, undefined));
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect("shows an agent's follow-up as the agent's before the worker starts and after", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture();
+      yield* Effect.gen(function* () {
+        const receipts = yield* Effect.forEach([1, 2, 3, 4, 5], (index) =>
+          subagents.start({ task: `Task ${index}` }, parent(fixture)),
+        );
+        const running = yield* Effect.forEach([1, 2, 3, 4], () => Queue.take(fixture.childTurns));
+        const { handleId } = receipts[4]!;
+        const fromAgent = (text: string) =>
+          subagentInputs.prompt(
+            "parent",
+            handleId,
+            text,
+            "follow-up",
+            true,
+            undefined,
+            undefined,
+            undefined,
+            "assistant",
+          );
+        yield* fromAgent("- Check the callers");
+        yield* subagentInputs.submitUserInput({
+          parentSessionId: "parent",
+          handleId,
+          text: "And the tests",
+          renderUserMessageAsMarkdown: false,
+        });
+        const update = yield* Stream.runHead(
+          yield* subagentObservation.observeWorker({ parentSessionId: "parent", handleId }),
+        );
+        assert.ok(update._tag === "Some" && update.value);
+        const waiting = queuedPrompts(
+          update.value.parts.map((part) => Schema.decodeUnknownSync(uiPartSchema)(part)),
+          handleId,
+        );
+        assert.deepEqual(
+          waiting.map(({ text, incoming, editable }) => ({ text, incoming, editable })),
+          [
+            { text: "- Check the callers", incoming: true, editable: false },
+            { text: "And the tests", incoming: false, editable: true },
+          ],
+        );
+        assert.equal(waiting[0]?.source?.sender.sessionId, "parent");
+        // Its text would lose its sender.
+        yield* Effect.flip(
+          subagentInputs.editQueuedUserInput({
+            parentSessionId: "parent",
+            handleId,
+            partId: waiting[0]!.id,
+            operation: "update",
+            text: "Rewritten",
+          }),
+        );
+
+        yield* Deferred.succeed(running[0]!.gate, undefined);
+        const started = yield* Effect.forEach([1, 2, 3], () => Queue.take(fixture.childTurns));
+        yield* fromAgent("And the docs");
+        const late = yield* Queue.take(fixture.childTurns);
+        // The worker's own runtime holds these now.
+        assert.deepEqual(
+          queuedPrompts(
+            projectQueuedMessages([], [started[1]!.text, started[2]!.text, late.text]),
+            handleId,
+          ).map(({ text, incoming }) => [text, incoming]),
+          [
+            ["- Check the callers", true],
+            ["And the tests", false],
+            ["And the docs", true],
+          ],
+        );
+        for (const { gate } of [...running, ...started, late])
+          yield* Deferred.succeed(gate, undefined);
+        yield* subagents.wait("parent", handleId);
       }).pipe(Effect.provide(fixture.layer));
     }),
   );

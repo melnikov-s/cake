@@ -8,6 +8,6 @@ export const scheduledMessageHandlers = ScheduledMessageRpc.of({
     Stream.unwrap(scheduledMessages.observe(targetSessionId)),
   "scheduledMessages.list": ({ targetSessionId }) => scheduledMessages.list(targetSessionId),
   "scheduledMessages.plans": () => plans(),
-  "scheduledMessages.schedule": (input) => scheduledMessages.schedule(input),
+  "scheduledMessages.schedule": (input) => scheduledMessages.schedule(input, "user"),
   "scheduledMessages.cancel": ({ id }) => scheduledMessages.cancel(id),
 });

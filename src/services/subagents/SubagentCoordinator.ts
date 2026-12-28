@@ -12,6 +12,8 @@ import {
   Ref,
 } from "effect";
 import { SubagentStorage, type SubagentRecord } from "../storage/SubagentStorage";
+import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
+import { shouldRenderMarkdown } from "../../utils/markdown";
 import type { Deferred, Schema } from "effect";
 import type { TaskInputReference } from "../../contracts/conversations/task-input";
 import type { UiPart } from "../../contracts/conversations/session-contract";
@@ -165,22 +167,29 @@ export const activityOf = (handle: SubagentHandleState): SubagentActivity => {
       handle.status === "queued"
         ? [
             ...handle.parts,
-            ...handle.recovery.pendingInputs.slice(1).map((input): UiPart => ({
-              id: queuedWorkerInputId(input.turnId),
-              kind: "text",
-              role: "user",
-              text: input.text,
-              status: "complete",
-              deliveryState: "queued",
-              ...(input.markdown ? { renderAs: "markdown" as const } : null),
-              queuedInput: {
-                itemId: input.turnId,
-                turnId: input.turnId,
-                text: input.text,
-                attachments: [...input.attachments],
-                renderUserMessageAsMarkdown: input.markdown,
-              },
-            })),
+            ...handle.recovery.pendingInputs.slice(1).map((input): UiPart => {
+              const sent = parseCrossSessionMessage(input.text);
+              const text = sent?.text ?? input.text;
+              return {
+                id: queuedWorkerInputId(input.turnId),
+                kind: "text",
+                role: "user",
+                status: "complete",
+                deliveryState: "queued",
+                text,
+                ...(input.markdown || (sent && shouldRenderMarkdown(text))
+                  ? { renderAs: "markdown" as const }
+                  : null),
+                ...(sent ? { crossSession: sent.metadata } : null),
+                queuedInput: {
+                  itemId: input.turnId,
+                  turnId: input.turnId,
+                  text,
+                  attachments: [...input.attachments],
+                  renderUserMessageAsMarkdown: input.markdown,
+                },
+              };
+            }),
           ]
         : handle.parts,
   };

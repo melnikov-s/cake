@@ -287,11 +287,14 @@ it.effect(
         () => Effect.succeed({}) as never,
       );
       // SAFETY: the time-only schedule has no model or condition, and inspect above replaces project lookup.
-      const schedule = scheduledMessages.schedule({
-        targetSessionId: sessionId,
-        sendAt: iso(60),
-        text: "Check this",
-      }) as Effect.Effect<
+      const schedule = scheduledMessages.schedule(
+        {
+          targetSessionId: sessionId,
+          sendAt: iso(60),
+          text: "Check this",
+        },
+        "user",
+      ) as Effect.Effect<
         ScheduledMessage,
         ScheduledMessageError,
         ScheduledMessages | SessionBindingStorage

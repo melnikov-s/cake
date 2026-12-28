@@ -11,6 +11,7 @@ import {
   Stream,
 } from "effect";
 import { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
+import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import type { ParentContinuation } from "../../contracts/conversations/parent-continuation";
 import {
   SubagentError,
@@ -386,11 +387,14 @@ export const editQueuedUserInput = Effect.fn("Subagents.editQueuedUserInput")(fu
     const pending = handle.recovery.pendingInputs
       .slice(1)
       .find((entry) => queuedWorkerInputId(entry.turnId) === input.partId);
-    if (!pending || (input.operation !== "remove" && input.operation !== "update"))
+    const editable =
+      input.operation === "remove" ||
+      (input.operation === "update" && pending && !parseCrossSessionMessage(pending.text));
+    if (!pending || !editable)
       return yield* new SubagentError({
         operation: input.operation,
         message:
-          "Only canceling or editing a queued follow-up is available before the worker starts",
+          "Before the worker starts, a queued follow-up can only be canceled, or edited if the user wrote it",
       });
     const coordinator = yield* SubagentCoordinator;
     const removed = yield* SubscriptionRef.modify(coordinator.state, (state) => {

@@ -128,6 +128,7 @@ export function agentScheduledPage(messages: readonly ScheduledMessage[], input:
         text,
         createdAt: _,
         createdBySessionId: __,
+        scheduledBy: _____,
         repeatUntil: ___,
         attempt: ____,
         ...rest

@@ -38,6 +38,7 @@ import {
 import {
   encodeScheduledMessage,
   scheduledMessageOrigin,
+  type ScheduledBy,
 } from "../../contracts/conversations/scheduled-message-envelope";
 import { ScheduledMessages } from "../../services/scheduled-messages/ScheduledMessages";
 import type { ScheduledInputReceipt } from "../../contracts/scheduled-messages/scheduled-input-receipt";
@@ -165,11 +166,12 @@ const armedTrigger = Effect.fn("ScheduledMessages.armedTrigger")(function* (
 
 export const schedule = Effect.fn("ScheduledMessages.schedule")(function* (
   input: ScheduleMessageInput,
+  scheduledBy: ScheduledBy,
 ) {
   // Hold the same admission as runtime writes through durable publication. Otherwise
   // handoff could see no schedules while a validated request was still saving.
   const bindings = yield* Effect.serviceOption(SessionBindingStorage);
-  const create = createSchedule(input);
+  const create = createSchedule(input, scheduledBy);
   return yield* Option.isSome(bindings) &&
   !isCakeChatSessionId(input.targetSessionId) &&
   !isCakeChatSideChatId(input.targetSessionId)
@@ -179,6 +181,7 @@ export const schedule = Effect.fn("ScheduledMessages.schedule")(function* (
 
 const createSchedule = Effect.fn("ScheduledMessages.createSchedule")(function* (
   input: ScheduleMessageInput,
+  scheduledBy: ScheduledBy,
 ) {
   yield* validateTarget(input.targetSessionId);
   const { condition, sendAt } = input;
@@ -214,6 +217,7 @@ const createSchedule = Effect.fn("ScheduledMessages.createSchedule")(function* (
     ...(input.createdBySessionId === undefined
       ? null
       : { createdBySessionId: input.createdBySessionId }),
+    scheduledBy,
     ...(input.repeatEverySeconds === undefined
       ? null
       : { repeatEverySeconds: input.repeatEverySeconds }),
