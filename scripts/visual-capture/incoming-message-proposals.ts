@@ -250,6 +250,8 @@ export function createIncomingMessageProposalsScenario(dependencies: {
         .click();
       const host = page.locator('[data-slot="artifact-disclosure"]').first();
       await expect(host.locator("iframe").contentFrame().locator(".gallery")).toBeVisible();
+      // The prompt sources arrive above the widget and would move the button during the click.
+      await expect(page.getByRole("button", { name: "System", exact: true })).toBeVisible();
       await host.getByRole("button", { name: `View ${title} fullscreen`, exact: true }).click();
       // Real CSS viewport, not a scaled screenshot or the user's running application.
       if (["narrow", "long", "long-collapsed", "expanded-narrow"].includes(state))

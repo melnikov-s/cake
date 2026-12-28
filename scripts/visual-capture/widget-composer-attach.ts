@@ -9,6 +9,7 @@ import type { JsonObject } from "../../src/contracts/serialization/json-contract
 import type { WidgetBrowserOutput } from "../../src/contracts/widgets/widget-browser-output";
 import { ArtifactStorage } from "../../src/services/storage/ArtifactStorage";
 import { makeArtifactStorageLive } from "../../src/services/storage/ArtifactStorageLive";
+import { pointAtWidgetControl } from "../../tests/electron/fixtures/inline-widget";
 import type { VisualCaptureScenario } from "./scenarios";
 
 type Seed = VisualCaptureScenario["seed"];
@@ -149,6 +150,7 @@ export function createWidgetComposerAttachScenario(
         await attach(prs[0][0]).hover();
         return;
       }
+      await pointAtWidgetControl(attach(prs[0][0]));
       await attach(prs[0][0]).click();
       await expect(
         page.getByRole("button", { name: `#${prs[0][0]} ${prs[0][1]} from ${title}` }),
@@ -332,6 +334,9 @@ export function createDeltaPrsGroupsScenario(dependencies: Dependencies): Visual
       await expect(widget.getByRole("region", { name: "Blocked" })).toBeVisible({
         timeout: 20_000,
       });
+      // In a hidden window, a widget draws no frames before one of its controls has the focus,
+      // and Playwright waits for frames before it scrolls to or photographs an element.
+      await widget.getByRole("button").first().focus();
       // "lower" scrolls to the Waiting on review, Draft (River PR) and review-request sections.
       if (state === "lower")
         await widget.getByRole("region", { name: "Waiting on my review" }).scrollIntoViewIfNeeded();
@@ -360,7 +365,7 @@ export function createDeltaPrsGroupsScenario(dependencies: Dependencies): Visual
       const attach = widget.getByRole("button", { name: "Add #48121 to chat composer" });
       if (state === "row-rest") await expect(attach).toHaveCSS("opacity", "0");
       if (state === "row-hover") {
-        await widget.locator("#sec-ready_to_merge li").first().hover();
+        await pointAtWidgetControl(widget.locator("#sec-ready_to_merge li").first());
         await expect(attach).toHaveCSS("opacity", "1");
       }
       if (state === "row-focus") {

@@ -116,7 +116,10 @@ export const workLogTimelineScenario: VisualCaptureScenario = {
     await openSession(page, prompt);
     const workspaceToggle = page.getByRole("button", { name: "Close Workspace", exact: true });
     if (await workspaceToggle.isVisible()) await workspaceToggle.click();
-    const log = page.locator('[data-slot="activity-group"]').first();
+    // The list can still be mounting, and the second log is first in it for a moment.
+    const log = page
+      .locator('[data-slot="activity-group"]')
+      .filter({ has: page.getByText("Reasoning, 4 tool calls", { exact: true }) });
     if (state === "titles") {
       await expect(log.locator(":scope > summary")).toHaveText("Work logReasoning, 4 tool calls");
       await expect(

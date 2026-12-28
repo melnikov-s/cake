@@ -317,7 +317,7 @@ export async function prepareBrowserVisual(page: Page, scenario: string, state =
       throw new Error(
         "browser-vscode requires the installed /opt/homebrew/bin/code-server; no mock editor is substituted",
       );
-    await page.getByTitle(/^Open qualification\.ts.*in VS Code$/).click();
+    await page.getByRole("link", { name: "qualification.ts", exact: true }).click();
     const frame = page.locator('iframe[title="VS Code workspace"]');
     await expect(frame).toHaveAttribute("src", /\/editor\/\d+\/[a-f0-9]{64}\//, {
       timeout: 30_000,
@@ -370,7 +370,13 @@ export async function prepareBrowserVisual(page: Page, scenario: string, state =
             .first()
             .boundingBox();
           const historyBounds = await history.boundingBox();
-          return code && historyBounds ? historyBounds.y - (code.y + code.height) : -Infinity;
+          // A wide page has the history beside the content instead of below it.
+          return code && historyBounds
+            ? Math.max(
+                historyBounds.y - (code.y + code.height),
+                historyBounds.x - (code.x + code.width),
+              )
+            : -Infinity;
         })
         .toBeGreaterThanOrEqual(0);
       const revision = page.getByRole("combobox", { name: "Selected artifact revision" });
@@ -382,9 +388,10 @@ export async function prepareBrowserVisual(page: Page, scenario: string, state =
       await page.getByRole("button", { name: /Mobile layout sample/ }).click();
       await expect(page.getByRole("heading", { name: "Supporting pane" })).toBeVisible();
     } else if (state === "tools") {
-      await page.getByRole("button", { name: "Work log display options", exact: true }).click();
-      await page.getByRole("button", { name: "Log view mode", exact: true }).click();
-      await page.getByRole("button", { name: "Full work logs", exact: true }).click();
+      await page.getByRole("button", { name: "Conversation options", exact: true }).click();
+      const options = page.getByRole("dialog", { name: "Conversation options" });
+      await options.getByRole("button", { name: "Log view mode", exact: true }).click();
+      await options.getByRole("button", { name: "Full work logs", exact: true }).click();
       await page.keyboard.press("Escape");
       await page.locator('[data-slot="tool"]').first().scrollIntoViewIfNeeded();
       await expect(page.locator('[data-slot="tool-details"]').first()).toBeVisible();
@@ -401,7 +408,8 @@ export async function prepareBrowserVisual(page: Page, scenario: string, state =
     } else if (state === "model-menu") {
       await page.getByRole("button", { name: "Model configuration", exact: true }).click();
     } else if (state === "tree") {
-      await page.getByRole("button", { name: "Session tree", exact: true }).click();
+      await input.fill("/tree");
+      await input.press("Enter");
       await expect(page.getByRole("heading", { name: "Session tree", exact: true })).toBeVisible();
     } else if (state === "cake-chat" || state === "inspector") {
       await (

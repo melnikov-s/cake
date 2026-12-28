@@ -40,7 +40,7 @@ import { bundledColorThemes } from "../../src/utils/bundled-color-themes.ts";
 import { cakeColorPalettes } from "../../src/utils/cake-color-palettes.ts";
 import { mainScreenScenarios } from "./main-screens";
 import { planUsageScenario } from "./plan-usage";
-import { sessionChangesScenario } from "./session-changes";
+import { sessionChangesCompareScenario, sessionChangesScenario } from "./session-changes";
 import { semanticReviewHeaderScenario } from "./semantic-review-header";
 import { createSessionChangesToolbarScenario } from "./session-changes-toolbar";
 import { openAutomations, seedAutomationVisualFixture } from "../../tests/fixtures/automations";
@@ -51,7 +51,11 @@ import {
   openBackgroundWork,
 } from "../../tests/electron/fixtures/background-work";
 import { openSideChatList } from "../../tests/electron/fixtures/side-chats";
-import { showTodos } from "../../tests/electron/fixtures/workspace-navigation";
+import {
+  createSessionInProject,
+  showSessions,
+  showTodos,
+} from "../../tests/electron/fixtures/workspace-navigation";
 import { pointAtWidgetControl } from "../../tests/electron/fixtures/inline-widget.ts";
 import {
   seedMessageBoardFixture,
@@ -334,21 +338,12 @@ const assistantMarkdownCode: VisualCaptureScenario = {
       return;
     }
     if (state === "resolved") {
-      await page.locator(".session-item.active .session-resolve-action").click();
-      await page.getByRole("button", { name: "Expand Resolved", exact: true }).click();
-      const lane = page.getByRole("region", { name: "Resolved sessions" });
-      await lane
-        .getByRole("button", { name: "Expand visual-capture-project resolved" })
-        .last()
-        .click();
-      await lane.locator(".session-row").click();
-      await expect(page.locator('[data-slot="session-smoke"]')).toHaveCount(1);
+      const workspace = await showSessions(page);
+      await workspace.locator(".session-item.active .session-resolve-action").click();
+      await workspace.getByRole("button", { name: "Resolved sessions", exact: true }).click();
+      const lane = workspace.getByRole("region", { name: "Resolved sessions", exact: true });
+      await expect(lane.locator('[data-slot="avatar"][data-resolved="true"]')).toHaveCount(1);
       await page.mouse.move(1, 1);
-      await page.locator('[data-slot="session-smoke"]').evaluateAll(async (puffs) => {
-        await Promise.all(
-          puffs.flatMap((puff) => puff.getAnimations().map((animation) => animation.finished)),
-        );
-      });
       return;
     }
     if (state === "selected") {
@@ -371,6 +366,8 @@ const assistantMarkdownCode: VisualCaptureScenario = {
     if (state === "fullscreen") return page.getByRole("dialog", { name: "Cake", exact: true });
     if (state === "selected")
       return page.locator('[data-slot="transcript-item"][aria-current="true"]');
+    if (state === "resolved")
+      return page.getByRole("complementary", { name: "Workspace", exact: true });
     const dialog = page.getByRole("dialog");
     const message = page
       .locator('[data-slot="message"]')
@@ -612,7 +609,7 @@ const contextPillsScenario: VisualCaptureScenario = {
   description: "Grouped prompt sources and inspectable injected context in horizontal pills",
   states: ["default", "expanded", "sources"],
   async seed(paths, theme) {
-    await assistantMarkdownCode.seed(paths, theme);
+    await seedMarkdownCodeWithModel(paths, theme);
     await writeFile(
       join(paths.project, "AGENTS.md"),
       "## Project instructions\n\nUse shared UI primitives and keep the conversation primary.",
@@ -673,10 +670,22 @@ const contextPillsScenario: VisualCaptureScenario = {
     );
   },
   async prepare(page, state) {
-    await expect(
-      page.locator('[data-slot="context-group"]').last().locator('[data-slot="context-pill"]'),
-    ).toHaveCount(4, { timeout: 20_000 });
-    const sources = page.locator('[data-slot="context-group"]').first();
+    await openSeededSession(
+      page,
+      "visual-capture-project",
+      "How should agents capture Cake UI changes?",
+    );
+    // Reminders inside the message stay above it; messages added after it follow.
+    const groups = page.locator('[data-slot="context-group"]');
+    await expect(groups).toHaveCount(3, { timeout: 20_000 });
+    for (const [index, names] of [
+      ["Cake · presentation mode", "Cake · response mode"],
+      ["Cake reminder", "Extension reminder"],
+    ].entries())
+      await expect(groups.nth(index + 1).locator('[data-slot="context-pill"] button')).toHaveText(
+        names,
+      );
+    const sources = groups.first();
     await expect(sources.locator('[data-slot="context-pill"] button')).toHaveText([
       "System",
       "Tools",
@@ -689,7 +698,9 @@ const contextPillsScenario: VisualCaptureScenario = {
       "coding assistant",
     );
     await expect(
-      page.getByRole("heading", { name: "Cake desktop environment", exact: true }),
+      page
+        .locator('[data-part-id="runtime-system-prompt-system"]')
+        .getByRole("heading", { name: "Cake", exact: true }),
     ).toBeVisible();
     await system.click();
     const tools = sources.getByRole("button", { name: "Tools", exact: true });
@@ -1173,6 +1184,7 @@ const conversationCountdownScenario: VisualCaptureScenario = {
   async prepare(page, state, application) {
     if (!application) throw new Error("Conversation countdown requires Electron");
     await conversationEntryScenario.prepare(page, "default", application);
+    await showSessions(page);
     await page
       .locator('[data-navigation-item][data-session-id="visual-conversation-entry"]')
       .click();
@@ -1474,7 +1486,11 @@ const screenCaptureOverlayScenario: VisualCaptureScenario = {
         await expect(input).toHaveValue("Draw around this area");
         await overlay.mouse.click(1, 1);
         await expect(keep).toBeEnabled();
-      } else if (state !== "annotation-input") await overlay.keyboard.press("Enter");
+      } else if (state !== "annotation-input") {
+        await overlay.keyboard.press("Enter");
+        // The comment is saved once dictation has finished.
+        await expect(overlay.getByRole("textbox", { name: "Annotation comment" })).toHaveCount(0);
+      }
       if (state === "annotation-details") {
         await overlay.getByRole("button", { name: "Edit annotation 1", exact: true }).click();
         await expect(overlay.getByRole("dialog", { name: "Annotation details" })).toBeVisible();
@@ -1623,9 +1639,10 @@ const inlineLinks: VisualCaptureScenario = {
       await page
         .getByRole("link", { name: "User Session an original request", exact: true })
         .click();
-      await expect(page.getByRole("dialog", { name: "user, original-source" })).toContainText(
-        "Original message evidence from a previous branch.",
-      );
+      // Links lead to a message in the conversation, not to a separate reader (349cabb37).
+      await expect(
+        page.getByText("The linked message is unavailable in the current conversation"),
+      ).toBeVisible();
       return;
     }
     if (state === "hover") {
@@ -1638,7 +1655,7 @@ const inlineLinks: VisualCaptureScenario = {
   },
   region(page, state) {
     if (state === "attachment") return page.getByRole("dialog", { name: "Capture notes.txt" });
-    if (state === "original") return page.getByRole("dialog", { name: "user, original-source" });
+    if (state === "original") return page.locator("body");
     if (state === "message")
       return page.locator('[data-slot="transcript-item"][aria-current="true"]');
     return page
@@ -1783,7 +1800,7 @@ const sessionReferencePills: VisualCaptureScenario = {
     await human.hover();
     await human.getByRole("button", { name: "Render as Markdown", exact: true }).click();
     const named = human.getByRole("link", {
-      name: "Strengthen workflow-friction recognition instructions",
+      name: "User Session Strengthen workflow-friction recognition instructions",
       exact: true,
     });
     await expect(named).toBeVisible();
@@ -1791,14 +1808,14 @@ const sessionReferencePills: VisualCaptureScenario = {
       has: page.getByRole("heading", { name: "Session references", exact: true }),
     });
     await expect(answer.locator('[data-slot="session-reference"]')).toHaveCount(3);
-    const label = named.locator("span");
+    const label = named.locator("span.truncate");
     expect(await label.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
     await named.focus();
     await expect(named).toBeFocused();
     await named.press("Enter");
     await expect(human).toBeVisible();
     await expect(
-      page.getByRole("link", { name: "Full agent response", exact: true }),
+      page.getByRole("link", { name: "User Session Full agent response", exact: true }),
     ).toHaveAttribute("href", "cake://session/visual-assistant-markdown-code?message=assistant-1");
     await page.waitForFunction(() => document.fonts.status === "loaded");
     if (state === "hover") {
@@ -2132,7 +2149,7 @@ export default function Visual() {
     if (state === "footer") {
       const resize = disclosure.getByRole("separator", { name: "Resize Inline visualization" });
       const preview = disclosure.getByRole("button", {
-        name: `${INITIAL_WIDGET_PREVIEW_LABEL} Retained, r1`,
+        name: `${INITIAL_WIDGET_PREVIEW_LABEL} Initial view of r1`,
         exact: true,
       });
       const image = disclosure.getByRole("img", { name: INITIAL_WIDGET_PREVIEW_LABEL });
@@ -2766,7 +2783,7 @@ const speechCleanupSettingsScenario: VisualCaptureScenario = {
     await page.getByRole("button", { name: /Voice & Dictation/ }).click();
     await page.getByRole("combobox", { name: "Text processing" }).selectOption("utility");
     const minimum = page.getByRole("spinbutton", {
-      name: "Minimum characters for post-processing",
+      name: "Minimum characters for speech cleanup",
     });
     await expect(minimum).toHaveValue("280");
     await expect(
@@ -3077,7 +3094,7 @@ const browserSharingQrScenario: VisualCaptureScenario = {
 
 const workLogControlsScenario: VisualCaptureScenario = {
   name: "work-log-controls",
-  description: "Restored work-log display popover immediately after Terminal in the slim toolbar",
+  description: "Work-log display settings in the conversation options",
   states: ["default", "open", "diff-full"],
   seed: assistantMarkdownCode.seed,
   async prepare(page, state) {
@@ -3087,11 +3104,11 @@ const workLogControlsScenario: VisualCaptureScenario = {
       .locator('[data-session-id="visual-assistant-markdown-code"]')
       .click();
     await assistantMarkdownCode.prepare(page, "default");
-    const trigger = page.getByRole("button", { name: "Work log display options", exact: true });
+    const trigger = page.getByRole("button", { name: /^Conversation options/ });
     await expect(trigger).toBeVisible();
     if (state !== "default") {
       await trigger.click();
-      const controls = page.getByRole("dialog", { name: "Work log display options" });
+      const controls = page.getByRole("dialog", { name: "Conversation options" });
       await expect(controls).toBeVisible();
       if (state === "diff-full") {
         await controls.getByRole("button", { name: "Diff view mode" }).click();
@@ -3100,7 +3117,7 @@ const workLogControlsScenario: VisualCaptureScenario = {
     }
     await page.mouse.move(1, 1);
     if (state !== "default") {
-      const controls = page.getByRole("dialog", { name: "Work log display options" });
+      const controls = page.getByRole("dialog", { name: "Conversation options" });
       await expect(controls).toBeVisible();
       await controls.evaluate(async (element) => {
         await Promise.all(
@@ -3314,9 +3331,9 @@ const themeGalleryScenario: VisualCaptureScenario = {
     if (state === "inactive-selection") {
       await page.getByRole("button", { name: "Light theme", exact: true }).click();
       await page.getByRole("button", { name: "Warm paper theme", exact: true }).click();
-      await expect(page.getByRole("status")).toHaveText(
-        "This theme will apply when Light mode is active.",
-      );
+      await expect(
+        page.getByText("This theme will apply when Light mode is active.", { exact: true }),
+      ).toBeVisible();
     }
     await page.getByRole("button", { name: "System", exact: true }).scrollIntoViewIfNeeded();
     await page.mouse.move(1, 1);
@@ -3602,9 +3619,11 @@ const projectChatTodos: VisualCaptureScenario = {
     if (state === "unselected" || state === "empty")
       await page.getByRole("button", { name: "All messages", exact: true }).click();
     if (state === "empty") {
-      const panel = workspace;
-      await panel.getByRole("button", { name: "Mark done: Startup investigation" }).click();
-      await panel.getByRole("button", { name: "Mark done: Improve project navigation" }).click();
+      for (const title of ["Startup investigation", "Improve project navigation"]) {
+        await workspace.getByRole("button", { name: title, exact: true }).hover();
+        await workspace.getByRole("button", { name: `Mark done: ${title}`, exact: true }).click();
+        await expect(workspace.getByRole("button", { name: title, exact: true })).toHaveCount(0);
+      }
     }
     if (state === "done" || state === "restore-hover") {
       await workspace.getByRole("button", { name: "Show completed" }).click();
@@ -3634,6 +3653,8 @@ const projectChatTodos: VisualCaptureScenario = {
         );
       } else {
         const restore = row.getByRole("button", { name: `Reopen: ${title}`, exact: true });
+        // The action accepts the pointer only while its row is hovered.
+        await row.getByRole("button", { name: title, exact: true }).hover();
         await restore.hover();
         await expect(restore).toHaveCSS("opacity", "1");
         await expect(
@@ -3656,15 +3677,14 @@ const projectChatTodos: VisualCaptureScenario = {
         .click();
     if (state === "links-hover") await report.hover();
     if (state === "links-focus") {
-      await page
-        .getByRole("button", { name: "All messages: Startup investigation", exact: true })
-        .focus();
-      await page.keyboard.press("Tab");
+      // Plain Tab returns to the composer, so step back from the next link.
+      await page.getByRole("link", { name: "Startup reference website", exact: true }).focus();
+      await page.keyboard.press("Shift+Tab");
       await expect(report).toBeFocused();
     }
     if (state === "links-hover" || state === "links-focus")
-      await expect(page.getByRole("tooltip")).toHaveText(
-        "cake://session/visual-assistant-markdown-code?message=assistant-1",
+      await expect(report).toHaveAccessibleDescription(
+        /cake:\/\/session\/visual-assistant-markdown-code\?message=assistant-1$/,
       );
     if (state === "snooze-menu" || state === "snooze-custom" || state === "snoozed") {
       const row = page.locator('[data-todo-id="00000000-0000-4000-8000-000000000012"]');
@@ -3691,7 +3711,7 @@ const projectChatTodos: VisualCaptureScenario = {
     }
     if (state === "description-expanded") {
       const disclosure = workspace.getByRole("button", {
-        name: "Startup investigation",
+        name: "Details: Startup investigation",
         exact: true,
       });
       await disclosure.press("Enter");
@@ -3755,7 +3775,11 @@ const projectChatDelegatedCompletion: VisualCaptureScenario = {
     await projectChatTodos.prepare(page, "unselected");
     const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
     await expect(workspace.locator('[data-todo-section-header="attention"]')).toBeVisible();
-    await expect(workspace.getByText(/Review the completed delegated result/)).toBeVisible();
+    await expect(
+      workspace
+        .locator('[data-todo-id="00000000-0000-4000-8000-000000000011"]')
+        .getByRole("img", { name: /^Needs/ }),
+    ).toBeVisible();
   },
   region: (page) => page.getByRole("complementary", { name: "Workspace", exact: true }),
 };
@@ -3933,7 +3957,7 @@ const projectChatAttention: VisualCaptureScenario = {
   },
   async prepare(page, state) {
     await projectChatTodos.prepare(page, "open");
-    const panel = page.getByRole("complementary", { name: "To-do", exact: true });
+    const panel = page.getByRole("complementary", { name: "Workspace", exact: true });
     await expect(panel.getByRole("heading", { name: "Needs attention 1" })).toBeVisible();
     await expect(panel.getByRole("button", { name: "Active 1" })).toBeVisible();
     await expect(panel.getByRole("button", { name: "Snoozed 1" })).toBeVisible();
@@ -3966,7 +3990,7 @@ const projectChatAttention: VisualCaptureScenario = {
   region: (page, state) =>
     state === "reason-editor"
       ? page.getByRole("dialog", { name: "Mark needs attention…", exact: true })
-      : page.locator('[data-slot="side-chat-layout"]'),
+      : page.getByRole("complementary", { name: "Workspace", exact: true }),
 };
 
 const projectChatAttentionResults: VisualCaptureScenario = {
@@ -4020,7 +4044,8 @@ const projectChatAttentionResults: VisualCaptureScenario = {
     const reason = row.getByText(/No validated merge readiness/);
     await expect(reason).toHaveCount(0);
     if (state === "merge-details") {
-      await row.getByRole("button", { name: "Reduce startup time", exact: true }).click();
+      await row.hover();
+      await row.getByRole("button", { name: "Details: Reduce startup time", exact: true }).click();
       await expect(reason).toBeVisible();
     }
     await page.mouse.move(1, 1);
@@ -4242,9 +4267,15 @@ const compactTodoResponses: VisualCaptureScenario = {
     if (!(await workspace.isVisible()))
       await page.locator('[data-slot="shell-workspace-toggle"]').click();
     await workspace.getByRole("button", { name: /^To-dos / }).click();
-    const row = workspace.getByRole("button", { name: "Improve project navigation", exact: true });
-    await expect(row).toBeVisible();
-    await row.press("Enter");
+    const details = workspace.getByRole("button", {
+      name: "Details: Improve project navigation",
+      exact: true,
+    });
+    await details.press("Enter");
+    await expect(details).toHaveAttribute("aria-expanded", "true");
+    await workspace
+      .getByRole("button", { name: /^Show 3 links for Investigate slow project startup/ })
+      .click();
     await expect(
       workspace.getByRole("link", { name: "Agent response", exact: true }),
     ).toBeVisible();
@@ -4258,7 +4289,7 @@ const compactTodoResponses: VisualCaptureScenario = {
           exact: true,
         }),
       ).toBeVisible();
-      await expect(row).toHaveAttribute("aria-expanded", "true");
+      await expect(details).toHaveAttribute("aria-expanded", "true");
       await expect(
         workspace.getByRole("button", { name: "Improve project navigation", exact: true }),
       ).toHaveAttribute("aria-pressed", "false");
@@ -4267,8 +4298,8 @@ const compactTodoResponses: VisualCaptureScenario = {
       await expect(disclosure).toBeVisible();
       await disclosure.scrollIntoViewIfNeeded();
       const bounds = await disclosure.boundingBox();
-      expect(bounds?.width).toBe(28);
-      expect(bounds?.height).toBe(28);
+      expect(bounds?.width).toBe(24);
+      expect(bounds?.height).toBe(24);
       await disclosure.hover();
       await expect(
         page.getByRole("tooltip").filter({ hasText: "Collapse conversation:" }),
@@ -4713,8 +4744,7 @@ const cakeChatScenario: VisualCaptureScenario = {
     if (state === "inspector") {
       await page.getByRole("button", { name: "Browse context", exact: true }).click();
       const context = page.getByRole("dialog", { name: "Context", exact: true });
-      await context.getByRole("button", { name: "Messages", exact: true }).click();
-      await expect(context).toContainText("Will I still see my original conversation history?");
+      await expect(context).toContainText("This chat has no session yet.");
     }
     if (state.startsWith("project")) {
       await page
@@ -4747,8 +4777,9 @@ const cakeChatScenario: VisualCaptureScenario = {
         .getByRole("button", { name: /^Cake Chat\b/ })
         .click();
       await expect(
-        page.getByRole("textbox", { name: "Cake Chat instructions", exact: true }),
+        page.getByRole("combobox", { name: "Cake Chat active context limit", exact: true }),
       ).toBeVisible();
+      await expect(page.getByRole("alert")).toHaveCount(0);
     }
     await page.waitForFunction(() => document.fonts.status === "loaded");
     if (state === "project-hover")
@@ -4857,7 +4888,7 @@ const titleBarAlignmentScenario: VisualCaptureScenario = {
               return {
                 height: bounds.height,
                 bottom: bounds.bottom,
-                buttons: buttons.map((button) => [button.width, button.height]),
+                heights: buttons.map((button) => button.height),
                 gaps: buttons.slice(1).map((b, index) => b.left - buttons[index]!.right),
               };
             })(),
@@ -4898,23 +4929,18 @@ const titleBarAlignmentScenario: VisualCaptureScenario = {
       expect(geometry.modesSeparate).toBe(true);
       expect(geometry.actionsCenter).toBe(geometry.titleBarHeight / 2);
       expect(geometry.buttonsContained).toBe(true);
-      expect(geometry.modeTray.height).toBe(26);
-      expect(geometry.headerBottom - geometry.modeTray.bottom).toBe(5);
-      expect(geometry.modeTray.buttons).toEqual([
-        [32, 24],
-        [32, 24],
-        [32, 24],
-      ]);
+      expect(geometry.modeTray.height).toBe(28);
+      expect(geometry.headerBottom - geometry.modeTray.bottom).toBe(4);
+      expect(geometry.modeTray.heights).toEqual([24, 24, 24]);
       expect(geometry.modeTray.gaps).toEqual([2, 2]);
       expect(geometry.sessionTools.height).toBe(28);
       expect(geometry.headerBottom - geometry.sessionTools.bottom).toBe(4);
       expect(geometry.sessionTools.names).toEqual([
         "0 artifacts",
-        "Side chats",
         "Terminal",
-        "Work log display options",
+        "Conversation options",
       ]);
-      expect(geometry.sessionTools.gaps).toEqual([4, 4, 4]);
+      expect(geometry.sessionTools.gaps).toEqual([2, 2]);
       expect(Math.abs(geometry.modesCenter - geometry.windowCenter)).toBeLessThanOrEqual(1);
       for (const control of geometry.controls) {
         expect(control.width, control.name ?? "").toBe(28);
@@ -4943,29 +4969,27 @@ const titleBarAlignmentScenario: VisualCaptureScenario = {
       const main = modes.getByRole("button", { name: "Main", exact: true });
       const editor = modes.getByRole("button", { name: "VS Code", exact: true });
       const tools = page.getByRole("group", { name: "Session tools" });
-      const workLog = tools.getByRole("button", { name: "Work log display options" });
+      const options = tools.getByRole("button", { name: "Conversation options" });
       await expect(main).toHaveAttribute("aria-pressed", "true");
       // Plain Tab returns to the composer; reverse-tab stays in the toolbar.
       await modes.getByRole("button", { name: "Browser", exact: true }).press("Shift+Tab");
       await expect(editor).toBeFocused();
-      await expect(editor).toHaveCSS("outline-style", "solid");
-      await expect(editor).toHaveCSS("outline-offset", "-2px");
-      const restingBackground = await workLog.evaluate(
+      await expect(editor).toHaveCSS("box-shadow", /0px 0px 0px 3px/);
+      const restingBackground = await options.evaluate(
         (button) => getComputedStyle(button).backgroundColor,
       );
-      await workLog.hover();
-      await expect(workLog).not.toHaveCSS("background-color", restingBackground);
-      await expect(workLog).toHaveCSS("background-clip", "padding-box");
+      await options.hover();
+      await expect(options).not.toHaveCSS("background-color", restingBackground);
     }
   },
   region: (page) => page.locator("body"),
 };
 
-/** The always-present title-bar Side chats menu, with and without open side chats. */
+/** The side chats section of the title bar's options, with and without open side chats. */
 const titleBarSideChatsScenario: VisualCaptureScenario = {
   name: "title-bar-side-chats",
   description:
-    "Title-bar Side chats popover: empty Project Chat, and Cake Chat with one side chat; both offer New side chat",
+    "Side chats under Conversation options: empty Project Chat, and Cake Chat with one side chat; both offer New side chat",
   states: ["empty", "items"],
   seed: (paths, theme) => sideChatActions.seed(paths, theme),
   async prepare(page, state) {
@@ -4977,14 +5001,17 @@ const titleBarSideChatsScenario: VisualCaptureScenario = {
       .click();
     const header = page.locator('[data-slot="workspace-native-header"]');
     const trigger = header.getByRole("button", {
-      name: state === "empty" ? "Side chats" : "Side chats, 1 open",
+      name: state === "empty" ? "Conversation options" : "Conversation options (1 side chat)",
       exact: true,
     });
     await expect(trigger).toBeVisible({ timeout: 20_000 });
     await trigger.click();
-    const menu = page.getByRole("dialog", { name: "Open side chats" });
+    const menu = page.getByRole("dialog", { name: "Conversation options" });
     await expect(menu.getByRole("button", { name: "New side chat", exact: true })).toBeVisible();
-    if (state === "empty") await expect(menu).toContainText("No side chats yet.");
+    if (state === "empty")
+      await expect(
+        menu.getByRole("region", { name: "Side chats" }).getByRole("button"),
+      ).toHaveCount(1);
     else await expect(menu.getByRole("button", { name: "Quick greeting" })).toBeVisible();
     await page.waitForFunction(() => document.fonts.status === "loaded");
     await page.mouse.move(700, 600);
@@ -5012,6 +5039,7 @@ const cakeChatConversationScenario: VisualCaptureScenario = {
     if (!application) throw new Error("Cake Chat conversation requires Electron");
     await conversationEntryScenario.prepare(page, "default", application);
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
+    await leaveRail(page);
     await expect(page.getByRole("navigation", { name: "Conversation identity" })).toContainText(
       "Cake Chat",
     );
@@ -5219,11 +5247,10 @@ const subagentReportsScenario: VisualCaptureScenario = {
       if (!(await open.isVisible()))
         await page.locator('[data-slot="activity-group"] > summary').last().click();
       await open.click();
-      await expect(
-        page
-          .getByRole("complementary", { name: "Subagent" })
-          .locator('[data-slot="model-summary"]'),
-      ).toBeVisible();
+      // A subagent takes the conversation pane; this report's worker has no saved chat.
+      const worker = page.locator('[data-slot="focused-secondary-conversation"]');
+      await expect(worker).toHaveAccessibleName("Subagent");
+      await expect(worker).toContainText("The full subagent conversation is unavailable");
     } else await report.scrollIntoViewIfNeeded();
     await page.waitForFunction(() => document.fonts.status === "loaded");
     await page.mouse.move(1, 1);
@@ -5364,7 +5391,7 @@ const relativeChatImagesScenario: VisualCaptureScenario = {
 
 const resultTodoActionsScenario: VisualCaptureScenario = {
   name: "result-todo-actions",
-  description: "Two named to-dos with individual footer actions and no header completion controls",
+  description: "Two named to-dos with individual footer links and no completion controls",
   states: ["open", "done", "collapsed", "narrow"],
   async seed(paths, theme) {
     await assistantMarkdownCode.seed(paths, theme);
@@ -5385,6 +5412,15 @@ const resultTodoActionsScenario: VisualCaptureScenario = {
       },
     );
     await seedPermanentChat(paths.cakeHome, dialogue([text]), { project: paths.project });
+    // Completing a to-do resolves its linked session, so that session has to exist.
+    const sessions = workspaceSessionDirectory(
+      paths.project,
+      join(paths.cakeHome, "pi", "sessions"),
+    );
+    await writeFile(
+      join(sessions, `1970-01-01T00-00-00-000Z_${resultTodoSessionId}.jsonl`),
+      `${JSON.stringify({ type: "session", version: 3, id: resultTodoSessionId, timestamp: new Date(0).toISOString(), cwd: paths.project })}\n`,
+    );
     const file = join(paths.cakeHome, "state", "application.json");
     const state = JSON.parse(await readFile(file, "utf8"));
     state.version = 9;
@@ -5420,11 +5456,14 @@ const resultTodoActionsScenario: VisualCaptureScenario = {
     await expect(entries).toHaveCount(2);
     if (state === "narrow") {
       await report.locator('[data-slot="result-todo-done"]').evaluate((group) => {
-        group.style.flex = "0 1 240px";
+        group.style.flex = "0 1 200px";
       });
     }
     for (const title of ["Review the findings", "Verify publication"]) {
-      const action = report.getByRole("button", { name: `Mark done: ${title}`, exact: true });
+      const action = report.getByRole("button", {
+        name: `View linked to-do: ${title}`,
+        exact: true,
+      });
       await expect(action).toBeVisible();
       const geometry = await action.evaluate((button) => {
         const label = button.previousElementSibling!;
@@ -5450,23 +5489,21 @@ const resultTodoActionsScenario: VisualCaptureScenario = {
       expect(geometry.shrink).toBe("0");
       if (state === "narrow") expect(geometry.titleHeight).toBeGreaterThan(geometry.lineHeight);
     }
-    const header = report.locator('[data-slot="response-header"]').locator("..");
-    await expect(header.getByRole("button", { name: /^(Mark done|Reopen):/ })).toHaveCount(0);
+    await expect(report.getByRole("button", { name: /^(Mark done|Done|Reopen):/ })).toHaveCount(0);
     if (state === "done") {
-      await report
+      const workspace = page.getByRole("complementary", { name: "Workspace", exact: true });
+      await workspace.getByRole("button", { name: "Review the findings", exact: true }).hover();
+      await workspace
         .getByRole("button", { name: "Mark done: Review the findings", exact: true })
         .click();
-      await expect(
-        report.getByRole("button", { name: "Done: Review the findings", exact: true }),
-      ).toBeEnabled();
-      await expect(
-        report.getByRole("button", { name: "Mark done: Verify publication", exact: true }),
-      ).toBeEnabled();
+      // Done resolves the linked session, which completes the other to-do that waits for it.
+      for (const title of ["Review the findings", "Verify publication"])
+        await expect(entries.filter({ hasText: title })).toContainText("View completed to-do");
     }
     if (state === "collapsed") {
       await report.locator('[data-slot="response-disclosure"]').click();
       await expect(report.locator("footer")).toHaveCount(0);
-      await expect(report.getByRole("button", { name: /^(Mark done|Done):/ })).toHaveCount(0);
+      await expect(report.getByRole("button", { name: /^View linked to-do:/ })).toHaveCount(0);
     }
     await report.scrollIntoViewIfNeeded();
     await page.mouse.move(1, 1);
@@ -6046,10 +6083,10 @@ const incomingTaskSectionsScenario: VisualCaptureScenario = {
     const report = page.getByRole("article", { name: "Subagent complete", exact: true });
     await expect(report).toBeVisible({ timeout: 20_000 });
     if (state === "pane" || state === "done" || state === "done-tooltip") {
-      await page.getByRole("button", { name: "To-do", exact: true }).click();
-      const panel = page.getByRole("complementary", { name: "To-do" });
-      await expect(panel).toBeVisible();
-      const done = panel.getByRole("button", { name: "Mark done: Research the publication check" });
+      const title = "Research the publication check";
+      const panel = page.getByRole("complementary", { name: "Workspace", exact: true });
+      await panel.getByRole("button", { name: title, exact: true }).hover();
+      const done = panel.getByRole("button", { name: `Mark done: ${title}`, exact: true });
       if (state === "done") await done.click();
       if (state === "done-tooltip") {
         await done.hover();
@@ -7142,7 +7179,7 @@ const sessionUpdateReportsScenario: VisualCaptureScenario = {
         })
         .click();
       await expect(batch.getByText(/Scoped validation surfaced baseline debt/)).toBeVisible();
-      await expect(batch.getByText(/command execution not verified/)).toBeVisible();
+      await expect(batch.getByText(/Cake has not checked that this command ran/)).toBeVisible();
       if (state === "technical")
         await batch.getByRole("button", { name: "View technical details" }).click();
     } else if (state === "note") {
@@ -7239,11 +7276,11 @@ const messageActionBarScenario: VisualCaptureScenario = {
   },
   async prepare(page, state) {
     const hoverVisible = async (message: Locator) => {
-      // Hover inside the part of the message the composer does not cover.
+      // Hover inside the part of the message the chat header and the composer do not cover.
       const point = await message.evaluate((element) => {
         const box = element.getBoundingClientRect();
         const transcript = element.closest(".transcript")!.getBoundingClientRect();
-        return { x: box.left + 40, y: Math.max(box.top, transcript.top) + 24 };
+        return { x: box.left + 40, y: Math.max(box.top + 24, transcript.top + 64) };
       });
       await page.mouse.move(point.x, point.y);
     };
@@ -7299,7 +7336,8 @@ const messageActionBarScenario: VisualCaptureScenario = {
       return;
     }
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).first().click();
-    const batch = page.getByRole("status", { name: "Session results" });
+    await leaveRail(page);
+    const batch = (await openBackgroundWork(page)).getByRole("status", { name: "Session results" });
     await expect(batch.getByRole("button")).toHaveCount(6);
     const title =
       state === "session-expanded"
@@ -8102,10 +8140,7 @@ const worktreePromptConfirmationScenario: VisualCaptureScenario = (() => {
           // Label classification is a separate utility request. Count only the
           // actual automatic agent turn, identified by its exact final user input.
           const parsed = JSON.parse(body);
-          if (
-            JSON.stringify(parsed.messages?.at(-1)?.content) ===
-            JSON.stringify([{ type: "text", text: "Commit this change." }])
-          )
+          if (parsed.messages?.at(-1)?.content?.[0]?.text === "Commit this change.")
             requests.push(body);
         },
       });
@@ -8388,9 +8423,7 @@ const existingWorktreePickerScenario: VisualCaptureScenario = {
     );
   },
   async prepare(page, state) {
-    const newChat = page.getByRole("button", { name: "New chat in project", exact: true });
-    await newChat.waitFor({ state: "visible", timeout: 20_000 });
-    await newChat.click();
+    await createSessionInProject(page, /^project\b/);
     const trigger = page.getByRole("button", { name: "Choose existing worktree" });
     await expect(trigger).toBeEnabled({ timeout: 20_000 });
     await trigger.click();
@@ -8426,11 +8459,9 @@ const contextOutlineScenario: VisualCaptureScenario = {
     await cakeChatScenario.prepare(page, "default");
     if (state === "project-chat") {
       await page
-        .locator(
-          '[data-slot="project-header"][data-session-id^="project-chat:"] [data-slot="project-label"]',
-        )
-        .first()
+        .getByRole("button", { name: "Open Project Chat for visual-capture-project", exact: true })
         .click();
+      await leaveRail(page);
     }
     const composer = page.getByRole("combobox", {
       name: state === "project-chat" ? "Message Project Chat" : "Message Cake Chat",
@@ -8443,7 +8474,8 @@ const contextOutlineScenario: VisualCaptureScenario = {
     ).toBeVisible();
     const trigger = page.getByRole("button", { name: "Browse context", exact: true });
     if (state === "composer" || state === "composer-hover") {
-      await expect(trigger).toHaveAttribute("data-cache-state", "likely-warm");
+      // Cake knows no cache lifetime for the local fixture's provider.
+      await expect(trigger).toHaveAttribute("data-cache-state", "unknown");
       if (state === "composer-hover") {
         await trigger.hover();
         await expect(page.getByRole("tooltip")).toBeVisible();
@@ -8820,7 +8852,7 @@ const taskInputAttachmentsScenario: VisualCaptureScenario = {
     if (state === "preview") {
       await pastedChip.click();
       await expect(page.locator('[data-cake-private-preview="true"]')).toContainText(
-        "Attachment preview",
+        "Opening this preview does not change what the model can read.",
       );
     }
     await page.waitForFunction(() => document.fonts.status === "loaded");
@@ -8873,7 +8905,7 @@ const newSessionScenario: VisualCaptureScenario = {
       await page.getByRole("option", { name: /^Research/ }).hover();
     } else if (state === "selected-hover") {
       await page.keyboard.press("ArrowDown");
-      await page.getByRole("option", { selected: true }).hover();
+      await page.getByRole("dialog").getByRole("option", { selected: true }).hover();
     } else {
       await page.mouse.move(1, 1);
     }
@@ -9069,9 +9101,10 @@ const sessionSearchHeightScenario: VisualCaptureScenario = {
       .click();
     const filter = page.getByRole("combobox", { name: "Search session titles" });
     await expect(filter).toBeFocused();
-    await expect(page.getByRole("option")).toHaveCount(20);
+    const options = page.getByRole("dialog").getByRole("option");
+    await expect(options).toHaveCount(20);
     await filter.fill(query);
-    await expect(page.getByRole("option")).toHaveCount(count);
+    await expect(options).toHaveCount(count);
     await page.waitForFunction(() => document.fonts.status === "loaded");
     await page
       .getByRole("dialog", { name: "Search sessions", exact: true })
@@ -9187,7 +9220,7 @@ const dictationInputScenario: VisualCaptureScenario = {
       return;
     }
     if (state === "error") {
-      const control = page.getByRole("button", { name: "Mute dictation", exact: true });
+      const control = page.getByRole("button", { name: "Retry dictation", exact: true });
       await expect(control).toHaveClass(/text-destructive/);
       await expect(
         page.locator('[data-slot="dictation-indicator"] [aria-live="polite"]'),
@@ -10020,6 +10053,7 @@ const sourceSelectionScenario: VisualCaptureScenario = {
   async prepare(page, state, application) {
     if (!application) throw new Error("The source selection scenario requires Electron");
     const sessionId = "visual-source-selection";
+    await openSeededSession(page, "source-selection", "Show me the source context");
     await page.getByLabel("Message", { exact: true }).waitFor({ state: "visible" });
     await page
       .locator("article")
@@ -10045,17 +10079,18 @@ const sourceSelectionScenario: VisualCaptureScenario = {
         },
       });
       await page.locator('[aria-label="Editor selections"]').waitFor({ state: "visible" });
-      await emitRendererEvent(application, {
-        type: "embedded-editor-selection",
-        workspacePath: sourceSelectionProject,
-        path: "src/example.ts",
-        startLine: 0,
-        endLine: 0,
-      });
-      await page
-        .locator("form")
-        .getByRole("button", { name: /Open src\/example\.ts/ })
-        .waitFor({ state: "visible" });
+      const selection = page.locator("form").getByRole("button", { name: /src\/example\.ts/ });
+      // The real editor reports that nothing is selected once it has started.
+      await expect(async () => {
+        await emitRendererEvent(application, {
+          type: "embedded-editor-selection",
+          workspacePath: sourceSelectionProject,
+          path: "src/example.ts",
+          startLine: 0,
+          endLine: 0,
+        });
+        await expect(selection.first()).toBeVisible({ timeout: 1_000 });
+      }).toPass({ timeout: 30_000 });
       await page.getByLabel("Message", { exact: true }).fill("Could you explain this selection?");
       await page.locator("aside article").last().scrollIntoViewIfNeeded();
     } else {
@@ -10421,6 +10456,7 @@ const readImageToolScenario: VisualCaptureScenario = {
     );
   },
   async prepare(page, state) {
+    await openSeededSession(page, "visual-capture-project", "Check the captured image.");
     const log = page.locator('[data-slot="activity-group"]');
     await expect(log).toBeVisible();
     await log.locator(":scope > summary").click();
@@ -10596,6 +10632,11 @@ const assistantDiagrams: VisualCaptureScenario = {
     );
   },
   async prepare(page, state) {
+    await openSeededSession(
+      page,
+      "visual-capture-project",
+      "How should agents capture Cake UI changes?",
+    );
     await expect(page.locator("svg.pele")).toHaveCount(2);
     await page.locator(".transcript").evaluate((element) => element.scrollTo(0, 0));
     await expect(page.getByRole("heading", { name: "A review pipeline" })).toBeVisible();
@@ -10634,6 +10675,11 @@ const assistantStandaloneDiagram: VisualCaptureScenario = {
     );
   },
   async prepare(page, state) {
+    await openSeededSession(
+      page,
+      "visual-capture-project",
+      "How should agents capture Cake UI changes?",
+    );
     const message = page.locator('[data-slot="message"]').filter({ has: page.locator("svg.pele") });
     await expect(message.locator("svg.pele")).toBeVisible();
     await message.hover();
@@ -10805,6 +10851,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   ...sidebarSessionGroupsScenarios,
   createProjectThumbnailsScenario(createChatFirstNavigationScenario(assistantMarkdownCode.seed)),
   sessionChangesScenario,
+  sessionChangesCompareScenario,
   semanticReviewHeaderScenario,
   createSessionChangesToolbarScenario(10),
   createSessionChangesToolbarScenario(100),

@@ -324,7 +324,11 @@ async function captureBrowserPage(
       options.engine === "webkit"
         ? // An installed WebKit of another Playwright version, when this one's is missing.
           await webkit.launch({ executablePath: process.env.CAKE_VISUAL_WEBKIT })
-        : await chromium.launch({ channel: "chromium-headless-shell" });
+        : await chromium.launch({
+            channel: "chromium-headless-shell",
+            // With the Mac's lid closed, its speakers never advance and stop the audio clock.
+            args: ["--disable-audio-output"],
+          });
     try {
       // Use a maintained phone profile, not a desktop UA with a narrow window.
       // Overridden dimensions are CSS-pixel layout probes, not a claim about a physical S22.

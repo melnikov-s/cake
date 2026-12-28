@@ -41,8 +41,11 @@ export const createTodoLinksScenario = (todos: VisualCaptureScenario): VisualCap
       await expect(page.getByText("This to-do no longer exists.", { exact: true })).toBeVisible();
     await page.mouse.move(1, 1);
   },
-  region: (page) =>
-    page
-      .locator('[data-slot="message-content"]')
-      .filter({ has: page.getByRole("link", { name: "Startup investigation" }) }),
+  // Opening a to-do replaces the reply with that to-do's own messages.
+  region: (page, state) =>
+    state === "open" || state === "done"
+      ? page.locator("body")
+      : page
+          .locator('[data-slot="message-content"]')
+          .filter({ has: page.getByRole("link", { name: "Startup investigation" }) }),
 });

@@ -523,9 +523,9 @@ function createScenario(
             .getByRole("separator", { name: "Resize current session sidebar" })
             .press("Home");
           const companion = page.getByRole("group", { name: "Companion content" });
-          for (const name of ["Chat", "Project Sessions", "My Sessions"])
-            await expect(companion.getByRole("button", { name, exact: true })).toBeVisible();
-          await companion.getByRole("button", { name: "My Sessions", exact: true }).click();
+          for (const name of [/^Chat$/, /^Project Sessions,/, /^My Sessions,/])
+            await expect(companion.getByRole("button", { name })).toBeVisible();
+          await companion.getByRole("button", { name: /^My Sessions,/ }).click();
           await expect(companion.locator("..")).toHaveAttribute("data-stage", "icons");
         } else {
           const compact = state === "my-sessions-compact";

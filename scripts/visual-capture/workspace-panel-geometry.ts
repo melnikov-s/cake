@@ -8,7 +8,7 @@ export function createWorkspacePanelGeometryScenario(
   return {
     name: "workspace-panel-geometry",
     description:
-      "Shared preferred width across Main/VS Code/Browser, Main clamp and tool restoration",
+      "Separate preferred widths in Main, VS Code and Browser, Main clamp and restoration",
     states: ["preferred-main", "preferred-browser", "main-clamped", "restored-browser"],
     seed: (paths, theme) => titleBarScenario.seed(paths, theme),
     async prepare(page, state, application) {
@@ -75,25 +75,35 @@ export function createWorkspacePanelGeometryScenario(
       await record("preferred-main", mainPanel, 800, true);
       if (state === "preferred-main") return;
       await switchTool("VS Code");
-      await record("preferred-vscode", companion, 800);
+      await record("default-vscode", companion, 320);
       await switchTool("Browser");
-      await record("preferred-browser", companion, 800);
+      await record("default-browser", companion, 320);
+      await resize(toolHandle, 1200);
+      await record("preferred-browser", companion, 1200);
       if (state === "preferred-browser") return;
 
-      // A wider tool preference must survive Main's temporary reading-width clamp.
-      await resize(toolHandle, 1200);
-      await record("wide-browser", companion, 1200);
+      // Main's preferred width must survive a window that is temporarily too narrow for it.
       await page.getByRole("button", { name: "Main", exact: true }).click();
+      await record("restored-main", mainPanel, 800, true);
+      const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+      await page.setViewportSize({ ...viewport, width: 1100 });
       const availableWidth = await page
-        .locator('[data-slot="shell-header"]')
-        .evaluate((node) => node.getBoundingClientRect().width);
+        .locator("main")
+        .first()
+        .evaluate(
+          (node) =>
+            node.getBoundingClientRect().width -
+            Number.parseFloat(getComputedStyle(node).gridTemplateColumns),
+        );
       const mainMaximum = Math.max(0, availableWidth - 360);
-      expect(mainMaximum).toBeLessThan(1200);
+      expect(mainMaximum).toBeLessThan(800);
       await record("main-clamped", mainPanel, mainMaximum, true);
       expect(trace.at(-1)!.mainChatWidth).toBe(360);
       if (state === "main-clamped") return;
+      await page.setViewportSize(viewport);
+      await record("unclamped-main", mainPanel, 800, true);
       await switchTool("VS Code");
-      await record("restored-vscode", companion, 1200);
+      await record("restored-vscode", companion, 320);
       await switchTool("Browser");
       await record("restored-browser", companion, 1200);
       await page.mouse.move(700, 600);

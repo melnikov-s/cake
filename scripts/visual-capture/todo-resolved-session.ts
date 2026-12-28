@@ -87,6 +87,7 @@ export function createTodoResolvedSessionScenario(
       if ((await done.getAttribute("aria-expanded")) !== "true") await done.click();
       const row = workspace.locator('[data-todo-id="00000000-0000-4000-8000-000000000012"]');
       await expect(row).toHaveAttribute("data-todo-section", "Done");
+      await row.getByRole("button", { name: /^Show 1 link for / }).click();
       await expect(
         row.getByRole("status", { name: "Session status for Header logo correction" }),
       ).toHaveText("Resolved");
@@ -94,6 +95,7 @@ export function createTodoResolvedSessionScenario(
       await expect(row.getByLabel("Merge status for Header logo correction")).toHaveCount(0);
       const legacy = workspace.locator('[data-todo-id="00000000-0000-4000-8000-000000000014"]');
       await expect(legacy).toHaveAttribute("data-todo-section", "Done");
+      await legacy.getByRole("button", { name: /^Show 1 link for / }).click();
       await expect(
         legacy.getByRole("status", {
           name: "Session status for Header logo correction (legacy suffix)",

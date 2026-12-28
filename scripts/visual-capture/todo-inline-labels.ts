@@ -87,13 +87,18 @@ export function createTodoInlineLabelsScenario(
       await expect(label(custom)).toHaveAttribute("aria-expanded", "false");
       await expect(label(custom)).toBeFocused();
       await expect(completion).toHaveCSS("opacity", "1");
-      const [labelBox, actionBox, headingBox] = await Promise.all([
+      const [labelBox, actionBox, disclosureBox, headingBox] = await Promise.all([
         label(custom).boundingBox(),
         completion.boundingBox(),
+        heading.locator('[data-slot="task-section-disclosure"]').boundingBox(),
         heading.boundingBox(),
       ]);
       expect(labelBox!.x + labelBox!.width).toBeLessThan(actionBox!.x);
-      expect(actionBox!.x + actionBox!.width).toBeCloseTo(headingBox!.x + headingBox!.width, 0);
+      // The action follows the title; the section's disclosure closes the row.
+      expect(actionBox!.x + actionBox!.width).toBeLessThan(disclosureBox!.x);
+      expect(disclosureBox!.x + disclosureBox!.width).toBeLessThanOrEqual(
+        headingBox!.x + headingBox!.width,
+      );
       await completion.press("Enter");
       await expect(restore).toBeVisible();
       if (state === "label-hover") {

@@ -297,7 +297,9 @@ export async function prepareMessageTriggers(page: Page, state: string) {
     await rail
       .getByRole("button", { name: "Open Project Chat for orchard-web", exact: true })
       .click();
-    const list = page.getByRole("group", { name: "Scheduled", exact: true });
+    await page.mouse.move(700, 400);
+    await page.getByRole("button", { name: /^\d+ scheduled messages$/ }).click();
+    const list = page.getByRole("region", { name: "Scheduled messages" });
     await expect(list.getByText(/^Failing: /)).toBeVisible();
     // A small screen shows part of the list.
     if (state === "check") await list.getByText(/^Failing: /).scrollIntoViewIfNeeded();

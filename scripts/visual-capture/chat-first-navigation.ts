@@ -99,7 +99,6 @@ export function createChatFirstNavigationScenario(
       "side-chat",
       "side-chats-menu",
       "subagent",
-      "nested-subagent",
       "discussion-worker",
       "browser",
       "browser-todos",
@@ -276,14 +275,12 @@ export function createChatFirstNavigationScenario(
         }),
       );
       // Reviews retain their own Pi sidecars; these are real discussion records, not renderer projections.
-      const sidecars: string[] = [];
       for (const [owner, title, id] of [
         [sessions[0][0], "Pane widths", "visual-navigation-widths"],
         [sessions[2][0], "Selection-path audit", "visual-navigation-selection"],
       ] as const) {
         const workingDirectory = owner === sessions[2][0] ? workerDirectory : project;
         const sidecarId = `${id}-sidecar`;
-        sidecars.push(sidecarId);
         const agentSessionFile = await writeSession(
           sidecarId,
           title,
@@ -337,12 +334,11 @@ export function createChatFirstNavigationScenario(
         "Breadcrumb audit",
         "Icon and tooltip audit",
         "Dense tree review",
-        "Nested selection review",
       ].entries()) {
         const handleId = SubagentHandleId.make(`10000000-0000-4000-8000-00000000000${index + 1}`);
         const privateSessionId = `visual-navigation-agent-${index}`;
-        const parentSessionId = index === 3 ? sidecars[1]! : sessions[0][0];
-        const workingDirectory = index === 3 ? workerDirectory : project;
+        const parentSessionId = sessions[0][0];
+        const workingDirectory = project;
         await writeSession(
           privateSessionId,
           task,
@@ -814,8 +810,12 @@ export function createChatFirstNavigationScenario(
           ).toBeVisible();
           const running = working.getByRole("img", { name: "Running", exact: true });
           await expect(running).toBeVisible();
-          await working.hover();
-          await expect(working.locator(".session-resolve-action")).toHaveCount(0);
+          // A running session can be resolved too, so hovering replaces its dot (fd6f8b566).
+          const resolveWorking = working.getByRole("button", {
+            name: `Resolve ${sessions[0][1]}`,
+            exact: true,
+          });
+          await page.mouse.move(1, 1);
           await expect(running.locator("..")).toHaveCSS("opacity", "1");
           const idle = tree.locator(`.session-item[data-session-id="${sessions[3][0]}"]`);
           await idle.hover();
@@ -823,8 +823,8 @@ export function createChatFirstNavigationScenario(
             idle.getByRole("button", { name: `Resolve ${sessions[3][1]}`, exact: true }),
           ).toHaveCSS("opacity", "1");
           await working.hover();
-          await expect(working.locator(".session-resolve-action")).toHaveCount(0);
-          await expect(running.locator("..")).toHaveCSS("opacity", "1");
+          await expect(resolveWorking).toHaveCSS("opacity", "1");
+          await expect(running.locator("..")).toHaveCSS("opacity", "0");
           await settle();
           return;
         }
@@ -945,19 +945,17 @@ export function createChatFirstNavigationScenario(
               });
               await companion
                 .getByRole("button", {
-                  name: state === "browser-todos" ? "Todos" : "Sessions",
-                  exact: true,
+                  name: state === "browser-todos" ? /^To-dos / : /^(?:Project|All) Sessions,/,
                 })
                 .click();
               await expect(
                 companion.getByRole(state === "browser-todos" ? "searchbox" : "region", {
-                  name: state === "browser-todos" ? "Search to-dos" : "Sessions",
-                  exact: true,
+                  name: state === "browser-todos" ? "Search to-dos" : /^(?:Project|All) Sessions$/,
                 }),
               ).toBeVisible();
             }
             if (state === "browser-compact") {
-              await page.getByRole("button", { name: "Close chat", exact: true }).click();
+              await page.getByRole("button", { name: "Close Workspace", exact: true }).click();
               await expect(
                 page.getByRole("complementary", {
                   name: "Current conversation companion",
@@ -1008,11 +1006,7 @@ export function createChatFirstNavigationScenario(
                 .toBe(true);
             }
           }
-        } else if (
-          state === "side-chat" ||
-          state === "discussion-worker" ||
-          state === "nested-subagent"
-        ) {
+        } else if (state === "side-chat" || state === "discussion-worker") {
           await tree
             .locator(`[data-session-id="${sessions[2][0]}"]`)
             .getByRole("button", { name: /^Focus restoration(?: |$)/ })
@@ -1022,9 +1016,8 @@ export function createChatFirstNavigationScenario(
             .getByRole("region", { name: "Side chats", exact: true })
             .getByRole("button", { name: "Selection-path audit", exact: true })
             .click();
-          await expect(
-            page.getByRole("complementary", { name: "Side chat", exact: true }),
-          ).toBeVisible();
+          const sideChat = page.getByRole("complementary", { name: "Side chat", exact: true });
+          await expect(sideChat).toBeVisible();
           await expect(
             page.getByText(
               "The selection-path audit discussion stays focused here, with its original parent in the breadcrumb.",
@@ -1034,7 +1027,7 @@ export function createChatFirstNavigationScenario(
           if (state === "discussion-worker") {
             const draft = page.getByRole("combobox", { name: "Reply to side chat", exact: true });
             await draft.fill(nestedReviewTrigger);
-            await page.getByRole("button", { name: "Send", exact: true }).click();
+            await sideChat.getByRole("button", { name: "Send", exact: true }).click();
             await expect(page.getByText("Reviews are running.", { exact: true })).toBeVisible({
               timeout: 30_000,
             });
@@ -1052,7 +1045,7 @@ export function createChatFirstNavigationScenario(
               .poll(async () => (await nestedRecord())?.status, { timeout: 20_000 })
               .toBe("complete");
             await draft.fill(nestedCloseTrigger);
-            await page.getByRole("button", { name: "Send", exact: true }).click();
+            await sideChat.getByRole("button", { name: "Send", exact: true }).click();
             await expect(page.getByText("Nested review closed.", { exact: true })).toBeVisible({
               timeout: 30_000,
             });
@@ -1062,9 +1055,7 @@ export function createChatFirstNavigationScenario(
             // Released subagents reopen from their delivered report's source link; the Side
             // chats menu lists only side chats since 3eebcea3.
             await (
-              await openBackgroundWork(
-                page.getByRole("complementary", { name: "Side chat", exact: true }),
-              )
+              await openBackgroundWork(sideChat)
             )
               .getByRole("region", { name: "Message from another session" })
               .filter({ hasText: nestedTask })
@@ -1076,17 +1067,6 @@ export function createChatFirstNavigationScenario(
             await expect(
               page.getByRole("navigation", { name: "Conversation identity" }),
             ).toContainText("Selection-path audit");
-          }
-          if (state === "nested-subagent") {
-            await (
-              await openBackgroundWork(
-                page.getByRole("complementary", { name: "Side chat", exact: true }),
-              )
-            )
-              .getByRole("region", { name: "Message from another session" })
-              .filter({ hasText: "Nested selection review" })
-              .getByRole("link", { name: "Open source", exact: true })
-              .click();
             await expect(
               page.locator('[data-slot="focused-secondary-conversation"]'),
             ).toBeVisible();
@@ -1097,7 +1077,12 @@ export function createChatFirstNavigationScenario(
             .getByRole("button", { name: /^UI Layout Refactor(?: |$)/ })
             .click();
           if (state === "side-chats-menu") {
-            await page.getByRole("button", { name: /^Side chats/ }).click();
+            await page
+              .getByRole("button", { name: /^Conversation options \(1 side chat\)/ })
+              .click();
+            await expect(
+              page.getByRole("region", { name: "Side chats", exact: true }),
+            ).toBeVisible();
             await settle();
             return;
           }
@@ -1154,13 +1139,14 @@ export function createChatFirstNavigationScenario(
         ["project-todos", "panel-sessions", "browser-todos", "browser-sessions"].includes(state)
       ) {
         const colors = await page.evaluate((companion) => {
-          const panel = document.querySelector(
-            companion
-              ? '[data-slot="workspace-companion-content"]'
-              : '[data-slot="workspace-navigator-surface"]',
-          )!;
+          const panel = document.querySelector('[data-slot="workspace-navigator-surface"]')!;
           const rail = document.querySelector('[data-slot="project-rail"]')!;
-          const chatSurface = document.querySelector('[data-slot="workspace-surface"]')!;
+          // Beside the Browser, the chat is a hidden tab of the panel itself.
+          const chatSurface = document.querySelector(
+            companion
+              ? '[data-slot="workspace-navigator-surface"] > .bg-background'
+              : '[data-slot="workspace-surface"]',
+          )!;
           const probe = (token: string) => {
             const node = document.createElement("div");
             node.style.backgroundColor = `var(${token})`;

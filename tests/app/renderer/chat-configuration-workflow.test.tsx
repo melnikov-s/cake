@@ -551,7 +551,7 @@ describe("Chat configuration workflow", () => {
   ])(
     "waits for a model change that repairs the session and $outcome",
     async ({ fails }: { fails: boolean }) => {
-      const change = Promise.withResolvers<void>();
+      const change = Promise.withResolvers<undefined>();
       const applyConfiguration = vi.fn<Client["sessionChats"]["applyConfiguration"]>(
         () => change.promise,
       );
@@ -587,7 +587,7 @@ describe("Chat configuration workflow", () => {
         return;
       }
       await act(async () => {
-        change.resolve();
+        change.resolve(undefined);
         applyConversationLifecycle(fixture.conversation, {
           _tag: "Runtime",
           sessionId: "first",

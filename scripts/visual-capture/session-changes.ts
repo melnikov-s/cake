@@ -7,18 +7,7 @@ import {
 export const sessionChangesScenario = {
   name: "session-changes",
   description: "Session commit badge and Changes accessory pane backed by real Git history",
-  states: [
-    "closed",
-    "open",
-    "expanded",
-    "sessions",
-    "grouped-global",
-    "todos",
-    "compare",
-    "compare-hover",
-    "compare-focus",
-    "compare-long",
-  ],
+  states: ["closed", "open", "expanded", "sessions", "grouped-global", "todos"],
   async seed(
     paths: { project: string; cakeHome: string; userData: string },
     theme: "light" | "dark",
@@ -45,6 +34,8 @@ export const sessionChangesScenario = {
           name: state === "todos" ? /^To-dos / : /^(?:Project|All) Sessions,/,
         })
         .click();
+      if (state === "todos")
+        await workspace.getByRole("button", { name: /^Show \d+ links for / }).click();
       await expect(
         workspace.getByRole("img", { name: "Contribution: +2 −2", exact: true }),
       ).toBeVisible();
@@ -132,4 +123,16 @@ export const sessionChangesScenario = {
       : state === "grouped-global"
         ? page.getByRole("complementary", { name: "Workspace", exact: true })
         : page.locator("body"),
+};
+
+/** Only an unmanaged checkout has the comparison selector: a managed worktree always compares
+ * with its recorded landing target (7244b311). */
+export const sessionChangesCompareScenario = {
+  ...sessionChangesScenario,
+  name: "session-changes-compare",
+  description: "Comparison selector of the Changes pane in an unmanaged checkout",
+  states: ["compare", "compare-hover", "compare-focus", "compare-long"],
+  async seed(paths: Parameters<typeof seedSessionChanges>[0], theme: "light" | "dark") {
+    await seedSessionChanges(paths, theme, { managed: false });
+  },
 };
