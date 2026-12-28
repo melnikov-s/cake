@@ -682,7 +682,9 @@ Cake itself published in a session whose transcript belongs to an integration, a
 messages Cake sent there by itself. A card has the tool call ID and either the question with
 its validated answer, or an artifact pointer. A message has its turn ID and its source: the
 subagent's ID, task, status, model and usage for a report, a title and link for an agent's
-update, or the Workboard entries. It has no message text or artifact payload. Pi sessions keep the same facts as custom entries
+update, the Workboard entries, or for a batch of updates where each one starts and ends in the
+message. A turn in which the agent called `messages.quiet` has a card with that call's ID. No card
+has message text or an artifact payload. Pi sessions keep the same facts as custom entries
 in Pi history and have no file here. A permanent chat has one file for each such session it has
 run on. Artifact cleanup counts these sessions and pointers as
 reachable. Permanent session deletion removes the file. A file that cannot be read is never
