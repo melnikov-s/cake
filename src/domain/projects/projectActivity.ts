@@ -4,7 +4,10 @@ import {
   cakeChatSideChatParentId,
   isCakeChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
-import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
+import {
+  CakeSessionRuntimes,
+  type LiveSession,
+} from "../../services/integrations/CakeSessionRuntimes";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import {
@@ -22,6 +25,8 @@ interface RunningWork {
   readonly sessionIds: ReadonlyArray<string>;
   /** Handles of the subagents that work. A to-do names these, not their sessions. */
   readonly subagentIds: ReadonlyArray<string>;
+  /** To-dos that the user opened in a chat, until their message is answered or removed. */
+  readonly openedTodoIds: ReadonlyArray<string>;
   /**
    * The latest event of those sessions, and of sessions whose agent left a command running. A
    * server can run for weeks, so such a command makes neither the session nor its project work.
@@ -115,14 +120,21 @@ export const runningWork = Effect.fn("Projects.runningWork")(function* () {
     projectPaths: [...projectPaths].sort(),
     sessionIds: [...sessionIds].sort(),
     subagentIds: subagentIds.sort(),
+    openedTodoIds: openedIn(live),
     ...(events.length ? { lastEventAt: Math.max(...events) } : null),
   } satisfies RunningWork;
 });
 
-/** The sessions and subagents at work right now, as to-dos name them. */
-export const workingIds = Effect.fn("Projects.workingIds")(function* () {
-  const { sessionIds, subagentIds } = yield* workingSessions();
-  return new Set([...sessionIds, ...subagentIds]);
+const openedIn = (live: ReadonlyArray<LiveSession>) =>
+  live.flatMap(({ openedTodoIds = [] }) => openedTodoIds).sort();
+
+/** The sessions and subagents at work right now, as to-dos name them, and the to-dos opened. */
+export const todoActivity = Effect.fn("Projects.todoActivity")(function* () {
+  const { live, sessionIds, subagentIds } = yield* workingSessions();
+  return {
+    working: new Set([...sessionIds, ...subagentIds]),
+    opened: new Set(openedIn(live)),
+  };
 });
 
 /** Emits once subscribed, then whenever `runningWork` may differ in more than `lastEventAt`. */
@@ -159,7 +171,8 @@ export const observeRunningWork = Effect.fn("Projects.observeRunningWork")(funct
       (left, right) =>
         sameStrings(left.projectPaths, right.projectPaths) &&
         sameStrings(left.sessionIds, right.sessionIds) &&
-        sameStrings(left.subagentIds, right.subagentIds),
+        sameStrings(left.subagentIds, right.subagentIds) &&
+        sameStrings(left.openedTodoIds, right.openedTodoIds),
     ),
   );
 });

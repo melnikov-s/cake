@@ -494,6 +494,7 @@ describe("Project Session composition observer", () => {
               runningProjectPaths: ["/other"],
               workingSessionIds: ["session"],
               workingSubagentIds: [],
+              openedTodoIds: [],
             },
           } as const).pipe(Stream.concat(Stream.never)),
       },

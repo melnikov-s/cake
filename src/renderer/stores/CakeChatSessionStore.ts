@@ -98,7 +98,7 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
     });
   }
 
-  /** Opened, but not yet moved to the back by the backend. The next one shows meanwhile. */
+  /** Opened, but not yet reported as opened by the backend. The next one shows meanwhile. */
   private openedTodoId: string | undefined;
   recommendationBusy = false;
   private pendingSideChatThreadId: string | undefined;
@@ -107,9 +107,15 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
   constructor(props: CakeChatSessionStore["props"]) {
     super(props);
     this.reaction(
+      () => this.openedTodoIds.includes(this.openedTodoId ?? ""),
+      (reported) => {
+        if (reported) this.openedTodoId = undefined;
+      },
+    );
+    this.reaction(
       () => this.lastPutOff,
-      () => {
-        this.openedTodoId = undefined;
+      (id) => {
+        if (id === this.openedTodoId) this.openedTodoId = undefined;
       },
     );
     // A new side chat is listed before its sidecar conversation is live; it
@@ -339,6 +345,10 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
     return true;
   }
 
+  private get openedTodoIds(): readonly string[] {
+    return ProjectCatalogContext.consume(this)?.openedTodoIds ?? [];
+  }
+
   private get lastPutOff() {
     return this.props.project?.()?.todoRecommendations.later.at(-1);
   }
@@ -353,7 +363,7 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
       project.todos.items,
       project.todoRecommendations,
       working,
-      this.openedTodoId,
+      new Set([...this.openedTodoIds, ...(this.openedTodoId ? [this.openedTodoId] : [])]),
     );
     return next && { ...next, asksToClose: next.skips >= SKIPS_BEFORE_ASKING };
   }
@@ -403,7 +413,7 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
         { signal: this.signal },
       );
       if (this.signal.aborted) return;
-      // Otherwise the catalog brings the new order in a moment.
+      // Otherwise the catalog reports it in a moment.
       if (!receipt || this.lastPutOff === id) this.openedTodoId = undefined;
       if (!receipt) {
         interaction.cancelResultReveal(revision);

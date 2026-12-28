@@ -95,7 +95,7 @@ export const TodoRecommendations = Schema.Struct({
       revision: Schema.optionalKey(ProjectTodo.fields.revision),
     }),
   ).check(uniqueIds),
-  /** Skipped, kept or opened, the longest ago first. These come after every other to-do. */
+  /** Skipped, kept or discussed, the longest ago first. These come after every other to-do. */
   later: Schema.Array(ProjectTodo.fields.id).check(Schema.isUnique()),
   /** How often the user skipped a to-do since they last chose to keep it. */
   skips: Schema.Record(Schema.String, Schema.Int.check(Schema.isGreaterThan(0))),
@@ -201,17 +201,18 @@ export function recommendTodos(
 
 /**
  * The one to-do to show above the message box. The user gets one path to take, so there is none
- * while Needs attention lists something. `openedId` is one they are just opening.
+ * while Needs attention lists something. `opened` has those whose discussion waits in the chat's
+ * queue or runs. They keep their place until it ran, so that removing it brings them back.
  */
 export const recommendedNext = (
   items: readonly ProjectTodo[],
   saved: TodoRecommendations,
   working: ReadonlySet<string>,
-  openedId?: string,
+  opened: ReadonlySet<string>,
 ): RecommendedTodo | undefined =>
   attentionTodos(items).length
     ? undefined
-    : recommendTodos(items, saved, working).find(({ id }) => id !== openedId);
+    : recommendTodos(items, saved, working).find(({ id }) => !opened.has(id));
 
 /** Moves a to-do behind all others. */
 export const putOff = (saved: TodoRecommendations, id: string): TodoRecommendations => ({

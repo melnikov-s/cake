@@ -435,6 +435,8 @@ export interface LiveSession {
   readonly working: boolean;
   /** Its agent left a command running, such as a test run or a server. That alone is not `working`. */
   readonly backgroundCommand?: boolean;
+  /** To-dos that the user opened in this chat, while their message waits or is being answered. */
+  readonly openedTodoIds?: readonly string[];
   /** When the session last reported anything or accepted a message, in epoch milliseconds. */
   readonly lastEventAt: number;
 }

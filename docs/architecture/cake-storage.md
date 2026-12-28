@@ -344,6 +344,9 @@ Chat, with `todos.recommend`. No other agent or background run ranks them.
 - The project saves that order, the to-dos put off and the skips. What the composer shows is derived
   from them and the to-dos by `recommendedNext`, in the backend and in every window. It is nothing
   while a to-do needs attention.
+- A to-do that the user opened is left out while its message is in the chat's queue or being
+  answered. That is read from the open chat (`LiveSession.openedTodoIds`) and not saved. The to-do
+  is put off only when that turn ends, so removing the message from the queue leaves the order as it was.
 - Each entry has the revision of the to-do that the agent judged. If the to-do has another one now,
   or the entry has none, the entry keeps its place but shows the text of the rule in
   `todo-recommendations.ts`. That rule also orders the to-dos that the agent did not rank.

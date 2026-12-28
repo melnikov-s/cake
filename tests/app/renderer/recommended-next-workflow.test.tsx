@@ -11,7 +11,12 @@ import {
   type ProjectTodoUserMutation,
 } from "../../../src/contracts/projects/project-todos";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
-import { answer, discuss, recommend } from "../../../src/domain/projects/projectTodoRecommendation";
+import {
+  answer,
+  discuss,
+  discussed,
+  recommend,
+} from "../../../src/domain/projects/projectTodoRecommendation";
 import * as projectTodos from "../../../src/domain/projects/projectTodos";
 import { observeCatalog } from "../../../src/domain/projects/projects";
 import { CakeChatComposerHeader } from "../../../src/renderer/components/cake-chat-composer-header";
@@ -44,9 +49,20 @@ type LiveSessions = Effect.Success<ReturnType<CakeSessionRuntimes["Service"]["li
 
 /** Cake's real to-dos and recommendations, with nothing but the agents faked. */
 async function backend(items: ProjectTodo[]) {
-  const submit = vi.fn<Submit>((input) => Effect.succeed(input.turnId));
   let live: LiveSessions = [];
   const liveChanges = Effect.runSync(PubSub.unbounded<void>());
+  /** The to-dos whose message the busy chat has in its queue. */
+  let queued: readonly string[] = [];
+  const queue = (todoIds: readonly string[]) => {
+    queued = todoIds;
+    Effect.runSync(PubSub.publish(liveChanges, undefined));
+  };
+  const accept: Submit = (input) =>
+    Effect.sync(() => {
+      if (input.internal?._tag === "RecommendedTodo") queue([...queued, input.internal.todoId]);
+      return input.turnId;
+    });
+  const submit = vi.fn<Submit>(accept);
   const runtime = ManagedRuntime.make(
     Layer.mergeAll(
       linkedSessionLayer(),
@@ -56,7 +72,17 @@ async function backend(items: ProjectTodo[]) {
         // SAFETY: opening a recommendation only sends one message through the handle.
         acquireSession: () =>
           Effect.succeed({ profile: "CakeChatSession", submit } as unknown as CakeSessionHandle),
-        liveSessions: () => Effect.sync(() => live),
+        liveSessions: () =>
+          Effect.sync(() => [
+            ...live,
+            {
+              sessionId: chat,
+              workingDirectory: scope,
+              working: false,
+              lastEventAt: 0,
+              openedTodoIds: queued,
+            },
+          ]),
         liveSessionChanges: () =>
           Stream.concat(Stream.succeed(undefined), Stream.fromPubSub(liveChanges)),
       }),
@@ -128,8 +154,16 @@ async function backend(items: ProjectTodo[]) {
   };
   return {
     submit,
+    accept,
     openWindow,
     run: runtime.runPromise,
+    /** The user removes everything from the queue. */
+    clearQueue: () => queue([]),
+    /** The chat's agent answers what waits. */
+    runQueue: async () => {
+      for (const todoId of queued) await runtime.runPromise(discussed(scope, todoId));
+      queue([]);
+    },
     change: (mutation: ProjectTodoUserMutation) =>
       runtime.runPromise(projectTodos.mutateUser(scope, mutation)),
     working: (...sessionIds: string[]) => {
@@ -427,6 +461,52 @@ it("takes the order of the chat's agent, also while Needs attention hides it", a
   await window.shows("You asked for it. Try the new search.");
 });
 
+it("brings back what the user removes from the queue, in every window, until it ran", async () => {
+  const cake = await backend([todo(11, "Icons"), todo(12, "Search"), todo(13, "Build")]);
+  const first = await cake.openWindow();
+  const second = await cake.openWindow();
+  const both = async (text: string) => {
+    await first.shows(text);
+    await second.shows(text);
+  };
+  const saved = () => first.fixture.models.projects.find(scope)?.todoRecommendations;
+  const items = [{ id: id(12), reason: "You asked for it.", nextStep: "Try the new search." }];
+  await act(() => cake.run(recommend(scope, { items })));
+  const pick = "SearchYou asked for it. Try the new search.";
+  await both(pick);
+
+  await first.press("Recommended next: Search");
+  await both("Icons");
+  // A window opened now, as after a restart, hears of the queue too.
+  const third = await cake.openWindow();
+  await third.shows("Icons");
+  await second.press("Recommended next: Icons");
+  await both("Build");
+  cake.clearQueue();
+  await both(pick);
+  await third.shows(pick);
+  expect(saved()).toMatchObject({ later: [], skips: {} });
+
+  // X in the pill skips it, also after that.
+  await first.press("Skip for now");
+  await both("Icons");
+  expect(saved()).toMatchObject({ later: [id(12)], skips: { [id(12)]: 1 } });
+
+  await second.press("Recommended next: Icons");
+  await both("Build");
+  await act(() => cake.runQueue());
+  await waitFor(() => expect(saved()?.later).toEqual([id(12), id(11)]));
+  await both("Build");
+  expect(saved()?.skips).toEqual({ [id(12)]: 1 });
+
+  // Closed while its message waited, so there is nothing to bring back.
+  await first.press("Recommended next: Build");
+  await both("Search");
+  await cake.change({ _tag: "SetState", id: id(13), expectedRevision: 0, state: "done" });
+  cake.clearQueue();
+  await both("Search");
+});
+
 it("opens one discussion, shows the next at once and leaves the draft alone", async () => {
   const cake = await backend([todo(11, "Icons"), todo(12, "Search")]);
   const window = await cake.openWindow();
@@ -442,7 +522,7 @@ it("opens one discussion, shows the next at once and leaves the draft alone", as
   // The chat takes a moment to accept the message.
   const accepted = Promise.withResolvers<void>();
   cake.submit.mockImplementationOnce((input) =>
-    Effect.promise(() => accepted.promise).pipe(Effect.as(input.turnId)),
+    Effect.promise(() => accepted.promise).pipe(Effect.andThen(cake.accept(input))),
   );
   const open = window.ui.getByRole("button", { name: "Recommended next: Icons" });
   await waitFor(() => expect(open.ariaDisabled).not.toBe("true"));

@@ -24,7 +24,7 @@ import { toJsonValue } from "../../utils/to-json-value";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { withDeliveryDeadline, withSendDeadline } from "../conversations/deliveryDeadlines";
 import { lookup } from "../project-sessions/projectSessionMetadata";
-import { workingIds } from "./projectActivity";
+import { todoActivity } from "./projectActivity";
 
 const fail = (operation: string) => (message: string) => new ProjectError({ operation, message });
 
@@ -66,18 +66,20 @@ const reorder = Effect.fn("TodoRecommendation.reorder")(function* <
 });
 
 const inputs = Effect.fnUntraced(function* (scope: string) {
-  const working = yield* workingIds();
+  const { working, opened } = yield* todoActivity();
   const project = projectAt((yield* ApplicationState).snapshot(), scope);
   return [
     project?.todos?.items ?? [],
     project?.todoRecommendations ?? emptyTodoRecommendations(),
     working,
+    opened,
   ] as const;
 });
 
 /** Every to-do the user could act on, in order, also while Needs attention hides them. */
 export const recommended = Effect.fn("TodoRecommendation.recommended")(function* (scope: string) {
-  return recommendTodos(...(yield* inputs(scope)));
+  const [items, saved, working] = yield* inputs(scope);
+  return recommendTodos(items, saved, working);
 });
 
 /** What the composer of this project's chat recommends now. */
@@ -135,7 +137,8 @@ export const recommend = Effect.fn("TodoRecommendation.recommend")(function* (
           );
     });
   const now = yield* inputs(scope);
-  const all = recommendTodos(...now);
+  const [todos, saved, working] = now;
+  const all = recommendTodos(todos, saved, working);
   return {
     shown: recommendedNext(...now)?.id ?? null,
     order: yield* Effect.forEach(
@@ -175,6 +178,18 @@ export const answer = Effect.fn("TodoRecommendation.answer")(function* (
   );
 });
 
+/** The chat's agent has answered a message that `discuss` sent. One that never ran changes nothing,
+ * so the user finds the to-do where it was. */
+export const discussed = Effect.fn("TodoRecommendation.discussed")((scope: string, id: string) =>
+  reorder(scope, (saved, { todos }) =>
+    Effect.succeed(
+      todos?.items.some((item) => item.id === id && item.state === "open")
+        ? putOff(saved, id)
+        : saved,
+    ),
+  ),
+);
+
 const noResponse = () =>
   fail("discussRecommendation")(
     "Project Chat did not respond. Check the chat before trying again.",
@@ -207,7 +222,12 @@ const discussionText = ({ item, reason, nextStep }: RecommendedTodo) =>
 /** Opens a discussion, not a to-do view or an attention/report admission. */
 export const discuss = Effect.fn("TodoRecommendation.discuss")(
   function* (scope: string, id: string) {
-    const current = Effect.map(recommended(scope), (all) => all.find((todo) => todo.id === id));
+    const current = Effect.map(inputs(scope), ([items, saved, working, opened]) =>
+      // Another window may have opened it just now.
+      opened.has(id)
+        ? undefined
+        : recommendTodos(items, saved, working).find((todo) => todo.id === id),
+    );
     if (!(yield* current)) return null;
     const sessionId = projectChatSessionId(scope);
     const handle = yield* (yield* CakeSessionRuntimes).acquireSession(sessionId).pipe(deadline);
@@ -232,8 +252,6 @@ export const discuss = Effect.fn("TodoRecommendation.discuss")(
       },
     });
     yield* withSendDeadline(handle, { sessionId, turnId }, send, () => Effect.fail(noResponse()));
-    // It counts as opened even when it has to wait in the queue. The to-do itself is unchanged.
-    yield* reorder(scope, (saved) => Effect.succeed(putOff(saved, id)));
     return { turnId };
   },
   (effect) =>

@@ -216,6 +216,8 @@ export interface CakeSessionRuntimeOptions {
   cakeChatSystemPrompt?(scope?: "side-chat", options?: { readonly fixed: true }): string;
   /** What the composer of a Project Chat recommends right now. */
   recommendedTodo?(signal: AbortSignal): Promise<RecommendedTodo | undefined>;
+  /** The chat's agent has answered the user's opening of a recommended to-do. */
+  onRecommendedTodoOpened?(todoId: string): Promise<void>;
   /** Called only for input a session has read, never for queued rows. */
   onCakeChatInputConsumed?(text: string, signal: AbortSignal): Promise<void>;
   cakeChatPreferences?: () => Pick<CakeChatPreferences, "instructions" | "contextLimitTokens">;

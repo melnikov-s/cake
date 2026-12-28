@@ -7,6 +7,7 @@ import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLoc
 import {
   answer,
   discuss,
+  discussed,
   recommend,
   recommended,
 } from "../../../src/domain/projects/projectTodoRecommendation";
@@ -108,8 +109,8 @@ it.effect.each([
       }
       if (result._tag === "Failure") return yield* result.failure;
       const receipt = result.success;
-      expect((yield* next)?.id).toBe(other.id);
       if (change === "completed task" || change === "snoozed task") {
+        expect((yield* next)?.id).toBe(other.id);
         expect(receipt).toBeNull();
         expect(submits).toEqual([]);
         return;
@@ -136,6 +137,9 @@ it.effect.each([
         expect(message?.text).toContain("A release candidate is available");
         expect(message?.text).not.toContain("Old status");
       }
+      // Accepted, but not answered yet: it could still be removed from the queue.
+      expect((yield* next)?.id).toBe(item.id);
+      yield* discussed(scope, item.id);
       // The opened one comes back after the others.
       expect((yield* recommended(scope)).map(({ id }) => id)).toEqual([other.id, item.id]);
     }).pipe(Effect.provide(chat));

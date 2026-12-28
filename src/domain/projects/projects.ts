@@ -588,16 +588,19 @@ export const observeCatalog = Effect.fn("Projects.observeCatalog")(function* () 
     ),
   );
   const activity = (yield* observeRunningWork()).pipe(
-    Stream.map(({ projectPaths, sessionIds, subagentIds }): ProjectCatalogUpdate => ({
-      _tag: "Event",
-      revision: 0,
-      event: {
-        _tag: "ActivityChanged",
-        runningProjectPaths: projectPaths,
-        workingSessionIds: sessionIds,
-        workingSubagentIds: subagentIds,
-      },
-    })),
+    Stream.map(
+      ({ projectPaths, sessionIds, subagentIds, openedTodoIds }): ProjectCatalogUpdate => ({
+        _tag: "Event",
+        revision: 0,
+        event: {
+          _tag: "ActivityChanged",
+          runningProjectPaths: projectPaths,
+          workingSessionIds: sessionIds,
+          workingSubagentIds: subagentIds,
+          openedTodoIds,
+        },
+      }),
+    ),
   );
   return Stream.merge(registration, activity);
 });

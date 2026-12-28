@@ -233,6 +233,7 @@ it("shows unselected-project activity from the project catalog without discoveri
         runningProjectPaths: ["/other"],
         workingSessionIds: [],
         workingSubagentIds: [],
+        openedTodoIds: [],
       },
     }),
   );
@@ -253,6 +254,7 @@ it("shows unselected-project activity from the project catalog without discoveri
         runningProjectPaths: [],
         workingSessionIds: [],
         workingSubagentIds: [],
+        openedTodoIds: [],
       },
     }),
   );
@@ -313,6 +315,7 @@ it("shows a subagent's work on its project and its recent session, until it ends
           runningProjectPaths,
           workingSessionIds,
           workingSubagentIds: [],
+          openedTodoIds: [],
         },
       }),
     );

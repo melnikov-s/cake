@@ -39,7 +39,11 @@ import { projectChatAutoMergePrompt } from "../worktrees/autoMergeHandoff";
 import * as projects from "../projects/projects";
 import * as projectTodoAssociations from "../projects/projectTodoAssociations";
 import * as projectTodos from "../projects/projectTodos";
-import { composerRecommendation, recommend } from "../projects/projectTodoRecommendation";
+import {
+  composerRecommendation,
+  discussed,
+  recommend,
+} from "../projects/projectTodoRecommendation";
 import {
   CAKE_CHAT_TODO_SCOPE,
   emptyProjectTodos,
@@ -738,6 +742,8 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
         ? {
             recommendedTodo: (signal: AbortSignal) =>
               run(composerRecommendation(owningProjectChat.path), { signal }),
+            onRecommendedTodoOpened: (todoId: string) =>
+              run(discussed(owningProjectChat.path, todoId)),
           }
         : null),
       sessionReferences: {

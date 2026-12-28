@@ -14,6 +14,8 @@ const ProjectCatalogEvent = Schema.TaggedUnion({
     workingSessionIds: Schema.Array(Schema.String),
     /** Handles of the subagents at work. */
     workingSubagentIds: Schema.Array(Schema.String),
+    /** To-dos opened in a chat whose message waits in its queue or is being answered. */
+    openedTodoIds: Schema.Array(Schema.String),
   },
 });
 

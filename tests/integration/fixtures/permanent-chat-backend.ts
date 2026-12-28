@@ -50,6 +50,7 @@ import * as sessionChats from "../../../src/domain/conversations/sessionChats";
 import * as scheduledMessages from "../../../src/domain/scheduled-messages/scheduledMessages";
 import { convertTopic } from "../../../src/domain/projects/projectChatTopic";
 import * as projectTodoAttention from "../../../src/domain/projects/projectTodoAttention";
+import * as todoRecommendation from "../../../src/domain/projects/projectTodoRecommendation";
 import * as projectTodos from "../../../src/domain/projects/projectTodos";
 import { createProjectChatScrollNavigator } from "../../../src/renderer/lib/project-chat-scroll-navigator";
 import { chatSections } from "../../../src/renderer/lib/transcript-task-sections";
@@ -2596,6 +2597,179 @@ const opensTodos = Effect.fn("Test.opensTodos")(function* (configuration: typeof
   openedRows(live.filter(isNotBatch));
   step("opened to-dos");
 });
+const loginId = "00000000-0000-4000-8000-0000000000b1";
+const changelogId = "00000000-0000-4000-8000-0000000000b2";
+const todoById = (id: string) => projectTodos.read(project, id);
+/** What the composer recommends in every window: the to-do, why, and how often it was skipped. */
+const recommendedNow = todoRecommendation
+  .composerRecommendation(project)
+  .pipe(Effect.map((next) => next && [next.item.title, next.reason, next.skips]));
+const loginFirst = ["Fix the login page", "Users can't sign in.", 0];
+const changelogNext = Effect.map(recommendedNow, (next) => next?.[0] === "Write the changelog");
+const putOffIds = Effect.map(
+  ApplicationState,
+  (state) =>
+    state.snapshot().projects.find(({ path }) => path === project)?.todoRecommendations?.later ??
+    [],
+);
+/** The user removes this one from the queue. */
+const removeQueued = Effect.fn("Test.removeQueued")(function* (chat: CakeSessionHandle) {
+  const [item, ...others] = (yield* chat.pendingMessages()).items;
+  assert.ok(item?.partId && !others.length);
+  yield* sessionChats.removeQueuedMessage({ sessionId: chatId }, item.partId);
+});
+const setAttention = Effect.fn("Test.setAttention")(function* (
+  id: string,
+  needsAttention: boolean,
+) {
+  const { revision: expectedRevision } = yield* todoById(id);
+  yield* projectTodos.mutateUser(project, {
+    _tag: "SetAttention",
+    id,
+    expectedRevision,
+    needsAttention,
+    ...(needsAttention ? { attentionReason } : null),
+  });
+  return (yield* todoById(id)).revision;
+});
+const needsAttention = (id: string) =>
+  Effect.map(todoById(id), (item) => item.needsAttention === true);
+
+/** What the user opens while the chat is busy counts only once the agent has read it. */
+const removesOpenedTodos = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const application = yield* ApplicationState;
+  yield* application.transact((state) =>
+    Effect.succeed({
+      ...state,
+      projects: state.projects.map((item) => ({
+        ...item,
+        todos: {
+          ...emptyProjectTodos(),
+          ...item.todos,
+          items: [...(item.todos?.items ?? []), todo(changelogId, "Write the changelog")],
+        },
+      })),
+    }),
+  );
+  yield* todoRecommendation.recommend(project, {
+    items: [{ id: loginId, reason: "Users can't sign in.", nextStep: "Try the new page." }],
+  });
+  yield* send(chat, "Hello there");
+  yield* holding(chat, "Start something slow");
+
+  const open = todoRecommendation.discuss(project, loginId);
+  const opened = Effect.gen(function* () {
+    assert.deepEqual(yield* recommendedNow, loginFirst);
+    assert.ok(yield* open);
+    assert.ok(yield* changelogNext);
+    assert.deepEqual(yield* putOffIds, []);
+  });
+  yield* opened;
+  // A second window that still shows it.
+  assert.equal(yield* open, null);
+  yield* removeQueued(chat);
+  yield* opened;
+  yield* sessionChats.clearQueue({ sessionId: chatId });
+  yield* opened;
+  // The agent was given it, but has not read it.
+  const [steered] = (yield* chat.pendingMessages()).items;
+  assert.ok(steered?.partId);
+  yield* sessionChats.steerQueuedMessage({ sessionId: chatId }, steered.partId);
+  assert.ok(yield* changelogNext);
+  yield* removeQueued(chat);
+  yield* until("it is back", recommendedNow, (next) => next?.[0] === "Fix the login page");
+  assert.deepEqual(yield* recommendedNow, loginFirst);
+  assert.deepEqual(yield* putOffIds, []);
+  step("a recommended to-do removed from the queue");
+
+  // It changed while it waited, so the agent's reason is outdated.
+  assert.ok(yield* open);
+  yield* projectTodos.update(project, {
+    id: loginId,
+    expectedRevision: (yield* todoById(loginId)).revision,
+    description: "The new page works.",
+  });
+  yield* removeQueued(chat);
+  assert.notEqual((yield* recommendedNow)?.[1], loginFirst[1]);
+  yield* todoRecommendation.recommend(project, {
+    items: [{ id: loginId, reason: "Users can't sign in.", nextStep: "Try the new page." }],
+  });
+
+  const activate = Effect.gen(function* () {
+    const { revision } = yield* todoById(changelogId);
+    yield* projectTodoAttention.activate(project, changelogId, revision);
+    assert.equal(yield* needsAttention(changelogId), false);
+  });
+  yield* setAttention(changelogId, true);
+  yield* activate;
+  yield* removeQueued(chat);
+  assert.equal(yield* needsAttention(changelogId), true);
+  yield* activate;
+  yield* sessionChats.clearQueue({ sessionId: chatId });
+  assert.equal(yield* needsAttention(changelogId), true);
+  // X on the request itself.
+  yield* setAttention(changelogId, false);
+  yield* projectTodoAttention.runQueuedPass();
+  assert.equal(yield* needsAttention(changelogId), false);
+  step("a request removed from the queue");
+
+  // Both wait when Cake quits.
+  yield* setAttention(changelogId, true);
+  yield* activate;
+  assert.deepEqual(yield* recommendedNow, loginFirst);
+  assert.ok(yield* open);
+  assert.equal(yield* recommendedNow, undefined);
+});
+const removesOpenedTodosAfterRestart = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const pending = Effect.map(chat.pendingMessages(), ({ items }) => items);
+  assert.equal((yield* pending).length, 2);
+  assert.equal(yield* recommendedNow, undefined);
+  assert.deepEqual(yield* putOffIds, []);
+  yield* sessionChats.clearQueue({ sessionId: chatId });
+  assert.equal(yield* needsAttention(changelogId), true);
+  yield* setAttention(changelogId, false);
+  assert.deepEqual(yield* recommendedNow, loginFirst);
+  step("both removed after a restart");
+
+  // Its session can't start. Until then nobody has read it.
+  shortenLimits();
+  yield* setAttention(changelogId, true);
+  yield* projectTodoAttention.activate(
+    project,
+    changelogId,
+    (yield* todoById(changelogId)).revision,
+  );
+  fake.set({ startsAfter: 60_000 });
+  yield* chat.applyConfiguration(choose(claude));
+  server.release();
+  yield* until("paused", chat.snapshot(), ({ queuePaused }) => queuePaused === true, 20);
+  assert.equal(yield* needsAttention(changelogId), false);
+  yield* removeQueued(chat);
+  assert.equal(yield* needsAttention(changelogId), true);
+  yield* setAttention(changelogId, false);
+  fake.set({});
+  yield* chat.applyConfiguration(choose(first));
+  yield* chat.setQueuePaused(false);
+  step("a request whose message could not start");
+
+  yield* holding(chat, "Once more");
+  yield* todoRecommendation.discuss(project, loginId);
+  yield* setAttention(changelogId, true);
+  yield* projectTodoAttention.activate(
+    project,
+    changelogId,
+    (yield* todoById(changelogId)).revision,
+  );
+  server.release();
+  yield* idle;
+  yield* until("it counts as opened", putOffIds, (ids) => ids.length > 0);
+  assert.deepEqual(yield* putOffIds, [loginId]);
+  assert.equal(yield* needsAttention(changelogId), false);
+  assert.ok(yield* changelogNext);
+  step("both answered");
+});
 /** Batched updates are inspectable context, not a message. */
 const isNotBatch = (part: UiPart) =>
   !(part.kind === "context" && part.title === "Cake · batched updates");
@@ -4660,6 +4834,8 @@ type Needs = Effect.Services<
   | ReturnType<typeof instructionsSurviveRestart>
   | typeof slowClaude
   | ReturnType<typeof opensTodos>
+  | typeof removesOpenedTodos
+  | typeof removesOpenedTodosAfterRestart
   | ReturnType<typeof receivesReports>
   | typeof recallsMemory
   | typeof forkedWork
@@ -4798,6 +4974,12 @@ try {
     db.exec("UPDATE turn_subjects SET opened_todo = NULL");
     db.close();
     await backend(opensOlderTodos);
+  } else if (process.env.CAKE_TEST_PART === "removed to-dos") {
+    await backend(removesOpenedTodos);
+    server.release();
+    // The reply that ran goes on after the restart, so the queue still waits.
+    script.push({ hold: true, reply: "" });
+    await backend(removesOpenedTodosAfterRestart);
   } else if (process.env.CAKE_TEST_PART === "reports on Pi") {
     await backend(receivesReports(first));
     await backend(receivedReportsAfterRestart);

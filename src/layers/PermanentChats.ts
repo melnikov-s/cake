@@ -324,7 +324,15 @@ export const PermanentChatsLive = Layer.effect(
           id: "pi",
           name: "Permanent chat",
           capabilities,
-          open: async ({ emit }) => {
+          open: async ({ emit: report }) => {
+            let openedTodoIds: readonly string[] = [];
+            const emit: typeof report = (event) => {
+              report(event);
+              const now = running?.openedTodoIds() ?? [];
+              if (now.join() === openedTodoIds.join()) return;
+              openedTodoIds = now;
+              work.notify();
+            };
             running = await runInOperationWith(context)(
               permanentChat
                 .open({
@@ -689,13 +697,14 @@ export const PermanentChatsLive = Layer.effect(
               ...items.filter(
                 ({ sessionId }) => !open.some(({ active }) => active.sourceIds.has(sessionId)),
               ),
-              ...open.map(({ chat, options, opened }) => ({
+              ...open.map(({ chat, options, opened, active }) => ({
                 sessionId: chat.address,
                 workingDirectory: chat.workingDirectory,
                 ...(options.ownerSessionId === undefined
                   ? null
                   : { ownerSessionId: options.ownerSessionId }),
                 ...opened.work(),
+                openedTodoIds: active.openedTodoIds(),
               })),
             ];
           }),

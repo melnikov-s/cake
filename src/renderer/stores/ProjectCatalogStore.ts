@@ -24,6 +24,10 @@ export class ProjectCatalogStore extends Store<{
     return new Set([...workingSessionIds, ...workingSubagentIds]);
   }
 
+  get openedTodoIds(): readonly string[] {
+    return this.props.model.openedTodoIds;
+  }
+
   /** The registered Project that owns a directory, such as a managed worktree. */
   owning(workingDirectory: string) {
     return this.find(this.props.sessions.projectPathFor(workingDirectory));

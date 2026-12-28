@@ -32,7 +32,9 @@ The composer shows the user one path to take. While any to-do of the chat needs 
 
 Hiding the recommendation is not a skip. The order stays, and the recommendation returns when nothing needs attention.
 
-Order: items the user skipped twice, then what the chat's agent ranked, then Cake's rule (all linked work ended and nothing remains, then the oldest). Skipped, kept and opened items go behind all others.
+Order: items the user skipped twice, then what the chat's agent ranked, then Cake's rule (all linked work ended and nothing remains, then the oldest). Skipped, kept and discussed items go behind all others.
+
+Opening counts once you have answered it. While its message waits in the queue or is being answered, the to-do is not recommended. If the user removes that message from the queue, the to-do returns to its place in the order. A Needs attention request opened and then removed from the queue needs attention again, behind the others.
 
 You set the order with `todos.recommend {items: [{id, reason, nextStep}], replace?}`, best first, at most 10. The items go before the current order, or take its place with `replace: true`. They must be open and not snoozed. It edits no to-do, notifies nobody and starts no work. With `{}` it only reads.
 

@@ -268,19 +268,18 @@ const originalInput = ({ metadata, attachments, ...input }: IntegrationInput) =>
 const decodeInternal = Schema.decodeUnknownOption(
   Schema.Struct({ internal: Schema.optionalKey(InternalInput) }),
 );
+const internalOf = ({ metadata = {} }: IntegrationInput) =>
+  Option.getOrUndefined(decodeInternal(metadata))?.internal;
 /** The user wrote it or opened it. Reports, other chats and schedules wait behind these. */
-const isFromUser = ({ text, metadata = {} }: IntegrationInput) => {
-  const internal = Option.getOrUndefined(decodeInternal(metadata))?.internal;
-  return isOpenedTodo(internal) || isTopicHumanInput(text, internal);
+const isFromUser = (input: IntegrationInput) => {
+  const internal = internalOf(input);
+  return isOpenedTodo(internal) || isTopicHumanInput(input.text, internal);
 };
 const wantsResume = (input: IntegrationInput) => input.metadata?.resumeQueue === true;
 /** The reminders sent with a message repeat its old text. What the user said first stays. */
 const withText = (input: IntegrationInput, text: string): IntegrationInput => {
   const { metadata } = input;
-  const internal = cleanedInput(
-    text,
-    originalInputOf(Option.getOrUndefined(decodeInternal(metadata ?? {}))?.internal),
-  );
+  const internal = cleanedInput(text, originalInputOf(internalOf(input)));
   return {
     ...Struct.omit(input, ["displayText", "metadata"]),
     text,
@@ -370,6 +369,26 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   /** Why the next message could not start. The queue stays paused until the user acts. */
   let problem: string | undefined;
   const running = new Map<string, RunningTurn>();
+  /** On its way to a session, which may still have to start. */
+  let starting: { readonly input: IntegrationInput; readonly waited: boolean } | undefined;
+  const whileStarting = <A, E, R>(
+    input: IntegrationInput,
+    waited: boolean,
+    effect: Effect.Effect<A, E, R>,
+  ) =>
+    Effect.suspend(() => {
+      starting = { input, waited };
+      return effect;
+    }).pipe(Effect.ensuring(Effect.sync(() => (starting = undefined))));
+  /** To-dos that the user opened here and whose message waits or is being answered. */
+  const openedTodoIds = () => {
+    const waiting = [...queue, ...(starting ? [starting.input] : [])].map(internalOf);
+    const answering = [...running.values()].map(({ opened }) => opened);
+    const ids = [...waiting, ...answering].flatMap((internal) =>
+      isOpenedTodo(internal) ? [internal.todoId] : [],
+    );
+    return [...new Set(ids)].sort();
+  };
   /** The reply that runs was started by a report, another agent or a schedule. */
   const worksInBackground = () => {
     const turns = [...running.values()];
@@ -1170,8 +1189,14 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     item: IntegrationInput,
     waited: boolean,
   ) {
-    if (!(yield* hasReceived(item.turnId))) yield* prepare(item.turnId, waited);
-    yield* give(item, false);
+    yield* whileStarting(
+      item,
+      waited,
+      Effect.gen(function* () {
+        if (!(yield* hasReceived(item.turnId))) yield* prepare(item.turnId, waited);
+        yield* give(item, false);
+      }),
+    );
   });
 
   /** An accepted turn settles just before its session stops streaming. */
@@ -1419,6 +1444,14 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     const owner = current;
     const turn = running.get(turnId);
     if (!owner || !turn || owner.source.sessionId !== event.sessionId) return;
+    // Not before: until the agent has read it, the message can go back to the queue and be removed.
+    const { opened } = turn;
+    if (opened?._tag === "RecommendedTodo" && !withdrawn.has(turnId))
+      yield* Effect.tryPromise(async () => runtime.onRecommendedTodoOpened?.(opened.todoId)).pipe(
+        Effect.catch((cause) =>
+          Effect.logError("Could not save that a recommended to-do was opened", cause),
+        ),
+      );
     const moves = outcome === "complete" && continuing?.open.has(turnId) === true;
     const saved = yield* saveOutcome(
       owner,
@@ -1631,6 +1664,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   ): Effect.fn.Return<InputReceipt | undefined, unknown> {
     if (withdrawn.has(turnId)) return "canceled";
     if (queue.some((item) => item.turnId === turnId)) return "pending";
+    // It goes back to the queue if its session can't start.
+    if (starting?.waited && starting.input.turnId === turnId) return "pending";
     return yield* current?.handle.inputReceipt?.(turnId) ?? Effect.succeed(undefined);
   });
 
@@ -1744,7 +1779,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
               const item = take(turnId);
               const run =
                 running.size > 0 && !continuing
-                  ? give({ ...item, delivery: "steer" }, true)
+                  ? whileStarting(item, true, give({ ...item, delivery: "steer" }, true))
                   : begin(item, true);
               yield* run.pipe(Effect.onError(() => Effect.sync(() => queue.unshift(item))));
             }),
@@ -1814,6 +1849,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     current: () => current?.handle,
     sendStep: () => opening.current() ?? current?.handle.sendStep?.(),
     executing: (): readonly string[] => [...running.keys()],
+    openedTodoIds,
     /** The user spoke the message that is running. */
     voice: () =>
       [...running.values()].some(({ input }) => {
