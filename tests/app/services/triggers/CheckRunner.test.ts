@@ -28,6 +28,12 @@ const background = Effect.tryPromise(async () => {
   if (!pid) throw new Error("Not written yet");
   return pid;
 }).pipe(Effect.retry(Schedule.spaced("10 millis")), Effect.timeout("5 seconds"));
+/** A killed process still has its ID until the system has cleaned it up. `leaves` runs far longer. */
+const ended = (pid: number) =>
+  Effect.sync(() => !isRunning(pid)).pipe(
+    Effect.repeat({ until: (gone) => gone, schedule: Schedule.spaced("10 millis") }),
+    Effect.timeout("5 seconds"),
+  );
 const leaves = "sleep 300 & echo $! > pid";
 
 it.live("tells output, no output and a failure apart", () =>
@@ -52,7 +58,7 @@ it.live("keeps only the start of a long output, and lets the script end", () =>
 it.live("ends what a finished script left running", () =>
   Effect.gen(function* () {
     expect(yield* run(`${leaves}; echo done`)).toEqual({ status: "output", output: "done" });
-    expect(isRunning(yield* background)).toBe(false);
+    yield* ended(yield* background);
   }).pipe(Effect.provide(CheckRunner.layer)),
 );
 
@@ -62,7 +68,7 @@ it.live("ends everything when it is canceled, also what ignores a polite request
     const pid = yield* background;
     expect(isRunning(pid)).toBe(true);
     yield* Fiber.interrupt(running);
-    expect(isRunning(pid)).toBe(false);
+    yield* ended(pid);
   }).pipe(Effect.provide(CheckRunner.layer)),
 );
 
@@ -72,6 +78,6 @@ it.effect("stops a script after a minute", () =>
     const pid = yield* background.pipe(TestClock.withLive);
     yield* TestClock.adjust("60 seconds");
     expect(yield* Fiber.join(running)).toMatchObject({ status: "failed" });
-    expect(isRunning(pid)).toBe(false);
+    yield* ended(pid).pipe(TestClock.withLive);
   }).pipe(Effect.provide(CheckRunner.layer)),
 );
