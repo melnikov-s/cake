@@ -89,8 +89,8 @@ function commit(
   const { completion, snoozedUntil, ...rest } = item;
   const next = { ...rest, ...changes, revision: item.revision + 1 };
   if (next.remainingWork === undefined || next.state === "done") delete next.remainingWork;
-  // Completion and reopening never carry an active request into the new lifecycle state.
-  if (next.state === "done" || item.state === "done") next.needsAttention = false;
+  // Completion clears the request, so reopening has none unless this same commit makes one.
+  if (next.state === "done") next.needsAttention = false;
   // New required work or completion ends an explicit reopen hold.
   const linked = new Set(projectTodoSessionIds(item));
   if (
@@ -729,8 +729,12 @@ export const updateMany = Effect.fn("ProjectTodos.updateMany")(function* (
           if (deadline <= DateTime.formatIso(yield* DateTime.now))
             return yield* error("Snooze deadline must be in the future");
         }
-        const attentionReason = input.attentionReason ?? item.attentionReason;
-        const attentionRequestId = input.attentionRequestId ?? item.attentionRequestId;
+        // A done to-do cannot show a request. Saving its identity anyway would make the same
+        // request look dismissed once the to-do is open.
+        const request: Partial<ProjectTodoUpdate> =
+          input.needsAttention === true && (input.state ?? item.state) === "done" ? {} : input;
+        const attentionReason = request.attentionReason ?? item.attentionReason;
+        const attentionRequestId = request.attentionRequestId ?? item.attentionRequestId;
         // Identity, not display copy, distinguishes explicit requests. Older requests keep
         // the reason-based guard until a caller supplies their first stable identity.
         const sameRequest = attentionRequestId
@@ -739,9 +743,9 @@ export const updateMany = Effect.fn("ProjectTodos.updateMany")(function* (
         const repeatedDismissal =
           !user && !item.needsAttention && Boolean(item.attentionReason) && sameRequest;
         const needsAttention =
-          input.needsAttention === true && repeatedDismissal
+          request.needsAttention === true && repeatedDismissal
             ? false
-            : (input.needsAttention ?? item.needsAttention ?? false);
+            : (request.needsAttention ?? item.needsAttention ?? false);
         if (needsAttention && !attentionReason)
           return yield* error("Needs attention requires an attention reason");
         const remainingWork =

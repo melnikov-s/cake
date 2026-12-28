@@ -250,6 +250,7 @@ it.effect(
         attentionReason: "Review the change before merging",
       });
       expect(projectTodoCategory(item)).toBe("done");
+      expect(item.attentionReason).toBe("Choose sidebar or tabs");
       item = yield* todos.update(scope, {
         id: item.id,
         expectedRevision: item.revision,
@@ -257,7 +258,7 @@ it.effect(
         needsAttention: true,
       });
       expect(projectTodoCategory(item)).toBe("active");
-      expect(item.attentionReason).toBe("Review the change before merging");
+      expect(item.attentionReason).toBe("Choose sidebar or tabs");
       item = (yield* todos.mutateUser(scope, {
         _tag: "SetAttention",
         id: item.id,

@@ -47,6 +47,7 @@ import {
   emptyProjectTodos,
   projectTodoBaseline,
   type ProjectTodoControl,
+  type ProjectTodoUpdate,
 } from "../../../src/contracts/projects/project-todos";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
@@ -1859,6 +1860,125 @@ it.effect(
       const prepared = yield* todos.prepareForChat(CAKE_CHAT_SESSION_ID, "Continue");
       expect(prepared.text.startsWith("<system-reminder>\nCake Chat user changes.")).toBe(true);
       expect(splitProjectTodoReminder(prepared.text).text).toBe("Continue");
+    }).pipe(Effect.provide(f.layer));
+  },
+);
+
+it.effect.each(["todos.update", "todos.update-many"] as const)(
+  "%s never drops an attention request silently when it reopens a to-do or repeats a request",
+  (command) => {
+    const f = fixture();
+    return Effect.gen(function* () {
+      yield* upsertProject(project, "Project");
+      const context = yield* Effect.context<Layer.Success<typeof f.layer>>();
+      const unused = async () => {
+        throw Error("Only updates should be called");
+      };
+      const registry = new CakeOperationRegistry(
+        createProjectTodoOperations({
+          select: unused,
+          list: unused,
+          read: unused,
+          create: unused,
+          update: (input) =>
+            Effect.runPromise(controls.update(project, input).pipe(Effect.provide(context))),
+          updateMany: (input) =>
+            Effect.runPromise(controls.updateMany(project, input).pipe(Effect.provide(context))),
+        }),
+      );
+      const { id } = yield* todos.create(project, {
+        title: "Clean up resolved folders",
+        description: "Folders are being checked.",
+        associations: [link(a)],
+      });
+      const current = todos.read(project, id);
+      /** The agent's receipt, both as data and as the text that it reads. */
+      const update = Effect.fnUntraced(function* (
+        changes: Omit<ProjectTodoUpdate, "id" | "expectedRevision">,
+      ) {
+        const input = { id, expectedRevision: (yield* current).revision, ...changes };
+        const result = yield* Effect.promise(() =>
+          registry.invoke(
+            { command, input: command === "todos.update" ? input : { updates: [input] } },
+            { signal: new AbortController().signal, toolCallId: "attention", runtime: {} },
+          ),
+        );
+        const receipt = Schema.Struct({
+          needsAttention: Schema.Boolean,
+          note: Schema.optionalKey(Schema.String),
+        });
+        const { result: value } = Schema.decodeUnknownSync(
+          Schema.Struct({
+            result: Schema.Union([Schema.Struct({ receipts: Schema.Tuple([receipt]) }), receipt]),
+          }),
+        )(result.structuredContent);
+        const { needsAttention, note } = "receipts" in value ? value.receipts[0] : value;
+        if (note) expect(result.text).toContain(JSON.stringify(note));
+        return { needsAttention, note };
+      });
+      const dismiss = Effect.gen(function* () {
+        yield* todos.mutateUser(project, {
+          _tag: "SetAttention",
+          id,
+          expectedRevision: (yield* current).revision,
+          needsAttention: false,
+        });
+      });
+      const request = (attentionRequestId: string) => ({
+        needsAttention: true,
+        attentionReason: "Choose which folders to delete",
+        attentionRequestId,
+      });
+      const shown = { needsAttention: true, note: undefined };
+
+      // Session resolution completes it, with an earlier request that the user dismissed.
+      expect(yield* update(request("old"))).toEqual(shown);
+      yield* dismiss;
+      f.resolved.add(a);
+      yield* completeLinked(project);
+      expect(yield* current).toMatchObject({ state: "done", completion: { by: "sessions" } });
+
+      // A done to-do cannot ask. The refused request does not count as dismissed later.
+      const whileDone = yield* update(request("new"));
+      expect(whileDone.needsAttention).toBe(false);
+      expect(whileDone.note).toContain("state=open");
+      expect(yield* current).toMatchObject({ state: "done", attentionRequestId: "old" });
+
+      // Reopening with a new request shows it, and so does retrying it.
+      expect(
+        yield* update({
+          state: "open",
+          description: "The list is ready.",
+          remainingWork: "Delete the chosen folders",
+          ...request("new"),
+        }),
+      ).toEqual(shown);
+      expect(yield* update(request("new"))).toEqual(shown);
+      expect(yield* current).toMatchObject({
+        state: "open",
+        needsAttention: true,
+        attentionRequestId: "new",
+      });
+
+      // A dismissed request stays dismissed, also when the same call reopens the to-do.
+      yield* dismiss;
+      const repeated = yield* update(request("new"));
+      expect(repeated.needsAttention).toBe(false);
+      expect(repeated.note).toContain('"new"');
+      expect(repeated.note).toContain("dismissed");
+      const closed = yield* update({ state: "done", remainingWork: null });
+      expect(closed.note ?? "").not.toContain("needsAttention");
+      const reopened = yield* update({ state: "open", ...request("new") });
+      expect(reopened).toEqual(repeated);
+
+      // Completing clears attention, and reopening alone does not bring it back.
+      expect(yield* update(request("newer"))).toEqual(shown);
+      const completed = yield* update({ state: "done", ...request("newest") });
+      expect(completed.needsAttention).toBe(false);
+      expect(completed.note).toContain("needsAttention was not set: the to-do is done");
+      expect(yield* update({ state: "open" })).toEqual({ needsAttention: false, note: undefined });
+      expect(yield* current).toMatchObject({ state: "open", needsAttention: false });
+      expect(yield* update(request("newest"))).toEqual(shown);
     }).pipe(Effect.provide(f.layer));
   },
 );

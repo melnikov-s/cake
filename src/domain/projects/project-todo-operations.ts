@@ -133,7 +133,7 @@ export function createProjectTodoOperations(
   const alreadyDoneNote = (
     item: ProjectTodo,
     input: Partial<ProjectTodoUpdate>,
-  ): { note: string } | undefined => {
+  ): string | undefined => {
     if (input.state !== "done" || item.state !== "done" || input.expectedRevision === undefined)
       return undefined;
     if (item.completion?.by === "agent" && item.completion.revision === input.expectedRevision + 1)
@@ -150,11 +150,23 @@ export function createProjectTodoOperations(
       input.attentionRequestId,
       input.snoozedUntil,
     ].some((value) => value !== undefined);
-    return {
-      note: edits
-        ? `Already done (${why}); state unchanged and your other edits were applied.`
-        : `Already done (${why}); nothing changed.`,
-    };
+    return edits
+      ? `Already done (${why}); state unchanged and your other edits were applied.`
+      : `Already done (${why}); nothing changed.`;
+  };
+  /** Why a request in this call is not shown. Every refusal must reach the agent. */
+  const refusedAttention = (item: ProjectTodo, input: Partial<ProjectTodoUpdate>) => {
+    if (input.needsAttention !== true || item.needsAttention) return undefined;
+    if (item.state === "done")
+      return "needsAttention was not set: the to-do is done, and a done to-do cannot ask for attention. If it must ask, reopen it with state=open in the same call as the request.";
+    const request = item.attentionRequestId
+      ? `request ${JSON.stringify(item.attentionRequestId)}`
+      : "a request with this attentionReason";
+    return `needsAttention was not set: ${request} was already dismissed, answered or cleared, and repeating it does not show it again. Only a genuinely new request, with a new attentionRequestId, can ask again.`;
+  };
+  const receiptNote = (item: ProjectTodo, input: Partial<ProjectTodoUpdate>) => {
+    const notes = [alreadyDoneNote(item, input), refusedAttention(item, input)].filter(Boolean);
+    return notes.length ? { note: notes.join(" ") } : null;
   };
   const receipt = async (
     item: ProjectTodo,
@@ -180,7 +192,7 @@ export function createProjectTodoOperations(
     JSON.stringify(input.associations) !== JSON.stringify(item.associations)
       ? { associations: item.associations }
       : null),
-    ...(alreadyDoneNote(item, input) ?? null),
+    ...receiptNote(item, input),
     ...(includeDetail ? { detail: await readOne(item.id, signal) } : null),
   });
   return [
@@ -324,7 +336,7 @@ export function createProjectTodoOperations(
         },
       ],
       result:
-        "Committed new revision, needsAttention while a request is open, and canonicalized or unexpected changes. Stale updates fail.",
+        "Committed new revision, needsAttention while a request is open, and canonicalized or unexpected changes. If a requested needsAttention was not set, note says why. Stale updates fail.",
       async execute(input, context) {
         const parsed = await Schema.decodeUnknownPromise(
           Schema.Struct({ ...ProjectTodoUpdate.fields, detail }),
@@ -410,7 +422,7 @@ export function createProjectTodoOperations(
         },
       ],
       result:
-        "Compact ordered per-item committed new revision receipts. All-or-none, never partial success.",
+        "Compact ordered per-item committed new revision receipts. If a requested needsAttention was not set, that receipt's note says why. All-or-none, never partial success.",
       async execute(input, context) {
         const { updates } = await Schema.decodeUnknownPromise(
           Schema.Struct({ updates: ProjectTodoUpdates }),

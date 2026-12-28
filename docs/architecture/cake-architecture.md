@@ -593,7 +593,7 @@ is a refactoring signal, not precedent.
   identity retain the legacy reason-based guard. Explicit user Restore bypasses suppression. Native context menus provide
   Restore, Mark with a manual reason input, or Edit; no utility-model inference. User attention
   edits enter the existing durable user-change reminder. Completion clears the flag but retains
-  the reason; reopening starts Active. Snoozing retains attention and takes visibility precedence;
+  the reason; reopening starts Active unless the same edit makes a new request. Snoozing retains attention and takes visibility precedence;
   attention edits never unsnooze. A single
   backend-scoped worker repairs overdue deadlines at startup and checks wall time every second,
   without requiring a renderer, open pane or chat runtime; idle passes do not write. Expiry

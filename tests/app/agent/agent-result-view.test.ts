@@ -407,7 +407,11 @@ describe("to-do results", () => {
     // The user already answered this request, so asking again did not reopen it.
     expect(
       await text({ ...base, ...asked, needsAttention: false }, { needsAttention: true, ...asked }),
-    ).toEqual({ ...saved, needsAttention: false });
+    ).toEqual({
+      ...saved,
+      needsAttention: false,
+      note: expect.stringContaining('request "request-1" was already dismissed'),
+    });
     expect(
       await text(
         { ...base, state: "done", completion: { revision: 2, by: "user" } },
