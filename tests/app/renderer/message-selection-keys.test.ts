@@ -14,6 +14,7 @@ function pane() {
       <div id="transcript"><p id="prose">Answer</p>
         <div role="radiogroup"><button id="radio">A</button></div>
         <input id="search" />
+        <div role="separator" tabindex="0" id="resize-handle"></div>
         <div data-slot="chat" id="nested"><p id="nested-prose">Side</p></div>
       </div>
       <textarea id="composer"></textarea>
@@ -63,7 +64,7 @@ describe("messageSelectionKeyAction", () => {
   it("leaves keys to other fields, arrow widgets, nested chats, and other panes", () => {
     const { pane: root, composer, get } = pane();
     const context = { pane: root, composerInput: composer, hasSelection: true };
-    for (const id of ["search", "radio", "nested-prose", "other-prose"])
+    for (const id of ["search", "radio", "resize-handle", "nested-prose", "other-prose"])
       expect(messageSelectionKeyAction(key(get(id), "ArrowUp"), context)).toBeUndefined();
   });
 
@@ -108,7 +109,7 @@ describe("recentStepKeyAction", () => {
       expect(recentStepKeyAction(key(target, "ArrowUp", shift), context)).toBe(-1);
       expect(recentStepKeyAction(key(target, "ArrowDown", shift), context)).toBe(1);
     }
-    for (const id of ["search", "radio", "nested-prose", "other-prose"])
+    for (const id of ["search", "radio", "resize-handle", "nested-prose", "other-prose"])
       expect(recentStepKeyAction(key(get(id), "ArrowDown", shift), context)).toBeUndefined();
     composer.value = "draft";
     expect(recentStepKeyAction(key(composer, "ArrowUp", shift), context)).toBeUndefined();
