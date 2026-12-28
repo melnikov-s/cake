@@ -154,13 +154,11 @@ describe("Cake widget presentation operation", () => {
         }),
       );
 
-      await expect(
-        registry.invoke(widgetRequest, {
-          signal: controller.signal,
-          toolCallId: "tool-1",
-          runtime,
-        }),
-      ).rejects.toBe(controller.signal.reason);
+      const failure = await registry
+        .invoke(widgetRequest, { signal: controller.signal, toolCallId: "tool-1", runtime })
+        .catch((error: unknown) => error);
+      expect(controller.signal.aborted).toBe(true);
+      expect(failure).toBe(controller.signal.reason);
       expect(persistArtifact).not.toHaveBeenCalled();
       expect(appendEntry).not.toHaveBeenCalled();
     },

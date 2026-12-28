@@ -81,7 +81,7 @@ describe("Cake SDK execution timing diagnostics", () => {
           call: cakeToolCallKey(callId),
           completed: true,
           phase: "format",
-          phasesMs: { input: 0, execute: 1_200, validate: 0, project: 0, format: 0 },
+          phasesMs: { input: 0, execute: 1_200, validate: 0, format: 0 },
           totalMs: 1_200,
         },
       ],

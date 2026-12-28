@@ -38,7 +38,7 @@ describe("chat memory prompt", () => {
       recent: [topic],
     });
     expect(text).toContain(
-      '- 7c0a5f0e-53f1-4d1c-9d34-0a7b8d0c1e11 | "Fix it" | needs attention | created Sun 2026-12-20 07:00',
+      '- 8d0c1e11 | "Fix it" | needs attention | created Sun 2026-12-20 07:00',
     );
     expect(text).toContain("- topic-a | topic | ");
     expect(text).toContain(

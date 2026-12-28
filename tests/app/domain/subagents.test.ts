@@ -70,6 +70,7 @@ import { TestClock } from "effect/testing";
 import * as sessionChats from "../../../src/domain/conversations/sessionChats";
 import * as pendingReports from "../../../src/domain/conversations/pendingReports";
 import { subagentLink } from "../../../src/contracts/subagents/subagent-reference";
+import { shortenLink } from "../../../src/contracts/agent/agent-ids";
 import { pendingReportRef } from "../../../src/contracts/conversations/pending-report";
 import { subagentCompletionMessage } from "../../../src/contracts/subagents/subagent-report";
 import type { PiTurnResult } from "../../../src/contracts/pi/turn-result-data";
@@ -2751,7 +2752,7 @@ describe("Subagents", () => {
           assert.ok(delivered);
           assert.equal(splitContextReminders(delivered).text, "What does the s: prefix mean?");
           assert.ok(delivered.includes(reference));
-          assert.ok(delivered.includes(`[Full agent response](${canonical})`));
+          assert.ok(delivered.includes(`[Full agent response](${shortenLink(canonical)})`));
           assert.equal((yield* storage.state()).deferredReferences?.length, 1);
           assert.equal((yield* storage.state()).deferredReferences?.[0]?.admissions, 1);
         }).pipe(Effect.provide(fixture.layer));
@@ -4644,11 +4645,11 @@ describe("answers of a run with queued follow-ups", () => {
               "This run gave 2 answers, oldest first.",
               "Answer 1 of 2:",
               long.slice(0, 4_000),
-              `[Truncated: showing the first 4000 of ${long.length} characters. Read the full text with messages.read { "ref": "${run.ref("first")}" }; pass nextOffset as offset for each next page.]`,
-              `[Full agent response](${run.ref("first")})`,
+              `[Truncated: showing the first 4000 of ${long.length} characters. Read the full text with messages.read { "ref": "${shortenLink(run.ref("first"))}" }; pass nextOffset as offset for each next page.]`,
+              `[Full agent response](${shortenLink(run.ref("first"))})`,
               "Answer 2 of 2:",
               "See my first report.",
-              `[Full agent response](${run.ref("second")})`,
+              `[Full agent response](${shortenLink(run.ref("second"))})`,
             ].join("\n\n"),
           );
         }).pipe(Effect.provide(fixture.layer));
@@ -4680,7 +4681,7 @@ describe("answers of a run with queued follow-ups", () => {
           );
           assert.ok(
             message.includes(
-              `Answer 1 of 1:\n\nMain finding.\n\n[Full agent response](${run.ref("first")})`,
+              `Answer 1 of 1:\n\nMain finding.\n\n[Full agent response](${shortenLink(run.ref("first"))})`,
             ),
           );
           assert.equal(message.includes("The last follow-up:\n\nOverloaded"), end === "failed");
@@ -4730,7 +4731,7 @@ describe("answers of a run with queued follow-ups", () => {
           assert.equal(report.earlierAnswers, undefined);
           assert.equal(
             messageOf(report),
-            `Background subagent complete: Research\n\nOnly the callers matter.\n\n[Full agent response](${subagentLink(caller.parentSessionId, handleId, "answer")})`,
+            `Background subagent complete: Research\n\nOnly the callers matter.\n\n[Full agent response](${shortenLink(subagentLink(caller.parentSessionId, handleId, "answer"))})`,
           );
         }).pipe(Effect.provide(fixture.layer));
       }),

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
+import { shortId } from "../../src/contracts/project-sessions/session-reference";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { installLocalModelHttpGuard } from "./main-harness";
 import { openSession, openSettings, showSessions } from "./fixtures/workspace-navigation";
@@ -202,7 +203,7 @@ for (const { disabled, late } of [
               ? { error: expect.stringContaining("disabled") }
               : {
                   opened: expect.objectContaining({
-                    sessionId: targetId,
+                    sessionId: shortId(targetId),
                   }),
                 }),
           }),

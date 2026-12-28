@@ -166,7 +166,7 @@ it("labels a queued worker result by its title and outcome, not its session UUID
     sender: { ...sender, title: `Session ${sessionId}` },
   };
   const [fallback] = queuedPrompts([{ ...routed, crossSession: untitled }], "this-chat");
-  expect(queuedPromptText(fallback!)).toBe("Session 5c8a1e3b — result: All checks passed.");
+  expect(queuedPromptText(fallback!)).toBe("Session 5e7b9a21 — result: All checks passed.");
   // Anything that is not Cake's own report line stays exactly as sent.
   const [plain] = queuedPrompts(
     [queuePart(2, `Session ${sessionId} — result\n\nMine`)],

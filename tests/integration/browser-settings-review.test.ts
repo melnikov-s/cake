@@ -68,14 +68,16 @@ it("projects review-run status, saves a label, and gates browser-only native set
           await page.getByRole("textbox", { name: "New label name" }).fill("Browser qualification");
           await page.getByRole("button", { name: "Create", exact: true }).click();
           await browserExpect(page.getByText("Browser qualification")).toBeVisible();
-          // Every page entry starts in global Cake Chat (40566199), so reopen Settings.
+          // Settings has its own address, so a reload returns to it.
           await page.reload();
-          await openSettings();
+          await browserExpect(
+            page.getByRole("heading", { name: "Settings", exact: true }),
+          ).toBeVisible();
           await page.getByRole("button", { name: "Session labels" }).click();
           await browserExpect(page.getByText("Browser qualification")).toBeVisible();
           await page.getByRole("button", { name: "Network & privacy" }).click();
           await browserExpect(
-            page.getByText("Remote access and allowed accounts are managed on the host desktop.", {
+            page.getByText("Remote access and passkeys are managed at the Mac that runs Cake.", {
               exact: true,
             }),
           ).toBeVisible();
@@ -84,8 +86,8 @@ it("projects review-run status, saves a label, and gates browser-only native set
           ).toHaveCount(0);
           await page.getByRole("button", { name: "Voice & Dictation" }).click();
           await browserExpect(
-            page.getByText("Native voice and dictation controls are available only", {
-              exact: false,
+            page.getByText("Voice and dictation are available only in the Cake desktop app.", {
+              exact: true,
             }),
           ).toBeVisible();
           await browserExpect(

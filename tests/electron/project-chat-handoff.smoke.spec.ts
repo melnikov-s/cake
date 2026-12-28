@@ -7,6 +7,8 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
+import { shortId } from "../../src/contracts/project-sessions/session-reference";
+import { projectChatSessionId } from "../../src/domain/cake-chats/cakeChatLocations";
 import { installLocalModelHttpGuard } from "./main-harness";
 import { openCakeChat } from "./fixtures/workspace-navigation";
 
@@ -210,18 +212,18 @@ for (const timing of ["next-user", "timer"] as const)
       expect(receipts.filter((receipt) => receipt.command === "sessions.open")).toHaveLength(
         initialOpens,
       );
-      const passiveId = ids.get(passiveProject) ?? "";
-      expect(passiveId).toMatch(/^project-chat:[a-f0-9]{64}$/);
+      const passiveId = projectChatSessionId(passiveProject);
+      expect(ids.get(passiveProject)).toBe(shortId(passiveId));
       expect(receipts.find((receipt) => receipt.command === "sessions.send")).toMatchObject({
         status: "deferred",
         transcriptDelivery: "pending",
         resultDelivery: "ignore",
-        target: { sessionId: passiveId },
+        target: { sessionId: shortId(passiveId) },
       });
       if (timing === "next-user") {
         expect(receipts.find((receipt) => receipt.command === "sessions.open")).toMatchObject({
           ok: true,
-          opened: { sessionId: passiveId, workspacePath: passiveProject },
+          opened: { sessionId: shortId(passiveId), workspacePath: passiveProject },
         });
         await expect(selected()).toHaveAttribute("data-session-id", passiveId);
         await expect(page.getByRole("combobox", { name: "Message Project Chat" })).toBeVisible();
@@ -329,18 +331,21 @@ for (const timing of ["next-user", "timer"] as const)
       await expect
         .poll(() => receipts.filter((receipt) => receipt.command === "sessions.open").length)
         .toBe(initialOpens + 1);
-      const promptId = ids.get(promptProject) ?? "";
-      expect(promptId).toMatch(/^project-chat:[a-f0-9]{64}$/);
+      const promptId = projectChatSessionId(promptProject);
+      expect(ids.get(promptProject)).toBe(shortId(promptId));
       expect(
         receipts.filter((receipt) => receipt.command === "sessions.send").at(-1),
       ).toMatchObject({
         status: "accepted",
         transcriptDelivery: "unverified",
-        target: { sessionId: promptId },
+        target: { sessionId: shortId(promptId) },
       });
       expect(
         receipts.filter((receipt) => receipt.command === "sessions.open").at(-1),
-      ).toMatchObject({ ok: true, opened: { sessionId: promptId, workspacePath: promptProject } });
+      ).toMatchObject({
+        ok: true,
+        opened: { sessionId: shortId(promptId), workspacePath: promptProject },
+      });
       await expect(selected()).toHaveAttribute("data-session-id", promptId);
       await expect(page.locator(".transcript")).toContainText("IMMEDIATE_HANDOFF");
       await expect(page.getByText("Immediate handoff processed.", { exact: true })).toBeVisible();

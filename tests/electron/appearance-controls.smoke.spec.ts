@@ -159,18 +159,23 @@ test("Dynamic Theme and Blinders preserve brightness and image controls across c
       await expect(page.getByRole("dialog", { name: imageName })).toHaveCount(0);
       expect(await imageSize(inline)).toEqual(originalSize);
       const restoredPixels = await capture(inline, "02-inline-after-activation");
-      const largestChannelChange = await app.evaluate(
-        ({ nativeImage }, [before, after]) => {
-          const decode = (png: string) => nativeImage.createFromBuffer(Buffer.from(png, "base64"));
-          const original = decode(before);
-          const restored = decode(after);
-          const { width, height } = original.getSize();
-          if (restored.getSize().width !== width || restored.getSize().height !== height)
-            return 255;
-          const a = original.toBitmap();
-          const b = restored.toBitmap();
-          return a.reduce(
-            (delta, channel, index) => Math.max(delta, Math.abs(channel - b[index])),
+      // `nativeImage.toBitmap` converts colors, which adds a rounding step of its own.
+      const largestChannelChange = await page.evaluate(
+        async ([before, after]) => {
+          const decode = async (png: string) => {
+            const bytes = Uint8Array.from(atob(png), (character) => character.charCodeAt(0));
+            const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }), {
+              colorSpaceConversion: "none",
+            });
+            const context = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
+            context.drawImage(image, 0, 0);
+            return context.getImageData(0, 0, image.width, image.height);
+          };
+          const original = await decode(before);
+          const restored = await decode(after);
+          if (restored.width !== original.width || restored.height !== original.height) return 255;
+          return original.data.reduce(
+            (delta, channel, index) => Math.max(delta, Math.abs(channel - restored.data[index]!)),
             0,
           );
         },

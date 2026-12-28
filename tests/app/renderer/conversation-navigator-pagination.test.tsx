@@ -13,7 +13,7 @@ const projectPath = "/project";
 function renderNavigator() {
   const fixture = createRendererStoreFixture({
     projects: [projectRecord({ path: projectPath })],
-    sessions: Array.from({ length: 21 }, (_, index) =>
+    sessions: Array.from({ length: 81 }, (_, index) =>
       sessionSummary({ sessionId: `session-${index}`, projectPath }),
     ),
   });
@@ -54,9 +54,9 @@ describe("Conversation navigator pagination", () => {
   it("hides active Show more after collapsing Project Chat and restores pagination when expanded", async () => {
     using fixture = renderNavigator();
     const active = within(screen.getByRole("region", { name: "Projects" }));
-    expect(fixture.rows()).toHaveLength(10);
+    expect(fixture.rows()).toHaveLength(40);
     await fixture.user.click(active.getByRole("button", { name: "Show more" }));
-    expect(fixture.rows()).toHaveLength(20);
+    expect(fixture.rows()).toHaveLength(80);
 
     await fixture.user.click(screen.getByRole("button", { name: "Collapse project" }));
     expect(fixture.rows()).toHaveLength(0);
@@ -65,9 +65,9 @@ describe("Conversation navigator pagination", () => {
 
     expect(screen.queryByRole("button", { name: "Resolved sessions" })).toBeNull();
     await fixture.user.click(screen.getByRole("button", { name: "Expand project" }));
-    expect(fixture.rows()).toHaveLength(20);
+    expect(fixture.rows()).toHaveLength(80);
     await fixture.user.click(active.getByRole("button", { name: "Show more" }));
-    expect(fixture.rows()).toHaveLength(21);
+    expect(fixture.rows()).toHaveLength(81);
     expect(active.queryByRole("button", { name: "Show more" })).toBeNull();
 
     await fixture.user.click(screen.getByRole("button", { name: "Resolved sessions" }));

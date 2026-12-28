@@ -83,7 +83,7 @@ test("keeps the project rail's heading and rows under the top actions and scroll
     const first = rows.first();
     const last = rows.last();
     const fixedActions = rail.getByRole("button", {
-      name: /^(Open Cake Chat|New session|Search sessions|Artifacts|Automations|Settings|Browser sharing:.*)$/,
+      name: /^(Open Cake Chat|New session|Search sessions|Artifacts|Automations|Activity history|Plan usage|Settings|Browser sharing:.*)$/,
     });
     const actionBounds = () =>
       fixedActions.evaluateAll((buttons) =>
@@ -125,7 +125,7 @@ test("keeps the project rail's heading and rows under the top actions and scroll
     const roomy = await expectAtTop();
     await capture("fit");
 
-    await resize(700);
+    await resize(740);
     expect(await expectAtTop()).toBe(roomy);
 
     await resize(560);
@@ -133,7 +133,7 @@ test("keeps the project rail's heading and rows under the top actions and scroll
     expect((await slack()).bottom).toBeLessThan(0);
     await expect(first).toBeInViewport({ ratio: 1 });
     await expect(last).not.toBeInViewport();
-    await expect(fixedActions).toHaveCount(7);
+    await expect(fixedActions).toHaveCount(9);
     const fixed = await actionBounds();
     await capture("overflow-top");
 

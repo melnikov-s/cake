@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
+import { shortId } from "../../src/contracts/project-sessions/session-reference";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
 import { windowState } from "../fixtures/window-state";
 import {
@@ -247,7 +248,7 @@ test("Project Chat preserves explicit attention context without overriding norma
       await composer.fill(question);
       await composer.press("Enter");
       await answer(question, `Navigation follow-up ${index + 1}`, "Navigation improvements");
-      expect(requests.at(-1)).toContain(`Current subject: to-do ${B}`);
+      expect(requests.at(-1)).toContain(`Current subject: to-do ${shortId(B)}`);
     }
     await page.mouse.move(1, 1);
     await page.screenshot({
@@ -259,7 +260,7 @@ test("Project Chat preserves explicit attention context without overriding norma
     await composer.fill("Proceed with the renderer review");
     await composer.press("Enter");
     await answer("Proceed with the renderer review", "Renderer follow-up", "Renderer review");
-    expect(requests.at(-1)).toContain(`Current subject: to-do ${C}`);
+    expect(requests.at(-1)).toContain(`Current subject: to-do ${shortId(C)}`);
     await page.screenshot({
       animations: "disabled",
       path: join(repository, ".visual-captures", "task-context-explicit-switch.png"),

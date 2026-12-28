@@ -136,7 +136,7 @@ it("drops the length and format of full IDs from the schema that help shows", ()
     },
     accepts: true,
   });
-  expect(schemaWithShortIds("session-labels.update", schema)).toEqual({ schema, accepts: false });
+  expect(schemaWithShortIds("settings.labels.update", schema)).toEqual({ schema, accepts: false });
 });
 
 /** A control of which only the presence matters: no command runs here. */
@@ -310,7 +310,6 @@ const otherPlainIds: Readonly<Record<string, string>> = {
   "html.present": "artifact",
   "interview.open": "question card and its fields",
   "sessions.cancel-scheduled": "scheduled message",
-  "sessions.completions.update": "completion",
   "sessions.deliveries.retry": "delivery",
   "sessions.reports.acknowledge": "report",
   "sessions.reports.read": "report",

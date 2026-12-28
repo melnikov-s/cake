@@ -1,4 +1,3 @@
-import { shortId } from "../../../src/contracts/project-sessions/session-reference";
 import { inMemoryDeliveredMessages } from "../../helpers/deliveredMessages";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -72,6 +71,7 @@ import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
 import { fakePiModels } from "../../helpers/fakes/piModels";
 import { fakeRendererRequestCoordinator } from "../../helpers/fakes/rendererRequestCoordinator";
 import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveStorage";
+import { shortId } from "../../../src/contracts/project-sessions/session-reference";
 import { fakeSessionFamilyStorage } from "../../helpers/fakes/sessionFamilyStorage";
 
 const location = {

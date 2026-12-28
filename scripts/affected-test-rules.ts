@@ -65,6 +65,11 @@ export const affectedTestRules: AffectedTestRule[] = [
     affects: ["tests/app/electron-run-queue.test.ts"],
   },
   {
+    // It checks that the specs which run alone exist.
+    files: ["tests/electron/**/*.spec.ts"],
+    affects: ["tests/app/electron-suite.test.ts"],
+  },
+  {
     files: ["tests/{app,helpers}/**/*.{ts,tsx}", "src/**/*.{ts,tsx}"],
     affects: ["tests/app/affected-tests.test.ts"],
   },

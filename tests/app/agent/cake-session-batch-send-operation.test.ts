@@ -179,12 +179,14 @@ describe("sessions.send-batch operation", () => {
       controller.abort();
       return receipt(String(input.sessionId));
     });
-    await expect(
-      registry(send).invoke(
+    const failure = await registry(send)
+      .invoke(
         { command: "sessions.send-batch", input: { sessionIds: ["a", "b", "c"], text: "message" } },
         { ...context, signal: controller.signal },
-      ),
-    ).rejects.toBe(controller.signal.reason);
+      )
+      .catch((error: unknown) => error);
+    expect(controller.signal.aborted).toBe(true);
+    expect(failure).toBe(controller.signal.reason);
     expect(committed).toEqual(["a"]);
     expect(send).toHaveBeenCalledTimes(1);
   });

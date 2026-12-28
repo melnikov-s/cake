@@ -5,8 +5,8 @@ import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
-import { emptyProjectTodos, type ProjectTodo } from "../../src/contracts/projects/project-todos";
 import { shortId } from "../../src/contracts/project-sessions/session-reference";
+import { emptyProjectTodos, type ProjectTodo } from "../../src/contracts/projects/project-todos";
 import { isRankingRequest } from "./fixtures/fixture-model";
 import { installLocalModelHttpGuard } from "./main-harness";
 

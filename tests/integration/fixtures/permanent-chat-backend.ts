@@ -1316,11 +1316,15 @@ const betweenAgents = Effect.gen(function* () {
   assert.ok(received.ref.startsWith(sent.agent));
   for (const ref of [sent.ref, received.ref]) yield* messageReferences.read({ ref });
   const behind = yield* readSession({ ref: sent.ref, include: ["messages", "tools"] }, chatId);
+  // The worker's own record of its assignment wins, so the link opens the assignment there.
+  assert.ok(sent.ref.startsWith(sent.agent));
   assert.deepEqual(
-    behind.items.slice(0, 2).map(({ kind }) => kind),
-    ["user", "tool"],
+    behind.items.slice(0, 2).map(({ kind, text }) => [kind, text]),
+    [
+      ["user", assign.input.initialPrompt],
+      ["assistant", unscripted],
+    ],
   );
-  assert.match(behind.items[1]?.text ?? "", /Keep the design/);
   // The session reads the digest, and its transcript has no second copy of the report.
   assert.match(lastUser(request()), /Login worker/);
   step("assignment and report on Pi");

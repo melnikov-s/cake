@@ -18,6 +18,7 @@ import {
 } from "../../../src/contracts/cake-chats/session-digest-reminder";
 
 import { parseSubagentLink } from "../../../src/contracts/subagents/subagent-reference";
+import { shortenLink } from "../../../src/contracts/agent/agent-ids";
 import {
   pendingReportRef,
   type PendingReport,
@@ -155,7 +156,7 @@ describe("passive reference notifications", () => {
       messageId: "exact:answer",
     });
     expect(addReferenceNotifications("Next question", [report])).toContain(
-      `[Full agent response](${ref})`,
+      `[Full agent response](${shortenLink(ref)})`,
     );
     const source = { ...report.source! };
     delete source.messageId;
@@ -200,7 +201,7 @@ describe("passive reference notifications", () => {
         messageId: "answer-1",
       },
     };
-    const original = pendingReportRef(worker);
+    const original = shortenLink(pendingReportRef(worker)!);
     expect(addReferenceNotifications("Next", [worker])).toContain(
       `[Truncated: showing the first 4000 of 19177 characters. sessions.reports.read { "id": "report-long" } pages the full handoff text; messages.read { "ref": "${original}" } reads the full original.]`,
     );

@@ -136,6 +136,8 @@ it("selects published widget and HTML artifacts through the real library project
           page.setDefaultTimeout(15_000);
           await page.goto(`http://127.0.0.1:${port}`);
           await page.getByRole("button", { name: "Artifacts", exact: true }).click();
+          // The rail stays open over the library while the pointer is on it.
+          await page.mouse.move(640, 450);
           await page.getByRole("button", { name: /Browser widget fixture/ }).click();
           const widget = page.frameLocator('iframe[title="Browser widget fixture"]');
           await browserExpect(

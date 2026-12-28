@@ -239,6 +239,7 @@ const harness = {
   },
   getHomeDirectory: () => run(withClient((client) => client.application.getHomeDirectory())),
   getApplicationState: () => run(withClient((client) => client.application.getState())),
+  readResourceUse: () => run(withClient((client) => client.application.readResourceUse())),
   callCakeChatOperation: (input: { sessionId: string; command: string; input: JsonObject }) =>
     run(withClient((client) => client.cakeChats.callCakeOperation(input))),
   attachWidget: (input: {

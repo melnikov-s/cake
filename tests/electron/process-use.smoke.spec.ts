@@ -28,10 +28,11 @@ const heavyWork = (megabytes: number) => `
   globalThis.kept = Array.from({ length: ${megabytes} }, (_, i) => new Array(131072).fill(i + 0.5));
   setInterval(() => { const end = Date.now() + 200; while (Date.now() < end); }, 400);`;
 
-const resourceUse = (application: ElectronApplication) =>
-  application.evaluate(() =>
-    (Reflect.get(globalThis, "cakeSmokeResourceUse") as () => Promise<ResourceUse>)(),
-  );
+/**
+ * Asked for over IPC, as Settings does. Work that Playwright injects into the main process does
+ * not wake an idle Node event loop, so a read from there times out after a quiet minute.
+ */
+const resourceUse = (harness: Page) => callRpcHarness<ResourceUse>(harness, "readResourceUse");
 const megabytes = (bytes: number) => Math.round(bytes / MB);
 
 async function openResourceUse(page: Page) {
@@ -114,7 +115,8 @@ test("only Cake's own load counts, and a recorded problem names its cause", asyn
     const address = page.getByLabel("Browser address");
     await address.fill(`http://127.0.0.1:${(site.address() as AddressInfo).port}/`);
     await delay(5_000);
-    const before = await resourceUse(app);
+    const harness = await openRpcHarness(app, "process-use");
+    const before = await resourceUse(harness);
     await address.press("Enter");
     const childPid = await app.evaluate((_electron, script) => {
       const { spawn } = process.getBuiltinModule("node:child_process");
@@ -125,7 +127,6 @@ test("only Cake's own load counts, and a recorded problem names its cause", asyn
       process.once("exit", () => child.kill());
       return child.pid!;
     }, heavyWork(800));
-    const harness = await openRpcHarness(app, "process-use");
     const { widget } = await callRpcHarness<{ widget: { url: string } }>(harness, "invokeNative", {
       type: "compile-inline-widget",
       language: "react",
@@ -149,7 +150,7 @@ test("only Cake's own load counts, and a recorded problem names its cause", asyn
 
     // Two periodic checks with nothing but hosted load.
     await delay(140_000);
-    const hosted = await resourceUse(app);
+    const hosted = await resourceUse(harness);
     const hostedPage = await app.evaluate(({ app: electronApp, webContents }) => {
       const pid = webContents
         .getAllWebContents()
@@ -200,10 +201,10 @@ test("only Cake's own load counts, and a recorded problem names its cause", asyn
     await page.screenshot({ path: testInfo.outputPath("alert.png") });
     await expect(cpuAlert).toBeVisible({ timeout: 90_000 });
 
-    const own = await resourceUse(app);
+    const own = await resourceUse(harness);
     measurements.own = own;
     measurements.system = await systemView(app);
-    measurements.ownAfterSystem = await resourceUse(app);
+    measurements.ownAfterSystem = await resourceUse(harness);
     const part = (reading: "memory" | "cpu", name: string) =>
       own[reading]!.parts.find((entry) => entry.part === name)!.now;
     expect(part("cpu", "Main process")).toBeGreaterThan(30);
@@ -219,7 +220,7 @@ test("only Cake's own load counts, and a recorded problem names its cause", asyn
 
     // Another periodic check repeats neither the alerts nor the records.
     await delay(65_000);
-    expect((await resourceUse(app)).incidents).toHaveLength(2);
+    expect((await resourceUse(harness)).incidents).toHaveLength(2);
     expect(await app.evaluate(() => Reflect.get(globalThis, "shownNotifications"))).toEqual([
       "Cake is using a lot of memory",
       "Cake is keeping the processor busy",

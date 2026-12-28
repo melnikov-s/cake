@@ -86,7 +86,7 @@ export function chosenIntegrationSessions(home: string, project: string) {
     const launched = Effect.fn("fixture.launched")(function* (name: string, model: object) {
       const before = (yield* calls).length;
       const receipt = yield* create(name, model);
-      const sessionId = /"sessionId": "([^"]+)"/.exec(receipt)?.[1];
+      const sessionId = /"sessionId":"([^"]+)"/.exec(receipt)?.[1];
       assert.ok(sessionId, receipt);
       const log = yield* until(calls, (all) => all.length === before + 2);
       const [created, submitted] = log.slice(before);
@@ -175,7 +175,7 @@ export function chosenIntegrationSessions(home: string, project: string) {
         deep({ region: "north", gatewayPhrase: "harbor-secret-preset", effort: "high" }),
       );
       const info = yield* call("models.info", { name: fleet.name });
-      assert.match(info, /"withheldOptions": \[\s*"gatewayPhrase"/);
+      assert.match(info, /"withheldOptions":\["gatewayPhrase"/);
       assert.match(
         yield* create(`${label}-stale`, { ...reference, preset: { id: crypto.randomUUID() } }),
         /relies on gatewayPhrase from a preset/,

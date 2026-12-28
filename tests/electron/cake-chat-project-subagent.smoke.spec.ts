@@ -94,7 +94,7 @@ test("Cake Chat delegates to a project-context worker in the existing live subag
       }
     } else {
       coordinatorRequests.push(parsed);
-      workerHandle ??= /handleId[^0-9a-f]+([0-9a-f-]{36})/.exec(body)?.[1];
+      workerHandle ??= /handleId[^0-9a-f]+([0-9a-f]{8})(?![0-9a-f-])/.exec(body)?.[1];
       if (body.includes("Ask the worker for a formatted follow-up") && !formattedFollowUp) {
         formattedFollowUp = true;
         if (!workerHandle) throw new Error("Worker handle missing from tool result");

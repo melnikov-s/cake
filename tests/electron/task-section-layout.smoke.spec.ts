@@ -72,7 +72,8 @@ for (const theme of ["dark", "light"] as const)
               element.getBoundingClientRect().top -
               scroller.getBoundingClientRect().top -
               headingHeight -
-              44;
+              // Nearer the top than 49px, the heading docks in the header row.
+              64;
           }, headingHeight);
           const paneBounds = (await transcript.boundingBox())!;
           const labelBounds = (await label.boundingBox())!;

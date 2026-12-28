@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
+import { shortId } from "../../src/contracts/project-sessions/session-reference";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import {
   fixtureCakeCall,
@@ -121,7 +122,7 @@ test("Project Chat resolves a finished session after its window closes mid-reply
 
     await expect.poll(() => toolResults.length, { timeout: 20_000 }).toBe(2);
     expect(toolResults[0]).toContain('\\"ok\\":true');
-    expect(toolResults[0]).toContain(targetId);
+    expect(toolResults[0]).toContain(shortId(targetId));
     expect(toolResults[1]).toMatch(/lifecycle[^a-z]+resolved/);
   } finally {
     windowClosed.resolve();

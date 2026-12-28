@@ -352,6 +352,14 @@ it("mobile draft checkpoints cannot restore accepted prompts while persistence t
           await browserExpect(page.getByText("Waiting to send")).toHaveCount(0);
           expect(controlled.stats.turns).toBe(3);
           expect(await saved()).not.toContain("UNSENT_ATTACHMENT");
+          // Until the repeated request is confirmed, a new page would rightly repeat it again.
+          await browserExpect
+            .poll(() =>
+              page.evaluate(() =>
+                Object.keys(localStorage).filter((key) => key.startsWith("cake.browser.message.")),
+              ),
+            )
+            .toEqual([]);
           await page.reload();
           await openBrowserSession(page, controlled.existingId);
           await browserExpect(input).toHaveValue("");

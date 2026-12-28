@@ -75,8 +75,8 @@ test("shares Focus and remembered dialogue of a to-do between both permanent cha
     const human = JSON.stringify(parsed.messages.findLast(({ role }) => role === "user")?.content);
     const last = parsed.messages.at(-1);
     const result = JSON.stringify(last?.content ?? "");
-    const createdId = () =>
-      result.match(/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0];
+    // Agents read the short form of an ID, and pass it back.
+    const createdId = () => result.match(/\\"id\\":\\"([0-9a-f]{8})\\"/)?.[1];
     const send = (value: Parameters<typeof reply>[2]) =>
       reply(response, `fixture-${++requestNumber}`, value);
     const cake = (command: string, input: object) =>

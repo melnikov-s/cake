@@ -25,6 +25,7 @@ import {
   topicNamed,
   withPermanentChats,
 } from "../helpers/permanentChatFixture";
+import { shortId } from "../../../src/contracts/project-sessions/session-reference";
 
 const signal = new AbortController().signal;
 const model = { provider: "p", modelId: "m", thinkingLevel: "off", fastMode: false } as const;
@@ -310,7 +311,9 @@ describe.each(Object.entries(agents))("memory operations for %s", (name, agent) 
         Effect.gen(function* () {
           const current = yield* passkeys();
           const { message } = yield* Effect.flip(invoke("sessions.create", work));
-          expect(message).toContain(`todoId: "${current}" for the current one, "Passkeys"`);
+          expect(message).toContain(
+            `todoId: "${shortId(current)}" for the current one, "Passkeys"`,
+          );
           expect(message).toContain("newTodo: true");
           const both = { ...work, todoId: current, newTodo: true };
           expect((yield* Effect.flip(invoke("sessions.create", both))).message).toContain(

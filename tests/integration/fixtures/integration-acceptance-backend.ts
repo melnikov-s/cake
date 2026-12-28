@@ -8,6 +8,7 @@ import { privateWorkers } from "./private-integration-workers";
 import { makeBackendLive } from "../../../src/backend/BackendLive";
 import { resolveCakePaths } from "../../../src/config/CakePaths";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
+import { shortId } from "../../../src/contracts/project-sessions/session-reference";
 import { acquireOptions } from "../../../src/domain/project-sessions/projectSessionRuntime";
 import { ChatMemoryStorage } from "../../../src/services/storage/ChatMemoryStorage";
 import { rememberUserMessage } from "../../../src/domain/cake-chats/chatMemory";
@@ -196,7 +197,7 @@ const checkMySessions = Effect.fn("fixture.checkMySessions")(function* () {
     automaticTitle: false,
   });
   const preview = runtime.cakeChatSystemPrompt?.() ?? "";
-  assert.ok(preview.includes(piId));
+  assert.ok(preview.includes(shortId(piId)));
   assert.ok(preview.includes("Check startup latency"));
   for (let i = 1; i < 20; i++)
     yield* todos.create(project, { title: `Older item ${i}`, description: "Existing work" });
@@ -212,7 +213,7 @@ const checkMySessions = Effect.fn("fixture.checkMySessions")(function* () {
     renderUserMessageAsMarkdown: false,
   });
   const outside = runtime.cakeChatSystemPrompt?.() ?? "";
-  assert.ok(!outside.includes(sessionId));
+  assert.ok(!outside.includes(shortId(sessionId)));
   assert.ok(outside.includes("reconciliation"));
   const first = yield* list();
   assert.equal(first.total, 22);

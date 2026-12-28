@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
+import { shortId } from "../../src/contracts/project-sessions/session-reference";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { openProjectChat, showTodos } from "./fixtures/workspace-navigation";
@@ -386,7 +387,7 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
     await expect(selected).toBeVisible();
     expect(
       latestUser(requests.findLast((request) => latestUser(request).includes("INPUT_SELECTED"))!),
-    ).toContain(reviewId);
+    ).toContain(shortId(reviewId));
     await page.screenshot({ path: testInfo.outputPath("todo-sent.png") });
     stream.resolve();
     await expect(transcript.getByText("Streaming selected answer", { exact: true })).toBeVisible();

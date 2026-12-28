@@ -12,6 +12,7 @@ import * as PiMessageHistory from "../../../src/services/pi/PiMessageHistory";
 import { makeSubagentParent } from "../../../src/domain/subagents/subagentControl";
 import { jsonValueSchema } from "../../../src/contracts/serialization/json-contract";
 import { subagentLink } from "../../../src/contracts/subagents/subagent-reference";
+import { shortenLink } from "../../../src/contracts/agent/agent-ids";
 import { subagentCompletionMessage } from "../../../src/contracts/subagents/subagent-report";
 import { completionResult, parentResult } from "../../../src/domain/subagents/subagentCompletion";
 import {
@@ -569,9 +570,9 @@ it.effect(
         expect(message).not.toContain(full.slice(4_000, 4_200));
         expect(message).not.toContain("VERBOSE_TOOL_ACTIVITY");
         expect(message).toContain(
-          `[Truncated: showing the first 4000 of 64700 characters. Read the full text with messages.read { "ref": "${ref}" }; pass nextOffset as offset for each next page.]`,
+          `[Truncated: showing the first 4000 of 64700 characters. Read the full text with messages.read { "ref": "${shortenLink(ref)}" }; pass nextOffset as offset for each next page.]`,
         );
-        expect(message.endsWith(`[Full agent response](${ref})`)).toBe(true);
+        expect(message.endsWith(`[Full agent response](${shortenLink(ref)})`)).toBe(true);
         expect(message.length).toBeLessThan(5_000);
         // wait/run tool results keep a larger opening, still explicitly marked.
         const toolResult = parentResult(parent, result);
@@ -585,7 +586,7 @@ it.effect(
           expect(answer?.text).toContain(
             "[Truncated: showing the first 16000 of 64700 characters.",
           );
-          expect(answer?.text).toContain(ref);
+          expect(answer?.text).toContain(shortenLink(ref));
         }
       }
 

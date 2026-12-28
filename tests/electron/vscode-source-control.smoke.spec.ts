@@ -227,7 +227,9 @@ test("workspace changes use Source Control, committed files fall back to the fil
     await page.getByRole("link", { name: "external before revision" }).click();
     await expect(externalReader).toBeVisible();
     await expect(
-      externalReader.getByText(/Diff unavailable outside the selected project/),
+      externalReader.getByText(
+        /outside the selected project, so Cake shows its current text without the requested diff/,
+      ),
     ).toBeVisible();
     await expect(
       externalReader.getByText("External selected line", { exact: false }),

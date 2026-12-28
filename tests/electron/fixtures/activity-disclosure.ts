@@ -76,13 +76,16 @@ export async function verifyInlineActivity(
   await activity.focus();
   await activity.press("Shift+Tab");
   await expect(details.locator(":focus")).toHaveCount(1);
+  // A click outside the list closes it.
   await composer.click();
   await expect(composer).toBeFocused();
+  await expect(details).toHaveCount(0);
   await composer.pressSequentially("Keep activity draft");
   await expect(composer).toHaveValue("Keep activity draft");
   await expect(dock.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
   await composer.press("Escape");
   await expect(composer).toBeFocused();
+  await activity.click();
   await expect(details).toBeVisible();
   await activity.click();
   await expect(activity).toHaveAttribute("aria-expanded", "false");
