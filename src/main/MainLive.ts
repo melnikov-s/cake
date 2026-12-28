@@ -32,7 +32,7 @@ import { makeBackendLive, type BackendLiveOptions } from "../backend/BackendLive
 
 export interface MainLiveOptions extends Pick<
   BackendLiveOptions,
-  "builtinIntegrations" | "processLimits"
+  "builtinIntegrations" | "resourceLimits"
 > {
   readonly application: App;
   readonly paths: CakePaths;
@@ -61,7 +61,7 @@ export const makeMainLive = (options: MainLiveOptions) => {
   const backendOptions = {
     paths: options.paths,
     homeDirectory,
-    ...(options.processLimits ? { processLimits: options.processLimits } : null),
+    ...(options.resourceLimits ? { resourceLimits: options.resourceLimits } : null),
     hostProcesses: makeElectronProcesses(options.application),
     previousBuildMayReturn,
     ...(options.builtinIntegrations ? { builtinIntegrations: options.builtinIntegrations } : null),

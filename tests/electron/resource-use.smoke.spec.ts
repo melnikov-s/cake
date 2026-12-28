@@ -4,6 +4,8 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { formatCpu, formatMemory } from "../../src/contracts/application/process-use";
+import { formatDiskBytes } from "../../src/contracts/application/disk-writes";
+import { networkBytes } from "../../src/contracts/application/network-use";
 import type { ResourceUse } from "../../src/contracts/application/resource-use";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { growWindowState, writeLargeFamilies } from "../fixtures/large-profile";
@@ -115,8 +117,19 @@ test("a large profile stays within its disk write budget, idle and in use", asyn
 
     // Longer than a minute: session-families.json was once rewritten every minute.
     await measure("idle", { bytes: 64_000, writesPerFile: 3 }, () => delay(65_000), []);
-    const { memory, cpu } = await resourceUse(app);
-    measurements.push({ name: "idle", memory: memory?.total, cpu: cpu?.total });
+    const { memory, cpu, network, helpers } = await resourceUse(app);
+    measurements.push({
+      name: "idle",
+      memory: memory?.total,
+      cpu: cpu?.total,
+      network: network.lastDay,
+      helpers,
+    });
+    const idleBytes = networkBytes(network.lastDay.opened);
+    if (idleBytes > 1_000_000)
+      problems.push(`idle: ${formatDiskBytes(idleBytes)} of network data, the budget is 1 MB`);
+    if (helpers?.running || helpers?.abandoned.length)
+      problems.push("idle: a helper process runs that nothing needs");
     // About twice the memory and eight times the CPU this profile needed when this was written.
     if (memory && memory.total.now > 1_024 ** 3)
       problems.push(`idle: ${formatMemory(memory.total.now)} of memory, the budget is 1 GB`);
@@ -149,6 +162,11 @@ test("a large profile stays within its disk write budget, idle and in use", asyn
       testInfo.outputPath("measurements.json"),
       JSON.stringify({ windowStateBytes: (await stat(windowState)).size, measurements }, null, 2),
     );
+    const { freezes } = await resourceUse(app);
+    measurements.push({ name: "freezes", freezes });
+    if (!freezes.watchingMain) problems.push("the main process is not watched for freezes");
+    for (const { where, seconds, code } of freezes.recent)
+      problems.push(`the ${where} did not respond for ${seconds} seconds: ${code[0] ?? "unknown"}`);
     expect(problems).toEqual([]);
   } finally {
     await application?.close();

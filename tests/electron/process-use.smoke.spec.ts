@@ -93,7 +93,7 @@ test("only Cake's own load counts, and a recorded problem names its cause", asyn
         CAKE_ELECTRON_SMOKE: "1",
         CAKE_ELECTRON_USER_DATA: profile.userData,
         CAKE_HOME: profile.cakeHome,
-        CAKE_SMOKE_PROCESS_LIMITS: JSON.stringify(limits),
+        CAKE_SMOKE_RESOURCE_LIMITS: JSON.stringify(limits),
         PI_CODING_AGENT_DIR: profile.piHome,
         PI_CODING_AGENT_SESSION_DIR: "",
       },

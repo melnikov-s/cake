@@ -63,7 +63,10 @@ export function codeLocations(stack: string): readonly string[] {
       );
     if (!frame) continue;
     const [, name, source = "", row, column] = frame;
-    const path = source.split(/[?#]/)[0]!;
+    const path = source
+      .split(/[?#]/)[0]!
+      // Cake can itself be in a directory named `src`, whose other names are the user's.
+      .replace(/^.*\/(?=out\/(?:main|preload|renderer|browser)\/)/, "");
     const file = /(?:^|\/)((?:out|node_modules|assets|src)\/.*)$|^(node:.*)$/.exec(path);
     if (!file) continue;
     const kept = (file[1] ?? file[2])!.replace(

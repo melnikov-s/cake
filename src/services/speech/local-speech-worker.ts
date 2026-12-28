@@ -133,6 +133,7 @@ export class LocalSpeechWorker {
     this.failed ??= new Error("The local speech engine stopped. Re-enter voice mode to reload it.");
     this.pending?.reject(this.failed);
     this.pending = undefined;
+    this.tracked.stopping();
     this.process.kill("SIGKILL");
   }
 }

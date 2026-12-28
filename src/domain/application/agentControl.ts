@@ -57,9 +57,6 @@ import {
   familyMember,
   familyMemberIds,
 } from "../../contracts/session-families/session-family-document";
-import type { DiskWrites } from "../../services/diagnostics/DiskWrites";
-import type { ProcessUse } from "../../services/diagnostics/ProcessUse";
-import type { ResourceIncidents } from "../../services/diagnostics/ResourceIncidents";
 import { SessionCoordination } from "../../services/session-catalogs/SessionCoordination";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { sessionOrigin } from "../../services/integrations/history";
@@ -73,6 +70,7 @@ import {
 } from "../../contracts/application/application-data";
 import { readProjectIconFile, summarizeProjectIconSettings } from "../projects/projectIconFile";
 import * as agentSettings from "./agentSettings";
+import type { ResourceMonitors } from "./resourceUse";
 import * as pendingReports from "../conversations/pendingReports";
 import * as noticeDeliveryRecovery from "../session-families/noticeDeliveryRecovery";
 import * as agentSessionMessaging from "./agentSessionMessaging";
@@ -125,9 +123,7 @@ export const handles = (command: string) =>
 
 export type AgentControlServices =
   | AutomationNotes
-  | DiskWrites
-  | ProcessUse
-  | ResourceIncidents
+  | ResourceMonitors
   | TriggerServices
   | ModelPresetPrompts
   | Effect.Services<ReturnType<typeof acquireOptions>>

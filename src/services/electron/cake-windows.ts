@@ -1,4 +1,4 @@
-import type { WebContents } from "electron";
+import { session, type WebContents } from "electron";
 
 const cakeWindows = new WeakSet<WebContents>();
 
@@ -8,3 +8,19 @@ const cakeWindows = new WeakSet<WebContents>();
  */
 export const markCakeWindow = (contents: WebContents) => void cakeWindows.add(contents);
 export const isCakeWindow = (contents: WebContents) => cakeWindows.has(contents);
+
+/**
+ * Lets Cake ask a frozen window which code is running. Chromium only answers for documents that
+ * allow it, and Cake's own document comes from a file, which has no headers of its own.
+ */
+export const allowWindowStacks = () =>
+  session.defaultSession.webRequest.onHeadersReceived(
+    { urls: ["file:///*"], types: ["mainFrame"] },
+    ({ responseHeaders }, callback) =>
+      callback({
+        responseHeaders: {
+          ...responseHeaders,
+          "Document-Policy": ["include-js-call-stacks-in-crash-reports"],
+        },
+      }),
+  );

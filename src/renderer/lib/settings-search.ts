@@ -464,6 +464,21 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
             keywords: "SSD wear bytes written files diagnostics",
           },
           {
+            label: "Network",
+            targetId: "network-use-title",
+            keywords: "traffic data bytes sent received connections internet diagnostics",
+          },
+          {
+            label: "Helper processes",
+            targetId: "helper-processes-title",
+            keywords: "abandoned leftover orphan background dictation speech VS Code diagnostics",
+          },
+          {
+            label: "Freezes",
+            targetId: "freezes-title",
+            keywords: "hang stuck blocked unresponsive beachball slow window diagnostics",
+          },
+          {
             label: "Recorded problems",
             targetId: "resource-incidents-title",
             keywords: "incidents investigate leak alert history",

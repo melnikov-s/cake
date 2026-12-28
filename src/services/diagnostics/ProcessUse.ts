@@ -9,6 +9,7 @@ import {
   type CpuReading,
   type MemoryReading,
 } from "../../contracts/application/process-use";
+import type { ResourceLimits } from "../../contracts/application/resource-use";
 import { atomicWriteFile } from "../storage/internal/atomicFile";
 import type { HostProcesses } from "./HostProcesses";
 import {
@@ -36,11 +37,6 @@ function largestPart({ parts }: UseSample, resource: ProcessResource) {
     .filter(([name]) => name !== WIDGETS && name !== TOTAL)
     .reduce((most, entry) => (entry[1][field] > most[1][field] ? entry : most));
   return { part, value: use[field] };
-}
-
-export interface ProcessLimits {
-  readonly memory: MemoryReading["limits"];
-  readonly cpu: CpuReading["limits"];
 }
 
 const plainMinutes = (minutes: number) => `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
@@ -89,7 +85,7 @@ export class ProcessUse extends Context.Service<
 export const makeProcessUseLive = (options: {
   readonly stateDirectory: string;
   readonly host: HostProcesses;
-  readonly limits?: ProcessLimits;
+  readonly limits?: Partial<Pick<ResourceLimits, "memory" | "cpu">>;
   readonly now?: () => number;
 }) =>
   Layer.effect(
@@ -100,7 +96,8 @@ export const makeProcessUseLive = (options: {
       const meter = yield* ProcessMeter;
       const lock = yield* Semaphore.make(1);
       const now = options.now ?? Date.now;
-      const limits = options.limits ?? { memory: memoryLimits, cpu: cpuLimits };
+      const { memory = memoryLimits, cpu = cpuLimits } = options.limits ?? {};
+      const limits = { memory, cpu };
       const file = path.join(options.stateDirectory, "process-use.json");
       const history = makeProcessHistory(now);
 

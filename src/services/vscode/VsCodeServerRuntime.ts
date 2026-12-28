@@ -21,6 +21,7 @@ import {
 import type { EditorLocation } from "../../contracts/editor/editor-location";
 import { jsonValueSchema, type JsonValue } from "../../contracts/serialization/json-contract";
 import type { VscodeEditorAction } from "../../contracts/vscode/vscode-editor-action";
+import { trackHostedHelper } from "../diagnostics/native-helpers";
 import {
   downloadFile,
   extractArchive,
@@ -209,6 +210,7 @@ interface ServerProcess {
   readonly stopped: Promise<void>;
   /** Only this user can open it. Holds the file that hands the server its secret. */
   readonly secretDirectory: string;
+  readonly tracked: ReturnType<typeof trackHostedHelper>;
   closed: boolean;
   readonly exitHandler: (code: number | null) => void;
 }
@@ -719,6 +721,7 @@ export class VsCodeServerRuntime {
       startup,
       stopped: stopped.promise,
       secretDirectory,
+      tracked: trackHostedHelper(child, "VS Code"),
       closed: false,
       exitHandler,
     };
@@ -1053,6 +1056,7 @@ function postJsonResponse(
 }
 
 async function stopServerProcess(child: ChildProcess, server: ServerProcess) {
+  server.tracked.stopping();
   // Drain shutdown output before waiting; code-server's wrappers share these pipes.
   child.stdout?.resume();
   child.stderr?.resume();

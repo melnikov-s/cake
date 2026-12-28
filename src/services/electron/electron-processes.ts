@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { Predicate } from "effect";
 import {
   BrowserWindow,
   powerMonitor,
@@ -49,6 +50,17 @@ function windowProcesses(contents: readonly WebContents[]) {
       if (frame.url.startsWith(`${inlineWidgetScheme}:`)) parts.set(frame.osProcessId, WIDGETS);
   for (const { mainFrame } of contents) parts.set(mainFrame.osProcessId, WINDOWS);
   return [...parts].map(([pid, part]): OwnProcess => ({ pid, part }));
+}
+
+/**
+ * A hidden window freezes nobody, and the system may give it little processor time. One with
+ * developer tools can be paused on purpose. Automated runs keep all their windows hidden.
+ */
+function isWatched(contents: WebContents) {
+  const window = BrowserWindow.fromWebContents(contents);
+  const shown =
+    process.env.CAKE_ELECTRON_SMOKE === "1" || (window?.isVisible() && !window.isMinimized());
+  return Boolean(shown) && !contents.isDevToolsOpened();
 }
 
 /** Counts only. The attribute names are Cake's own. */
@@ -143,8 +155,28 @@ export const makeElectronProcesses = (application: App): HostProcesses => ({
     nativeHelpersUsedSince(since) ||
     (BrowserWindow.getFocusedWindow() !== null &&
       powerMonitor.getSystemIdleTime() * 1_000 < Date.now() - since),
+  windows: () =>
+    allContents()
+      .filter((contents) => isCakeWindow(contents) && isWatched(contents))
+      .map((contents) => ({
+        id: contents.id,
+        ask: async () => {
+          await contents.mainFrame.executeJavaScript("0");
+        },
+        stack: async () => {
+          const stack = await contents.mainFrame.collectJavaScriptCallStack();
+          return Predicate.isString(stack) ? stack : undefined;
+        },
+        cpuMs: () => {
+          if (contents.isDestroyed()) return undefined;
+          const pid = contents.getOSProcessId();
+          const metric = application.getAppMetrics().find((entry) => entry.pid === pid);
+          const seconds = metric?.cpu.cumulativeCPUUsage;
+          return seconds === undefined ? undefined : seconds * 1_000;
+        },
+      })),
   inspectWindows: (resource, signal) =>
-    resource === "diskWrites"
+    resource !== "cpu" && resource !== "memory"
       ? Promise.resolve([])
       : Promise.all(
           allContents()

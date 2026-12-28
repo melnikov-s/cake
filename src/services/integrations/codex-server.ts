@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { Option, Schema } from "effect";
 import type { Json, Options } from "../../integration-sdk";
+import { trackHostedHelper } from "../diagnostics/native-helpers";
 /** A failure written for the user. It never repeats a raw RPC error,
  * which can name the account. */
 export class CodexUnavailable extends Error {}
@@ -120,6 +121,7 @@ export async function startCodex(
     detached: true,
     stdio: ["pipe", "pipe", "ignore"],
   });
+  const tracked = trackHostedHelper(child, "Codex");
   const exited = new Promise((resolve) => child.once("close", resolve));
   const pending = new Map<number, Pending>();
   let next = 0;
@@ -130,6 +132,7 @@ export async function startCodex(
   const close = (reason?: Error) => {
     if (closing) return closing;
     signal.removeEventListener("abort", abort);
+    tracked.stopping();
     closing = stop(child, exited, !reason);
     for (const p of pending.values()) p.reject(reason ?? new CodexUnavailable("Codex was closed."));
     pending.clear();

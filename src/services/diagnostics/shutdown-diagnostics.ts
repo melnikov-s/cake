@@ -38,6 +38,10 @@ export class ShutdownDiagnostics {
   private active: { started: number; write: (record: ShutdownRecord) => void } | undefined;
   private timer: ReturnType<typeof setInterval> | undefined;
 
+  get quitting() {
+    return this.active !== undefined;
+  }
+
   start(write: (record: ShutdownRecord) => void) {
     if (this.active) return;
     this.active = { started: performance.now(), write };

@@ -15,6 +15,7 @@ export const serialSpecs = new Set([
   "performance-navigation.smoke.spec.ts",
   "process-use.smoke.spec.ts",
   "project-chat-streaming.smoke.spec.ts",
+  "resource-monitors.smoke.spec.ts",
   "resource-use.smoke.spec.ts",
   "single-instance.smoke.spec.ts",
   "visible-transcript-streaming.smoke.spec.ts",

@@ -128,11 +128,15 @@ import {
 } from "../services/cake-chats/limitedShell";
 import * as cakeChatLocations from "../domain/cake-chats/cakeChatLocations";
 import { resourceLogFile, runResourceMonitor } from "../domain/application/resourceUse";
+import type { ResourceLimits } from "../contracts/application/resource-use";
+import { makeAbandonedHelpersLive } from "../services/diagnostics/AbandonedHelpers";
 import { makeDiskWritesLive } from "../services/diagnostics/DiskWrites";
+import { makeFreezesLive } from "../services/diagnostics/Freezes";
+import { makeNetworkUseLive } from "../services/diagnostics/NetworkUse";
 import { noHostProcesses, type HostProcesses } from "../services/diagnostics/HostProcesses";
 import { ClientReports } from "../services/diagnostics/ClientReports";
 import { makeProcessMeterLive, ProcessMeter } from "../services/diagnostics/ProcessMeter";
-import { makeProcessUseLive, type ProcessLimits } from "../services/diagnostics/ProcessUse";
+import { makeProcessUseLive } from "../services/diagnostics/ProcessUse";
 import { makeResourceIncidentsLive } from "../services/diagnostics/ResourceIncidents";
 import { makeActivityHistoryLive } from "../services/storage/ActivityHistory";
 import { makeMergeQueueStorageLive } from "../services/storage/MergeQueueStorage";
@@ -153,7 +157,7 @@ export interface BackendLiveOptions {
   /** A desktop's windows and helpers, for Cake's own resource use. */
   readonly hostProcesses?: HostProcesses;
   /** Tests cannot wait for the shipped limits. */
-  readonly processLimits?: ProcessLimits;
+  readonly resourceLimits?: Partial<ResourceLimits>;
   readonly chatCommandSeconds?: number;
   /** True while an earlier build may still run after this one. Saved data must stay readable for
    * that build until then. */
@@ -163,7 +167,7 @@ export interface BackendLiveOptions {
 }
 
 const makeBackendFoundationLive = (options: BackendLiveOptions) => {
-  const { paths, hostProcesses = noHostProcesses } = options;
+  const { paths, hostProcesses = noHostProcesses, resourceLimits: limits } = options;
   const PlatformLive = Layer.mergeAll(
     BootstrapLive,
     Layer.succeed(CakeChatConfiguration, cakeChatLocations.configuration(options)),
@@ -220,7 +224,21 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
       makeProcessUseLive({
         stateDirectory: paths.state,
         host: hostProcesses,
-        ...(options.processLimits ? { limits: options.processLimits } : null),
+        ...(limits ? { limits } : null),
+      }),
+      makeNetworkUseLive({
+        stateDirectory: paths.state,
+        host: hostProcesses,
+        ...(limits?.network ? { limits: limits.network } : null),
+      }),
+      makeAbandonedHelpersLive({
+        stateDirectory: paths.state,
+        ...(limits?.helpers ? { limits: limits.helpers } : null),
+      }),
+      makeFreezesLive({
+        stateDirectory: paths.state,
+        host: hostProcesses,
+        ...(limits?.freezes ? { limits: limits.freezes } : null),
       }),
       makeResourceIncidentsLive(paths.state),
     ).pipe(Layer.provide(makeProcessMeterLive(hostProcesses))),

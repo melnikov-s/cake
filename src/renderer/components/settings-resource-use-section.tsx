@@ -10,6 +10,7 @@ import {
 } from "../../contracts/application/resource-use";
 import type { ResourceUseStore } from "../stores/ResourceUseStore";
 import { CpuUse, MemoryUse } from "./settings-process-use";
+import { FreezeList, HelperProcesses, NetworkTraffic } from "./settings-resource-monitors";
 import { SettingsRow } from "./settings/settings-row";
 import { SettingsGroup, SettingsSection } from "./settings/settings-section";
 import { SettingsToggle } from "./settings/settings-toggle";
@@ -160,6 +161,13 @@ export const SettingsResourceUseSection = observer(function SettingsResourceUseS
       >
         {reading ? <DiskWrites reading={reading.diskWrites} /> : measuring}
       </SettingsSection>
+      <NetworkTraffic reading={reading?.network} dayLabel={dayLabel}>
+        {measuring}
+      </NetworkTraffic>
+      {reading?.helpers !== null && (
+        <HelperProcesses reading={reading?.helpers}>{measuring}</HelperProcesses>
+      )}
+      <FreezeList reading={reading?.freezes}>{measuring}</FreezeList>
       <Button
         variant="outline"
         size="sm"

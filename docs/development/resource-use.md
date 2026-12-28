@@ -1,7 +1,9 @@
 # Resource use
 
-Cake measures its own memory, CPU and disk writes. It warns when one is far above normal, records
-what was going on, and has tests that fail when idle use or disk writes regress.
+Cake measures its own memory, CPU, disk writes and network traffic, and notices freezes and helper
+processes that it left behind. It warns when something is far above normal, records what was going on,
+and has tests that fail when idle use regresses. It never stops a process and never starts an
+investigation by itself.
 
 - **People:** Settings → **Resource use**.
 - **Agents:** `settings.resources.get` returns the same numbers and the recorded problems.
@@ -86,12 +88,12 @@ The user is told once per limit, and again only after a week below it. This surv
 core. It measured 0.5 GB and 1.2%. `tests/electron/process-use.smoke.spec.ts` (6 minutes) proves that
 a busy child process, browser page and widget change neither total nor warnings, and that a planted
 loop and leak each cause one alert and one record that names the function. It lowers the limits
-with `CAKE_SMOKE_PROCESS_LIMITS`, which only works with `CAKE_ELECTRON_SMOKE=1`.
+with `CAKE_SMOKE_RESOURCE_LIMITS`, which only works with `CAKE_ELECTRON_SMOKE=1`.
 
 ## Alerts and records
 
-**Alert me when Cake uses too much** (`execution.resourceAlerts`, on by default) covers all three
-resources. An alert is a notice in Cake and a system notification when Cake is not in front. Off stops
+**Alert me when Cake uses too much or freezes** (`execution.resourceAlerts`, on by default) covers
+everything on this page. An alert is a notice in Cake and a system notification when Cake is not in front. Off stops
 the alerts only: problems are still recorded, logged and shown on the page. With no window open, an
 alert reaches only Activity history, the log and Settings.
 
@@ -119,8 +121,8 @@ field. The user picks the project and sends it.
 
 What a profile cannot explain, and whether `operations` helps:
 
-- **A thread that is completely blocked** cannot be profiled. The operations that were open when it
-  blocked are listed, so the culprit is among them. A loop outside any named operation is not.
+- **A thread that is completely blocked** cannot be profiled. [Freezes](#freezes) reads its stack
+  instead.
 - **Memory outside the JavaScript heap**, such as buffers: the size is recorded. Operations that ran
   unusually often are a lead, not proof.
 - **A leak that stopped growing before the limit was crossed**: only if it grew in the last five
@@ -218,16 +220,147 @@ The generated application updates include 195 that change nothing; the real shar
 macOS counts more than Cake does, because each synced append also writes a full block and file system
 metadata: about 15 KB in all. Limits and warnings are unchanged.
 
+## Network
+
+### What is counted
+
+Node announces every socket it creates in Cake's main process (`net.client.socket` and
+`net.server.socket`), also below `fetch`, TLS, WebSockets and HTTP/2. Each socket counts its own bytes.
+`network-meter.ts` adds those counts up and looks at nothing else. An address is only compared with the
+computer's own: traffic inside the computer and pipes are left out. No address, URL, header or content is
+read, kept or logged.
+
+| Shown as                                            | Traffic                                                             |
+| --------------------------------------------------- | ------------------------------------------------------------------- |
+| Opened by Cake                                      | Models, web tools, MCP servers over HTTP, model catalogs, downloads |
+| Of that, while no agent worked and nobody used Cake | The same in idle minutes, which are judged as for [CPU](#limits)    |
+| Phones, browsers and other desktops                 | Connections that Cake's own server accepted                         |
+
+Not counted:
+
+- **Chromium's network process:** browser pages, VS Code, widgets, and Cake's check for a new version.
+  Cake's windows load their files from disk.
+- **Other processes:** Claude Code, Codex, Antigravity, `git` and every command. An agent that runs inside
+  Cake is counted, and cannot be told apart from Cake.
+- **Overhead:** TLS handshakes and encryption, TCP headers and retransmissions. A small request can be
+  several kilobytes more on the wire. In a TLS connection through a proxy the encrypted bytes are counted.
+
+macOS's `nettop` was tried as a second source. It forgets a connection when it closes, so a count once
+a minute misses nearly everything.
+
+### Limits
+
+Within the last 24 hours:
+
+- **Background: 5 GB** in idle minutes. An idle Cake received 83 KB when it started and nothing in
+  the minutes after that. All speech models together are 1.1 GB. One megabyte every 15 seconds passes the limit in
+  21 hours, one every second in 84 minutes.
+- **Total: 100 GB.** Agents send their whole conversation with each request, so heavy days use many
+  gigabytes. This catches an agent or a client that repeats itself without end.
+
+These are estimates and not from days of real use. Revisit them when the history has recorded some.
+
+## Leftover helper processes
+
+### Which processes
+
+Only programs that Cake runs for itself and names where it starts them: `trackNativeHelper` (Dictation,
+Speech) and `trackHostedHelper` (VS Code, Codex, Antigravity). Cake asks `ps` for the number, parent, start
+time and memory of exactly those, never for names or command lines, and never lists other processes.
+
+Once a minute, when their set has changed, Cake writes number, start time, kind and its own number to
+`state/helper-processes.json`. One is left over when it is found in more than 5 checks in a row and
+
+- **an earlier Cake started it:** number and start time still match, and its parent is no longer that
+  Cake. The system gives a process a new parent when the old one ends. A reused number has another
+  start time, and a helper of a second Cake still has its parent.
+- **or this Cake told it to stop** (`stopping()`), and it did not.
+
+A check runs only while the computer is awake, and a normal quit gives helpers seconds to stop, so
+neither counts. Cake reports the process number and memory. Ending it is up to the user.
+
+Not found: a helper that started less than a minute before Cake was killed, children that a helper left
+behind when it ended, Claude Code (its SDK starts it), and terminals, MCP servers and commands, which
+users and agents may keep running on purpose. On Windows the section is left out.
+
+## Freezes
+
+### How they are found
+
+- **Main process:** `freeze-watch-program.js` runs in a thread of its own. The main thread adds to a
+  shared number once a second, and the thread counts its own seconds without a change.
+- **Windows:** the main process asks each visible window for an empty answer 2 seconds after the last
+  one, and counts seconds without it. The first half minute after a start is not watched.
+
+Counting ticks instead of comparing clocks keeps sleep out: a sleeping computer runs neither side. When
+the main process is blocked it does not count for windows either.
+
+Two seconds before the limit Cake reads the stack: of the main thread with `new Error().stack` through
+Node's inspector, of a window with Electron's `collectJavaScriptCallStack`. Both work while a loop runs.
+A blocking call into native code answers when it returns to its caller. Only places in Cake's own files,
+packages and Node are kept (`codeLocations`), never variables or arguments.
+
+A freeze counts, alerts and is recorded only if Cake caused it: code was found, or the process computed for
+at least half of the time. Otherwise it is listed as not counted and logged. An open menu, a system dialog
+and a computer without free processor time look like that.
+
+If the main process never recovers, the thread has already written `state/unfinished-freeze.json`. The next
+start turns it into a record.
+
+### Limits
+
+**5 seconds**, once. macOS shows its waiting cursor after about 2 to 4 seconds. Seconds are whole, and a
+window's can be up to 2 too few, so a window freeze under 7 seconds can be missed.
+
+The same code alerts again only after a week without it, and at most three freezes a day alert.
+
+### What it cannot tell
+
+- A freeze in the first 30 seconds, of a hidden or minimized window, of one with developer tools, of a
+  widget, or of a phone or browser that is connected to Cake.
+- The code of a native call that returns straight to the event loop, for example one long SQLite query.
+  The process was busy, so it is recorded, with the operations of those minutes.
+- Pauses below the limit. Ten freezes of 4 seconds are not reported.
+- A breakpoint in the main process looks like a freeze.
+- A real menu, dialog and lid close were not tried: automated runs stay off the screen. Sleep was
+  simulated by stopping the process for 20 seconds, the others with a thread that has no stack and is idle.
+
+## Cost of these three
+
+Measured on December 28, 2026, on an Apple silicon Mac:
+
+| What                                 | Cost                                                                    |
+| ------------------------------------ | ----------------------------------------------------------------------- |
+| Watching thread                      | 10 ms of CPU a minute, 11 MB of memory, 16 ms to start                  |
+| Asking one window                    | 0.02 ms in each process, every 2 seconds                                |
+| `ps`                                 | 7 ms a minute, and only while there is a helper to ask about            |
+| Network                              | Two listeners per connection. Adding up open sockets once a minute      |
+| Allowing stacks (`Document-Policy`)  | No difference in 24 window loads each way, 189 to 239 ms and 190 to 235 |
+| Whole app, idle with a large profile | 1.0 to 1.2% of a core. Before these monitors it was 0.8 to 1.3%         |
+
+`network-use.json` is written once an hour, on exit and with a warning, below 4 KB. The other files are
+written when a helper starts or ends, or something froze. An idle Cake writes none of them.
+
+## Budget checks of these three
+
+| Check                                                        | Covers                                                                                                                                                        |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/app/services/diagnostics/ResourceMonitors.test.ts`    | Real sockets, processes and a blocked thread; idle, working, sleeping, quitting and crashing                                                                  |
+| `tests/app/backend/disk-write-budget.test.ts`                | An idle backend with all monitors writes almost nothing                                                                                                       |
+| `tests/electron/resource-use.smoke.spec.ts`                  | The large profile: at most 1 MB of traffic when idle, no helper that nothing needs, no freeze while idle, switching, typing and sending                       |
+| `tests/electron/resource-monitors.smoke.spec.ts` (6 minutes) | Short stalls and a stopped process stay silent; planted freezes, downloads, a killed Cake and its helper are each recorded once and named; nothing is stopped |
+
 ## Add a resource
 
 1. **Sampling:** a Service in `src/services/diagnostics/`, like `DiskWrites`, provided in `BackendLive`.
    Take numbers about processes from `ProcessMeter`, which shares one system read.
 2. **Threshold:** constants and the reading's schema in `src/contracts/application/`, like
-   `disk-writes.ts`. Add the reading as a field of `ResourceUse`, its name to `ResourceName`, and
-   both in `readResourceUse`. The `cake` command and the Settings request then carry it.
+   `disk-writes.ts`. Add the reading as a field of `ResourceUse`, its name to `ResourceName`, the Service
+   to `ResourceMonitors`, and the reading in `readResourceUse`. The `cake` command and the Settings request then carry it.
 3. **Warning:** a check in the `checks` list of `src/domain/application/resourceUse.ts`. It
    returns a title, a message and evidence only when there is news; the record, log entry, alert and
-   its setting are shared. Remembering what was already reported belongs to the resource's Service.
+   its setting are shared. The Service remembers what was already reported: `monitor-state.ts` has that
+   and the saved file.
 4. **Display:** a section in `settings-resource-use-section.tsx`, an entry in
    `settings-search.ts` and one in `settingsDestinations`.
 5. **Budget:** a measurement in `resource-use.smoke.spec.ts`, which already drives a large

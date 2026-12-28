@@ -462,7 +462,7 @@ export const settingsElsewhere = [
   ],
   ["Open/highlight Settings (navigation permission)", "settings.open"],
   [
-    "Cake's own resource use: memory, CPU, disk writes and recorded problems (read-only)",
+    "Cake's own resource use: memory, CPU, disk writes, network, leftover helpers, freezes and recorded problems (read-only)",
     "settings.resources.get, settings.resources.incident",
   ],
   ["Reload Pi resources", "settings.pi.reload"],

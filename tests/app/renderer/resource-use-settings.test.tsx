@@ -9,6 +9,7 @@ import { cpuLimits, memoryLimits } from "../../../src/contracts/application/proc
 import { resourceAlertsText } from "../../../src/contracts/application/resource-use";
 import { SettingsPage } from "../../../src/renderer/components/settings-page";
 import type { Client } from "../../../src/renderer/client/Client";
+import { quietFreezes, quietNetwork } from "../helpers/resourceUseTestLayer";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 
 afterEach(cleanup);
@@ -57,6 +58,9 @@ const use = (warning: string | null): ResourceUse => ({
   memory: null,
   cpu: null,
   incidents: [],
+  network: quietNetwork,
+  helpers: null,
+  freezes: quietFreezes,
   diskWrites: {
     countedSince: "2026-12-01T00:00:00.000Z",
     lastHour: { bytes: 2_000_000, systemBytes: null, countedBytes: 2_000_000, files: [] },

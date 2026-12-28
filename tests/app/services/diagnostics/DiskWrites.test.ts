@@ -15,7 +15,11 @@ import { makeResourceIncidentsLive } from "../../../../src/services/diagnostics/
 import { fakeApplicationState } from "../../../helpers/fakes/applicationState";
 import { fakeCakeSessionRuntimes } from "../../../helpers/fakes/cakeSessionRuntimes";
 import { fakeClientEvents } from "../../../helpers/fakes/clientEvents";
-import { monitorOptions, quietWorkLayer } from "../../helpers/resourceUseTestLayer";
+import {
+  monitorOptions,
+  quietMonitorsLayer,
+  quietWorkLayer,
+} from "../../helpers/resourceUseTestLayer";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -58,6 +62,7 @@ const profile = Effect.gen(function* () {
           Layer.mock(ProcessUse, { check: () => Effect.succeed(undefined) }),
           fakeApplicationState(),
           fakeCakeSessionRuntimes(),
+          quietMonitorsLayer,
           quietWorkLayer,
         ).pipe(
           Layer.provideMerge(Logger.layer([Logger.make(({ message }) => void logs.push(message))])),

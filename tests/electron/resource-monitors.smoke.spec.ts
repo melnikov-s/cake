@@ -1,0 +1,294 @@
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { networkInterfaces, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import type { ResourceUse } from "../../src/contracts/application/resource-use";
+import { _electron as electron } from "../../scripts/queued-electron.mjs";
+import { projectName, seedChurnProfile } from "./fixtures/session-churn";
+import { callRpcHarness, openRpcHarness } from "./rpc-harness";
+
+const repositoryRoot = resolve(import.meta.dirname, "../..");
+/** The shipped limits for freezes; the others are what a test can wait for. */
+const limits = {
+  freezes: { seconds: 5 },
+  helpers: { minutes: 1 },
+  network: { backgroundBytesPerDay: 40_000_000, totalBytesPerDay: 1e12 },
+};
+type Profile = Awaited<ReturnType<typeof seedChurnProfile>>;
+
+async function launch(profile: Profile) {
+  const application = await electron.launch({
+    args: [repositoryRoot],
+    cwd: repositoryRoot,
+    env: {
+      ...process.env,
+      HOME: profile.home,
+      CAKE_ELECTRON_SMOKE: "1",
+      CAKE_ELECTRON_USER_DATA: profile.userData,
+      CAKE_HOME: profile.cakeHome,
+      CAKE_SMOKE_RESOURCE_LIMITS: JSON.stringify(limits),
+      PI_CODING_AGENT_DIR: profile.piHome,
+      PI_CODING_AGENT_SESSION_DIR: "",
+    },
+  });
+  await application.evaluate(({ Notification }) => {
+    const shown: string[] = [];
+    Object.assign(globalThis, { shownNotifications: shown });
+    Notification.prototype.show = function (this: Electron.Notification) {
+      shown.push(this.title);
+    };
+  });
+  const page = await application.firstWindow();
+  await page.setViewportSize({ width: 1280, height: 1100 });
+  await expect(page.locator(".transcript").first()).toBeVisible({ timeout: 20_000 });
+  return { application, page };
+}
+
+const resourceUse = (harness: Page) => callRpcHarness<ResourceUse>(harness, "readResourceUse");
+const alerts = (application: ElectronApplication) =>
+  application.evaluate(() => Reflect.get(globalThis, "shownNotifications") as string[]);
+const isRunning = (pid: number) => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
+
+async function openResourceUse(page: Page) {
+  await page.keyboard.press("Meta+,");
+  await page
+    .getByRole("navigation", { name: "Settings pages" })
+    .getByRole("button", { name: "Resource use", exact: true })
+    .click();
+  await expect(page.getByRole("region", { name: "Freezes", exact: true })).toBeVisible();
+}
+
+test.skip(process.platform !== "darwin", "uses macOS's process tools");
+
+test("planted freezes, traffic and a leftover helper are recorded; ordinary use and sleep are not", async ({}, testInfo) => {
+  test.setTimeout(900_000);
+  const directory = await mkdtemp(join(tmpdir(), "cake-resource-monitors-"));
+  const address = Object.values(networkInterfaces())
+    .flat()
+    .find((entry) => entry?.family === "IPv4" && !entry.internal)?.address;
+  const server = createServer((_request, response) => response.end(Buffer.alloc(10_000_000)));
+  await new Promise<void>((done) => server.listen(0, "0.0.0.0", done));
+  const { port } = server.address() as AddressInfo;
+  // The user's own process, of the same program as the helper below.
+  const unrelated = spawn("/bin/sleep", ["900"], { stdio: "ignore", detached: true });
+  const measurements: Record<string, unknown> = {};
+  let application: ElectronApplication | undefined;
+  let helper: number | undefined;
+  try {
+    const profile = await seedChurnProfile(directory, 2);
+    const first = await launch(profile);
+    application = first.application;
+    const app = first.application;
+    const { page } = first;
+    const mainPid = await app.evaluate(() => process.pid);
+    let harness = await openRpcHarness(app, "resource-monitors");
+    await delay(35_000);
+
+    // Ordinary use, short stalls below the limit, and a computer that sleeps for 20 seconds.
+    await app.evaluate(() => {
+      const end = Date.now() + 2_500;
+      while (Date.now() < end);
+    });
+    await page.evaluate(() => {
+      const end = Date.now() + 2_500;
+      while (Date.now() < end);
+    });
+    process.kill(mainPid, "SIGSTOP");
+    await delay(20_000);
+    process.kill(mainPid, "SIGCONT");
+    await delay(65_000);
+    const benign = await resourceUse(harness);
+    measurements.benign = benign;
+    expect(benign.freezes).toMatchObject({ watchingMain: true, recent: [], warning: null });
+    expect(benign.helpers).toMatchObject({ abandoned: [] });
+    expect(benign.network.warning).toBeNull();
+    expect(benign.incidents).toEqual([]);
+
+    // The main process: a loop in a file of Cake's bundle, and a blocking call into Node.
+    await app.evaluate(
+      (_electron, filename) => {
+        const { runInThisContext } = process.getBuiltinModule("node:vm");
+        const plantedLoop = runInThisContext(
+          "(function plantedMainLoop(ms) { const end = Date.now() + ms; while (Date.now() < end); })",
+          { filename },
+        ) as (ms: number) => void;
+        setTimeout(() => plantedLoop(8_000), 100);
+      },
+      join(repositoryRoot, "out/main/planted.js"),
+    );
+    await delay(13_000);
+    await app.evaluate(
+      (_electron, filename) => {
+        const { runInThisContext } = process.getBuiltinModule("node:vm");
+        const plantedCall = runInThisContext(
+          '(function plantedBlockingCall(run) { run("/bin/sleep", ["8"]); return Date.now(); })',
+          { filename },
+        ) as (run: unknown) => void;
+        const { execFileSync } = process.getBuiltinModule("node:child_process");
+        setTimeout(() => plantedCall(execFileSync), 100);
+      },
+      join(repositoryRoot, "out/main/planted.js"),
+    );
+    await delay(13_000);
+    // The window, in a script that Chromium attributes to one of Cake's files.
+    const session = await page.context().newCDPSession(page);
+    await session.send("Runtime.evaluate", {
+      expression: `setTimeout(function plantedWindowLoop() {
+        const end = Date.now() + 12_000; while (Date.now() < end);
+      }, 100);
+      //# sourceURL=file://${repositoryRoot}/out/renderer/assets/planted.js`,
+    });
+    const froze = page.getByText("Cake froze", { exact: true }).first();
+    await expect(froze).toBeVisible({ timeout: 90_000 });
+    await expect(page.getByText("A Cake window froze", { exact: true }).first()).toBeVisible({
+      timeout: 90_000,
+    });
+    await page.screenshot({ path: testInfo.outputPath("alert.png") });
+
+    // Downloads while nobody works, over the computer's own network address.
+    if (address)
+      await app.evaluate(async (_electron, url) => {
+        for (let index = 0; index < 6; index++) await (await fetch(url)).arrayBuffer();
+      }, `http://${address}:${port}/private-path?token=secret-value`);
+    // A helper as Cake would start it, which survives when Cake is killed.
+    helper = await app.evaluate(() => {
+      const { spawn: start } = process.getBuiltinModule("node:child_process");
+      return start("/bin/sleep", ["900"], { stdio: "ignore", detached: true }).pid!;
+    });
+    await delay(62_000);
+    const planted = await resourceUse(harness);
+    measurements.planted = planted;
+    const freezes = planted.freezes.recent.toReversed();
+    expect(freezes.map(({ where }) => where)).toEqual(["main", "main", "window"]);
+    expect(freezes.map(({ code }) => code.join("\n"))).toEqual([
+      expect.stringContaining("plantedMainLoop out/main/planted.js"),
+      expect.stringContaining("plantedBlockingCall out/main/planted.js"),
+      expect.stringContaining("plantedWindowLoop out/renderer/assets/planted.js"),
+    ]);
+    for (const { seconds } of freezes.slice(0, 2)) {
+      expect(seconds).toBeGreaterThanOrEqual(6);
+      expect(seconds).toBeLessThanOrEqual(9);
+    }
+    if (address) {
+      expect(planted.network.lastDay.background.receivedBytes).toBeGreaterThan(60_000_000);
+      expect(planted.network.lastDay.background.receivedBytes).toBeLessThan(61_000_000);
+    }
+    await expect
+      .poll(() => alerts(app))
+      .toEqual(
+        expect.arrayContaining([
+          "Cake froze",
+          "A Cake window froze",
+          ...(address ? ["Cake is using a lot of network data"] : []),
+        ]),
+      );
+
+    // Cake is killed while its main process is blocked, as a user does with a frozen app.
+    const [startedAt] = (
+      await new Promise<string>((done) => {
+        const ps = spawn("ps", ["-o", "lstart=", "-p", String(helper)], {
+          env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
+        });
+        let text = "";
+        ps.stdout.on("data", (chunk) => (text += String(chunk)));
+        ps.once("close", () => done(text));
+      })
+    ).split("\n");
+    await app.evaluate(() => {
+      setTimeout(() => {
+        const end = Date.now() + 60_000;
+        while (Date.now() < end);
+      }, 100);
+    });
+    await delay(9_000);
+    process.kill(mainPid, "SIGKILL");
+    await delay(2_000);
+    application = undefined;
+    const state = join(profile.cakeHome, "state");
+    const unfinished = await readFile(join(state, "unfinished-freeze.json"), "utf8");
+    measurements.unfinished = JSON.parse(unfinished);
+    // What Cake writes down for a tracked helper; this one was started by the test instead.
+    await writeFile(
+      join(state, "helper-processes.json"),
+      JSON.stringify({
+        version: 1,
+        warned: {},
+        helpers: [
+          {
+            pid: helper,
+            startedAt: Date.parse(`${startedAt!.trim()} UTC`),
+            part: "Speech",
+            owner: mainPid,
+          },
+        ],
+      }),
+    );
+
+    const second = await launch(profile);
+    application = second.application;
+    harness = await openRpcHarness(second.application, "resource-monitors-second");
+    await expect(
+      second.page.getByText("Cake left a helper process running", { exact: true }).first(),
+    ).toBeVisible({ timeout: 180_000 });
+    const after = await resourceUse(harness);
+    measurements.after = after;
+    expect(after.helpers!.abandoned).toEqual([
+      expect.objectContaining({ part: "Speech", pid: helper, reason: "earlier-run" }),
+    ]);
+    expect(after.freezes.recent[0]).toMatchObject({ where: "main", ended: false, busy: true });
+    // Reported, never stopped. The user's own process is not mentioned anywhere.
+    expect([helper, unrelated.pid!].map(isRunning)).toEqual([true, true]);
+    expect(JSON.stringify(after)).not.toContain(String(unrelated.pid));
+
+    await openResourceUse(second.page);
+    for (const name of ["Recorded problems", "Network", "Helper processes", "Freezes"]) {
+      await second.page.getByRole("region", { name, exact: true }).screenshot({
+        path: testInfo.outputPath(`${name.toLowerCase().replaceAll(" ", "-")}.png`),
+      });
+    }
+    await second.page.screenshot({ path: testInfo.outputPath("settings.png") });
+    await second.page
+      .getByRole("region", { name: "Recorded problems", exact: true })
+      .getByRole("button", { name: /Investigate/ })
+      .last()
+      .click();
+    await second.page.getByRole("option", { name: new RegExp(projectName) }).click();
+    const composer = second.page.getByRole("combobox", { name: "Message", exact: true });
+    await expect(composer).toHaveValue(/plantedMainLoop out\/main\/planted\.js/, {
+      timeout: 20_000,
+    });
+    await second.page.screenshot({ path: testInfo.outputPath("draft.png") });
+
+    const kept = await Promise.all(
+      ["resource-incidents.json", "network-use.json", "freezes.json", "helper-processes.json"].map(
+        (name) => readFile(join(state, name), "utf8"),
+      ),
+    );
+    await writeFile(testInfo.outputPath("incidents.json"), kept[0]!);
+    measurements.stateBytes = kept.map((text) => text.length);
+    const log = await readFile(join(profile.cakeHome, "logs", "desktop.log"), "utf8");
+    expect([...kept, log].join("\n")).not.toMatch(/private-path|secret-value/);
+    expect(kept.slice(1).join("\n")).not.toMatch(/\/bin\/sleep|\/Users\//);
+  } finally {
+    await writeFile(
+      testInfo.outputPath("measurements.json"),
+      JSON.stringify(measurements, null, 2),
+    );
+    await application?.close();
+    if (helper) process.kill(helper, "SIGKILL");
+    unrelated.kill("SIGKILL");
+    server.closeAllConnections();
+    server.close();
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  }
+});

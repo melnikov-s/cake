@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { Option, Schema } from "effect";
+import { trackHostedHelper } from "../../../diagnostics/native-helpers";
 import { antigravityEnvironment } from "./program";
 
 const authStdoutPrefix = "Open the following link to authenticate the ACP server: ";
@@ -377,6 +378,7 @@ export class AcpProcess {
   #nextId = 1;
   #buffer = "";
   #stderr = "";
+  readonly #tracked: ReturnType<typeof trackHostedHelper>;
   #closed = false;
   #exited = false;
   #exitResolve: (() => void) | undefined;
@@ -397,6 +399,7 @@ export class AcpProcess {
       env: antigravityEnvironment(options.env),
       stdio: ["pipe", "pipe", "pipe"],
     });
+    this.#tracked = trackHostedHelper(this.#child, "Antigravity");
     this.#child.stdin.on("error", () => undefined);
     this.#child.stdout.setEncoding("utf8");
     this.#child.stdout.on("data", (chunk: string) => this.#onStdout(chunk));
@@ -647,6 +650,7 @@ export class AcpProcess {
   async close() {
     if (this.#closed) return this.#exitPromise;
     this.#closed = true;
+    this.#tracked.stopping();
     for (const [id, pending] of this.#pending) {
       this.#pending.delete(id);
       pending.reject(new Error("The Antigravity connection was closed"));

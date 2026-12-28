@@ -91,10 +91,8 @@ import { makePiCallbackExecutor } from "../../services/pi/PiCallbackAdapter";
 import childSessionFamilyPromptTemplate from "./prompts/child-session-family.md?raw";
 import parentSessionFamilyPromptTemplate from "./prompts/parent-session-family.md?raw";
 import { renderProjectSessionPrompt } from "./projectSessionPromptTemplate";
-import type { DiskWrites } from "../../services/diagnostics/DiskWrites";
-import type { ProcessUse } from "../../services/diagnostics/ProcessUse";
-import type { ResourceIncidents } from "../../services/diagnostics/ResourceIncidents";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
+import type { ResourceMonitors } from "../application/resourceUse";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
 import * as projectSessionLifecycle from "./projectSessionLifecycle";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
@@ -152,9 +150,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
   ProjectSessionRuntimeCompositionError,
   | TriggerServices
   | AutomationNotes
-  | DiskWrites
-  | ProcessUse
-  | ResourceIncidents
+  | ResourceMonitors
   | AutomationRecords
   | AutomationConfiguration
   | FileSystem.FileSystem
@@ -209,9 +205,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
   const context = yield* Effect.context<
     | TriggerServices
     | AutomationNotes
-    | DiskWrites
-    | ProcessUse
-    | ResourceIncidents
+    | ResourceMonitors
     | AutomationRecords
     | AutomationConfiguration
     | FileSystem.FileSystem

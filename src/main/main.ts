@@ -2,14 +2,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadDesktopHost, installDesktopSocketOrigin } from "../services/electron/DesktopHostLive";
 import { makeRemoteMainLive } from "./RemoteMainLive";
-import { Cause, Context, Effect, Exit, Layer, ManagedRuntime, Schema } from "effect";
+import { Cause, Context, Effect, Exit, Layer, ManagedRuntime, Option, Schema } from "effect";
 import { app, type Event } from "electron";
 import { cakeEventSchema, type CakeEvent } from "../contracts/application/cake-rpc-contract";
 import { BoardAppendInput } from "../contracts/artifacts/message-board";
 import * as messageBoards from "../domain/artifacts/messageBoards";
-import { readResourceUse } from "../domain/application/resourceUse";
-import { DiskWrites } from "../services/diagnostics/DiskWrites";
-import { ProcessUse } from "../services/diagnostics/ProcessUse";
+import { readResourceUse, type ResourceMonitors } from "../domain/application/resourceUse";
 import { ResourceIncidents } from "../services/diagnostics/ResourceIncidents";
 import type { JsonValue } from "../contracts/serialization/json-contract";
 import { AgentAvailability } from "../services/pi/AgentAvailability";
@@ -19,6 +17,7 @@ import { CakeOperationRegistry } from "../services/agent/runtime/cake-operation-
 import { prepareSkillWidgetTemplates } from "../services/pi/runtime/skill-widget-templates";
 import type { ResolveWidgetTemplate } from "../contracts/widgets/widget-template";
 import { ClientEvents } from "../services/clients/ClientEvents";
+import { allowWindowStacks } from "../services/electron/cake-windows";
 import { handleInlineWidgetScheme } from "../services/electron/inline-widget-protocol";
 import { registerRichContentSchemes } from "../services/electron/rich-content-protocols";
 import {
@@ -107,8 +106,8 @@ function startMain() {
     chatMenuIconPath,
     ...(builtinIntegrations ? { builtinIntegrations } : null),
     ...(launch ? { sourceLaunch: launch } : null),
-    ...(process.env.CAKE_ELECTRON_SMOKE === "1" && process.env.CAKE_SMOKE_PROCESS_LIMITS
-      ? { processLimits: JSON.parse(process.env.CAKE_SMOKE_PROCESS_LIMITS) }
+    ...(process.env.CAKE_ELECTRON_SMOKE === "1" && process.env.CAKE_SMOKE_RESOURCE_LIMITS
+      ? { resourceLimits: JSON.parse(process.env.CAKE_SMOKE_RESOURCE_LIMITS) }
       : null),
   };
   const MainLive =
@@ -188,6 +187,7 @@ function startMain() {
           initializeDeveloperTools,
           initializeNativeProtocols: () => {
             const endpoint = selectedHost.kind === "remote" ? selectedHost.url : undefined;
+            allowWindowStacks();
             handleInlineWidgetScheme(endpoint);
             handleExtensionCompanionScheme(endpoint);
           },
@@ -305,15 +305,12 @@ function startMain() {
       cakeSmokeResourceUse() {
         return mainRuntime.runPromise(
           Effect.gen(function* () {
-            const writes = yield* Effect.serviceOption(DiskWrites);
-            const processes = yield* Effect.serviceOption(ProcessUse);
-            const incidents = yield* Effect.serviceOption(ResourceIncidents);
-            if (writes._tag === "None" || processes._tag === "None" || incidents._tag === "None")
+            const context = yield* Effect.context<never>();
+            if (Option.isNone(Context.getOption(context, ResourceIncidents)))
               return yield* Effect.die("Local-only smoke hook");
             return yield* readResourceUse().pipe(
-              Effect.provideService(DiskWrites, writes.value),
-              Effect.provideService(ProcessUse, processes.value),
-              Effect.provideService(ResourceIncidents, incidents.value),
+              // SAFETY: the local backend provides all monitors together with the incidents.
+              Effect.provideContext(context as Context.Context<ResourceMonitors>),
             );
           }),
         );

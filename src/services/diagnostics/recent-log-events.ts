@@ -6,6 +6,7 @@ const kept = new Set([
   "Slow Cake tool execution",
   "Slow storage read",
   "Cake renderer lifecycle",
+  "Cake did not respond",
   "Cake landing",
 ]);
 const TAIL_BYTES = 256 * 1_024;

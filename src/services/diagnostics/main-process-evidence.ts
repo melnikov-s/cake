@@ -35,7 +35,7 @@ const heap = () => {
  * locations and sizes. Never a heap snapshot, which would freeze Cake and contain chats.
  */
 export async function inspectMainProcess(resource: ResourceName, signal: AbortSignal) {
-  if (resource === "diskWrites") return undefined;
+  if (resource !== "cpu" && resource !== "memory") return undefined;
   const session = new Session();
   session.connect();
   const before = heap();

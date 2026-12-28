@@ -45,6 +45,9 @@ export const settingsDestinations = {
   "resources.cpu": { page: "resources", targetId: "cpu-use-title" },
   "resources.incidents": { page: "resources", targetId: "resource-incidents-title" },
   "resources.diskWrites": { page: "resources", targetId: "disk-writes-title" },
+  "resources.network": { page: "resources", targetId: "network-use-title" },
+  "resources.helpers": { page: "resources", targetId: "helper-processes-title" },
+  "resources.freezes": { page: "resources", targetId: "freezes-title" },
 } as const satisfies Record<string, { page: SettingsPageId; targetId: string }>;
 
 export const SettingsOpenInput = Schema.Union([

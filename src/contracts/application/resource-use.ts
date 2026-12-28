@@ -1,8 +1,18 @@
 import { Schema } from "effect";
 import { DiskWriteReading } from "./disk-writes";
+import { FreezeReading } from "./freezes";
+import { HelperReading } from "./helper-processes";
+import { NetworkReading } from "./network-use";
 import { CpuReading, MemoryReading } from "./process-use";
 
-export const ResourceName = Schema.Literals(["memory", "cpu", "diskWrites"]);
+export const ResourceName = Schema.Literals([
+  "memory",
+  "cpu",
+  "diskWrites",
+  "network",
+  "helpers",
+  "freezes",
+]);
 export type ResourceName = typeof ResourceName.Type;
 
 /** One recorded violation. Its evidence is read separately, by ID. */
@@ -35,14 +45,28 @@ export const ResourceUse = Schema.Struct({
   memory: Schema.NullOr(MemoryReading),
   cpu: Schema.NullOr(CpuReading),
   diskWrites: DiskWriteReading,
+  network: NetworkReading,
+  /** Null where the operating system cannot say. */
+  helpers: Schema.NullOr(HelperReading),
+  freezes: FreezeReading,
   /** Newest first. */
   incidents: Schema.Array(ResourceIncidentSummary),
 });
 export interface ResourceUse extends Schema.Schema.Type<typeof ResourceUse> {}
 
+/** What the monitors compare with. Only tests replace the shipped limits, which take too long. */
+export interface ResourceLimits {
+  readonly memory: MemoryReading["limits"];
+  readonly cpu: CpuReading["limits"];
+  readonly network: NetworkReading["limits"];
+  readonly helpers: HelperReading["limits"];
+  readonly freezes: FreezeReading["limits"];
+}
+
 /** One wording for the Settings page, its search and the `cake` tool. */
 export const resourceAlertsText = {
-  label: "Alert me when Cake uses too much",
-  description: "Memory, CPU or disk writes. Shown in Cake and as a system notification.",
+  label: "Alert me when Cake uses too much or freezes",
+  description:
+    "Memory, CPU, disk writes, network data, leftover helpers and freezes. Shown in Cake and as a system notification.",
   limits: "One alert per problem. Problems are recorded below even when alerts are off.",
 };

@@ -281,7 +281,7 @@ export class ParakeetWorker {
         else pending?.resolve(reply);
       } catch {
         this.fail(new Error("Invalid response from the native speech engine"));
-        this.process.kill("SIGKILL");
+        this.stop();
       }
     });
     this.process.stderr.on("data", (data: Buffer) => {
@@ -323,7 +323,7 @@ export class ParakeetWorker {
             message: "The native speech engine stopped responding.",
           }),
         );
-        this.process.kill("SIGKILL");
+        this.stop();
       }, timeoutMs);
       this.pending = {
         resolve: (value) => {
@@ -408,6 +408,10 @@ export class ParakeetWorker {
   }
   close() {
     this.fail(new DictationError({ code: "stopped", message: "Dictation stopped" }));
+    this.stop();
+  }
+  private stop() {
+    this.tracked.stopping();
     this.process.kill("SIGKILL");
   }
 }

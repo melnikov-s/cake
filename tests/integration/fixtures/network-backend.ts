@@ -49,7 +49,10 @@ import { tmpdir } from "node:os";
 import { rm } from "node:fs/promises";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { ClientReports } from "../../../src/services/diagnostics/ClientReports";
+import { AbandonedHelpers } from "../../../src/services/diagnostics/AbandonedHelpers";
 import { DiskWrites } from "../../../src/services/diagnostics/DiskWrites";
+import { Freezes } from "../../../src/services/diagnostics/Freezes";
+import { NetworkUse } from "../../../src/services/diagnostics/NetworkUse";
 import { ProcessUse } from "../../../src/services/diagnostics/ProcessUse";
 import { ResourceIncidents } from "../../../src/services/diagnostics/ResourceIncidents";
 import { makeActivityHistoryLive } from "../../../src/services/storage/ActivityHistory";
@@ -321,7 +324,10 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
     emptyMergeQueueStorage(),
     application,
     activity,
+    Layer.mock(AbandonedHelpers, {}),
     Layer.mock(DiskWrites, {}),
+    Layer.mock(Freezes, {}),
+    Layer.mock(NetworkUse, {}),
     Layer.mock(ProcessUse, {}),
     Layer.mock(ResourceIncidents, {}),
     clients,
