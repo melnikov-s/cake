@@ -16,6 +16,7 @@ export const ProjectPendingSessionsContext =
       | "prepare"
       | "projectSubmission"
       | "materialize"
+      | "canCreateRuntime"
       | "cancelSubmission"
       | "relocate"
     >

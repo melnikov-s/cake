@@ -7,7 +7,7 @@ import {
   findVisualCaptureScenario,
   taskRailsDialogue,
 } from "../../scripts/visual-capture/scenarios";
-import { seedPermanentChat } from "../helpers/permanentChat";
+import { clearPermanentChats, seedPermanentChat } from "../helpers/permanentChat";
 import { openCakeChat, showTodos } from "./fixtures/workspace-navigation";
 import { inDisplayOrder } from "./fixtures/transcript-order";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
@@ -34,6 +34,7 @@ for (const global of [false, true])
       // copy, so each title names one global to-do.
       application.data.projects[0].todos = emptyProjectTodos();
       await writeFile(file, JSON.stringify(application));
+      await clearPermanentChats(paths.cakeHome);
       await seedPermanentChat(paths.cakeHome, taskRailsDialogue);
     }
     const app = await electron.launch({

@@ -17,6 +17,7 @@ import {
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
 import {
   asked,
+  clearPermanentChats,
   projectChatId,
   replied,
   seedPermanentChat,
@@ -31,6 +32,8 @@ const latestUnrelated = "Unrelated history 809";
 /** With its last turn, one page of Focus. */
 const batch = (stage: string) =>
   Array.from({ length: 38 }, (_, index) => `${stage} owned range ${index + 1}`);
+/** The scenario's linked session, whose dialogue has about the same times. */
+const linked = ["How should agents capture Cake UI changes?", "Repository-owned visual checks"];
 const original = [
   "Investigate slow project startup.",
   "I’ll trace project loading and compare the slow steps.",
@@ -86,6 +89,14 @@ for (const mode of [
       // duplicate project row cannot silently open Project Chat instead.
       application.data.cakeChatTodos = application.data.projects[0].todos;
       application.data.projects[0].todos = emptyProjectTodos();
+      await writeFile(file, JSON.stringify(application));
+      await clearPermanentChats(paths.cakeHome);
+    }
+    if (mode === "history") {
+      // This mode counts the ranges of one chat; a linked session would split them.
+      const file = join(paths.cakeHome, "state", "application.json");
+      const application = JSON.parse(await readFile(file, "utf8"));
+      application.data.projects[0].todos.items[0].associations = [];
       await writeFile(file, JSON.stringify(application));
     }
     if (mode === "exhausted")
@@ -282,7 +293,10 @@ for (const mode of [
               "Latest task update",
               "Latest task answer",
             ]
-          : original;
+          : mode === "project"
+            ? // Focus also shows what was said in the to-do's linked session, by time.
+              [original[0]!, linked[0]!, original[1]!, linked[1]!, ...original.slice(2)]
+            : original;
       for (const text of expected)
         await expect(transcript.getByText(text, { exact: true })).toHaveCount(1);
       const messages = await transcript

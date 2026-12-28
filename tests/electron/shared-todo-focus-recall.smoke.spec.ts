@@ -94,13 +94,12 @@ test("shares Focus and remembered dialogue of a to-do between both permanent cha
       return send(todoId ? creationResult : "Fixture creation failed");
     }
     if (human.includes(refine)) {
-      // Sent from Focus: the message is under the to-do before the agent does anything.
-      if (last?.role !== "tool")
-        return human.includes(`Current subject: to-do ${todoId}`)
-          ? cake("memory.read", { subjectId: todoId })
-          : send("The message was not filed under the focused to-do");
+      // Sent from Focus: the session it opens starts with what both chats said about the to-do.
       requestChecks.projectReadGlobal =
-        result.includes(create) && result.includes(creationResult) && isPrivate;
+        body.includes("Project Chat subject ") &&
+        body.includes(create) &&
+        body.includes(creationResult) &&
+        !/eucalyptus|persimmon/.test(body);
       return send(refinementResult);
     }
     if (human.includes(recall)) {
@@ -259,7 +258,7 @@ test("shares Focus and remembered dialogue of a to-do between both permanent cha
       await expect(ranges.first()).toHaveAttribute("aria-label", "Cake Chat");
       if (refined) {
         await expect(view).toContainText(refinementResult);
-        await expect(ranges.nth(1)).toHaveAttribute("aria-label", "Project Chat");
+        await expect(ranges.nth(1)).toHaveAttribute("aria-label", title);
       }
     };
     await openCakeChat(page);
@@ -277,6 +276,11 @@ test("shares Focus and remembered dialogue of a to-do between both permanent cha
     await choose("Project Chat");
     await verifyFocus(false);
     await submit("Project Chat", refine);
+    // The reply opens a session of its own, which shows what was said before.
+    const conversation = page.getByRole("region", { name: "Conversation", exact: true });
+    await expect(conversation.filter({ hasText: refinementResult })).toContainText(creationResult);
+    await page.getByRole("button", { name: "Exit Focus", exact: true }).click();
+    await choose("Project Chat");
     await verifyFocus(true);
     expect(requestChecks.projectReadGlobal).toBe(true);
     const evidenceDir = process.env.CAKE_SHARED_TODO_EVIDENCE_DIR ?? info.outputDir;
@@ -289,10 +293,10 @@ test("shares Focus and remembered dialogue of a to-do between both permanent cha
     await page.getByRole("button", { name: "All messages", exact: true }).click();
     await expect(transcript()).toContainText(unrelatedProject);
     await expect(transcript()).not.toContainText(create);
-    // Focus shows the saved dialogue. The work behind it is in the chat.
-    await expect(transcript().getByText("Work log", { exact: true })).toBeVisible();
     await submit("Project Chat", "Create the Project-created maintenance check");
     await expect(transcript()).toContainText(projectCreatedResult);
+    // Focus shows the saved dialogue. The work behind it is in the chat.
+    await expect(transcript().getByText("Work log", { exact: true })).toBeVisible();
 
     await app!.close();
     page = await launch();

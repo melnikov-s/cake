@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { applySnapshot } from "r-state-tree";
+import { applySnapshot, createStore, mount } from "r-state-tree";
 import { observer } from "r-state-tree/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
@@ -10,8 +10,15 @@ import { Chat } from "../../../src/renderer/components/chat";
 import { WorktreePill } from "../../../src/renderer/components/worktree-pill";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import { applySessionSignalsUpdate } from "../../../src/renderer/reducers/SessionSignalsReducer";
+import {
+  MessageOutboxStore,
+  type MessageOutboxStoreProps,
+} from "../../../src/renderer/stores/MessageOutboxStore";
+import { browserStorage } from "../../helpers/browserStorage";
+import { hostConnection } from "../../helpers/hostConnection";
 import { projectRecord } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
+import type { TestClientOverrides } from "./test-client";
 
 type Commands = Awaited<ReturnType<Client["workspaces"]["loadStagedSlashCommands"]>>;
 function deferred<Value>() {
@@ -50,13 +57,17 @@ function skill(name: string): Commands[number] {
   };
 }
 
-async function renderStaged(load: Client["workspaces"]["loadStagedSlashCommands"]) {
+async function renderStaged(
+  load: Client["workspaces"]["loadStagedSlashCommands"],
+  client: Pick<TestClientOverrides, "outbox" | "sessionChats"> = {},
+) {
   const started = deferred<TurnId>();
   const start = vi.fn<Client["projectSessions"]["start"]>(() => started.promise);
   const loadCommands = vi.fn(load);
   const fixture = createRendererStoreFixture({
     projects: [projectRecord({ path: "/project", name: "Project" })],
     client: {
+      ...client,
       workspaces: {
         loadStagedSlashCommands: loadCommands,
         generateSessionTitle: async () => undefined,
@@ -323,6 +334,68 @@ describe("Staged session command workflow", () => {
       allowCreate: true,
       configuration: fixtureModel,
     });
+  });
+
+  it("sends to a reopened command-only session from a remote window only after its runtime is back", async () => {
+    // The server knows this session only while a window observes it.
+    let running = false;
+    const send = vi.fn<MessageOutboxStoreProps["send"]>(async (id) => {
+      if (!running) throw new Error("This session no longer exists.");
+      return TurnId.make(id);
+    });
+    const outbox = mount(
+      createStore(MessageOutboxStore, {
+        connection: hostConnection(),
+        storage: browserStorage().storage,
+        send,
+        check: async () => "unknown",
+        withdraw: async () => "withdrawn",
+        connectionLost: () => false,
+      }),
+    );
+    const prompt: Client["sessionChats"]["prompt"] = async (input, options) => {
+      const message = {
+        operation: "sessionChats.prompt",
+        sessionId: input.sessionId,
+        input,
+      } as const;
+      return TurnId.make(String(await outbox.deliver(message, options?.signal)));
+    };
+    using staged = await renderStaged(async () => [mcp()], { outbox, sessionChats: { prompt } });
+    const { root, models } = staged.fixture;
+    const { sessionId } = staged.session;
+    const composer = () => screen.getByRole<HTMLTextAreaElement>("combobox", { name: "Message" });
+    await staged.user.type(composer(), "/mcp");
+    await staged.user.keyboard("{Escape}");
+    await staged.user.click(screen.getByRole("button", { name: "Send" }));
+    staged.observeRuntime();
+    await waitFor(() => expect(staged.start).toHaveBeenCalled());
+    await staged.materialize("/project");
+
+    // The runtime was released and is observed again, but the server has not answered yet.
+    const conversation = models.projectConversation(sessionId, "/project");
+    act(() => {
+      conversation.lifecycleObserved = true;
+      conversation.runtimeReady = false;
+    });
+    expect(root.sessionRegistry.pendingSessions.isTemporary(sessionId)).toBe(false);
+    await staged.user.type(composer(), "/mcp login");
+    await staged.user.keyboard("{Escape}");
+    await staged.user.click(screen.getByRole("button", { name: "Send" }));
+    await act(async () => undefined);
+    expect(composer().value).toBe("");
+    expect(send).not.toHaveBeenCalled();
+    running = true;
+    act(() => {
+      conversation.runtimeReady = true;
+    });
+    await waitFor(() =>
+      expect(send.mock.calls).toMatchObject([
+        [expect.any(String), { sessionId, input: { text: "/mcp login" } }],
+      ]),
+    );
+    expect(composer().value).toBe("");
+    outbox[Symbol.dispose]();
   });
 
   it("releases prepared observation after failed command start and retains the unsent draft for retry", async () => {

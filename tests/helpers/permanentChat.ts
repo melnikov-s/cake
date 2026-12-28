@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -27,6 +27,7 @@ import {
 import { projectConversationForkDisplay } from "../../src/services/pi/runtime/conversation-display-projection";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import {
+  CHAT_MEMORY_DATABASE,
   ChatMemoryStorage,
   type ChatScope,
   makeChatMemoryStorageLive,
@@ -152,6 +153,19 @@ export const withChatMemory = async <A, E>(
     ),
   );
 };
+
+/**
+ * Removes what was seeded for every permanent chat. A to-do belongs to one chat in memory, so a
+ * fixture that moves its to-dos to another list starts without their old dialogue.
+ */
+export const clearPermanentChats = (cakeHome: string) =>
+  Promise.all(
+    [
+      join(cakeHome, "pi", "project-chats"),
+      join(cakeHome, "pi", "global-chat"),
+      ...["", "-shm", "-wal"].map((end) => join(cakeHome, "state", CHAT_MEMORY_DATABASE + end)),
+    ].map((path) => rm(path, { recursive: true, force: true })),
+  );
 
 const sessionFile = async (directory: string, sessionId: string) => {
   const name = (await readdir(directory)).find((file) => file.endsWith(`_${sessionId}.jsonl`));

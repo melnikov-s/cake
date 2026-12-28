@@ -95,6 +95,11 @@ export interface ConversationSessionStoreProps {
   submitProblem?(unselected?: boolean): SubmitProblem | undefined;
   /** Creates the kind-specific runtime profile for a not-yet-materialized session. */
   startSession?(input: ComposerDeliveryInput): Promise<boolean>;
+  /**
+   * This window started the session and may have to create its runtime again: without a transcript,
+   * as after only a slash command, the server finds no session.
+   */
+  createsRuntime?(): boolean;
   /** Restores and assembles an existing runtime before a shared conversation command. */
   ensureSessionActive(): boolean | Promise<boolean>;
   composer: ComposerCapabilities;
@@ -642,12 +647,14 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
   /**
    * The outbox keeps a message across a reload and the server opens its chat, so the message must
    * not wait on this page for the chat to load. Only a session that may never have been started
-   * still has to load first, because its first message starts it.
+   * still has to load first, because its first message starts it, and one whose runtime this page
+   * has to create.
    */
   private get outboxTakesIt() {
+    const creating = !this.model.readyForCommands && this.props.createsRuntime?.();
     return Boolean(
       this.client.outbox &&
-      (this.model.lifecycleObserved ||
+      ((this.model.lifecycleObserved && !creating) ||
         isPermanentChatId(this.sessionId) ||
         HostConnectionContext.consume(this)?.connected === false),
     );

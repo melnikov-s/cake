@@ -601,6 +601,7 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
         },
       },
       startSession: (input) => creation.start(this.sessionId, input),
+      createsRuntime: () => pending.canCreateRuntime(this.sessionId),
       ensureSessionActive: () => management.ensureSessionActive(this.sessionId),
       composer: {
         projectPath: () => this.workspacePath,

@@ -236,7 +236,11 @@ test("to-do context submenu, custom local deadline, renderer reload, reschedulin
     await action.focus();
     await expect(action).toBeFocused();
     await page.keyboard.press("Shift+F10");
+    // A completed to-do offers only to be deleted (bba8aa48d).
+    await expect(page.getByRole("menuitem", { name: /^Delete/ })).toBeVisible();
     await expect(page.getByRole("menuitem", { name: "Snooze", exact: true })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await row.hover();
     await row.getByRole("button", { name: `Reopen: ${title}` }).click();
     await expect(
       panel
