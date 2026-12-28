@@ -464,10 +464,12 @@ function archiveRevisions(state: ApplicationStateValue, previous?: ReadonlyMap<s
 
 const writeError = (cause: unknown) =>
   new ApplicationWriteError({ stage: "write", message: messageOf(cause) });
-const saveError = ({ stage, message }: JournaledDocumentError) =>
-  stage === "encode"
-    ? new ApplicationEncodeError({ message })
-    : new ApplicationWriteError({ stage: stage === "rename" ? "rename" : "write", message });
+const syncError = ({ stage, message }: JournaledDocumentError) =>
+  new ApplicationWriteError({ stage: stage === "rename" ? "rename" : "write", message });
+const saveError = (error: JournaledDocumentError) =>
+  error.stage === "encode"
+    ? new ApplicationEncodeError({ message: error.message })
+    : syncError(error);
 const loadError = ({ stage, message }: JournaledDocumentError) =>
   stage === "json" || stage === "journal"
     ? new ApplicationMalformedDocumentError({ reason: stage, message })
@@ -511,7 +513,7 @@ export const makeApplicationStorageLive = (
           ? null
           : { journal: { version: APPLICATION_JOURNAL_VERSION, mayStart: mayStartJournal } }),
       });
-      const syncUnlocked = () => stored.sync().pipe(Effect.mapError(saveError));
+      const syncUnlocked = () => stored.sync().pipe(Effect.mapError(syncError));
       const saveUnlocked = Effect.fn("ApplicationStorage.save")(function* (
         state: ApplicationStateValue,
         changes: readonly TodoArchiveChanges[],

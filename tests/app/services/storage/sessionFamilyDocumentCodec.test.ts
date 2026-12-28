@@ -1,6 +1,7 @@
 import { it } from "@effect/vitest";
 import { describe, expect } from "vitest";
 import { Effect, Schema } from "effect";
+import type { JsonValue } from "../../../../src/contracts/serialization/json-contract";
 import { SessionFamilyDocument } from "../../../../src/contracts/session-families/session-family-document";
 import {
   DOCUMENT_VERSION,
@@ -73,15 +74,17 @@ const persistedData = (version: number) => ({
   ...(version >= 6 ? { spawnedSessions: [spawn] } : {}),
 });
 
+/** As it comes back from the file. */
+const readBack = (document: unknown): JsonValue => JSON.parse(JSON.stringify(document));
+
 describe("session family persisted codec", () => {
   it.effect.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])(
     "migrates v%i membership and obligations to a current roundtrip",
     (version) =>
       Effect.gen(function* () {
-        const document = yield* decodeSessionFamilyDocument({
-          version,
-          data: persistedData(version),
-        });
+        const document = yield* decodeSessionFamilyDocument(
+          readBack({ version, data: persistedData(version) }),
+        );
         expect(document.families[0]?.children[0]).toEqual(
           version <= 2
             ? {
@@ -126,13 +129,15 @@ describe("session family persisted codec", () => {
     (version) =>
       Effect.gen(function* () {
         const data = persistedData(version);
-        const document = yield* decodeSessionFamilyDocument({
-          version,
-          data: {
-            ...data,
-            turns: [...data.turns, { ...turn, turnId: "quiet", expectsResponse: false }],
-          },
-        });
+        const document = yield* decodeSessionFamilyDocument(
+          readBack({
+            version,
+            data: {
+              ...data,
+              turns: [...data.turns, { ...turn, turnId: "quiet", expectsResponse: false }],
+            },
+          }),
+        );
         expect(document.turns.map((item) => item.turnId)).toEqual(["turn"]);
       }),
   );

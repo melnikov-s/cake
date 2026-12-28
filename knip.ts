@@ -21,6 +21,7 @@ export default {
     "scripts/performance/session-list.mjs",
     "scripts/performance/backend-amplification.mjs",
     "scripts/performance/worktree-scale.ts",
+    "scripts/performance/state-writes.ts",
     "tests/integration/fixtures/headless-backend.ts",
     // Bundled dynamically by the scripted integration tests.
     "tests/integration/fixtures/integration-acceptance-backend.ts",
@@ -28,6 +29,7 @@ export default {
     "tests/integration/fixtures/claude-backend.ts",
     "tests/integration/fixtures/claude-background-backend.ts",
     "tests/integration/fixtures/permanent-chat-backend.ts",
+    "tests/integration/fixtures/source-update-build.ts",
     // Run as the native speech helper by the phone dictation test.
     "tests/integration/fixtures/speech-helper.mjs",
     // Installed by path by the scripted integration tests.

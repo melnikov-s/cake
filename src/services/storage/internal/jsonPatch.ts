@@ -23,7 +23,7 @@ type ArrayStep =
 
 type Json = JsonValue | undefined;
 
-export const isArray = (value: Json): value is readonly JsonValue[] => Array.isArray(value);
+const isArray = (value: Json): value is readonly JsonValue[] => Array.isArray(value);
 export const isObject = (value: Json): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const isString = Schema.is(Schema.String);
@@ -91,7 +91,8 @@ function diffArrays(
   const pairBy = (keyOf: (value: JsonValue) => string | undefined) => {
     const indexes = new Map<string, number[]>();
     for (const index of [...unused].reverse()) {
-      const key = keyOf(before[index]);
+      const value = before[index];
+      const key = value === undefined ? undefined : keyOf(value);
       if (key === undefined) continue;
       const sharing = indexes.get(key);
       if (sharing) sharing.push(index);

@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { Effect, Layer, ManagedRuntime, Stream } from "effect";
 import { makeBackendLive } from "../../../src/backend/BackendLive";
 import { resolveCakePaths } from "../../../src/config/CakePaths";
+import type { ProjectTodo } from "../../../src/contracts/projects/project-todos";
 import * as todos from "../../../src/domain/projects/projectTodos";
 import { makeSourceUpdatesLive } from "../../../src/layers/SourceUpdatesLive";
 import { BootstrapLive } from "../../../src/main/BootstrapLive";
@@ -57,7 +58,7 @@ const work = Effect.fnUntraced(function* (name: string) {
       outcome: "complete",
       resultDelivery: "notification",
     });
-    const [open] = (yield* todos.list(project)).items;
+    const [open]: readonly ProjectTodo[] = (yield* todos.list(project)).items;
     assert.ok(open);
     yield* todos.update(project, { id: open.id, expectedRevision: open.revision, state: "done" });
   }

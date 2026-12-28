@@ -3,10 +3,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Effect, Layer, Schema } from "effect";
 
-export class StateOwnershipError extends Schema.TaggedError<StateOwnershipError>()(
-  "StateOwnershipError",
-  { message: Schema.String },
-) {}
+class StateOwnershipError extends Schema.TaggedError<StateOwnershipError>()("StateOwnershipError", {
+  message: Schema.String,
+}) {}
 
 /**
  * Lets one backend use a state directory at a time. Another one with the same `CAKE_HOME`, such as

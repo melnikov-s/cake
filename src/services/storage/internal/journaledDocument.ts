@@ -192,20 +192,23 @@ export const makeJournaledDocument = (options: {
   });
 
   /** Runs right after the rename, so it must not fail. */
-  const retireJournals = Effect.fnUntraced(function* (current: string | undefined) {
-    const files = yield* fileSystem.readDirectory(directory);
-    yield* Effect.forEach(
-      files.filter(
-        (file) =>
-          file.startsWith(`${name}.`) &&
-          file.endsWith(".journal") &&
-          isJournalId(file.slice(name.length + 1, -".journal".length)) &&
-          path.join(directory, file) !== current,
-      ),
-      (file) => fileSystem.remove(path.join(directory, file), { force: true }),
-      { discard: true },
-    );
-  }, Effect.ignore);
+  const retireJournals = Effect.fnUntraced(
+    function* (current: string | undefined) {
+      const files = yield* fileSystem.readDirectory(directory);
+      yield* Effect.forEach(
+        files.filter(
+          (file) =>
+            file.startsWith(`${name}.`) &&
+            file.endsWith(".journal") &&
+            isJournalId(file.slice(name.length + 1, -".journal".length)) &&
+            path.join(directory, file) !== current,
+        ),
+        (file) => fileSystem.remove(path.join(directory, file), { force: true }),
+        { discard: true },
+      );
+    },
+    (effect) => Effect.ignore(effect),
+  );
 
   /** Both the empty journal and its directory entry must be on disk before a snapshot names it. */
   const createJournal = Effect.fnUntraced(function* (file: string) {

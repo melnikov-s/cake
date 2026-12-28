@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { JsonValue } from "../../../../src/contracts/serialization/json-contract";
 import {
   applyPatch,
   diffJson,
@@ -6,7 +7,7 @@ import {
 } from "../../../../src/services/storage/internal/jsonPatch";
 
 /** As storage uses it: the patch goes through a file. */
-const roundTrip = (before: unknown, after: unknown) => {
+const roundTrip = (before: JsonValue, after: JsonValue) => {
   const patch = diffJson(before, after);
   const text = patch && JSON.stringify(patch);
   return { text, result: text ? applyPatch(before, JSON.parse(text)) : before };
@@ -29,9 +30,9 @@ describe("JSON patches", () => {
   it("rebuild the changed value for thousands of random documents", () => {
     const next = random(28);
     const pick = (count: number) => Math.floor(next() * count);
-    const value = (depth: number): unknown => {
+    const value = (depth: number): JsonValue => {
       const kind = pick(depth > 0 ? 8 : 5);
-      if (kind < 5) return [null, true, pick(5), `text-${pick(4)}`, ""][kind];
+      if (kind < 5) return [null, true, pick(5), `text-${pick(4)}`, ""][kind] ?? null;
       if (kind < 7) return Array.from({ length: pick(6) }, () => value(depth - 1));
       return Object.fromEntries(
         Array.from({ length: pick(5) }, () => [
@@ -40,10 +41,10 @@ describe("JSON patches", () => {
         ]),
       );
     };
-    const edit = (current: unknown, depth: number): unknown => {
+    const edit = (current: JsonValue, depth: number): JsonValue => {
       if (pick(5) === 0) return value(depth);
       if (Array.isArray(current)) {
-        const items: unknown[] = current.map((item) => (pick(3) ? item : edit(item, depth - 1)));
+        const items: JsonValue[] = current.map((item) => (pick(3) ? item : edit(item, depth - 1)));
         if (pick(2)) items.splice(pick(items.length + 1), pick(3));
         if (pick(2)) items.splice(pick(items.length + 1), 0, value(depth - 1));
         if (pick(4) === 0) items.reverse();
@@ -81,7 +82,7 @@ describe("JSON patches", () => {
       // Several places at once.
       [...replaced(400, { state: "done" }).filter(({ id }) => id !== "record-10"), added],
       // Moved to the end, as saving a session's details does.
-      [...before.list.filter(({ id }) => id !== "record-3"), before.list[3]],
+      [...before.list.filter(({ id }) => id !== "record-3"), ...before.list.slice(3, 4)],
     ]) {
       const { result, text } = roundTrip(before, { ...before, list });
       expect(result).toEqual({ ...before, list });
@@ -90,11 +91,13 @@ describe("JSON patches", () => {
   });
 
   it("treat a member that JSON leaves out as absent", () => {
-    expect(diffJson({ a: 1 }, { a: 1, b: undefined })).toBeUndefined();
-    expect(roundTrip({ a: 1, b: 2 }, { a: 1, b: undefined }).result).toEqual({ a: 1 });
+    // SAFETY: a Schema can encode an absent member as undefined, which JsonValue does not describe.
+    const after = { a: 1, b: undefined } as unknown as JsonValue;
+    expect(diffJson({ a: 1 }, after)).toBeUndefined();
+    expect(roundTrip({ a: 1, b: 2 }, after).result).toEqual({ a: 1 });
   });
 
-  it.each([
+  it.each<JsonValue>([
     null,
     {},
     { o: [] },

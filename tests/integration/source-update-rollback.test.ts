@@ -1,7 +1,7 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 import { Effect } from "effect";
 import { expect, it, onTestFinished } from "vitest";
 import { installedUpdate, superviseCake, type CakeLaunch } from "../../scripts/source-launcher.mjs";
@@ -180,8 +180,8 @@ async function update(mode: Mode) {
         });
         if ((mode !== "lost" && mode !== "unanswered") || next) return child;
         const { emit } = child;
-        child.emit = (event, ...args) =>
-          event === "message" && args[0]?.type === "cake:started"
+        child.emit = (event: string | symbol, ...args: unknown[]) =>
+          event === "message" && isDeepStrictEqual(args[0], { type: "cake:started" })
             ? true
             : emit.call(child, event, ...args);
         return child;
