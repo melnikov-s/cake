@@ -11,16 +11,21 @@ export const isCakeWindow = (contents: WebContents) => cakeWindows.has(contents)
 
 /**
  * Lets Cake ask a frozen window which code is running. Chromium only answers for documents that
- * allow it, and Cake's own document comes from a file, which has no headers of its own.
+ * allow it, and Cake's own document comes from a file, which has no headers of its own. Files that
+ * open in any other web contents do not get the permission.
  */
 export const allowWindowStacks = () =>
   session.defaultSession.webRequest.onHeadersReceived(
     { urls: ["file:///*"], types: ["mainFrame"] },
-    ({ responseHeaders }, callback) =>
-      callback({
-        responseHeaders: {
-          ...responseHeaders,
-          "Document-Policy": ["include-js-call-stacks-in-crash-reports"],
-        },
-      }),
+    ({ responseHeaders, webContents }, callback) =>
+      callback(
+        webContents && isCakeWindow(webContents)
+          ? {
+              responseHeaders: {
+                ...responseHeaders,
+                "Document-Policy": ["include-js-call-stacks-in-crash-reports"],
+              },
+            }
+          : {},
+      ),
   );

@@ -1,15 +1,19 @@
 import { readFileSync, rmSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { Option, Schema } from "effect";
 import type { Freeze } from "../../contracts/application/freezes";
-import { codeLocations } from "../../utils/safe-error";
+import { codeLocation } from "../../utils/safe-error";
 import type { WatchedWindow } from "./HostProcesses";
+import { ownCode } from "./own-code.js";
 
 /** What the watching thread found out about the main thread. */
 const MainFreeze = Schema.Struct({
   startedAt: Schema.Number,
   seconds: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 31_536_000 })),
-  stack: Schema.String,
+  code: Schema.Array(Schema.String.check(Schema.isPattern(codeLocation))).check(
+    Schema.isMaxLength(6),
+  ),
   busy: Schema.Boolean,
   ended: Schema.Boolean,
 });
@@ -21,8 +25,8 @@ export interface FreezeWatchInput {
   readonly seconds: number;
   /** Exists only while the main thread is blocked. */
   readonly file: string;
-  /** Cake's own directory, with a slash at its end. */
-  readonly root: string;
+  /** Cake's own directory, as `ownCode` takes it. */
+  readonly roots: readonly string[];
 }
 
 export interface FreezeWatchOptions {
@@ -42,11 +46,17 @@ const ASK_EVERY = 2;
 const REPORT_AFTER = 30;
 const STACK_TIMEOUT_MS = 2_000;
 
-/** Bundled files are in `out/`, source files that tests run in `src/`. */
-function cakeDirectory(directory: string) {
-  const end = Math.max(directory.lastIndexOf("/out/"), directory.lastIndexOf("/src/"));
-  return end < 0 ? `${directory}/` : directory.slice(0, end + 1);
+/**
+ * Cake's own directory as an address, which modules and windows have in a stack, and as a path.
+ * Bundled files are in `out/`, source files that tests run in `src/`.
+ */
+function cakeRoots(module: string): readonly string[] {
+  const end = Math.max(module.lastIndexOf("/out/"), module.lastIndexOf("/src/"));
+  if (end < 0) return [];
+  const root = module.slice(0, end + 1);
+  return [root, fileURLToPath(root)];
 }
+const roots = cakeRoots(import.meta.url);
 
 /** What the last run left behind when it was blocked and never recovered. */
 export function takeUnfinishedFreeze(file: string): Freeze | undefined {
@@ -61,11 +71,10 @@ export function takeUnfinishedFreeze(file: string): Freeze | undefined {
   }
 }
 
-const fromMain = ({ startedAt, stack, ...freeze }: MainFreeze): Freeze => ({
+const fromMain = ({ startedAt, ...freeze }: MainFreeze): Freeze => ({
   id: crypto.randomUUID(),
   at: new Date(startedAt).toISOString(),
   where: "main",
-  code: codeLocations(stack),
   ...freeze,
 });
 
@@ -124,7 +133,7 @@ function makeWindowWatch({ seconds, windows, onFreeze, quitting }: FreezeWatchOp
       setTimeout(resolve, STACK_TIMEOUT_MS, undefined).unref(),
     );
     const stack = await Promise.race([state.window.stack(), timeout]).catch(() => undefined);
-    if (state.asked && stack) state.code = codeLocations(stack);
+    if (state.asked && stack) state.code = ownCode(stack, roots);
   };
   return () => {
     const present = new Map(windows().map((window) => [window.id, window]));
@@ -169,8 +178,11 @@ export async function startFreezeWatch(options: FreezeWatchOptions) {
   let worker: Worker | undefined;
   try {
     // Loaded here, because Electron specs import this module without Vite's `?raw`.
-    const { default: program } = await import("./freeze-watch-program.js?raw");
-    worker = new Worker(program, {
+    const [{ default: shared }, { default: program }] = await Promise.all([
+      import("./own-code.js?raw"),
+      import("./freeze-watch-program.js?raw"),
+    ]);
+    worker = new Worker(`${shared}\n${program}`, {
       eval: true,
       execArgv: ["--input-type=module"],
       name: "cake-freeze-watch",
@@ -179,7 +191,7 @@ export async function startFreezeWatch(options: FreezeWatchOptions) {
         signals,
         seconds: options.seconds,
         file: options.file,
-        root: cakeDirectory(import.meta.dirname),
+        roots,
       } satisfies FreezeWatchInput,
     });
     watchingMain = true;

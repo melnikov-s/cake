@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect, type AddressInfo } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -18,6 +18,8 @@ const limits = {
   helpers: { minutes: 1 },
   network: { backgroundBytesPerDay: 40_000_000, totalBytesPerDay: 1e12 },
 };
+/** Parts of the planted addresses, paths and names that nothing may write down. */
+const privateText = /private-path|secret-value|private\/notes|userCode/;
 type Profile = Awaited<ReturnType<typeof seedChurnProfile>>;
 
 async function launch(profile: Profile) {
@@ -59,6 +61,45 @@ const isRunning = (pid: number) => {
   }
 };
 
+/**
+ * An address of this computer that a connection from 127.0.0.1 reaches. Its two ends differ, as they
+ * do for another computer, which a test cannot use.
+ */
+async function reachableAddress(port: number) {
+  for (const entry of Object.values(networkInterfaces()).flat()) {
+    if (entry?.family !== "IPv4" || entry.internal) continue;
+    const reached = await new Promise<boolean>((done) => {
+      const socket = connect({ host: entry.address, port, localAddress: "127.0.0.1" });
+      const end = (result: boolean) => {
+        socket.destroy();
+        done(result);
+      };
+      socket.once("connect", () => end(true));
+      socket.once("error", () => end(false));
+      socket.setTimeout(2_000, () => end(false));
+    });
+    if (reached) return entry.address;
+  }
+  return undefined;
+}
+
+/** Blocks the main process in a file of Cake's bundle, called by code that is not Cake's. */
+const blockMain = (application: ElectronApplication, ms: number) =>
+  application.evaluate(
+    (_electron, { filename, ms }) => {
+      const { runInThisContext } = process.getBuiltinModule("node:vm");
+      const plantedLoop = runInThisContext(
+        "(function plantedMainLoop(ms) { const end = Date.now() + ms; while (Date.now() < end); })",
+        { filename },
+      ) as (ms: number) => void;
+      const userCode = runInThisContext("(function userCode(run, ms) { run(ms); return ms; })", {
+        filename: "/Users/me/src/private/notes.js",
+      }) as (run: typeof plantedLoop, ms: number) => void;
+      setTimeout(() => userCode(plantedLoop, ms), 100);
+    },
+    { filename: `${join(repositoryRoot, "out/main/planted.js")}?token=secret-value`, ms },
+  );
+
 async function openResourceUse(page: Page) {
   await page.keyboard.press("Meta+,");
   await page
@@ -73,12 +114,10 @@ test.skip(process.platform !== "darwin", "uses macOS's process tools");
 test("planted freezes, traffic and a leftover helper are recorded; ordinary use and sleep are not", async ({}, testInfo) => {
   test.setTimeout(900_000);
   const directory = await mkdtemp(join(tmpdir(), "cake-resource-monitors-"));
-  const address = Object.values(networkInterfaces())
-    .flat()
-    .find((entry) => entry?.family === "IPv4" && !entry.internal)?.address;
   const server = createServer((_request, response) => response.end(Buffer.alloc(10_000_000)));
   await new Promise<void>((done) => server.listen(0, "0.0.0.0", done));
   const { port } = server.address() as AddressInfo;
+  const address = await reachableAddress(port);
   // The user's own process, of the same program as the helper below.
   const unrelated = spawn("/bin/sleep", ["900"], { stdio: "ignore", detached: true });
   const measurements: Record<string, unknown> = {};
@@ -115,17 +154,7 @@ test("planted freezes, traffic and a leftover helper are recorded; ordinary use 
     expect(benign.incidents).toEqual([]);
 
     // The main process: a loop in a file of Cake's bundle, and a blocking call into Node.
-    await app.evaluate(
-      (_electron, filename) => {
-        const { runInThisContext } = process.getBuiltinModule("node:vm");
-        const plantedLoop = runInThisContext(
-          "(function plantedMainLoop(ms) { const end = Date.now() + ms; while (Date.now() < end); })",
-          { filename },
-        ) as (ms: number) => void;
-        setTimeout(() => plantedLoop(8_000), 100);
-      },
-      join(repositoryRoot, "out/main/planted.js"),
-    );
+    await blockMain(app, 8_000);
     await delay(13_000);
     await app.evaluate(
       (_electron, filename) => {
@@ -143,10 +172,14 @@ test("planted freezes, traffic and a leftover helper are recorded; ordinary use 
     // The window, in a script that Chromium attributes to one of Cake's files.
     const session = await page.context().newCDPSession(page);
     await session.send("Runtime.evaluate", {
-      expression: `setTimeout(function plantedWindowLoop() {
+      expression: `globalThis.plantedWindowLoop = function plantedWindowLoop() {
         const end = Date.now() + 12_000; while (Date.now() < end);
-      }, 100);
-      //# sourceURL=file://${repositoryRoot}/out/renderer/assets/planted.js`,
+      };
+      //# sourceURL=file://${repositoryRoot}/out/renderer/assets/planted.js?token=secret-value`,
+    });
+    await session.send("Runtime.evaluate", {
+      expression: `setTimeout(function userCode() { plantedWindowLoop(); return 1; }, 100);
+      //# sourceURL=file:///Users/me/src/private/notes.js`,
     });
     const froze = page.getByText("Cake froze", { exact: true }).first();
     await expect(froze).toBeVisible({ timeout: 90_000 });
@@ -155,10 +188,34 @@ test("planted freezes, traffic and a leftover helper are recorded; ordinary use 
     });
     await page.screenshot({ path: testInfo.outputPath("alert.png") });
 
-    // Downloads while nobody works, over the computer's own network address.
+    // A file in a window that is not Cake's does not get the permission to be asked for its code.
+    const otherFile = join(directory, "other.html");
+    await writeFile(
+      otherFile,
+      "<script>setTimeout(function otherLoop() { const end = Date.now() + 3000; while (Date.now() < end); }, 500)</script>",
+    );
+    const otherStack = await app.evaluate(async ({ BrowserWindow }, file) => {
+      const other = new BrowserWindow({ show: false });
+      await other.loadFile(file);
+      await new Promise((done) => setTimeout(done, 1_000));
+      const stack = await other.webContents.mainFrame.collectJavaScriptCallStack();
+      other.destroy();
+      return String(stack);
+    }, otherFile);
+    measurements.otherStack = otherStack;
+    expect(otherStack).toContain("not opted in");
+
+    // Downloads while nobody works. The first stays inside the computer and is not counted.
     if (address)
       await app.evaluate(async (_electron, url) => {
-        for (let index = 0; index < 6; index++) await (await fetch(url)).arrayBuffer();
+        await (await fetch(url)).arrayBuffer();
+        const { get } = process.getBuiltinModule("node:http");
+        for (let index = 0; index < 6; index++)
+          await new Promise<void>((done, fail) =>
+            get(url, { localAddress: "127.0.0.1", agent: false }, (response) =>
+              response.resume().once("end", done),
+            ).once("error", fail),
+          );
       }, `http://${address}:${port}/private-path?token=secret-value`);
     // A helper as Cake would start it, which survives when Cake is killed.
     helper = await app.evaluate(() => {
@@ -204,12 +261,7 @@ test("planted freezes, traffic and a leftover helper are recorded; ordinary use 
         ps.once("close", () => done(text));
       })
     ).split("\n");
-    await app.evaluate(() => {
-      setTimeout(() => {
-        const end = Date.now() + 60_000;
-        while (Date.now() < end);
-      }, 100);
-    });
+    await blockMain(app, 60_000);
     await delay(9_000);
     process.kill(mainPid, "SIGKILL");
     await delay(2_000);
@@ -217,6 +269,10 @@ test("planted freezes, traffic and a leftover helper are recorded; ordinary use 
     const state = join(profile.cakeHome, "state");
     const unfinished = await readFile(join(state, "unfinished-freeze.json"), "utf8");
     measurements.unfinished = JSON.parse(unfinished);
+    expect(JSON.parse(unfinished).code[0]).toMatch(
+      /^plantedMainLoop out\/main\/planted\.js:1:\d+$/,
+    );
+    expect(unfinished).not.toMatch(privateText);
     // What Cake writes down for a tracked helper; this one was started by the test instead.
     await writeFile(
       join(state, "helper-processes.json"),
@@ -277,7 +333,7 @@ test("planted freezes, traffic and a leftover helper are recorded; ordinary use 
     await writeFile(testInfo.outputPath("incidents.json"), kept[0]!);
     measurements.stateBytes = kept.map((text) => text.length);
     const log = await readFile(join(profile.cakeHome, "logs", "desktop.log"), "utf8");
-    expect([...kept, log].join("\n")).not.toMatch(/private-path|secret-value/);
+    expect([...kept, log].join("\n")).not.toMatch(privateText);
     expect(kept.slice(1).join("\n")).not.toMatch(/\/bin\/sleep|\/Users\//);
   } finally {
     await writeFile(

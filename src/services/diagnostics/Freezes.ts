@@ -136,7 +136,9 @@ export const makeFreezesLive = (options: {
             Effect.gen(function* () {
               const found = [...unchecked.values()];
               unchecked.clear();
-              freezes = within(DAY);
+              const kept = within(DAY);
+              const expired = kept.length < freezes.length;
+              freezes = kept;
               for (const freeze of found) {
                 const place = placeOf(freeze);
                 yield* Effect.logWarning("Cake did not respond", {
@@ -155,7 +157,8 @@ export const makeFreezesLive = (options: {
                 .slice(0, Math.max(0, MAX_NEWS_PER_DAY - today))
                 .map((cause) => own.find((freeze) => causeOf(freeze) === cause)!)
                 .map((freeze) => ({ freeze, message: warningText([freeze], 1)! }));
-              if (found.length) yield* save({ version: 1, freezes, warned: warnings.save() });
+              if (found.length || expired)
+                yield* save({ version: 1, freezes, warned: warnings.save() });
               return { reading: describe(), news };
             }),
           ),

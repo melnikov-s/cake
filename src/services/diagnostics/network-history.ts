@@ -34,7 +34,10 @@ export const addTraffic = (left: NetworkPeriod, right: NetworkPeriod): NetworkPe
   background: addAmount(left.background, right.background),
 });
 
-/** The last hour in ten-minute buckets and the day in hourly ones, so a day stays about 3 KB. */
+/**
+ * The last hour in ten-minute buckets and the day in hourly ones, so a day stays about 3 KB. A
+ * bucket counts until all of it is too old: the hour can include 10 minutes more, the day an hour.
+ */
 export function makeNetworkHistory(now: () => number = Date.now) {
   let buckets = new Map<number, NetworkPeriod>();
   const merge = (target: typeof buckets, start: number, traffic: NetworkPeriod) =>
@@ -50,12 +53,6 @@ export function makeNetworkHistory(now: () => number = Date.now) {
     }
     buckets = kept;
   };
-  const period = (duration: number) => {
-    const since = now() - duration;
-    return [...buckets]
-      .filter(([start]) => start + RECENT_BUCKET > since)
-      .reduce((sum, [, traffic]) => addTraffic(sum, traffic), noTraffic);
-  };
 
   return {
     add: (traffic: NetworkPeriod) => {
@@ -64,10 +61,16 @@ export function makeNetworkHistory(now: () => number = Date.now) {
     },
     periods: () => {
       compact();
+      const hourAgo = now() - HOUR;
+      const kept = [...buckets];
+      const recent = kept.filter(([start]) => start + RECENT_BUCKET > hourAgo);
+      const sum = (entries: typeof kept) =>
+        entries.reduce((total, [, traffic]) => addTraffic(total, traffic), noTraffic);
       return {
-        countedSince: buckets.size ? Math.min(...buckets.keys()) : null,
-        lastHour: period(HOUR),
-        lastDay: period(DAY),
+        countedSince: kept.length ? Math.min(...buckets.keys()) : null,
+        lastHour: sum(recent),
+        // `compact` keeps exactly the day.
+        lastDay: sum(kept),
       };
     },
     save: (): Saved => {

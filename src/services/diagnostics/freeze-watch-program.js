@@ -7,12 +7,13 @@ import { parentPort, workerData } from "node:worker_threads";
  * blocked. It counts its own seconds without a sign of life, not the clock: both threads stop
  * while the computer sleeps, so sleep is never a freeze.
  *
- * Cake starts this file from its source text, so it can import nothing but Node's modules. It is
- * JavaScript because Node's TypeScript support takes 19 MB in the thread that uses it.
+ * Cake starts this file from its source text, so it can import nothing but Node's modules, and the
+ * text of `own-code.js` is put in front of it. It is JavaScript because Node's TypeScript support
+ * takes 19 MB in the thread that uses it.
  *
  * @type {import("./freeze-watch").FreezeWatchInput}
  */
-const { signals, seconds, file, root } = workerData;
+const { signals, seconds, file, roots } = workerData;
 const TICK_MS = 1_000;
 /** Early enough that a freeze which reaches the limit has been looked at. */
 const LOOK_AFTER = Math.max(1, seconds - 2);
@@ -22,14 +23,6 @@ const readStack = `(() => {
   Error.stackTraceLimit = 30;
   try { return new Error().stack } finally { Error.stackTraceLimit = limit }
 })()`;
-
-/** Only code of Cake, its packages and Node: evaluated code and other files are never written down. */
-const ownCode = (/** @type {string} */ stack) =>
-  stack
-    .split("\n")
-    .map((line) => line.replace("file://", "").replace(root, ""))
-    .filter((line) => /[\s(](?:(?:out|src|node_modules)\/|node:)/.test(line))
-    .join("\n");
 
 /**
  * V8 answers between two steps of running JavaScript. A blocking call into native code answers
@@ -43,9 +36,10 @@ async function lookAtMainThread() {
       expression: readStack,
       returnByValue: true,
     });
-    return ownCode(String(result.value));
+    // Reduced here, before anything can write it down or pass it on.
+    return ownCode(String(result.value), roots);
   } catch {
-    return "";
+    return [];
   } finally {
     session.disconnect();
   }
@@ -56,7 +50,7 @@ async function lookAtMainThread() {
  * @property {number} startedAt
  * @property {NodeJS.CpuUsage} cpuBefore
  * @property {number} missed
- * @property {string} stack
+ * @property {string[]} code
  * @property {Promise<void> | undefined} looked
  */
 /** @type {Pause | undefined} */
@@ -69,12 +63,12 @@ let cpuAtSignal = process.cpuUsage();
  * @param {boolean} ended
  * @returns {import("./freeze-watch").MainFreeze}
  */
-const describe = ({ startedAt, cpuBefore, missed, stack }, ended) => {
+const describe = ({ startedAt, cpuBefore, missed, code }, ended) => {
   const { user, system } = process.cpuUsage(cpuBefore);
   return {
     startedAt,
     seconds: missed,
-    stack,
+    code,
     busy: (user + system) / 1_000 >= (missed * TICK_MS) / 2,
     ended,
   };
@@ -93,7 +87,7 @@ async function finish(/** @type {Pause} */ current) {
   const freeze = describe(current, true);
   await current.looked;
   rmSync(file, { force: true });
-  parentPort?.postMessage({ ...freeze, stack: current.stack });
+  parentPort?.postMessage({ ...freeze, code: current.code });
 }
 
 setInterval(() => {
@@ -109,14 +103,14 @@ setInterval(() => {
     startedAt: Date.now() - TICK_MS,
     cpuBefore: cpuAtSignal,
     missed: 0,
-    stack: "",
+    code: [],
     looked: undefined,
   };
   const current = pause;
   current.missed += 1;
   if (current.missed === LOOK_AFTER)
-    current.looked = lookAtMainThread().then((stack) => {
-      current.stack = stack;
+    current.looked = lookAtMainThread().then((code) => {
+      current.code = code;
       if (current === pause && current.missed >= seconds) remember(current);
     });
   // Once at the limit and once a minute later, for a freeze that never ends.

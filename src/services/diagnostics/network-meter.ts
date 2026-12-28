@@ -12,18 +12,24 @@ interface SocketMessage {
   readonly socket: Socket;
 }
 
-/** Traffic inside the computer never reaches a network. Pipes have no address. */
-export const leavesComputer = (address: string | undefined) =>
-  address !== undefined && !/^(?:::ffff:)?127\.|^::1$/.test(address);
+type Ends = Pick<Socket, "remoteAddress" | "localAddress">;
+
+/**
+ * Traffic inside the computer never reaches a network. The system gives both ends of such a
+ * connection the same address, also when it goes to the computer's own address in a network.
+ * Pipes have no address.
+ */
+export const leavesComputer = ({ remoteAddress, localAddress }: Ends) =>
+  remoteAddress !== undefined &&
+  remoteAddress !== localAddress &&
+  !/^(?:::ffff:)?127\.|^::1$/.test(remoteAddress);
 
 /**
  * Counts the bytes of this process's own sockets. Node announces each socket it creates, also
  * below `fetch`, HTTP, TLS and WebSockets, and each socket counts its own bytes, so nothing is
- * read, wrapped or copied. Addresses are only compared with the computer's own.
+ * read, wrapped or copied. The addresses of the two ends are only compared.
  */
-export function makeNetworkMeter(
-  counts: (address: string | undefined) => boolean = leavesComputer,
-) {
+export function makeNetworkMeter(counts: (socket: Ends) => boolean = leavesComputer) {
   const empty = () => ({ receivedBytes: 0, sentBytes: 0, connections: 0 });
   const closed = { opened: empty(), accepted: empty() };
   const open = new Map<Socket, Direction>();
@@ -32,7 +38,7 @@ export function makeNetworkMeter(
     total.sentBytes += socket.bytesWritten;
   };
   const watch = (socket: Socket, direction: Direction) => {
-    if (open.has(socket) || !counts(socket.remoteAddress)) return;
+    if (open.has(socket) || !counts(socket)) return;
     closed[direction].connections += 1;
     open.set(socket, direction);
     socket.once("close", () => {

@@ -226,9 +226,12 @@ metadata: about 15 KB in all. Limits and warnings are unchanged.
 
 Node announces every socket it creates in Cake's main process (`net.client.socket` and
 `net.server.socket`), also below `fetch`, TLS, WebSockets and HTTP/2. Each socket counts its own bytes.
-`network-meter.ts` adds those counts up and looks at nothing else. An address is only compared with the
-computer's own: traffic inside the computer and pipes are left out. No address, URL, header or content is
-read, kept or logged.
+`network-meter.ts` adds those counts up. It compares the addresses of a connection's two ends and looks at
+nothing else. No address, URL, header or content is kept or logged.
+
+Traffic inside the computer is left out: pipes, `localhost`, and connections to the computer's own address
+in a network, where both ends have the same address. A virtual machine or container on this computer has an
+address of its own, so its traffic is counted.
 
 | Shown as                                            | Traffic                                                             |
 | --------------------------------------------------- | ------------------------------------------------------------------- |
@@ -250,7 +253,7 @@ a minute misses nearly everything.
 
 ### Limits
 
-Within the last 24 hours:
+Within the last 24 hours. Older hours are kept as a whole, so the day includes up to one hour more:
 
 - **Background: 5 GB** in idle minutes. An idle Cake received 83 KB when it started and nothing in
   the minutes after that. All speech models together are 1.1 GB. One megabyte every 15 seconds passes the limit in
@@ -297,15 +300,26 @@ the main process is blocked it does not count for windows either.
 
 Two seconds before the limit Cake reads the stack: of the main thread with `new Error().stack` through
 Node's inspector, of a window with Electron's `collectJavaScriptCallStack`. Both work while a loop runs.
-A blocking call into native code answers when it returns to its caller. Only places in Cake's own files,
-packages and Node are kept (`codeLocations`), never variables or arguments.
+A blocking call into native code answers when it returns to its caller.
+
+`own-code.js` reduces a stack before anything keeps it or writes it down: in the watching thread for the
+main process, in the main process for a window. It keeps places in Node, and in `out/`, `src/` and
+`node_modules/` below the directory that this Cake runs from, and builds them anew from the function's name,
+the path, line and column. A query is cut off. Any other frame is dropped, also one in a directory that only
+looks like Cake's.
+
+Chromium gives a window's stack only to a document that allows it. `allowWindowStacks` adds that permission
+to Cake's own windows, not to other files that open in the same session.
 
 A freeze counts, alerts and is recorded only if Cake caused it: code was found, or the process computed for
 at least half of the time. Otherwise it is listed as not counted and logged. An open menu, a system dialog
 and a computer without free processor time look like that.
 
 If the main process never recovers, the thread has already written `state/unfinished-freeze.json`. The next
-start turns it into a record.
+start turns it into a record and deletes it. A file with anything but such places is deleted unused.
+
+`state/freezes.json` keeps at most 50 freezes of the last day. The check that finds an expired one removes it
+from the file. What was alerted is remembered for a week, at most 100 causes.
 
 ### Limits
 
@@ -324,6 +338,7 @@ The same code alerts again only after a week without it, and at most three freez
 - A breakpoint in the main process looks like a freeze.
 - A real menu, dialog and lid close were not tried: automated runs stay off the screen. Sleep was
   simulated by stopping the process for 20 seconds, the others with a thread that has no stack and is idle.
+- Code in packages outside Cake's directory, as in a development checkout with a linked `node_modules`.
 
 ## Cost of these three
 

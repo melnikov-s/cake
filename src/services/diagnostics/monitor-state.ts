@@ -3,6 +3,7 @@ import { atomicWriteFile } from "../storage/internal/atomicFile";
 
 /** A limit that was respected this long and is then exceeded again is news again. */
 const FORGET_WARNING_AFTER = 7 * 24 * 60 * 60_000;
+const MAX_REMEMBERED = 100;
 
 /** When each cause of a warning was last over its limit. */
 export const SavedWarnings = Schema.Record(
@@ -18,7 +19,12 @@ export function makeWarnings(saved: typeof SavedWarnings.Type = {}) {
     news: (causes: readonly string[], time: number) => {
       for (const [cause, at] of warned) if (time - at >= FORGET_WARNING_AFTER) warned.delete(cause);
       const news = causes.filter((cause) => !warned.has(cause));
-      for (const cause of causes) warned.set(cause, time);
+      for (const cause of causes) {
+        // Moves it to the end, so that the oldest are first.
+        warned.delete(cause);
+        warned.set(cause, time);
+      }
+      for (const cause of [...warned.keys()].slice(0, -MAX_REMEMBERED)) warned.delete(cause);
       return news;
     },
     save: (): typeof SavedWarnings.Type => Object.fromEntries(warned),
