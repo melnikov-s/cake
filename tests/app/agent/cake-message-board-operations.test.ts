@@ -67,7 +67,7 @@ describe("Workboard agent protocol", () => {
     expect(current).toHaveBeenCalledWith({ topic: "output", limit: 1, after: 0 });
     expect(result.structuredContent).toEqual({
       command: "boards.current",
-      result: { boardId: "board", entries: [description], nextAfter: 2, hasMore: false },
+      result: { boardId: "board", entries: [description], nextAfter: null, hasMore: false },
     });
     expect(read).not.toHaveBeenCalled();
     expect(recordIntake).not.toHaveBeenCalled();

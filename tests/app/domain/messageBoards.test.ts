@@ -3,7 +3,9 @@ import { Effect, Layer, Schema } from "effect";
 import { BoardAppendInput } from "../../../src/contracts/artifacts/message-board";
 import { describe, expect } from "vitest";
 import * as boards from "../../../src/domain/artifacts/messageBoards";
+import { createMessageBoardOperations } from "../../../src/domain/artifacts/cake-message-board-operations";
 import * as artifacts from "../../../src/domain/artifacts/artifactWorkflows";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { ArtifactStorage } from "../../../src/services/storage/ArtifactStorage";
 import { MessageBoardStorage } from "../../../src/services/storage/MessageBoardStorage";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
@@ -363,6 +365,72 @@ describe("Workboard policy", () => {
         })._tag,
       ).toBe("Failure");
     }),
+  );
+  it.effect("ends an agent's paging, while the desktop keeps its position for later posts", () =>
+    run(
+      Effect.gen(function* () {
+        const board = yield* boards.ensureBoard(family);
+        const post = (description: string) =>
+          boards.append("parent", {
+            audience: "workgroup",
+            topic: description.toLowerCase(),
+            description,
+            body: "Evidence",
+          });
+        yield* Effect.forEach(["First", "Second", "Third"], post);
+        const services = yield* Effect.context<
+          ArtifactStorage | MessageBoardStorage | SessionFamilyStorage
+        >();
+        const promise = Effect.runPromiseWith(services);
+        const unused = () => Promise.reject(new Error("Unused"));
+        const registry = new CakeOperationRegistry(
+          createMessageBoardOperations({
+            deliveryExclusions: unused,
+            append: unused,
+            read: unused,
+            recordIntake: unused,
+            entryReceipts: unused,
+            readNew: (input) => promise(boards.readNew("child", input)),
+            current: (input) => promise(boards.current("child", input)),
+            sessionReceipts: (sessionId, input) =>
+              promise(boards.sessionReceipts("child", sessionId, input)),
+          }),
+        );
+        const Page = Schema.Struct({
+          result: Schema.Struct({
+            entries: Schema.Array(Schema.Unknown),
+            nextAfter: Schema.NullOr(Schema.Int),
+          }),
+        });
+        for (const [command, input] of [
+          ["boards.current", {}],
+          ["boards.read-new", {}],
+          ["boards.session-receipts", { sessionId: "sibling" }],
+        ] as const) {
+          const sizes: number[] = [];
+          let after: number | null = 0;
+          while (after !== null && sizes.length < 5) {
+            const { structuredContent } = yield* Effect.promise(() =>
+              registry.invoke(
+                { command, input: { ...input, limit: 2, after } },
+                { signal: new AbortController().signal, toolCallId: "page", runtime: {} },
+              ),
+            );
+            const { result } = Schema.decodeUnknownSync(Page)(structuredContent);
+            sizes.push(result.entries.length);
+            after = result.nextAfter;
+          }
+          expect({ command, sizes }).toEqual({ command, sizes: [2, 1] });
+        }
+
+        const shown = yield* boards.browse(board.lineageId, {});
+        expect(shown).toMatchObject({ nextAfter: 3, hasMore: false });
+        yield* post("Fourth");
+        expect(
+          (yield* boards.browse(board.lineageId, { after: shown.nextAfter })).entries,
+        ).toMatchObject([{ description: "Fourth" }]);
+      }),
+    ),
   );
   it.effect("current decisions and unread discovery respect recipient-specific supersession", () =>
     run(

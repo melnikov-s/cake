@@ -15,7 +15,7 @@ Keep optional capabilities behind task guides; do not assign children a guidance
 
 Use the session IDs that results show, not titles. audiences control relevance/notification, not private visibility.
 Use stable topics; supersedes lists earlier sequences in that topic and includes affected owners. Targeted corrections supersede only for recipients; current means unsuperseded, never agreement/verification.
-boards.current/read-new return bounded descriptions; read selected bodies (at most ten). nextAfter becomes after; omit after for refresh. Deferred bodies stay unread.
+boards.current/read-new return bounded descriptions; read selected bodies (at most ten). nextAfter becomes after, null ends paging; omit after for refresh. Deferred bodies stay unread.
 Startup supplies the initial assignment; check live context before dependent work, after compaction and before concluding, rather than rereading it just to start.
 
 ## Board delivery and receipts

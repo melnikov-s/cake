@@ -16,6 +16,15 @@ import {
 import type { MessageBoardControl } from "../../contracts/artifacts/message-board-control";
 import type { CakeOperationDefinition } from "../../contracts/agent/cake-operation";
 
+/** The desktop keeps the last position for later posts. An agent follows nextAfter until it ends. */
+const agentCursor = { nextAfter: Schema.NullOr(Schema.Int) };
+const AgentDescriptionPage = Schema.Struct({ ...BoardDescriptionPage.fields, ...agentCursor });
+const AgentSessionReceipts = Schema.Struct({ ...BoardSessionReceipts.fields, ...agentCursor });
+const agentPage = <T extends Pick<BoardDescriptionPage, "nextAfter" | "hasMore">>(page: T) => ({
+  ...page,
+  nextAfter: page.hasMore ? page.nextAfter : null,
+});
+
 export const createMessageBoardOperations = (
   control: MessageBoardControl,
 ): CakeOperationDefinition[] => [
@@ -65,16 +74,16 @@ export const createMessageBoardOperations = (
     topic: "boards",
     summary: "List unread descriptions",
     inputSchema: BoardPageInput,
-    outputSchema: BoardDescriptionPage,
+    outputSchema: AgentDescriptionPage,
     examples: [{ input: { limit: 20 } }],
     result: "Descriptions, nextAfter and hasMore; bodies are not marked read.",
     limitations: [
-      "Supply nextAfter as after to continue paging. Omit after to revisit unread entries. Previously read bodies, superseded entries and your own posts are excluded.",
+      "Supply nextAfter as after to continue paging until it is null. Omit after to revisit unread entries. Previously read bodies, superseded entries and your own posts are excluded.",
     ],
     execute: async (input) => {
       const page = await control.readNew(Schema.decodeUnknownSync(BoardPageInput)(input));
       if (!page) throw new Error("This session has no Workboard");
-      return page;
+      return agentPage(page);
     },
   },
   {
@@ -82,15 +91,16 @@ export const createMessageBoardOperations = (
     topic: "boards",
     summary: "List unsuperseded decisions",
     inputSchema: BoardCurrentInput,
-    outputSchema: BoardDescriptionPage,
+    outputSchema: AgentDescriptionPage,
     examples: [{ input: { topic: "editor-origin", limit: 20 } }],
     result:
       "Default: non-superseded descriptions. view: status for current routed updates by author/topic; history for all originals. Bodies remain opt-in through boards.read.",
     limitations: [
       "Current means not explicitly superseded, not verified or agreed. Multiple live proposals may coexist. Targeted replacements only supersede for their recipients; original entries remain inspectable.",
-      "Supply nextAfter as after to continue paging. Query without after to refresh current decisions after compaction. No read receipt is recorded by this query.",
+      "Supply nextAfter as after to continue paging until it is null. Query without after to refresh current decisions after compaction. No read receipt is recorded by this query.",
     ],
-    execute: (input) => control.current(Schema.decodeUnknownSync(BoardCurrentInput)(input)),
+    execute: async (input) =>
+      agentPage(await control.current(Schema.decodeUnknownSync(BoardCurrentInput)(input))),
   },
   {
     command: "boards.read",
@@ -125,15 +135,15 @@ export const createMessageBoardOperations = (
     topic: "boards",
     summary: "Inspect member receipts",
     inputSchema: Schema.Struct({ sessionId: BoardSessionId, ...BoardPageInput.fields }),
-    outputSchema: BoardSessionReceipts,
+    outputSchema: AgentSessionReceipts,
     examples: [{ input: { sessionId: "child-session", limit: 20 } }],
     result:
       "A bounded page of descriptions with receipts; absent timestamps mean no recorded intake.",
-    execute: (input) => {
+    execute: async (input) => {
       const value = Schema.decodeUnknownSync(
         Schema.Struct({ sessionId: BoardSessionId, ...BoardPageInput.fields }),
       )(input);
-      return control.sessionReceipts(value.sessionId, value);
+      return agentPage(await control.sessionReceipts(value.sessionId, value));
     },
   },
 ];

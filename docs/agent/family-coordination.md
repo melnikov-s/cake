@@ -1,7 +1,7 @@
 # Workboard
 
 Boards select the caller's family automatically; no board ID/create/join.
-sessions.list-family: roster. boards.current/read-new: descriptions. boards.read: up to ten bodies. Page nextAfter as after; omit after to refresh.
+sessions.list-family: roster. boards.current/read-new: descriptions. boards.read: up to ten bodies. Page nextAfter as after until null; omit after to refresh.
 The inline assignment is already supplied; do not reread it merely to start.
 
 ## Publish and read
