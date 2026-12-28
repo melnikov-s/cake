@@ -81,11 +81,14 @@ export const projectSources = Effect.fn("SubjectSessions.projectSources")(functi
   projectPath: string,
 ) {
   const state = yield* (yield* SessionFamilyStorage).state();
-  return new Map(
-    state.sessionPurposes
-      ?.filter((item) => item.projectPath === projectPath)
+  // Sessions from before Cake recorded purposes are known only to the project's memory.
+  const saved = yield* (yield* storage()).health({ chatId: projectChatSessionId(projectPath) });
+  return new Map<string, SessionSubject | undefined>([
+    ...saved.map((item) => [item.sessionId, undefined] as const),
+    ...(state.sessionPurposes ?? [])
+      .filter((item) => item.projectPath === projectPath)
       .map((item) => [item.sessionId, item.subject] as const),
-  );
+  ]);
 });
 
 const quote = (value: string) =>

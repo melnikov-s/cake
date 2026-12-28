@@ -489,7 +489,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       return cards?.cards.get(inputCardId(entry.turnId))?.kind === "input" ? [] : [entry];
     });
     if (entries.length) {
-      const title = snapshotTitle(value);
+      const title = (yield* storage.get(sessionId))?.name ?? snapshotTitle(value);
       yield* options.dialogue.capture({
         integration: integrationId,
         entries,

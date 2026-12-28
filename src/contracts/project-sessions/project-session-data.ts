@@ -129,7 +129,8 @@ export const ProjectSessionPreview = Schema.Struct({
     (value) =>
       !!value.sessionFile ||
       (value.integration ?? "pi") !== "pi" ||
-      (value.awaitingTranscript && !value.parts.length),
+      // A filter that returns undefined passes.
+      (value.awaitingTranscript === true && !value.parts.length),
     {
       expected: "a local transcript path for Pi sessions",
     },

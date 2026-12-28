@@ -151,7 +151,6 @@ export function agentResultView(command: string, value: JsonValue, input: JsonOb
     case "subagents.start":
       // The interface labels the worker by the call's task, so another spelling keeps it here.
       return result.task === input.task ? without(result, ["task"]) : value;
-    case "subagents.prompt":
     case "subagents.follow-up":
       return without(result, ["task"]);
     case "todos.read":

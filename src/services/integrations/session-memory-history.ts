@@ -89,6 +89,7 @@ export function integrationHistoryPages(row: SessionBinding, prior?: HistoryPage
               ? await history.inspect(binding, row.workingDirectory)
               : await history.page?.(binding, row.workingDirectory, cursor);
           if (!snapshot) throw new Error("Missing history page");
+          const title = row.name ?? snapshot.title;
           const through =
             snapshot.parts?.findLastIndex((part) => part.id === row.fork?.through) ?? -1;
           const entries = integrationDialogue(snapshot, row.createdAt, 0, row.fork?.through).filter(
@@ -145,7 +146,7 @@ export function integrationHistoryPages(row: SessionBinding, prior?: HistoryPage
             yield {
               first: first && !offset,
               entries: batch,
-              ...(snapshot.title ? { title: snapshot.title } : null),
+              ...(title ? { title } : null),
               health: {
                 checkpoint: JSON.stringify({
                   head,

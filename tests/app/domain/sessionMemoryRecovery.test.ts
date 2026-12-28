@@ -183,6 +183,7 @@ it.effect(
           async inspect() {
             return {
               streaming: false,
+              title: "Reply to the first prompt",
               messages: Array.from({ length: 129 }, (_, i) => ({
                 id: String(i),
                 role: "assistant" as const,
@@ -209,6 +210,7 @@ it.effect(
             sessionId: "source",
             integration: "fixture",
             nativeRef: "external",
+            name: "Given name",
             workingDirectory: "/project",
             sessionDirectory: "/sessions",
             createdAt: 10,
@@ -220,6 +222,7 @@ it.effect(
         );
       const [first] = yield* pages().pipe(Stream.take(1), Stream.runCollect);
       assert.ok(first);
+      assert.equal(first.title, "Given name");
       assert.equal(first.entries.length, 128);
       const rest = yield* pages(first.health).pipe(Stream.runCollect);
       assert.deepEqual(

@@ -1,7 +1,7 @@
 import { Option, Schema } from "effect";
 import { splitReferenceNotifications } from "../conversations/reference-notification";
 import { splitSessionDigestReminder } from "../cake-chats/session-digest-reminder";
-import { ProjectTodo, ProjectTodoUserChange } from "./project-todos";
+import { ProjectTodo } from "./project-todos";
 
 const block =
   /^<system-reminder>\n(?:Project|Cake) Chat user changes\. [^\n]*\n([^\n]*)\n<\/system-reminder>(?:\n\n|$)/;
@@ -13,9 +13,18 @@ export function splitProjectTodoReminder(text: string) {
     ? { text: text.slice(match[0].length), reminder: match[0].trimEnd() }
     : { text, reminder: undefined };
 }
+const { title, state, attentionReason } = ProjectTodo.fields;
+/** Only what is shown. The IDs in this text are short, or full in older transcripts. */
 const ProjectTodoSentContext = Schema.Struct({
-  selection: Schema.NullOr(ProjectTodo),
-  changes: Schema.Array(ProjectTodoUserChange),
+  selection: Schema.NullOr(Schema.Struct({ title })),
+  changes: Schema.Array(
+    Schema.TaggedUnion({
+      Selection: { selectedId: Schema.NullOr(Schema.String) },
+      Attention: { title, needsAttention: Schema.Boolean, attentionReason },
+      ItemState: { title, state },
+      SessionState: { title: Schema.String, resolved: Schema.Boolean },
+    }),
+  ),
 });
 
 /** Project only the snapshot in this durable input, never the current Project selection. */

@@ -139,7 +139,7 @@ export const catalog = Effect.fn("SessionReferences.catalog")(function* () {
     ...(familyState.sessionParents ?? []).map((item) => item.sessionId),
     ...familyState.spawnedSessions.map((item) => item.sessionId),
     ...(Option.isSome(bindings)
-      ? (yield* bindings.value.list()).map((item) => item.sessionId)
+      ? (yield* bindings.value.list()).filter((item) => !item.deleted).map((item) => item.sessionId)
       : []),
     ...(Option.isSome(automations)
       ? automations.value.snapshot().runs.map((run) => run.sessionId)

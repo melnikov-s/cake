@@ -40,6 +40,7 @@ import {
 import { addReferenceNotifications } from "../../../src/contracts/conversations/reference-notification";
 import { createProjectTodoOperations } from "../../../src/domain/projects/project-todo-operations";
 import { messageReference } from "../../../src/contracts/conversations/message-reference";
+import { shortId } from "../../../src/contracts/project-sessions/session-reference";
 
 const project = "/project";
 
@@ -445,7 +446,7 @@ describe("Project Chat to-do authority", () => {
         yield* todos.recordSessionChange(scope, "worker", "Findings", true);
         const prepared = yield* todos.prepareForChat(chat, "Next");
         expect(prepared.text).toContain('"SessionState"');
-        expect(prepared.text).not.toContain(item.id);
+        expect(prepared.text).not.toContain(shortId(item.id));
         yield* todos.acknowledge(scope, receipt(prepared.text));
         expect((yield* todos.list(scope)).selectedId).toBe(item.id);
         expect((yield* todos.prepareForChat(chat, "Later")).text).toBe("Later");
@@ -641,7 +642,7 @@ describe("Project Chat to-do authority", () => {
           expect(prepared.text).toContain('"SessionState"');
           yield* todos.acknowledge(project, receipt(prepared.text));
           const baseline = projectTodoBaseline(yield* todos.list(project));
-          expect(baseline).toContain(item.id);
+          expect(baseline).toContain(shortId(item.id));
           expect(baseline).toContain('"activeCount":1');
           expect((yield* todos.prepareForChat("cake-chat", "Global")).text).toBe("Global");
           expect(yield* todos.prepareForChat("ordinary-session", "Coding")).toEqual({
@@ -932,8 +933,12 @@ describe("session-linked auto-completion", () => {
       const data = JSON.parse(baseline.slice(baseline.indexOf("{"))) as {
         open: { id: string; sessions?: string[] }[];
       };
-      expect(data.open.find((item) => item.id === session.id)?.sessions).toEqual(["d857f23c"]);
-      expect(data.open.find((item) => item.id === plain.id)).not.toHaveProperty("sessions");
+      expect(data.open.find((item) => item.id === shortId(session.id))?.sessions).toEqual([
+        "d857f23c",
+      ]);
+      expect(data.open.find((item) => item.id === shortId(plain.id))).not.toHaveProperty(
+        "sessions",
+      );
     }).pipe(Effect.provide(f.layer));
   });
 
