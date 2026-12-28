@@ -246,7 +246,7 @@ test("Claude is off until turned on, explains itself, and runs a complete sessio
     await expect(button()).toHaveText("Default (Opus)High");
     // With little room everything stays on screen, and the full facts are one hover away.
     await page.getByRole("button", { name: "Close Workspace", exact: true }).click();
-    for (const width of [1280, 900, 760, 480, 420]) {
+    for (const width of [1280, 900, 760, 480, 420, 360]) {
       await page.setViewportSize({ width, height: 900 });
       await expect(async () => {
         const toolbar = page.locator('[data-slot="session-pane"] [data-slot="composer-toolbar"]');
@@ -267,7 +267,7 @@ test("Claude is off until turned on, explains itself, and runs a complete sessio
         }
       }).toPass({ timeout: 10_000 });
       // The model's name gives way first.
-      expect(await shortened()).toEqual(width > 420 ? [] : ["Default (Opus)"]);
+      expect(await shortened()).toEqual(width > 360 ? [] : ["Default (Opus)"]);
       await button().hover();
       await expect(page.getByRole("tooltip")).toHaveText(
         "Integration: Claude Code\nModel: Default (Opus)\nEffort: High",

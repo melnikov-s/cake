@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { installFakeClaude } from "../../tests/helpers/fakeClaude";
+import { browserRail } from "../../tests/integration/fixtures/browser-navigation";
 import type { VisualCaptureScenario } from "./scenarios";
 
 const fakeClaude = resolve(import.meta.dirname, "../../tests/fixtures/fake-claude.ts");
@@ -137,7 +138,13 @@ export function createModelPickerSettingsScenario(
       await page
         .getByRole("combobox", { name: "Message Cake Chat", exact: true })
         .waitFor({ state: "visible", timeout: 20_000 });
-      await page.keyboard.press(process.platform === "darwin" ? "Meta+N" : "Control+N");
+      if (await page.evaluate(() => matchMedia("(pointer: coarse)").matches))
+        await (
+          await browserRail(page)
+        )
+          .getByRole("button", { name: "New session", exact: true })
+          .click();
+      else await page.keyboard.press(process.platform === "darwin" ? "Meta+N" : "Control+N");
       await page
         .getByRole("dialog", { name: "New session", exact: true })
         .getByRole("option", { name: /^Project\b/ })
