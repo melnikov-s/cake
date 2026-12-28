@@ -112,16 +112,19 @@ export function MessageActions({
       const slotBounds = slot.getBoundingClientRect();
       const headerBounds = header?.current?.getBoundingClientRect();
       const cardPlacement: MessageActionPlacement =
-        headerBounds &&
-        viewportPlacement.kind !== "footer" &&
-        headerBounds.top >= bounds.top &&
-        headerBounds.bottom <= bounds.bottom
-          ? {
-              kind: "above",
-              top: headerBounds.top + (headerBounds.height - row.height) / 2,
-              left: headerBounds.right - row.width,
-            }
-          : viewportPlacement;
+        headerBounds?.height === 0
+          ? // The card is too narrow for actions in its header.
+            { kind: "footer" }
+          : headerBounds &&
+              viewportPlacement.kind !== "footer" &&
+              headerBounds.top >= bounds.top &&
+              headerBounds.bottom <= bounds.bottom
+            ? {
+                kind: "above",
+                top: headerBounds.top + (headerBounds.height - row.height) / 2,
+                left: headerBounds.right - row.width,
+              }
+            : viewportPlacement;
       const next: MessageActionPlacement =
         "top" in cardPlacement
           ? {

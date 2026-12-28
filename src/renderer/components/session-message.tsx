@@ -194,7 +194,8 @@ export const SessionMessage = observer(function SessionMessage({
               ref={actionsHeader}
               aria-hidden
               data-slot="session-message-actions-room"
-              className="h-7 w-32 shrink-0 phone:hidden"
+              // A narrow card gives this room to its title.
+              className="h-7 w-32 shrink-0 @max-lg/transcript:hidden phone:hidden"
             />
           ) : (
             // Opening the card shows the same actions; on a phone its title needs the room.

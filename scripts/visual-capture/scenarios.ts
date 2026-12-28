@@ -7110,6 +7110,7 @@ const sessionUpdateReportsScenario: VisualCaptureScenario = {
   },
   async prepare(page, state) {
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).first().click();
+    await leaveRail(page);
     // A message the agent presented stays in the chat.
     if (state === "expanded")
       await page
