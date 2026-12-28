@@ -11,6 +11,8 @@ playwright-report/
 test-results/
 .workflow-electron-test-*/
 .workflow-node-test-*/
+# Integration tests work in the checkout to reach node_modules. Lint and format skip ignored files.
+/.*-test-*/
 .performance-captures/
 .visual-captures/
 scripts/visual-capture/.compiled-cli-*

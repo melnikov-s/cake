@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { fork, spawnSync } from "node:child_process";
 import {
   existsSync,
+  globSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -670,6 +671,18 @@ test("a named test file that the command does not include stops the run and name
     ["--", ["oxfmt", integration]],
   ])
     assert.equal(misplacedTests(name, args), undefined, args.join(" "));
+});
+
+test("lint and format checks ignore the workspaces that integration tests create in the checkout", () => {
+  // Knip and Oxfmt read .gitignore, so a check that runs beside these tests skips their files.
+  const workspaces = globSync("tests/integration/**/*.ts").flatMap((file) =>
+    [...readFileSync(file, "utf8").matchAll(/mkdtemp\(\s*join\([^"]*"(\.[^"]+)"/g)].map(
+      ([, prefix]) => `${prefix}a1B2c3/restart-check.mjs`,
+    ),
+  );
+  assert.ok(workspaces.some((path) => path.startsWith(".restart-node-test-")));
+  for (const path of new Set(workspaces))
+    assert.equal(spawnSync("git", ["check-ignore", "-q", path]).status, 0, path);
 });
 
 test(
