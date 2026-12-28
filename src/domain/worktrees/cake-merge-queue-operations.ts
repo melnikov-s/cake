@@ -37,7 +37,7 @@ export function createCakeMergeQueueOperations(
       summary: "Merge manager: check chosen work together and merge it",
       guidance: [
         managerOnly,
-        "Pass exactly the sessions that you reviewed, each with the commit that you reviewed. If one of them changed, left or cannot merge, nothing starts and the error names every reason.",
+        "Pass exactly the sessions that you reviewed, each with the full commit ID that this queue returned and you reviewed. If one of them changed, left or cannot merge, nothing starts and the error names every reason.",
         "Cake combines them on the current target, runs the project's check command once, and merges only the exact commit that passed. A session that conflicts or fails is taken out with a finding, and the others are checked again and merge. You cannot skip the check.",
         "One batch runs at a time in a repository. A second call is refused, not queued.",
         "Do not poll. When the batch ends, its result comes to this session as a message.",
@@ -47,7 +47,12 @@ export function createCakeMergeQueueOperations(
       examples: [
         {
           input: {
-            sessions: [{ sessionId: "reviewed-session-id", commit: "2c77633c5a1f" }],
+            sessions: [
+              {
+                sessionId: "reviewed-session-id",
+                commit: "2c77633c5a1f0d9b8e4a6f7c3b2d1e0f9a8b7c6d",
+              },
+            ],
           },
         },
       ],
@@ -72,7 +77,7 @@ export function createCakeMergeQueueOperations(
         {
           input: {
             sessionId: "reviewed-session-id",
-            commit: "2c77633c5a1f",
+            commit: "2c77633c5a1f0d9b8e4a6f7c3b2d1e0f9a8b7c6d",
             instructions: "The new setting is not validated. Reject values below 1 and test it.",
           },
         },

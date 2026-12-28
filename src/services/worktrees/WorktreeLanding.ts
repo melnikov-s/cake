@@ -6,7 +6,7 @@ import type {
   WorktreeLandRequest,
 } from "../../contracts/worktrees/worktree-contract";
 import type { WorktreeStorageError } from "../storage/WorktreeStorage";
-import type { ManagedWorktrees } from "./ManagedWorktrees";
+import type { LandingPermission, ManagedWorktrees } from "./ManagedWorktrees";
 import type { WorktreeRepository } from "./WorktreeRepository";
 import { outstandingStats } from "./worktree-branch-diff";
 
@@ -378,6 +378,7 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
     prepareOnly = false,
     operationId?: string,
     authorize: Effect.Effect<void, unknown> = Effect.void,
+    whilePermitted: LandingPermission = (transition) => transition,
   ): Effect.fn.Return<WorktreeLandOutcome | { readonly outcome: "ready" }, unknown, never> {
     // Queue waiters must use the checkpoint committed by the preceding landing.
     const current = (yield* Ref.get(recordsRef)).find(
@@ -522,21 +523,23 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
       }
       if (prepareOnly) return { outcome: "ready" };
       const stats = yield* statsBeforeMerge(record, rebasedHead);
-      const merge = yield* Effect.gen(function* () {
-        // External Git writers are not bound by Cake's locks. Land and acknowledge
-        // exactly the inspected source, never the mutable source or target ref.
-        const result = yield* Effect.result(
-          gitMutation(targetPath, "merge", "--ff-only", rebasedHead),
-        );
-        if (result._tag === "Success")
-          yield* closeRecord(record, "landed", {
-            source: rebasedHead,
-            target: rebasedHead,
-            stats,
-            automaticReceipt,
-          });
-        return result;
-      }).pipe(Effect.uninterruptible);
+      const merge = yield* whilePermitted(
+        Effect.gen(function* () {
+          // External Git writers are not bound by Cake's locks. Land and acknowledge
+          // exactly the inspected source, never the mutable source or target ref.
+          const result = yield* Effect.result(
+            gitMutation(targetPath, "merge", "--ff-only", rebasedHead),
+          );
+          if (result._tag === "Success")
+            yield* closeRecord(record, "landed", {
+              source: rebasedHead,
+              target: rebasedHead,
+              stats,
+              automaticReceipt,
+            });
+          return result;
+        }).pipe(Effect.uninterruptible),
+      );
       if (merge._tag === "Success") return { outcome: "landed", commit: rebasedHead };
       lastError = messageOf(merge.failure);
     }

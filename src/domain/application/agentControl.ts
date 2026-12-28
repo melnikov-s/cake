@@ -88,6 +88,8 @@ import * as sessionCompaction from "../project-sessions/sessionCompaction";
 import { searchDiagnostics } from "../diagnostics/searchDiagnostics";
 import * as projects from "../projects/projects";
 import type { TriggerServices } from "../triggers/agentConditions";
+import { whileSwitchHeld } from "../worktrees/autoMergeReadiness";
+import { managedSettingsProblem } from "../worktrees/mergeQueuePolicy";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import type { acquireOptions } from "../project-sessions/projectSessionRuntime";
 import * as sessionChats from "../conversations/sessionChats";
@@ -368,23 +370,29 @@ export const invoke: (
               settingsChanges = { ...rest, icon: icon.success };
             }
           }
-          if (settingsChanges)
-            yield* owner.transact((current) =>
-              Effect.succeed({
-                ...current,
-                projects: current.projects.map((item) =>
-                  item.path === project.path
-                    ? {
-                        ...item,
-                        settings: {
-                          ...(item.settings ?? defaultProjectSettings()),
-                          ...settingsChanges,
-                        },
-                      }
-                    : item,
-                ),
+          if (settingsChanges) {
+            // A merge that is just moving the target finishes under the settings that allowed it.
+            const saved = yield* whileSwitchHeld(
+              [project.path],
+              owner.transact((current) => {
+                const latest = current.projects.find((item) => item.path === project.path);
+                const settings = {
+                  ...(latest?.settings ?? defaultProjectSettings()),
+                  ...settingsChanges,
+                };
+                const problem = managedSettingsProblem(latest, settings);
+                return problem
+                  ? Effect.fail(new AgentControlError({ message: problem }))
+                  : Effect.succeed({
+                      ...current,
+                      projects: current.projects.map((item) =>
+                        item.path === project.path ? { ...item, settings } : item,
+                      ),
+                    });
               }),
-            );
+            ).pipe(Effect.result);
+            if (Result.isFailure(saved)) return fail(saved.failure.message);
+          }
           return toJsonValue({
             ok: true,
             command,

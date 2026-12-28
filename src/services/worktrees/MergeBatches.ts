@@ -394,9 +394,10 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
 
   const publish = Effect.fn("MergeBatches.publish")(function* (
     batchPath: string,
-    { from, commit, members }: MergePublication,
+    { members, ...change }: MergePublication,
     authorization: MergeAuthorization,
   ): Effect.fn.Return<PublishResult, unknown> {
+    const { from, commit } = change;
     const record = yield* find(batchPath);
     return yield* admitted(
       record,
@@ -405,8 +406,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
         const target = yield* targetOf(record);
         if (target.commit !== from) return { outcome: "changed" };
         const publication = {
-          from,
-          commit,
+          ...change,
           members: yield* Effect.forEach(members, (member) =>
             find(member.worktreePath).pipe(
               Effect.flatMap((source) => outstandingStats(source, member.source)),

@@ -27,7 +27,7 @@ import { Terminal } from "../../services/terminal/Terminal";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { resolutionNamespace } from "../project-sessions/projectSessionResolution";
-import { removeRegistration } from "../worktrees/autoMergeReadiness";
+import { removeRegistration, whileSwitchHeld } from "../worktrees/autoMergeReadiness";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
 import type { ProjectCatalogUpdate } from "../../contracts/application/catalog-data";
 import type {
@@ -289,7 +289,11 @@ export const setProjectSettings = Effect.fn("Projects.setProjectSettings")(funct
   return {
     state: yield* mapProjectError(
       "setProjectSettings",
-      setApplicationProjectSettings(request.path, request.settings, request.name),
+      // A merge that is just moving the target finishes under the settings that allowed it.
+      whileSwitchHeld(
+        [request.path],
+        setApplicationProjectSettings(request.path, request.settings, request.name),
+      ),
     ),
   };
 });

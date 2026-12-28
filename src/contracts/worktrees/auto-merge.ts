@@ -85,7 +85,14 @@ export const MergeQueue = Schema.Struct({
   startsAt: Schema.optionalKey(Schema.Number),
   /** Whose decision each project's work waits for. Its timer does not run. */
   managers: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ projectPath: Schema.NonEmptyString, sessionId: Schema.String })),
+    Schema.Array(
+      Schema.Struct({
+        projectPath: Schema.NonEmptyString,
+        sessionId: Schema.String,
+        /** Why this session cannot decide any more. */
+        problem: Schema.optionalKey(Schema.String),
+      }),
+    ),
   ),
   /** What the running batch does. */
   activity: Schema.optionalKey(Schema.Literals(["combining", "checking", "searching", "merging"])),

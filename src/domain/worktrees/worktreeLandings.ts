@@ -9,6 +9,7 @@ import { ApplicationState } from "../../services/storage/ApplicationState";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { renderCakePrompt } from "../application/cake-prompts";
+import { whileSwitchHeld } from "./autoMergeReadiness";
 import * as worktreeLifecycle from "./worktreeLifecycle";
 import { resolveCakePrompts } from "../../contracts/application/cake-prompt-defaults";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
@@ -29,6 +30,7 @@ const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : 
 
 const normalizeOperation = (operation: WorktreeLandingOperation): WorktreeLandingOperation => {
   const normalized = { ...operation };
+  if (normalized.startedByUser === undefined) delete normalized.startedByUser;
   if (normalized.confirmAgentPrompts === undefined) delete normalized.confirmAgentPrompts;
   if (normalized.promptConfirmation === undefined) delete normalized.promptConfirmation;
   if (normalized.strategy === undefined) delete normalized.strategy;
@@ -373,6 +375,7 @@ const performLanding: (
   | WorktreeLandingCoordinator
   | WorktreeLandingCompletion
   | ApplicationState
+  | SessionFamilyStorage
 > = Effect.fn("WorktreeLandings.performLanding")(function* (operation, automatic) {
   const worktrees = yield* ManagedWorktrees;
   const application = yield* ApplicationState;
@@ -396,30 +399,39 @@ const performLanding: (
   const statusBeforeLanding = yield* requireStatus(operation.workspacePath);
   let postponed = false;
   let gitStarted = false;
-  // The engine invokes authorization after queue admission, immediately before Git, and
-  // again after a rebase that keeps readiness.
-  const authorize = worktreeLifecycle
-    .requireDirectMerge(statusBeforeLanding.record.projectPath)
+  const { record } = statusBeforeLanding;
+  const mayMerge = worktreeLifecycle
+    .requireDirectMerge(record.projectPath)
     .pipe(
       Effect.andThen(
-        Effect.gen(function* () {
-          if (!automatic) return;
-          // After a rebase the declared commit is no longer HEAD, so it cannot wait in line.
-          if (!gitStarted) postponed = yield* automatic.postpone;
-          if (postponed)
-            return yield* new WorktreeLandingError({
-              operation: "land",
-              message: "The session started to work again; the merge waits for it.",
-            });
-          yield* automatic.authorize;
-          gitStarted = true;
-        }),
+        operation.startedByUser ? Effect.void : worktreeLifecycle.requireReviewedMerge(record),
       ),
       Effect.provideService(ApplicationState, application),
-      Effect.mapError(
-        (error) => new ManagedWorktreeError({ operation: "merge", message: error.message }),
-      ),
     );
+  const asGitError = Effect.mapError(
+    (error: WorktreeLandingError) =>
+      new ManagedWorktreeError({ operation: "merge", message: error.message }),
+  );
+  const families = yield* SessionFamilyStorage;
+  // The engine invokes authorization after queue admission, immediately before Git, and
+  // again after a rebase that keeps readiness.
+  const authorize = mayMerge.pipe(
+    Effect.andThen(
+      Effect.gen(function* () {
+        if (!automatic) return;
+        // After a rebase the declared commit is no longer HEAD, so it cannot wait in line.
+        if (!gitStarted) postponed = yield* automatic.postpone;
+        if (postponed)
+          return yield* new WorktreeLandingError({
+            operation: "land",
+            message: "The session started to work again; the merge waits for it.",
+          });
+        yield* automatic.authorize;
+        gitStarted = true;
+      }),
+    ),
+    asGitError,
+  );
   const outcome = yield* worktrees
     .land(
       operation.workspacePath,
@@ -435,6 +447,11 @@ const performLanding: (
           Effect.orDie,
         ),
       authorize,
+      (transition) =>
+        whileSwitchHeld(
+          [record.projectPath],
+          mayMerge.pipe(asGitError, Effect.andThen(transition)),
+        ).pipe(Effect.provideService(SessionFamilyStorage, families)),
     )
     .pipe(
       asError("land"),
@@ -680,6 +697,7 @@ const run = Effect.fn("WorktreeLandings.run")(function* (
     | WorktreeLandingCoordinator
     | WorktreeLandingCompletion
     | ApplicationState
+    | SessionFamilyStorage
   >,
 ) {
   const coordinator = yield* WorktreeLandingCoordinator;
@@ -791,6 +809,7 @@ export const start = Effect.fn("WorktreeLandings.start")(function* (input: {
   readonly resolveAfterLanding?: boolean;
   readonly automatic?: AutomaticLanding;
   readonly confirmAgentPrompts?: boolean;
+  readonly startedByUser?: true;
 }) {
   const status = yield* requireStatus(input.workspacePath);
   yield* worktreeLifecycle.requireDirectMerge(status.record.projectPath);
@@ -810,6 +829,7 @@ export const start = Effect.fn("WorktreeLandings.start")(function* (input: {
     resolveAfterLanding: input.resolveAfterLanding || undefined,
     automatic: input.automatic ? true : undefined,
     autoMergeRequestId: input.automatic?.requestId,
+    startedByUser: input.startedByUser,
     confirmAgentPrompts: input.confirmAgentPrompts && !input.automatic ? true : undefined,
   });
   yield* insert(operation);
@@ -935,6 +955,7 @@ export const startRebase = Effect.fn("WorktreeLandings.startRebase")(function* (
 });
 
 export const retry = Effect.fn("WorktreeLandings.retry")(function* (input: {
+  readonly startedByUser?: true;
   readonly confirmAgentPrompts?: boolean;
   readonly workspacePath: string;
   readonly sessionId: string;
@@ -973,6 +994,7 @@ export const retry = Effect.fn("WorktreeLandings.retry")(function* (input: {
     const claimed = normalizeOperation({
       ...current,
       sessionId: input.sessionId,
+      startedByUser: input.startedByUser,
       confirmAgentPrompts: input.confirmAgentPrompts ? true : undefined,
       promptConfirmation: undefined,
       phase: retryPhase,

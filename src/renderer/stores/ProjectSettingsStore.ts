@@ -78,8 +78,29 @@ export class ProjectSettingsStore extends Store {
   private get mergeQueueValid() {
     return (
       this.worktreeLanding !== "merge" ||
-      (this.mergeBatchMinutes !== undefined && this.mergeCheckTimeoutSeconds !== undefined)
+      ((this.mergeManagerSessionId !== "" || this.mergeBatchMinutes !== undefined) &&
+        this.mergeCheckTimeoutSeconds !== undefined &&
+        !this.mergeManagerNeedsCheck)
     );
+  }
+
+  /** Nothing would merge by itself. */
+  get mergeManagerNeedsCheck() {
+    return this.mergeManagerSessionId !== "" && !this.mergeCheckCommand.trim();
+  }
+
+  /** The chosen session cannot decide any more, so finished work only waits. */
+  get mergeManagerClosed() {
+    return (
+      this.mergeManagerSessionId !== "" &&
+      !this.openSessions.some((item) => item.sessionId === this.mergeManagerSessionId)
+    );
+  }
+
+  private get openSessions() {
+    return this.projectPath
+      ? SessionMetadataContext.consume(this)!.openSessions(this.projectPath)
+      : [];
   }
 
   private get savedMergeManager() {
@@ -88,10 +109,7 @@ export class ProjectSettingsStore extends Store {
 
   /** Open sessions, and the saved one also after it closed. */
   get mergeManagerChoices() {
-    if (!this.projectPath) return [];
-    const open = SessionMetadataContext.consume(this)!
-      .openSessions(this.projectPath)
-      .map(({ sessionId, title }) => ({ sessionId, title }));
+    const open = this.openSessions.map(({ sessionId, title }) => ({ sessionId, title }));
     const saved = this.savedMergeManager;
     return !saved || open.some((item) => item.sessionId === saved)
       ? open

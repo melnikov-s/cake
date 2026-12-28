@@ -27,6 +27,11 @@ import * as autoMerge from "../../src/domain/worktrees/autoMerge";
 import { initialize, report, setEnabled } from "../../src/domain/worktrees/autoMergeReadiness";
 import * as mergeManager from "../../src/domain/worktrees/mergeManager";
 import * as mergeQueue from "../../src/domain/worktrees/mergeQueue";
+import * as worktreeLandings from "../../src/domain/worktrees/worktreeLandings";
+import * as worktreeMerges from "../../src/domain/worktrees/worktreeMerges";
+import { setProjectSettings } from "../../src/domain/projects/projects";
+import { ProjectSessionConfiguration } from "../../src/services/project-sessions/ProjectSessionConfiguration";
+import { SessionBindingStorage } from "../../src/services/storage/SessionBindingStorage";
 import { createCheckout } from "../../src/domain/worktrees/worktreeCreation";
 import type { GitRunner } from "../../src/services/git/Git";
 import { SessionFamilyStorage } from "../../src/services/storage/SessionFamilyStorage";
@@ -41,7 +46,9 @@ import { familyStorageHarness } from "../app/helpers/familyStorageHarness";
 import { fakeApplicationState } from "../helpers/fakes/applicationState";
 import { fakeCakeSessionRuntimes } from "../helpers/fakes/cakeSessionRuntimes";
 import { fakeClientEvents } from "../helpers/fakes/clientEvents";
+import { fakeProjectAccess } from "../helpers/fakes/projectAccess";
 import { fakeRendererRequestCoordinator } from "../helpers/fakes/rendererRequestCoordinator";
+import { fakeSessionArchiveStorage } from "../helpers/fakes/sessionArchiveStorage";
 import { makeTestWorktreeService } from "../helpers/worktree-service";
 
 /**
@@ -54,7 +61,12 @@ const git = (cwd: string, ...args: string[]) =>
 const minute = 60_000;
 type GitMoment = (cwd: string, args: ReadonlyArray<string>) => void | Promise<void>;
 type QueueServices = Effect.Services<
-  ReturnType<typeof autoMerge.runPass | typeof mergeQueue.runPass>
+  ReturnType<
+    | typeof autoMerge.runPass
+    | typeof mergeQueue.runPass
+    | typeof setProjectSettings
+    | typeof worktreeMerges.merge
+  >
 >;
 
 /** A repository, its projects, and a Cake that can "restart" on the same files. */
@@ -118,6 +130,8 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
     return stdout;
   };
   let executing: string[] = [];
+  /** Sessions that are not open any more. */
+  const closed = new Map<string, "resolved" | "missing" | "handed off">();
   const owners = new Map<string, string>();
 
   const start = <A, E>(
@@ -145,6 +159,41 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
           fakeCakeSessionRuntimes({ executingTurnIds: () => Effect.succeed(executing) }),
           fakeClientEvents(),
           fakeRendererRequestCoordinator(),
+          fakeProjectAccess({ isAllowed: () => Effect.succeed(true) }),
+          Layer.succeed(ProjectSessionConfiguration, {
+            agentDirectory: at("agent"),
+            sessionDirectory: at("sessions"),
+            resolvedSessionDirectory: at("resolved-sessions"),
+          }),
+          fakeSessionArchiveStorage({
+            locate: (sessionId) =>
+              Effect.sync(() => (closed.get(sessionId) === "resolved" ? "resolved" : "active")),
+            locateAcross: (sessionId, candidates) =>
+              Effect.sync(() =>
+                closed.get(sessionId) === "missing" ? [] : candidates.slice(0, 1),
+              ),
+          }),
+          Layer.mock(SessionBindingStorage, {
+            list: () =>
+              Effect.sync(() =>
+                [...closed].flatMap(([sessionId, how]) =>
+                  how === "handed off"
+                    ? [
+                        {
+                          sessionId: `${sessionId}-next`,
+                          handoffFrom: sessionId,
+                          integration: "claude-code",
+                          nativeRef: `${sessionId}-next`,
+                          workingDirectory: root,
+                          sessionDirectory: at("sessions"),
+                          createdAt: 0,
+                        },
+                      ]
+                    : [],
+                ),
+              ),
+            withAdmission: (_sessionId, _mode, effect) => effect,
+          }),
           Layer.mock(WorktreeLandingAgent, {
             promptAndWait: (prompt) =>
               Effect.sync(() => {
@@ -199,6 +248,32 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
       request,
       pass,
       startNow: mergeQueue.startNow(projects[0] ?? root),
+      /** What the user does in Project settings. */
+      choose: (sessionId: string | null) => mergeManager.assign(projects[0] ?? root, sessionId),
+      save: (changes: Partial<ProjectSettings>) =>
+        setProjectSettings(1, {
+          path: projects[0] ?? root,
+          settings: {
+            ...defaultProjectSettings(),
+            ...application.projects[0]?.settings,
+            ...changes,
+          },
+        }),
+      /** The ordinary merge of one worktree: an agent's tool, and the user's button. */
+      agentMerge: (sessionId: string, workspacePath: string) =>
+        worktreeMerges.merge({ sessionId, workspacePath, callerSessionId: sessionId }),
+      userMerge: (sessionId: string, workspacePath: string) =>
+        worktreeLandings.start({
+          startedByUser: true,
+          operationId: `user-${sessionId}`,
+          workspacePath,
+          sessionId,
+          strategy: "preserve",
+          allowDirtyTarget: false,
+          commitBeforeLanding: true,
+        }),
+      operation: (workspacePath: string) =>
+        state.pipe(Effect.map(({ operations }) => operations.get(workspacePath))),
       /** The tools of one session, as `projectSessionRuntime` binds them. */
       as: (sessionId: string, projectPath = projects[0] ?? root) => {
         const caller = { sessionId, projectPath };
@@ -301,6 +376,7 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
     storage,
     projects,
     during,
+    closed,
     executing: (turnIds: string[]) => {
       executing = turnIds;
     },
@@ -573,7 +649,11 @@ function refuseMerge(project: ReturnType<typeof setup>, then: () => void) {
 }
 
 /** Stops Cake at that moment: the saved records are put back as they were then. */
-async function crashBeforeMainMoves(project: ReturnType<typeof setup>) {
+async function crashBeforeMainMoves(
+  project: ReturnType<typeof setup>,
+  startedBy: "timer" | "user" | "manager" = "timer",
+) {
+  if (startedBy === "manager") project.manage("manager");
   const saved = project.at("records-at-crash");
   const files = project.at("index-at-crash");
   refuseMerge(project, () => {
@@ -583,11 +663,16 @@ async function crashBeforeMainMoves(project: ReturnType<typeof setup>) {
   let candidate = "";
   await project.start((cake) =>
     Effect.gen(function* () {
-      yield* cake.join("alpha", { "alpha.txt": "alpha\n", "shared.txt": "from alpha\n" });
-      const worktree = (yield* cake.request("alpha"))?.workspacePath ?? "";
+      const worktree = yield* cake.join(
+        "alpha",
+        { "alpha.txt": "alpha\n", "shared.txt": "from alpha\n" },
+        { minutesAgo: startedBy === "timer" ? 60 : 0 },
+      );
       git(worktree, "rm", "-q", "old.txt");
       git(worktree, "commit", "-q", "--amend", "--no-edit");
       yield* cake.redeclare("alpha");
+      if (startedBy === "user") yield* cake.startNow;
+      if (startedBy === "manager") yield* cake.as("manager").start(yield* reviewed(cake, "alpha"));
       const queue = yield* cake.until((item) => item?.problem !== undefined);
       expect(queue?.problem?.summary).toBe("Waiting for the main checkout");
       // A refused merge leaves nothing behind.
@@ -1514,6 +1599,9 @@ it("refuses everyone but the chosen session, and that session's own work", async
       expect(yield* refusal(manager.start({ ...beta, commit: "a".repeat(40) }))).toContain(
         `now declares ${beta.commit}`,
       );
+      expect(
+        yield* refusal(manager.start({ ...beta, commit: beta.commit.slice(0, 12) })),
+      ).toContain(`now declares ${beta.commit}`);
       expect(yield* refusal(manager.start({ ...beta, sessionId: "nobody" }))).toContain(
         "has not declared readiness",
       );
@@ -1745,3 +1833,321 @@ it("starts nothing by itself after a restart during a manager's batch", async ()
   );
   expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
 }, 60_000);
+
+/** Whether anything reached main, or was left behind in its checkout. */
+const expectUntouched = (project: ReturnType<typeof setup>) => {
+  expect(project.subjects()).toEqual(["Base"]);
+  expect(git(project.root, "status", "--porcelain")).toBe("");
+};
+
+it.each([
+  { startedBy: "timer", then: "the user chooses a manager", next: "manager" },
+  { startedBy: "manager", then: "the user chooses another manager", next: "successor" },
+  { startedBy: "manager", then: "its manager is resolved", next: "manager" },
+] as const)(
+  "takes back an interrupted merge of the $startedBy when $then",
+  async ({ startedBy, then, next }) => {
+    for (const moment of ["after the index", "before the index"]) {
+      const project = setup();
+      const { index } = await crashBeforeMainMoves(project, startedBy);
+      if (moment === "after the index")
+        writeFileSync(join(project.root, ".git/index"), readFileSync(index));
+      project.manage(next);
+      if (then === "its manager is resolved") project.closed.set("manager", "resolved");
+      const checks = project.checks().length;
+      const merges: string[] = [];
+      project.during.before = (_cwd, args) => {
+        if (args[0] === "merge") merges.push(args.join(" "));
+      };
+      await project.start((cake) =>
+        Effect.gen(function* () {
+          yield* cake.until((queue) => queue !== undefined && !queue.activity);
+          yield* cake.until(() => git(project.root, "status", "--porcelain") === "");
+          for (let round = 0; round < 3; round += 1) yield* cake.pass;
+          expect(merges).toEqual([]);
+          expectUntouched(project);
+          expect(project.checks()).toHaveLength(checks);
+          expect(yield* cake.request("alpha")).toMatchObject({
+            state: "ready",
+            readyToMerge: true,
+          });
+          // The work is not lost: whoever decides now can start it.
+          project.closed.clear();
+          yield* cake.as(next).start(yield* reviewed(cake, "alpha"));
+          yield* cake.until(settled);
+        }),
+      );
+      expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+    }
+  },
+  60_000,
+);
+
+it.each([
+  { startedBy: "manager", manager: "manager" },
+  { startedBy: "user", manager: "manager" },
+] as const)(
+  "finishes an interrupted merge that the $startedBy started and may still start",
+  async ({ startedBy, manager }) => {
+    const project = setup();
+    const { candidate, index } = await crashBeforeMainMoves(project, startedBy);
+    writeFileSync(join(project.root, ".git/index"), readFileSync(index));
+    project.manage(manager);
+    const checks = project.checks().length;
+    await project.start((cake) => cake.until(settled));
+    expect(git(project.root, "rev-parse", "main")).toBe(candidate);
+    expect(project.checks()).toHaveLength(checks);
+  },
+  60_000,
+);
+
+/** What a Cake without merge managers saved about a merge. */
+const forgetStarter = (project: ReturnType<typeof setup>) => {
+  const saved = readFileSync(project.storage, "utf8");
+  const old = JSON.stringify(
+    JSON.parse(saved, (key, value: unknown) => (key === "startedBy" ? undefined : value)),
+  );
+  expect(saved).toContain('"startedBy"');
+  writeFileSync(project.storage, old);
+};
+
+it.each([true, false])(
+  "takes an interrupted merge without a known starter as permission for nothing (managed: %s)",
+  async (managed) => {
+    const project = setup();
+    const { index } = await crashBeforeMainMoves(project);
+    writeFileSync(join(project.root, ".git/index"), readFileSync(index));
+    forgetStarter(project);
+    if (managed) project.manage("manager");
+    const checks = project.checks().length;
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        if (!managed) return yield* cake.until(settled);
+        yield* cake.until(() => git(project.root, "status", "--porcelain") === "");
+        for (let round = 0; round < 3; round += 1) yield* cake.pass;
+      }),
+    );
+    // The timer may start it again, from the beginning.
+    expect(project.checks()).toHaveLength(managed ? checks : checks + 1);
+    if (managed) expectUntouched(project);
+    else expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+  },
+  60_000,
+);
+
+it.each(["is known", "is unknown"])(
+  "records a merge that reached main before the restart, also when a new manager decides and its starter %s",
+  async (starter) => {
+    const project = setup();
+    let checked = "";
+    project.during.after = (_cwd, args) => {
+      if (args[0] !== "merge") return;
+      checked = git(project.root, "rev-parse", "main");
+      chmodSync(project.at("catalog"), 0o500);
+    };
+    let workspace = "";
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        workspace = yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+        yield* cake.until((item) => item?.problem?.summary === "Unfinished merge");
+      }),
+    );
+    chmodSync(project.at("catalog"), 0o700);
+    if (starter === "is unknown") forgetStarter(project);
+    project.manage("manager");
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        yield* cake.until(() =>
+          cake.request("alpha").pipe(Effect.map((item) => item?.state === "landed")),
+        );
+        const records = yield* cake.records();
+        expect(records.find((item) => item.worktreePath === workspace)).toMatchObject({
+          landedTargetCommit: checked,
+        });
+      }),
+    );
+    expect(project.checks()).toEqual([checked]);
+    expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+  },
+  60_000,
+);
+
+it("holds new validated work of a managed project that has no check command", async () => {
+  const project = setup();
+  project.manage("manager");
+  project.configure({ mergeCheckCommand: "" });
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const workspace = yield* cake.join("alpha", { "alpha.txt": "alpha\n" }, { queued: false });
+      const queue = yield* cake.until((item) => item?.problem !== undefined);
+      expect(queue?.problem?.summary).toBe("The project has no check command");
+      yield* cake.startNow;
+      for (let round = 0; round < 3; round += 1) yield* cake.pass;
+      expect(yield* cake.operation(workspace)).toBeUndefined();
+      expect(yield* cake.as("manager").inspect).toMatchObject({
+        checkCommand: "",
+        sessions: [{ sessionId: "alpha", status: "held" }],
+      });
+      expectUntouched(project);
+      // A new command makes it wait for the manager, not for the timer.
+      yield* cake.save({ mergeCheckCommand: "true" });
+      for (let round = 0; round < 3; round += 1) yield* cake.pass;
+      expectUntouched(project);
+      yield* cake.as("manager").start(yield* reviewed(cake, "alpha"));
+      yield* cake.until(settled);
+    }),
+  );
+  expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+}, 60_000);
+
+it("keeps the check command while a manager is chosen", async () => {
+  const project = setup();
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.choose("manager");
+      const refused = yield* Effect.flip(cake.save({ mergeCheckCommand: " " }));
+      expect(refused.message).toContain("Only the user can remove the merge manager");
+      yield* cake.save({ mergeBatchMinutes: 5 });
+      yield* cake.choose(null);
+      yield* cake.save({ mergeCheckCommand: "" });
+    }),
+  );
+}, 60_000);
+
+it("changes settings and the manager only before or after a merge moves main", async () => {
+  for (const change of ["command", "manager", "manager, during a merge of its own"] as const) {
+    const direct = change === "manager, during a merge of its own";
+    const project = setup(direct ? { mergeCheckCommand: "" } : {});
+    const merging = gate();
+    project.during.before = (_cwd, args) => {
+      if (args[0] === "merge") return merging.wait();
+    };
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        const workspace = yield* cake.join(
+          "alpha",
+          { "alpha.txt": "alpha\n" },
+          { queued: !direct },
+        );
+        yield* cake.pass;
+        yield* merging.reached;
+        let saved = false;
+        const saving = yield* Effect.gen(function* () {
+          if (change === "command") yield* cake.save({ mergeCheckCommand: "false" });
+          else yield* cake.choose("manager");
+        }).pipe(
+          Effect.tap(() => Effect.sync(() => (saved = true))),
+          Effect.forkChild,
+        );
+        yield* Effect.sleep("500 millis");
+        expect(saved).toBe(false);
+        merging.open();
+        yield* Fiber.join(saving);
+        const records = yield* cake.records();
+        expect(records.find((item) => item.worktreePath === workspace)).toMatchObject({
+          landedTargetCommit: git(project.root, "rev-parse", "main"),
+        });
+      }),
+    );
+    expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+  }
+}, 60_000);
+
+it("lets only the user merge managed work past its manager", async () => {
+  const project = setup();
+  project.manage("manager");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const alpha = yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      const own = yield* cake.join("manager", { "own.txt": "own\n" });
+      for (const [sessionId, workspace] of [
+        ["alpha", alpha],
+        ["manager", own],
+      ] as const) {
+        const refused = yield* Effect.flip(cake.agentMerge(sessionId, workspace));
+        expect(refused.message).toContain("session manager, decides what merges");
+        expect(yield* cake.operation(workspace)).toBeUndefined();
+      }
+      expectUntouched(project);
+      yield* cake.userMerge("alpha", alpha);
+      yield* cake.until(() =>
+        cake.operation(alpha).pipe(Effect.map((item) => item?.phase === "landed")),
+      );
+    }),
+  );
+  expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+}, 60_000);
+
+it.each(["an agent's merge", "an automatic merge"])(
+  "stops %s that began before the user chose a manager",
+  async (kind) => {
+    const project = setup({ mergeCheckCommand: "" });
+    const measuring = gate();
+    const merges: string[] = [];
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        const workspace = yield* cake.join("alpha", { "alpha.txt": "alpha\n" }, { queued: false });
+        project.during.before = (cwd, args) => {
+          if (args[0] === "merge") merges.push(args.join(" "));
+          // The last command before main moves. Cake asked for permission before it.
+          if (cwd === project.root && args[0] === "diff" && args[1] === "--numstat")
+            return measuring.wait();
+        };
+        if (kind === "an agent's merge")
+          yield* cake.agentMerge("alpha", workspace).pipe(Effect.forkChild);
+        else yield* cake.pass;
+        yield* measuring.reached;
+        yield* cake.choose("manager");
+        measuring.open();
+        yield* cake.until(() =>
+          cake.operation(workspace).pipe(Effect.map((item) => item?.phase === "failed")),
+        );
+        expect((yield* cake.operation(workspace))?.error).toContain("decides what merges");
+      }),
+    );
+    expect(merges).toEqual([]);
+    expectUntouched(project);
+  },
+  60_000,
+);
+
+it.each([
+  { how: "resolved", reason: "it is resolved" },
+  { how: "missing", reason: "it does not exist any more" },
+  { how: "handed off", reason: "it was handed off to another integration" },
+] as const)(
+  "lets a $how manager decide nothing, and says why",
+  async ({ how, reason }) => {
+    const project = setup();
+    writeFileSync(project.at("hold"), "");
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        yield* cake.choose("manager");
+        const manager = cake.as("manager");
+        yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+        const alpha = yield* reviewed(cake, "alpha");
+        yield* manager.start(alpha);
+        yield* cake.until(() => project.checks().length === 1);
+        // Its running batch ends too.
+        project.closed.set("manager", how);
+        yield* cake.until((queue) => queue !== undefined && !queue.activity);
+        rmSync(project.at("hold"));
+        expect((yield* Effect.flip(manager.inspect)).message).toContain(reason);
+        expect((yield* Effect.flip(manager.start(alpha))).message).toContain(reason);
+        expect((yield* Effect.flip(manager.correct(alpha, "Change it."))).message).toContain(
+          reason,
+        );
+        expect((yield* Effect.flip(cake.choose("manager"))).message).toContain(reason);
+        expect(yield* cake.pass).toMatchObject({
+          managers: [{ projectPath: project.root, sessionId: "manager", problem: reason }],
+        });
+        expect(project.checks()).toHaveLength(1);
+        expectUntouched(project);
+        yield* cake.startNow;
+        yield* cake.until(settled);
+      }),
+    );
+    expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+  },
+  60_000,
+);

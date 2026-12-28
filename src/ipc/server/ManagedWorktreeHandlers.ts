@@ -49,6 +49,7 @@ export const managedWorktreeHandlers = ManagedWorktreeRpc.of({
   "managedWorktrees.start-worktree-landing": (request) =>
     Effect.flatMap(RendererConnection, () =>
       worktreeLandings.start({
+        startedByUser: true,
         operationId: request.requestId,
         workspacePath: request.workspacePath,
         sessionId: request.sessionId,
@@ -62,6 +63,7 @@ export const managedWorktreeHandlers = ManagedWorktreeRpc.of({
   "managedWorktrees.retry-worktree-landing": (request) =>
     Effect.flatMap(RendererConnection, () =>
       worktreeLandings.retry({
+        startedByUser: true,
         confirmAgentPrompts: request.confirmAgentPrompts === true,
         workspacePath: request.workspacePath,
         sessionId: request.sessionId,

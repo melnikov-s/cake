@@ -1,7 +1,12 @@
 import { Schema } from "effect";
 import { MergeQueue } from "./auto-merge";
 
-const ReviewedCommit = Schema.String.check(Schema.isPattern(/^[0-9a-fA-F]{7,64}$/));
+/** A full ID, so that it names exactly one commit. */
+const ReviewedCommit = Schema.String.check(
+  Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, {
+    expected: "the full commit ID from worktrees.mergeQueue",
+  }),
+);
 const SessionId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
 
 /** A session and the commit of it that the merge manager looked at. */

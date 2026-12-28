@@ -564,7 +564,7 @@ export const ManagedWorktreesLive: Layer.Layer<
             yield* publish(worktreePath);
           }),
         ),
-      land: (worktreePath, operationId, request, onProgress, authorize) =>
+      land: (worktreePath, operationId, request, onProgress, authorize, whilePermitted) =>
         mapError(
           "ManagedWorktrees.land",
           Effect.gen(function* () {
@@ -622,7 +622,14 @@ export const ManagedWorktreesLive: Layer.Layer<
                               measureLanding(
                                 operationId,
                                 "git-execution",
-                                landRecord(record, request, false, operationId, authorize),
+                                landRecord(
+                                  record,
+                                  request,
+                                  false,
+                                  operationId,
+                                  authorize,
+                                  whilePermitted,
+                                ),
                               ),
                             ),
                           ),

@@ -105,7 +105,9 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                         Collect sessions for
                       </span>
                       <span id="merge-minutes-help" className="text-xs text-muted-foreground">
-                        Minutes from the first finished session until the check starts.
+                        {store.mergeManagerSessionId
+                          ? "Not used while a merge manager decides."
+                          : "Minutes from the first finished session until the check starts."}
                       </span>
                     </div>
                     <Input
@@ -113,9 +115,12 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                       aria-label="Minutes to collect sessions"
                       className="w-28 shrink-0 tabular-nums"
                       inputMode="numeric"
+                      disabled={store.mergeManagerSessionId !== ""}
                       value={store.mergeBatchMinutesDraft}
                       onChange={(event) => store.setMergeBatchMinutes(event.target.value)}
-                      aria-invalid={store.mergeBatchMinutes === undefined}
+                      aria-invalid={
+                        store.mergeManagerSessionId === "" && store.mergeBatchMinutes === undefined
+                      }
                       aria-describedby="merge-minutes-help"
                     />
                   </label>
@@ -126,14 +131,25 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                       <span id="merge-manager-help" className="text-xs text-muted-foreground">
                         A session that reviews finished work and decides what merges and when,
                         instead of the timer. Cake still checks every merge.
+                        {store.mergeManagerSessionId !== "" &&
+                          !store.mergeManagerClosed &&
+                          " It only works when it gets a message, so ask it to schedule a repeating check-in."}
                       </span>
+                      {(store.mergeManagerNeedsCheck || store.mergeManagerClosed) && (
+                        <span id="merge-manager-problem" className="text-xs text-destructive">
+                          {store.mergeManagerNeedsCheck
+                            ? "A merge manager needs a check command. Enter one, or use the timer."
+                            : "This session is closed, so nothing merges by itself. Choose an open one, or use the timer."}
+                        </span>
+                      )}
                     </div>
                     <Select
                       aria-label="Merge manager"
                       className="w-52 shrink-0"
                       value={store.mergeManagerSessionId}
                       onChange={(event) => store.setMergeManager(event.target.value)}
-                      aria-describedby="merge-manager-help"
+                      aria-invalid={store.mergeManagerNeedsCheck || store.mergeManagerClosed}
+                      aria-describedby="merge-manager-help merge-manager-problem"
                     >
                       <option value="">None, use the timer</option>
                       {store.mergeManagerChoices.map(({ sessionId, title }) => (

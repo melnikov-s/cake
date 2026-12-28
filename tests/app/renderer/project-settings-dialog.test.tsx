@@ -291,7 +291,15 @@ describe("Project settings workflow", () => {
     });
     const rootFixture = createRendererStoreFixture({
       client: { workspaces: { setProjectSettings: save }, managedWorktrees: { setMergeManager } },
-      projects: [{ ...projectRecord({ path: projectPath }), mergeManagerSessionId: "old-manager" }],
+      projects: [
+        {
+          ...projectRecord({
+            path: projectPath,
+            settings: { ...defaultProjectSettings(), mergeCheckCommand: "pnpm test" },
+          }),
+          mergeManagerSessionId: "old-manager",
+        },
+      ],
       sessions: [
         sessionSummary({ sessionId: "reviewer", title: "Reviewer", projectPath }),
         sessionSummary({ sessionId: "old-manager", projectPath, resolved: true }),
@@ -310,6 +318,13 @@ describe("Project settings workflow", () => {
       "Reviewer",
     ]);
     expect(select()).toHaveProperty("value", "old-manager");
+    const describedBy = () =>
+      select()
+        .getAttribute("aria-describedby")!
+        .split(" ")
+        .map((id) => document.getElementById(id)?.textContent ?? "")
+        .join(" ");
+    expect(describedBy()).toContain("This session is closed, so nothing merges by itself.");
     await user.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(calls).toEqual(["settings"]);
@@ -317,6 +332,15 @@ describe("Project settings workflow", () => {
     act(() => store.open(projectPath));
     setMergeManager.mockRejectedValueOnce(new Error("The merge manager has to be open."));
     await user.selectOptions(select(), "Reviewer");
+    expect(describedBy()).toContain("ask it to schedule a repeating check-in");
+    const minutes = screen.getByRole("textbox", { name: "Minutes to collect sessions" });
+    expect(minutes).toHaveProperty("disabled", true);
+    expect(screen.getByText("Not used while a merge manager decides.")).toBeTruthy();
+    const command = screen.getByRole("textbox", { name: "Check command" });
+    await user.clear(command);
+    expect(describedBy()).toContain("A merge manager needs a check command.");
+    expect(screen.getByRole("button", { name: "Save settings" })).toHaveProperty("disabled", true);
+    await user.type(command, "pnpm test");
     await user.click(screen.getByRole("button", { name: "Save settings" }));
     expect(await screen.findByRole("alert")).toHaveProperty(
       "textContent",
@@ -329,6 +353,10 @@ describe("Project settings workflow", () => {
 
     act(() => store.open(projectPath));
     await user.selectOptions(select(), "None, use the timer");
+    expect(screen.getByRole("textbox", { name: "Minutes to collect sessions" })).toHaveProperty(
+      "disabled",
+      false,
+    );
     await user.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(calls.at(-2)).toEqual([projectPath, null]));
   });

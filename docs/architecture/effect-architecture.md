@@ -996,8 +996,23 @@ Every batch carries its `BatchStarter`. `mayStartWith` compares that with the pr
 manager wherever eligibility is read: when a batch begins, every second during a check, and right
 before the target moves. A timer batch therefore loses a project's work once it has a manager, and a
 manager's batch once the user takes the role away. The role changes under the lock of the Auto-merge
-switch, so a publication sees either the old or the new one. Finishing an interrupted publication
-does not ask again who started it.
+switch, and so do the project settings, so a publication sees either the old or the new ones.
+
+`MergePublication.startedBy` saves the starter with an interrupted publication. Recovery passes it
+through the same check before it moves the target. If the role changed meanwhile, or an older version
+saved no starter, it takes the merge back. Work that already reached the target gets its receipts
+without that question.
+
+[`managerProblem`](../../src/domain/worktrees/mergeManagerStatus.ts) says why the chosen session cannot
+decide any more: resolved, missing, handed off or in another project. Assignment, every manager call
+and every eligibility check of a manager's batch ask it, and the queue shows the answer.
+
+A managed project has no way around the queue except the user. `joinsMergeQueue` holds finished work
+also without a check command, and settings refuse to clear that command. `requireReviewedMerge`
+refuses single landings unless `WorktreeLandingOperation.startedByUser` is set, which only the
+renderer RPC does. It runs before Git starts and again under the lock right before the target moves.
+A landing that is resumed after a restart does not know who started it, so the user has to press
+Merge again.
 
 In a manager's batch, blame becomes a finding in memory instead of `giveBack`. `requestCorrection`
 calls the same `giveBack`, so its loop guard, wait and failure handling apply.

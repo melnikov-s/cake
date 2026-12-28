@@ -8,7 +8,6 @@ import type {
   StartMergeBatchInput,
 } from "../../contracts/worktrees/merge-manager";
 import { WorktreeLandingError } from "../../contracts/worktrees/worktree-landing-data";
-import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
@@ -16,8 +15,6 @@ import {
   WorktreeLandingCoordinator,
   type ManagerSelection,
 } from "../../services/worktrees/WorktreeLandingCoordinator";
-import { findLocation } from "../project-sessions/projectSessionMetadata";
-import { resolutionNamespace } from "../project-sessions/projectSessionResolution";
 import { whileSwitchHeld } from "./autoMergeReadiness";
 import { operationIdOf, receiptIn } from "./autoMergeSettlement";
 import {
@@ -29,6 +26,7 @@ import {
   updateBatch,
   type Member,
 } from "./mergeQueue";
+import { managerProblem } from "./mergeManagerStatus";
 import { mergeCheckOf } from "./mergeQueuePolicy";
 
 /**
@@ -76,15 +74,11 @@ export const assign = Effect.fn("MergeManager.assign")(function* (
   sessionId: string | null,
 ) {
   if (sessionId === null) return yield* saveManager(projectPath, undefined).pipe(asRefusal);
-  const location = yield* findLocation({ sessionId }).pipe(asRefusal);
-  const configuration = yield* ProjectSessionConfiguration;
-  const namespace = yield* resolutionNamespace(sessionId, {
-    cwd: location.workingDirectory,
-    activeRoot: configuration.sessionDirectory,
-    resolvedRoot: configuration.resolvedSessionDirectory,
-  }).pipe(asRefusal);
-  if (location.projectPath !== projectPath || namespace !== "active")
-    return yield* refuse("The merge manager has to be an open session of this project.");
+  const problem = yield* managerProblem(projectPath, sessionId);
+  if (problem)
+    return yield* refuse(
+      `The merge manager has to be an open session of this project, and ${problem}.`,
+    );
   yield* saveManager(projectPath, sessionId).pipe(asRefusal);
 });
 
@@ -98,6 +92,11 @@ const managedProject = Effect.fn("MergeManager.managedProject")(function* (
   if (!project || project.mergeManagerSessionId !== caller.sessionId)
     return yield* refuse(
       "This session is not the project's merge manager. Only the user can choose one: Project settings, Merge queue, Merge manager. Agents cannot change it.",
+    );
+  const problem = yield* managerProblem(project.path, caller.sessionId);
+  if (problem)
+    return yield* refuse(
+      `This session cannot act as merge manager any more: ${problem}. Nothing merges by itself until the user chooses another one in Project settings, Merge queue.`,
     );
   return project;
 });
@@ -134,7 +133,7 @@ const reviewedMember = Effect.fn("MergeManager.reviewedMember")(function* (
     return { problem: "it is already merged" };
   if (!isQueued(request))
     return { problem: `it is not in the queue${request.message ? `: ${request.message}` : ""}` };
-  if (!request.commit.startsWith(commit.toLowerCase()))
+  if (request.commit !== commit)
     return { problem: `it now declares ${request.commit}, not the ${commit} you reviewed` };
   const standing = yield* standingOf(request);
   return standing.status === "eligible"

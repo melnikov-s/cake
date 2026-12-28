@@ -32,6 +32,8 @@ export const WorktreeLandingOperation = Schema.Struct({
   sessionId: bounded(1, 256),
   kind: Schema.Literals(["landing", "rebase"]),
   phase: WorktreeLandingPhase,
+  /** The user pressed Merge in Cake. Absent for agents, Auto-merge and landings of an earlier run. */
+  startedByUser: Schema.optionalKey(Schema.Literal(true)),
   /** Only renderer-originated actions may ask for interactive prompt confirmation. */
   confirmAgentPrompts: Schema.optionalKey(Schema.Literal(true)),
   promptConfirmation: Schema.optionalKey(

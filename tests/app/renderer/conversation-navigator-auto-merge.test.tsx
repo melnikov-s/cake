@@ -188,6 +188,14 @@ it("shows the project's merge queue under Delegated and starts it", async () => 
   expect(dialog.getByText("my-session decides what merges and when.")).toBeTruthy();
   expect(dialog.getByRole("button", { name: "Start now" })).toHaveProperty("disabled", false);
 
+  show({
+    ...waiting,
+    managers: [{ projectPath: cake, sessionId: "my-session", problem: "it is resolved" }],
+  });
+  expect(button().getAttribute("aria-label")).toBe("Merge queue: 1 waiting · manager closed");
+  expect(dialog.getByText(/cannot decide any more: it is resolved\. Nothing merges/)).toBeTruthy();
+  expect(dialog.getByRole("button", { name: "Start now" })).toHaveProperty("disabled", false);
+
   show({ ...waiting, problem: { summary: "Check fails on main", detail: "Repair main." } });
   expect(button().textContent).toContain("Check fails on main · 1 waiting");
   expect(dialog.getByText("Repair main.")).toBeTruthy();

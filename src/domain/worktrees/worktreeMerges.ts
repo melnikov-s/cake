@@ -146,7 +146,10 @@ const mergeWorkflow = Effect.fn("WorktreeMerges.mergeWorkflow")(function* (
         (error) => new WorktreeLandingError({ operation: "merge", message: error.message }),
       ),
     )).find((item) => item.worktreePath === input.workspacePath);
-  if (policyRecord) yield* worktreeLifecycle.requireDirectMerge(policyRecord.projectPath);
+  if (policyRecord) {
+    yield* worktreeLifecycle.requireDirectMerge(policyRecord.projectPath);
+    yield* worktreeLifecycle.requireReviewedMerge(policyRecord);
+  }
   const coordinator = yield* WorktreeLandingCoordinator;
   const existing = (yield* SubscriptionRef.get(coordinator.state)).operations.get(
     input.workspacePath,

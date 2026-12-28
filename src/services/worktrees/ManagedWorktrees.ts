@@ -87,6 +87,11 @@ export interface MergeAuthorization {
   readonly whileSwitchHeld: <A>(transition: Effect.Effect<A, unknown>) => Effect.Effect<A, unknown>;
 }
 
+/** Runs what moves the target of a single landing, if that is still allowed at that moment. */
+export type LandingPermission = <A, E>(
+  transition: Effect.Effect<A, E>,
+) => Effect.Effect<A, E | ManagedWorktreeError>;
+
 /** Git work of the merge queue; its policy is in the domain module `mergeQueue`. */
 interface MergeBatchesService {
   readonly batchTarget: (
@@ -178,6 +183,7 @@ export interface ManagedWorktreesService extends MergeBatchesService {
     onProgress?: (phase: "queued" | "landing") => Effect.Effect<void>,
     /** Runs before Git starts, and again if readiness carries over to a rebased HEAD. */
     authorize?: Effect.Effect<void, ManagedWorktreeError>,
+    whilePermitted?: LandingPermission,
   ) => Effect.Effect<WorktreeLandOutcome, ManagedWorktreeError>;
   readonly cancelLanding: (
     worktreePath: string,

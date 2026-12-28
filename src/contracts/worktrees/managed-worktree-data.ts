@@ -4,11 +4,20 @@ import { ContributionStats } from "./worktree-changes";
 const bounded = (minimum: number, maximum: number) =>
   Schema.String.check(Schema.isMinLength(minimum), Schema.isMaxLength(maximum));
 
+/** Who chose what is in a merge batch, and so whose permission its merge needs. */
+export const MergeStarter = Schema.Union([
+  Schema.Struct({ by: Schema.Literals(["timer", "user"]) }),
+  Schema.Struct({ by: Schema.Literal("manager"), managerSessionId: bounded(1, 256) }),
+]);
+export type MergeStarter = typeof MergeStarter.Type;
+
 /** A checked commit on its way to the target branch, and the sessions it merges. */
 export const MergePublication = Schema.Struct({
   /** The target commit that `commit` was built on. */
   from: bounded(1, 256),
   commit: bounded(1, 256),
+  /** Absent in records of older versions. Nobody's permission is known then. */
+  startedBy: Schema.optionalKey(MergeStarter),
   members: Schema.Array(
     Schema.Struct({
       worktreePath: bounded(1, 4_096),

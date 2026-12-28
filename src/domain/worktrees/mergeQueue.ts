@@ -18,6 +18,7 @@ import { isDirectProjectChatDelegation } from "../../contracts/worktrees/auto-me
 import type { MergeBatchResult } from "../../contracts/worktrees/merge-manager";
 import type {
   MergePublication,
+  MergeStarter,
   WorktreeRecord,
 } from "../../contracts/worktrees/managed-worktree-data";
 import { recordActivity } from "../../services/storage/ActivityHistory";
@@ -46,6 +47,7 @@ import {
   workIn,
 } from "./autoMergeSettlement";
 import * as mergeBatchResults from "./mergeBatchResults";
+import { managerProblem } from "./mergeManagerStatus";
 import { mayStartWith, mergeCheckOf } from "./mergeQueuePolicy";
 import { createCheckout } from "./worktreeCreation";
 import * as worktreeLifecycle from "./worktreeLifecycle";
@@ -141,8 +143,14 @@ const inJoinOrder = (requests: ReadonlyArray<AutoMergeRequest>) =>
 /** The queued sessions with these declarations that a batch may still merge, in join order. */
 const eligibleAmong = Effect.fn("MergeQueue.eligibleAmong")(function* (
   ids: ReadonlySet<string>,
-  starter: BatchStarter,
+  starter: MergeStarter | undefined,
 ) {
+  if (starter?.by === "manager") {
+    const project = (yield* ApplicationState)
+      .snapshot()
+      .projects.find((item) => item.mergeManagerSessionId === starter.managerSessionId);
+    if (!project || (yield* managerProblem(project.path, starter.managerSessionId))) return [];
+  }
   const requests = (yield* (yield* SessionFamilyStorage).state()).autoMergeRequests ?? [];
   const members: Member[] = [];
   for (const request of inJoinOrder(requests)) {
@@ -163,7 +171,7 @@ const checkedOf = ({ request, check }: Member, landed: string): Checked => ({
   landed,
 });
 /** Whether a batch may still take all of these, with the command they are checked with. */
-const stillEligible = (checked: ReadonlyArray<Checked>, starter: BatchStarter) => {
+const stillEligible = (checked: ReadonlyArray<Checked>, starter: MergeStarter | undefined) => {
   const commands = new Map(checked.map((item) => [item.operationId, item.check]));
   return eligibleAmong(new Set(commands.keys()), starter).pipe(
     Effect.map(
@@ -180,7 +188,7 @@ const stillEligible = (checked: ReadonlyArray<Checked>, starter: BatchStarter) =
  */
 const stillStands = Effect.fn("MergeQueue.stillStands")(function* (
   checked: ReadonlyArray<Checked>,
-  starter: BatchStarter,
+  starter: MergeStarter | undefined,
 ) {
   const sources = yield* Effect.forEach(
     checked,
@@ -195,7 +203,7 @@ const stillStands = Effect.fn("MergeQueue.stillStands")(function* (
 type QueueServices = Effect.Services<ReturnType<typeof stillStands>>;
 const authorizationOf = Effect.fn("MergeQueue.authorizationOf")(function* (
   checked: ReadonlyArray<Checked>,
-  starter: BatchStarter,
+  starter: MergeStarter | undefined,
 ) {
   const services = yield* Effect.context<QueueServices>();
   const projectPaths = yield* projectPathsOf(checked);
@@ -607,7 +615,15 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
     if (!blocked) yield* running("merging");
     const published = yield* worktrees.publishBatch(
       checkout,
-      { from: target.commit, commit: onto, members: checked },
+      {
+        from: target.commit,
+        commit: onto,
+        startedBy:
+          starter.by === "manager"
+            ? { by: "manager", managerSessionId: starter.managerSessionId }
+            : starter,
+        members: checked,
+      },
       yield* authorizationOf(checked, starter),
     );
     yield* Effect.logInfo("Merge queue publication", {
@@ -663,10 +679,9 @@ const recoverLeftovers = Effect.fn("MergeQueue.recoverLeftovers")(function* (rep
   const worktrees = yield* ManagedWorktrees;
   for (const { worktreePath, mergeBatch: batch } of yield* batchRecordsOf(repository)) {
     if (!batch?.publishing) continue;
-    const { members } = batch.publishing;
+    const { members, startedBy } = batch.publishing;
     const recovered = yield* worktrees
-      // Whoever started it was allowed to when Git began to move the target.
-      .recoverBatch(worktreePath, yield* authorizationOf(members, { by: "user" }))
+      .recoverBatch(worktreePath, yield* authorizationOf(members, startedBy))
       .pipe(Effect.result);
     if (recovered._tag === "Failure") {
       const detail = `Cake could neither finish nor take back a merge that was interrupted. It keeps trying, and nothing else merges before.\n\n${recovered.failure.message}`;
@@ -861,13 +876,16 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
         yield* updateBatch(repository, (state) => ({ ...state, startNow: false }));
     }
     const unfinished = batch?.unfinished;
-    const managers = application
-      .snapshot()
-      .projects.flatMap((project) =>
-        project.mergeManagerSessionId && shown.some((item) => item.projectPath === project.path)
-          ? { projectPath: project.path, sessionId: project.mergeManagerSessionId }
-          : [],
-      );
+    const managers: Array<NonNullable<MergeQueue["managers"]>[number]> = [];
+    for (const { path, mergeManagerSessionId: sessionId } of application.snapshot().projects) {
+      if (!sessionId || !shown.some((item) => item.projectPath === path)) continue;
+      const managerIssue = yield* managerProblem(path, sessionId);
+      managers.push({
+        projectPath: path,
+        sessionId,
+        ...(managerIssue ? { problem: managerIssue } : null),
+      });
+    }
     if (!shown.length && !unfinished) continue;
     const stopped = shown.some((item) => batch?.stopped?.requestIds.has(operationIdOf(item)))
       ? batch?.stopped?.problem

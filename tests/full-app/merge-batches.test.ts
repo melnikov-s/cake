@@ -258,6 +258,7 @@ echo "pass $(git rev-parse HEAD) $PWD" >> '${at("checks")}'
     advance,
     ask,
     askSession,
+    id: (name: string) => ids.get(name),
     open,
     delegate,
     enqueue,
@@ -761,6 +762,24 @@ it(
     );
     expect(diff).toContain("+BROKEN");
 
+    const refusals = await project.askSession(
+      "Manager",
+      cakeCall("worktrees.startMergeBatch", {
+        sessions: [{ ...alpha, commit: alpha!.commit.slice(0, 12) }],
+      }),
+      cakeCall("worktrees.merge"),
+      cakeCall("project.settings.update", { changes: { mergeCheckCommand: "" } }),
+    );
+    expect(refusals[0]).toContain("full commit ID");
+    expect(refusals[1]).toContain("decides what merges, so agents cannot merge directly");
+    expect(refusals[2]).toContain("Only the user can remove the merge manager");
+    for (const answer of await project.ask(
+      cakeCall("worktrees.merge", { sessionId: alpha!.sessionId }),
+      cakeCall("worktrees.merge-and-resolve", { sessionId: alpha!.sessionId }),
+    ))
+      expect(answer).toContain("decides what merges, so agents cannot merge directly");
+    expect(project.subjects()).toEqual(["Base"]);
+
     const start = cakeCall("worktrees.startMergeBatch", { sessions: [alpha, beta] });
     const [accepted, second] = await project.askSession("Manager", start, start);
     expect(JSON.parse(accepted!)).toMatchObject({ batchId: expect.any(String) });
@@ -785,6 +804,19 @@ it(
     expect(received("Beta")[0]).toContain("Write a word that passes.");
     await project.settle();
     expect(await project.queue()).toContain("Gamma work");
+    expect(project.subjects()).toEqual(["Add alpha", "Base"]);
+
+    await project.ask(
+      cakeCall("sessions.resolve", {
+        targets: [{ kind: "project", sessionId: project.id("Manager") }],
+        resolved: true,
+      }),
+    );
+    await eventually(async () =>
+      expect(await project.queue()).toContain("cannot decide any more: it is resolved"),
+    );
+    project.advance(40);
+    await project.settle();
     expect(project.subjects()).toEqual(["Add alpha", "Base"]);
   },
   limit,

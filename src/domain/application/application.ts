@@ -24,6 +24,7 @@ import { browserHomeProblem } from "../../contracts/browser/browser-address";
 import { validateSessionLabelName } from "../../utils/session-label-name";
 import { defaultCakeChatPreferences } from "../../contracts/cake-chats/cake-chat-preferences";
 import type { CakeChatInstructionsUpdate } from "../../contracts/cake-chats/cake-chat-instructions";
+import { managedSettingsProblem } from "../worktrees/mergeQueuePolicy";
 import { ApplicationState as ApplicationStateOwner } from "../../services/storage/ApplicationState";
 
 class ApplicationPolicyError extends Schema.TaggedError<ApplicationPolicyError>()(
@@ -210,11 +211,13 @@ export const setProjectSettings = Effect.fn("Application.setProjectSettings")(fu
 ) {
   const owner = yield* ApplicationStateOwner;
   return yield* owner.transact((current) => {
-    const saved = current.projects.find((project) => project.path === path)?.settings;
+    const project = current.projects.find((item) => item.path === path);
+    const saved = project?.settings;
     const home = settings.browserDefaultUrl ?? "";
     // An address saved before addresses were checked must not block other changes.
     const problem =
-      home === (saved?.browserDefaultUrl ?? "") ? undefined : browserHomeProblem(home);
+      managedSettingsProblem(project, settings) ??
+      (home === (saved?.browserDefaultUrl ?? "") ? undefined : browserHomeProblem(home));
     if (problem) return Effect.fail(new ApplicationPolicyError({ message: problem }));
     // Project settings has no favorites control, so it leaves them out and keeps the saved list.
     const browserFavorites = settings.browserFavorites ?? saved?.browserFavorites;

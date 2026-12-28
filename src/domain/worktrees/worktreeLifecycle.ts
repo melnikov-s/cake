@@ -5,6 +5,8 @@ import {
 } from "../../contracts/application/application-data";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { WorktreeLandingError } from "../../contracts/worktrees/worktree-landing-data";
+import type { WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
+import { needsManagedReview } from "./mergeQueuePolicy";
 import type { WorktreeLifecycle } from "../../services/worktrees/ManagedWorktrees";
 
 /** The Project's configured worktree commands. Blank commands select the built-in Git ones. */
@@ -40,6 +42,20 @@ export const requireDirectMerge = Effect.fn("WorktreeLifecycle.requireDirectMerg
       operation: "merge",
       message:
         "This project merges outside Cake. Commit on the worktree branch and follow the repository’s pull request workflow; Cake does not merge its worktrees.",
+    });
+});
+
+/** A merge manager's decision cannot be replaced by a merge that only an agent asked for. */
+export const requireReviewedMerge = Effect.fn("WorktreeLifecycle.requireReviewedMerge")(function* (
+  record: Pick<WorktreeRecord, "projectPath" | "parentWorktreePath">,
+) {
+  const project = (yield* ApplicationState)
+    .snapshot()
+    .projects.find((item) => item.path === record.projectPath);
+  if (needsManagedReview(project, record))
+    return yield* new WorktreeLandingError({
+      operation: "merge",
+      message: `This project's merge manager, session ${project?.mergeManagerSessionId}, decides what merges, so agents cannot merge directly. Declare finished work with worktrees.reportReadiness; the merge manager reviews it and starts it through the merge queue. Only the user can merge without that, with Merge in the session or Start now in the merge queue.`,
     });
 });
 
