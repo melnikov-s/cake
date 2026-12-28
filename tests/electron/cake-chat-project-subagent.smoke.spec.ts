@@ -243,10 +243,6 @@ test("Cake Chat delegates to a project-context worker in the existing live subag
     await expect(panel).toBeVisible();
     await expect.poll(() => workerRequests.length).toBe(2);
     await expect(panel.getByRole("combobox", { name: "Message subagent" })).toBeVisible();
-    await panel
-      .getByRole("button", { name: "Cake Chat", exact: true, expanded: false })
-      .first()
-      .click();
     const initialMessage = panel
       .locator('[data-slot="session-message"]')
       .filter({ has: page.getByRole("heading", { name: "Markdown delivery test", exact: true }) });
@@ -282,10 +278,6 @@ test("Cake Chat delegates to a project-context worker in the existing live subag
     await expect(panel).toBeVisible();
     followUpGate.resolve();
     await expect(panel).toContainText("Assistant follow-up confirmed.", { timeout: 20_000 });
-    await panel
-      .getByRole("button", { name: "Cake Chat", exact: true, expanded: false })
-      .last()
-      .click();
     const followUpMessage = panel
       .locator('[data-slot="session-message"]')
       .filter({ has: page.getByRole("heading", { name: "Assistant follow-up", exact: true }) });

@@ -610,8 +610,25 @@ export const Chat = observer(function Chat({
       </div>
     </div>
   );
+  const messageBehavior =
+    transcriptBehavior?.canReplyToMessage && composerVisible
+      ? {
+          ...transcriptBehavior,
+          onReplyToMessage: (entryId: string) => {
+            flushSync(() => store.replyToMessage(entryId));
+            requestAnimationFrame(() => {
+              const input = composerInputRef.current;
+              if (!input) return;
+              // Reply is an explicit writing action, like clicking the input itself.
+              input.focus();
+              input.setSelectionRange(input.value.length, input.value.length);
+              input.scrollTop = input.scrollHeight;
+            });
+          },
+        }
+      : transcriptBehavior;
   return (
-    <ChatTranscriptBehaviorContext value={transcriptBehavior ?? noBehavior}>
+    <ChatTranscriptBehaviorContext value={messageBehavior ?? noBehavior}>
       <WidgetSlotLayout enabled={Boolean(widgets)}>
         {widgets?.top}
         <div className="flex min-h-0 min-w-0 flex-1">
@@ -642,24 +659,7 @@ export const Chat = observer(function Chat({
                 store={store}
                 belowHeader={showHeader}
                 onBottomNavigationChange={setBottomNavigation}
-                behavior={
-                  transcriptBehavior?.canReplyToMessage && composerVisible
-                    ? {
-                        ...transcriptBehavior,
-                        onReplyToMessage: (entryId) => {
-                          flushSync(() => store.replyToMessage(entryId));
-                          requestAnimationFrame(() => {
-                            const input = composerInputRef.current;
-                            if (!input) return;
-                            // Reply is an explicit writing action, like clicking the input itself.
-                            input.focus();
-                            input.setSelectionRange(input.value.length, input.value.length);
-                            input.scrollTop = input.scrollHeight;
-                          });
-                        },
-                      }
-                    : transcriptBehavior
-                }
+                behavior={messageBehavior}
                 subjectHistory={
                   history && subject
                     ? (scroller) => (

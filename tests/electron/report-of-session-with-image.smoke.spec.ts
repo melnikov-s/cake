@@ -13,6 +13,7 @@ import {
   writeFixtureModels,
 } from "./fixtures/fixture-model";
 import { openProjectChat } from "./fixtures/workspace-navigation";
+import { openAgentActivity } from "./fixtures/agent-activity";
 
 const repository = resolve(import.meta.dirname, "../..");
 const worker = "Find the uneven toolbar button";
@@ -114,7 +115,11 @@ test("a Project Chat shows the whole report of a session that it gave an image",
     await composer.press("Enter");
 
     const transcript = page.getByRole("region", { name: "Conversation" }).first();
-    const message = transcript.getByRole("region", { name: "Message from another session" });
+    const activity = await openAgentActivity(page);
+    await expect(
+      transcript.getByRole("region", { name: "Message from another session" }),
+    ).toHaveCount(0);
+    const message = activity.getByRole("region", { name: "Message from another session" });
     await message.getByRole("button", { name: worker, exact: true }).click({ timeout: 30_000 });
     await expect(message.getByText(report)).toBeVisible();
     await expect(transcript.getByText("It is the second one. Shall I fix it?")).toBeVisible();

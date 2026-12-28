@@ -2,6 +2,7 @@ import { Store, computed, observable } from "r-state-tree";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import { sessionNotificationEntries } from "../../contracts/cake-chats/session-digest-reminder";
 import { taskDiscussionPartId } from "../../contracts/cake-chats/cake-chat-identity";
+import { isIncomingRequest } from "../../utils/agent-activity";
 
 export interface UserMessagePresentationCapabilities {
   setMarkdown(entryId: string, renderAsMarkdown: boolean): Promise<void>;
@@ -79,29 +80,33 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
   transcriptScrollPosition: TranscriptScrollPosition | undefined;
   messageSelection: MessageSelection | undefined;
   private readonly collapsedImages = observable(new Set<string>());
-  /** Incoming messages start collapsed. Kept here because virtualized rows unmount. */
-  private readonly expandedIncoming = observable(new Set<string>());
+  /** Incoming messages the reader opened or closed. Kept here because virtualized rows unmount. */
+  private readonly toggledIncoming = observable(new Set<string>());
 
   /** A linked activity entry the pill still has to show. */
   activityReveal: ReadonlySet<string> | undefined;
   /** To-do focus shows every matching message in the transcript itself. */
   private fullTranscripts = 0;
 
+  /** Reports start collapsed. What this chat was asked to do starts open. */
   incomingDisclosure(part: Extract<UiPart, { kind: "text" }>) {
-    return this.disclosure(incomingKey(part));
+    return this.disclosure(
+      incomingKey(part),
+      !this.props.inActivity?.(part.id) && isIncomingRequest(part),
+    );
   }
 
-  disclosure(key: string) {
+  disclosure(key: string, startsOpen = false) {
     return {
-      open: this.expandedIncoming.has(key),
+      open: this.toggledIncoming.has(key) !== startsOpen,
       onToggle: () => {
-        if (!this.expandedIncoming.delete(key)) this.expandedIncoming.add(key);
+        if (!this.toggledIncoming.delete(key)) this.toggledIncoming.add(key);
       },
     };
   }
 
   openActivity(entryId: string, message?: Extract<UiPart, { kind: "text" }>) {
-    this.expandedIncoming.add(message ? incomingKey(message) : entryId);
+    this.toggledIncoming.add(message ? incomingKey(message) : entryId);
     this.activityReveal = new Set([entryId]);
   }
 

@@ -28,6 +28,7 @@ export function renderChatSurface(
     client?: TestClientOverrides;
     composerFocusEnabled?: boolean;
     postProcessOnSend?: boolean;
+    canReplyToMessage?: boolean;
   } = {},
 ) {
   const fixture = createRendererStoreFixture({
@@ -68,7 +69,12 @@ export function renderChatSurface(
       <StoreProvider store={fixture.root.fullscreenSurfaceStore}>
         <>
           <ProjectPaneHeader session={session} browserMode={false} />
-          <Chat store={chat} compact composerFocusEnabled={options.composerFocusEnabled ?? false} />
+          <Chat
+            store={chat}
+            compact
+            composerFocusEnabled={options.composerFocusEnabled ?? false}
+            transcriptBehavior={{ canReplyToMessage: options.canReplyToMessage }}
+          />
         </>
       </StoreProvider>
     </StoreProvider>,

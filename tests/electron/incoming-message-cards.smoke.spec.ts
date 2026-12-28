@@ -8,6 +8,7 @@ import { parseVisualCaptureArguments } from "../../scripts/visual-capture/argume
 import { captureVisual } from "../../scripts/visual-capture/capture";
 import { createSessionOutcomesScenario } from "../../scripts/visual-capture/session-outcomes";
 import { withSystemClipboard } from "./clipboard-harness";
+import { openAgentActivity } from "./fixtures/agent-activity";
 
 for (const [scenario, state] of [
   ["incoming-report-recap", "fullscreen"],
@@ -250,6 +251,8 @@ test("session outcome rows fit their transcript at narrow and wide window widths
   try {
     const page = await app.firstWindow();
     await scenario.prepare(page, "default");
+    // Merged work is activity; what still needs the user stays in the chat. Both must fit.
+    await openAgentActivity(page);
     const rows = page
       .getByRole("status", { name: "Session results" })
       .locator('[data-slot="session-system-update"]');

@@ -142,5 +142,6 @@ export function createAgentActivityScenario(base: VisualCaptureScenario): Visual
       await page.waitForFunction(() => document.fonts.status === "loaded");
       await page.mouse.move(1, 1);
     },
+    region: (page) => page.locator("body"),
   };
 }

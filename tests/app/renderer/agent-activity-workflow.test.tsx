@@ -19,6 +19,14 @@ const text = (id: string, body: string, fields: Partial<TextPart> = {}): TextPar
   status: "complete",
   ...fields,
 });
+const assignment: TextPart["crossSession"] = {
+  version: 1,
+  messageId: "40000000-0000-4000-8000-000000000001",
+  threadId: "20000000-0000-4000-8000-000000000001",
+  sequence: 1,
+  expectsResponse: true,
+  sender: { sessionId: "coordinator", title: "Coordinator", kind: "cake-chat" },
+};
 const question = text("question", "Compare the engines");
 const answer = text("answer", "Three.js fits the web better.", { role: "assistant" });
 const report = text("report", "Godot exports to the web. [Notes](https://example.com/notes)", {
@@ -137,6 +145,33 @@ it("opens the pill at a linked report, and skips reports when selecting messages
   act(() => pill().click());
   view.publish([question, answer, report, text("next", "Thanks")]);
   expect(pill().ariaExpanded).toBe("false");
+});
+
+it.each<[string, Partial<TextPart>]>([
+  ["its assignment", { crossSession: assignment }],
+  [
+    "a message from a widget",
+    { agentSource: { title: "Chart", href: "cake://artifact/chart" }, renderAs: "markdown" },
+  ],
+])("shows %s in the chat, open until the reader closes it", async (_name, fields) => {
+  const request = text("request", "Please fix the build.", fields);
+  using view = renderChatSurface({ parts: [request] });
+  expect(screen.queryByRole("button", { name: /^Agent activity/ })).toBeNull();
+  expect(transcript().getByText("Please fix the build.")).toBeDefined();
+  const toggle = () => transcript().getByRole("button", { expanded: false });
+  await view.user.click(transcript().getByRole("button", { expanded: true }));
+  expect(toggle()).toBeDefined();
+  view.publish([request, answer]);
+  expect(toggle()).toBeDefined();
+});
+
+it("quotes a report from the pill in the next message", async () => {
+  using view = renderChatSurface({ parts: [question, answer, report], canReplyToMessage: true });
+  await view.user.click(pill());
+  await view.user.click(sheet().getByRole("button", { name: "Reply to message" }));
+  expect(
+    screen.getByRole("button", { name: /^Preview quoted message: Godot exports to the web/ }),
+  ).toBeDefined();
 });
 
 it("never hides a turn that answers the user", () => {

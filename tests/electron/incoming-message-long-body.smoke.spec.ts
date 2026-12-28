@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
+import { closeAgentActivity } from "./fixtures/agent-activity";
 
 const repository = resolve(import.meta.dirname, "../..");
 const longReport = [
@@ -45,6 +46,16 @@ test("an expanded long incoming message is fully reachable", async () => {
     join(directory, file),
     entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n",
   );
+  // A blocked session stays in the conversation, however long its message is.
+  const chats = join(paths.cakeHome, "pi", "global-chat");
+  const completed = "Session 3d4e5f6a-7b8c-4d9e-8f01-2a3b4c5d6e71 — completed";
+  const chat = (await readdir(chats, { recursive: true })).find((name) => name.endsWith(".jsonl"))!;
+  const saved = await readFile(join(chats, chat), "utf8");
+  expect(saved).toContain(completed);
+  await writeFile(
+    join(chats, chat),
+    saved.replaceAll(completed, completed.replace("completed", "blocked")),
+  );
   const app = await electron.launch({
     args: [repository],
     cwd: repository,
@@ -63,6 +74,7 @@ test("an expanded long incoming message is fully reachable", async () => {
       BrowserWindow.getAllWindows()[0]!.setContentSize(1200, 1100),
     );
     await scenario.prepare(page, "dropdowns");
+    await closeAgentActivity(page);
     await app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]!.setContentSize(1200, 800),
     );

@@ -157,14 +157,12 @@ it("opens a report's recorded source, follows catalog renames and falls back hon
   expect(link.textContent).toBe("");
   expect(link.querySelectorAll("svg")).toHaveLength(1);
   expect(link.getAttribute("href")).toBe(`cake://session/${sourceId}`);
-  expect(screen.queryByRole("heading", { name: "Report findings" })).toBeNull();
-  await fixture.user.click(firstReport().getByRole("button", { name: "Current API review" }));
   expect(firstReport().getByRole("heading", { name: "Report findings" })).toBeDefined();
   expect(firstReport().getByText("this evidence").getAttribute("data-streamdown")).toBe("strong");
   // Older ID-only metadata also recovers a readable title from real authority.
   expect(within(reports()[1]!).getByRole("button", { name: "Current API review" })).toBeDefined();
 
-  await fixture.user.click(firstReport().getByRole("link", { name: "Open session" }));
+  await fixture.user.click(link);
   expect(await screen.findByText("Source runtime evidence")).toBeDefined();
   await waitFor(() =>
     expect(open).toHaveBeenCalledWith(
@@ -174,7 +172,6 @@ it("opens a report's recorded source, follows catalog renames and falls back hon
   );
   await fixture.user.click(screen.getByRole("button", { name: /^(?:Project|All) Sessions,/ }));
   await fixture.user.click(screen.getByRole("button", { name: /^Review inbox / }));
-  // Returning to the chat keeps the report the reader opened.
   expect(await screen.findByRole("heading", { name: "Report findings" })).toBeDefined();
 
   await fixture.publishSource("Renamed API review");

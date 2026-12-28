@@ -302,12 +302,12 @@ it.each(["receipt", "reply", "request", "digest", "UserWithReminders", "UpdateBa
     if (delivery !== "request") await openAgentActivity(fixture.user);
     const card = screen.getByRole("region", { name: "Message from another session" });
     const toggle = within(card).getByRole("button", { name: title });
-    // The card names its sender once and starts collapsed. A delivered message that has its
-    // own text keeps the exact original behind a nested disclosure; a receipt is the original.
+    // The card names its sender once. A delivered message that has its own text keeps the exact
+    // original behind a nested disclosure; a receipt is the original.
     expect(card.textContent!.split(title)).toHaveLength(2);
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.getAttribute("aria-expanded")).toBe(String(delivery === "request"));
     const delivered = delivery !== "receipt" && delivery !== "digest";
-    if (delivered) await fixture.user.click(toggle);
+    if (delivered && delivery !== "request") await fixture.user.click(toggle);
     const disclosure = delivered
       ? within(card).getByRole("button", { name: "Original response" })
       : toggle;

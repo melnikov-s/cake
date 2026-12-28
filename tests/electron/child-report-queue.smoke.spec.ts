@@ -164,7 +164,12 @@ test("canceling child reports retires their outbox entries and Stop stays stoppe
     await expect(queue).toHaveCount(0);
     await bar.click();
     const reports = page.getByRole("region", { name: "Messages from other sessions" });
-    await expect(reports.getByRole("listitem")).toHaveCount(20);
+    const waiting = page.getByRole("list", { name: "Waiting messages" }).getByRole("listitem");
+    await expect(waiting).toHaveCount(20);
+    // The report that started this turn is history, below the waiting ones.
+    await expect(
+      page.getByRole("list", { name: "Agent activity" }).getByRole("listitem"),
+    ).toHaveCount(1);
     // Reports must scroll inside the list rather than crowding out the conversation.
     for (const viewport of [
       { width: 1100, height: 900 },
@@ -173,7 +178,7 @@ test("canceling child reports retires their outbox entries and Stop stays stoppe
       await page.setViewportSize(viewport);
       await expect
         .poll(() => reports.evaluate((element) => element.getBoundingClientRect().height))
-        .toBeLessThanOrEqual(Math.min(224, viewport.height * 0.3));
+        .toBeLessThanOrEqual(Math.min(544, viewport.height * 0.6));
       expect(await reports.evaluate((element) => element.scrollHeight)).toBeGreaterThan(
         await reports.evaluate((element) => element.clientHeight),
       );
@@ -182,14 +187,14 @@ test("canceling child reports retires their outbox entries and Stop stays stoppe
     await reports.hover();
     await page.mouse.wheel(0, 2000);
     await expect.poll(() => reports.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
-    await expect(reports.getByRole("listitem").last()).toBeInViewport();
+    await expect(waiting.last()).toBeInViewport();
     // Concurrent children may deliver any report first; cancel whichever reports remain queued.
     for (let remaining = 20; remaining >= 1; remaining--) {
       await reports
         .getByRole("button", { name: /^Cancel queued message:.*Child report \d+/s })
         .last()
         .click();
-      await expect(reports.getByRole("listitem")).toHaveCount(remaining - 1);
+      await expect(waiting).toHaveCount(remaining - 1);
     }
     await expect(bar).toHaveCount(0);
     await page.getByRole("button", { name: "Stop", exact: true }).click();

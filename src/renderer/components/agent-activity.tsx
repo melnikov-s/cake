@@ -76,8 +76,6 @@ export const AgentActivityList = observer(function AgentActivityList({
     () => ({
       store,
       ...behavior,
-      // A message here is not in the conversation, so it cannot be replied to there.
-      onReplyToMessage: undefined,
       hideTodoAssociations: !isProjectChatSessionId(store.id),
       openSideChat: sideChat ? (target) => sideChat.open(target) : undefined,
     }),
@@ -90,6 +88,14 @@ export const AgentActivityList = observer(function AgentActivityList({
     if (reveal) interaction.completeActivityReveal();
   }, [interaction, reveal]);
   const { history } = store;
+  // A reply quotes a loaded message, not one of an older page.
+  const older = useMemo<CanonicalTranscriptBehavior>(
+    () => ({ ...canonical, onReplyToMessage: undefined }),
+    [canonical],
+  );
+  const loaded = new Set(store.parts);
+  const behaviorFor = ({ parts }: AgentActivityEntry) =>
+    parts.every((part) => loaded.has(part)) ? canonical : older;
   return (
     <ConversationMarkdownProvider
       workspacePath={behavior.workspacePath}
@@ -102,10 +108,10 @@ export const AgentActivityList = observer(function AgentActivityList({
             <div key={entry.id} role="listitem" data-inset-item={entry.id} className="min-w-0">
               {entry.kind === "turn" ? (
                 <div className="pb-2">
-                  <QuietTurn entry={entry} behavior={canonical} />
+                  <QuietTurn entry={entry} behavior={behaviorFor(entry)} />
                 </div>
               ) : (
-                <EntryItems entry={entry} behavior={canonical} />
+                <EntryItems entry={entry} behavior={behaviorFor(entry)} />
               )}
             </div>
           ))}

@@ -45,6 +45,14 @@ export function isRoutineUpdate(entry: SessionNotificationEntry) {
 const fromAgent = (href: string) =>
   parseSessionLink(href) !== undefined || parseSubagentLink(href) !== undefined;
 
+/** Something to work on, from another chat or from a widget the user clicked; not a report. */
+export function isIncomingRequest(part: TextPart) {
+  if (part.agentSource) return !fromAgent(part.agentSource.href);
+  if (!part.crossSession) return false;
+  const { relation, outcome } = describeCrossSessionMessage(part.text, part.crossSession);
+  return relation === "request" && outcome === undefined;
+}
+
 function isRoutineMessage(part: TextPart, conversationId: string) {
   if (part.subagentReport) return part.subagentReport.status !== "error";
   if (part.agentSource) return fromAgent(part.agentSource.href);

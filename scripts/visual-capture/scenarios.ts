@@ -43,7 +43,10 @@ import { createSessionChangesToolbarScenario } from "./session-changes-toolbar";
 import { openAutomations, seedAutomationVisualFixture } from "../../tests/fixtures/automations";
 import { chooseNextNativeMenuItem } from "../../tests/electron/fixtures/native-menu";
 import { provokeRendererCrash } from "../../tests/electron/renderer-crash-fixture.ts";
-import { inDisplayOrder } from "../../tests/electron/fixtures/transcript-order.ts";
+import {
+  closeAgentActivity,
+  openAgentActivity,
+} from "../../tests/electron/fixtures/agent-activity";
 import { openSideChatList } from "../../tests/electron/fixtures/side-chats";
 import { showTodos } from "../../tests/electron/fixtures/workspace-navigation";
 import { pointAtWidgetControl } from "../../tests/electron/fixtures/inline-widget.ts";
@@ -5166,6 +5169,8 @@ const subagentReportsScenario: VisualCaptureScenario = {
         : state === "aborted-report"
           ? "Subagent aborted"
           : "Subagent complete";
+    // A failed subagent stays in the chat; the others are activity.
+    if (state !== "failed-report") await openAgentActivity(page);
     const report = page.getByRole("article", { name: heading, exact: true });
     const disclosure = report.getByRole("button", {
       name: "Planner workflow update",
@@ -5197,6 +5202,7 @@ const subagentReportsScenario: VisualCaptureScenario = {
       await expect(report.getByText(investigatorOrigin.task, { exact: true })).toBeHidden();
       await assignment.blur();
     }
+    if (state === "failed-start" || state === "side-chat") await closeAgentActivity(page);
     if (state === "failed-start") {
       const log = page.locator('[data-slot="activity-group"]').last();
       await log.locator(":scope > summary").click();
@@ -5401,8 +5407,9 @@ const resultTodoActionsScenario: VisualCaptureScenario = {
       .getByRole("button", { name: /^Open Project Chat for / })
       .first()
       .click();
-    const report = page.locator('[data-slot="session-message"]');
+    const report = (await openAgentActivity(page)).locator('[data-slot="session-message"]');
     await expect(report).toBeVisible({ timeout: 20_000 });
+    await report.locator('[data-slot="response-disclosure"]').click();
     await page.waitForFunction(() => document.fonts.status === "loaded");
     const entries = report.locator('[data-slot="result-todo-entry"]');
     await expect(entries).toHaveCount(2);
@@ -5561,18 +5568,21 @@ const reportHeadersScenario: VisualCaptureScenario = {
     await expect(page.locator('[data-slot="subagent-report"]').first()).toBeVisible({
       timeout: 20_000,
     });
-    const transcript = page.locator('.transcript:not([data-slot="content-transition-outgoing"] *)');
+    // Failed subagents stay in the chat; the others are activity.
+    const scroller = state.startsWith("failed")
+      ? page.locator('.transcript:not([data-slot="content-transition-outgoing"] *)')
+      : await openAgentActivity(page);
     const disclosure = card.locator('[data-slot="response-disclosure"]');
     // A mounted tall card can have its header thousands of pixels outside the
     // viewport. Reveal the actual header with reader input, not DOM presence.
-    await transcript.hover({ position: { x: 20, y: 100 } });
+    await scroller.hover({ position: { x: 20, y: 100 } });
     await page.mouse.wheel(0, -20_000);
     await expect
       .poll(
         async () => {
           const geometry = await disclosure.evaluateAll((buttons) => {
             const button = buttons[0];
-            const scroller = button?.closest(".transcript");
+            const scroller = button?.closest('.transcript, [aria-label="Agent activity"]');
             if (!button || !scroller) return undefined;
             const rect = button.getBoundingClientRect();
             const viewport = scroller.getBoundingClientRect();
@@ -6048,6 +6058,7 @@ const incomingTaskSectionsScenario: VisualCaptureScenario = {
     await expect(page.getByRole("navigation", { name: "Conversation identity" })).toContainText(
       "Cake Chat",
     );
+    await openAgentActivity(page);
     const report = page.getByRole("article", { name: "Subagent complete", exact: true });
     await expect(report).toBeVisible({ timeout: 20_000 });
     if (state === "pane" || state === "done" || state === "done-tooltip") {
@@ -6224,6 +6235,7 @@ const sessionMessagesScenario: VisualCaptureScenario = {
       await expect(page.getByRole("navigation", { name: "Conversation identity" })).toContainText(
         "Cake Chat",
       );
+      await openAgentActivity(page);
     }
     await expect(
       page.getByRole("region", { name: "Message from another session" }).first(),
@@ -6235,7 +6247,7 @@ const sessionMessagesScenario: VisualCaptureScenario = {
     await page.waitForFunction(() => document.fonts.status === "loaded");
     await page.mouse.move(1, 1);
   },
-  region: (page) => page.locator(".transcript"),
+  region: (page, state) => page.locator(state === "project" ? ".transcript" : "body"),
 };
 
 const projectChatSourceCards: VisualCaptureScenario = {
@@ -6509,7 +6521,9 @@ const compactReportSourcesScenario: VisualCaptureScenario = {
       "visual-capture-project",
       "How should agents capture Cake UI changes?",
     );
-    const batch = page.getByRole("status", { name: "Session results" });
+    const blocked = page.locator(".transcript").getByRole("status", { name: "Session results" });
+    const activity = page.getByRole("region", { name: "Agent activity", exact: true });
+    const batch = activity.getByRole("status", { name: "Session results" });
     const cards = batch.locator('[data-slot="session-message"]');
     // The detailed catalog is demand-loaded by Sessions, not by the title-only search dialog.
     const openWorkspace = page.getByRole("button", { name: "Open Workspace", exact: true });
@@ -6528,7 +6542,10 @@ const compactReportSourcesScenario: VisualCaptureScenario = {
         '[data-slot="conversation-navigator-row"][data-session-id="visual-report-source"]',
       ),
     ).toHaveCount(1);
-    await expect(cards).toHaveCount(3);
+    // The blocked update stays in the chat, and the two finished ones are activity.
+    await expect(blocked.locator('[data-slot="session-message"]')).toHaveCount(1);
+    await openAgentActivity(page);
+    await expect(cards).toHaveCount(2);
     await expect(cards.first().locator('[data-slot="response-disclosure"]')).toHaveAttribute(
       "aria-expanded",
       "false",
@@ -6539,7 +6556,7 @@ const compactReportSourcesScenario: VisualCaptureScenario = {
         .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label"))),
     ).toContain("Add and globally install manual post-mortem skill");
     await expect(
-      batch.getByRole("button", { name: "Source session unavailable", exact: true }),
+      blocked.getByRole("button", { name: "Source session unavailable", exact: true }),
     ).toBeVisible();
     await expect(batch.locator('[data-slot="message-action-clearance"]')).toHaveCount(0);
     for (const card of await cards.all()) {
@@ -6569,7 +6586,7 @@ const compactReportSourcesScenario: VisualCaptureScenario = {
     ).toBeLessThanOrEqual((await composer.boundingBox())!.y);
     await page.mouse.move(1, 1);
   },
-  region: (page) => page.getByRole("status", { name: "Session results" }),
+  region: (page) => page.locator("body"),
 };
 
 const incomingReportRecapScenario: VisualCaptureScenario = {
@@ -6675,6 +6692,7 @@ const incomingReportRecapScenario: VisualCaptureScenario = {
       "visual-capture-project",
       "Check this report without approving or merging anything.",
     );
+    await openAgentActivity(page);
     await expect(page.locator('[data-slot="session-message"]')).toHaveCount(1);
     const disclosure = page.locator('[data-slot="response-disclosure"]');
     await expect(disclosure).toHaveCount(1);
@@ -6702,7 +6720,7 @@ const incomingReportRecapScenario: VisualCaptureScenario = {
     if (state === "hover") await page.locator('[data-slot="session-message"]').hover();
   },
   region: (page, state) =>
-    state === "fullscreen" ? page.getByRole("dialog") : page.locator(".transcript"),
+    state === "fullscreen" ? page.getByRole("dialog") : page.locator("body"),
 };
 
 const projectSessionStopScenario: VisualCaptureScenario = {
@@ -6943,19 +6961,14 @@ const sessionMessageVariantsScenario: VisualCaptureScenario = {
       .locator('[data-slot="session-message"]')
       .first()
       .waitFor({ state: "visible", timeout: 20_000 });
+    // The blocked report stays in the chat. The notice and the answers are activity, newest first.
+    const activity = await openAgentActivity(page);
     await expect(
-      await inDisplayOrder(
-        page.getByRole("region", { name: "Notice about another session" }),
-        "last",
-      ),
+      activity.getByRole("region", { name: "Notice about another session" }).first(),
     ).toBeVisible();
+    const newest = activity.getByRole("region", { name: "Message from another session" }).first();
     if (state.endsWith("reference") || state.endsWith("original")) {
-      const response = (
-        await inDisplayOrder(
-          page.getByRole("region", { name: "Message from another session" }),
-          "last",
-        )
-      ).locator('[data-slot="response-disclosure"]');
+      const response = newest.locator('[data-slot="response-disclosure"]');
       await response.scrollIntoViewIfNeeded();
       await expect(response).toHaveAttribute(
         "aria-label",
@@ -6968,17 +6981,12 @@ const sessionMessageVariantsScenario: VisualCaptureScenario = {
     }
     await page.waitForFunction(() => document.fonts.status === "loaded");
     if (state === "hover") {
-      await (
-        await inDisplayOrder(
-          page.getByRole("region", { name: "Message from another session" }),
-          "last",
-        )
-      ).hover();
+      await newest.hover();
     } else {
       await page.mouse.move(1, 1);
     }
   },
-  region: (page) => page.locator(".transcript"),
+  region: (page) => page.locator("body"),
 };
 
 const sessionUpdateReportsScenario: VisualCaptureScenario = {
@@ -7118,14 +7126,17 @@ const sessionUpdateReportsScenario: VisualCaptureScenario = {
   },
   async prepare(page, state) {
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).first().click();
-    const batch = page.getByRole("status", { name: "Session results" });
+    // A message the agent presented stays in the chat.
+    if (state === "expanded")
+      await page
+        .locator('.transcript [data-slot="session-message"]')
+        .first()
+        .locator('[data-slot="response-disclosure"]')
+        .click();
+    const batch = (await openAgentActivity(page)).getByRole("status", { name: "Session results" });
     await expect(batch.getByRole("button")).toHaveCount(6);
     await page.getByRole("combobox", { name: "Message Cake Chat", exact: true }).focus();
     await page.mouse.move(1, 1);
-    const standalone = page
-      .locator('[data-slot="session-message"]:not([role="status"] [data-slot="session-message"])')
-      .first()
-      .locator('[data-slot="response-disclosure"]');
     // Long titles truncate within their single row rather than wrapping or overflowing.
     const verifyRows = async () => {
       for (const button of await batch.locator('[data-slot="response-disclosure"]').all())
@@ -7135,7 +7146,6 @@ const sessionUpdateReportsScenario: VisualCaptureScenario = {
     };
     await verifyRows();
     if (state === "expanded") {
-      await standalone.click();
       await batch
         .getByRole("button", { name: "Simplify Cake prompts with progressive disclosure" })
         .click();
@@ -7168,7 +7178,7 @@ const sessionUpdateReportsScenario: VisualCaptureScenario = {
     await page.waitForFunction(() => document.fonts.status === "loaded");
     await page.mouse.move(1, 1);
   },
-  region: (page) => page.locator(".transcript"),
+  region: (page) => page.locator("body"),
 };
 
 const longAssistantAnswer = [
@@ -7618,6 +7628,7 @@ const compactSessionReportsScenario: VisualCaptureScenario = {
         .first()
         .click();
       await page.getByRole("combobox", { name: "Message Project Chat", exact: true }).focus();
+      await openAgentActivity(page);
       await page.mouse.move(1, 1);
     };
     await openChat();
@@ -7684,7 +7695,7 @@ const compactSessionReportsScenario: VisualCaptureScenario = {
     await page.waitForFunction(() => document.fonts.status === "loaded");
     await page.mouse.move(1, 1);
   },
-  region: (page) => page.locator(".transcript"),
+  region: (page) => page.locator("body"),
 };
 
 /** Start real work against the held local provider, then return to its owning conversation. */
