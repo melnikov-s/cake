@@ -121,7 +121,11 @@ it.effect.each([
         attachments: [],
         internal: { _tag: "RecommendedTodo", todoId: item.id, title: item.title },
       });
-      expect(message?.text).toContain("Test the package");
+      // Its reason was about the to-do before the change.
+      if (change === "latest update") {
+        expect(message?.text).not.toContain("Unblocks release");
+        expect(message?.text).not.toContain("Test the package");
+      } else expect(message?.text).toContain("Test the package");
       expect(message?.text).toContain(
         "close it with sessions.resolve or todos.update and say so with the reason; do not ask.",
       );
@@ -152,6 +156,49 @@ it.effect("counts each skip once, however many windows send it, and starts over 
     yield* answer(scope, id, "keep", 2);
     expect(yield* skips).toBe(0);
   }).pipe(Effect.provide(Layer.merge(projectTodoLayer(), workLayer()))),
+);
+
+it.effect(
+  "shows the chat's agent the order, and which of its entries a later change outdated",
+  () =>
+    Effect.gen(function* () {
+      yield* todos.create(scope, { title: "Icons", description: "" });
+      const second = yield* todos.create(scope, { title: "Search", description: "" });
+      const third = yield* todos.create(scope, { title: "Build", description: "" });
+      const entry = (id: string) => ({ id, reason: "It waits for you.", nextStep: "Say yes." });
+      const edit = (id: string, expectedRevision: number, description: string) =>
+        todos.update(scope, { id, expectedRevision, description });
+      const read = Effect.map(recommend(scope, {}), ({ order }) =>
+        order.map(({ title, from, reason }) => [title, from, reason === "It waits for you."]),
+      );
+      const byRule = [
+        ["Icons", "rule", false],
+        ["Search", "rule", false],
+        ["Build", "rule", false],
+      ];
+      expect(yield* read).toEqual(byRule);
+      // Its own edit comes before the ranking, so the entry holds.
+      const edited = yield* edit(third.id, third.revision, "Designed.");
+      expect(yield* recommend(scope, { items: [entry(third.id), entry(second.id)] })).toMatchObject(
+        { shown: third.id, more: 0, order: [entry(third.id), entry(second.id), {}] },
+      );
+      const before = (yield* ApplicationState).snapshot();
+      expect(yield* read).toEqual([
+        ["Build", "you", true],
+        ["Search", "you", true],
+        ["Icons", "rule", false],
+      ]);
+      expect((yield* ApplicationState).snapshot()).toBe(before);
+
+      yield* edit(third.id, edited.revision, "Approved.");
+      expect(yield* read).toEqual([
+        ["Build", "outdated", false],
+        ["Search", "you", true],
+        ["Icons", "rule", false],
+      ]);
+      yield* recommend(scope, { items: [entry(third.id)] });
+      expect((yield* read)[0]).toEqual(["Build", "you", true]);
+    }).pipe(Effect.provide(Layer.merge(projectTodoLayer(), workLayer()))),
 );
 
 it.effect("takes only open to-dos of its own project from the chat's agent", () =>

@@ -25,7 +25,7 @@ const linked = (sessionId: string) => ({ kind: "session" as const, sessionId, ti
 const review = "00000000-0000-4000-8000-000000000001";
 const ranking = (...ids: string[]): TodoRecommendations => ({
   ...emptyTodoRecommendations(),
-  ranked: ids.map((id) => ({ id, reason: `Why ${id}.`, nextStep: `Do ${id}.` })),
+  ranked: ids.map((id) => ({ id, reason: `Why ${id}.`, nextStep: `Do ${id}.`, revision: 0 })),
 });
 const order = (
   items: readonly ProjectTodo[],
@@ -62,7 +62,7 @@ describe("without a ranking", () => {
     expect(said.ended?.reason).toBe("Its linked work has ended.");
     expect(said.old?.reason).toBe("Open since Nov 2, 2026.");
     expect(said.undated?.reason).toBe("One of the oldest open to-dos.");
-    expect(said["more to do"]?.nextStep).toBe("Add the phone layout.");
+    expect(said["more to do"]?.nextStep).toBe("Still to do: Add the phone layout.");
   });
 
   it("leaves out what the user can't act on", () => {
@@ -120,10 +120,31 @@ describe("with a ranking", () => {
 
   it("puts what the chat's agent chose first, or in place of the rest", () => {
     const saved = skipTodo(ranking("a", "b"), "d");
-    const items_ = [{ id: "d", reason: "Urgent.", nextStep: "Fix it." }];
-    expect(order(items, putFirst(saved, { items: items_ }))).toEqual(["d", "a", "b", "c"]);
-    const replaced = putFirst(saved, { items: items_, replace: true });
-    expect(replaced.ranked).toEqual([{ ...items_[0], byChat: true }]);
+    const chosen = [{ id: "d", reason: "Urgent.", nextStep: "Fix it.", revision: 0 }];
+    expect(order(items, putFirst(saved, chosen))).toEqual(["d", "a", "b", "c"]);
+    expect(putFirst(saved, chosen, true).ranked).toEqual(chosen);
+  });
+
+  it.each([
+    ["changed since", 1, 0],
+    ["ranked by a version that saved no revision", 0, undefined],
+  ])("keeps the place but not the reason of a to-do %s", (_case, revision, judged) => {
+    const [first, ...rest] = ranking("c", "b").ranked;
+    const { revision: _revision, ...entry } = first!;
+    const saved = {
+      ...emptyTodoRecommendations(),
+      ranked: [{ ...entry, ...(judged === undefined ? null : { revision: judged }) }, ...rest],
+    };
+    const changed = items.map((item) => (item.id === "c" ? { ...item, revision } : item));
+    const [next, second, third] = recommendTodos(changed, saved, idle);
+    expect(next).toMatchObject({
+      id: "c",
+      from: "outdated",
+      reason: "One of the oldest open to-dos.",
+      nextStep: "Start it, or close it if it is no longer needed.",
+    });
+    expect(second).toMatchObject({ id: "b", from: "you", reason: "Why b." });
+    expect(third).toMatchObject({ id: "a", from: "rule" });
   });
 
   it("forgets closed to-dos, and only the reason of snoozed ones", () => {

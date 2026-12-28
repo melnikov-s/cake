@@ -129,13 +129,6 @@ export function isUtilityRequest(body: string) {
   );
 }
 
-/**
- * With a utility model, Cake ranks the open to-dos of each project soon after it starts. Servers
- * that count or script assistant turns must answer it separately.
- */
-export const isRankingRequest = (body: string) =>
-  body.includes("You decide which open to-dos of a software project");
-
 export interface FixtureModelServerOptions {
   /**
    * Handles a main assistant turn. Return a full SSE body to finish it, or `undefined` to keep

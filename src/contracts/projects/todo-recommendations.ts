@@ -19,7 +19,9 @@ export const TodoRecommendation = Schema.Struct({
   reason: line.annotate({
     description: "Why this one is worth doing next, in one short sentence.",
   }),
-  nextStep: line.annotate({ description: "The one concrete action to take next." }),
+  nextStep: line.annotate({
+    description: "The one thing the user can do or say next. Not work for an agent.",
+  }),
 });
 export interface TodoRecommendation extends Schema.Schema.Type<typeof TodoRecommendation> {}
 
@@ -36,36 +38,55 @@ const TodoRanking = Schema.Array(TodoRecommendation).check(
   uniqueIds,
 );
 
-/** What the agent of a Project Chat passes to change the order. */
+/** What the agent of a Project Chat passes to change the order, or to read it. */
 export const TodoRecommendInput = Schema.Struct({
-  items: TodoRanking.annotate({ description: "Best first." }),
+  items: Schema.optionalKey(TodoRanking).annotate({
+    description: "Best first. Leave out to only read the order.",
+  }),
   replace: Schema.optionalKey(Schema.Boolean).annotate({
     description: "Drop the rest of the current order instead of putting these before it.",
   }),
-});
+}).check(
+  Schema.makeFilter(({ items, replace }) => !replace || items !== undefined, {
+    expected: "items to replace the order with",
+  }),
+);
 export interface TodoRecommendInput extends Schema.Schema.Type<typeof TodoRecommendInput> {}
+
+/** What that agent reads: the to-dos in the order in which the user gets them. */
+export const TodoRecommendationOrder = Schema.Struct({
+  shown: Schema.NullOr(TodoRecommendation.fields.id),
+  order: Schema.Array(
+    Schema.Struct({
+      ...TodoRecommendation.fields,
+      title: ProjectTodo.fields.title,
+      from: Schema.Literals(["you", "outdated", "rule"]),
+    }),
+  ),
+  more: Schema.Int,
+});
+export interface TodoRecommendationOrder extends Schema.Schema.Type<
+  typeof TodoRecommendationOrder
+> {}
 
 /**
  * What is saved about a project's recommendations. The one to show is never saved: every window
  * and the backend derive it with `recommendedNext`, so that it can't outlive the to-do.
  */
 export const TodoRecommendations = Schema.Struct({
-  /** Best first. What the chat's agent chose stays before what the ranking agent found. */
+  /** Best first, as the chat's agent chose. */
   ranked: Schema.Array(
     Schema.Struct({
       ...TodoRecommendation.fields,
-      byChat: Schema.optionalKey(Schema.Boolean),
+      /** The to-do's revision that the agent judged. Once it has another one, or if this is missing,
+       * the entry is outdated: it keeps its place, but its reason and next step are never shown. */
+      revision: Schema.optionalKey(ProjectTodo.fields.revision),
     }),
   ).check(uniqueIds),
   /** Skipped, kept or opened, the longest ago first. These come after every other to-do. */
   later: Schema.Array(ProjectTodo.fields.id).check(Schema.isUnique()),
   /** How often the user skipped a to-do since they last chose to keep it. */
   skips: Schema.Record(Schema.String, Schema.Int.check(Schema.isGreaterThan(0))),
-  /** The ranking agent's last run, successful or not: when it started, and how many ranked to-dos
-   * there were to show after it. */
-  ranking: Schema.optionalKey(
-    Schema.Struct({ at: Schema.String, left: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }),
-  ),
 });
 export interface TodoRecommendations extends Schema.Schema.Type<typeof TodoRecommendations> {}
 export const emptyTodoRecommendations = (): TodoRecommendations => ({
@@ -97,6 +118,7 @@ function awaitsReview(item: ProjectTodo) {
   );
 }
 
+/** States only what Cake knows. It judges nothing. */
 function byRule(item: ProjectTodo): TodoRecommendation {
   if (awaitsReview(item))
     return {
@@ -111,15 +133,15 @@ function byRule(item: ProjectTodo): TodoRecommendation {
     reason: Number.isFinite(created)
       ? `Open since ${new Intl.DateTimeFormat("en-US", { dateStyle: "medium" }).format(created)}.`
       : "One of the oldest open to-dos.",
-    nextStep:
-      item.remainingWork?.slice(0, 240).trim() ||
-      "Start it, or close it if it is no longer needed.",
+    nextStep: item.remainingWork
+      ? `Still to do: ${item.remainingWork}`.slice(0, 240).trim()
+      : "Start it, or close it if it is no longer needed.",
   };
 }
 
 /** Work that ended and waits for a check, then the oldest. Items without a date are older than any
  * with one, and the list keeps the order in which they were added. */
-export const orderByRule = (items: readonly ProjectTodo[]) =>
+const orderByRule = (items: readonly ProjectTodo[]) =>
   items
     .map((item) => ({ item, review: awaitsReview(item) ? 0 : 1, created: item.createdAt ?? "" }))
     .toSorted(
@@ -132,6 +154,8 @@ export const orderByRule = (items: readonly ProjectTodo[]) =>
 export interface RecommendedTodo extends TodoRecommendation {
   readonly item: ProjectTodo;
   readonly skips: number;
+  /** Whose reason and next step these are. Those of an outdated entry are the rule's. */
+  readonly from: TodoRecommendationOrder["order"][number]["from"];
 }
 
 /**
@@ -147,8 +171,11 @@ export function recommendTodos(
   const later = new Map(saved.later.map((id, index) => [id, index]));
   return orderByRule(items.filter((item) => canRecommend(item, working)))
     .map((item) => {
-      const { reason, nextStep } = ranked.get(item.id)?.entry ?? byRule(item);
-      return { id: item.id, reason, nextStep, item, skips: saved.skips[item.id] ?? 0 };
+      const entry = ranked.get(item.id)?.entry;
+      const current = entry?.revision === item.revision;
+      const { reason, nextStep } = entry && current ? entry : byRule(item);
+      const from = !entry ? "rule" : current ? "you" : "outdated";
+      return { id: item.id, reason, nextStep, item, skips: saved.skips[item.id] ?? 0, from };
     })
     .toSorted((left, right) => {
       const asks = (entry: RecommendedTodo) => (entry.skips >= SKIPS_BEFORE_ASKING ? 0 : 1);
@@ -192,15 +219,13 @@ export function keepTodo(saved: TodoRecommendations, id: string): TodoRecommenda
 /** What the chat's agent puts first is shown again, also if the user had put it off. */
 export function putFirst(
   saved: TodoRecommendations,
-  { items, replace }: TodoRecommendInput,
+  items: TodoRecommendations["ranked"],
+  replace = false,
 ): TodoRecommendations {
   const ids = new Set(items.map(({ id }) => id));
   return {
     ...saved,
-    ranked: [
-      ...items.map((item) => ({ ...item, byChat: true })),
-      ...(replace ? [] : saved.ranked.filter(({ id }) => !ids.has(id))),
-    ],
+    ranked: [...items, ...(replace ? [] : saved.ranked.filter(({ id }) => !ids.has(id)))],
     later: saved.later.filter((id) => !ids.has(id)),
   };
 }

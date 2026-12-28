@@ -4,7 +4,6 @@ import * as subagentTitles from "../domain/subagents/subagentTitles";
 import { DiscussionTitleRequests } from "../services/discussion-sessions/DiscussionTitleRequests";
 import * as modelCatalogChanges from "../domain/model-preferences/model-catalog-changes";
 import * as projectTodoUpdates from "../domain/projects/projectTodoUpdates";
-import * as todoRanking from "../domain/projects/todoRanking";
 import { ProjectTodoReports } from "../services/projects/ProjectTodoReports";
 import * as projectTodoSnoozes from "../domain/projects/projectTodoSnoozes";
 import { join } from "node:path";
@@ -41,13 +40,11 @@ import { makeAttachmentUploadsLive } from "../services/filesystem/AttachmentUplo
 import { makeTaskInputStorageLive } from "../services/storage/TaskInputStorageLive";
 import { makeGitLive } from "../services/git/GitLive";
 import { makePiAgentResourcesLive } from "../services/pi/live/PiAgentResourcesLive";
-import { PiModels } from "../services/pi/PiModels";
 import { makePiModelsLive } from "../services/pi/live/PiModelsLive";
 import { makeMcpSettingsLayer } from "../services/pi/McpSettings";
 import { makePiSettingsLive } from "../services/pi/live/PiSettingsLive";
 import { makeWidgetPackagesLive } from "../services/widgets/WidgetPackagesLive";
 import { PermanentChatsLive } from "../layers/PermanentChats";
-import { temporaryAgents } from "../layers/temporaryAgents";
 import {
   IntegrationSessionsLive,
   makeIntegrationRegistryLive,
@@ -570,17 +567,6 @@ export const makeBackendLive = <HostServices, HostError>(
     ),
     Layer.effectDiscard(
       startupDiagnostics.measure("todo-updates-initialize", projectTodoUpdates.initialize()),
-    ),
-    Layer.effectDiscard(
-      Effect.gen(function* () {
-        const { agentDirectory, location } = yield* CakeChatConfiguration;
-        yield* todoRanking.initialize(
-          temporaryAgents(yield* PiModels, {
-            cwd: location.workingDirectory,
-            agentDir: agentDirectory,
-          }),
-        );
-      }),
     ),
     Layer.effectDiscard(
       runResourceMonitor({

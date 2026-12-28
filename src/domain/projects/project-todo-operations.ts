@@ -31,25 +31,27 @@ import {
 } from "../../contracts/projects/project-todos";
 import {
   RANKING_LIMIT,
-  TodoRecommendation,
+  TodoRecommendationOrder,
   TodoRecommendInput,
 } from "../../contracts/projects/todo-recommendations";
 import { todoLink } from "../../contracts/conversations/cake-link";
 
 export function createProjectTodoRecommendationOperation(
-  recommend: (input: TodoRecommendInput, signal: AbortSignal) => Promise<TodoRecommendation | null>,
+  recommend: (input: TodoRecommendInput, signal: AbortSignal) => Promise<TodoRecommendationOrder>,
 ): CakeOperationDefinition {
   return {
     command: "todos.recommend",
     topic: "todos",
-    summary: "Change which to-dos the composer recommends first",
+    summary: "Read or change the order in which the composer recommends to-dos",
     guidance: [
-      `Pass up to ${RANKING_LIMIT} open, non-snoozed to-dos of this Project Chat, best first, each with a short reason and one concrete nextStep. They go before the current order; replace: true drops the rest of it.`,
-      "Cake recommends one by itself, so call this only to change the order. While any to-do needs attention, the composer shows only Needs attention; the new order is saved and applies after that. To-dos being worked on right now are passed over until that ends. This never edits a to-do, sends a notification or starts work.",
+      `Pass up to ${RANKING_LIMIT} open, non-snoozed to-dos of this Project Chat, best first, each with a short reason and a nextStep that the user can do or say. They go before the current order; replace: true drops the rest of it.`,
+      "Call it with {} to only read the order. An entry holds for the to-do as it is when you rank it. After any later change to that to-do, the entry keeps its place but is outdated: the user sees a plain fact instead of your reason. So edit to-dos first, then rank, and judge outdated entries again.",
+      "While any to-do needs attention, the composer shows only Needs attention; the order is saved and applies after that. To-dos being worked on right now are passed over until that ends. This never edits a to-do, sends a notification or starts work.",
     ],
     inputSchema: TodoRecommendInput,
-    outputSchema: Schema.NullOr(TodoRecommendation),
+    outputSchema: TodoRecommendationOrder,
     examples: [
+      { input: {} },
       {
         input: {
           items: [
@@ -63,7 +65,7 @@ export function createProjectTodoRecommendationOperation(
       },
     ],
     result:
-      "The to-do the composer recommends now. Null while any to-do needs attention, or if there is none to act on.",
+      "`shown` is the to-do the composer recommends now: null while any needs attention, or if there is none to act on. `order` has those the user can act on, first to last, and `more` counts the rest. `from` says whose reason it is: you, outdated (you ranked it, but the to-do changed since) or rule (Cake's fallback, not ranked).",
     async execute(input, { signal }) {
       return recommend(await Schema.decodeUnknownPromise(TodoRecommendInput)(input), signal);
     },

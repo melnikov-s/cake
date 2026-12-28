@@ -137,40 +137,57 @@ it("passes over a to-do while its session is at work", async () => {
   await recommends("Sync");
 });
 
-it("ranks in the background, without a turn in the chat or a wait for its answer", async () => {
+it("follows the order the chat's agent sets, drops reasons that no longer hold, and never ranks by itself", async () => {
   const cake = await startCake({
-    state: withTodos(() => [todo(11, "Icons"), todo(12, "Search")], { utilityModel }),
+    state: withTodos(() => [todo(11, "Icons"), todo(12, "Search"), todo(13, "Build")], {
+      utilityModel,
+    }),
   });
   await openProjectChat(cake);
   await recommends("Icons");
-  const ranking = await cake.model.nextTurn();
-  expect(text(ranking.messages[0])).toContain("You decide which open to-dos");
-
-  // The chat answers while the ranking is still at work.
-  await cake.user.type(await composer("Message Project Chat"), "Hello{Enter}");
-  const answer = await cake.model.nextTurn();
-  expect(text(answer.messages)).not.toContain("You decide which open to-dos");
-  answer.say("Hello to you.").end();
-  await shows("Hello to you.");
-  await recommends("Icons");
-
-  ranking
-    .call("rank", {
-      todos: [{ id: shortId(12), reason: "Users can't find files.", nextStep: "Test the fix." }],
-    })
-    .end();
+  /** The agent makes one call in a turn that the user started, and reads what comes back. */
+  const agentCalls = async (reply: string, command: string, input: object) => {
+    await cake.user.type(await composer("Message Project Chat"), "What is next?{Enter}");
+    (await cake.model.nextTurn()).call("cake", { command, input }).end();
+    const turn = await cake.model.nextTurn();
+    turn.say(reply).end();
+    await shows(reply);
+    return text(turn.messages.at(-1));
+  };
+  const waits = { reason: "The design waits for your yes.", nextStep: "Say whether to build it." };
+  const result = await agentCalls("Search is next.", "todos.recommend", {
+    items: [
+      { id: shortId(12), reason: "You called it urgent.", nextStep: "Try the new search." },
+      { id: shortId(13), ...waits },
+    ],
+  });
+  expect(result).toContain(shortId(13));
+  expect(result).toContain(waits.reason);
+  expect(result).toContain("Icons");
   await recommends("Search");
-  expect(pill().getByText("Users can't find files. Test the fix.")).toBeTruthy();
+  expect(pill().getByText("You called it urgent. Try the new search.")).toBeTruthy();
 
-  await cake.user.type(await composer("Message Project Chat"), "And now?{Enter}");
-  const next = await cake.model.nextTurn();
-  // Its context has what the composer shows, and nothing of the ranking.
-  expect(text(next.messages.at(-1))).toContain("Users can't find files.");
-  expect(next.messages.filter(({ role }) => role === "user")).toHaveLength(2);
-  next.say("Search is next.").end();
-  await shows("Search is next.");
+  const item = await (await showTodos(cake)).findByRole("button", { name: "Search" });
+  await cake.user.pointer({ keys: "[MouseRight]", target: item });
+  await cake.user.click(await screen.findByRole("menuitem", { name: /^delete/i }));
+  const dialog = within(await screen.findByRole("alertdialog"));
+  await cake.user.click(dialog.getByRole("button", { name: /^delete/i }));
+  await recommends("Build");
+  expect(pill().getByText(`${waits.reason} ${waits.nextStep}`)).toBeTruthy();
+
   await cake.restart();
   await openProjectChat(cake);
-  await recommends("Search");
-  expect(cake.model.assistantRequests).toHaveLength(3);
+  await recommends("Build");
+  expect(pill().getByText(`${waits.reason} ${waits.nextStep}`)).toBeTruthy();
+
+  // The user said yes, so it no longer waits. It stays first, with a fact instead of the reason.
+  await agentCalls("Build is approved.", "todos.update", {
+    id: shortId(13),
+    expectedRevision: 0,
+    description: "Approved.",
+  });
+  await waitFor(() => expect(pill().getByText(/^Open since Nov 3, 2026\./)).toBeTruthy());
+  await recommends("Build");
+  // Two for each of the user's messages. Nothing asked a model for an order.
+  expect(cake.model.assistantRequests).toHaveLength(4);
 });

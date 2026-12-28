@@ -75,6 +75,7 @@ export function createTodoRecommendationScenario(
             id: search.id,
             reason: "You called it urgent yesterday, and its fix has landed.",
             nextStep: "Search for a file you just added in a new worktree.",
+            revision: search.revision,
           },
         ],
         later: [],

@@ -7,7 +7,6 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { shortId } from "../../src/contracts/project-sessions/session-reference";
 import { emptyProjectTodos, type ProjectTodo } from "../../src/contracts/projects/project-todos";
-import { isRankingRequest } from "./fixtures/fixture-model";
 import { installLocalModelHttpGuard } from "./main-harness";
 
 const repository = resolve(import.meta.dirname, "../..");
@@ -44,7 +43,6 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
   };
   const prompt = "What should we do next?";
   const requests: string[] = [];
-  let rankings = 0;
   const finishPlanning = Promise.withResolvers<void>();
   const planningNotes = Array.from(
     { length: 22 },
@@ -62,11 +60,6 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
   const server = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
-    if (isRankingRequest(body)) {
-      // Never answered: neither the chat nor the recommendation waits for it.
-      rankings++;
-      return;
-    }
     const summary = /Compaction: (?:compress message|merge lines)/.test(body);
     if (!summary) requests.push(body);
     const index = requests.length;
@@ -210,7 +203,7 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
     expect(requests[0]).toContain("The composer recommends to-do");
     const saved = async () => JSON.parse(await readFile(applicationFile, "utf8")).data.projects[0];
     expect(await saved()).toMatchObject({
-      todoRecommendations: { ranked: [{ ...pick, byChat: true }], later: [] },
+      todoRecommendations: { ranked: [{ ...pick, revision: 0 }], later: [] },
       todos,
     });
     await page
@@ -321,8 +314,6 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
     await expect(page.getByRole("combobox", { name: "Message Cake Chat" })).toBeVisible();
     await expect(page.getByText("Recommended next", { exact: true })).toHaveCount(0);
     expect(requests).toHaveLength(8);
-    // One for each start of the app: the first was cut off by the restart, so it left no record.
-    expect(rankings).toBeLessThanOrEqual(2);
   } finally {
     finishPlanning.resolve();
     await app?.close();

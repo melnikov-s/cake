@@ -737,10 +737,9 @@ describe("ApplicationStorage", () => {
         },
       };
       const todoRecommendations = {
-        ranked: [{ id: kept.id, reason: "Urgent.", nextStep: "Test it.", byChat: true }],
+        ranked: [{ id: kept.id, reason: "Urgent.", nextStep: "Test it.", revision: 3 }],
         later: [skipped.id],
         skips: { [skipped.id]: 2 },
-        ranking: { at: "2026-12-01T00:00:00.000Z", left: 1 },
       };
       return withStorage(
         {
@@ -764,6 +763,44 @@ describe("ApplicationStorage", () => {
       );
     },
   );
+
+  it.effect("loads an order that the former ranking agent saved, without its run data", () => {
+    const id = "00000000-0000-4000-8000-000000000011";
+    const project = {
+      path: "/work/cake",
+      name: "Cake",
+      addedAt: "2026-01-01T00:00:00.000Z",
+      lastOpenedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const entry = { id, reason: "It waits for the user.", nextStep: "Say yes." };
+    const order = { later: [id], skips: { [id]: 1 } };
+    return withStorage(
+      {
+        [documentPath]: JSON.stringify({
+          version: 12,
+          data: {
+            ...current,
+            projects: [
+              {
+                ...project,
+                todoRecommendations: {
+                  ...order,
+                  ranked: [{ ...entry, byChat: true }],
+                  ranking: { at: "2026-12-28T15:58:40.218Z", left: 10 },
+                },
+              },
+            ],
+          },
+        }),
+      },
+      (storage) =>
+        Effect.gen(function* () {
+          assert.deepEqual((yield* storage.load()).state.projects, [
+            { ...project, todoRecommendations: { ...order, ranked: [entry] } },
+          ]);
+        }),
+    );
+  });
 
   it.effect("preserves old session guidance without inferring Project Chat intent", () =>
     withStorage(

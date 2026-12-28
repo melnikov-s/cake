@@ -183,47 +183,55 @@ it("always recommends one, goes on with X, and shows the same in every window", 
   expect(cake.submit).not.toHaveBeenCalled();
 });
 
-it("replaces it at once when it closes, is snoozed, needs attention or starts running", async () => {
-  const linked = {
-    associations: [{ kind: "session" as const, sessionId: "worker", title: "Work" }],
-  };
-  const cake = await backend([
-    todo(11, "Closes"),
-    todo(12, "Snoozes"),
-    todo(13, "Runs", linked),
-    todo(14, "Last"),
-  ]);
-  const window = await cake.openWindow();
-  const revision = async (index: number) =>
-    (await cake.run(projectTodos.read(scope, id(index)))).revision;
-  await window.shows("Closes");
-  await cake.change({ _tag: "SetState", id: id(11), expectedRevision: 0, state: "done" });
-  await window.shows("Snoozes");
-  await cake.change({
-    _tag: "Snooze",
-    id: id(12),
-    expectedRevision: await revision(12),
-    until: "2030-01-01T00:00:00.000Z",
-  });
-  await window.shows("Runs");
-  cake.working("worker");
-  await window.shows("Last");
-  cake.working();
-  await window.shows("Runs");
-  cake.working("worker");
-  await window.shows("Last");
-  // Needs attention has its own line. Nothing else is left to recommend.
-  await cake.run(
-    projectTodos.update(scope, {
-      id: id(14),
-      expectedRevision: await revision(14),
-      needsAttention: true,
-      attentionReason: "Choose a color",
-    }),
-  );
-  await window.showsNothing();
-  expect(window.ui.getByRole("button", { name: "Open attention: Last" })).toBeTruthy();
-});
+it.each(["the rule", "the chat's agent"])(
+  "replaces what %s recommends at once when it closes, is snoozed, needs attention or starts running",
+  async (by) => {
+    const linked = {
+      associations: [{ kind: "session" as const, sessionId: "worker", title: "Work" }],
+    };
+    const cake = await backend([
+      todo(11, "Closes"),
+      todo(12, "Snoozes"),
+      todo(13, "Runs", linked),
+      todo(14, "Last"),
+    ]);
+    const window = await cake.openWindow();
+    const entry = (index: number) => ({ id: id(index), reason: "Asked.", nextStep: "Try it." });
+    if (by !== "the rule")
+      await act(() =>
+        cake.run(recommend(scope, { items: [11, 12, 13, 14].map((index) => entry(index)) })),
+      );
+    const revision = async (index: number) =>
+      (await cake.run(projectTodos.read(scope, id(index)))).revision;
+    await window.shows("Closes");
+    await cake.change({ _tag: "SetState", id: id(11), expectedRevision: 0, state: "done" });
+    await window.shows("Snoozes");
+    await cake.change({
+      _tag: "Snooze",
+      id: id(12),
+      expectedRevision: await revision(12),
+      until: "2030-01-01T00:00:00.000Z",
+    });
+    await window.shows("Runs");
+    cake.working("worker");
+    await window.shows("Last");
+    cake.working();
+    await window.shows("Runs");
+    cake.working("worker");
+    await window.shows("Last");
+    // Needs attention has its own line. Nothing else is left to recommend.
+    await cake.run(
+      projectTodos.update(scope, {
+        id: id(14),
+        expectedRevision: await revision(14),
+        needsAttention: true,
+        attentionReason: "Choose a color",
+      }),
+    );
+    await window.showsNothing();
+    expect(window.ui.getByRole("button", { name: "Open attention: Last" })).toBeTruthy();
+  },
+);
 
 it("shows only Needs attention while there is some, then the same recommendation again", async () => {
   const cake = await backend([
@@ -412,7 +420,7 @@ it("takes the order of the chat's agent, also while Needs attention hides it", a
   const window = await cake.openWindow();
   const items = [{ id: id(12), reason: "You asked for it.", nextStep: "Try the new search." }];
   // It hears what the user sees: no recommendation yet.
-  expect(await act(() => cake.run(recommend(scope, { items })))).toBeNull();
+  expect((await act(() => cake.run(recommend(scope, { items })))).shown).toBeNull();
   expect(window.pill()).toBeNull();
   await window.press("Clear attention: Decide");
   await window.shows("You asked for it. Try the new search.");

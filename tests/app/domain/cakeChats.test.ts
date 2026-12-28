@@ -937,7 +937,9 @@ describe("permanent Cake Chat", () => {
         const unchangedTodos = f.state().projects[0]?.todos;
         const composer = options.runtime.recommendedTodo;
         expect(yield* Effect.promise(() => composer!(todoSignal))).toMatchObject({ id: todo.id });
-        expect(yield* Effect.promise(() => recommend({ items: [pick] }, todoSignal))).toEqual(pick);
+        expect(yield* Effect.promise(() => recommend({ items: [pick] }, todoSignal))).toMatchObject(
+          { shown: todo.id, order: [{ ...pick, from: "you" }] },
+        );
         expect(yield* Effect.promise(() => composer!(todoSignal))).toMatchObject(pick);
         expect(f.state().projects[0]?.todos).toEqual(unchangedTodos);
         expect(f.state().projects[1]?.todoRecommendations).toBeUndefined();

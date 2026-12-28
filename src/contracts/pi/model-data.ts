@@ -58,7 +58,7 @@ const completionFields = {
   ),
 };
 
-/** One-off utility work (titles, rankings): Cake writes these short instructions itself. */
+/** One-off utility work (titles, labels): Cake writes these short instructions itself. */
 export const UtilityCompletionInput = Schema.Struct({
   ...completionFields,
   instructions: nonEmptyBoundedString(32_000),

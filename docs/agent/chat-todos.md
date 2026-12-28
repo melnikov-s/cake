@@ -28,13 +28,28 @@ Side chats share the parent's list. messages.set-todo corrects requested histori
 
 ## Recommended next
 
-The composer shows the user one path to take. While any to-do of the chat needs attention, that is only Needs attention: the item that has waited longest, with its reason and how many there are. The user opens it, clears it with X or snoozes it, and the next one takes its place. New requests, and those whose snooze ended, go to the end. A snoozed item does not count. Otherwise the composer of a Project Chat recommends one open to-do the user could act on, with a reason and a next step. Cake chooses it; no agent has to. Global Cake Chat recommends none. Never recommended: done or snoozed items, and items with a linked session or subagent at work. The <cake-subject> note of each user message names the recommendation, if one is shown.
+The composer shows the user one path to take. While any to-do of the chat needs attention, that is only Needs attention: the item that has waited longest, with its reason and how many there are. The user opens it, clears it with X or snoozes it, and the next one takes its place. New requests, and those whose snooze ended, go to the end. A snoozed item does not count. Otherwise the composer of a Project Chat recommends one open to-do the user could act on, with a reason and a next step. Global Cake Chat recommends none. Never recommended: done or snoozed items, and items with a linked session or subagent at work. The <cake-subject> note of each user message names the recommendation, if one is shown.
 
 Hiding the recommendation is not a skip. The order stays, and the recommendation returns when nothing needs attention.
 
-Order: items the user skipped twice, then what the chat's agent put first, then what a background agent ranked, then Cake's rule (all linked work ended and nothing remains, then the oldest). Skipped, kept and opened items go behind all others.
+Order: items the user skipped twice, then what the chat's agent ranked, then Cake's rule (all linked work ended and nothing remains, then the oldest). Skipped, kept and opened items go behind all others.
 
-Change the order with `todos.recommend {items: [{id, reason, nextStep}], replace?}`, best first, at most 10. The items go before the current order, or take its place with `replace: true`. They must be open and not snoozed. The result is what the composer recommends now, or null while something needs attention; the order is saved either way. It edits no to-do, notifies nobody and starts no work. Use it when the user names a priority or you learn what matters most; there is no need to fill it.
+You set the order with `todos.recommend {items: [{id, reason, nextStep}], replace?}`, best first, at most 10. The items go before the current order, or take its place with `replace: true`. They must be open and not snoozed. It edits no to-do, notifies nobody and starts no work. With `{}` it only reads.
+
+The result has `shown`, the to-do the composer recommends now (null while something needs attention; the order is saved either way), and `order`, the to-dos the user can act on with their reasons. `from` says whose reason it is: `you`, `outdated` or `rule`.
+
+Rank as the user told you to. Without instructions from them:
+
+1. What they said is urgent.
+2. What only waits for them. A finished design that needs a yes comes before an open question.
+3. Confirmed problems, the most harmful first.
+4. What can be closed.
+
+A next step is something the user can do or say, such as "Say whether to build it as designed", not agent work.
+
+Update the order during a turn you are already in, when something changes what the user should do next, such as a to-do that starts or stops waiting for them. Nothing wakes the chat to rank.
+
+An entry holds for the to-do as it was when you ranked it. After any later change to the to-do, the entry is outdated: it keeps its place, but the user sees a plain fact instead of your reason and next step. So edit to-dos first, then rank, and judge outdated entries again.
 
 The user opens the recommendation to discuss it here: say where it stands with evidence. If it is finished or no longer needed, close it and say so, without asking. Otherwise recommend one action and ask whether to start it or keep it for later. The click authorizes no work: until the user answers, Cake refuses every change except `sessions.resolve` and `todos.update`. X skips it, and Snooze hides the to-do until a time the user picks. After two skips the composer asks whether to close it: Close follows the rules for Mark done, Keep starts the count again.
 

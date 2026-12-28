@@ -334,17 +334,15 @@ model from Settings, or on the utility model if none is chosen:
 - After 16 lookups, 150,000 characters or 60 seconds, the tools only say to answer now. After 120
   seconds the call fails. Cancelling the call stops the agent.
 
-`todoRanking.ts` runs the same kind of agent on the same model to rank a project's open to-dos for
-the composer. It reads them and the end of the project's own chat, and writes nothing to the chat.
+The order in which the composer recommends a project's to-dos comes from the agent of its Project
+Chat, with `todos.recommend`. No other agent or background run ranks them.
 
-- It runs when a project was never ranked, when fewer than 3 ranked to-dos are left and more could
-  be found, or when an open to-do changed since the last run and that was 30 minutes ago. It waits
-  until no to-do changed for 30 seconds and none needs attention. One run at a time, for all projects together.
-- Every run is recorded in `todoRecommendations.ranking`, a failed one too, so it needs a new reason
-  to run again. Without a ranking, the rule in `todo-recommendations.ts` orders the to-dos.
-- The project saves the ranking, the to-dos put off and the skips. What the composer shows is
-  derived from them by `recommendedNext`, in the backend and in every window. It is nothing while a
-  to-do needs attention.
+- The project saves that order, the to-dos put off and the skips. What the composer shows is derived
+  from them and the to-dos by `recommendedNext`, in the backend and in every window. It is nothing
+  while a to-do needs attention.
+- Each entry has the revision of the to-do that the agent judged. If the to-do has another one now,
+  or the entry has none, the entry keeps its place but shows the text of the rule in
+  `todo-recommendations.ts`. That rule also orders the to-dos that the agent did not rank.
 
 - `sessions.read` with a message ref reads the session behind it through its integration, with tool
   calls and reasoning on request. If that session is gone or was imported, it returns the saved

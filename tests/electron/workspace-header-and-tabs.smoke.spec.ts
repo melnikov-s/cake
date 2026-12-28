@@ -26,7 +26,12 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     item.title = "Verify the release build";
     project.todoRecommendations = {
       ranked: [
-        { id: item.id, reason: "A clean build unblocks shipping.", nextStep: "Test the package." },
+        {
+          id: item.id,
+          reason: "A clean build unblocks shipping.",
+          nextStep: "Test the package.",
+          revision: item.revision,
+        },
       ],
       later: [],
       skips: {},

@@ -7,10 +7,12 @@ import {
   keepTodo,
   putFirst,
   putOff,
+  RANKING_LIMIT,
   recommendedNext,
   recommendTodos,
   skipTodo,
   type RecommendedTodo,
+  type TodoRecommendationOrder,
   type TodoRecommendations,
   type TodoRecommendInput,
 } from "../../contracts/projects/todo-recommendations";
@@ -28,7 +30,7 @@ const projectAt = (state: State, scope: string) =>
   state.projects.find((project) => project.path === scope);
 
 /** Changes what is saved in one step, against the to-dos of that moment. */
-export const reorder = Effect.fn("TodoRecommendation.reorder")(function* <
+const reorder = Effect.fn("TodoRecommendation.reorder")(function* <
   E extends { readonly message: string } = never,
 >(
   scope: string,
@@ -83,25 +85,44 @@ export const composerRecommendation = Effect.fn("TodoRecommendation.composerReco
   },
 );
 
-/** Only the owning Project Chat has this operation. Answers with what the user sees now. */
+/** As many as the agent can rank, and some of those that follow. */
+const ORDER_SHOWN = 2 * RANKING_LIMIT;
+
+/** Only the owning Project Chat has this operation. Answers with the order as it is afterwards. */
 export const recommend = Effect.fn("TodoRecommendation.recommend")(function* (
   scope: string,
-  input: TodoRecommendInput,
+  { items, replace }: TodoRecommendInput,
 ) {
-  yield* reorder(scope, (saved, { todos }) => {
-    const open = new Set(
-      todos?.items.flatMap((item) =>
-        item.state === "open" && !item.snoozedUntil ? [item.id] : [],
-      ),
-    );
-    return input.items.every(({ id }) => open.has(id))
-      ? Effect.succeed(putFirst(saved, input))
-      : Effect.fail(
-          fail("recommendTodo")("Choose open to-dos of this project that are not snoozed"),
-        );
-  });
-  const next = yield* composerRecommendation(scope);
-  return next ? { id: next.id, reason: next.reason, nextStep: next.nextStep } : null;
+  if (items)
+    yield* reorder(scope, (saved, { todos }) => {
+      const revisions = new Map(
+        todos?.items.flatMap((item) =>
+          item.state === "open" && !item.snoozedUntil ? [[item.id, item.revision] as const] : [],
+        ),
+      );
+      const judged = items.flatMap((entry) => {
+        const revision = revisions.get(entry.id);
+        return revision === undefined ? [] : [{ ...entry, revision }];
+      });
+      return judged.length === items.length
+        ? Effect.succeed(putFirst(saved, judged, replace))
+        : Effect.fail(
+            fail("recommendTodo")("Choose open to-dos of this project that are not snoozed"),
+          );
+    });
+  const now = yield* inputs(scope);
+  const all = recommendTodos(...now);
+  return {
+    shown: recommendedNext(...now)?.id ?? null,
+    order: all.slice(0, ORDER_SHOWN).map(({ id, item, reason, nextStep, from }) => ({
+      id,
+      title: item.title,
+      reason,
+      nextStep,
+      from,
+    })),
+    more: Math.max(0, all.length - ORDER_SHOWN),
+  } satisfies TodoRecommendationOrder;
 });
 
 /** The user's X or Keep. `skips` is what their window showed, so that a second click on a pill that
