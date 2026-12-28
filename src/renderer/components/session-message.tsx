@@ -151,53 +151,56 @@ export const SessionMessage = observer(function SessionMessage({
         className="min-w-0 rounded-[10px] border border-hairline bg-card text-card-foreground"
       >
         <div className="flex min-h-10 min-w-0 items-center gap-1 p-1">
-          <div
-            data-slot="response-header"
-            className="relative flex h-8 min-w-0 flex-1 items-center phone:h-11"
-          >
-            <Button
-              variant="ghost"
-              data-slot="response-disclosure"
-              data-cake-hint="off"
-              aria-expanded={open}
-              aria-controls={open ? contentId : undefined}
-              aria-label={title}
-              title={title}
-              className="absolute inset-0 h-full w-full justify-start px-2 hover:bg-muted/60"
-              onClick={toggle}
-            >
-              <ChevronIcon
-                className={cn(
-                  "shrink-0 text-muted-foreground transition-transform duration-150",
-                  !open && "-rotate-90",
-                )}
-              />
-            </Button>
-            <div className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-2 pr-2 pl-8">
-              <span
-                className={cn(
-                  "min-w-0 shrink text-sm font-medium",
-                  !open && summary && "max-w-[45%] phone:max-w-none",
-                )}
-              >
-                <span className="block truncate">{title}</span>
-              </span>
-              {!open && summary && (
-                <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground phone:hidden">
-                  {summary}
-                </span>
-              )}
-            </div>
-          </div>
-          {open ? (
+          {/* A row with no space left for the title wraps the actions' room out of the header. */}
+          <div className="flex h-8 min-w-0 flex-1 flex-wrap gap-x-1 phone:h-11">
             <div
-              ref={actionsHeader}
-              aria-hidden
-              data-slot="session-message-actions-room"
-              // A narrow card gives this room to its title.
-              className="h-7 w-32 shrink-0 @max-lg/transcript:hidden phone:hidden"
-            />
-          ) : (
+              data-slot="response-header"
+              className="relative flex h-full min-w-0 grow basis-12 items-center"
+            >
+              <Button
+                variant="ghost"
+                data-slot="response-disclosure"
+                data-cake-hint="off"
+                aria-expanded={open}
+                aria-controls={open ? contentId : undefined}
+                aria-label={title}
+                title={title}
+                className="absolute inset-0 h-full w-full justify-start px-2 hover:bg-muted/60"
+                onClick={toggle}
+              >
+                <ChevronIcon
+                  className={cn(
+                    "shrink-0 text-muted-foreground transition-transform duration-150",
+                    !open && "-rotate-90",
+                  )}
+                />
+              </Button>
+              <div className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-2 pr-2 pl-8">
+                <span
+                  className={cn(
+                    "min-w-0 shrink text-sm font-medium",
+                    !open && summary && "max-w-[45%] phone:max-w-none",
+                  )}
+                >
+                  <span className="block truncate">{title}</span>
+                </span>
+                {!open && summary && (
+                  <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground phone:hidden">
+                    {summary}
+                  </span>
+                )}
+              </div>
+            </div>
+            {open && (
+              <div
+                ref={actionsHeader}
+                aria-hidden
+                data-slot="session-message-actions-room"
+                className="pointer-events-none h-full w-32 shrink-0 phone:hidden"
+              />
+            )}
+          </div>
+          {!open && (
             // Opening the card shows the same actions; on a phone its title needs the room.
             <div className="contents phone:hidden">
               <MessageActions inline>{messageToolbar}</MessageActions>

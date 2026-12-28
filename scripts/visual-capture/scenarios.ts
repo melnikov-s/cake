@@ -5656,7 +5656,7 @@ const reportHeadersScenario: VisualCaptureScenario = {
     const geometry = await card
       .locator('[data-slot="response-header"] span.block')
       .evaluate((element) => {
-        const row = element.closest('[data-slot="response-header"]')!.parentElement!;
+        const row = element.closest('[data-slot="session-message-card"]')!.firstElementChild!;
         const status = row.querySelector('[data-slot="session-message-badges"]')!;
         const bounds = element.getBoundingClientRect();
         const rowBounds = row.getBoundingClientRect();
@@ -5666,6 +5666,8 @@ const reportHeadersScenario: VisualCaptureScenario = {
           top: bounds.top,
           bottom: bounds.bottom,
           right: bounds.right,
+          width: bounds.width,
+          rowLeft: rowBounds.left,
           rowTop: rowBounds.top,
           rowBottom: rowBounds.bottom,
           badgeLeft: badge.left,
@@ -5685,16 +5687,25 @@ const reportHeadersScenario: VisualCaptureScenario = {
     expect(geometry.badgeBottom).toBeLessThanOrEqual(geometry.rowBottom);
     expect(geometry.textOverflow).toBe("ellipsis");
     expect(geometry.clipped).toBe(true);
+    if (state !== "collapsed") expect(geometry.width).toBeGreaterThan(0);
     const fullscreen = card.getByRole("button", { name: `View message fullscreen: ${title}` });
     await expect(fullscreen).toBeVisible();
     const fullscreenBounds = (await fullscreen.boundingBox())!;
-    // Between the title and the status badge, within the header row.
-    expect(fullscreenBounds.x).toBeGreaterThanOrEqual(geometry.right);
-    expect(fullscreenBounds.x + fullscreenBounds.width).toBeLessThanOrEqual(geometry.badgeLeft);
-    expect(fullscreenBounds.y).toBeGreaterThanOrEqual(geometry.rowTop - 1);
-    expect(fullscreenBounds.y + fullscreenBounds.height).toBeLessThanOrEqual(
-      geometry.rowBottom + 1,
-    );
+    // An open card's actions take 128px; its disclosure and title need 48px, with 12px of gaps.
+    if (state === "collapsed" || geometry.badgeLeft - geometry.rowLeft >= 188) {
+      // Between the title and the status badge, within the header row.
+      expect(fullscreenBounds.x).toBeGreaterThanOrEqual(geometry.right);
+      expect(fullscreenBounds.x + fullscreenBounds.width).toBeLessThanOrEqual(geometry.badgeLeft);
+      expect(fullscreenBounds.y).toBeGreaterThanOrEqual(geometry.rowTop - 1);
+      expect(fullscreenBounds.y + fullscreenBounds.height).toBeLessThanOrEqual(
+        geometry.rowBottom + 1,
+      );
+    } else {
+      // Both cannot fit, so the actions follow the report and the title keeps the row.
+      const cardBounds = (await card.locator('[data-slot="session-message-card"]').boundingBox())!;
+      const top = (await fullscreen.boundingBox())!.y;
+      expect(top).toBeGreaterThanOrEqual(cardBounds.y + cardBounds.height);
+    }
     await fullscreen.click();
     const reader = page.getByRole("dialog", { name: title, exact: true });
     await expect(reader).toContainText("The report remains readable.");

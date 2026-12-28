@@ -111,9 +111,10 @@ export function MessageActions({
       // instead be captured by the transcript's CSS query container.
       const slotBounds = slot.getBoundingClientRect();
       const headerBounds = header?.current?.getBoundingClientRect();
+      const headerRow = header?.current?.parentElement?.getBoundingClientRect();
       const cardPlacement: MessageActionPlacement =
-        headerBounds?.height === 0
-          ? // The card is too narrow for actions in its header.
+        headerBounds && headerRow && headerBounds.top > headerRow.top + headerRow.height / 2
+          ? // The card is too narrow for actions in its header, so their room wrapped out of it.
             { kind: "footer" }
           : headerBounds &&
               viewportPlacement.kind !== "footer" &&
