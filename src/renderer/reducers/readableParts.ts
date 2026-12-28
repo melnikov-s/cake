@@ -14,9 +14,14 @@ const decodePart = Schema.decodeUnknownResult(uiPartSchema);
 
 /**
  * The parts a transcript can show. One with invalid data, or with the ID of an earlier one, would
- * make the whole transcript fail, so an error takes its place.
+ * make the whole transcript fail, so an error takes its place. Pages of history may overlap, so
+ * they leave repeats out instead.
  */
-export function readableParts(values: readonly unknown[], sessionId: string): UiPart[] {
+export function readableParts(
+  values: readonly unknown[],
+  sessionId: string,
+  repeats: "show-error" | "leave-out" = "show-error",
+): UiPart[] {
   const decoded = values.map((value) => decodePart(value));
   const used = new Set<string>();
   // Also the IDs of later parts, so that a bad item never takes the place of a good one.
@@ -40,7 +45,7 @@ export function readableParts(values: readonly unknown[], sessionId: string): Ui
     reportConversationProblem(error, { sessionId, partId: shownId });
     return transcriptItemErrorPart(shownId, error, sessionId, kind, JSON.stringify(value, null, 2));
   };
-  return decoded.map((result, index) => {
+  return decoded.flatMap((result, index) => {
     if (Result.isFailure(result)) {
       const value = values[index];
       const id =
@@ -50,12 +55,14 @@ export function readableParts(values: readonly unknown[], sessionId: string): Ui
       return contain(id, new UnreadableItemError(result.failure.message), index);
     }
     const part = result.success;
-    if (used.has(part.id))
+    if (used.has(part.id)) {
+      if (repeats === "leave-out") return [];
       return contain(
         part.id,
         new RepeatedItemIdError(`An earlier item has the same ID: ${part.id}`),
         index,
       );
+    }
     used.add(part.id);
     return part;
   });

@@ -137,7 +137,7 @@ export class ConversationHistoryStore extends Store<{
         { sessionId: model.sessionId, cursor: key },
         { signal },
       );
-      return { ...page, parts: readableParts(page.parts, model.sessionId) };
+      return { ...page, parts: readableParts(page.parts, model.sessionId, "leave-out") };
     };
     while (next !== undefined) {
       if (!current()) return;
