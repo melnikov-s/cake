@@ -108,6 +108,7 @@ describe("such a task in a project with a merge queue", () => {
     ["unheard", "never joins then either if Claude Code doesn't answer the Stop"],
     ["revoked", "never joins if it is stopped after it declared readiness"],
     ["returned", "joins again only after the tests that its repair left running"],
+    ["managed", "is out of a merge manager's reach until it is done, also after a correction"],
     ["restarted", "never joins after a restart of Cake"],
   ])("%s %s", (name) => {
     expect(outcomeOf(output, name)).toEqual([`background-${name}-ok`]);

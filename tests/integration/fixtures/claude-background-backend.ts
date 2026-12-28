@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { Cause, Effect, Fiber, Option, Schema, Stream } from "effect";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import * as agentControl from "../../../src/domain/application/agentControl";
+import * as mergeManager from "../../../src/domain/worktrees/mergeManager";
 import * as sessionChats from "../../../src/domain/conversations/sessionChats";
 import { sessionReference } from "../../../src/contracts/project-sessions/session-reference";
 import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
@@ -14,7 +15,7 @@ import { startDelegation } from "./claude-delegation";
 
 // Delegated Claude workers that end their turn while a command of theirs goes on. Each task is
 // named after what then happens, and reports by itself, so that one failure hides no other.
-const servers = ["served", "silent", "vanished", "cut", "unheard", "lost", "restarted"];
+const servers = ["served", "silent", "vanished", "cut", "unheard", "lost", "restarted", "doubtful"];
 const latePaces = { quick: "QUICK", settling: "SETTLING", late: "LATE", unsaid: "LATE" };
 const paces: Record<string, string> = { ...latePaces, chained: "CHAINED" };
 /** Their Claude Code never says whether it is idle. */
@@ -549,6 +550,78 @@ const returned = Effect.gen(function* () {
   assert.notEqual(repaired?.commit, first?.commit);
   assert.equal(told("ended without new readiness"), 0);
 });
+/** A session that decides over the queue can't take work whose background commands still run. */
+const managed = Effect.gen(function* () {
+  // It keeps its own command, so nothing of its own ever joins.
+  const keeper = yield* leave("keeper");
+  const caller = { sessionId: keeper.sessionId, projectPath: project };
+  yield* mergeManager.assign(project, keeper.sessionId);
+  const listed = Effect.fn("Test.listed")(function* (task: SessionBinding) {
+    const { sessions } = yield* mergeManager.inspect(caller);
+    return sessions.find(({ sessionId }) => sessionId === task.sessionId)?.status;
+  });
+  const start = Effect.fn("Test.start")(function* (task: SessionBinding) {
+    const commit = git("-C", task.workingDirectory, "rev-parse", "HEAD");
+    return yield* mergeManager.startBatch(caller, {
+      sessions: [{ sessionId: task.sessionId, commit }],
+    });
+  });
+  const assertRefused = Effect.fn("Test.assertRefused")(function* (task: SessionBinding) {
+    const { message } = yield* Effect.flip(start(task));
+    assert.match(message, /Nothing started[\s\S]*(not in the queue|has not declared readiness)/);
+  });
+
+  // It declared readiness, and its server still runs. Then nothing tells whether Claude goes on.
+  fake.set({ silentAboutState: true });
+  const doubtful = yield* leave("doubtful");
+  fake.set({});
+  assert.equal(yield* listed(doubtful), "unsettled");
+  yield* assertRefused(doubtful);
+  fake.signal("doubtful", "limit");
+  yield* until(requestOf(doubtful.sessionId), (request) => request?.state === "canceled");
+  assert.equal(yield* listed(doubtful), undefined);
+  yield* assertRefused(doubtful);
+  yield* assertNeverQueued(doubtful);
+
+  const task = yield* leave("managed");
+  yield* assertRefused(task);
+  fake.signal("managed", "completed");
+  fake.signal("managed-answer", "now");
+  yield* until(requestOf(task.sessionId), (request) => request?.readyToMerge === true);
+  yield* settle;
+  assert.equal(yield* listed(task), "unsettled");
+  yield* assertRefused(task);
+  yield* assertNeverQueued(task);
+  fake.signal("managed-end", "now");
+  yield* until(listed(task), (status) => status === "waiting");
+
+  // The session that corrects it leaves its tests running, which is not the end of its turn.
+  const first = yield* requestOf(task.sessionId);
+  assert.ok(first);
+  yield* mergeManager.requestCorrection(caller, {
+    sessionId: task.sessionId,
+    commit: first.commit,
+    instructions: `${finishTask}, LEAVE THE SLOW TESTS managedAgain`,
+  });
+  yield* answerOf(task, running("managedAgain"));
+  yield* settle;
+  assert.equal(yield* listed(task), "returned");
+  assert.equal((yield* statusOf(task)).info, "waiting-for-background");
+  yield* assertRefused(task);
+  fake.signal("managedAgain", "completed");
+  fake.signal("managedAgain-answer", "now");
+  yield* until(requestOf(task.sessionId), (request) => request?.id !== first.id);
+  yield* settle;
+  assert.equal(yield* listed(task), "unsettled");
+  yield* assertRefused(task);
+  fake.signal("managedAgain-end", "now");
+  yield* until(listed(task), (status) => status === "waiting");
+  // Nothing was checked before the manager chose it, and then exactly that merges.
+  assert.equal(checked(), checkedBefore.get(task.sessionId));
+  yield* start(task);
+  yield* landed(task);
+  yield* mergeManager.assign(project, null);
+});
 /** Whatever decides over landing, once more through the merge queue. */
 const inQueue = [
   "resumed",
@@ -564,11 +637,12 @@ const inQueue = [
   "unheard",
   "revoked",
 ];
-type Scenario = (typeof scenarios)[keyof typeof scenarios] | typeof returned;
+type Scenario = (typeof scenarios)[keyof typeof scenarios] | typeof returned | typeof managed;
 const selected: Record<string, Scenario> = queued
   ? {
       ...Object.fromEntries(Object.entries(scenarios).filter(([name]) => inQueue.includes(name))),
       returned,
+      managed,
     }
   : scenarios;
 
