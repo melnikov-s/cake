@@ -544,4 +544,60 @@ describe("Chat configuration workflow", () => {
     await waitFor(() => expect(prompt).toHaveBeenCalledOnce());
     expect(prompt.mock.calls[0]![0]).toMatchObject({ sessionId: "first", text: "Carry on" });
   });
+
+  it.each([
+    { outcome: "sends once the new model runs", fails: false },
+    { outcome: "keeps the message when the change fails", fails: true },
+  ])(
+    "waits for a model change that repairs the session and $outcome",
+    async ({ fails }: { fails: boolean }) => {
+      const change = Promise.withResolvers<void>();
+      const applyConfiguration = vi.fn<Client["sessionChats"]["applyConfiguration"]>(
+        () => change.promise,
+      );
+      const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () =>
+        TurnId.make("10000000-0000-4000-8000-000000000001"),
+      );
+      using fixture = renderChatConfiguration({
+        client: {
+          models: { list: async () => [gpt] },
+          sessionChats: { applyConfiguration, prompt },
+        },
+      });
+      act(() => {
+        fixture.conversation.lifecycleObserved = true;
+        fixture.conversation.lifecycleError = "Selected model openai/retired is unavailable.";
+      });
+
+      await fixture.user.click(picker());
+      await fixture.user.click(await screen.findByRole("button", { name: "GPT-5 gpt-5" }));
+      await fixture.user.click(screen.getByRole("button", { name: "Apply" }));
+      await waitFor(() => expect(applyConfiguration).toHaveBeenCalledOnce());
+      await submit(fixture.user, "Carry on");
+      expect(screen.queryByText(/openai\/retired is unavailable/)).toBeNull();
+
+      if (fails) {
+        await act(async () => change.reject(new Error("The model change failed.")));
+        await waitFor(() =>
+          expect(screen.getByRole("combobox", { name: "Message" }).textContent).toContain(
+            "Carry on",
+          ),
+        );
+        expect(prompt).not.toHaveBeenCalled();
+        return;
+      }
+      await act(async () => {
+        change.resolve();
+        applyConversationLifecycle(fixture.conversation, {
+          _tag: "Runtime",
+          sessionId: "first",
+          ready: true,
+          streaming: false,
+          activeTurnIds: [],
+        });
+      });
+      await waitFor(() => expect(prompt).toHaveBeenCalledOnce());
+      expect(prompt.mock.calls[0]![0]).toMatchObject({ sessionId: "first", text: "Carry on" });
+    },
+  );
 });

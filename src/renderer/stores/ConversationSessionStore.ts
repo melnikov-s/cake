@@ -613,6 +613,9 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
     return integration !== "pi" && supportsQueue && busy ? "follow-up" : "prompt";
   }
 
+  /** A configuration change that may end the failure this session reports. */
+  private repair: Promise<unknown> | undefined;
+
   private async configureActiveSession<Value>(command: () => Promise<Value>) {
     // Configuration can repair an unavailable saved model without a live projection.
     let repairing = false;
@@ -622,15 +625,22 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       return true;
     });
     if (!active) return undefined;
-    const answer = await command();
-    // The session runs now. Drop the old failure so a send waits for the reconnect instead of
-    // failing with it.
-    if (repairing)
+    if (!repairing) return await command();
+    const repair = command().then((answer) => {
+      // The session runs now. Drop the old failure so a send waits for the reconnect instead of
+      // failing with it.
       batch(() => {
         this.model.lifecycleError = undefined;
         this.model.observationError = undefined;
       });
-    return answer;
+      return answer;
+    });
+    this.repair = repair;
+    try {
+      return await repair;
+    } finally {
+      if (this.repair === repair) this.repair = undefined;
+    }
   }
 
   private async withActiveSession<Value>(command: () => Promise<Value>) {
@@ -641,6 +651,8 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
   /** Restores the session if needed; commands do not acquire a transcript reader. */
   async prepareForCommand(options?: { orUnstarted: boolean }) {
     if (!(await this.props.ensureSessionActive())) return false;
+    // Its outcome, not the failure from before it, decides whether the command can run.
+    await this.repair?.catch(() => undefined);
     return this.waitForRuntime(options?.orUnstarted);
   }
 
