@@ -794,6 +794,12 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
     !(focused && items.length === 0);
   // Until the list has placed its content, its position says nothing about the reader.
   const [placed, setPlaced] = useState(false);
+  // LegendList mounts the rows at zero opacity until it has measured and placed them.
+  const placing = showsList && transcriptVisible && !covered && !placed;
+  useLayoutEffect(
+    () => (placing ? store.transcriptInteraction.beginPlacement() : undefined),
+    [store, placing],
+  );
   useEffect(() => {
     const list = listRef.current;
     if (!showsList || !list) return;

@@ -83,6 +83,18 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
   private readonly openedWork = observable(new Set<string>());
   /** To-do focus shows every matching message in the transcript itself. */
   private fullTranscripts = 0;
+  private placingLists = 0;
+
+  get placingMessages() {
+    return this.placingLists > 0;
+  }
+
+  beginPlacement() {
+    this.placingLists++;
+    return () => {
+      this.placingLists--;
+    };
+  }
 
   /** Reports start collapsed. What this chat was asked to do starts open. */
   incomingDisclosure(part: Extract<UiPart, { kind: "text" }>) {
