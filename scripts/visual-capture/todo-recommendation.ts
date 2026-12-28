@@ -1,12 +1,16 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page } from "@playwright/test";
-import { browserRail } from "../../tests/integration/fixtures/browser-navigation.ts";
+import {
+  browserRail,
+  phoneLayoutProblems,
+} from "../../tests/integration/fixtures/browser-navigation.ts";
 import type { VisualCaptureScenario } from "./scenarios";
 
 const states = [
   "default",
   "default-snooze",
+  "long-title",
   "attention",
   "attention-snooze",
   "asks-to-close",
@@ -31,6 +35,10 @@ const todo = (index: number, title: string, fields: object = {}) => ({
   ...fields,
 });
 const search = todo(11, "Search misses files in new worktrees");
+const long = todo(
+  12,
+  "Recover the unsent message after a cold start on phones when the connection to the Mac drops during sign-in",
+);
 
 const waiting = [
   ["Remote access design", "Choose who can sign in"],
@@ -58,7 +66,7 @@ export function createTodoRecommendationScenario(
         pending: [],
         items: [
           search,
-          todo(12, "Slow startup on large projects"),
+          long,
           todo(13, "Merge the two settings pages"),
           ...waiting.map(([title, attentionReason], index) =>
             todo(14 + index, title, {
@@ -76,6 +84,12 @@ export function createTodoRecommendationScenario(
             reason: "You called it urgent yesterday, and its fix has landed.",
             nextStep: "Search for a file you just added in a new worktree.",
             revision: search.revision,
+          },
+          {
+            id: long.id,
+            reason: "Two people lost a long message this week, and the cause is now known.",
+            nextStep: "Close Cake while it signs in, open it again and look for the message.",
+            revision: long.revision,
           },
         ],
         later: [],
@@ -96,6 +110,10 @@ export function createTodoRecommendationScenario(
         await expect(attention).toHaveCount(0);
         await expect(pill).toContainText(search.title);
       }
+      if (state === "long-title") {
+        await pill.getByRole("button", { name: "Skip for now" }).click();
+        await expect(pill).toContainText(long.title);
+      }
       if (state === "asks-to-close") {
         const keep = pill.getByRole("button", { name: "Keep" });
         // Every to-do once, then the first one again.
@@ -112,6 +130,10 @@ export function createTodoRecommendationScenario(
         await expect(page.getByRole("menuitem", { name: "15 minutes" })).toBeVisible();
       }
       await page.mouse.move(1, 1);
+      if (process.env.CAKE_VISUAL_PHONE_AUDIT)
+        console.log(
+          `${state}: ${(await phoneLayoutProblems(page)).join("; ") || "no problems"}; row ${JSON.stringify(await (state.startsWith("attention") ? attention : pill).boundingBox())}`,
+        );
     },
     region: (page) => page.locator("body"),
   };
