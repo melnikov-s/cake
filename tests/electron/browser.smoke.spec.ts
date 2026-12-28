@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
@@ -495,6 +495,11 @@ test("Browser Mode embeds persistent Chromium, navigates, and attaches inspected
     await page.locator(`.session-item[data-session-id="${sessionId}"]`).click();
     await expect(addressInput).toBeVisible();
     await expect.poll(nativeBrowserVisible).toBe(true);
+
+    // A new window starts from the saved state, which the first one writes a few seconds late.
+    await expect
+      .poll(() => readFile(join(userData, "window-state.json"), "utf8"), { timeout: 10_000 })
+      .toContain('"presentationMode":"browser"');
 
     // Local desktop mode intentionally permits explicitly reopening the same session in another
     // native window; the new owner can then navigate the transferred view.

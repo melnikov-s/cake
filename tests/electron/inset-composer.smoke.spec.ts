@@ -374,11 +374,20 @@ test("warning contrast in the transcript and composer", async () => {
     const badge = attention.getByText("Needs attention", { exact: true });
     const icon = attention.locator("svg").first();
     await openBackgroundWork(page);
-    // The composer covers the opened row until the reader scrolls.
-    await page
-      .locator(".transcript")
-      .evaluate((transcript) => transcript.scrollTo(0, transcript.scrollHeight));
     await expect(blocked).toHaveCount(2);
+    // The composer covers the opened row until the reader scrolls, and the row is still growing.
+    await expect(async () => {
+      await page
+        .locator(".transcript")
+        .evaluate((transcript) => transcript.scrollTo(0, transcript.scrollHeight));
+      const covered = await blocked.first().evaluate(async (label) => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const { left, top, width, height } = label.getBoundingClientRect();
+        const hit = document.elementFromPoint(left + width / 2, top + height / 2);
+        return !hit || !(label.contains(hit) || hit.contains(label));
+      });
+      expect(covered).toBe(false);
+    }).toPass({ timeout: 10_000 });
     await expect(pending.getByText("Merge blocked")).toBeVisible();
     await expect(badge).toBeVisible();
     await page.mouse.move(1, 1);
