@@ -2709,6 +2709,74 @@ it.live("knows how full the context is as soon as a turn has ended", () =>
   }),
 );
 
+it.live("measures the context again after a compaction, in a turn and for a turn of its own", () =>
+  Effect.gen(function* () {
+    const { root, fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        const tokens = Effect.map(session.handle.snapshot(), ({ usage }) => usage?.context?.tokens);
+        yield* session.ask("Hello");
+        expect(yield* tokens).toBe(1000);
+        // Claude Code doesn't say that a model was used for this.
+        yield* session.ask("/compact");
+        expect(yield* tokens).toBe(400);
+
+        const settled = yield* session.send("Compact and go on");
+        fake.signal("compact", "now");
+        fake.signal("step", "now");
+        yield* Fiber.join(settled);
+        expect(yield* tokens).toBe(700);
+        // What it had used so far is still known.
+        expect((yield* session.handle.snapshot()).usage?.tokens.total).toBeGreaterThan(0);
+      }),
+    );
+    yield* cake(
+      Effect.gen(function* () {
+        const cold = yield* (yield* CakeSessionRuntimes).inspect({
+          sessionId,
+          ...directories(root),
+        });
+        expect(cold.usage?.context?.tokens).toBe(700);
+      }),
+    );
+  }),
+);
+
+it.live("shows a compaction while the turn goes on, and never the size from before it again", () =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup();
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openSession;
+        const context = Effect.map(session.handle.snapshot(), ({ usage }) => usage?.context);
+        yield* session.ask("Hello");
+        // Counted now, but Cake hears of it only after the compaction.
+        fake.set({ counts: "late" });
+        yield* session.ask("Hello again");
+        fake.set({ counts: "never" });
+        const settled = yield* session.send("Compact and go on");
+        fake.signal("compact", "now");
+        yield* until(session.handle.snapshot(), ({ parts }) =>
+          parts.some(({ kind }) => kind === "compaction"),
+        );
+        const unknown = { tokens: null, contextWindow: 200000, percent: null };
+        expect(yield* context).toEqual(unknown);
+        fake.signal("count", "now");
+        yield* Effect.sleep("300 millis");
+        expect(yield* context).toEqual(unknown);
+        // A turn that ends without a count doesn't bring it back either.
+        fake.signal("step", "now");
+        yield* Fiber.join(settled);
+        expect(yield* context).toEqual(unknown);
+        fake.set({});
+        yield* session.ask("And now?");
+        expect((yield* context)?.tokens).toBe(700);
+      }),
+    );
+  }),
+);
+
 it.live("prunes tool activity from Claude's context and keeps the original and every row", () =>
   Effect.gen(function* () {
     const { root, fake, cake } = yield* setup();

@@ -254,8 +254,10 @@ export class ClaudeSession implements IntegrationSession {
   #selection: ModelSelection | undefined;
   /** `undefined` until Claude Code was asked with the current selection. */
   #inUse: InUse | undefined;
-  /** Claude Code's count of the context after the last reply. */
+  /** Claude Code's count of the context after the last reply or compaction. */
   #measuring: Promise<void> = Promise.resolve();
+  /** Counts are numbered as Cake asks for them. One before `valid` tells of an older context. */
+  readonly #counts = { asked: 0, valid: 0 };
   #commands: readonly IntegrationCommand[] = [];
   #status: string | undefined;
 
@@ -881,7 +883,9 @@ export class ClaudeSession implements IntegrationSession {
         if (message.parent_tool_use_id) return;
         this.#working();
         // Another report can have come after this request went out.
-        if (message.event.type === "message_start") this.#forgetReports(({ inTime }) => inTime);
+        if (message.event.type === "message_start")
+          for (const [task, { inTime }] of this.#unreadReports)
+            if (inTime) this.#unreadReports.delete(task);
         const part = this.#conversation.stream(message.event);
         if (part) this.#showSoon(part);
         return;
@@ -924,7 +928,10 @@ export class ClaudeSession implements IntegrationSession {
         const { uuid = randomUUID(), origin, isSynthetic, tool_use_result: result } = message;
         const compactedFrom = this.#compactedFrom;
         const summary = compactedFrom !== undefined && isSynthetic === true;
-        if (summary) this.#compactedFrom = undefined;
+        if (summary) {
+          this.#compactedFrom = undefined;
+          if (this.#live) this.#measure(this.#live);
+        }
         const report = Option.getOrUndefined(toolReport(result));
         const content = Option.getOrElse(contentBlocks(message.message.content), () => "");
         if (!message.parent_tool_use_id && hasToolResult(content))
@@ -979,7 +986,7 @@ export class ClaudeSession implements IntegrationSession {
         return this.#working();
       case "compact_boundary":
         this.#compactedFrom = message.compact_metadata.pre_tokens;
-        return;
+        return this.#forgetContext();
       case "commands_changed":
         this.#commands = slashCommands(message);
         return this.#publish();
@@ -1025,11 +1032,6 @@ export class ClaudeSession implements IntegrationSession {
 
   #noteReport(task: string, expected: boolean) {
     if (expected || !this.#unreadReports.has(task)) this.#unreadReports.set(task, { expected });
-  }
-
-  #forgetReports(isRead: (report: UnreadReport) => boolean | undefined) {
-    for (const [task, report] of this.#unreadReports)
-      if (isRead(report)) this.#unreadReports.delete(task);
   }
 
   /** Whether what ran in the background is over now, together with the turns that followed it. */
@@ -1230,25 +1232,23 @@ export class ClaudeSession implements IntegrationSession {
     if (!this.#active.size) void this.#queue.advance();
   }
 
-  #count({ query }: Live, message: SDKResultMessage) {
+  /** What the session has used so far, and what is in its context after this turn. */
+  #count(live: Live, message: SDKResultMessage) {
     const models = Object.values(message.modelUsage);
-    if (!models.length) return;
-    const sum = (count: (model: (typeof models)[number]) => number) =>
-      models.reduce((total, model) => total + count(model), 0);
-    const tokens = {
-      input: sum((model) => model.inputTokens),
-      output: sum((model) => model.outputTokens),
-      cacheRead: sum((model) => model.cacheReadInputTokens),
-      cacheWrite: sum((model) => model.cacheCreationInputTokens),
-    };
-    // Claude Code counts a pruned session from zero, but the user's session went on.
-    const before = this.#notes.prunedFrom?.spent;
-    const input = tokens.input + (before?.tokens.input ?? 0);
-    const output = tokens.output + (before?.tokens.output ?? 0);
-    const cacheRead = tokens.cacheRead + (before?.tokens.cacheRead ?? 0);
-    const cacheWrite = tokens.cacheWrite + (before?.tokens.cacheWrite ?? 0);
-    const report = (context: IntegrationUsage["context"]) => {
-      const usage: IntegrationUsage = {
+    // Without one, as after `/compact`, only the context can have changed.
+    if (models.length) {
+      const sum = (count: (model: (typeof models)[number]) => number) =>
+        models.reduce((total, model) => total + count(model), 0);
+      // Claude Code counts a pruned session from zero, but the user's session went on.
+      const before = this.#notes.prunedFrom?.spent;
+      const input = sum((model) => model.inputTokens) + (before?.tokens.input ?? 0);
+      const output = sum((model) => model.outputTokens) + (before?.tokens.output ?? 0);
+      const cacheRead =
+        sum((model) => model.cacheReadInputTokens) + (before?.tokens.cacheRead ?? 0);
+      const cacheWrite =
+        sum((model) => model.cacheCreationInputTokens) + (before?.tokens.cacheWrite ?? 0);
+      const context = this.#notes.usage?.context;
+      this.#noteUsage({
         tokens: {
           input,
           output,
@@ -1258,14 +1258,32 @@ export class ClaudeSession implements IntegrationSession {
         },
         cost: message.total_cost_usd + (before?.cost ?? 0),
         ...(context ? { context } : null),
-      };
-      this.#note({ usage });
-      this.#showUsage();
-    };
-    report(this.#notes.usage?.context);
+      });
+    }
+    this.#measure(live);
+  }
+
+  #noteUsage(usage: IntegrationUsage) {
+    this.#note({ usage });
+    this.#showUsage();
+  }
+
+  #measure({ query }: Live) {
+    const asked = (this.#counts.asked += 1);
     this.#measuring = contextIn(query).then((context) => {
-      if (context) report(context);
+      const { usage } = this.#notes;
+      if (!context || !usage || asked < this.#counts.valid) return;
+      this.#counts.valid = asked;
+      this.#noteUsage({ ...usage, context });
     });
+  }
+
+  /** A compaction made it smaller. Until Claude Code has counted again, nobody knows its size. */
+  #forgetContext() {
+    this.#counts.valid = this.#counts.asked + 1;
+    const { usage } = this.#notes;
+    if (usage?.context)
+      this.#noteUsage({ ...usage, context: { ...usage.context, tokens: null, percent: null } });
   }
 
   /** What Claude has in its context, from the running program or from one started for this. */

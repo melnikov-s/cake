@@ -27,6 +27,9 @@ export interface FakeClaudeState {
   startsAfter?: number;
   /** How long it takes to count its context, in milliseconds. */
   countsAfter?: number;
+  /** Give the count only at the signal `count`, as it was when asked for, or refuse to count. Read
+   * again for every count. */
+  counts?: "late" | "never";
   /** Models that it offers besides its usual ones. */
   offers?: readonly {
     readonly value: string;
@@ -331,6 +334,8 @@ const seen = new Set<string>();
 let beginning: string | undefined;
 let cost = 0;
 let turns = 0;
+/** Whether the running turn reports what models used in this session. */
+let modelsUsed = true;
 const interruptedText = "[Request interrupted by user]";
 const lasts = state.cacheLasts ?? "1h";
 const cacheUsage = (written: number) => ({
@@ -997,10 +1002,27 @@ const scripts: Record<string, (turn: Turn) => Promise<void>> = {
     await say(text("Read."));
     usage = cacheUsage(200);
   },
+  /** No model answers in the turn itself, so its result reports no use of one. */
   async "/compact"() {
     compact("manual", 1200);
+    used = 400;
+    modelsUsed = false;
+  },
+  /** Compacts by itself, and works on until the signal `step`. */
+  async "Compact and go on"() {
+    void compactLater();
+    await signal("step");
+    used = 700;
+    await say(text("Done."));
   },
 };
+
+/** The host is still waiting for a count from before when it hears of the compaction. */
+async function compactLater() {
+  await signal("compact");
+  compact("auto", 1200);
+  used = 400;
+}
 
 function backgroundTasks(...types: string[]) {
   send({
@@ -1460,6 +1482,7 @@ async function run(message: Fields) {
 
 /** What Claude Code sends before anything else in a turn, also in one that it takes by itself. */
 function startTurn() {
+  modelsUsed = true;
   turns += 1;
   cost += 0.01;
   send({
@@ -1500,18 +1523,20 @@ function endTurn(extra: Fields) {
     stop_reason: null,
     total_cost_usd: cost,
     usage,
-    modelUsage: {
-      [model]: {
-        inputTokens: 100 * turns,
-        outputTokens: 20 * turns,
-        cacheReadInputTokens: 50 * turns,
-        cacheCreationInputTokens: 10 * turns,
-        webSearchRequests: 0,
-        costUSD: cost,
-        contextWindow: 200000,
-        maxOutputTokens: 32000,
-      },
-    },
+    modelUsage: !modelsUsed
+      ? {}
+      : {
+          [model]: {
+            inputTokens: 100 * turns,
+            outputTokens: 20 * turns,
+            cacheReadInputTokens: 50 * turns,
+            cacheCreationInputTokens: 10 * turns,
+            webSearchRequests: 0,
+            costUSD: cost,
+            contextWindow: 200000,
+            maxOutputTokens: 32000,
+          },
+        },
     permission_denials: [],
     queued_turn_count: queued.length,
     ...extra,
@@ -1652,7 +1677,12 @@ input.on("line", (line) => {
         get_context_usage: state.countsAfter,
       };
       const wait = delays[message.request.subtype] ?? 0;
-      const refused = state.silentAboutUse && message.request.subtype === "get_settings";
+      const counts =
+        message.request.subtype === "get_context_usage"
+          ? read(process.env.FAKE_CLAUDE_STATE).counts
+          : undefined;
+      const refused =
+        counts === "never" || (state.silentAboutUse && message.request.subtype === "get_settings");
       const answer = {
         type: "control_response",
         response: refused
@@ -1660,7 +1690,8 @@ input.on("line", (line) => {
           : { subtype: "success", request_id, response },
       };
       if (message.request.subtype === "apply_flag_settings" && state.ignoresSettings) return;
-      if (wait) setTimeout(() => send(answer), wait);
+      if (counts === "late") void signal("count").then(() => send(answer));
+      else if (wait) setTimeout(() => send(answer), wait);
       else send(answer);
       // At once, so that nothing which arrives after an interrupt can still affect the turn.
       if (message.request.subtype === "interrupt") {
