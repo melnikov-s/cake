@@ -1,6 +1,14 @@
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { it, expect } from "@effect/vitest";
-import { Effect, FileSystem, Layer } from "effect";
+import { Context, Effect, FiberMap, FileSystem, Layer, SubscriptionRef } from "effect";
+import { execFileSync } from "node:child_process";
+import { makeGitLive } from "../../../src/services/git/GitLive";
+import { makeWorktreeStorageLive } from "../../../src/services/storage/WorktreeStorageLive";
+import { WorktreeStorage } from "../../../src/services/storage/WorktreeStorage";
+import { ManagedWorktreesLive } from "../../../src/services/worktrees/ManagedWorktreesLive";
+import { ManagedWorktrees } from "../../../src/services/worktrees/ManagedWorktrees";
+import { WorktreeCommands } from "../../../src/services/worktrees/WorktreeCommands";
+import type { WorktreeLandingOperation } from "../../../src/contracts/worktrees/worktree-landing-data";
 import { CAKE_CHAT_TODO_SCOPE } from "../../../src/contracts/projects/project-todos";
 import {
   prepareOwnership,
@@ -14,7 +22,10 @@ import {
   SessionBindingStorage,
   makeSessionBindingStorageLive,
 } from "../../../src/services/storage/SessionBindingStorage";
-import { WorktreeLandingCoordinatorLive } from "../../../src/services/worktrees/WorktreeLandingCoordinator";
+import {
+  WorktreeLandingCoordinator,
+  WorktreeLandingCoordinatorLive,
+} from "../../../src/services/worktrees/WorktreeLandingCoordinator";
 import { fakeApplicationState } from "../../helpers/fakes/applicationState";
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
 import { fakeTaskInputStorage } from "../../helpers/fakes/taskInputStorage";
@@ -149,6 +160,128 @@ it.effect(
             }),
           ),
         ),
+      );
+    }).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer))),
+);
+
+it.effect.each(["failed", "acknowledged"])(
+  "hands off a dirty checkout after a %s pre-landing failure, retiring only orphan resolve intent",
+  (phase) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const project = root + "/project";
+      const checkout = root + "/checkout";
+      const git = (cwd: string, ...args: string[]) =>
+        execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" });
+      git(root, "init", "-b", "main", project);
+      git(project, "config", "user.name", "Test");
+      git(project, "config", "user.email", "test@example.com");
+      git(project, "commit", "--allow-empty", "-m", "base");
+      git(project, "worktree", "add", "-b", "task", checkout);
+      const file = checkout + "/dictation.md";
+      yield* fs.writeFileString(file, "committed");
+      git(checkout, "add", "dictation.md");
+      git(checkout, "commit", "-m", "work");
+      const head = git(checkout, "rev-parse", "HEAD");
+      yield* fs.writeFileString(file, "uncommitted repair");
+      const record = {
+        projectPath: project,
+        worktreePath: checkout,
+        branch: "task",
+        baseBranch: "main",
+        state: "active" as const,
+        createdAt: "",
+      };
+      const owner = {
+        ...source,
+        projectPath: project,
+        workingDirectory: checkout,
+        worktreeName: "task",
+      };
+      const storage = yield* Layer.build(makeWorktreeStorageLive(root + "/worktrees.json"));
+      yield* Context.get(storage, WorktreeStorage).save([{ ...record, resolveAfterLanding: true }]);
+      yield* Effect.gen(function* () {
+        const coordinator = yield* WorktreeLandingCoordinator;
+        const worktrees = yield* ManagedWorktrees;
+        const failed: WorktreeLandingOperation = {
+          sessionId,
+          operationId: "attempt",
+          workspacePath: checkout,
+          kind: "landing",
+          phase: "failed",
+          allowDirtyTarget: false,
+          resolveAfterLanding: true,
+        };
+        const set = (operation?: WorktreeLandingOperation) =>
+          SubscriptionRef.update(coordinator.state, (state) => ({
+            ...state,
+            operations: operation ? new Map([[checkout, operation]]) : new Map(),
+          }));
+        const refused = Effect.gen(function* () {
+          expect((yield* Effect.flip(prepareOwnership(owner, successor))).message).toMatch(
+            /worktree operation/,
+          );
+          expect((yield* worktrees.records())[0]?.resolveAfterLanding).toBe(true);
+        });
+        if (phase === "failed") {
+          for (const change of [
+            { phase: "committing" },
+            { sessionId: "other" },
+            { landedCommit: "landed" },
+            { resolutionError: "unresolved" },
+            { cancellationRequested: true },
+          ] as const) {
+            yield* set({ ...failed, ...change });
+            yield* refused;
+          }
+          yield* set(failed);
+          yield* FiberMap.run(coordinator.fibers, checkout, Effect.never);
+          yield* refused;
+          yield* FiberMap.remove(coordinator.fibers, checkout);
+          yield* worktrees.prepareLanding(checkout, "reserved");
+          yield* refused;
+          yield* worktrees.releaseLanding(checkout, "reserved");
+        }
+        yield* prepareOwnership(owner, successor);
+        const bindings = yield* SessionBindingStorage;
+        yield* bindings.bindUnique({
+          sessionId: successor,
+          handoffFrom: sessionId,
+          handoffPending: true,
+          nativeRef: "new",
+          integration: "scripted",
+          sessionDirectory: root,
+          workingDirectory: checkout,
+          createdAt: 1,
+        });
+        yield* finishOwnership(sessionId, successor);
+        expect((yield* bindings.get(successor))?.workingDirectory).toBe(checkout);
+        yield* Effect.flip(bindings.withAdmission(sessionId, "write", Effect.void));
+        yield* bindings.withAdmission(successor, "write", Effect.void);
+        expect(yield* (yield* WorktreeStorage).load()).toEqual([record]);
+        expect(git(checkout, "rev-parse", "HEAD")).toBe(head);
+        expect(git(checkout, "status", "--porcelain")).toBe(" M dictation.md\n");
+        expect(yield* fs.readFileString(file)).toBe("uncommitted repair");
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            ManagedWorktreesLive.pipe(
+              Layer.provide(
+                Layer.merge(
+                  makeGitLive(),
+                  Layer.succeed(WorktreeCommands, { run: () => Effect.die("unexpected command") }),
+                ),
+              ),
+            ),
+            WorktreeLandingCoordinatorLive,
+            makeSessionBindingStorageLive(root),
+            familyStorageHarness().layer,
+            fakeApplicationState(),
+            fakeTaskInputStorage(),
+          ),
+        ),
+        Effect.provide(storage),
       );
     }).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer))),
 );

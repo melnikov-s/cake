@@ -1,4 +1,5 @@
-import { Effect, Option, SubscriptionRef } from "effect";
+import { Effect, FiberMap, Option, SubscriptionRef } from "effect";
+import type { WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
 import {
   ProjectSessionError,
   type ProjectSessionSummary,
@@ -13,6 +14,70 @@ import { handoffOwner, handoffSession } from "../projects/projectTodos";
 
 const error = (message: string) => new ProjectSessionError({ operation: "handoff", message });
 const asError = Effect.mapError((cause: { readonly message: string }) => error(cause.message));
+
+const blocked = () =>
+  error("Finish or cancel the worktree operation before handing off an active checkout.");
+
+const pendingWork = (record: WorktreeRecord) =>
+  record.pendingStrategy ||
+  record.pendingLandingOperationId ||
+  record.pendingAutomaticLanding ||
+  record.pendingLandedSourceCommit ||
+  record.retiringSourceCommit ||
+  record.mergeBatch ||
+  (record.state && record.state !== "active");
+
+/** Merge-and-resolve records intent before asking the owner to commit. A failed turn
+ * can leave just that bit, even after acknowledgment or restart drops the operation.
+ * Serialize with landing admission; never cancel a worker or discard Git recovery state. */
+const retireOrphanResolve = Effect.fn("ProjectSessions.retireOrphanResolve")(function* (
+  { sessionId, workingDirectory, projectPath }: ProjectSessionSummary,
+  coordinator: WorktreeLandingCoordinator["Service"],
+) {
+  const worktrees = yield* ManagedWorktrees;
+  yield* SubscriptionRef.modifyEffect(coordinator.state, (state) =>
+    Effect.gen(function* () {
+      const operation = state.operations.get(workingDirectory);
+      if (
+        (operation &&
+          (operation.sessionId !== sessionId ||
+            operation.kind !== "landing" ||
+            operation.phase !== "failed" ||
+            operation.cancellationRequested ||
+            operation.landedCommit ||
+            operation.resolutionError ||
+            operation.resolvedSessionIds)) ||
+        (yield* FiberMap.has(coordinator.fibers, workingDirectory))
+      )
+        return yield* blocked();
+      const status = yield* worktrees.status(workingDirectory);
+      if (
+        !status ||
+        status.landingState ||
+        status.landingOperationId ||
+        status.merging ||
+        status.rebasing ||
+        status.squashMessageReady ||
+        status.merged ||
+        status.aheadCount === 0
+      )
+        return yield* blocked();
+      const { record } = status;
+      if (
+        record.projectPath !== projectPath ||
+        record.worktreePath !== workingDirectory ||
+        !record.resolveAfterLanding ||
+        pendingWork(record) ||
+        record.automaticLandingReceipt ||
+        record.landedSourceCommit ||
+        record.landedTargetCommit
+      )
+        return yield* blocked();
+      yield* worktrees.setResolveAfterLanding(workingDirectory, false);
+      return [undefined, state] as const;
+    }),
+  );
+});
 
 /** Called inside the source's exclusive handoff admission. Don't move an owner, release
  * a hold, or cancel a declaration until the successor binding has actually committed. */
@@ -68,18 +133,14 @@ export const prepareOwnership = Effect.fn("ProjectSessions.prepareOwnership")(fu
         !["complete", "failed", "landed"].includes(operation.phase))) ||
     (record && Option.isNone(coordinator)) ||
     (source.worktreeName && !record) ||
-    record?.pendingStrategy ||
-    record?.pendingLandingOperationId ||
-    record?.pendingAutomaticLanding ||
-    record?.pendingLandedSourceCommit ||
-    record?.resolveAfterLanding ||
-    record?.retiringSourceCommit ||
-    (record?.state && record.state !== "active")
+    (record && pendingWork(record)) ||
+    (Option.isSome(coordinator) &&
+      (yield* FiberMap.has(coordinator.value.fibers, workingDirectory)))
   )
-    return yield* error(
-      "Finish or cancel the worktree operation before handing off an active checkout.",
-    );
+    return yield* blocked();
   yield* handoffOwner(sessionId);
+  if (record?.resolveAfterLanding && Option.isSome(coordinator))
+    yield* retireOrphanResolve(source, coordinator.value);
   yield* inheritTaskInputProtection(sessionId, successorId);
 }, asError);
 
