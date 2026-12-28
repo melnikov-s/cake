@@ -75,6 +75,8 @@ export interface SharedRuntime {
 
 class RuntimeKey implements Equal.Equal {
   readonly fingerprint: string;
+  /** False while this acquisition has only joined a start that another one made. */
+  started = false;
   constructor(
     readonly target: string,
     readonly options: CakeSessionRuntimeAcquireOptions,
@@ -207,6 +209,7 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
     // the fingerprint below rejects conflicting runtime-defining options.
     const runtimes = yield* RcMap.make({
       lookup: Effect.fn("CakeSessionRuntimes.createShared")(function* (key: RuntimeKey) {
+        key.started = true;
         let revision = catalogRevision;
         const shared = yield* Effect.acquireRelease(
           Effect.gen(function* () {
@@ -415,19 +418,30 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
       const ownerScope = yield* Effect.scope;
       const shared = yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          // Retain through a private lease Scope until the options have been
-          // checked. A rejected acquisition must not leave a reference in the
-          // caller's longer-lived Scope.
-          const leaseScope = yield* Scope.make();
-          const retained = yield* restore(
-            RcMap.get(runtimes, key).pipe(
-              Effect.provideService(Scope.Scope, leaseScope),
-              sessionError("acquire"),
-            ),
-          ).pipe(
-            Effect.onExit((exit) =>
-              Exit.isFailure(exit) ? Scope.close(leaseScope, Exit.void) : Effect.void,
-            ),
+          const lease = Effect.gen(function* () {
+            // Retain through a private lease Scope until the options have been
+            // checked. A rejected acquisition must not leave a reference in the
+            // caller's longer-lived Scope.
+            const leaseScope = yield* Scope.make();
+            const retained = yield* restore(
+              RcMap.get(runtimes, key).pipe(
+                Effect.provideService(Scope.Scope, leaseScope),
+                sessionError("acquire"),
+              ),
+            ).pipe(
+              Effect.onExit((exit) =>
+                Exit.isFailure(exit) ? Scope.close(leaseScope, Exit.void) : Effect.void,
+              ),
+            );
+            return { leaseScope, retained };
+          });
+          // A model the user chose can repair a session whose saved one is unavailable. The start
+          // it joined may have failed on that saved model, so then it starts the session itself.
+          const { leaseScope, retained } = yield* lease.pipe(
+            Effect.tapError(() => Effect.yieldNow),
+            Effect.retry({
+              while: () => options.runtime.initialConfiguration !== undefined && !key.started,
+            }),
           );
           if (retained.fingerprint !== key.fingerprint) {
             yield* Scope.close(leaseScope, Exit.void);

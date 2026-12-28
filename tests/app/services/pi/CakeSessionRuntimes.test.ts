@@ -89,6 +89,53 @@ const adapter = (
 });
 
 describe("CakeSessionRuntimes", () => {
+  it.effect("starts with the model the user chose when a start on the saved one fails first", () =>
+    Effect.gen(function* () {
+      const starts: (string | undefined)[] = [];
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const context = yield* Layer.build(
+        makeCakeSessionRuntimesLayer({
+          ...adapter(yield* Ref.make(0), yield* Ref.make(0)),
+          createRuntime: (runtimeOptions) =>
+            Effect.gen(function* () {
+              const modelId = runtimeOptions.initialConfiguration?.modelId;
+              starts.push(modelId);
+              if (modelId) return fakeRuntime(runtimeOptions, () => undefined);
+              yield* Deferred.succeed(entered, undefined);
+              yield* Deferred.await(release);
+              return yield* Effect.fail(new Error("The saved model is unavailable"));
+            }),
+        }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer())),
+      );
+      const sessions = Context.get(context, CakeSessionRuntimes);
+      const base = options();
+      // The page keeps trying to open the session while the user chooses another model.
+      const saved = yield* sessions.acquire(base).pipe(Effect.exit, Effect.forkScoped);
+      yield* Deferred.await(entered);
+      const chosen = yield* sessions
+        .acquire({
+          ...base,
+          runtime: {
+            ...base.runtime,
+            initialConfiguration: {
+              provider: "fixture",
+              modelId: "available",
+              thinkingLevel: "off",
+              fastMode: false,
+            },
+          },
+        })
+        .pipe(Effect.forkScoped);
+      for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow;
+      assert.deepEqual(starts, [undefined]);
+      yield* Deferred.succeed(release, undefined);
+      assert.equal((yield* Fiber.join(saved))._tag, "Failure");
+      assert.equal((yield* Fiber.join(chosen)).profile, "ProjectSession");
+      assert.deepEqual(starts, [undefined, "available"]);
+    }),
+  );
+
   it.effect(
     "keeps a hidden turn live without reading or delivering its transcript, then catches up from Pi",
     () =>
