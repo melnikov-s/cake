@@ -462,6 +462,8 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       updateAnnotation: (id, update) =>
         this.composerStore.draftStore.annotationDraft.update(id, update),
       removeAnnotation: (id) => this.composerStore.draftStore.annotationDraft.remove(id),
+      sendAnnotation: (annotation, selectedTodoId) =>
+        void this.composerStore.sendAnnotation(annotation, selectedTodoId),
       suggestFiles: capabilities.suggestFiles,
       focusRequestRevision: () => this.composerStore.draftStore.focusRequestRevision,
       focusRequestIsExplicit: () => this.composerStore.draftStore.focusRequestIsExplicit,

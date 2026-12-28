@@ -20,6 +20,7 @@ import type { DictationSubmission } from "./DictationStore";
 import { MessageReferencePreviewStore } from "./MessageReferencePreviewStore";
 import { incomingMessageReferences } from "../lib/incoming-message-references";
 import { messageReplyContext } from "../lib/message-reply-context";
+import { annotationsOn, readAnswerTags } from "../lib/message-answers";
 import {
   messageReplyAttachmentName,
   messageReplyQuote,
@@ -194,6 +195,8 @@ export interface ChatStoreProps {
   addAnnotation?(annotation: Omit<Annotation, "id">): void | boolean;
   updateAnnotation?(id: string, update: Partial<Omit<Annotation, "id">>): void;
   removeAnnotation?(id: string): void;
+  /** Sends one annotation as its own message and leaves the draft alone. */
+  sendAnnotation?(annotation: Omit<Annotation, "id">, selectedTodoId?: string): void;
   suggestFiles?(prefix: string): Promise<ReadonlyArray<FileSuggestion>>;
   focusRequestRevision?(): number;
   focusRequestIsExplicit?(): boolean;
@@ -632,9 +635,69 @@ export class ChatStore extends Store<ChatStoreProps> {
     );
     this.addReplyContext(
       messageReplyAttachmentName,
-      messageReplyQuote(entryId, quoted.map((part) => part.text).join("\n\n")),
+      messageReplyQuote(entryId, quoted.map((part) => readAnswerTags(part.text).text).join("\n\n")),
       quoted.find((part) => part.taskTodoId)?.taskTodoId ?? undefined,
     );
+  }
+
+  /** The answers an agent's message offers, on its last text. An annotation on the message with
+   * other words than an answer has replied to it, which ends the offer. */
+  answersFor(part: Extract<UiPart, { kind: "text" }>) {
+    if (!part.entryId || part.status === "streaming" || !this.canAnnotate) return;
+    const offered = this.answersIn(part.entryId);
+    if (!offered || offered.partId !== part.id) return;
+    const comments = annotationsOn(part.entryId, this.sentAnnotations).map((item) => item.comment);
+    const { labels } = offered.answers;
+    if (comments.some((comment) => !comment || !labels.includes(comment))) return;
+    return { labels, chosen: comments[0], disabled: Boolean(this.props.submitProblem?.()) };
+  }
+
+  /** The offered answer that a sent message consists of. */
+  chosenAnswer(annotations: readonly Annotation[]) {
+    const [annotation] = annotations;
+    if (annotations.length !== 1 || !annotation?.entryId || !annotation.comment) return;
+    return this.answersIn(annotation.entryId)?.answers.labels.includes(annotation.comment)
+      ? { entryId: annotation.entryId, question: annotation.selectedText, text: annotation.comment }
+      : undefined;
+  }
+
+  /** Sends an offered answer like an annotation on the question. */
+  answer(part: Extract<UiPart, { kind: "text" }>, label: string) {
+    const offered = this.answersFor(part);
+    if (!offered || offered.disabled || offered.chosen || !part.entryId) return;
+    const question = this.answersIn(part.entryId)?.answers.question;
+    if (!question) return;
+    this.transcriptInteraction.noteSentMessage();
+    SentMessageContext.consume(this)?.(this.id);
+    this.props.sendAnnotation?.(
+      { messageId: part.id, entryId: part.entryId, ...question, comment: label },
+      this.props.selectedTodoId?.(),
+    );
+  }
+
+  private answersIn(entryId: string) {
+    const parts = this.transcriptParts.filter(
+      (part) =>
+        part.kind === "text" &&
+        part.role === "assistant" &&
+        part.entryId === entryId &&
+        !part.crossSession &&
+        !part.agentSource &&
+        !part.subagentReport,
+    );
+    const { answers } = readAnswerTags(
+      parts.map((part) => (part.kind === "text" ? part.text : "")).join("\n\n"),
+    );
+    const partId = parts.at(-1)?.id;
+    return answers && partId ? { partId, answers } : undefined;
+  }
+
+  @computed
+  private get sentAnnotations() {
+    return [
+      ...new Set([...this.parts, ...this.transcriptParts]),
+      ...this.queuedPrompts.flatMap((prompt) => prompt.attachments),
+    ].filter((item) => item.kind === "annotation");
   }
 
   /** Only reply references need the start of the vaulted quote before activation. */

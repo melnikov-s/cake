@@ -40,6 +40,8 @@ export const phoneScreensScenario = {
     "session-report",
     "message-links",
     "message-links-hover",
+    "answers",
+    "answers-sent",
     "work-log",
     "navigation",
     "sessions",
@@ -63,6 +65,7 @@ export const phoneScreensScenario = {
 const projectName = "orchard-web";
 const sessionTitle = "Speed up the checkout page";
 const linksTitle = "Which session does the ranking change belong to?";
+const answersTitle = "Skip products without a price in the export";
 const rankingTitle = "Recommend work that only waits for the user first";
 const longTitle =
   "Keep the merge queue’s place for a session while its checks run again after a rebase on the newest main branch";
@@ -187,6 +190,13 @@ export async function seedPhoneScreens(paths: { cakeHome: string; project: strin
     asked("Please take this one.", 1),
     replied("It is ready for your review. All checks pass.", 2),
   ];
+  session(answersTitle, [
+    asked("Why did the export fail last night?", 1),
+    replied(
+      "The export stops at the first row without a price. I can skip those rows and list them at the end. Should I build that? <cake-action>Build the export fix</cake-action> <cake-action>Show me an example first</cake-action>\n\nThe failed file is still there, and nobody has to export again before Monday.",
+      2,
+    ),
+  ]);
   const ranking = `cake://session/${session(rankingTitle, short)}`;
   const long = `cake://session/${session(longTitle, short)}`;
   const linksId = session(linksTitle, [
@@ -448,6 +458,17 @@ export async function preparePhoneScreen(page: Page, state: string) {
     if (state === "message-links-hover") {
       await link.hover();
       await expect(page.getByRole("tooltip")).toBeVisible();
+    }
+  } else if (state === "answers" || state === "answers-sent") {
+    await openProjectChat();
+    await openWorkspace(/^Project Sessions,/);
+    await workspace.locator(".session-item").filter({ hasText: answersTitle }).first().click();
+    const answer = page.getByRole("button", { name: "Build the export fix", exact: true });
+    await expect(answer).toBeVisible();
+    await expect(composer).toBeVisible();
+    if (state === "answers-sent") {
+      await answer.click();
+      await expect(page.getByRole("link", { name: /^Go to the question/ })).toBeVisible();
     }
   } else if (state === "work-log") {
     await openSession();

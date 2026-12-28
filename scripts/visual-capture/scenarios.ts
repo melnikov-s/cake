@@ -12,6 +12,7 @@ import { createTodoResponseFocusScenario } from "./todo-response-focus";
 import { createTodoFocusDescriptionScenario } from "./todo-focus-description";
 import { createTodoInlineLabelsScenario } from "./todo-inline-labels";
 import { createTodoLinksScenario } from "./todo-links";
+import { createAnswerButtonsScenario } from "./answer-buttons";
 import { createTodoResolvedSessionScenario } from "./todo-resolved-session";
 import { createServer } from "node:net";
 import { sideChatTabsScenario } from "./side-chat-tabs";
@@ -11067,6 +11068,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
     region: (page) => page.locator("body"),
   },
   createTopicHeadingsScenario(assistantMarkdownCode.seed, openSeededProjectChat),
+  createAnswerButtonsScenario(assistantMarkdownCode, openSeededProjectChat),
   createScrollNavigatorStatesScenario(assistantMarkdownCode, openSeededProjectChat),
   queuedPromptsScenario,
   queuedAttentionScenario,

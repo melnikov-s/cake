@@ -20,11 +20,13 @@ import { splitComposerReferences } from "../../contracts/conversations/composer-
 import { isStandaloneDiagram, Markdown } from "@/components/ai-elements/markdown";
 import { cakeHotkeyEventName } from "@/lib/hotkeys";
 import { cn } from "@/lib/utils";
+import { readAnswerTags } from "@/lib/message-answers";
 import { rangeAtOffsets, useMessageHighlights } from "@/lib/message-highlights";
 import { Message, MessageContent, MessageLabel } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
 import { FullscreenMessage } from "@/components/fullscreen-message";
 import { SessionMessage } from "@/components/session-message";
+import { MessageAnswerButtons } from "./message-answer-buttons";
 import { ReportMessageBody } from "./report-message-body";
 import { IconButton } from "@/components/ui/icon-button";
 import {
@@ -572,8 +574,15 @@ export const AssistantTextMessage = observer(function AssistantTextMessage({
   const presentation = part.crossSession
     ? crossSessionPresentation(part.text, part.crossSession)
     : undefined;
-  const copyText = presentation?.body ?? part.text;
-  const displayText = behavior.assistantDisplayText?.(part.id);
+  const ownMessage =
+    part.role === "assistant" && !part.crossSession && !part.agentSource && !part.subagentReport;
+  const ownText = useMemo(
+    () => (ownMessage ? readAnswerTags(part.text, part.status === "streaming").text : part.text),
+    [ownMessage, part.text, part.status],
+  );
+  const answers = behavior.store.answersFor(part);
+  const copyText = presentation?.body ?? ownText;
+  const displayText = behavior.assistantDisplayText?.(part.id) ?? ownText;
   const sources = part.crossSession
     ? behavior.store.messageSources.filter((source) => source.props.partId === part.id)
     : [];
@@ -682,7 +691,7 @@ export const AssistantTextMessage = observer(function AssistantTextMessage({
   return (
     <ChatTextMessage
       ref={messageRef}
-      part={displayText === undefined ? part : { ...part, text: displayText }}
+      part={displayText === part.text ? part : { ...part, text: displayText }}
       contentRef={contentRef}
       senderLabel={part.sender && behavior.store.senderLabel(part.sender)}
       onReply={behavior.onReplyToMessage}
@@ -740,6 +749,12 @@ export const AssistantTextMessage = observer(function AssistantTextMessage({
         ) : undefined
       }
     >
+      {answers && (
+        <MessageAnswerButtons
+          {...answers}
+          onAnswer={(label) => behavior.store.answer(part, label)}
+        />
+      )}
       {commentThreads.map(
         (thread, index) =>
           markerPositions[thread.id] && (
@@ -813,7 +828,7 @@ export const AssistantTextMessage = observer(function AssistantTextMessage({
       {fullscreen && (
         <FullscreenMessage
           title="Cake"
-          text={part.text}
+          text={ownText}
           markdown
           streaming={part.status === "streaming"}
           partId={part.id}

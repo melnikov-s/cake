@@ -1,9 +1,14 @@
 import { Store, child, computed, createStore } from "r-state-tree";
-import type { Attachment, UiPart } from "../../contracts/conversations/session-contract";
+import type {
+  Annotation,
+  Attachment,
+  UiPart,
+} from "../../contracts/conversations/session-contract";
 import { canCleanUp } from "../../contracts/conversations/message-cleanup";
 import { mapComments, messageComments } from "../../contracts/conversations/original-input";
 import { parseBuiltinCommand } from "../../contracts/conversations/session-contract";
 import { toolPruneUnsupportedMessage } from "../../contracts/project-sessions/session-compaction";
+import { createAnnotation } from "../../utils/annotations";
 import { shouldRenderMarkdown } from "../../utils/markdown";
 import type { StoreEvent } from "../events/StoreEvent";
 import { describeError } from "../lib/error-details";
@@ -167,6 +172,25 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
       onSubmitted?.();
       return delivery;
     }
+  }
+
+  /** A failure is only reported: the message still offers the answer, and the draft is not touched. */
+  sendAnnotation(annotation: Omit<Annotation, "id">, selectedTodoId?: string) {
+    return this.deliveryStore.send(
+      "",
+      [
+        {
+          kind: "annotation",
+          annotations: [createAnnotation(crypto.randomUUID(), annotation)],
+        },
+      ],
+      "prompt",
+      false,
+      false,
+      true,
+      undefined,
+      selectedTodoId,
+    );
   }
 
   /** Undefined for a message that has nothing to clean up. */

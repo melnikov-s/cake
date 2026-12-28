@@ -170,6 +170,10 @@ source link on each range. All messages returns to that chat's own transcript.
 Explicit original links may contribute exact history, never nearby turns or a whole
 chat. Shared agent recall reads the same authorized dialogue as quoted evidence;
 it does not import a transcript or grant access to other chats.
+An agent can offer one to four answers to a decision. They are small outline `Button`s in one row
+under the whole message, wherever the agent wrote them. A click sends the label as an annotation on
+the question. The chosen button keeps a check, the others can no longer be clicked, and the sent
+message shows the question above the answer. The row does not expire with newer messages.
 A genuine subject change starts a topic whether or not it has a linked to-do.
 Follow-ups stay under the same heading. A heading is a short summary, never the
 message's own words: until there is one, show "New message", "Untitled topic" or, for

@@ -10,6 +10,7 @@ import { ShellCommand } from "@/components/ai-elements/shell-command";
 import { Tool } from "@/components/ai-elements/tool";
 import { WorkLogRunTimer } from "./work-log-run-timer";
 import { SentAnnotations } from "./sent-annotations";
+import { AnsweredQuestion } from "./answered-question";
 import { Badge } from "@/components/ui/badge";
 import { AttachmentReference } from "./ui/attachment-reference";
 import { IconButton } from "@/components/ui/icon-button";
@@ -167,6 +168,12 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
       />
     );
   }
+  const answer =
+    part.kind === "text" && part.role === "user" && !part.text.trim() && userContent?.length === 1
+      ? behavior.store.chosenAnswer(
+          userContent.flatMap((item) => (item.kind === "annotation" ? item.annotations : [])),
+        )
+      : undefined;
   if (part.kind === "text")
     return part.role === "assistant" || part.crossSession ? (
       <AssistantTextMessage part={part} behavior={behavior} />
@@ -174,6 +181,7 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
       <ChatTextMessage
         part={{
           ...part,
+          text: answer?.text ?? part.text,
           renderAs: userMessageDisplaysAsMarkdown ? "markdown" : undefined,
         }}
         senderLabel={part.sender && behavior.store.senderLabel(part.sender)}
@@ -181,13 +189,17 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
         onReply={behavior.onReplyToMessage}
         onOpenSourceLocation={behavior.openSourceLocation}
         beforeContent={
-          userContent?.length ? (
+          answer ? (
+            <AnsweredQuestion {...answer} sessionId={behavior.messageReferenceSessionId} />
+          ) : userContent?.length ? (
             <UserMessageContent parts={userContent} behavior={behavior} />
           ) : undefined
         }
         messageActions={
           <>
-            {part.text.trim() && <CopyButton getText={async () => part.text} />}
+            {(answer?.text ?? part.text.trim()) && (
+              <CopyButton getText={async () => answer?.text ?? part.text} />
+            )}
             {part.original && <OriginalMessage original={part.original} />}
             {part.entryId &&
               behavior.store.nativeControls &&
