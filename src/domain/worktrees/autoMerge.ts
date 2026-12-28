@@ -19,11 +19,13 @@ import {
   finish,
   matchesOperation,
   operationIdOf,
+  resolvedMessage,
   settleMerged,
   workIn,
 } from "./autoMergeSettlement";
 import * as landings from "./worktreeLandings";
 import * as worktreeLifecycle from "./worktreeLifecycle";
+import { isWorkingOn } from "./mergeQueue";
 import { joinsMergeQueue } from "./mergeQueuePolicy";
 
 const emptyRequests: ReadonlyArray<AutoMergeRequest> = [];
@@ -157,9 +159,7 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
             request,
             resolved ? "landed" : "failed",
             resolved
-              ? operation.cleanupFailures?.length
-                ? `Auto-merged and resolved; cleanup needs attention: ${operation.cleanupFailures.map((failure) => failure.message).join("; ")}`
-                : "Auto-merged and resolved"
+              ? resolvedMessage(operation)
               : `Merged, but session resolution was not confirmed${operation.resolutionError ? `: ${operation.resolutionError}` : ""}`,
           );
         } else if (
@@ -175,6 +175,9 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
         }
         continue;
       }
+      // Resolving withdraws the declaration before the worktree is recorded as resolved. The queue
+      // settles what it merged, so that moment is not a missing resolution.
+      if (request.queuedAt !== undefined && (yield* isWorkingOn(request))) continue;
       if (!(yield* settleMerged(request)) && request.state === "landing")
         yield* finish(
           request,

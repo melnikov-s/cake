@@ -4,14 +4,19 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { Effect, Layer, Stream, SubscriptionRef } from "effect";
+import { Deferred, Effect, Fiber, FiberMap, Layer, Stream, SubscriptionRef } from "effect";
 import { expect, it } from "vitest";
-import { defaultApplicationState } from "../../src/contracts/application/application-data";
+import {
+  defaultApplicationState,
+  defaultProjectSettings,
+} from "../../src/contracts/application/application-data";
 import { encodeCrossSessionMessage } from "../../src/contracts/conversations/cross-session-message";
+import { ManagedWorktreeError } from "../../src/contracts/worktrees/managed-worktrees-errors";
 import { projectChatSessionId } from "../../src/domain/cake-chats/cakeChatLocations";
 import { makeTurnLifecycle } from "../../src/domain/project-sessions/projectSessionTurnLifecycle";
 import { runPass } from "../../src/domain/worktrees/autoMerge";
 import { initialize, report } from "../../src/domain/worktrees/autoMergeReadiness";
+import * as mergeQueue from "../../src/domain/worktrees/mergeQueue";
 import { WorktreeLandingCompletionLive } from "../../src/layers/WorktreeLandingCompletionLive";
 import { BootstrapLive } from "../../src/main/BootstrapLive";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
@@ -46,6 +51,10 @@ it.each([
   "family root",
   "undelivered child outcome",
   "executing child",
+  "merge queue",
+  "merge queue, executing child",
+  "merge queue, archive fails",
+  "merge queue, checkout stays",
 ] as const)(
   "lands a validated direct delegation and resolves without a report receipt, parking pending outcomes, unless work is executing (%s)",
   { timeout: 20_000 },
@@ -61,6 +70,10 @@ it.each([
     const engine = makeTestWorktreeService(join(temp, "worktrees.json"));
     const git = (cwd: string, ...args: string[]) => exec("git", args, { cwd });
     const restarted = scenario === "fresh turn after restart";
+    const queued = scenario.startsWith("merge queue");
+    const executingChild = scenario.endsWith("executing child");
+    const archiveFails = scenario.endsWith("archive fails");
+    const checkoutStays = scenario.endsWith("checkout stays");
     const turnId = restarted ? "00000000-0000-4000-8000-000000000002" : sessionId;
     try {
       await mkdir(root);
@@ -98,6 +111,15 @@ it.each([
             addedAt: createdAt,
             lastOpenedAt: createdAt,
             autoMergeEnabled: true,
+            ...(queued
+              ? {
+                  settings: {
+                    ...defaultProjectSettings(),
+                    mergeCheckCommand: "node --test feature.test.mjs",
+                    mergeBatchMinutes: 0,
+                  },
+                }
+              : null),
           },
         ],
       };
@@ -116,7 +138,7 @@ it.each([
           executingTurnIds: () => Effect.succeed([turnId]),
           // No live runtime holds queued input here, so Resolve only commits its archive fence.
           prepareResolution: () =>
-            scenario === "executing child"
+            executingChild
               ? Effect.fail(
                   new SessionRuntimeError({
                     operation: "prepareResolution",
@@ -124,7 +146,21 @@ it.each([
                     message: "Session child: work is still active.",
                   }),
                 )
-              : Effect.succeed({ withdraw: (authorize) => authorize }),
+              : Effect.succeed({
+                  withdraw: (authorize) =>
+                    archiveFails
+                      ? authorize.pipe(
+                          Effect.andThen(
+                            Effect.fail(
+                              new SessionRuntimeError({
+                                operation: "prepareResolution",
+                                message: "The archive is unavailable.",
+                              }),
+                            ),
+                          ),
+                        )
+                      : authorize,
+                }),
           activeWorkingDirectories: () => Effect.sync(() => (active ? [worktreePath] : [])),
           sessionIds: (query) =>
             query.workingDirectory === worktreePath &&
@@ -162,8 +198,29 @@ it.each([
       await engine.run(
         Effect.gen(function* () {
           const worktrees = yield* ManagedWorktrees;
+          // The declaration is withdrawn by now, and the worktree is not recorded as resolved yet.
+          const resolving = yield* Deferred.make<void>();
+          const finishResolving = yield* Deferred.make<void>();
           const completion = WorktreeLandingCompletionLive.pipe(
-            Layer.provide(Layer.succeed(ManagedWorktrees, worktrees)),
+            Layer.provide(
+              Layer.succeed(ManagedWorktrees, {
+                ...worktrees,
+                cleanupResolved: (path, options) =>
+                  Deferred.succeed(resolving, undefined).pipe(
+                    Effect.andThen(Deferred.await(finishResolving)),
+                    Effect.andThen(
+                      checkoutStays
+                        ? Effect.fail(
+                            new ManagedWorktreeError({
+                              operation: "cleanupResolved",
+                              message: "The checkout is in use.",
+                            }),
+                          )
+                        : worktrees.cleanupResolved(path, options),
+                    ),
+                  ),
+              }),
+            ),
             Layer.provideMerge(dependencies),
           );
           yield* Effect.gen(function* () {
@@ -287,28 +344,42 @@ it.each([
             });
             expect((yield* SubscriptionRef.get(coordinator.state)).operations.size).toBe(0);
             active = false;
-            yield* runPass();
-            yield* SubscriptionRef.changes(coordinator.state).pipe(
-              Stream.filter((state) =>
-                ["landed", "failed"].includes(state.operations.get(worktreePath)?.phase ?? ""),
-              ),
-              Stream.runHead,
-            );
-            yield* runPass();
-            const result = yield* families.state();
+            const pass = runPass().pipe(Effect.andThen(mergeQueue.runPass()));
+            yield* pass;
             // Only executing work vetoes the archive (docs/architecture/session-family-contract.md).
-            const blocked = scenario === "executing child";
+            const blocked = executingChild || archiveFails;
+            if (!blocked) {
+              yield* Deferred.await(resolving);
+              expect((yield* families.state()).autoMergeRequests?.at(-1)).toMatchObject({
+                state: "canceled",
+                message: "Session resolved",
+              });
+              // The app's scheduler goes on meanwhile. A direct merge makes it wait.
+              const meanwhile = yield* Effect.forkChild(pass);
+              yield* Fiber.join(meanwhile).pipe(Effect.timeoutOption("300 millis"));
+              expect((yield* families.state()).autoMergeRequests?.at(-1)?.outcome).toBeUndefined();
+              yield* Deferred.succeed(finishResolving, undefined);
+              yield* Fiber.join(meanwhile);
+            }
+            yield* FiberMap.awaitEmpty(coordinator.fibers);
+            yield* pass;
+            const result = yield* families.state();
             expect(result.autoMergeRequests?.at(-1)).toMatchObject({
               state: blocked ? "failed" : "landed",
               outcome: { merged: true, resolutionSucceeded: !blocked, landedCommit: commit },
             });
             if (blocked)
               expect(result.autoMergeRequests?.at(-1)?.outcome?.message).toContain(
-                "work is still active",
+                archiveFails ? "The archive is unavailable." : "work is still active",
+              );
+            if (checkoutStays)
+              expect(result.autoMergeRequests?.at(-1)?.message).toMatch(
+                /^Auto-merged and resolved; cleanup needs attention: .*The checkout is in use\./,
               );
             // Resolve parks unreported outcomes as evidence that can no longer be delivered.
-            const saved = blocked ? result.turns : (result.retainedResolution?.turns ?? []);
-            if (!blocked) expect(result.turns).toEqual([]);
+            const parked = !executingChild;
+            const saved = parked ? (result.retainedResolution?.turns ?? []) : result.turns;
+            if (parked) expect(result.turns).toEqual([]);
             expect(saved.map((turn) => turn.turnId).sort()).toEqual(
               scenario === "undelivered child outcome" ? [turnId, "child-turn"].sort() : [turnId],
             );

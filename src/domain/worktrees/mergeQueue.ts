@@ -665,6 +665,16 @@ export const repositoryOf = Effect.fn("MergeQueue.repositoryOf")(function* (proj
     .repositoryIdentity(projectPath)
     .pipe(Effect.orElseSucceed(() => projectPath));
 });
+const workerKey = (repository: string) => `merge-queue:${repository}`;
+/** Whether the queue is at work in this declaration's repository, and may be settling it. */
+export const isWorkingOn = Effect.fn("MergeQueue.isWorkingOn")(function* (
+  request: AutoMergeRequest,
+) {
+  return yield* FiberMap.has(
+    (yield* WorktreeLandingCoordinator).fibers,
+    workerKey(yield* repositoryOf(request.projectPath ?? request.workspacePath)),
+  );
+});
 const batchRecordsOf = Effect.fn("MergeQueue.batchRecordsOf")(function* (repository: string) {
   const records = (yield* (yield* ManagedWorktrees).records()).filter((item) => item.mergeBatch);
   return yield* Effect.filter(records, (record) =>
@@ -803,7 +813,7 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
   const now = yield* Clock.currentTimeMillis;
   const queues: MergeQueue[] = [];
   for (const [repository, unordered] of repositories) {
-    const key = `merge-queue:${repository}`;
+    const key = workerKey(repository);
     const batch = (yield* SubscriptionRef.get(coordinator.state)).mergeBatches?.get(repository);
     const active = yield* FiberMap.has(coordinator.fibers, key);
     const queued = inJoinOrder(unordered);

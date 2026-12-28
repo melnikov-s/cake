@@ -64,6 +64,13 @@ const readReceipt = Effect.fn("AutoMerge.readReceipt")(function* (request: AutoM
   return { record, receipt, landedCommit };
 });
 
+export const resolvedMessage = (
+  operation: Pick<WorktreeLandingOperation, "cleanupFailures"> | undefined,
+) =>
+  operation?.cleanupFailures?.length
+    ? `Auto-merged and resolved; cleanup needs attention: ${operation.cleanupFailures.map((failure) => failure.message).join("; ")}`
+    : "Auto-merged and resolved";
+
 const uncheckedNote = (request: AutoMergeRequest, landedCommit: string) =>
   request.queuedAt === undefined ? landings.uncheckedRebaseNote(request.commit, landedCommit) : "";
 
@@ -157,19 +164,31 @@ export const settleMerged = Effect.fn("AutoMerge.settleMerged")(function* (
         automaticOperationId: receipt.operationId,
       })
       .pipe(Effect.result);
+    // Resolving withdraws the declaration, so the one from before is out of date.
+    const latest =
+      (yield* (yield* SessionFamilyStorage).state()).autoMergeRequests?.find(
+        (item) => item.id === request.id && item.attempt === request.attempt,
+      ) ?? request;
     if (recovered._tag === "Failure")
       yield* finish(
-        request,
+        latest,
         "failed",
         `Merged; resolution recovery failed: ${recovered.failure.message}`,
       );
     else {
       const after = yield* readReceipt(request);
-      const resolved = after.receipt && after.record?.state === "resolved";
+      const { operation } = recovered.success;
+      // A checkout that could not be removed keeps its record open, although its session is
+      // resolved. Only a completed resolution clears the intent.
+      const resolved =
+        after.receipt &&
+        (after.record.state === "resolved" ||
+          (!after.record.resolveAfterLanding &&
+            operation?.resolvedSessionIds?.includes(request.sessionId)));
       yield* finish(
-        request,
+        latest,
         resolved ? "landed" : "failed",
-        resolved ? "Auto-merged and resolved" : "Merged; resolution could not be confirmed",
+        resolved ? resolvedMessage(operation) : "Merged; resolution could not be confirmed",
       );
     }
   } else yield* finish(request, "failed", "Merged, but session resolution was not confirmed");
