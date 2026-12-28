@@ -36,14 +36,14 @@ interface Conversation {
 }
 
 /** Before a worker has a session, only its handle says that it is about to run. */
-const workerActive = ({ status }: SubagentHandleState) =>
+export const workerActive = ({ status }: SubagentHandleState) =>
   status === "queued" || status === "running";
 
 /**
  * The one definition of work in progress. Every kind of agent work opens a session, so a new kind
  * counts without being named here.
  */
-const workingSessions = Effect.fn("Projects.workingSessions")(function* () {
+export const workingSessions = Effect.fn("Projects.workingSessions")(function* () {
   const { handles } = yield* SubscriptionRef.get((yield* SubagentCoordinator).state);
   const live = yield* (yield* CakeSessionRuntimes).liveSessions();
   const waits = yield* (yield* RendererRequestCoordinator).pendingUserInputs();

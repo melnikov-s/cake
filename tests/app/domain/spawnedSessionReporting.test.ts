@@ -1013,6 +1013,8 @@ it.effect(
             { requester: { ...source, sessionId: CAKE_CHAT_SESSION_ID } },
             { purpose: "user" as const },
             { resultDelivery: "ignore" as const },
+            // Project Chat has the next step, so the result must wake it.
+            { resultDelivery: "notification" as const },
             { worktreeName: undefined },
           ]) {
             const error = yield* createPrompted({
@@ -1034,7 +1036,7 @@ it.effect(
     }),
 );
 
-it.effect.each(["notification", "reply", "blocked", "human request", "human review"] as const)(
+it.effect.each(["default", "reply", "blocked", "human request", "human review"] as const)(
   "routes a managed Project Chat review through real launch, settlement and recovery: %s",
   (scenario) =>
     Effect.gen(function* () {
@@ -1049,7 +1051,6 @@ it.effect.each(["notification", "reply", "blocked", "human request", "human revi
       const owner = projectChatSessionId(record.projectPath);
       const held = scenario !== "human review";
       const attention = scenario === "human request";
-      const resultDelivery = scenario === "reply" ? "reply" : "notification";
       yield* f.run(
         Effect.gen(function* () {
           yield* setEnabled(record.projectPath, true);
@@ -1075,7 +1076,9 @@ it.effect.each(["notification", "reply", "blocked", "human request", "human revi
                     "Hold automatic landing; do not declare readiness. Independent review required first.",
                   ...(held ? { landingHold: "agent-review" } : null),
                   todoId: todo.id,
-                  resultDelivery,
+                  ...(scenario === "default"
+                    ? null
+                    : { resultDelivery: held ? "reply" : "notification" }),
                 },
               },
               new AbortController().signal,
@@ -1123,7 +1126,8 @@ it.effect.each(["notification", "reply", "blocked", "human request", "human revi
           const reconcile = makeReconciler();
           yield* reconcile;
           yield* sessionFamilyCompletion.deliver(yield* onlyTurn());
-          if (scenario === "reply" || scenario === "blocked") {
+          // Also when the to-do waits for the user, because the review does not.
+          if (held) {
             yield* Deferred.await(f.received);
             assert.deepEqual(f.recipients, [owner]);
           } else assert.deepEqual(f.deliveries, []);
@@ -1154,9 +1158,6 @@ it.effect.each(["notification", "reply", "blocked", "human request", "human revi
             assert.equal(item?.kind, "agent-review");
             if (attention) {
               assert.equal(current.attentionReason, "Choose the deployment region.");
-              assert.equal(state.deferredReferences?.[0]?.attentionTodoId, todo.id);
-            } else if (resultDelivery === "notification") {
-              assert.equal(state.coordinatorDigest?.[0]?.coordinatorSessionId, owner);
             }
             const roster = yield* agentControl.invoke(
               "sessions.list",
@@ -1174,29 +1175,29 @@ it.effect.each(["notification", "reply", "blocked", "human request", "human revi
               false,
             );
           }).pipe(Effect.provide(familyStorageHarness(f.harness.files).layer));
-          if (scenario === "reply" || scenario === "notification") {
+          if (scenario === "reply" || scenario === "default") {
+            // A reminder about the held session can still wait when the review ends.
+            const reminder = {
+              id: "reminder",
+              coordinatorSessionId: owner,
+              sessionId,
+              title: "Research",
+              resultMessageRef: messageReference(sessionId, "final"),
+              summary: "Holding for agent review.",
+              reportedAt: record.createdAt,
+            };
+            yield* f.storage.recordCompletion(
+              { ...reminder, kind: "agent-review" },
+              { ...reminder, status: "completed" },
+            );
             assert.match(JSON.stringify(yield* release()), /"freshReadinessRequired":true/);
             assert.equal((yield* f.storage.state()).spawnedSessions[0]?.landingHold, undefined);
-            if (scenario === "notification") {
-              const batch = yield* digest.prepareUserMessage(
-                {
-                  snapshot: () => Effect.succeed({ ...snapshot, sessionId: owner }),
-                },
-                "Next question",
-              );
-              assert.ok(batch.text.includes(messageReference(sessionId, "final")));
-              assert.doesNotMatch(batch.text, /agent-review/);
-              assert.deepEqual(
-                batch.sessionReports.map(({ ref, sessionId: from, text }) => [ref, from, text]),
-                [
-                  [
-                    messageReference(sessionId, "final"),
-                    sessionId,
-                    "Fix committed. Holding automatic landing for agent review.",
-                  ],
-                ],
-              );
-            }
+            const batch = yield* digest.prepareUserMessage(
+              { snapshot: () => Effect.succeed({ ...snapshot, sessionId: owner }) },
+              "Next question",
+            );
+            assert.ok(batch.text.includes(messageReference(sessionId, "final")));
+            assert.doesNotMatch(batch.text, /agent-review/);
             assert.match(
               yield* Effect.promise(worker.sessionRelationshipPrompt),
               /call worktrees.reportReadiness/,

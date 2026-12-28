@@ -20,6 +20,14 @@ A batch has no new user message. Handle obligations together, answer owed questi
 Fresh Project Chats accept FYIs/immediate handoffs before first manual open. Opening selects/loads the chat but neither sends input nor drains FYIs. Sender-attributed Markdown is not recipient-user authorship. Synthetic instructions stay in context/Pi originals rather than ordinary transcript copy.
 Canceled inputs do not rearm delivery; already admitted inputs cannot be unsent.
 
+## Sessions without a next step
+
+A lost report, a crash or a result that nobody continued can leave a delegated session idle. After a minute in which both the session and the permanent chat that delegated it are idle, Cake adds one line to that chat's pending batch: the session's last message and its exact link. The turn is a [background result](reports.md#background-results-in-permanent-chats). Give the session a next step, resolve it if that is authorized, or put its to-do in Needs attention with the question. If the session still has no next step after your turn, or the batch can't reach you for 15 minutes, Cake puts the to-do in Needs attention. Cake never wakes the session itself, and never merges, resolves or declares readiness for it.
+
+These count as a next step: work or a background command in the session, its subagents or its family; a question that waits for the user; an owed or undelivered reply or report; a landing or valid readiness that Cake will land; a scheduled message to the session, one whose trigger watches it, or one to you that names its ID; other work running for the same to-do; and a to-do that is snoozed, done or in Needs attention. To wait for something else, schedule a message to yourself with the session's ID in its text.
+
+Each stall gets one wake, also across a restart. A new message in the session starts over. Only the permanent chat that delegated the session is told. A family's root answers for its children.
+
 ## Receipts
 
 status accepted or queued means acceptance, not communication or execution. deferred + transcriptDelivery:pending means retained FYI. Immediate admission can still report transcriptDelivery:unverified. A failed send has ok:false and error, or fails the call.

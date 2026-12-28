@@ -961,6 +961,47 @@ export const reviewDelegatedResult = Effect.fn("ProjectTodos.reviewDelegatedResu
   );
 });
 
+/** Apart from the session's own review, so that neither revives the other after a dismissal. */
+const stallReviewKey = (sessionId: string) => `stall:${sessionId}`;
+
+/** Puts a session's to-do in Needs attention, once for each stall. False if it did not. */
+export const surfaceStall = Effect.fn("ProjectTodos.surfaceStall")(function* ({
+  sessionId,
+  id,
+  reason,
+}: Pick<DelegatedResult, "sessionId" | "id" | "reason">) {
+  const [owner, ...others] = yield* owners((yield* ApplicationState).snapshot(), sessionId);
+  if (!owner || others.length) return false;
+  let surfaced = false;
+  yield* change(owner.scope, [], (value) =>
+    Effect.sync(() => ({
+      ...value,
+      items: value.items.map((item) => {
+        if (
+          item.id !== owner.item.id ||
+          item.state !== "open" ||
+          item.needsAttention ||
+          !projectTodoSessionIds(item).includes(sessionId) ||
+          item.completionReviews?.[stallReviewKey(sessionId)] === id
+        )
+          return item;
+        surfaced = true;
+        return commit(
+          item,
+          {
+            needsAttention: true,
+            attentionReason: reason,
+            attentionRequestId: id,
+            completionReviews: { ...item.completionReviews, [stallReviewKey(sessionId)]: id },
+          },
+          "agent",
+        );
+      }),
+    })),
+  );
+  return surfaced;
+});
+
 /** Persist automatic completion through the same authority/projection as explicit user edits.
  * No write/publication for a repeated reconciliation with no candidates.
  */
@@ -1524,7 +1565,8 @@ export const recordSessionChange = Effect.fn("ProjectTodos.recordSessionChange")
               items: value.items.map((item) =>
                 item.needsAttention &&
                 item.attentionRequestId &&
-                item.attentionRequestId === item.completionReviews?.[sessionId]
+                (item.attentionRequestId === item.completionReviews?.[sessionId] ||
+                  item.attentionRequestId === item.completionReviews?.[stallReviewKey(sessionId)])
                   ? commit(item, { needsAttention: false }, "sessions")
                   : item,
               ),

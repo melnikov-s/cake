@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import reports from "../../../docs/agent/reports.md?raw";
+import { windowControlDefinitions } from "../../../src/contracts/application/window-control-definitions";
+import { projectChatAutoMergePrompt } from "../../../src/domain/worktrees/autoMergeHandoff";
 import { coordinatorSystemPrompt } from "../../../src/services/agent/runtime/coordinator-system-prompt";
 import { worktreeSystemPrompt } from "../../../src/services/agent/runtime/worktree-system-prompt";
 import mergeLanding from "../../../src/services/agent/runtime/prompts/worktree-landing-merge.md?raw";
@@ -11,6 +14,21 @@ describe("compact Cake Chat guidance", () => {
       expect(prompt).toContain(section);
     }
     expect(prompt).not.toContain("## Deliver and revise");
+  });
+
+  it("requires a next step for every open delegated session", () => {
+    expect(prompt).toContain(
+      "Every open delegated session must be working, waiting on a named event that will wake you, or in Needs attention. Before ending a turn that handles a result, put that session in one of these states.",
+    );
+    expect(prompt).toContain("merging/resolving without authorization");
+    expect(prompt).toContain("unsolicited polling/wakes");
+  });
+
+  it("requires a reply for every review that Project Chat owes", () => {
+    const guidance = JSON.stringify(windowControlDefinitions["sessions.create"].discovery);
+    for (const text of [guidance, reports, projectChatAutoMergePrompt(undefined)])
+      expect(text).toMatch(/resultDelivery(: \\?"reply\\?"| must be reply)/);
+    expect(`${guidance}${reports}`).not.toMatch(/reply or notification|or notification for/i);
   });
 
   it("applies global execution policy only to Global Cake Chat", () => {
