@@ -12,6 +12,7 @@ import { internalInputEntryType } from "../../src/services/pi/runtime/internal-i
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { fixtureAnswer } from "../../tests/fixtures/pi-model";
 import { investigatorMarkdown, investigatorOrigin } from "../../tests/fixtures/subagent-report";
+import { seedArtifact } from "./scenarios";
 import {
   browserRail,
   phoneLayoutProblems,
@@ -37,6 +38,8 @@ export const phoneScreensScenario = {
     "session-table",
     "session-paused",
     "session-report",
+    "message-links",
+    "message-links-hover",
     "work-log",
     "navigation",
     "sessions",
@@ -59,6 +62,10 @@ export const phoneScreensScenario = {
 
 const projectName = "orchard-web";
 const sessionTitle = "Speed up the checkout page";
+const linksTitle = "Which session does the ranking change belong to?";
+const rankingTitle = "Recommend work that only waits for the user first";
+const longTitle =
+  "Keep the merge queue’s place for a session while its checks run again after a rebase on the newest main branch";
 const todoIds = [1, 2, 3, 4].map((index) => `10000000-0000-4000-8000-00000000000${index}`);
 
 const checkoutAnswer = `The slow part is the price lookup. It runs once for every row in the basket, so a basket of 40 items makes 40 requests before the page settles.
@@ -175,6 +182,39 @@ export async function seedPhoneScreens(paths: { cakeHome: string; project: strin
       asked("Please take this one.", 1),
       replied("It is ready for your review. All checks pass.", 2),
     ]);
+
+  const short = [
+    asked("Please take this one.", 1),
+    replied("It is ready for your review. All checks pass.", 2),
+  ];
+  const ranking = `cake://session/${session(rankingTitle, short)}`;
+  const long = `cake://session/${session(longTitle, short)}`;
+  const linksId = session(linksTitle, [
+    asked("Where does the ranking change belong?", 1),
+    replied(
+      [
+        `It’s a small addition to [the session already fixing the ranking](${ranking}). Do you want me to include it? The queue work stays in [${longTitle}](${long}), and it has to land after [Session](${ranking}).`,
+        `To-dos work the same way: [the basket one](cake://todo/${todoIds[1]}) needs your choice, and [Replace the address autocomplete provider](cake://todo/${todoIds[2]}) can wait. The numbers are in [what I measured last week](cake://artifact/checkout-measurements) and [Checkout measurements](cake://artifact/checkout-measurements).`,
+        `- **Next:** **[the session already fixing the ranking](${ranking})**\n- **Later:** **[${rankingTitle}](${ranking})**`,
+        `| Work | Where |\n| --- | --- |\n| Ranking | [the session already fixing the ranking](${ranking}) |\n| Queue | [${longTitle}](${long}) |`,
+      ].join("\n\n"),
+      2,
+    ),
+  ]);
+  await seedArtifact(
+    paths,
+    {
+      protocol: "cake.artifact/v1",
+      id: "checkout-measurements",
+      sessionId: linksId,
+      revision: 1,
+      kind: "markdown",
+      title: "Checkout measurements",
+      payload: { markdown: "# Checkout measurements" },
+      fallback: { markdown: "Checkout measurements" },
+    },
+    timestamp,
+  );
 
   await seedPermanentChat(
     paths.cakeHome,
@@ -395,6 +435,20 @@ export async function preparePhoneScreen(page: Page, state: string) {
   } else if (state === "session-report") {
     await openSession();
     await scrollTo("Review the batch price lookup and its tests", 30);
+  } else if (state.startsWith("message-links")) {
+    await openProjectChat();
+    await openWorkspace(/^Project Sessions,/);
+    await workspace.locator(".session-item").filter({ hasText: linksTitle }).first().click();
+    const link = page
+      .getByRole("link", { name: /the session already fixing the ranking$/ })
+      .first();
+    await expect(link).toBeVisible();
+    await expect(composer).toBeVisible();
+    await scrollTo(/^It’s a small addition to/, 60);
+    if (state === "message-links-hover") {
+      await link.hover();
+      await expect(page.getByRole("tooltip")).toBeVisible();
+    }
   } else if (state === "work-log") {
     await openSession();
     await scrollTo("Work log");

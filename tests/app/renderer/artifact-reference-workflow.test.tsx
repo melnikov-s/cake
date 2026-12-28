@@ -77,7 +77,10 @@ describe("Artifact reference workflow", () => {
     await act(async () => pending.resolve(referenceMetadata(reportRef)));
     const bare = await screen.findByRole("link", { name: "Quarterly report" });
     expect(bare.getAttribute("href")).toBe(reportRef);
-    expect(bare.getAttribute("aria-description")).toBe(reportRef);
+    expect(bare.hasAttribute("aria-description")).toBe(false);
+    expect(
+      screen.getByRole("link", { name: "Custom report label" }).getAttribute("aria-description"),
+    ).toBe("Quarterly report");
     expect(screen.getByRole("link", { name: "Custom report label" }).getAttribute("href")).toBe(
       reportRef,
     );
@@ -109,7 +112,6 @@ describe("Artifact reference workflow", () => {
       catalog: emptyCatalog,
     });
     const link = await screen.findByRole("link", { name: "report" });
-    expect(link.getAttribute("aria-description")).toBe(reportRef);
     await act(async () => pending.reject(new Error("Metadata unavailable")));
     expect(screen.getByRole("link", { name: "report" }).getAttribute("href")).toBe(reportRef);
     metadata.mockResolvedValue(referenceMetadata(reportRef));

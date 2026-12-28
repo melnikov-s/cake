@@ -32,7 +32,12 @@ import { cn } from "@/lib/utils";
 import type { SourceLocation } from "../../../contracts/editor/source-location";
 import { subagentLink } from "../../../contracts/subagents/subagent-reference";
 import { sessionLink } from "../../../contracts/conversations/message-reference";
-import { isCakeHref, parseCakeLink, todoLink } from "../../../contracts/conversations/cake-link";
+import {
+  isCakeHref,
+  parseCakeLink,
+  todoLink,
+  type CakeLink,
+} from "../../../contracts/conversations/cake-link";
 import { openCakeLink } from "../../lib/open-cake-link";
 import {
   bareSourceReference,
@@ -42,8 +47,10 @@ import {
 } from "../../../utils/source-location";
 import {
   resolveSessionLinkReference,
+  resolveShortId,
   sessionReference,
 } from "../../../contracts/project-sessions/session-reference";
+import { CakeReferenceLink, linkLabelText } from "../ui/cake-reference-link";
 import { Link, type LinkProps } from "../ui/link";
 import { MarkdownTable } from "../ui/markdown-table";
 import { ModelReferenceChip, modelReferenceChipClassName } from "../ui/model-reference-chip";
@@ -70,6 +77,8 @@ const bareArtifactReference =
 type AnchorProps = LinkProps & { node?: unknown };
 type ImageProps = ComponentProps<"img"> & { node?: unknown };
 
+type LinkedItemSummary = { readonly title: string; readonly state?: string };
+
 type MarkdownLinkActions = {
   openExternalUrl(url: string): void;
   openArtifact?(reference: string): void;
@@ -77,6 +86,12 @@ type MarkdownLinkActions = {
   openSubagent?(parentSessionId: string, handleId: string, messageId?: string): void;
   openTodo?(todoId: string): void;
   sessionTitle?(sessionId: string): string | undefined;
+  /** What a session is doing, in words, when the window knows it. */
+  sessionState?(sessionId: string): string | undefined;
+  todoSummary?(todoId: string): LinkedItemSummary | undefined;
+  subagentSummary?(parentSessionId: string, handleId: string): LinkedItemSummary | undefined;
+  /** The title of a linked item that this window has not loaded. Asked for one link at a time. */
+  lookupLinkTitle?(href: string, signal: AbortSignal): Promise<string | undefined>;
   /** Exact source metadata, requested by structured cards only, not prose links. */
   lookupSessionSource?(
     sessionId: string,
@@ -92,7 +107,8 @@ type MarkdownLinkActions = {
     reference: string,
     signal: AbortSignal,
   ): Promise<{ readonly data: string; readonly mimeType: string }>;
-  renderArtifactReference?(reference: string, label?: ReactNode): ReactNode;
+  /** `compact` is for lists and cards; message text distinguishes titles from other words. */
+  renderArtifactReference?(reference: string, label?: ReactNode, compact?: boolean): ReactNode;
   renderArtifactEmbed?(reference: string, label?: string, surfaceId?: string): ReactNode;
 };
 
@@ -292,18 +308,110 @@ function normalizeLatexMathDelimiters(markdown: string) {
   return result;
 }
 
-function linkLabelText(label: ReactNode): string {
-  return Children.toArray(label)
-    .map((child) =>
-      isValidElement<{ children?: ReactNode }>(child)
-        ? linkLabelText(child.props.children)
-        : String(child),
-    )
-    .join("");
+/**
+ * `prose` is message text. The others are for compact places: `chip` cuts a long label, and `text`
+ * and `icon` leave the chip out.
+ */
+type LinkPresentation = "prose" | "chip" | "text" | "icon";
+
+/** A Cake link in message text, named from what the window already knows about its item. */
+function proseCakeLink(
+  link: CakeLink,
+  { children, className, title: _title, showIcon: _showIcon, ...props }: AnchorProps,
+  actions: MarkdownLinkActions | undefined,
+) {
+  delete props.node;
+  const lookupTitle = actions?.lookupLinkTitle;
+  const shared = { ...props, className, lookupTitle };
+  switch (link.type) {
+    case "artifact":
+      return actions?.renderArtifactReference?.(link.reference, children);
+    case "subagent": {
+      const worker = actions?.subagentSummary?.(link.parentSessionId, link.handleId);
+      return (
+        <CakeReferenceLink
+          {...shared}
+          kind="Subagent"
+          itemId={link.handleId}
+          title={worker?.title}
+          state={worker?.state}
+          icon={<SessionPurposeIndicator purpose="subagent" />}
+          href={subagentLink(link.parentSessionId, link.handleId, link.messageId)}
+          data-slot="subagent-reference"
+          onClick={(event) => {
+            event.preventDefault();
+            actions?.openSubagent?.(link.parentSessionId, link.handleId, link.messageId);
+          }}
+        >
+          {children}
+        </CakeReferenceLink>
+      );
+    }
+    case "todo": {
+      const todo = actions?.todoSummary?.(link.todoId);
+      return (
+        <CakeReferenceLink
+          {...shared}
+          kind="To-do"
+          itemId={link.todoId}
+          title={todo?.title}
+          state={todo?.state}
+          icon={<TodoIcon size={12} />}
+          href={todoLink(link.todoId)}
+          data-slot="todo-reference"
+          onClick={(event) => {
+            event.preventDefault();
+            actions?.openTodo?.(link.todoId);
+          }}
+        >
+          {children}
+        </CakeReferenceLink>
+      );
+    }
+    case "session": {
+      const resolved = resolveSessionLinkReference(link.sessionId, actions?.sessionIds?.() ?? []);
+      const sessionId = resolved.ok ? resolved.sessionId : link.sessionId;
+      const purpose = actions?.sessionPurpose?.(sessionId);
+      // An ID in the label still tells sessions apart while the title is unknown.
+      const labelled = resolveShortId(linkLabelText(children).trim(), [sessionId], "session").ok;
+      return (
+        <CakeReferenceLink
+          {...shared}
+          kind="Session"
+          itemId={sessionId}
+          title={actions?.sessionTitle?.(sessionId)?.trim() || undefined}
+          fallback={labelled ? sessionReference(sessionId) : undefined}
+          state={actions?.sessionState?.(sessionId)}
+          icon={
+            purpose ? (
+              <SessionPurposeIndicator purpose={purpose} />
+            ) : (
+              <LinkIcon className="size-3" />
+            )
+          }
+          href={sessionLink(sessionId, link.messageId, link.attachmentId)}
+          data-slot="session-reference"
+          onClick={(event) => {
+            event.preventDefault();
+            openLinkedSession(link, actions);
+          }}
+        >
+          {children}
+        </CakeReferenceLink>
+      );
+    }
+  }
 }
 
-/** Row text and icon navigation omit the inline prose chip. */
-type LinkPresentation = "chip" | "text" | "icon";
+function openLinkedSession(
+  link: Extract<CakeLink, { type: "session" }>,
+  actions: MarkdownLinkActions | undefined,
+) {
+  // As written: this window may not know of another session with the same short ID.
+  if (link.attachmentId) actions?.openSession(link.sessionId, undefined, link.attachmentId);
+  else if (link.messageId) actions?.openSession(link.sessionId, link.messageId);
+  else actions?.openSession(link.sessionId);
+}
 
 function linkAnchor(
   allProps: AnchorProps,
@@ -324,6 +432,11 @@ function linkAnchor(
   delete props.node;
   const href = props.href;
   const link = href ? cakeLinkFromHref(href) : undefined;
+  if (presentation === "prose" && link) {
+    // Without a conversation's artifact reader, the plain link below still shows where it leads.
+    const prose = proseCakeLink(link, allProps, actions);
+    if (prose) return prose;
+  }
   const artifactReference = link?.type === "artifact" ? link.reference : undefined;
   // An icon action keeps its label and toolbar styling; the prose chip would add a second glyph.
   if (artifactReference && presentation === "icon" && actions?.openArtifact) {
@@ -343,6 +456,7 @@ function linkAnchor(
     return actions.renderArtifactReference(
       artifactReference,
       props.children === artifactReference ? undefined : props.children,
+      true,
     );
   if (link?.type === "subagent") {
     const reference = subagentLink(link.parentSessionId, link.handleId, link.messageId);
@@ -456,11 +570,7 @@ function linkAnchor(
         className={conversationClass}
         onClick={(event) => {
           event.preventDefault();
-          // As written: this window may not know of another session with the same short ID.
-          if (session.attachmentId)
-            actions?.openSession(session.sessionId, undefined, session.attachmentId);
-          else if (session.messageId) actions?.openSession(session.sessionId, session.messageId);
-          else actions?.openSession(session.sessionId);
+          openLinkedSession(session, actions);
         }}
       >
         {purpose ? (
@@ -877,6 +987,7 @@ function MarkdownRenderer({
           <MarkdownLink
             {...allProps}
             showIcon={!hasImage}
+            presentation={inline ? "chip" : "prose"}
             onOpenSourceLocation={openSourceLocation}
           />
         );
@@ -909,7 +1020,7 @@ function MarkdownRenderer({
         );
       },
     };
-  }, [linkActions, onOpenSourceLocation, references.models]);
+  }, [inline, linkActions, onOpenSourceLocation, references.models]);
   return (
     <>
       <DiagramContext value={diagramActions}>

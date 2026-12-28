@@ -158,8 +158,9 @@ it("renders authored titles and decorative destination icons through the existin
         actions={{
           openSession: vi.fn(),
           openExternalUrl: vi.fn(),
-          renderArtifactReference: (reference, label) => (
+          renderArtifactReference: (reference, label, compact) => (
             <ArtifactReferencePreview
+              compact={compact}
               reference={reference}
               store={fixture.root.artifactReferencePreviewStore}
               onOpen={vi.fn()}

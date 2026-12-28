@@ -390,7 +390,7 @@ export class NavigationStore extends Store<{
 
   /** Where a link leads. Only the backend knows every item, so it looks up short IDs, also those
    * that this window could match: another item may end the same way. */
-  private async linkTarget(href: string) {
+  async linkTarget(href: string) {
     const full = isShortLink(href)
       ? await ClientContext.consume(this)!.sessionChats.fullLink({ href }, { signal: this.signal })
       : href;

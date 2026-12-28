@@ -31,10 +31,6 @@ for (const surface of ["Project Session", "Cake Chat", "Project Chat"] as const)
     const userData = join(temporaryRoot, "user-data");
     const projectId = "01957936-0000-7000-8000-0001f80c961e";
     const coordinator = surface !== "Project Session";
-    const linkedAnswerLabel = coordinator ? "Linked answer" : "f80c961e";
-    // A Session link's purpose glyph names the link (b6cd0f2d).
-    const linkedAnswerName = coordinator ? "Linked answer" : "User Session f80c961e";
-    const linkedRequestName = coordinator ? "Linked request" : "User Session Linked request";
     const sessionId =
       surface === "Project Chat"
         ? `project-chat:${createHash("sha256").update(project).digest("hex")}`
@@ -78,7 +74,7 @@ for (const surface of ["Project Session", "Cake Chat", "Project Chat"] as const)
       users.set(turn, await seed(user, `user-${turn}`));
       const links =
         turn === 12
-          ? `\n\n[${linkedAnswerLabel}](cake://session/${sessionId}?message=${assistants.get(6)}) · [Linked request](cake://session/${sessionId}?message=${users.get(6)})`
+          ? `\n\n[Linked answer](cake://session/${sessionId}?message=${assistants.get(6)}) · [Linked request](cake://session/${sessionId}?message=${users.get(6)})`
           : "";
       const text = [
         `Answer ${turn}.${links}`,
@@ -203,13 +199,11 @@ for (const surface of ["Project Session", "Cake Chat", "Project Chat"] as const)
           },
         });
       });
-      const identityLink = selected.getByRole("link", { name: linkedAnswerName, exact: true });
+      const identityLink = selected.getByRole("link", { name: "Linked answer", exact: true });
       const destination = `cake://session/${encodeURIComponent(sessionId)}?message=${assistants.get(6)}`;
       await expect(identityLink).toHaveAttribute("href", destination);
       // Point at the painted link; a programmatic scroll-into-view is not reader input.
       await pointAt(page, identityLink);
-      // Session link tooltips list the label and Session title before the reference (5c284c46).
-      await expect(page.getByRole("tooltip")).toContainText(destination);
       await identityLink.click();
       await expect(selected).toContainText("Answer 6.");
       await expectRevealed(transcript, selected);
@@ -241,7 +235,7 @@ for (const surface of ["Project Session", "Cake Chat", "Project Chat"] as const)
       for (let index = 0; index < 11; index++) await page.keyboard.press("ArrowDown");
       await expect(selected).toContainText("Answer 12.");
       await expectRevealed(transcript, selected);
-      await selected.getByRole("link", { name: linkedRequestName, exact: true }).click();
+      await selected.getByRole("link", { name: "Linked request", exact: true }).click();
       await expect(selected).toContainText("Question 6");
       await page.keyboard.press("ArrowDown");
       await expect(selected).toContainText("Answer 6.");

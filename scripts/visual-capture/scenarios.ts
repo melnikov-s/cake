@@ -1616,13 +1616,13 @@ const inlineLinks: VisualCaptureScenario = {
     await expect(page.getByRole("link", { name: "the implementation" })).toBeVisible();
     await expect(page.getByRole("link", { name: "the website" })).toBeVisible();
     await expect(page.getByRole("link", { name: "this session" })).toBeVisible();
-    // Session links are named by their relationship glyph and label (b6cd0f2d).
-    await expect(
-      page.getByRole("link", { name: "User Session this request", exact: true }),
-    ).toHaveAttribute("href", "cake://session/visual-assistant-markdown-code?message=user-1");
+    await expect(page.getByRole("link", { name: "this request", exact: true })).toHaveAttribute(
+      "href",
+      "cake://session/visual-assistant-markdown-code?message=user-1",
+    );
     await page.waitForFunction(() => document.fonts.status === "loaded");
     if (state === "message") {
-      await page.getByRole("link", { name: "User Session this request", exact: true }).click();
+      await page.getByRole("link", { name: "this request", exact: true }).click();
       const selected = page.locator('[data-slot="transcript-item"][aria-current="true"]');
       await expect(selected).toContainText("How should agents capture Cake UI changes?");
       return;
@@ -1638,9 +1638,7 @@ const inlineLinks: VisualCaptureScenario = {
       return;
     }
     if (state === "original") {
-      await page
-        .getByRole("link", { name: "User Session an original request", exact: true })
-        .click();
+      await page.getByRole("link", { name: "an original request", exact: true }).click();
       // Links lead to a message in the conversation, not to a separate reader (349cabb37).
       await expect(
         page.getByText("The linked message is unavailable in the current conversation"),
@@ -1648,8 +1646,8 @@ const inlineLinks: VisualCaptureScenario = {
       return;
     }
     if (state === "hover") {
-      await artifact.hover();
-      await expect(page.getByRole("tooltip")).toHaveText("cake://artifact/visual-link-report");
+      await page.getByRole("link", { name: "the implementation" }).hover();
+      await expect(page.getByRole("tooltip")).toHaveText("src/main.ts#L12-L24");
       await expect(page.getByRole("tooltip")).toBeVisible();
     } else {
       await page.mouse.move(1, 1);
@@ -1810,18 +1808,16 @@ const sessionReferencePills: VisualCaptureScenario = {
       has: page.getByRole("heading", { name: "Session references", exact: true }),
     });
     await expect(answer.locator('[data-slot="session-reference"]')).toHaveCount(3);
-    const label = named.locator("span.truncate");
-    expect(await label.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
     await named.focus();
     await expect(named).toBeFocused();
     await named.press("Enter");
     await expect(human).toBeVisible();
     await expect(
-      page.getByRole("link", { name: "User Session Full agent response", exact: true }),
+      page.getByRole("link", { name: "Full agent response", exact: true }),
     ).toHaveAttribute("href", "cake://session/visual-assistant-markdown-code?message=assistant-1");
     await page.waitForFunction(() => document.fonts.status === "loaded");
     if (state === "hover") {
-      await named.hover();
+      await answer.getByRole("link", { name: "Full agent response", exact: true }).hover();
       await expect(page.getByRole("tooltip")).toContainText(
         "Strengthen workflow-friction recognition instructions",
       );

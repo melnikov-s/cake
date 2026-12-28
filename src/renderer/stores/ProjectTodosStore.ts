@@ -22,6 +22,7 @@ import {
   parseSessionLink,
 } from "../../contracts/conversations/message-reference";
 import { MessageReferencePreviewStore } from "./MessageReferencePreviewStore";
+import { resolveShortId } from "../../contracts/project-sessions/session-reference";
 import { parseSubagentLink } from "../../contracts/subagents/subagent-reference";
 import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
 import { WorkspaceNavigatorContext } from "./context/WorkspaceNavigatorContext";
@@ -247,6 +248,16 @@ export class ProjectTodosStore extends Store<{
       if (item) return { scope, item };
     }
     return undefined;
+  }
+  /** As `listed`, for a link, which can have the short ID. */
+  linked(reference: string): ProjectTodo | undefined {
+    const items = this.allSources.flatMap(({ owner }) => owner.todos.items);
+    const target = resolveShortId(
+      reference,
+      items.map((item) => item.id),
+      "to-do",
+    );
+    return target.ok ? items.find((item) => item.id === target.id) : undefined;
   }
   /** Finds a to-do, open or done, in every list this chat can show. */
   async find(id: string): Promise<{ scope: string; item: ProjectTodo } | undefined> {

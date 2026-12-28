@@ -45,35 +45,26 @@ for (const theme of ["light", "dark"] as const) {
       });
       await scenario.prepare(page, "default");
       const sessionLink = "cake://session/visual-assistant-markdown-code";
-      // Session links lead with their relationship glyph, which names the link (b6cd0f2d), and
-      // describe the label, the Session's title and the reference (5c284c46).
-      const destinations: [name: string, href: string, description: string, glyph: string][] = [
-        ...(
-          [
-            ["Collaboration requirements", "cake://artifact/visual-link-report"],
-            ["the implementation", "src/main.ts#L12-L24"],
-            ["the website", "https://example.com/docs"],
-            ["HTTP documentation", "http://example.com/docs"],
-          ] as const
-        ).map(([name, href]): [string, string, string, string] => [
-          name,
-          href,
-          href,
-          'svg[aria-hidden="true"]',
-        ]),
-        [
-          "User Session this session",
-          sessionLink,
-          `this session How should agents capture Cake UI changes? ${sessionLink}`,
-          '[data-slot="session-purpose"][data-purpose="user"] svg',
-        ],
+      const artifact = page.getByRole("link", { name: "Collaboration requirements", exact: true });
+      // Its own title is a pill, which says everything already.
+      await expect(artifact.locator("svg")).toBeVisible();
+      await expect(artifact).toHaveAccessibleDescription("");
+      const destinations: [
+        name: string,
+        href: string,
+        description: string | RegExp,
+        icons: number,
+      ][] = [
+        ["the implementation", "src/main.ts#L12-L24", "src/main.ts#L12-L24", 1],
+        ["the website", "https://example.com/docs", "https://example.com/docs", 1],
+        ["HTTP documentation", "http://example.com/docs", "http://example.com/docs", 1],
+        ["this session", sessionLink, /^How should agents capture Cake UI changes\?/, 0],
       ];
       let linkColor: string | undefined;
-      for (const [label, destination, description, glyph] of destinations) {
+      for (const [label, destination, description, icons] of destinations) {
         const link = page.getByRole("link", { name: label, exact: true });
         await expect(link).toHaveAttribute("href", destination);
-        await expect(link.locator(glyph)).toHaveCount(1);
-        await expect(link.locator(glyph)).toBeVisible();
+        await expect(link.locator("svg")).toHaveCount(icons);
         await expect(link).toHaveAccessibleDescription(description);
         // A settling transcript scroll dismisses a pending tooltip by design and can move the
         // link out from under the pointer; re-hover as a reader would.
@@ -94,11 +85,6 @@ for (const theme of ["light", "dark"] as const) {
             display: style.display,
           };
         });
-        if (destination === sessionLink) {
-          // Session links render as named pills rather than underlined prose (5c284c46).
-          expect(presentation.decoration).toBe("none");
-          continue;
-        }
         linkColor ??= presentation.color;
         expect(presentation.color).toBe(linkColor);
         expect(presentation.color).toBe(presentation.surroundingColor);
@@ -109,7 +95,6 @@ for (const theme of ["light", "dark"] as const) {
       }
       await page.mouse.move(1, 1);
       await expect(page.getByRole("tooltip")).not.toBeAttached();
-      const artifact = page.getByRole("link", { name: "Collaboration requirements", exact: true });
       const implementation = page.getByRole("link", { name: "the implementation", exact: true });
       await implementation.focus();
       await expect(
@@ -118,9 +103,11 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByRole("tooltip")).toHaveText("src/main.ts#L12-L24");
       await page.keyboard.press("Shift+Tab");
       await expect(artifact).toBeFocused();
-      await expect(page.getByRole("tooltip")).toHaveText("cake://artifact/visual-link-report");
-      await artifact.press("Escape");
-      await expect(artifact).toBeFocused();
+      await expect(page.getByRole("tooltip")).not.toBeAttached();
+      await implementation.focus();
+      await expect(page.getByRole("tooltip")).toBeVisible();
+      await implementation.press("Escape");
+      await expect(implementation).toBeFocused();
       await expect(page.getByRole("tooltip")).not.toBeAttached();
       for (const label of ["the website", "HTTP documentation"]) {
         const website = page.getByRole("link", { name: label, exact: true });
@@ -141,9 +128,7 @@ for (const theme of ["light", "dark"] as const) {
           ),
         )
         .toEqual(["https://example.com/docs", "http://example.com/docs"]);
-      await expect(
-        page.getByRole("link", { name: "User Session this session", exact: true }),
-      ).toBeVisible();
+      await expect(page.getByRole("link", { name: "this session", exact: true })).toBeVisible();
       await artifact.press("Enter");
       await expect(page.getByRole("tooltip")).not.toBeAttached();
       await expect(

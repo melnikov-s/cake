@@ -200,18 +200,18 @@ it("reads the current conversation and titles through callbacks captured before 
   expect(currentActions).toBe(actions);
   // Only the observed session links re-render with the new title; no block is broadcast to.
   expect(committedBlocks(commits)).toEqual(["markdown-0"]);
-  expect(
-    screen.getByRole("link", { name: "User Session Message" }).getAttribute("aria-description"),
-  ).toContain("Renamed Beta");
+  expect(screen.getByRole("link", { name: "Message" }).getAttribute("aria-description")).toContain(
+    "Renamed Beta",
+  );
   expect(actions.sessionTitle!("beta")).toBe("Renamed Beta");
   actions.openArtifact!("cake://artifact/report@r2");
   expect(openArtifact).toHaveBeenLastCalledWith("beta", "report", 2);
   // A preview rendered before the switch must not retain the old active session either.
   preview.props.onOpen("report", 1);
   expect(openArtifact).toHaveBeenLastCalledWith("beta", "report", 1);
-  fireEvent.click(screen.getByRole("link", { name: "User Session Message" }));
+  fireEvent.click(screen.getByRole("link", { name: "Message" }));
   expect(fixture.callbacks.openSession).toHaveBeenLastCalledWith("beta", "entry-42");
-  fireEvent.click(screen.getByRole("link", { name: "User Session Attachment" }));
+  fireEvent.click(screen.getByRole("link", { name: "Attachment" }));
   expect(fixture.callbacks.openSession).toHaveBeenLastCalledWith("beta", undefined, attachmentId);
   openArtifact.mockRestore();
 });
@@ -297,7 +297,7 @@ it("publishes intentional navigation capability changes instead of retaining sta
   expect(callbacks.openExternalUrl).toHaveBeenCalledWith("https://example.com");
   currentActions!.openSubagent!("parent", "worker", "message");
   expect(callbacks.openSubagent).toHaveBeenCalledWith("parent", "worker", "message");
-  fireEvent.click(screen.getByRole("link", { name: "User Session Attachment" }));
+  fireEvent.click(screen.getByRole("link", { name: "Attachment" }));
   expect(callbacks.openSession).toHaveBeenCalledWith("beta", undefined, attachmentId);
   expect(fixture.callbacks.openSession).not.toHaveBeenCalled();
 });

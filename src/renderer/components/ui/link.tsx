@@ -4,6 +4,8 @@ import { TooltipBubble, useTooltip } from "./tooltip";
 import { LinkIcon } from "./icons";
 
 export type LinkProps = ComponentProps<"a"> & {
+  /** The tooltip. The address by default; an empty string for none. */
+  title?: string;
   /** A quiet affordance for navigable prose, without changing inline wrapping. */
   showIcon?: boolean;
 };
@@ -31,13 +33,14 @@ export function Link({
       <a
         {...props}
         href={href}
-        aria-description={destination}
+        aria-description={destination || undefined}
         className={cn(
           "cursor-pointer font-semibold text-inherit underline decoration-solid decoration-current underline-offset-4 hover:decoration-2 focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
           className,
         )}
         onMouseEnter={(event) => {
-          if (destination) show(event.currentTarget);
+          // A title can arrive while the pointer already rests here.
+          show(event.currentTarget);
           onMouseEnter?.(event);
         }}
         onMouseLeave={(event) => {
@@ -49,8 +52,7 @@ export function Link({
           onMouseDown?.(event);
         }}
         onFocus={(event) => {
-          if (destination && event.currentTarget.matches(":focus-visible"))
-            show(event.currentTarget);
+          if (event.currentTarget.matches(":focus-visible")) show(event.currentTarget);
           onFocus?.(event);
         }}
         onBlur={(event) => {

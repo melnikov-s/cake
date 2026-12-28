@@ -5,8 +5,11 @@ import {
   serializeModelReference,
 } from "../../../contracts/model-presets/model-reference";
 
-export const modelReferenceChipClassName =
-  "inline-flex max-w-64 align-baseline items-center truncate rounded-[6px] bg-accent/12 px-1.5 py-[1px] text-xs font-medium leading-5 text-[color-mix(in_oklab,var(--accent)_82%,var(--foreground))]";
+/** The fill and text color of anything that a message names, shared with links to Cake items. */
+export const modelReferenceColorClassName =
+  "bg-accent/12 text-[color-mix(in_oklab,var(--accent)_82%,var(--foreground))]";
+
+export const modelReferenceChipClassName = `inline-flex max-w-64 align-baseline items-center truncate rounded-[6px] px-1.5 py-[1px] text-xs font-medium leading-5 ${modelReferenceColorClassName}`;
 
 /** A model mention, deliberately not a session configuration control. */
 export function ModelReferenceChip({ model }: { model: ModelReferenceSelection }) {

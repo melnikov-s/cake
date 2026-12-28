@@ -18,7 +18,7 @@ export const MessageReferenceText = observer(function MessageReferenceText({
           <ModelReferenceChip key={part.start} model={part.model} />
         ) : part.sessionId ? (
           <span key={part.start} data-message-reference={part.text}>
-            <MarkdownLink href={sessionLink(part.sessionId)}>
+            <MarkdownLink href={sessionLink(part.sessionId)} presentation="prose">
               {links?.sessionTitle?.(part.sessionId)?.trim() || part.sessionTitle || "Session"}
             </MarkdownLink>
           </span>

@@ -242,9 +242,14 @@ describe("Markdown rendering integration", () => {
       ].join(", "),
       { props: { onOpenSourceLocation: () => undefined } },
     );
-    for (const name of ["Website", "source.ts", "Worker", "Report"]) {
+    for (const [name, icons] of [
+      ["Website", 1],
+      ["source.ts", 1],
+      ["Worker", 0],
+      ["Report", 1],
+    ] as const) {
       const link = screen.getByRole("link", { name });
-      expect(link.querySelectorAll('svg[aria-hidden="true"]')).toHaveLength(1);
+      expect(link.querySelectorAll('svg[aria-hidden="true"]')).toHaveLength(icons);
       expect(link.getAttribute("tabindex")).toBeNull();
     }
     expect(screen.getByText("source.ts").tagName).toBe("CODE");
@@ -354,9 +359,8 @@ describe("Markdown rendering integration", () => {
     );
     const session = screen.getByRole("link", { name: "Authentication refactor" });
     expect(session.getAttribute("href")).toBe("cake://session/session-123");
-    expect(session.getAttribute("aria-description")).toBe(
-      "Authentication refactor\ncake://session/session-123",
-    );
+    // Without a known title there is nothing to add to the author's words.
+    expect(session.hasAttribute("aria-description")).toBe(false);
     await fixture.user.click(session);
     await waitFor(() =>
       expect(openSession).toHaveBeenCalledWith(
@@ -372,7 +376,7 @@ describe("Markdown rendering integration", () => {
     ).toBe("cake://artifact/report-1@r2");
   });
 
-  it("renders generic session labels as compact named inline pills and follows passive title updates", async () => {
+  it("renders generic session labels as pills with the whole title and follows passive title updates", async () => {
     const id = "97029b94-7529-41e7-989e-e5bc1f4dd622";
     const title = "Strengthen workflow-friction recognition instructions";
     const titles = observable(new Map([[id, title]]));
@@ -382,19 +386,16 @@ describe("Markdown rendering integration", () => {
     });
     const link = screen.getByRole("link", { name: title });
     expect(link.dataset.slot).toBe("session-reference");
-    expect(link.className).toContain("inline-flex");
     expect(link.className).toContain("bg-accent/12");
     expect(link.className).toContain("no-underline");
-    expect(link.querySelector("span")?.className).toContain("truncate");
+    expect(link.outerHTML).not.toMatch(/truncate|max-w-|line-clamp/);
     expect(link.closest("p")?.textContent).toBe(`${title}can this be resolved now?`);
     expect(link.nextSibling?.textContent).toBe("can this be resolved now?");
     await fixture.user.click(link);
     expect(openSession).toHaveBeenCalledWith(id);
     act(() => titles.set(id, "Updated session title"));
     await waitFor(() => expect(link.textContent).toBe("Updated session title"));
-    expect(link.getAttribute("aria-description")).toBe(
-      `Updated session title\ncake://session/${id}`,
-    );
+    expect(link.hasAttribute("aria-description")).toBe(false);
     act(() => titles.delete(id));
     await waitFor(() => expect(link.textContent).toBe("Session"));
   });
@@ -421,9 +422,9 @@ describe("Markdown rendering integration", () => {
     );
     const report = screen.getByRole("link", { name: "Full agent response" });
     expect(report.getAttribute("href")).toBe(target);
-    expect(report.getAttribute("aria-description")).toBe(
-      `Full agent response\nActual title\n${target}`,
-    );
+    expect(report.getAttribute("aria-description")).toBe("Actual title");
+    expect(report.className).not.toContain("bg-accent");
+    expect(report.querySelector("svg")).toBeNull();
     await fixture.user.click(report);
     expect(openSession).toHaveBeenLastCalledWith(id, "entry/42");
     await fixture.user.click(screen.getByRole("link", { name: "Capture notes" }));
@@ -445,7 +446,7 @@ describe("Markdown rendering integration", () => {
       });
       const link = screen.getByRole("link", { name: "f80c961e" });
       expect(link.getAttribute("href")).toBe(`cake://session/${sessionId}`);
-      expect(link.getAttribute("aria-description")).toBe(`f80c961e\ncake://session/${sessionId}`);
+      expect(link.className).toContain("bg-accent/12");
       await fixture.user.click(link);
       await waitFor(() =>
         expect(open).toHaveBeenCalledWith(

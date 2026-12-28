@@ -192,9 +192,6 @@ test("opens the shared artifact popup and library and isolates HTML", async () =
     );
     await expect(referencePreview).toHaveRole("link");
     await expect(referencePreview).toHaveText("Sandboxed HTML");
-    await referencePreview.hover();
-    await expect(referencePreview).toHaveAccessibleDescription("cake://artifact/cake-s4-html@r1");
-    await expect(page.getByRole("tooltip")).toHaveText("cake://artifact/cake-s4-html@r1");
     await referencePreview.click();
     await expect(
       page.getByRole("complementary", { name: "Sandboxed HTML", exact: true }),

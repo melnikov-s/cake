@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { observer, StoreProvider, useOptionalStore } from "r-state-tree/react";
 import { CaptureDestinationPicker } from "./capture-destination-picker";
+import { cn } from "../lib/utils";
 import { Markdown } from "./ai-elements/markdown";
 import { Button } from "./ui/button";
 import { CopyButton } from "./ui/copy-button";
@@ -113,7 +114,7 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
       className="flex max-h-[min(32rem,70dvh)] w-[32rem] flex-col gap-3 overflow-hidden p-3"
     >
       <div className="flex shrink-0 items-center gap-2">
-        <span className="min-w-0 flex-1 truncate text-sm font-medium">
+        <span className={cn("min-w-0 flex-1 text-sm font-medium", !entry.source && "truncate")}>
           {entry.source ? (
             <Markdown>{`[${entry.source.sender.title.replace(/[\\`*_[\]]/g, "\\$&")}](cake://session/${encodeURIComponent(entry.source.sender.sessionId)})`}</Markdown>
           ) : entry.state === "steering" ? (

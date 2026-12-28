@@ -29,6 +29,8 @@ See `AGENTS.md` for renderer implementation rules.
 
 `Input` with `type="checkbox"` preserves native selection semantics and sizing instead of text-field styling; provide an accessible label and controlled checked state.
 
+[`CakeReferenceLink`](../../src/renderer/components/ui/cake-reference-link.tsx) draws the `cake://` links in message text. An item's own title, or a link without words of its own, is a pill with an icon and the whole title. Other words stay an ordinary link in the sentence, and the tooltip shows the item's title and state. Both wrap and are never cut off. To-do rows and other compact lists use the `chip`, `text` and `icon` presentations of `MarkdownLink` instead.
+
 [`SplitButton`](../../src/renderer/components/ui/split-button.tsx) pairs a repeatable action with a separately named configuration menu.
 
 [`RadioGroup`](../../src/renderer/components/ui/radio-group.tsx) presents a compact, labeled set of native radio inputs with every option visible. Its `cards` variant stacks choices with descriptions for setup decisions. Use it for mutually exclusive form settings instead of a dropdown when there are only a few choices.

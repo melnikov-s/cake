@@ -10,6 +10,7 @@ import { NewSessionDialog } from "./new-session-dialog";
 import { IconButtonHotkeyProvider } from "./ui/icon-button";
 import { MarkdownLinkProvider } from "./ai-elements/markdown";
 import { RendererErrorBoundary } from "./renderer-error-boundary";
+import { linkedItems } from "../lib/linked-items";
 import { ArtifactReferencePreview } from "./artifact-reference-preview";
 import { ArtifactMenuSurface } from "./artifact-menu-surface";
 import { ConversationMarkdownResourceContext } from "./conversation-markdown-resource-context";
@@ -85,11 +86,13 @@ export const RendererRoot = observer(function RendererRoot({
         isCakeChatSessionId(sessionId) || cakeChatSideChatParentId(sessionId)
           ? Promise.resolve(undefined)
           : rootStore.client.projectSessions.lookup({ sessionId }, { signal }),
-      renderArtifactReference: (reference, label) => (
+      ...linkedItems(rootStore),
+      renderArtifactReference: (reference, label, compact) => (
         <ArtifactReferencePreview
           reference={formatArtifactRef(parseArtifactRef(reference))}
           store={rootStore.artifactReferencePreviewStore}
           children={label}
+          compact={compact}
           onOpen={openArtifact}
         />
       ),

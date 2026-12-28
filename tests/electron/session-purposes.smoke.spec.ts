@@ -221,10 +221,8 @@ test("My session descendants stay together and mixed to-do session links retain 
       .locator(`[data-session-id="${mine}"]`)
       .getByText("Design with me", { exact: true })
       .click();
-    await expect(page.getByRole("link", { name: "User Session our session" })).toBeVisible();
-    await expect(
-      page.getByRole("link", { name: "Delegated Session delegated work" }),
-    ).toBeVisible();
+    await expect(page.getByRole("link", { name: "our session" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "delegated work" })).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("session-order-and-links.png") });
     await page.getByRole("button", { name: /^To-dos/ }).click();
     const todo = page.locator('[data-todo-id="00000000-0000-4000-8000-000000000010"]');
