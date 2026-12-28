@@ -2,7 +2,7 @@ import type { Nodes } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-import type { Annotation, UiPart } from "../contracts/conversations/session-contract";
+import type { Annotation } from "../contracts/conversations/session-contract";
 
 const openTag = "<cake-action>";
 const answerTag = /<cake-action>([^<\n]+)<\/cake-action>/y;
@@ -81,10 +81,12 @@ function questionIn(markdown: string, tagOffset: number): MessageAnswers["questi
   };
 }
 
+export const hasAnswerTag = (text: string) => text.includes(openTag);
+
 /** Takes the answer tags out of an agent's message. Tags in code or a quote are only text. */
 export function readAnswerTags(source: string, streaming = false): AnswerableText {
   const markdown = streaming ? source.replace(unfinishedTag, "") : source;
-  if (!markdown.includes(openTag)) return { text: markdown };
+  if (!hasAnswerTag(markdown)) return { text: markdown };
   const labels = new Set<string>();
   let marked = "";
   let end = 0;
@@ -121,14 +123,4 @@ export function readAnswerTags(source: string, streaming = false): AnswerableTex
       .trimEnd(),
     answers: { labels: [...labels].slice(0, maximumAnswers), question },
   };
-}
-
-/** The annotations in sent and waiting messages that are about one message. */
-export function annotationsOn(
-  entryId: string,
-  sent: Iterable<Pick<Extract<UiPart, { kind: "annotation" }>, "annotations">>,
-): Annotation[] {
-  return [...sent].flatMap(({ annotations }) =>
-    annotations.filter((item) => item.entryId === entryId && item.artifactId === undefined),
-  );
 }

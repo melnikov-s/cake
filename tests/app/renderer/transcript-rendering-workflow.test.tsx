@@ -193,17 +193,26 @@ describe("Projected transcript rendering workflows", () => {
       text: "One",
       status: "streaming" as const,
     };
-    using fixture = renderTranscriptRendering([answer, user, live], { streaming: true });
+    const question = {
+      ...answer,
+      id: "question",
+      entryId: "question-entry",
+      text: "Is it done? <cake-action>Close the to-do</cake-action>",
+    };
+    using fixture = renderTranscriptRendering([question, answer, user, live], { streaming: true });
     const count = (text: string) =>
       renders.mock.calls.filter(([, , renderedText]) => renderedText === text).length;
     const settledRenders = count(answer.text);
+    const questionRenders = count(question.text);
+    expect(questionRenders).toBeGreaterThan(0);
     expect(settledRenders).toBeGreaterThan(0);
     expect(count(live.text)).toBeGreaterThan(0);
     for (const text of ["One two", "One two three"]) {
-      fixture.publish([answer, user, { ...live, text }], true);
+      fixture.publish([question, answer, user, { ...live, text }], true);
       expect(screen.getByText(text)).toBeDefined();
       expect(count(text)).toBeGreaterThan(0);
       expect(count(answer.text)).toBe(settledRenders);
+      expect(count(question.text)).toBe(questionRenders);
     }
     // Positive control: changing the settled message itself must render it.
     fixture.publish([{ ...answer, text: "Revised answer" }, user, live], true);

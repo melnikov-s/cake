@@ -20,7 +20,7 @@ import type { DictationSubmission } from "./DictationStore";
 import { MessageReferencePreviewStore } from "./MessageReferencePreviewStore";
 import { incomingMessageReferences } from "../lib/incoming-message-references";
 import { messageReplyContext } from "../lib/message-reply-context";
-import { annotationsOn, readAnswerTags } from "../../utils/message-answers";
+import { hasAnswerTag, readAnswerTags, type MessageAnswers } from "../../utils/message-answers";
 import {
   messageReplyAttachmentName,
   messageReplyQuote,
@@ -644,11 +644,12 @@ export class ChatStore extends Store<ChatStoreProps> {
    * other words than an answer has replied to it, which ends the offer. */
   answersFor(part: Extract<UiPart, { kind: "text" }>) {
     if (!part.entryId || part.status === "streaming" || !this.canAnnotate) return;
-    const offered = this.answersIn(part.entryId);
+    const offered = this.offeredAnswers.get(part.entryId);
     if (!offered || offered.partId !== part.id) return;
-    const comments = annotationsOn(part.entryId, this.sentAnnotations).map((item) => item.comment);
+    const sent: Record<string, string[]> = JSON.parse(this.sentComments);
+    const comments = sent[part.entryId] ?? [];
     const { labels } = offered.answers;
-    if (comments.some((comment) => !comment || !labels.includes(comment))) return;
+    if (comments.some((comment) => !labels.includes(comment))) return;
     return { labels, chosen: comments[0], disabled: Boolean(this.props.submitProblem?.()) };
   }
 
@@ -656,7 +657,7 @@ export class ChatStore extends Store<ChatStoreProps> {
   chosenAnswer(annotations: readonly Annotation[]) {
     const [annotation] = annotations;
     if (annotations.length !== 1 || !annotation?.entryId || !annotation.comment) return;
-    return this.answersIn(annotation.entryId)?.answers.labels.includes(annotation.comment)
+    return this.offeredAnswers.get(annotation.entryId)?.answers.labels.includes(annotation.comment)
       ? { entryId: annotation.entryId, question: annotation.selectedText, text: annotation.comment }
       : undefined;
   }
@@ -665,7 +666,7 @@ export class ChatStore extends Store<ChatStoreProps> {
   answer(part: Extract<UiPart, { kind: "text" }>, label: string) {
     const offered = this.answersFor(part);
     if (!offered || offered.disabled || offered.chosen || !part.entryId) return;
-    const question = this.answersIn(part.entryId)?.answers.question;
+    const question = this.offeredAnswers.get(part.entryId)?.answers.question;
     if (!question) return;
     this.transcriptInteraction.noteSentMessage();
     SentMessageContext.consume(this)?.(this.id);
@@ -675,29 +676,61 @@ export class ChatStore extends Store<ChatStoreProps> {
     );
   }
 
-  private answersIn(entryId: string) {
-    const parts = this.transcriptParts.filter(
-      (part) =>
-        part.kind === "text" &&
-        part.role === "assistant" &&
-        part.entryId === entryId &&
-        !part.crossSession &&
-        !part.agentSource &&
-        !part.subagentReport,
+  /** The text of each finished message with answer tags. A string, because an equal one does not
+   * render the settled messages again for every streamed token. */
+  @computed
+  private get taggedMessages(): string {
+    const messages = new Map<string, { partId: string; texts: string[]; streaming: boolean }>();
+    for (const part of this.transcriptParts) {
+      if (
+        part.kind !== "text" ||
+        part.role !== "assistant" ||
+        !part.entryId ||
+        part.crossSession ||
+        part.agentSource ||
+        part.subagentReport
+      )
+        continue;
+      const message = messages.get(part.entryId);
+      messages.set(part.entryId, {
+        partId: part.id,
+        texts: [...(message?.texts ?? []), part.text],
+        streaming: part.status === "streaming" || Boolean(message?.streaming),
+      });
+    }
+    return JSON.stringify(
+      [...messages].flatMap(([entryId, { partId, texts, streaming }]) =>
+        !streaming && texts.some(hasAnswerTag) ? [[entryId, partId, texts.join("\n\n")]] : [],
+      ),
     );
-    const { answers } = readAnswerTags(
-      parts.map((part) => (part.kind === "text" ? part.text : "")).join("\n\n"),
-    );
-    const partId = parts.at(-1)?.id;
-    return answers && partId ? { partId, answers } : undefined;
   }
 
   @computed
-  private get sentAnnotations() {
-    return [
+  private get offeredAnswers(): ReadonlyMap<string, { partId: string; answers: MessageAnswers }> {
+    const messages: [entryId: string, partId: string, text: string][] = JSON.parse(
+      this.taggedMessages,
+    );
+    return new Map(
+      messages.flatMap(([entryId, partId, text]) => {
+        const { answers } = readAnswerTags(text);
+        return answers ? [[entryId, { partId, answers }]] : [];
+      }),
+    );
+  }
+
+  /** Comments of the sent annotations by message. A string for the same reason. */
+  @computed
+  private get sentComments(): string {
+    const comments: Record<string, string[]> = {};
+    const items = [
       ...new Set([...this.parts, ...this.transcriptParts]),
       ...this.queuedPrompts.flatMap((prompt) => prompt.attachments),
-    ].filter((item) => item.kind === "annotation");
+    ];
+    for (const item of items)
+      if (item.kind === "annotation")
+        for (const { entryId, artifactId, comment = "" } of item.annotations)
+          if (entryId && artifactId === undefined) (comments[entryId] ??= []).push(comment);
+    return JSON.stringify(comments);
   }
 
   /** Only reply references need the start of the vaulted quote before activation. */
