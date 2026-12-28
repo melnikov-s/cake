@@ -5385,16 +5385,16 @@ const reportHeaderCases = [
   ["queued", "queued", undefined, reportHeaderTitle, "Queued"],
   ["running", "running", undefined, reportHeaderTitle, "Running"],
 ] as const;
+const expectingReportTitle = "Install the post-mortem skill for every project";
 
 const reportHeadersScenario: VisualCaptureScenario = {
   name: "report-headers",
   description: "Long linked report titles stay contained beside status and fullscreen controls",
-  states: [...reportHeaderCases.map(([state]) => state), "collapsed"],
+  states: [...reportHeaderCases.map(([state]) => state), "collapsed", "collapsed-expecting"],
   async seed(paths, theme) {
     await cakeChatScenario.seed(paths, theme);
-    await seedPermanentChat(
-      paths.cakeHome,
-      reportHeaderCases.map(([, status, failurePhase, title], index) => {
+    await seedPermanentChat(paths.cakeHome, [
+      ...reportHeaderCases.map(([, status, failurePhase, title], index) => {
         const task = `${title}\n\nKeep the full assignment inspectable.`;
         return reported(
           `Background subagent ${status}: ${task}\n\n## Bottom line\n\nThe report remains readable.\n\n${"The detailed findings preserve the evidence and verification for review. ".repeat(75)}`,
@@ -5408,16 +5408,44 @@ const reportHeadersScenario: VisualCaptureScenario = {
           },
         );
       }),
-    );
+      {
+        message: {
+          role: "user" as const,
+          timestamp: 20,
+          content: encodeCrossSessionMessage(
+            formatCrossSessionReportText(
+              "expecting-report",
+              "blocked",
+              `The report remains readable.\n\n${"The installer needs a decision. ".repeat(200)}`,
+            ),
+            {
+              version: 1,
+              messageId: "0b6d3c8e-5f0a-4d7e-9a61-2c4b8e1f7a93",
+              threadId: "8358c2b7-bd3c-42ee-9fec-fcb726b66c18",
+              sequence: 1,
+              expectsResponse: true,
+              sender: {
+                sessionId: "expecting-report",
+                title: expectingReportTitle,
+                kind: "project-session",
+              },
+            },
+          ),
+        },
+      },
+    ]);
   },
   async prepare(page, state) {
     await assistantMarkdownCode.prepare(page, "default");
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
     await leaveRail(page);
-    const [, , , task, badge] =
+    const closed = state.startsWith("collapsed");
+    const expecting = state === "collapsed-expecting";
+    const [, , , task, status] =
       reportHeaderCases.find(([name]) => name === state) ?? reportHeaderCases[0];
+    const badge = expecting ? "Reply expected" : status;
     // Worker display titles are intentionally capped independently of CSS truncation.
-    const title = subagentTaskTitle(task);
+    const title = expecting ? expectingReportTitle : subagentTaskTitle(task);
     const card = page
       .locator('[data-slot="session-message"]:not([data-slot="content-transition-outgoing"] *)')
       .filter({
@@ -5457,16 +5485,17 @@ const reportHeadersScenario: VisualCaptureScenario = {
       .toBe(true);
     await expect(disclosure).toHaveAttribute("title", title);
     // Incoming subagent reports start collapsed (80b5ff44); the reader opens the others.
-    if (state !== "collapsed") await disclosure.click();
-    await expect(disclosure).toHaveAttribute(
-      "aria-expanded",
-      state === "collapsed" ? "false" : "true",
-    );
+    if (!closed) await disclosure.click();
+    await expect(disclosure).toHaveAttribute("aria-expanded", String(!closed));
     // Card actions share one action bar (c4afb09e): inline in a collapsed card's row, below an
     // open card, revealed on hover or focus.
     await card.hover();
-    const link = card.getByRole("link", { name: "Open source", exact: true });
-    await expect(link).toHaveAttribute("href", /cake:\/\/subagent\//);
+    await expect(
+      card.locator(`a[aria-label="${expecting ? "Open session" : "Open source"}"]`),
+    ).toHaveAttribute(
+      "href",
+      expecting ? "cake://session/expecting-report" : /cake:\/\/subagent\//,
+    );
     await expect(card.locator('[data-slot="response-header"] a')).toHaveCount(0);
     await page.waitForFunction(() => document.fonts.status === "loaded");
     await disclosure.focus();
@@ -5479,17 +5508,22 @@ const reportHeadersScenario: VisualCaptureScenario = {
         const rowBounds = row.getBoundingClientRect();
         const badge = status.getBoundingClientRect();
         const style = getComputedStyle(element);
+        const actions = row.querySelector('[data-slot="message-action-toolbar"]');
         return {
           top: bounds.top,
           bottom: bounds.bottom,
           right: bounds.right,
           width: bounds.width,
+          naturalWidth: element.scrollWidth,
+          actionsWidth: actions?.getBoundingClientRect().width ?? 0,
           rowLeft: rowBounds.left,
           rowTop: rowBounds.top,
           rowBottom: rowBounds.bottom,
+          rowRight: rowBounds.right,
           badgeLeft: badge.left,
           badgeTop: badge.top,
           badgeBottom: badge.bottom,
+          badgeRight: badge.right,
           height: bounds.height,
           lineHeight: parseFloat(style.lineHeight),
           textOverflow: style.textOverflow,
@@ -5503,13 +5537,37 @@ const reportHeadersScenario: VisualCaptureScenario = {
     expect(geometry.badgeTop).toBeGreaterThanOrEqual(geometry.rowTop);
     expect(geometry.badgeBottom).toBeLessThanOrEqual(geometry.rowBottom);
     expect(geometry.textOverflow).toBe("ellipsis");
-    expect(geometry.clipped).toBe(true);
-    if (state !== "collapsed") expect(geometry.width).toBeGreaterThan(0);
+    // The shorter title fits whole in a wide window.
+    if (!expecting) expect(geometry.clipped).toBe(true);
+    expect(geometry.width).toBeGreaterThan(0);
+    expect(geometry.badgeRight).toBeLessThanOrEqual(geometry.rowRight);
     const fullscreen = card.getByRole("button", { name: `View message fullscreen: ${title}` });
-    await expect(fullscreen).toBeVisible();
+    // Beside a closed card's actions, its title needs 40px or its whole width; its chevron,
+    // paddings and gaps take 52px.
+    const actionsFit =
+      geometry.badgeLeft - geometry.rowLeft - geometry.actionsWidth - 52 >=
+      Math.min(geometry.naturalWidth, 40);
+    if (closed) {
+      const labels = () =>
+        card
+          .locator('[data-slot="message-action-toolbar"]')
+          .locator("a, button")
+          .evaluateAll((actions) => actions.map((action) => action.getAttribute("aria-label")));
+      const closedLabels = await labels();
+      expect(closedLabels.length).toBeGreaterThan(1);
+      await expect(fullscreen).toBeVisible({ visible: actionsFit });
+      expect(geometry.width).toBeGreaterThanOrEqual(39);
+      await disclosure.click();
+      await expect(disclosure).toHaveAttribute("aria-expanded", "true");
+      expect(await labels()).toEqual(closedLabels);
+      await expect(fullscreen).toBeVisible();
+      if (actionsFit) await disclosure.click();
+    }
     const fullscreenBounds = (await fullscreen.boundingBox())!;
     // An open card's actions take 128px; its disclosure and title need 48px, with 12px of gaps.
-    if (state === "collapsed" || geometry.badgeLeft - geometry.rowLeft >= 188) {
+    if (closed && !actionsFit) {
+      // The open card offers them; the open states below check where.
+    } else if (closed || geometry.badgeLeft - geometry.rowLeft >= 188) {
       // Between the title and the status badge, within the header row.
       expect(fullscreenBounds.x).toBeGreaterThanOrEqual(geometry.right);
       expect(fullscreenBounds.x + fullscreenBounds.width).toBeLessThanOrEqual(geometry.badgeLeft);
@@ -5527,11 +5585,9 @@ const reportHeadersScenario: VisualCaptureScenario = {
     const reader = page.getByRole("dialog", { name: title, exact: true });
     await expect(reader).toContainText("The report remains readable.");
     await reader.getByRole("button", { name: `Exit fullscreen ${title}` }).click();
-    await expect(disclosure).toHaveAttribute(
-      "aria-expanded",
-      state === "collapsed" ? "false" : "true",
-    );
-    if (state !== "collapsed") {
+    if (closed && !actionsFit) await disclosure.click();
+    await expect(disclosure).toHaveAttribute("aria-expanded", String(!closed));
+    if (!closed) {
       await card.getByRole("button", { name: "Assignment details" }).click();
       await expect(
         card.getByText(`${task}\n\nKeep the full assignment inspectable.`, { exact: true }),
@@ -5545,8 +5601,9 @@ const reportHeadersScenario: VisualCaptureScenario = {
     await page.mouse.move(1, 1);
   },
   region: (page, state) => {
-    const [, , , , badge] =
+    const [, , , , status] =
       reportHeaderCases.find(([name]) => name === state) ?? reportHeaderCases[0];
+    const badge = state === "collapsed-expecting" ? "Reply expected" : status;
     return page
       .locator('[data-slot="session-message"]')
       .filter({ has: page.getByText(badge, { exact: true }) });

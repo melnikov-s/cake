@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { observer } from "r-state-tree/react";
 import { useResultTodos } from "./use-result-todos";
 import { MarkdownLink, useMarkdownLinkActions } from "./ai-elements/markdown";
@@ -19,6 +19,37 @@ import { badgeVariants } from "./ui/badge";
 import { Button } from "./ui/button";
 import { ChevronIcon, LinkIcon } from "./ui/icons";
 import { FullscreenSurface } from "./fullscreen-surface";
+
+/** What a closed card shows of a longer title before its actions may take room beside it. */
+const shortestTitleWidth = 40;
+/** The chevron beside the title, the title's end padding, and the gap before the actions. */
+const titleChromeWidth = 44;
+
+/** Whether a closed card's header has room for its title beside its actions. */
+function useActionsFit(open: boolean, title: string) {
+  const room = useRef<HTMLDivElement>(null);
+  const titleText = useRef<HTMLSpanElement>(null);
+  const actions = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState(true);
+  useLayoutEffect(() => {
+    if (open || !room.current || !titleText.current || !actions.current) return;
+    const [header, text, toolbar] = [room.current, titleText.current, actions.current];
+    // None of these widths depends on whether the actions show, so the result cannot flip back.
+    const measure = () =>
+      setFit(
+        header.clientWidth === 0 ||
+          header.clientWidth - toolbar.offsetWidth - titleChromeWidth >=
+            Math.min(text.scrollWidth, shortestTitleWidth),
+      );
+    measure();
+    if (!("ResizeObserver" in globalThis)) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    observer.observe(toolbar);
+    return () => observer.disconnect();
+  }, [open, title]);
+  return { room, titleText, actions, fit };
+}
 
 /**
  * An assistant message from another session that can be minimized. It shares the
@@ -84,6 +115,7 @@ export const SessionMessage = observer(function SessionMessage({
     } else if (onToggle) onToggle();
     else setLocalOpen(!localOpen);
   };
+  const closedActions = useActionsFit(open, title);
   // Source pages carry the full length, even when the current page is short.
   // Unopened sources stay lazy; eligibility becomes known when they are read.
   const canOpenFullscreen = canFullscreenText(
@@ -152,7 +184,14 @@ export const SessionMessage = observer(function SessionMessage({
       >
         <div className="flex min-h-10 min-w-0 items-center gap-1 p-1">
           {/* A row with no space left for the title wraps the actions' room out of the header. */}
-          <div className="flex h-8 min-w-0 flex-1 flex-wrap gap-x-1 phone:h-11">
+          <div
+            ref={closedActions.room}
+            className={cn(
+              "relative flex h-8 flex-1 gap-x-1 phone:h-11",
+              // Badges that leave a closed card no title give way to it.
+              open ? "min-w-0 flex-wrap" : "min-w-24 items-center",
+            )}
+          >
             <div
               data-slot="response-header"
               className="relative flex h-full min-w-0 grow basis-12 items-center"
@@ -179,10 +218,12 @@ export const SessionMessage = observer(function SessionMessage({
                 <span
                   className={cn(
                     "min-w-0 shrink text-sm font-medium",
-                    !open && summary && "max-w-[45%] phone:max-w-none",
+                    !open && summary && "max-w-[max(45%,6rem)] phone:max-w-none",
                   )}
                 >
-                  <span className="block truncate">{title}</span>
+                  <span ref={closedActions.titleText} className="block truncate">
+                    {title}
+                  </span>
                 </span>
                 {!open && summary && (
                   <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground phone:hidden">
@@ -191,27 +232,33 @@ export const SessionMessage = observer(function SessionMessage({
                 )}
               </div>
             </div>
-            {open && (
+            {open ? (
               <div
                 ref={actionsHeader}
                 aria-hidden
                 data-slot="session-message-actions-room"
                 className="pointer-events-none h-full w-32 shrink-0 phone:hidden"
               />
+            ) : (
+              // Opening the card shows the same actions, so a title without room for both,
+              // and any title on a phone, takes theirs.
+              <div
+                ref={closedActions.actions}
+                className={cn(
+                  "w-max shrink-0 phone:hidden",
+                  !closedActions.fit && "invisible absolute right-0",
+                )}
+              >
+                <MessageActions inline>{messageToolbar}</MessageActions>
+              </div>
             )}
           </div>
-          {!open && (
-            // Opening the card shows the same actions; on a phone its title needs the room.
-            <div className="contents phone:hidden">
-              <MessageActions inline>{messageToolbar}</MessageActions>
-            </div>
-          )}
           {badges.length > 0 && (
             <div
               data-slot="session-message-badges"
-              className="ml-auto flex shrink-0 justify-end gap-1"
+              className={cn("ml-auto flex justify-end gap-1", open ? "shrink-0" : "min-w-0")}
             >
-              {badges.map((badge) => (
+              {badges.map((badge, index) => (
                 <span
                   key={badge.label}
                   title={badge.description}
@@ -220,6 +267,8 @@ export const SessionMessage = observer(function SessionMessage({
                       ? "px-2 text-xs text-muted-foreground"
                       : badgeVariants({ variant: badge.tone }),
                     "whitespace-nowrap",
+                    // What the sender expects comes last and is the least urgent to read whole.
+                    !open && index === badges.length - 1 ? "block min-w-0 truncate" : "shrink-0",
                   )}
                 >
                   {badge.label}

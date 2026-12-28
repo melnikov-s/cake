@@ -92,6 +92,8 @@ const scenarios: ReadonlyArray<{
       ["queued", "light", 820, 760],
       ["running", "dark", 820, 760],
       ["collapsed", "dark", 760, 760],
+      ["collapsed", "dark", 1280, 760],
+      ["collapsed-expecting", "dark", 760, 760],
     ],
   },
   {
