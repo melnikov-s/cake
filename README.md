@@ -45,7 +45,8 @@ corepack pnpm install
 corepack pnpm dev
 ```
 
-Verification:
+Repo-wide checks for `main` (a task branch runs only
+[the checks for its own change](docs/development/agent-verification.md#checks-on-a-task-branch)):
 
 ```sh
 corepack pnpm typecheck

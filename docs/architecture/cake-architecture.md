@@ -832,8 +832,8 @@ Build vertical behavior through real boundaries. Validate boundary data, propaga
 cancellation, release observations, and reject late results after replacement.
 Keep Cake greenfield: remove replaced APIs and update callers, tests, and docs,
 without compatibility shims unless explicitly requested. Add machinery only when
-concrete behavior demonstrates a need. Preserve unrelated changes and verify
-focused tests plus the relevant typecheck or build.
+concrete behavior demonstrates a need. Preserve unrelated changes and run
+[the checks for the change](../development/agent-verification.md#checks-on-a-task-branch).
 
 Feature changes should update their focused docs or tests, not grow this guide
 with timings, pagination sizes, animation recipes, or operation inventories.

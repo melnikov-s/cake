@@ -14,15 +14,11 @@ coordinated tasks. Choose verification by affected behavior and risk, not file o
 component count. Make the scope and cost of new requests explicit; do not silently
 extend nearly finished work.
 
-Format changed supported files with Oxfmt before final verification, using
-`pnpm validation:run -- oxfmt <paths>` to preserve unrelated worktree changes. Run
-`pnpm format:check` to verify that no formatting changes remain.
+A task branch runs [the checks for its own change](#checks-on-a-task-branch) once, when
+the work is finished, and again only after fixing something.
+[Repo-wide checks](#repo-wide-checks) run on the combined work.
 
-For source-code changes, run `pnpm lint` (Oxlint, loading every Electron spec, and
-Knip's unused-code checks)
-and any warranted `pnpm typecheck` once, when the work is finished, and again only
-after fixing something. Choose tests and builds by
-[the risk of the change](#verification-scope-and-cadence). `pnpm typecheck` uses stable TypeScript 7's native Go compiler (the
+`pnpm typecheck` uses stable TypeScript 7's native Go compiler (the
 command is still named `tsc`), enhanced by `@effect/tsgo` for Effect diagnostics.
 `pnpm install` patches the matching native compiler in `postinstall`; after an
 install with scripts disabled, run `pnpm exec effect-tsgo patch --typescript`.
@@ -32,8 +28,6 @@ is disabled because Cake deliberately uses Effect's platform and RPC APIs.
 VS Code uses the patched workspace
 compiler through `.vscode/settings.json`. `pnpm test:validation` verifies that
 yielded Effects pass and floating Effects fail through the workspace `tsc`.
-Docs-only changes need only applicable documentation formatting/link checks, not
-builds or Electron checks, and tests only if they read the changed text.
 
 ### Shared local validation lane
 
@@ -57,7 +51,6 @@ pnpm validation:queue status
 pnpm validation:queue capacity 3  # default; also updates existing queues live
 pnpm validation:queue capacity 1  # optional conservative limit
 pnpm test tests/app/example.test.ts  # focused run, does not wait for the main lane
-pnpm test:affected  # shared infrastructure: once, before readiness
 pnpm test:electron:run tests/electron/example.smoke.spec.ts  # reuse built output
 pnpm validation:run -- oxfmt path/to/changed-file.ts
 ```
@@ -124,26 +117,23 @@ Git common directories and are not coordinated.
 `pnpm test:validation` uses serial Node tests and fake jobs to verify the real
 cross-process boundary without compiling Cake or launching Electron.
 
-### Verification scope and cadence
+### Checks on a task branch
 
-Choose checks by the riskiest part of the change, not by the number of files:
+A task branch checks only its own change. Many sessions work in parallel and share one
+validation queue, so a repo-wide check in each of them makes all of them wait.
 
-| Change                                                                                                                       | Checks                                                                                                                             |
-| ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Docs and copy                                                                                                                | Formatting and links, plus tests that read the text, such as those for `docs/agent` and prompts                                    |
-| Styling and layout only                                                                                                      | One screenshot per changed screen                                                                                                  |
-| Small interface behavior: which rows or buttons show, and the simple store or component logic behind it                      | The test files for that behavior, and a screenshot if the look changed                                                             |
-| Ordinary work                                                                                                                | The test files for the changed behavior and the callers it can break; `pnpm typecheck` when types or signatures changed            |
-| Shared infrastructure: widely used stores, components or services, contracts, IPC, build or test configuration, dependencies | `pnpm typecheck` and [`pnpm test:affected`](#affected-tests), once per branch, not once per rebase                                 |
-| Security, permissions, stored data, message delivery or concurrency                                                          | The checks above that fit, plus tests of that specific risk, such as denied access, migration of old data, or competing operations |
+| Change                                                              | Checks                                                                                                  |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Every change                                                        | [Format and lint the changed files](#changed-files)                                                     |
+| Code                                                                | The test files that cover the change, `pnpm test <files>`, and a screenshot if the look changed         |
+| Styling and layout only                                             | One screenshot per changed screen instead of tests                                                      |
+| Docs and copy                                                       | Links, plus tests that read the text, such as those for `docs/agent` and prompts                        |
+| Security, permissions, stored data, message delivery or concurrency | Also tests of that specific risk, such as denied access, migration of old data, or competing operations |
 
-- Formatting applies to every change and `pnpm lint` to source changes.
-- Full validation runs separately on `main`, which Project Chat arranges. On a task
-  branch, do not run whole directories such as `tests/app/renderer`, or a bare
-  `pnpm test`, unless the task is repository-wide.
-  A clean baseline is not required when task scope is complete and relevant checks pass.
-- An assignment names checks beyond these only for a stated risk or when the user asked
-  for them. Report which checks ran.
+- Do not run a typecheck, `pnpm test:affected`, repo-wide format or lint, whole suites or
+  test directories, or Electron specs, unless the user asks or the assignment states a
+  specific risk that needs it. This also applies to shared code.
+- An assignment does not ask for more than this without such a risk. Report which checks ran.
 - Evidence stays valid while the code it covers is unchanged, also in a later turn or
   after Project Chat releases a review hold. In that case confirm that the worktree is
   clean and HEAD is still the validated commit, then declare fresh readiness. Edits made
@@ -158,9 +148,33 @@ Choose checks by the riskiest part of the change, not by the number of files:
 - Repeat any unreliable test at most about five times, also when the assignment is
   about tests, unless it gives a number. Report how many of the runs failed.
 
-`AGENTS.md` defines the repository baseline. CI runs `format:check`, `lint`,
-`typecheck` and the sharded `test` suite on every PR and push to main as a backstop
-for what task-scoped checks miss, not a substitute for them or a globally-green local merge gate.
+#### Changed files
+
+`git add` new files first, so that Git lists them. Then:
+
+```sh
+git diff --name-only --diff-filter=d --merge-base main | xargs pnpm validation:run -- oxfmt --no-error-on-unmatched-pattern
+git diff --name-only --diff-filter=d --merge-base main -- src | xargs pnpm validation:run -- oxlint --no-error-on-unmatched-pattern
+```
+
+They cover everything since the branch left `main`, committed or not. The first one
+formats the files; commit what it changes. The second one covers `src`, as `pnpm lint`
+does: `tests` and `scripts` have old lint errors.
+
+### Repo-wide checks
+
+`pnpm format:check`, `pnpm lint` (Oxlint, loading every Electron spec, and Knip's
+unused-code checks), `pnpm typecheck` and `pnpm test` run once on the combined work of
+several tasks:
+
+- With the [merge queue](../agent/auto-merge.md#merge-queue) on, its batch check runs the
+  project's check command.
+- Otherwise Project Chat starts one session on `main` after a group of merges. It runs the
+  checks and fixes what fails. `pnpm test:affected --list --base <last checked commit>`
+  suggests the integration tests and Electron specs to add.
+
+A failure found there is expected. It does not make a task's readiness wrong. CI runs the
+same four commands on every PR and push to `main` as a backstop.
 
 ### Affected tests
 
@@ -170,7 +184,8 @@ pnpm test:affected --list       # print them, and every suggestion, without runn
 pnpm test:affected --why chat   # print why each chosen test whose path contains "chat" was chosen
 ```
 
-The command compares the worktree, including uncommitted and untracked files, with
+This is for [repo-wide checks](#repo-wide-checks), not for a task branch. The command
+compares the worktree, including uncommitted and untracked files, with
 the point where the branch left local `main`. Pass `--base <ref>` for another target
 branch. A rebase moves that point, but is no reason to run it again. It says when
 `main` has newer commits. It runs through the validation queue, and `--list` and `--why`
@@ -188,8 +203,7 @@ use the quick lane.
   too. They need no build. The others need the built app or take long, so they are only
   suggested, closest to the change first.
 - **Electron specs** are only suggested: those the branch edited, and those that contain
-  UI text it changed. That finds about half of the specs a change touches, so also run
-  the ones you know cover the behavior you changed.
+  UI text it changed. That finds about half of the specs a change touches.
 
 A change to widely shared code can select more than half of the unit tests. That is
 expected; do not narrow it by hand.
@@ -287,14 +301,12 @@ between them. Files that mock modules or fake `Worker` get their own (`scripts/v
 Vitest keeps compiled modules in `.vitest-cache` of each checkout; `scripts/vitest-cache.ts` limits its size,
 so it needs no cleanup.
 Tests that drive real external services (git, Vite/esbuild bundling, the Pi runtime) live in
-`tests/integration` and run with `pnpm test:integration`. `pnpm test:affected` runs the
-affected ones that need no build; run the others when the change calls for it. Its global setup builds
+`tests/integration` and run with `pnpm test:integration <files>`. Its global setup builds
 the slim Electron/browser application and standalone server once before test workers
 start. Individual suites must not rebuild shared `out/` assets while other suites
 are serving them.
 
-Run e2e tests only when the change affects behavior that [jsdom cannot prove](#test-policy), and
-only the specs that cover it; `pnpm test:affected --list` suggests some. Leave full-suite runs to an explicitly requested verification pass.
+When an assignment [calls for Electron specs](#checks-on-a-task-branch), run only the ones that cover the change.
 
 ### Build modes and native speech cost
 
@@ -351,8 +363,8 @@ it cannot recover diagnostics from earlier runs that did not retain them.
 
 A warning `Excessive resource use` says how much memory, CPU or disk writing Cake itself needed, by
 part or file. Its `incident` is the ID of the full record. See [resource use](resource-use.md) for
-the limits and budget tests; run those tests when you add or change something that saves a file
-or runs repeatedly.
+the limits and budget tests; run `tests/app/backend/disk-write-budget.test.ts` when you add or
+change something that saves a file or runs repeatedly.
 
 To search the log together with saved traces, recent operations and resource incidents, use the
 `diagnostics.search` command. See [diagnostics](diagnostics.md).
@@ -630,4 +642,4 @@ settings. Start it through `scripts/guarded-claude`; see
 - After two failed hypotheses or repair/verification cycles, use the [checkpoint and reassessment rule](#failures-checkpoints-and-readiness): choose the smallest evidence-backed next experiment, continue owned in-scope repairs, and escalate only actual blockers or decisions needing human input. Do not blindly repeat repairs or broaden abstractions.
 - Remove temporary diagnostics before broader verification.
 - Do not broaden a surface-specific fix into `Chat`, `ChatStore`, or another shared primitive unless the behavior belongs to every consumer.
-- When the behavior of a shared chat primitive changes, integration tests cover secondary chats, normal project chat input and slash-command keyboard handling. Run the existing Electron specs for those surfaces only if layout, scrolling or text selection changed.
+- When the behavior of a shared chat primitive changes, integration tests cover secondary chats, normal project chat input and slash-command keyboard handling. Name the existing Electron specs for those surfaces in the report if layout, scrolling or text selection changed.
