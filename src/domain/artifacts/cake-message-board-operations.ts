@@ -20,10 +20,8 @@ import type { CakeOperationDefinition } from "../../contracts/agent/cake-operati
 const agentCursor = { nextAfter: Schema.NullOr(Schema.Int) };
 const AgentDescriptionPage = Schema.Struct({ ...BoardDescriptionPage.fields, ...agentCursor });
 const AgentSessionReceipts = Schema.Struct({ ...BoardSessionReceipts.fields, ...agentCursor });
-const agentPage = <T extends Pick<BoardDescriptionPage, "nextAfter" | "hasMore">>(page: T) => ({
-  ...page,
-  nextAfter: page.hasMore ? page.nextAfter : null,
-});
+const agentNextAfter = (page: Pick<BoardDescriptionPage, "nextAfter" | "hasMore">) =>
+  page.hasMore ? page.nextAfter : null;
 
 export const createMessageBoardOperations = (
   control: MessageBoardControl,
@@ -83,7 +81,7 @@ export const createMessageBoardOperations = (
     execute: async (input) => {
       const page = await control.readNew(Schema.decodeUnknownSync(BoardPageInput)(input));
       if (!page) throw new Error("This session has no Workboard");
-      return agentPage(page);
+      return { ...page, nextAfter: agentNextAfter(page) };
     },
   },
   {
@@ -99,8 +97,10 @@ export const createMessageBoardOperations = (
       "Current means not explicitly superseded, not verified or agreed. Multiple live proposals may coexist. Targeted replacements only supersede for their recipients; original entries remain inspectable.",
       "Supply nextAfter as after to continue paging until it is null. Query without after to refresh current decisions after compaction. No read receipt is recorded by this query.",
     ],
-    execute: async (input) =>
-      agentPage(await control.current(Schema.decodeUnknownSync(BoardCurrentInput)(input))),
+    execute: async (input) => {
+      const page = await control.current(Schema.decodeUnknownSync(BoardCurrentInput)(input));
+      return { ...page, nextAfter: agentNextAfter(page) };
+    },
   },
   {
     command: "boards.read",
@@ -143,7 +143,8 @@ export const createMessageBoardOperations = (
       const value = Schema.decodeUnknownSync(
         Schema.Struct({ sessionId: BoardSessionId, ...BoardPageInput.fields }),
       )(input);
-      return agentPage(await control.sessionReceipts(value.sessionId, value));
+      const page = await control.sessionReceipts(value.sessionId, value);
+      return { ...page, nextAfter: agentNextAfter(page) };
     },
   },
 ];

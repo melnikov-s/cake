@@ -101,7 +101,7 @@ const counts = (updates: readonly SessionRuntimeUpdate[]) =>
               return Effect.runSync(Deferred.succeed(done, undefined));
             if (event.type === "snapshot") {
               shown.clear();
-              for (const { id, kind } of event.snapshot.parts) shown.set(id, kind);
+              for (const { id, kind } of event.snapshot.parts ?? []) shown.set(id, kind);
             } else if (event.type === "part-updated") shown.set(event.part.id, event.part.kind);
             const kinds = [...shown.values()];
             const count = (kind: string) => kinds.filter((value) => value === kind).length;
