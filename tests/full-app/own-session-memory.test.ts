@@ -15,6 +15,7 @@ import { startCake } from "./harness/start-cake";
 import {
   conversation,
   shows,
+  showsInBackground,
   composer,
   received,
   inSession,
@@ -371,7 +372,7 @@ it("keeps delegated dialogue and public progress without duplicating the assignm
   const report = await cake.model.nextTurn();
   expect(received(report)).toContain("Ivory paint fits best.");
   report.say("Good to know.").end();
-  await shows("Good to know.");
+  await showsInBackground(cake, "Good to know.");
   await cake.user.click(
     (await showSessions(cake)).getByRole("button", { name: /^Check the walls/ }),
   );

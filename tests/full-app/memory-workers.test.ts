@@ -14,6 +14,7 @@ import {
   received,
   run,
   shows,
+  showsInBackground,
   subjectOf,
   topicOf,
 } from "./harness/memory";
@@ -52,12 +53,12 @@ it("finds a subagent's assignment, follow-up, public progress and answers under 
     prompt,
   );
   follow.parent.say("Border check started.").end();
-  await shows("Border check started.");
+  await showsInBackground(cake, "Border check started.");
   follow.worker.say("Two mosaic borders.").end();
   const done = await cake.model.nextTurn();
   expect(received(done)).toContain("Two mosaic borders.");
   done.say("Inspection complete.").end();
-  await shows("Inspection complete.");
+  await showsInBackground(cake, "Inspection complete.");
   const { turn, found } = await lookUp(cake, "mosaic", "Two mosaic borders.");
   const subjectId = topicOf(found, "Inspect the mosaic");
   expect(found).toContain("Two mosaic borders.");
@@ -128,7 +129,7 @@ it("counts two intentional identical agent requests and replies, not their hando
     expect(received(report)).toContain(answer);
   }
   report.say("Readings complete.").end();
-  await shows("Readings complete.");
+  await showsInBackground(cake, "Readings complete.");
   const { turn, found } = await lookUp(cake, "gauge", answer);
   const heading = subjectOf(found, first);
   expect(heading, found).toMatch(/^open to-do /);

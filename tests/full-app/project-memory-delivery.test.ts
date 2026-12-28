@@ -8,6 +8,7 @@ import {
   received,
   run,
   shows,
+  showsInBackground,
   topicOf,
 } from "./harness/memory";
 import { startCake } from "./harness/start-cake";
@@ -46,7 +47,7 @@ it("indexes a Project Chat worker once through resume and quiet delivery without
     prompt,
   );
   follow.parent.say("Borders requested.").end();
-  await shows("Borders requested.");
+  await showsInBackground(cake, "Borders requested.");
   const quiet = "Two mosaic borders.";
   follow.worker.say(quiet).end();
   const expected = [task, progress, answer, prompt, quiet];

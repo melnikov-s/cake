@@ -17,6 +17,7 @@ import {
   run,
   showTodo,
   shows,
+  showsInBackground,
   startWithOldSessions,
   topicOf,
 } from "./harness/memory";
@@ -145,7 +146,7 @@ it("erases exclusively filed delegated and chat dialogue, not independently link
   const report = await cake.model.nextTurn();
   expect(received(report)).toContain(conclusion);
   report.say("Selection complete.").end();
-  await shows("Selection complete.");
+  await showsInBackground(cake, "Selection complete.");
   const association = (await cake.savedState()).projects[0]!.todos!.items.find(
     (item) => item.id === id,
   )!.associations.find((item) => item.kind === "session");

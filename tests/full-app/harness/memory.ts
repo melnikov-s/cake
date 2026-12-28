@@ -12,6 +12,20 @@ type Folders = Parameters<NonNullable<CakeData["files"]>>[0];
 const conversation = () => within(screen.getByRole("region", { name: "Conversation" }));
 /** Waits until the open chat shows a text. Cake can replace the whole view while it opens. */
 const shows = (text: string) => waitFor(() => conversation().getByText(text));
+/**
+ * Waits until a permanent chat has a text that its agent wrote in a turn which other agents
+ * started. The user finds it in a minimized row of background work.
+ */
+async function showsInBackground(cake: RunningCake, text: string) {
+  const rows = (expanded: boolean) =>
+    conversation().queryAllByRole("button", { name: /^Background work/, expanded });
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).toBeNull());
+  await waitFor(() => expect(rows(false)).not.toHaveLength(0));
+  expect(conversation().queryByText(text)).toBeNull();
+  for (const row of rows(false)) await cake.user.click(row);
+  await shows(text);
+  for (const row of rows(true)) await cake.user.click(row);
+}
 const composer = (name: string) => screen.findByRole("combobox", { name }, { timeout: 5000 });
 const received = (turn: Turn) => {
   const { content } = turn.messages.at(-1)!;
@@ -207,6 +221,7 @@ export {
   launch,
   conversation,
   shows,
+  showsInBackground,
   composer,
   received,
   inSession,
