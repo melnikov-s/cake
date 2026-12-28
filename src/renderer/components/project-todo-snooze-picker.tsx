@@ -5,9 +5,48 @@ import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
 import { localSnoozeDateTime, snoozeTimeZone } from "../lib/project-todo-snooze";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
+import type { ContextMenuItem } from "@/components/ui/context-menu";
 import { DateTimePicker } from "@/components/ui/date-time-picker";
 
-export const ProjectTodoSnoozePicker = observer(function ProjectTodoSnoozePicker({
+const PRESETS = [
+  ["15 minutes", 15],
+  ["1 hour", 60],
+  ["4 hours", 240],
+  ["1 day", 1440],
+  ["1 week", 10080],
+] as const;
+
+/** The times to snooze a to-do for. `onLeave` runs once the user is done with the menu. */
+export const snoozeMenuItems = (
+  item: ProjectTodo,
+  store: ProjectTodosStore,
+  { onLeave, notifyOnError }: { onLeave?(): void; notifyOnError?: boolean } = {},
+): ContextMenuItem[] => [
+  ...PRESETS.map(([label, minutes]) => ({
+    label,
+    onSelect: () => {
+      void store.snooze(item, new Date(Date.now() + minutes * 60_000).toISOString(), {
+        notifyOnError,
+      });
+      onLeave?.();
+    },
+  })),
+  {
+    label: "Custom",
+    content: (close) => (
+      <ProjectTodoSnoozePicker
+        item={item}
+        store={store}
+        onClose={() => {
+          close();
+          onLeave?.();
+        }}
+      />
+    ),
+  },
+];
+
+const ProjectTodoSnoozePicker = observer(function ProjectTodoSnoozePicker({
   item,
   store,
   onClose,

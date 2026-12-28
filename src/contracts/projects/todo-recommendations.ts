@@ -1,5 +1,6 @@
 import { Schema, Struct } from "effect";
 import {
+  attentionTodos,
   ProjectTodo,
   projectTodoCategory,
   projectTodoSessionIds,
@@ -46,7 +47,7 @@ export interface TodoRecommendInput extends Schema.Schema.Type<typeof TodoRecomm
 
 /**
  * What is saved about a project's recommendations. The one to show is never saved: every window
- * and the backend derive it with `recommendTodos`, so that it can't outlive the to-do.
+ * and the backend derive it with `recommendedNext`, so that it can't outlive the to-do.
  */
 export const TodoRecommendations = Schema.Struct({
   /** Best first. What the chat's agent chose stays before what the ranking agent found. */
@@ -158,6 +159,20 @@ export function recommendTodos(
       );
     });
 }
+
+/**
+ * The one to-do to show above the message box. The user gets one path to take, so there is none
+ * while Needs attention lists something. `openedId` is one they are just opening.
+ */
+export const recommendedNext = (
+  items: readonly ProjectTodo[],
+  saved: TodoRecommendations,
+  working: ReadonlySet<string>,
+  openedId?: string,
+): RecommendedTodo | undefined =>
+  attentionTodos(items).length
+    ? undefined
+    : recommendTodos(items, saved, working).find(({ id }) => id !== openedId);
 
 /** Moves a to-do behind all others. */
 export const putOff = (saved: TodoRecommendations, id: string): TodoRecommendations => ({

@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { applySnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
@@ -318,7 +318,9 @@ it("minimizes another subject's result from its start to its end, and shows it o
   expect(view.chat.transcriptInteraction.transcriptScrollPosition).toEqual({ kind: "top" });
 
   // The user decides when to read it. The click is a turn of theirs in the same chat.
-  await view.user.click(screen.getByRole("button", { name: "Open attention: Slow startup" }));
+  const open = screen.getByRole("button", { name: "Open attention: Slow startup" });
+  await waitFor(() => expect(open.ariaDisabled).not.toBe("true"));
+  await view.user.click(open);
   expect(view.activated).toHaveBeenCalledOnce();
   view.setTodos([{ ...timingTodo, needsAttention: false }]);
   const result = text("timing-answer", "Loading the font later saves two seconds.", {

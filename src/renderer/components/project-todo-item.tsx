@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/context-menu";
 import { formatSnoozeDeadline, snoozeTimeZone } from "../lib/project-todo-snooze";
 import { ProjectTodoWorkLink } from "./project-todo-work-link";
-import { ProjectTodoSnoozePicker } from "./project-todo-snooze-picker";
+import { snoozeMenuItems } from "./project-todo-snooze-picker";
 import { isRoutineMergeReview } from "../../contracts/worktrees/completion-review";
 import { ProjectTodoAttentionEditor } from "./project-todo-attention-editor";
 import { Button } from "@/components/ui/button";
@@ -158,28 +158,7 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
           {
             label: item.snoozedUntil ? "Change snooze" : "Snooze",
             disabled: store.busy,
-            items: [
-              ...[
-                ["15 minutes", 15],
-                ["1 hour", 60],
-                ["4 hours", 240],
-                ["1 day", 1440],
-                ["1 week", 10080],
-              ].map(([label, minutes]) => ({
-                label: String(label),
-                onSelect: () =>
-                  void store.snooze(
-                    item,
-                    new Date(Date.now() + Number(minutes) * 60_000).toISOString(),
-                  ),
-              })),
-              {
-                label: "Custom",
-                content: (close) => (
-                  <ProjectTodoSnoozePicker item={item} store={store} onClose={close} />
-                ),
-              },
-            ],
+            items: snoozeMenuItems(item, store),
           },
           ...(item.snoozedUntil
             ? [

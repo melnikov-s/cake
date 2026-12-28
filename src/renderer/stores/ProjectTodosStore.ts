@@ -9,7 +9,7 @@ import { classifyProjectTodos, type ProjectTodoCategory } from "../lib/classify-
 import {
   PROJECT_TODO_TITLE_LIMIT,
   isCakeChatTodoScope,
-  projectTodoCategory,
+  attentionTodos,
   projectTodoProjectReference,
   projectTodoSessionIds,
   type ProjectTodo,
@@ -710,12 +710,7 @@ export class ProjectTodosStore extends Store<{
   }
   /** Composer queue is independent of Workspace search and transcript view focus. */
   get attentionItems() {
-    return (
-      (this.value?.items ?? [])
-        .filter((item) => projectTodoCategory(item) === "attention")
-        // Stable sort preserves storage order for legacy requests and equal sequences.
-        .sort((a, b) => (a.attentionSequence ?? 0) - (b.attentionSequence ?? 0))
-    );
+    return attentionTodos(this.value?.items ?? []);
   }
   /** Readiness is a session authority fact, never authored to-do text or turn completion. */
   isReadyToMerge(item: ProjectTodo) {
@@ -843,19 +838,23 @@ export class ProjectTodosStore extends Store<{
   toggleSnoozed() {
     this.snoozedExpanded = !this.snoozedExpanded;
   }
-  async snooze(item: ProjectTodo, until: string) {
+  async snooze(item: ProjectTodo, until: string, options?: { notifyOnError?: boolean }) {
     if (item.state !== "open") return;
     const timestamp = new Date(until);
     if (!Number.isFinite(timestamp.getTime()) || timestamp.getTime() <= Date.now()) {
       this.error = "Choose a future date and time.";
       return;
     }
-    return this.mutate(item, {
-      _tag: "Snooze",
-      id: item.id,
-      expectedRevision: item.revision,
-      until: timestamp.toISOString(),
-    });
+    return this.mutate(
+      item,
+      {
+        _tag: "Snooze",
+        id: item.id,
+        expectedRevision: item.revision,
+        until: timestamp.toISOString(),
+      },
+      options,
+    );
   }
   unsnooze(item: ProjectTodo) {
     if (item.state !== "open" || !item.snoozedUntil) return;

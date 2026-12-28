@@ -241,6 +241,34 @@ describe("ranking the open to-dos", () => {
     ),
   );
 
+  it.effect("does not run because Needs attention hides the recommendation", () =>
+    withRanker(
+      Effect.gen(function* () {
+        const ids = yield* create(project, "A", "B", "C");
+        const agent = ranker((call) => call("rank", { todos: ids.map((id) => entry(id)) }));
+        yield* initialize(agent.run);
+        yield* pass(1);
+        expect(agent.tasks).toHaveLength(1);
+        const saved = Effect.map(
+          ApplicationState,
+          (state) =>
+            state.snapshot().projects.find(({ path }) => path === project)?.todoRecommendations,
+        );
+        const before = yield* saved;
+        yield* todos.update(project, {
+          id: ids[0]!,
+          expectedRevision: 0,
+          needsAttention: true,
+          attentionReason: "Choose a color",
+        });
+        // One ranked to-do fewer to show, and a change after the rest between two runs.
+        yield* pass(120);
+        expect(agent.tasks).toHaveLength(1);
+        expect(yield* saved).toEqual(before);
+      }),
+    ),
+  );
+
   it.effect("keeps what the chat's agent chose before its own order", () =>
     withRanker(
       Effect.gen(function* () {

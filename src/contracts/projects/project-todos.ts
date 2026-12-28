@@ -268,6 +268,13 @@ export const projectTodoCategory = (item: ProjectTodo) =>
         ? "attention"
         : "active";
 
+/** What Needs attention above the message box lists, the longest waiting first. */
+export const attentionTodos = (items: readonly ProjectTodo[]) =>
+  items
+    .filter((item) => projectTodoCategory(item) === "attention")
+    // Stable sort preserves storage order for legacy requests and equal sequences.
+    .toSorted((a, b) => (a.attentionSequence ?? 0) - (b.attentionSequence ?? 0));
+
 export const ProjectTodoUserChange = Schema.TaggedUnion({
   Selection: { sequence: revision, selectedId: Schema.NullOr(identity) },
   Attention: {

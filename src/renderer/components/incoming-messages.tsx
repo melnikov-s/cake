@@ -27,7 +27,7 @@ function waitingSection(store: ChatStore, compact = false): InsetDisclosureSecti
     count,
     icon: <InboxIcon />,
     summary: null,
-    ...(compact ? { compactLabel: count } : { preview: title, quiet: true }),
+    ...(compact ? { compactLabel: count } : { preview: title }),
     accessibleLabel: compact ? name : `${name}: ${title}`,
     regionLabel: label,
     renderContent: () => <IncomingPrompts store={store} />,

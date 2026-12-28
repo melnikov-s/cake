@@ -42,9 +42,7 @@ export const ConversationActivity = observer(function ConversationActivity({
     .filter((session) => session.status === "running");
   const runs = subagents.activeRuns.filter((run) => run.status === "running");
   const running = sessions.length + runs.length;
-  const sections = chat
-    ? [...composerSections, ...messageSections(chat, composerSections.length > 0)]
-    : composerSections;
+  const sections = chat ? [...composerSections, ...messageSections(chat)] : composerSections;
   if (running === 0 && sections.length === 0 && !composerNextAction) return null;
   const projectPath =
     running > 0 && placement !== "header" ? root.projectForSession(sessionId) : undefined;

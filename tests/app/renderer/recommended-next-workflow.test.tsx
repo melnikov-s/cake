@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Effect, Layer, ManagedRuntime, PubSub, Stream } from "effect";
+import userEvent from "@testing-library/user-event";
 import { applySnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -100,18 +101,26 @@ async function backend(items: ProjectTodo[]) {
     });
     const ui = within(view.container);
     const pill = () => ui.queryByRole("group", { name: /^(Recommendation|Close this to-do\?)/ });
+    const next = () => ui.queryByRole("group", { name: "Next to-do" });
     return {
       session,
       fixture,
       ui,
       pill,
+      /** The line of the to-do that needs attention. */
+      next,
+      attends: (title: string) =>
+        waitFor(() => expect(next()?.textContent ?? "").toContain(title), { timeout: 3000 }),
+      focusRequests: () =>
+        session.conversationSessionStore.composerStore.draftStore.focusRequestRevision,
       /** The to-do it recommends or asks about, once it is this one. */
       shows: (title: string) =>
         waitFor(() => expect(pill()?.textContent ?? "").toContain(title), { timeout: 3000 }),
       showsNothing: () => waitFor(() => expect(pill()).toBeNull()),
       press: async (name: string) => {
         const button = () => ui.getByRole("button", { name });
-        await waitFor(() => expect(button().matches(":disabled")).toBe(false));
+        // Shortly after a to-do appears it ignores clicks.
+        await waitFor(() => expect(button().ariaDisabled).not.toBe("true"));
         fireEvent.click(button());
       },
     };
@@ -216,25 +225,196 @@ it("replaces it at once when it closes, is snoozed, needs attention or starts ru
   expect(window.ui.getByRole("button", { name: "Open attention: Last" })).toBeTruthy();
 });
 
-it("stays below Needs attention, and takes the order of the chat's agent", async () => {
+it("shows only Needs attention while there is some, then the same recommendation again", async () => {
   const cake = await backend([
     todo(11, "Icons"),
     todo(12, "Search"),
     todo(13, "Decide", { needsAttention: true, attentionReason: "Choose a color" }),
   ]);
   const window = await cake.openWindow();
-  await window.shows("Icons");
-  const attention = window.ui.getByRole("button", { name: "Open attention: Decide" });
-  expect(
-    attention.compareDocumentPosition(window.pill()!) & Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
-  await act(() =>
+  const saved = () => window.fixture.models.projects.find(scope)?.todoRecommendations;
+  const flag = async (index: number) =>
     cake.run(
-      recommend(scope, {
-        items: [{ id: id(12), reason: "You asked for it.", nextStep: "Try the new search." }],
+      projectTodos.update(scope, {
+        id: id(index),
+        expectedRevision: (await cake.run(projectTodos.read(scope, id(index)))).revision,
+        needsAttention: true,
+        attentionReason: "Look at the result",
+        attentionRequestId: "result",
       }),
-    ),
+    );
+  const attention = (name: string) => window.ui.findByRole("button", { name });
+  await attention("Open attention: Decide");
+  expect(window.pill()).toBeNull();
+
+  await window.press("Clear attention: Decide");
+  await window.shows("Icons");
+  await window.press("Skip for now");
+  await window.shows("Search");
+  const order = saved();
+  expect(order).toMatchObject({ later: [id(11)], skips: { [id(11)]: 1 } });
+
+  // One arrives while a recommendation shows, then a second one.
+  await flag(11);
+  await attention("Open attention: Icons");
+  await window.showsNothing();
+  await flag(13);
+  // The new one waits behind it.
+  await attention("Needs attention, 2 to-dos");
+  expect(window.next()?.textContent).toContain("Icons");
+  await cake.change({
+    _tag: "SetState",
+    id: id(13),
+    expectedRevision: (await cake.run(projectTodos.read(scope, id(13)))).revision,
+    state: "done",
+  });
+  await attention("Open attention: Icons");
+  expect(window.pill()).toBeNull();
+  // The section leaves a snoozed one out, so it hides nothing.
+  await cake.change({
+    _tag: "Snooze",
+    id: id(11),
+    expectedRevision: (await cake.run(projectTodos.read(scope, id(11)))).revision,
+    until: "2030-01-01T00:00:00.000Z",
+  });
+  await window.shows("Search");
+  expect(window.ui.queryByRole("button", { name: /attention/i })).toBeNull();
+  expect(saved()).toEqual(order);
+});
+
+const waiting = (index: number, title: string) =>
+  todo(index, title, {
+    needsAttention: true,
+    attentionReason: `Decide about ${title}`,
+    attentionSequence: index,
+  });
+
+it("dismisses one after another in the same place, but not one the user has not seen", async () => {
+  const cake = await backend([
+    waiting(11, "Icons"),
+    waiting(12, "Search"),
+    waiting(13, "Build"),
+    todo(14, "Later"),
+  ]);
+  const window = await cake.openWindow();
+  await window.attends("Icons");
+  expect(window.next()?.textContent).toContain("Decide about Icons");
+  await window.press("Clear attention: Icons");
+  expect(window.focusRequests()).toBe(1);
+  await window.attends("Search");
+  // The second click of a double-click: aimed at Icons, but Search is there now.
+  fireEvent.click(window.ui.getByRole("button", { name: "Clear attention: Search" }));
+  fireEvent.click(window.ui.getByRole("button", { name: "Open attention: Search" }));
+  fireEvent.click(window.ui.getByRole("button", { name: "Snooze" }));
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(window.focusRequests()).toBe(1);
+  await window.press("Clear attention: Search");
+  await window.attends("Build");
+  expect((await cake.run(projectTodos.read(scope, id(13)))).needsAttention).toBe(true);
+  await window.press("Clear attention: Build");
+  // The recommendation takes the place, and is protected in the same way.
+  await window.shows("Icons");
+  fireEvent.click(window.ui.getByRole("button", { name: "Skip for now" }));
+  await window.press("Skip for now");
+  await window.shows("Search");
+  expect(window.fixture.models.projects.find(scope)?.todoRecommendations.skips).toEqual({
+    [id(11)]: 1,
+  });
+  expect(cake.submit).not.toHaveBeenCalled();
+});
+
+it("snoozes to the next one; the request returns behind the one that shows", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-12-01T12:00:00Z") });
+  onTestFinished(() => void vi.useRealTimers());
+  const cake = await backend([
+    waiting(11, "Icons"),
+    waiting(12, "Search"),
+    waiting(13, "Build"),
+    todo(14, "Later"),
+  ]);
+  const window = await cake.openWindow();
+  const snooze = async (time: string) => {
+    await window.press("Snooze");
+    fireEvent.click(await screen.findByRole("menuitem", { name: time }));
+  };
+  await window.attends("Icons");
+  await snooze("15 minutes");
+  await window.attends("Search");
+  expect(window.focusRequests()).toBe(1);
+  expect(await cake.run(projectTodos.read(scope, id(11)))).toMatchObject({
+    snoozedUntil: "2026-12-01T12:15:00.000Z",
+    needsAttention: true,
+  });
+  // The picker of the to-do list, for any other time.
+  await snooze("Custom");
+  fireEvent.click(
+    within(await screen.findByRole("dialog", { name: "Custom" })).getByRole("button", {
+      name: "Snooze",
+    }),
   );
+  await window.attends("Build");
+  expect(window.focusRequests()).toBe(2);
+
+  vi.setSystemTime(Date.parse("2026-12-01T12:15:00Z"));
+  await act(() => cake.run(projectTodos.expireOverdue()));
+  await window.ui.findByRole("button", { name: "Needs attention, 2 to-dos" });
+  expect(window.next()?.textContent).toContain("Build");
+  // The list opened to show the arrival.
+  await window.press("Needs attention, 2 to-dos");
+  await window.press("Clear attention: Build");
+  await window.attends("Decide about Icons");
+  await snooze("1 day");
+
+  // Then the recommendation, with the same choice.
+  await window.shows("Build");
+  await snooze("1 week");
+  await window.shows("Later");
+  expect(window.fixture.models.projects.find(scope)?.todoRecommendations).toMatchObject({
+    later: [],
+    skips: {},
+  });
+});
+
+it("reaches and uses every control of the line with the keyboard", async () => {
+  const user = userEvent.setup();
+  const cake = await backend([waiting(11, "Icons"), waiting(12, "Search"), todo(13, "Later")]);
+  const window = await cake.openWindow();
+  await window.attends("Icons");
+  const names = [
+    "Open attention: Icons",
+    "Needs attention, 2 to-dos",
+    "Snooze",
+    "Clear attention: Icons",
+  ];
+  for (const name of names) {
+    await user.tab();
+    expect(document.activeElement).toBe(window.ui.getByRole("button", { name }));
+  }
+  await user.tab({ shift: true });
+  await user.keyboard("{Enter}");
+  expect((await screen.findByRole("menuitem", { name: "15 minutes" })).matches(":focus")).toBe(
+    true,
+  );
+  await user.keyboard("{Escape}");
+  expect(document.activeElement).toBe(window.ui.getByRole("button", { name: "Snooze" }));
+  await user.keyboard("{Enter}");
+  await screen.findByRole("menuitem", { name: "15 minutes" });
+  await user.keyboard("{ArrowDown}{Enter}");
+  await window.attends("Search");
+});
+
+it("takes the order of the chat's agent, also while Needs attention hides it", async () => {
+  const cake = await backend([
+    todo(11, "Icons"),
+    todo(12, "Search"),
+    todo(13, "Decide", { needsAttention: true, attentionReason: "Choose a color" }),
+  ]);
+  const window = await cake.openWindow();
+  const items = [{ id: id(12), reason: "You asked for it.", nextStep: "Try the new search." }];
+  // It hears what the user sees: no recommendation yet.
+  expect(await act(() => cake.run(recommend(scope, { items })))).toBeNull();
+  expect(window.pill()).toBeNull();
+  await window.press("Clear attention: Decide");
   await window.shows("You asked for it. Try the new search.");
 });
 
@@ -256,6 +436,7 @@ it("opens one discussion, shows the next at once and leaves the draft alone", as
     Effect.promise(() => accepted.promise).pipe(Effect.as(input.turnId)),
   );
   const open = window.ui.getByRole("button", { name: "Recommended next: Icons" });
+  await waitFor(() => expect(open.ariaDisabled).not.toBe("true"));
   fireEvent.click(open);
   fireEvent.click(open);
   await window.shows("Search");

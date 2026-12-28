@@ -4,7 +4,13 @@ import { expect, type Page } from "@playwright/test";
 import { browserRail } from "../../tests/integration/fixtures/browser-navigation.ts";
 import type { VisualCaptureScenario } from "./scenarios";
 
-const states = ["default", "attention", "asks-to-close", "asks-to-close-attention"] as const;
+const states = [
+  "default",
+  "default-snooze",
+  "attention",
+  "attention-snooze",
+  "asks-to-close",
+] as const;
 
 /** The same chat in the browser app, which alone has the phone layout. */
 export const browserTodoRecommendationScenario = {
@@ -26,14 +32,19 @@ const todo = (index: number, title: string, fields: object = {}) => ({
 });
 const search = todo(11, "Search misses files in new worktrees");
 
-const decision = "Remote access design";
+const waiting = [
+  ["Remote access design", "Choose who can sign in"],
+  ["Release 1.4", "Test the signed build, then approve it"],
+  ["Plan usage chart", "Pick one of the three layouts"],
+] as const;
 
 export function createTodoRecommendationScenario(
   base: VisualCaptureScenario,
 ): VisualCaptureScenario {
   return {
     name: "todo-recommendation",
-    description: "The recommended to-do alone, below Needs attention, and after two skips",
+    description:
+      "The recommended to-do, only Needs attention while there is some, their Snooze menus, and after two skips",
     states,
     async seed(paths, theme) {
       const close = await base.seed(paths, theme);
@@ -49,10 +60,13 @@ export function createTodoRecommendationScenario(
           search,
           todo(12, "Slow startup on large projects"),
           todo(13, "Merge the two settings pages"),
-          todo(14, decision, {
-            needsAttention: true,
-            attentionReason: "Choose who can sign in",
-          }),
+          ...waiting.map(([title, attentionReason], index) =>
+            todo(14 + index, title, {
+              needsAttention: true,
+              attentionReason,
+              attentionSequence: index + 1,
+            }),
+          ),
         ],
       };
       project.todoRecommendations = {
@@ -72,14 +86,16 @@ export function createTodoRecommendationScenario(
     async prepare(page, state) {
       await openProjectChat(page);
       const pill = page.getByRole("group", { name: /^(Recommendation$|Close this to-do\?)/ });
-      await expect(pill).toContainText(search.title);
-      const attention = page.getByRole("button", { name: `Open attention: ${decision}` });
-      await expect(attention).toBeVisible();
-      if (!state.endsWith("attention")) {
-        await page.getByRole("button", { name: `Clear attention: ${decision}` }).click();
+      const attention = page.getByRole("group", { name: "Next to-do" });
+      await expect(attention).toContainText(waiting[0][0]);
+      await expect(pill).toHaveCount(0);
+      if (!state.startsWith("attention")) {
+        for (const [title] of waiting)
+          await attention.getByRole("button", { name: `Clear attention: ${title}` }).click();
         await expect(attention).toHaveCount(0);
+        await expect(pill).toContainText(search.title);
       }
-      if (state.startsWith("asks-to-close")) {
+      if (state === "asks-to-close") {
         const keep = pill.getByRole("button", { name: "Keep" });
         // Every to-do once, then the first one again.
         await expect(async () => {
@@ -90,6 +106,10 @@ export function createTodoRecommendationScenario(
         await expect(pill).toContainText(search.title);
       }
       await page.waitForFunction(() => document.fonts.status === "loaded");
+      if (state.endsWith("snooze")) {
+        await page.getByRole("button", { name: "Snooze", exact: true }).click();
+        await expect(page.getByRole("menuitem", { name: "15 minutes" })).toBeVisible();
+      }
       await page.mouse.move(1, 1);
     },
     region: (page) => page.locator("body"),

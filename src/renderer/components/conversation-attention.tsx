@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 type AttentionItem = Parameters<ProjectTodosStore["activateAttention"]>[0];
 
 /** Clears the request without opening its report. */
-export const ClearAttentionButton = observer(function ClearAttentionButton({
+const ClearAttentionButton = observer(function ClearAttentionButton({
   todos,
   item,
   className,

@@ -45,7 +45,7 @@ export function createProjectTodoRecommendationOperation(
     summary: "Change which to-dos the composer recommends first",
     guidance: [
       `Pass up to ${RANKING_LIMIT} open, non-snoozed to-dos of this Project Chat, best first, each with a short reason and one concrete nextStep. They go before the current order; replace: true drops the rest of it.`,
-      "Cake always recommends one by itself, so call this only to change the order. To-dos in Needs attention or being worked on right now are passed over until that ends. This never edits a to-do, sends a notification or starts work.",
+      "Cake recommends one by itself, so call this only to change the order. While any to-do needs attention, the composer shows only Needs attention; the new order is saved and applies after that. To-dos being worked on right now are passed over until that ends. This never edits a to-do, sends a notification or starts work.",
     ],
     inputSchema: TodoRecommendInput,
     outputSchema: Schema.NullOr(TodoRecommendation),
@@ -62,7 +62,8 @@ export function createProjectTodoRecommendationOperation(
         },
       },
     ],
-    result: "The to-do the composer recommends now, or null if there is none to act on.",
+    result:
+      "The to-do the composer recommends now. Null while any to-do needs attention, or if there is none to act on.",
     async execute(input, { signal }) {
       return recommend(await Schema.decodeUnknownPromise(TodoRecommendInput)(input), signal);
     },

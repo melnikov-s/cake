@@ -243,10 +243,10 @@ test("production inset composer: exclusive disclosures, live counts, keyboard, f
     await expect(composer).toHaveValue("Keep this unsent draft");
     await update(0, 1);
     await expect(activity).toHaveCount(0);
-    // One remaining item closes the list and opens from the strip.
+    // One remaining item closes the list and opens from its line.
     const single = page.getByRole("button", { name: /^Open attention:/ });
     await expect(single).toHaveCount(1);
-    await expect(single).not.toHaveAttribute("aria-expanded");
+    await expect(attention).toHaveCount(0);
     await expect(attentionPanel).toHaveCount(0);
     await expect(composer).toBeFocused();
     await update(1, 0);

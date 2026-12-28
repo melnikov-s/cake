@@ -1,16 +1,22 @@
-import { useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { observer } from "r-state-tree/react";
 import type { CakeChatSessionStore } from "../stores/CakeChatSessionStore";
 import { ConversationActivity } from "./conversation-activity";
-import { ClearAttentionButton, ConversationAttention } from "./conversation-attention";
-import { AttentionIcon, CloseIcon, TodoIcon } from "./ui/icons";
+import { ConversationAttention } from "./conversation-attention";
+import { snoozeMenuItems } from "./project-todo-snooze-picker";
+import { MenuButton } from "./ui/context-menu";
+import { AttentionIcon, ClockIcon, CloseIcon, TodoIcon } from "./ui/icons";
 import { IconButton } from "./ui/icon-button";
 import { Button } from "./ui/button";
 import { CountBadge } from "./ui/count-badge";
 import { IconSizeProvider } from "./ui/icon-size";
+import { LoadingSpinner } from "./ui/loading-state";
 import { cn } from "../lib/utils";
 import { textPreview } from "../lib/text-preview";
-import { projectTodoAttentionDetail } from "../../contracts/projects/project-todos";
+import {
+  projectTodoAttentionDetail,
+  type ProjectTodo,
+} from "../../contracts/projects/project-todos";
 
 // Keep the baseline above the optional strip: it unmounts when the queue empties.
 function useAttentionArrivals(session: CakeChatSessionStore) {
@@ -37,166 +43,342 @@ function useAttentionArrivals(session: CakeChatSessionStore) {
   return { count: ids.size, arrivals: previous.arrivals };
 }
 
+/** Longer than the gap between the clicks of a double-click. */
+const NOTICE_MS = 400;
+
+/**
+ * Whether a click can be meant for what the line shows. One item takes the place of another under
+ * the pointer, so just after a change the click was still aimed at the one before.
+ */
+function useNoticed(shown: string | undefined, busy: boolean) {
+  const [noticed, setNoticed] = useState(shown);
+  useEffect(() => {
+    if (busy) {
+      setNoticed(undefined);
+      return;
+    }
+    const timer = setTimeout(() => setNoticed(shown), NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [shown, busy]);
+  return !busy && noticed === shown;
+}
+
 /** The owning durable chat's queue, shared by normal, Browser, VS Code and overlay surfaces. */
 export const CakeChatComposerHeader = observer(function CakeChatComposerHeader({
   session,
 }: {
   session: CakeChatSessionStore;
 }) {
+  const { todos } = session;
   const { count: attentionCount, arrivals } = useAttentionArrivals(session);
+  const [attention] = todos.attentionItems;
   const recommendation = session.composerRecommendation;
-  const only = attentionCount === 1 ? session.todos.attentionItems[0] : undefined;
-  const reason = only && projectTodoAttentionDetail(only);
+  const ready = useNoticed(
+    attention
+      ? `attention ${attention.id}`
+      : recommendation && `${recommendation.asksToClose} ${recommendation.id}`,
+    todos.busy || session.recommendationBusy,
+  );
+  return (
+    <ConversationActivity
+      placement="composer"
+      sessionId={session.sessionId}
+      subagents={session.subagentActivityStore}
+      sideChat={session.conversationSessionStore.sideChatStore}
+      chat={session.conversationSessionStore.chatStore}
+      composerNextAction={
+        recommendation && (
+          <RecommendedNext session={session} recommendation={recommendation} ready={ready} />
+        )
+      }
+      composerSections={
+        attention
+          ? [
+              {
+                id: "attention",
+                arrivals,
+                label: "Needs attention",
+                count: attentionCount,
+                icon: (
+                  <span className="text-attention-ink">
+                    <AttentionIcon />
+                  </span>
+                ),
+                summary: "to-dos",
+                accessibleLabel: `Needs attention, ${attentionCount} to-dos`,
+                regionLabel: "Needs attention",
+                busy: todos.busy,
+                renderLine: (list) => (
+                  <NextAttention session={session} item={attention} list={list} ready={ready} />
+                ),
+                renderContent: (collapse) => (
+                  <ConversationAttention
+                    todos={todos}
+                    activate={(item) => {
+                      collapse();
+                      return session.activateAttention(item);
+                    }}
+                  />
+                ),
+              },
+            ]
+          : []
+      }
+    />
+  );
+});
+
+const textLayout = "flex min-h-10 min-w-0 flex-1 items-center gap-1.5 px-2 py-1 text-left text-xs";
+
+const LineText = ({
+  icon,
+  label,
+  title,
+  details,
+  asks = false,
+}: {
+  icon: ReactNode;
+  label: ReactNode;
+  title: string;
+  details: string | undefined;
+  /** The label is a question, which the user needs more than the details. */
+  asks?: boolean;
+}) => (
+  <>
+    <span aria-hidden="true" className="shrink-0 self-start pt-1">
+      {icon}
+    </span>
+    <span className="min-w-0 flex-1">
+      <span className={cn("flex min-w-0 gap-x-2", asks && "flex-wrap")}>
+        <span className={cn("shrink-0", !asks && "@max-[480px]/inset-strip:hidden")}>{label}</span>
+        <span className="truncate text-foreground">{title}</span>
+      </span>
+      {details && (
+        <span
+          className={cn(
+            "line-clamp-2 font-normal text-muted-foreground",
+            asks ? "@max-[480px]/inset-strip:hidden" : "@max-[480px]/inset-strip:line-clamp-3",
+          )}
+        >
+          {details}
+        </span>
+      )}
+    </span>
+  </>
+);
+
+/** One to-do to act on: what it is, how many there are, and how to put it aside. The controls keep
+ * their place above the message box from one item to the next, however long the text is. */
+const NextLine = observer(function NextLine({
+  session,
+  item,
+  name,
+  text,
+  description,
+  count,
+  dismissLabel,
+  ready,
+  opening = false,
+  onOpen,
+  onDismiss,
+}: {
+  session: CakeChatSessionStore;
+  item: ProjectTodo;
+  name: string;
+  text: ReactNode;
+  description: string | undefined;
+  count: ReactNode;
+  dismissLabel: string;
+  ready: boolean;
+  opening?: boolean;
+  onOpen(): void;
+  onDismiss(): void;
+}) {
+  const toMessageBox = () =>
+    session.conversationSessionStore.composerStore.draftStore.requestFocus();
+  // Unlike disabled, this keeps keyboard focus.
+  const disabled = !ready || undefined;
+  const control =
+    "shrink-0 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground";
   return (
     <>
-      <ConversationActivity
-        placement="composer"
-        sessionId={session.sessionId}
-        subagents={session.subagentActivityStore}
-        sideChat={session.conversationSessionStore.sideChatStore}
-        chat={session.conversationSessionStore.chatStore}
-        composerNextAction={
-          recommendation && <RecommendedNext session={session} recommendation={recommendation} />
-        }
-        composerSections={
-          attentionCount
-            ? [
-                {
-                  id: "attention",
-                  arrivals,
-                  label: "Needs attention",
-                  count: attentionCount,
-                  preview: session.todos.attentionItems[0]?.title,
-                  icon: (
-                    <span className="text-attention-ink">
-                      <AttentionIcon />
-                    </span>
-                  ),
-                  summary: "to-dos",
-                  accessibleLabel: only
-                    ? `Open attention: ${only.title}`
-                    : `Needs attention, ${attentionCount} to-dos`,
-                  regionLabel: "Needs attention",
-                  busy: session.todos.busy,
-                  ...(only && {
-                    accessibleDescription: reason,
-                    tooltip: reason ? `${only.title}: ${reason}` : only.title,
-                    onActivate: () => void session.activateAttention(only),
-                    actions: <ClearAttentionButton todos={session.todos} item={only} />,
-                  }),
-                  renderContent: (collapse) => (
-                    <ConversationAttention
-                      todos={session.todos}
-                      activate={(item) => {
-                        collapse();
-                        return session.activateAttention(item);
-                      }}
-                    />
-                  ),
-                },
-              ]
-            : []
-        }
-      />
+      <Button
+        variant="ghost"
+        iconSize="inline"
+        className={cn(textLayout, "h-auto justify-start whitespace-normal rounded-sm")}
+        aria-label={name}
+        aria-description={description}
+        aria-busy={opening || undefined}
+        aria-disabled={disabled}
+        title={description ? `${item.title} — ${description}` : item.title}
+        onClick={() => {
+          if (ready) onOpen();
+        }}
+      >
+        {text}
+      </Button>
+      <div className="mr-1 flex h-10 shrink-0 items-center gap-0.5 touch:h-11">
+        {count}
+        <MenuButton
+          // Another item closes the menu of this one.
+          key={item.id}
+          iconSize="inline"
+          tooltip="Snooze"
+          menuLabel={`Snooze ${textPreview(item.title)}`}
+          side="top"
+          items={snoozeMenuItems(item, session.todos, {
+            onLeave: toMessageBox,
+            notifyOnError: true,
+          })}
+          aria-disabled={disabled}
+          className={control}
+          onClick={(event) => {
+            if (!ready) event.preventDefault();
+          }}
+        >
+          <ClockIcon />
+        </MenuButton>
+        <IconButton
+          iconSize="inline"
+          tooltip={dismissLabel}
+          aria-disabled={disabled}
+          className={control}
+          onClick={() => {
+            if (!ready) return;
+            onDismiss();
+            toMessageBox();
+          }}
+        >
+          <CloseIcon size={12} />
+        </IconButton>
+      </div>
     </>
+  );
+});
+
+const NextAttention = observer(function NextAttention({
+  session,
+  item,
+  list,
+  ready,
+}: {
+  session: CakeChatSessionStore;
+  item: ProjectTodo;
+  list: ReactNode;
+  ready: boolean;
+}) {
+  const { todos } = session;
+  const reason = projectTodoAttentionDetail(item);
+  return (
+    <div role="group" aria-label="Next to-do" className="flex min-w-0 items-end gap-0.5">
+      <NextLine
+        session={session}
+        item={item}
+        name={`Open attention: ${item.title}`}
+        description={reason}
+        text={
+          <LineText
+            icon={
+              todos.busy ? (
+                <LoadingSpinner />
+              ) : (
+                <span className="text-attention-ink">
+                  <AttentionIcon />
+                </span>
+              )
+            }
+            label={<span className="text-attention-ink">Needs attention</span>}
+            title={textPreview(item.title)}
+            details={reason && textPreview(reason, 480)}
+          />
+        }
+        count={list}
+        dismissLabel={`Clear attention: ${item.title}`}
+        ready={ready}
+        opening={todos.busy}
+        onOpen={() => void session.activateAttention(item)}
+        onDismiss={() => void todos.dismissAttention(item, { notifyOnError: true })}
+      />
+    </div>
   );
 });
 
 const RecommendedNext = observer(function RecommendedNext({
   session,
   recommendation,
+  ready,
 }: {
   session: CakeChatSessionStore;
   recommendation: NonNullable<CakeChatSessionStore["composerRecommendation"]>;
+  ready: boolean;
 }) {
   const { todos } = session;
   const { item, reason, nextStep, asksToClose } = recommendation;
   const title = textPreview(item.title);
   const details = asksToClose ? "You skipped it twice." : textPreview(`${reason} ${nextStep}`, 480);
-  const busy = session.recommendationBusy || todos.busy;
-  const answer = (choice: "skip" | "keep") => {
-    void session.answerRecommendation(recommendation, choice);
-    session.conversationSessionStore.composerStore.draftStore.requestFocus();
-  };
   const text = (
-    <>
-      <span aria-hidden="true" className="shrink-0 self-start pt-1">
-        <TodoIcon />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className={cn("flex min-w-0 gap-x-2", asksToClose && "flex-wrap")}>
-          <span className={cn("shrink-0", !asksToClose && "@max-[480px]/inset-strip:hidden")}>
-            {asksToClose ? "Close this to-do?" : "Recommended next"}
-          </span>
-          <span className="truncate text-foreground">{title}</span>
-        </span>
-        <span
-          className={cn(
-            "line-clamp-2 font-normal text-muted-foreground",
-            asksToClose
-              ? "@max-[480px]/inset-strip:hidden"
-              : "@max-[480px]/inset-strip:line-clamp-3",
-          )}
-        >
-          {details}
-        </span>
-      </span>
-    </>
+    <LineText
+      icon={<TodoIcon />}
+      label={asksToClose ? "Close this to-do?" : "Recommended next"}
+      title={title}
+      details={details}
+      asks={asksToClose}
+    />
   );
-  const layout = "flex min-h-8 min-w-0 flex-1 items-center gap-1.5 px-2 py-1 text-left text-xs";
   return (
     <div
       role="group"
       aria-label={asksToClose ? `Close this to-do? ${title}` : "Recommendation"}
-      className="flex min-w-0 items-center gap-0.5"
+      className={cn("flex min-w-0 gap-0.5", asksToClose ? "items-center" : "items-end")}
     >
       {asksToClose ? (
         <>
           <IconSizeProvider size="inline">
-            <div className={cn(layout, "font-medium text-muted-foreground")}>{text}</div>
+            <div className={cn(textLayout, "font-medium text-muted-foreground")}>{text}</div>
           </IconSizeProvider>
           <Button
             variant="ghost"
             size="sm"
-            disabled={busy}
-            onClick={() => void todos.setDone(item, { notifyOnError: true })}
+            aria-disabled={!ready || undefined}
+            onClick={() => {
+              if (ready) void todos.setDone(item, { notifyOnError: true });
+            }}
           >
             Close
           </Button>
-          <Button variant="ghost" size="sm" disabled={busy} onClick={() => answer("keep")}>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-disabled={!ready || undefined}
+            onClick={() => {
+              if (!ready) return;
+              void session.answerRecommendation(recommendation, "keep");
+              session.conversationSessionStore.composerStore.draftStore.requestFocus();
+            }}
+          >
             Keep
           </Button>
         </>
       ) : (
-        <>
-          <Button
-            variant="ghost"
-            iconSize="inline"
-            className={cn(layout, "h-auto justify-start whitespace-normal rounded-sm")}
-            aria-label={`Recommended next: ${title}`}
-            aria-description={details}
-            title={`${title} — ${details}`}
-            disabled={busy}
-            onClick={() => void session.openRecommendedTodo(item.id)}
-          >
-            {text}
-          </Button>
-          <CountBadge
-            count={todos.paneOpenCount}
-            role="img"
-            aria-label={`${todos.paneOpenCount} open to-dos left`}
-            title={`${todos.paneOpenCount} open to-dos left`}
-          />
-          <IconButton
-            iconSize="inline"
-            tooltip="Skip for now"
-            disabled={busy}
-            className="mr-1 shrink-0 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
-            onClick={() => answer("skip")}
-          >
-            <CloseIcon size={12} />
-          </IconButton>
-        </>
+        <NextLine
+          session={session}
+          item={item}
+          name={`Recommended next: ${title}`}
+          description={details}
+          text={text}
+          count={
+            <CountBadge
+              count={todos.paneOpenCount}
+              role="img"
+              aria-label={`${todos.paneOpenCount} open to-dos left`}
+              title={`${todos.paneOpenCount} open to-dos left`}
+            />
+          }
+          dismissLabel="Skip for now"
+          ready={ready}
+          onOpen={() => void session.openRecommendedTodo(item.id)}
+          onDismiss={() => void session.answerRecommendation(recommendation, "skip")}
+        />
       )}
     </div>
   );

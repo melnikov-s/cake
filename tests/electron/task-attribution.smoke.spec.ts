@@ -162,11 +162,11 @@ test("Project Chat preserves explicit attention context without overriding norma
         .toBe(`Focus to-do: ${title}`);
     };
     const openAttention = async (title: string) => {
-      const section = page.getByRole("button", { name: /^Needs attention, \d+ to-dos$/ });
-      // A single item opens from the strip, without a list.
-      if ((await section.count()) && (await section.getAttribute("aria-expanded")) === "false")
-        await section.click();
-      await page.getByRole("button", { name: `Open attention: ${title}`, exact: true }).click();
+      const open = page.getByRole("button", { name: `Open attention: ${title}`, exact: true });
+      // The line has the first one; the others are in the list.
+      if (!(await open.count()))
+        await page.getByRole("button", { name: /^Needs attention, \d+ to-dos$/ }).click();
+      await open.click();
     };
     /** Streams the held answer, and checks its section before and after it is complete. */
     const answer = async (question: string, text: string, todo?: string) => {

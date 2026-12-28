@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { applySnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
 import userEvent from "@testing-library/user-event";
@@ -23,6 +23,14 @@ function expandAttention() {
   const trigger = screen.getByRole("button", { name: /^Needs attention, \d+ to-dos/ });
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(trigger);
+}
+
+const list = () => within(screen.getByRole("list", { name: "Needs attention items" }));
+/** Clicks once the line takes clicks: shortly after an item appears it ignores them. */
+async function press(name: string) {
+  const button = () => screen.getByRole("button", { name });
+  await waitFor(() => expect(button().ariaDisabled).not.toBe("true"));
+  await act(async () => fireEvent.click(button()));
 }
 
 const item: ProjectTodo = {
@@ -72,14 +80,14 @@ it("reveals only new queue members, not hydration, edits, reorder or switching p
   expect(trigger().getAttribute("aria-expanded")).toBe("false");
   // Same count: an existing ordinary task replaces one pending request.
   publish([second, third]);
-  expect(screen.getByRole("button", { name: "Open attention: Third" })).toBeTruthy();
+  expect(list().getByRole("button", { name: "Open attention: Third" })).toBeTruthy();
   fireEvent.click(trigger());
   publish([{ ...third, title: "Renamed" }, second]);
   expect(trigger().getAttribute("aria-expanded")).toBe("false");
   const region = () => screen.queryByRole("region", { name: "Needs attention" });
   const direct = (title: string) => {
-    const strip = screen.getByRole("button", { name: `Open attention: ${title}` });
-    expect(strip.hasAttribute("aria-expanded")).toBe(false);
+    expect(screen.getByRole("button", { name: `Open attention: ${title}` })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Needs attention/ })).toBeNull();
     expect(region()).toBeNull();
   };
   publish([third]);
@@ -302,7 +310,7 @@ it("shows every own attention item even when focused or filtered; X never activa
   expect(screen.queryByText("Review")).toBeNull();
   expect(screen.queryByText("This chat’s to-dos")).toBeNull();
   await act(async () =>
-    fireEvent.click(screen.getByRole("button", { name: "Clear attention: Confirm export" })),
+    fireEvent.click(list().getByRole("button", { name: "Clear attention: Confirm export" })),
   );
   expect(calls).toEqual([
     [
@@ -319,9 +327,7 @@ it("shows every own attention item even when focused or filtered; X never activa
     ],
   ]);
   expect(items[1]?.state).toBe("open");
-  await act(async () =>
-    fireEvent.click(screen.getByRole("button", { name: "Open attention: Choose shortcut" })),
-  );
+  await press("Open attention: Choose shortcut");
   expect(calls[1]).toEqual(["activate", { scope: "/cake", id: item.id, expectedRevision: 0 }]);
   expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
   expect(items[0]?.state).toBe("open");
@@ -354,13 +360,16 @@ it.each([2, 3, 10])("keeps all %i attention items in the inner list and in order
   );
   expandAttention();
   const queue = screen.getByRole("region", { name: "Needs attention" });
-  expect(screen.getByRole("button", { name: /^Needs attention,/ }).textContent).toBe(
-    `Finding 1${count}`,
+  expect(screen.getByRole("button", { name: /^Needs attention,/ }).textContent).toBe(`${count}`);
+  // The first one is on the line itself, with its reason.
+  const line = within(screen.getByRole("group", { name: "Next to-do" }));
+  expect(line.getByRole("button", { name: "Open attention: Finding 1" }).textContent).toContain(
+    "Finding 1Review finding 1",
   );
-  const list = within(queue).getByRole("list", { name: "Needs attention items" });
-  expect(within(list).getAllByRole("listitem")).toHaveLength(count);
+  const rows = within(queue).getByRole("list", { name: "Needs attention items" });
+  expect(within(rows).getAllByRole("listitem")).toHaveLength(count);
   expect(
-    within(list)
+    within(rows)
       .getAllByRole("button")
       .map((button) => button.getAttribute("aria-label")),
   ).toEqual(
@@ -394,7 +403,7 @@ it("labels attention pills by title and shows only informative reasons beneath",
   expandAttention();
   expect(
     items.map(
-      (todo) => screen.getByRole("button", { name: `Open attention: ${todo.title}` }).textContent,
+      (todo) => list().getByRole("button", { name: `Open attention: ${todo.title}` }).textContent,
     ),
   ).toEqual([
     "Clean up title-bar icons",
@@ -488,14 +497,14 @@ it("queues authoritative attention occurrences FIFO, not task creation or edit a
     await publish();
     expectOrder(["A", "B", "C", "D"]);
     await act(async () =>
-      fireEvent.click(screen.getByRole("button", { name: "Clear attention: A" })),
+      fireEvent.click(list().getByRole("button", { name: "Clear attention: A" })),
     );
     expectOrder(["B", "C", "D"]);
     await request("A", "Review genuinely new findings");
     await publish();
     expectOrder(["B", "C", "D", "A"]);
     await act(async () =>
-      fireEvent.click(screen.getByRole("button", { name: "Clear attention: D" })),
+      fireEvent.click(list().getByRole("button", { name: "Clear attention: D" })),
     );
     await publish();
     expectOrder(["B", "C", "A"]);
@@ -536,7 +545,7 @@ it.each([undefined, "2026-01-01T00:00:00.000Z"])(
     );
     expandAttention();
     expect(
-      screen
+      list()
         .getAllByRole("button", { name: /^Open attention:/ })
         .map((button) => button.getAttribute("aria-label")),
     ).toEqual([1, 4, 2, 3].map((index) => `Open attention: Request ${index}`));
@@ -585,9 +594,7 @@ it("never borrows the global chat's list and keeps a failed activation visible",
       <CakeChatComposerHeader session={session} />
     </StoreProvider>,
   );
-  await act(async () =>
-    fireEvent.click(screen.getByRole("button", { name: "Open attention: Choose shortcut" })),
-  );
+  await press("Open attention: Choose shortcut");
   // A one-off action failure is a toast, not a notice inside the composer list.
   expect(screen.queryByRole("alert")).toBeNull();
   expect(fixture.root.toastStore.toasts).toMatchObject([
@@ -597,11 +604,13 @@ it("never borrows the global chat's list and keeps a failed activation visible",
       message: "Report delivery unavailable",
     },
   ]);
-  expect(
-    screen
-      .getByRole("button", { name: "Open attention: Choose shortcut" })
-      .hasAttribute("aria-disabled"),
-  ).toBe(false);
+  await waitFor(() =>
+    expect(
+      screen
+        .getByRole("button", { name: "Open attention: Choose shortcut" })
+        .hasAttribute("aria-disabled"),
+    ).toBe(false),
+  );
 });
 
 it.each([
@@ -609,7 +618,7 @@ it.each([
   ["{Enter}", chat],
   [" ", chat],
   ["click", CAKE_CHAT_SESSION_ID],
-])("opens a single item directly from the strip with %j in %s", async (input, sessionId) => {
+])("opens a single item directly from the line with %j in %s", async (input, sessionId) => {
   const user = userEvent.setup();
   const receipt = Promise.withResolvers<AttentionActivation>();
   const activateAttention = vi.fn(() => receipt.promise);
@@ -662,7 +671,7 @@ it.each([
   expect(strip.hasAttribute("aria-busy")).toBe(false);
 });
 
-it("clears a single item from the strip without opening it", async () => {
+it("clears a single item from the line without opening it", async () => {
   const activateAttention = vi.fn();
   const mutateUser = vi.fn(async () => emptyProjectTodos());
   using fixture = createRendererStoreFixture({
@@ -736,11 +745,11 @@ it.each(["opens", "fails to open"])(
     );
     const region = () => screen.queryByRole("region", { name: "Needs attention" });
     expandAttention();
-    await user.click(screen.getByRole("button", { name: "Clear attention: Fourth" }));
+    await user.click(list().getByRole("button", { name: "Clear attention: Fourth" }));
     expect(screen.queryByRole("button", { name: "Open attention: Fourth" })).toBeNull();
     expect(region()).toBeTruthy();
 
-    screen.getByRole("button", { name: "Open attention: First" }).focus();
+    list().getByRole("button", { name: "Open attention: First" }).focus();
     await user.keyboard("{Enter}");
     // The receipt is still pending: the list closes on the press, not on the result.
     const trigger = screen.getByRole("button", { name: "Needs attention, 3 to-dos" });

@@ -13,8 +13,6 @@ import { isTouchPress } from "@/lib/last-press";
 import { Button } from "./button";
 import { IconButton } from "./icon-button";
 import { ChevronIcon, CloseIcon } from "./icons";
-import { LoadingSpinner } from "./loading-state";
-import { TooltipBubble, useTooltip } from "./tooltip";
 
 export interface InsetDisclosureSection {
   id: string;
@@ -26,10 +24,6 @@ export interface InsetDisclosureSection {
   compactLabel?: ReactNode;
   /** Primary actionable item preview surfaced directly on the resting strip. */
   preview?: ReactNode;
-  /** The preview says enough: its badge is only a neutral count, and only of several. */
-  quiet?: boolean;
-  /** Independent controls that remain available when the disclosure is collapsed. */
-  actions?: ReactNode;
   /** Secondary controls shown inside the expanded panel header rather than the resting strip. */
   panelActions?: ReactNode;
   accessibleLabel: string;
@@ -39,12 +33,15 @@ export interface InsetDisclosureSection {
   /** A fresh set requests one reveal of the matching data-inset-item rows. */
   arrivals?: ReadonlySet<string>;
   onOpen?(): void;
-  /** Runs from the strip instead of opening the sheet; ignored while busy. */
-  onActivate?(): void;
-  /** Hover and keyboard-focus tooltip for a section with onActivate. */
-  tooltip?: string;
   renderContent(collapse: () => void): ReactNode;
+  /**
+   * Shows the first of its items on a line of its own below the strip. `list` is the count that
+   * opens the sheet with all of them; a single item has none.
+   */
+  renderLine?(list: ReactNode): ReactNode;
 }
+
+const hasSheet = (section: InsetDisclosureSection) => !section.renderLine || section.count > 1;
 
 /**
  * Closes an open sheet on a finished click or tap outside it, without touching the event or focus.
@@ -97,9 +94,7 @@ export function InsetDisclosures({
   const group = useRef<HTMLDivElement>(null);
   const openPanel = useRef<HTMLDivElement>(null);
   const markInside = useOutsideClick(openId !== null, group, () => setOpenId(null));
-  const { anchor, hide, show } = useTooltip();
-  const tooltip = sections.find((section) => section.id === anchor?.dataset.section)?.tooltip;
-  const incoming = sections.find((section) => !section.onActivate && section.arrivals?.size);
+  const incoming = sections.find((section) => hasSheet(section) && section.arrivals?.size);
   const handled = useRef<ReadonlySet<string> | undefined>(undefined);
   const expanding = useRef(false);
   useLayoutEffect(() => {
@@ -151,11 +146,48 @@ export function InsetDisclosures({
         timing,
       );
   }, [incoming, openId]);
-  // Removed or directly activated work must not reopen itself if it arrives again later.
-  if (openId !== null && !sections.some((section) => section.id === openId && !section.onActivate))
+  // Removed work must not reopen itself if it arrives again later.
+  if (openId !== null && !sections.some((section) => section.id === openId && hasSheet(section)))
     setOpenId(null);
 
-  const multiSection = sections.length > 1;
+  const strip = sections.filter((section) => !section.renderLine);
+  const multiSection = strip.length > 1;
+  const trigger = (section: InsetDisclosureSection, className: string, children: ReactNode) => {
+    const open = section.id === openId;
+    return (
+      <Button
+        id={`${prefix}-${section.id}-header`}
+        data-slot="inset-disclosure-trigger"
+        data-section={section.id}
+        variant="ghost"
+        iconSize="inline"
+        className={cn(
+          "h-7 min-w-0 gap-1.5 rounded-[7px] px-2 text-xs font-medium text-foreground shadow-none hover:bg-foreground/[0.06] @max-[380px]/inset-strip:gap-1 @max-[380px]/inset-strip:px-1.5",
+          open && "bg-foreground/[0.08]",
+          className,
+        )}
+        aria-label={section.accessibleLabel}
+        aria-description={section.accessibleDescription}
+        aria-expanded={open}
+        aria-controls={`${prefix}-${section.id}-panel`}
+        onPointerDownCapture={markInside}
+        onClick={() => {
+          if (!open) section.onOpen?.();
+          setOpenId(open ? null : section.id);
+        }}
+      >
+        {children}
+      </Button>
+    );
+  };
+  const chevron = (section: InsetDisclosureSection) => (
+    <ChevronIcon
+      className={cn(
+        "shrink-0 text-muted-foreground transition-transform duration-150",
+        section.id !== openId && "-rotate-90",
+      )}
+    />
+  );
 
   return (
     <div
@@ -197,7 +229,7 @@ export function InsetDisclosures({
       }}
     >
       {sections.map((section) => {
-        if (section.onActivate) return null;
+        if (!hasSheet(section)) return null;
         const open = section.id === openId;
         const panelId = `${prefix}-${section.id}-panel`;
         const collapse = () => {
@@ -252,15 +284,10 @@ export function InsetDisclosures({
           </div>
         );
       })}
-      {sections.length > 0 && (
+      {strip.length > 0 && (
         <div data-slot="inset-disclosure-strip" className="flex min-w-0 items-center gap-1">
-          {sections.map((section, index) => {
-            const open = section.id === openId;
-            const headerId = `${prefix}-${section.id}-header`;
-            const panelId = `${prefix}-${section.id}-panel`;
+          {strip.map((section, index) => {
             const expands = Boolean(section.preview) || !multiSection;
-            const { onActivate } = section;
-            const activating = Boolean(onActivate && section.busy);
             return (
               <Fragment key={section.id}>
                 {index > 0 && (
@@ -272,117 +299,76 @@ export function InsetDisclosures({
                     expands ? "flex-1" : "shrink-0",
                   )}
                 >
-                  <Button
-                    id={headerId}
-                    data-slot="inset-disclosure-trigger"
-                    data-section={section.id}
-                    variant="ghost"
-                    iconSize="inline"
-                    className={cn(
-                      "h-7 min-w-0 justify-start gap-1.5 rounded-[7px] px-2 text-xs font-medium text-foreground shadow-none hover:bg-foreground/[0.06] @max-[380px]/inset-strip:gap-1 @max-[380px]/inset-strip:px-1.5",
-                      expands ? "w-full" : "shrink-0",
-                      open && "bg-foreground/[0.08]",
-                    )}
-                    aria-label={section.accessibleLabel}
-                    aria-description={section.accessibleDescription}
-                    aria-expanded={onActivate ? undefined : open}
-                    aria-controls={onActivate ? undefined : panelId}
-                    aria-busy={activating || undefined}
-                    // Unlike disabled, this keeps keyboard focus if the action fails.
-                    aria-disabled={activating || undefined}
-                    onMouseEnter={(event) => {
-                      if (section.tooltip) show(event.currentTarget);
-                    }}
-                    onMouseLeave={hide}
-                    onMouseDown={hide}
-                    onPointerDownCapture={onActivate ? undefined : markInside}
-                    onFocus={(event) => {
-                      if (section.tooltip && event.currentTarget.matches(":focus-visible"))
-                        show(event.currentTarget);
-                    }}
-                    onBlur={hide}
-                    onClick={() => {
-                      if (onActivate) {
-                        if (!section.busy) onActivate();
-                        return;
-                      }
-                      if (!open) section.onOpen?.();
-                      setOpenId(open ? null : section.id);
-                    }}
-                  >
-                    <span aria-hidden="true" className="flex shrink-0 text-muted-foreground">
-                      {activating ? <LoadingSpinner /> : section.icon}
-                    </span>
-                    {section.preview ? (
-                      <>
-                        <span className="min-w-0 flex-1 truncate text-left font-medium text-foreground">
-                          {section.preview}
-                        </span>
-                        <span
-                          aria-hidden="true"
-                          className="ml-auto flex shrink-0 items-center gap-1.5"
-                        >
-                          {(section.count > 1 || !section.quiet) && (
-                            <span
-                              className={cn(
-                                "rounded px-1.5 py-0.5 text-xs font-medium",
-                                section.quiet
-                                  ? "bg-foreground/[0.08] text-muted-foreground"
-                                  : "bg-attention-ink/8 text-attention-ink",
-                                section.count > 1
-                                  ? "tabular-nums"
-                                  : "@max-[380px]/inset-strip:hidden",
-                              )}
-                            >
-                              {section.count > 1 ? section.count : section.label}
-                            </span>
-                          )}
-                          {!onActivate && (
-                            <ChevronIcon
-                              className={cn(
-                                "shrink-0 text-muted-foreground transition-transform duration-150",
-                                !open && "-rotate-90",
-                              )}
-                            />
-                          )}
-                        </span>
-                      </>
-                    ) : section.compactLabel && multiSection ? (
-                      <span className="min-w-0 truncate tabular-nums">{section.compactLabel}</span>
-                    ) : (
-                      <>
-                        <span className="min-w-0 truncate">{section.label}</span>
-                        <span className="shrink-0 font-normal tabular-nums text-muted-foreground">
-                          {section.count}
-                        </span>
-                        <span
-                          aria-hidden="true"
-                          className="ml-auto flex shrink-0 items-center gap-1.5 font-normal tabular-nums text-muted-foreground @max-[380px]/inset-strip:hidden"
-                        >
-                          {section.summary}
-                        </span>
-                        {!onActivate && (
-                          <ChevronIcon
-                            className={cn(
-                              "shrink-0 text-muted-foreground transition-transform duration-150",
-                              !open && "-rotate-90",
+                  {trigger(
+                    section,
+                    cn("justify-start", expands ? "w-full" : "shrink-0"),
+                    <>
+                      <span aria-hidden="true" className="flex shrink-0 text-muted-foreground">
+                        {section.icon}
+                      </span>
+                      {section.preview ? (
+                        <>
+                          <span className="min-w-0 flex-1 truncate text-left font-medium text-foreground">
+                            {section.preview}
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            className="ml-auto flex shrink-0 items-center gap-1.5"
+                          >
+                            {section.count > 1 && (
+                              <span className="rounded bg-foreground/[0.08] px-1.5 py-0.5 text-xs font-medium tabular-nums text-muted-foreground">
+                                {section.count}
+                              </span>
                             )}
-                          />
-                        )}
-                      </>
-                    )}
-                  </Button>
+                            {chevron(section)}
+                          </span>
+                        </>
+                      ) : section.compactLabel && multiSection ? (
+                        <span className="min-w-0 truncate tabular-nums">
+                          {section.compactLabel}
+                        </span>
+                      ) : (
+                        <>
+                          <span className="min-w-0 truncate">{section.label}</span>
+                          <span className="shrink-0 font-normal tabular-nums text-muted-foreground">
+                            {section.count}
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            className="ml-auto flex shrink-0 items-center gap-1.5 font-normal tabular-nums text-muted-foreground @max-[380px]/inset-strip:hidden"
+                          >
+                            {section.summary}
+                          </span>
+                          {chevron(section)}
+                        </>
+                      )}
+                    </>,
+                  )}
                 </h2>
-                {section.actions}
               </Fragment>
             );
           })}
         </div>
       )}
-      {afterSections}
-      {anchor && tooltip && (
-        <TooltipBubble label={tooltip} anchor={anchor} placement="above" wrap />
+      {sections.map(
+        (section) =>
+          section.renderLine && (
+            <Fragment key={`${section.id}-line`}>
+              {section.renderLine(
+                hasSheet(section) &&
+                  trigger(
+                    section,
+                    "shrink-0 touch:min-h-11 touch:min-w-11",
+                    <>
+                      <span className="tabular-nums">{section.count}</span>
+                      {chevron(section)}
+                    </>,
+                  ),
+              )}
+            </Fragment>
+          ),
       )}
+      {afterSections}
     </div>
   );
 }

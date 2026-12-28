@@ -1,8 +1,16 @@
-import { createContext, useContext, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { Button } from "./button";
 import { ChevronIcon } from "./icons";
 import { PhoneActionsButton } from "./phone-actions-button";
-import { Popover, PopoverContent } from "./popover";
+import type { IconButtonProps } from "./icon-button";
+import { Popover, PopoverContent, PopoverIconTrigger } from "./popover";
 
 export interface ContextMenuItem {
   label: string;
@@ -47,17 +55,12 @@ export function ContextMenu({
   const anchor = useRef<HTMLElement>(null);
   const [open, setOpen] = useState(false);
   const [point, setPoint] = useState<{ x: number; y: number }>();
-  const [panel, setPanel] = useState<ContextMenuItem>();
-  const close = () => {
-    setOpen(false);
-    setPanel(undefined);
-  };
   const openAt = (x: number, y: number) => {
     setPoint({ x, y });
     setOpen(true);
   };
   return (
-    <Popover open={open} onOpenChange={(next) => (next ? setOpen(true) : close())}>
+    <Popover open={open} onOpenChange={setOpen}>
       <Anchor
         ref={(element) => {
           anchor.current = element;
@@ -85,42 +88,98 @@ export function ContextMenu({
           {children}
         </OpenContextMenu.Provider>
       </Anchor>
-      <PopoverContent
+      <MenuContent
+        open={open}
+        close={() => setOpen(false)}
+        label={label}
+        items={items}
         anchorRef={anchor}
         anchorPoint={point}
         align="start"
         offset={2}
-        role={panel ? "dialog" : "menu"}
-        aria-label={panel?.label ?? label}
-        className={panel ? "p-3" : "min-w-48 p-1"}
-        onKeyDown={(event) => {
-          if (event.key === "Tab" && !panel) close();
-        }}
-      >
-        {panel ? (
-          <>
-            <Button
-              variant="ghost"
-              className="mb-1 h-7 gap-1 px-1"
-              aria-label="Back to menu"
-              onClick={(event) => {
-                const surface = event.currentTarget.closest('[role="dialog"]');
-                setPanel(undefined);
-                requestAnimationFrame(() =>
-                  surface?.querySelector<HTMLElement>('[role="menuitem"]')?.focus(),
-                );
-              }}
-            >
-              <ChevronIcon className="rotate-90" />
-              {panel.label}
-            </Button>
-            {panel.content?.(close)}
-          </>
-        ) : (
-          <MenuItems key={String(open)} items={items} close={close} openPanel={setPanel} />
-        )}
-      </PopoverContent>
+      />
     </Popover>
+  );
+}
+
+/** The same menu, opened by a visible button. */
+export function MenuButton({
+  items,
+  menuLabel,
+  side,
+  ...props
+}: IconButtonProps & {
+  items: readonly ContextMenuItem[];
+  menuLabel: string;
+  side?: ComponentProps<typeof PopoverContent>["side"];
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverIconTrigger {...props} aria-haspopup="menu" />
+      <MenuContent
+        open={open}
+        close={() => setOpen(false)}
+        label={menuLabel}
+        items={items}
+        side={side}
+        align="end"
+      />
+    </Popover>
+  );
+}
+
+function MenuContent({
+  open,
+  close,
+  label,
+  items,
+  ...position
+}: {
+  open: boolean;
+  close(): void;
+  label: string;
+  items: readonly ContextMenuItem[];
+} & Pick<
+  ComponentProps<typeof PopoverContent>,
+  "anchorRef" | "anchorPoint" | "align" | "offset" | "side"
+>) {
+  const [panel, setPanel] = useState<ContextMenuItem>();
+  // It starts with the menu each time.
+  if (!open && panel) setPanel(undefined);
+  return (
+    <PopoverContent
+      {...position}
+      role={panel ? "dialog" : "menu"}
+      aria-label={panel?.label ?? label}
+      className={panel ? "p-3" : "min-w-48 p-1"}
+      onKeyDown={(event) => {
+        if (event.key === "Tab" && !panel) close();
+      }}
+    >
+      {panel ? (
+        <>
+          <Button
+            variant="ghost"
+            className="mb-1 h-7 gap-1 px-1"
+            aria-label="Back to menu"
+            onClick={(event) => {
+              const surface = event.currentTarget.closest('[role="dialog"]');
+              setPanel(undefined);
+              requestAnimationFrame(() =>
+                surface?.querySelector<HTMLElement>('[role="menuitem"]')?.focus(),
+              );
+            }}
+          >
+            <ChevronIcon className="rotate-90" />
+            {panel.label}
+          </Button>
+          {panel.content?.(close)}
+        </>
+      ) : (
+        <MenuItems key={String(open)} items={items} close={close} openPanel={setPanel} />
+      )}
+    </PopoverContent>
   );
 }
 

@@ -157,48 +157,46 @@ it("surfaces compact activity and inline preview on one floating strip with left
   expect(document.activeElement).toBe(activity);
 });
 
-it("runs a direct section from the strip, and returns to the list without it", async () => {
+it("gives a section its own line, with a list only for several", async () => {
   const user = userEvent.setup();
-  const onActivate = vi.fn();
   const [activity, attention] = sections(1, 1);
-  const direct = (extra?: Partial<InsetDisclosureSection>) => [
-    activity!,
-    {
-      ...attention!,
-      preview: "Choose shortcut",
-      accessibleLabel: "Open Choose shortcut",
-      tooltip: "Which shortcut?",
-      arrivals: new Set(["one"]),
-      onActivate,
-      ...extra,
-    },
-  ];
-  const view = render(<InsetDisclosures sections={direct()} />);
-  const strip = screen.getByRole("button", { name: "Open Choose shortcut" });
-  expect(screen.queryByRole("region")).toBeNull();
-  expect(strip.hasAttribute("aria-expanded")).toBe(false);
-  expect(strip.hasAttribute("aria-controls")).toBe(false);
-  await user.hover(strip);
-  expect((await screen.findByRole("tooltip")).textContent).toBe("Which shortcut?");
-  await user.click(strip);
-  await user.keyboard("{Enter} ");
-  expect(onActivate).toHaveBeenCalledTimes(3);
-  expect(screen.queryByRole("region")).toBeNull();
+  const page = (count: number, arrivals: string) => (
+    <InsetDisclosures
+      sections={[
+        activity!,
+        {
+          ...attention!,
+          count,
+          accessibleLabel: `All ${count}`,
+          arrivals: new Set([arrivals]),
+          renderLine: (list) => (
+            <>
+              <Button>Choose shortcut</Button>
+              {list}
+            </>
+          ),
+        },
+      ]}
+    />
+  );
+  const view = render(page(1, "one"));
+  const region = () => screen.queryByRole("region", { name: "Queued review" });
+  expect(screen.getByRole("button", { name: "Choose shortcut" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^All/ })).toBeNull();
+  expect(region()).toBeNull();
 
-  view.rerender(<InsetDisclosures sections={direct({ busy: true })} />);
-  await user.click(strip);
-  await user.keyboard("{Enter}");
-  expect(onActivate).toHaveBeenCalledTimes(3);
-  expect(document.activeElement).toBe(strip);
-
-  // The same trigger keeps focus as the section changes between its two modes.
-  const list = { onActivate: undefined, tooltip: undefined, arrivals: new Set(["two"]) };
-  view.rerender(<InsetDisclosures sections={direct(list)} />);
-  expect(strip.getAttribute("aria-expanded")).toBe("true");
-  expect(screen.getByRole("region", { name: "Queued review" })).toBeTruthy();
-  view.rerender(<InsetDisclosures sections={direct()} />);
-  expect(screen.queryByRole("region")).toBeNull();
-  expect(document.activeElement).toBe(strip);
+  view.rerender(page(2, "two"));
+  const all = screen.getByRole("button", { name: "All 2" });
+  expect(all.ariaExpanded).toBe("true");
+  expect(region()?.id).toBe(all.getAttribute("aria-controls"));
+  await user.click(all);
+  expect(region()).toBeNull();
+  await user.keyboard("{ArrowUp}");
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Activity, 1" }));
+  await user.keyboard("{ArrowDown}{Enter}");
+  expect(region()).toBeTruthy();
+  view.rerender(page(1, "two"));
+  expect(region()).toBeNull();
 });
 
 /** jsdom has no PointerEvent. */

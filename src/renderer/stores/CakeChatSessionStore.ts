@@ -7,7 +7,7 @@ import {
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { CAKE_CHAT_TODO_SCOPE, type ProjectTodo } from "../../contracts/projects/project-todos";
 import {
-  recommendTodos,
+  recommendedNext,
   SKIPS_BEFORE_ASKING,
   type RecommendedTodo,
 } from "../../contracts/projects/todo-recommendations";
@@ -349,8 +349,11 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
     const project = this.isProjectChat ? this.props.project?.() : undefined;
     if (!project) return undefined;
     const working = ProjectCatalogContext.consume(this)?.workingIds ?? new Set<string>();
-    const next = recommendTodos(project.todos.items, project.todoRecommendations, working).find(
-      ({ id }) => id !== this.openedTodoId,
+    const next = recommendedNext(
+      project.todos.items,
+      project.todoRecommendations,
+      working,
+      this.openedTodoId,
     );
     return next && { ...next, asksToClose: next.skips >= SKIPS_BEFORE_ASKING };
   }

@@ -142,7 +142,7 @@ it.each([
       expect((await screen.findByRole("alert")).textContent).toContain(
         "Could not open attention item",
       );
-      expect(open().hasAttribute("aria-disabled")).toBe(false);
+      await waitFor(() => expect(open().hasAttribute("aria-disabled")).toBe(false));
       expect(backend.submissions).toHaveLength(0);
       expect((await backend.runtime.runPromise(todos.read(scope, item.id))).needsAttention).toBe(
         true,

@@ -39,7 +39,7 @@ import { projectChatAutoMergePrompt } from "../worktrees/autoMergeHandoff";
 import * as projects from "../projects/projects";
 import * as projectTodoAssociations from "../projects/projectTodoAssociations";
 import * as projectTodos from "../projects/projectTodos";
-import { recommend, recommended } from "../projects/projectTodoRecommendation";
+import { composerRecommendation, recommend } from "../projects/projectTodoRecommendation";
 import {
   CAKE_CHAT_TODO_SCOPE,
   emptyProjectTodos,
@@ -708,7 +708,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                 scope !== "side-chat" &&
                 [
                   "## Composer recommendation",
-                  "Cake always recommends one open to-do above the message box; the <cake-subject> note names it. The user opens, skips or closes it there.",
+                  "While no to-do needs attention, Cake recommends one open to-do above the message box; the <cake-subject> note names it. The user opens, skips, snoozes or closes it there. While one needs attention, the user sees only Needs attention there.",
                   'Change the order: cake {command:"todos.recommend", input:{items:[{id, reason, nextStep}], replace?}}, best first.',
                 ].join("\n"),
               prompt?.fixed
@@ -729,10 +729,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
       ...(owningProjectChat
         ? {
             recommendedTodo: (signal: AbortSignal) =>
-              run(
-                Effect.map(recommended(owningProjectChat.path), ([first]) => first),
-                { signal },
-              ),
+              run(composerRecommendation(owningProjectChat.path), { signal }),
           }
         : null),
       sessionReferences: {

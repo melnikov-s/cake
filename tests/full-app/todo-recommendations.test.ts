@@ -30,11 +30,18 @@ const withTodos =
 const utilityModel = { provider: "fixture", modelId: "fixture-model", thinkingLevel: "off" };
 
 const pill = () =>
-  within(screen.getByRole("group", { name: /^(Recommendation$|Close this to-do\?)/ }));
+  within(screen.getByRole("group", { name: /^(Recommendation$|Next to-do$|Close this to-do\?)/ }));
 const recommends = (title: string) =>
   waitFor(() => pill().getByRole("button", { name: `Recommended next: ${title}` }));
+/** Clicks once the line takes clicks: shortly after a to-do appears it ignores them. */
 const press = async ({ user }: RunningCake, name: string) =>
-  user.click(await waitFor(() => pill().getByRole("button", { name })));
+  user.click(
+    await waitFor(() => {
+      const button = pill().getByRole("button", { name });
+      expect(button.ariaDisabled).not.toBe("true");
+      return button;
+    }),
+  );
 const text = (value: unknown) => JSON.stringify(value);
 
 it("leads the user through every open to-do, also after a restart, without the agent's help", async () => {
@@ -78,6 +85,32 @@ it("leads the user through every open to-do, also after a restart, without the a
   await recommends("Build");
   await cake.user.click(todos.getByRole("button", { name: "Mark done: Build" }));
   await waitFor(() => expect(screen.queryByRole("group", { name: "Recommendation" })).toBeNull());
+});
+
+it("shows the user and the agent no recommendation while a to-do needs attention", async () => {
+  const cake = await startCake({
+    state: withTodos(() => [
+      todo(11, "Icons"),
+      todo(12, "Decide", { needsAttention: true, attentionReason: "Choose a color" }),
+    ]),
+  });
+  await openProjectChat(cake);
+  await screen.findByRole("button", { name: "Open attention: Decide" });
+  expect(screen.queryByRole("group", { name: "Recommendation" })).toBeNull();
+  const ask = async (message: string) => {
+    await cake.user.type(await composer("Message Project Chat"), `${message}{Enter}`);
+    const turn = await cake.model.nextTurn();
+    turn.say(`Answer to ${message}`).end();
+    await shows(`Answer to ${message}`);
+    return text(turn.messages.at(-1));
+  };
+  const hidden = await ask("Hello");
+  expect(hidden).toContain("<cake-subject>");
+  expect(hidden).not.toContain("The composer recommends");
+
+  await press(cake, "Clear attention: Decide");
+  await recommends("Icons");
+  expect(await ask("And now")).toContain(`The composer recommends to-do ${shortId(11)}`);
 });
 
 it("passes over a to-do while its session is at work", async () => {

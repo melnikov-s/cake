@@ -83,9 +83,9 @@ for (const theme of ["dark", "light"] as const) {
       await expect(composer).toBeVisible();
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       await composer.fill("Keep this unsent draft");
-      const strip = page.locator(
-        '[data-slot="inset-disclosure-trigger"][data-section="attention"]',
-      );
+      const line = page
+        .getByRole("group", { name: "Next to-do" })
+        .getByRole("button", { name: `Open attention: ${items[0]!.title}` });
       const trigger = page.getByRole("button", { name: /^Needs attention,/ });
       const panel = page
         .locator(".workbench-composer")
@@ -93,9 +93,8 @@ for (const theme of ["dark", "light"] as const) {
       await expect(panel).toHaveCount(0);
       const saved = async () => JSON.parse(await readFile(file, "utf8")).data.cakeChatTodos.items;
       if (count === 1) {
-        const tooltip = page.getByRole("tooltip");
-        await expect(strip).toHaveAccessibleName(`Open attention: ${items[0]!.title}`);
-        await expect(strip).not.toHaveAttribute("aria-expanded");
+        await expect(line).toContainText("Review the detailed findings");
+        await expect(trigger).toHaveCount(0);
         const clear = page.getByRole("button", { name: `Clear attention: ${items[0]!.title}` });
         await expect(clear).toBeVisible();
         await page.getByRole("button", { name: "Close Workspace", exact: true }).click();
@@ -111,17 +110,11 @@ for (const theme of ["dark", "light"] as const) {
           });
         await page.mouse.move(1, 1);
         await capture("resting");
-        await strip.hover();
-        await expect(tooltip).toContainText("Review the detailed findings");
-        await capture("tooltip");
-        await page.mouse.move(1, 1);
-        await expect(tooltip).toHaveCount(0);
         await clear.focus();
         await clear.press("Shift+Tab");
-        await expect(strip).toBeFocused();
-        await expect(tooltip).toContainText("Review the detailed findings");
-        await strip.press("Escape");
-        await expect(tooltip).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "Snooze", exact: true })).toBeFocused();
+        await page.keyboard.press("Shift+Tab");
+        await expect(line).toBeFocused();
       } else {
         await expect(trigger).toHaveAttribute("aria-expanded", "false");
         await trigger.click();
@@ -228,16 +221,16 @@ for (const theme of ["dark", "light"] as const) {
         }
         await expect(clear).toHaveCount(0);
       }
-      // The list closes at one item, and the strip opens that item directly.
+      // The list closes at one item, which its line opens directly.
       await expect(panel).toHaveCount(0);
-      await expect(strip).toHaveAccessibleName(`Open attention: ${items[0]!.title}`);
-      if (theme === "dark") await strip.click();
+      await expect(line).toBeEnabled();
+      if (theme === "dark") await line.click();
       else {
-        await strip.focus();
-        await strip.press("Enter");
+        await line.focus();
+        await line.press("Enter");
       }
       await expect(panel).toHaveCount(0);
-      await expect(strip).toHaveCount(0);
+      await expect(line).toHaveCount(0);
       await expect(composer).toHaveValue("Keep this unsent draft");
       await composer.click();
       await composer.pressSequentially(" plus typing");

@@ -7,6 +7,7 @@ import {
   keepTodo,
   putFirst,
   putOff,
+  recommendedNext,
   recommendTodos,
   skipTodo,
   type RecommendedTodo,
@@ -60,16 +61,27 @@ export const reorder = Effect.fn("TodoRecommendation.reorder")(function* <
     .pipe(Effect.mapError((cause) => fail("recommendTodo")(cause.message)));
 });
 
-/** What the composer of this project's chat shows now, the first one first. */
-export const recommended = Effect.fn("TodoRecommendation.recommended")(function* (scope: string) {
+const inputs = Effect.fnUntraced(function* (scope: string) {
   const working = yield* workingIds();
   const project = projectAt((yield* ApplicationState).snapshot(), scope);
-  return recommendTodos(
+  return [
     project?.todos?.items ?? [],
     project?.todoRecommendations ?? emptyTodoRecommendations(),
     working,
-  );
+  ] as const;
 });
+
+/** Every to-do the user could act on, in order, also while Needs attention hides them. */
+export const recommended = Effect.fn("TodoRecommendation.recommended")(function* (scope: string) {
+  return recommendTodos(...(yield* inputs(scope)));
+});
+
+/** What the composer of this project's chat recommends now. */
+export const composerRecommendation = Effect.fn("TodoRecommendation.composerRecommendation")(
+  function* (scope: string) {
+    return recommendedNext(...(yield* inputs(scope)));
+  },
+);
 
 /** Only the owning Project Chat has this operation. Answers with what the user sees now. */
 export const recommend = Effect.fn("TodoRecommendation.recommend")(function* (
@@ -88,8 +100,8 @@ export const recommend = Effect.fn("TodoRecommendation.recommend")(function* (
           fail("recommendTodo")("Choose open to-dos of this project that are not snoozed"),
         );
   });
-  const [first] = yield* recommended(scope);
-  return first ? { id: first.id, reason: first.reason, nextStep: first.nextStep } : null;
+  const next = yield* composerRecommendation(scope);
+  return next ? { id: next.id, reason: next.reason, nextStep: next.nextStep } : null;
 });
 
 /** The user's X or Keep. `skips` is what their window showed, so that a second click on a pill that

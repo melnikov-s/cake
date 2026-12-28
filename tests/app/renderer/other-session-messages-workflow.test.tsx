@@ -276,7 +276,7 @@ const messagesButton = (chat: Chat, count: number) =>
   chat.getByRole("button", { name: waitingName(count) });
 
 /** Where these buttons are among all buttons of the chat, first to last. */
-function expectLeftToRight(chat: Chat, buttons: HTMLElement[]) {
+function expectInOrder(chat: Chat, buttons: HTMLElement[]) {
   const all = chat.getAllByRole("button");
   const places = buttons.map((button) => all.indexOf(button));
   expect(places).toEqual([...places].sort((left, right) => left - right));
@@ -335,16 +335,15 @@ it.each(["Project Session", "Project Chat", "Cake Chat", "side chat", "worker ch
   },
 );
 
-it("shrinks the messages to a count at the right end while something needs attention", async () => {
+it("shows the messages above what needs attention, as without it", async () => {
   using view = await openChat("Project Chat", { needsAttention: true });
   view.publish([fromSession(1, "Review the API"), fromWorker(2, "Audit is complete")]);
   const messages = messagesButton(view.chat, 2);
-  expect(messages.textContent).toContain("2");
-  expect(messages.textContent).not.toContain("Review the API");
+  expect(messages.textContent).toContain("Review the API");
   const open = view.chat.getByRole("button", { name: `Open attention: ${attention.title}` });
   expect(open.textContent).toContain(attention.title);
   const clear = view.chat.getByRole("button", { name: `Clear attention: ${attention.title}` });
-  expectLeftToRight(view.chat, [open, clear, messages]);
+  expectInOrder(view.chat, [messages, open, clear]);
 });
 
 it("shows the title of the message delivered next, and a count only for several", async () => {
@@ -436,10 +435,10 @@ it.each(["Project Session", "Project Chat"] as const)(
     view.publish([fromSession(1, "Review the API"), fromWorker(2, "Audit is complete")]);
     const running = view.chat.getByRole("button", { name: "Activity, 1 running" });
     expect(running.textContent).toMatch(/1\s*running/);
-    expectLeftToRight(view.chat, [
+    expectInOrder(view.chat, [
       running,
-      ...view.chat.queryAllByRole("button", { name: /^Open attention:/ }),
       messagesButton(view.chat, 2),
+      ...view.chat.queryAllByRole("button", { name: /^Open attention:/ }),
     ]);
     await view.user.click(running);
     const activity = within(view.chat.getByRole("region", { name: "Conversation activity" }));

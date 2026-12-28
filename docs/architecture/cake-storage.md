@@ -336,11 +336,12 @@ the composer. It reads them and the end of the project's own chat, and writes no
 
 - It runs when a project was never ranked, when fewer than 3 ranked to-dos are left and more could
   be found, or when an open to-do changed since the last run and that was 30 minutes ago. It waits
-  until no to-do changed for 30 seconds. One run at a time, for all projects together.
+  until no to-do changed for 30 seconds and none needs attention. One run at a time, for all projects together.
 - Every run is recorded in `todoRecommendations.ranking`, a failed one too, so it needs a new reason
   to run again. Without a ranking, the rule in `todo-recommendations.ts` orders the to-dos.
 - The project saves the ranking, the to-dos put off and the skips. What the composer shows is
-  derived from them by `recommendTodos`, in the backend and in every window.
+  derived from them by `recommendedNext`, in the backend and in every window. It is nothing while a
+  to-do needs attention.
 
 - `sessions.read` with a message ref reads the session behind it through its integration, with tool
   calls and reasoning on request. If that session is gone or was imported, it returns the saved

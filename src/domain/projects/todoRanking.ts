@@ -3,7 +3,7 @@ import type { ProjectRecord } from "../../contracts/application/application-data
 import type { ChatMessage } from "../../contracts/cake-chats/chat-memory";
 import type { RunTemporaryAgent, TemporaryAgentTool } from "../../contracts/pi/temporary-agent";
 import { ProjectError } from "../../contracts/projects/project-error";
-import type { ProjectTodo } from "../../contracts/projects/project-todos";
+import { attentionTodos, type ProjectTodo } from "../../contracts/projects/project-todos";
 import {
   canRecommend,
   emptyTodoRecommendations,
@@ -55,12 +55,13 @@ const rankedLeft = (saved: TodoRecommendations, items: readonly ProjectTodo[]) =
 /**
  * Whether the ranking agent should run now. After a run, successful or not, it needs a reason that
  * the run did not have: fewer ranked to-dos than it left, or a to-do that changed since. So a
- * failure, or a project with few to-dos, never makes it run again by itself.
+ * failure, or a project with few to-dos, never makes it run again by itself. While a to-do needs
+ * attention nothing is recommended, so a ranked one that waits there does not count as used up.
  */
 export function rankingDue(project: ProjectRecord, working: ReadonlySet<string>, now: number) {
   const saved = project.todoRecommendations ?? emptyTodoRecommendations();
   const items = shown(project, working);
-  if (!items.length) return false;
+  if (!items.length || attentionTodos(project.todos?.items ?? []).length) return false;
   const modified = items.reduce(
     (latest, item) => Math.max(latest, Date.parse(item.modifiedAt ?? "") || 0),
     0,

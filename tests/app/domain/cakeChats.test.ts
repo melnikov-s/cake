@@ -941,6 +941,26 @@ describe("permanent Cake Chat", () => {
         expect(yield* Effect.promise(() => composer!(todoSignal))).toMatchObject(pick);
         expect(f.state().projects[0]?.todos).toEqual(unchangedTodos);
         expect(f.state().projects[1]?.todoRecommendations).toBeUndefined();
+        // While Needs attention hides the recommendation, the agent isn't told of one either.
+        const urgent = yield* Effect.promise(() =>
+          todoControl.create(
+            {
+              title: "Decide",
+              description: "",
+              needsAttention: true,
+              attentionReason: "Choose a color",
+            },
+            todoSignal,
+          ),
+        );
+        expect(yield* Effect.promise(() => composer!(todoSignal))).toBeUndefined();
+        yield* Effect.promise(() =>
+          todoControl.update(
+            { id: urgent.id, expectedRevision: urgent.revision, state: "done" },
+            todoSignal,
+          ),
+        );
+        expect(yield* Effect.promise(() => composer!(todoSignal))).toMatchObject(pick);
         const sideChat = yield* acquireOptions({
           configuration: {
             ...configuration,
@@ -1038,6 +1058,7 @@ describe("permanent Cake Chat", () => {
         ]);
         expect(f.state().projects[0]?.todos?.items.map((item) => item.title)).toEqual([
           "Project commitment",
+          "Decide",
         ]);
         expect(
           (yield* Effect.promise(() => globalTodos.list({}, todoSignal))).items.map(
