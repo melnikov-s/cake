@@ -13,7 +13,7 @@ export function createSessionWaitsScenario(base: VisualCaptureScenario): VisualC
   return {
     name: "session-waits",
     description: "What each delegated session waits for, in place of its last activity time",
-    states: ["default", "narrow", "paused", "collapsed"],
+    states: ["default", "narrow", "collapsed"],
     async seed(paths, theme) {
       const close = await base.seed(paths, theme);
       url = await buildRendererFixture("session-waits", paths.userData, theme);
@@ -23,7 +23,7 @@ export function createSessionWaitsScenario(base: VisualCaptureScenario): VisualC
       const width = state === "narrow" ? MIN_WORKSPACE_PANEL_WIDTH : 340;
       view = await openRendererFixture(
         application!,
-        `${url}&width=${width}${state === "collapsed" || state === "paused" ? `&${state}` : ""}`,
+        `${url}&width=${width}${state === "collapsed" ? "&collapsed" : ""}`,
       );
       const list = view.locator('[data-slot="session-waits"]');
       if (state === "collapsed")
@@ -32,8 +32,7 @@ export function createSessionWaitsScenario(base: VisualCaptureScenario): VisualC
         ).toBeVisible();
       else {
         await expect(list.getByText("Waiting on you", { exact: true })).toHaveCount(2);
-        const queued = state === "paused" ? "Queue paused" : "In merge queue";
-        for (const status of [queued, "Queue stopped"])
+        for (const status of ["In merge queue", "Queue stopped"])
           await expect(list.getByText(status, { exact: true }).first()).toBeInViewport({
             ratio: 1,
           });

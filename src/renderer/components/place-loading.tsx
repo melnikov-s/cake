@@ -12,6 +12,8 @@ function loadingLabel(root: RootStore) {
   const active = root.appShellStore.activeConversation;
   if (!active || active.kind === "automation-session") return undefined;
   const { sessionId } = active;
+  // The merge queue takes the place of the chat and waits for none of its messages.
+  if (root.mergeQueueStore.shownProject !== undefined) return undefined;
   if (active.kind === "cake-chat") {
     const session = root.cakeChatCollectionStore.registry.find(sessionId);
     return session &&

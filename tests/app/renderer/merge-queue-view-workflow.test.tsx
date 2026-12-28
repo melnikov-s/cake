@@ -1,0 +1,494 @@
+/** @vitest-environment jsdom */
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { applySnapshot } from "r-state-tree";
+import { StoreProvider } from "r-state-tree/react";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  defaultApplicationState,
+  type ProjectSettings,
+} from "../../../src/contracts/application/application-data";
+import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
+import type { AutoMergeRequest, MergeQueue } from "../../../src/contracts/worktrees/auto-merge";
+import type { MergeBatchRecord } from "../../../src/contracts/worktrees/merge-queue-history";
+import type { MergeQueueWork } from "../../../src/contracts/worktrees/merge-queue-work";
+import type { Client } from "../../../src/renderer/client/Client";
+import { AppSurface } from "../../../src/renderer/components/app-surface";
+import { WorkspaceNavigatorContent } from "../../../src/renderer/components/workspace-navigator-content";
+import { applyWorktreeOperationCatalogUpdate } from "../../../src/renderer/reducers/WorktreeOperationReducer";
+import { fixtureTimestamp, projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
+import { createRendererStoreFixture } from "./renderer-store-fixture";
+
+const cake = "/cake";
+const docs = "/docs";
+const cakeChat = `project-chat:${"a".repeat(64)}`;
+const docsChat = `project-chat:${"b".repeat(64)}`;
+const commits = { first: "1".repeat(40), second: "2".repeat(40), third: "3".repeat(40) };
+const sessions = [
+  sessionSummary({ sessionId: "planner", projectPath: cake, purpose: "user" }),
+  ...["first", "second", "third", "fixer"].map((sessionId) =>
+    sessionSummary({ sessionId, projectPath: cake, purpose: "delegated" }),
+  ),
+];
+const waiting = (...ids: string[]) => ids.map((sessionId) => ({ sessionId, inBatch: false }));
+const batch = (...ids: string[]) => ids.map((sessionId) => ({ sessionId, inBatch: true }));
+
+type Commands = Client["managedWorktrees"];
+
+function setup(settings: Partial<ProjectSettings> = {}) {
+  let enabled = false;
+  let latest: { queue?: MergeQueue; work?: MergeQueueWork } = {};
+  const setAutoMerge = vi.fn<Commands["setAutoMerge"]>(async (_path, next) => {
+    enabled = next;
+    act(publish);
+  });
+  const startMergeBatch = vi.fn<Commands["startMergeBatch"]>(async () => undefined);
+  const stopMergeBatch = vi.fn<Commands["stopMergeBatch"]>(async () => undefined);
+  const holdMergeWork = vi.fn<Commands["holdMergeWork"]>(async () => undefined);
+  const returnMergeWork = vi.fn<Commands["returnMergeWork"]>(async () => undefined);
+  const saveProject = (next: Partial<ProjectSettings>, manager?: string) =>
+    act(() =>
+      applySnapshot(fixture.models.projects, {
+        projects: fixture.models.projects.projects.map((item) => ({
+          ...projectRecord({ path: item.path, name: item.name }),
+          settings: { ...item.settings, ...(item.path === cake ? next : null) },
+          ...(item.path === cake && manager ? { mergeManagerSessionId: manager } : null),
+        })),
+      }),
+    );
+  const setProjectSettings = vi.fn<Client["workspaces"]["setProjectSettings"]>(
+    async (_path, next) => {
+      saveProject(next);
+      return defaultApplicationState();
+    },
+  );
+  const fixture = createRendererStoreFixture({
+    projects: [
+      projectRecord({ path: cake, name: "Cake" }),
+      projectRecord({ path: docs, name: "Docs" }),
+    ],
+    sessions,
+    client: {
+      managedWorktrees: {
+        setAutoMerge,
+        startMergeBatch,
+        stopMergeBatch,
+        holdMergeWork,
+        returnMergeWork,
+      },
+      workspaces: { setProjectSettings },
+      projectSessions: { open: async () => undefined },
+    },
+  });
+  function publish() {
+    applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
+      operations: [],
+      autoMergeProjects: [{ projectPath: cake, enabled, epoch: String(enabled), status: "" }],
+      autoMergeRequests: Object.entries(commits).map(([sessionId, commit]): AutoMergeRequest => ({
+        id: sessionId,
+        sessionId,
+        projectPath: cake,
+        workspacePath: `/worktrees/${sessionId}`,
+        commit,
+        readyToMerge: true,
+        epoch: "1",
+        runId: "run",
+        state: "ready",
+        queuedAt: Date.parse(fixtureTimestamp),
+      })),
+      mergeQueues: latest.queue ? [latest.queue] : [],
+      mergeQueueWork: latest.work ? [latest.work] : [],
+    });
+  }
+  applySnapshot(fixture.models.cakeChatCatalog, {
+    loaded: true,
+    sessions: [
+      { sessionId: CAKE_CHAT_SESSION_ID, title: "Cake Chat" },
+      ...[
+        [cakeChat, cake],
+        [docsChat, docs],
+      ].map(([sessionId, projectPath]) => ({
+        sessionId,
+        projectPath,
+        title: "Project Chat",
+        createdAt: fixtureTimestamp,
+        modifiedAt: fixtureTimestamp,
+        messageCount: 1,
+        resolved: false,
+        unread: false,
+      })),
+    ],
+  });
+  saveProject({ mergeCheckCommand: "pnpm test", ...settings });
+  fixture.root.workspaceNavigatorStore.show("sessions");
+  fixture.root.navigationStore.selectCakeChat(cakeChat);
+  publish();
+  render(
+    <StoreProvider store={fixture.root}>
+      <main>
+        <AppSurface browserMode={false} />
+      </main>
+      <WorkspaceNavigatorContent />
+    </StoreProvider>,
+  );
+  const user = userEvent.setup();
+  return {
+    ...fixture,
+    user,
+    setAutoMerge,
+    startMergeBatch,
+    stopMergeBatch,
+    holdMergeWork,
+    returnMergeWork,
+    setProjectSettings,
+    saveProject,
+    show: (queue?: Omit<MergeQueue, "projectPaths">, work?: Partial<MergeQueueWork>) => {
+      latest = {
+        ...(queue ? { queue: { projectPaths: [cake], ...queue } } : null),
+        ...(work
+          ? { work: { projectPath: cake, unfinished: [], workers: [], abandoned: [], ...work } }
+          : null),
+      };
+      act(publish);
+    },
+    showBatches: (...batches: MergeBatchRecord[]) =>
+      act(() => applySnapshot(fixture.models.mergeBatches, { projectPath: cake, batches })),
+    open: () => user.click(queueRow()),
+    [Symbol.dispose]() {
+      cleanup();
+      fixture[Symbol.dispose]();
+    },
+  };
+}
+
+const list = () => within(screen.getByRole("region", { name: "Project Sessions" }));
+const queueRow = () => list().getByRole("button", { name: /^Merge queue: / });
+const main = () => within(screen.getByRole("main"));
+const view = () => within(main().getByRole("region", { name: "Merge queue" }));
+const part = (name: string) => within(view().getByRole("region", { name }));
+const headline = () => view().getByRole("heading", { level: 1 }).textContent;
+const record = (value: Partial<MergeBatchRecord>): MergeBatchRecord => ({
+  id: "batch",
+  repository: "/cake/.git",
+  projectPaths: [cake],
+  targetBranch: "main",
+  startedBy: "user",
+  startedAt: Date.now() - 120_000,
+  sessions: [],
+  checks: [],
+  ...value,
+});
+
+afterEach(cleanup);
+
+it("opens the queue in place of Project Chat, and leaves it for the chat or a session", async () => {
+  using fixture = setup();
+  fixture.show(
+    { sessions: waiting("first") },
+    {
+      workers: [
+        {
+          sessionId: "fixer",
+          projectPath: cake,
+          role: "repair-target",
+          task: "Repairing main: 2 failing tests",
+          since: 1,
+        },
+      ],
+    },
+  );
+  expect(main().queryByRole("region", { name: "Merge queue" })).toBeNull();
+  await fixture.open();
+  expect(headline()).toBe("1 session waits for you to start");
+  expect(queueRow().getAttribute("aria-current")).toBe("page");
+  expect(list().getAllByRole("button", { current: "page" })).toHaveLength(1);
+  expect(main().queryByRole("textbox", { name: /message/i })).toBeNull();
+
+  // The path of a session that the queue lists leads back to it.
+  await fixture.user.click(part("Working for the queue").getByRole("button", { name: "fixer" }));
+  await waitFor(() =>
+    expect(fixture.root.appShellStore.activeConversation?.sessionId).toBe("fixer"),
+  );
+  await fixture.user.click(main().getByRole("button", { name: "Merge queue" }));
+  await waitFor(() => expect(headline()).toBe("1 session waits for you to start"));
+
+  // Back from a session returns to the queue; choosing Project Chat shows the chat.
+  await fixture.user.click(part("Next batch").getByRole("button", { name: "first" }));
+  await waitFor(() =>
+    expect(fixture.root.appShellStore.activeConversation?.sessionId).toBe("first"),
+  );
+  await act(async () => fixture.root.navigationStore.navigateBack());
+  await waitFor(() => expect(headline()).toBe("1 session waits for you to start"));
+  await act(() => fixture.root.navigationStore.openProjectChat(cake));
+  expect(main().queryByRole("region", { name: "Merge queue" })).toBeNull();
+});
+
+it("starts only what the user selected, at the commits that were shown", async () => {
+  using fixture = setup();
+  fixture.show({ sessions: waiting("first", "second", "third") });
+  await fixture.open();
+  const next = part("Next batch");
+  await fixture.user.click(next.getByRole("checkbox", { name: "Select first" }));
+  await fixture.user.click(next.getByRole("checkbox", { name: "Select third" }));
+  await fixture.user.click(next.getByRole("button", { name: "Check and merge 2 selected" }));
+  expect(fixture.startMergeBatch.mock.calls).toEqual([
+    [
+      cake,
+      [
+        { sessionId: "first", commit: commits.first },
+        { sessionId: "third", commit: commits.third },
+      ],
+    ],
+  ]);
+  await fixture.user.click(next.getByRole("button", { name: "Check and merge all" }));
+  expect(fixture.startMergeBatch.mock.calls[1]).toEqual([cake, undefined]);
+
+  // Work that left the queue meanwhile is not selected any more.
+  await fixture.user.click(next.getByRole("checkbox", { name: "Select all" }));
+  fixture.show({ sessions: waiting("second") });
+  expect(next.getByRole("button", { name: "Check and merge 1 selected" })).toBeTruthy();
+});
+
+it("holds, releases and sends back what the user selected", async () => {
+  using fixture = setup();
+  fixture.show({ sessions: [...waiting("first"), { ...waiting("second")[0]!, held: true }] });
+  await fixture.open();
+  const next = part("Next batch");
+  const button = (name: string) => next.getByRole("button", { name });
+  expect(next.getByText("Held")).toBeTruthy();
+  await fixture.user.click(next.getByRole("checkbox", { name: "Select first" }));
+  expect(button("Release")).toHaveProperty("disabled", true);
+  await fixture.user.click(button("Hold"));
+  await fixture.user.click(next.getByRole("checkbox", { name: "Select second" }));
+  expect(button("Hold")).toHaveProperty("disabled", true);
+  expect(button("Check and merge all")).toHaveProperty("disabled", true);
+  await fixture.user.click(button("Release"));
+  expect(fixture.holdMergeWork.mock.calls).toEqual([
+    [cake, { sessionIds: ["first"], held: true }],
+    [cake, { sessionIds: ["second"], held: false }],
+  ]);
+
+  await fixture.user.click(next.getByRole("checkbox", { name: "Select all" }));
+  await fixture.user.click(button("Send back…"));
+  const dialog = within(screen.getByRole("dialog", { name: "Send 2 sessions back" }));
+  const send = dialog.getByRole("button", { name: "Send back" });
+  expect(send).toHaveProperty("disabled", true);
+  await fixture.user.type(dialog.getByRole("textbox"), "Keep the old name");
+  fixture.returnMergeWork.mockRejectedValueOnce(new Error("Look at the queue again."));
+  await fixture.user.click(send);
+  expect(dialog.getByRole<HTMLTextAreaElement>("textbox").value).toBe("Keep the old name");
+  await fixture.user.click(send);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(fixture.returnMergeWork.mock.calls[1]).toEqual([
+    cake,
+    {
+      sessions: [
+        { sessionId: "first", commit: commits.first },
+        { sessionId: "second", commit: commits.second },
+      ],
+      note: "Keep the old name",
+    },
+  ]);
+});
+
+it("replaces Auto-merge with one setting for when batches start", async () => {
+  using fixture = setup();
+  expect(list().queryByRole("switch")).toBeNull();
+  fixture.show({ sessions: waiting("first") });
+  await fixture.open();
+  const option = (name: string) => view().getByRole("button", { name });
+  const minutes = () => view().queryByRole("textbox", { name: "Minutes to collect sessions" });
+  expect(option("When I start it").getAttribute("aria-pressed")).toBe("true");
+  expect(minutes()).toBeNull();
+  await fixture.user.click(option("Automatically"));
+  expect(fixture.setAutoMerge.mock.calls).toEqual([[cake, true]]);
+  fixture.show({ sessions: waiting("first"), startsAt: Date.now() + 90_000 });
+  expect(headline()).toBe("Next batch starts in 2 min");
+  expect(queueRow().getAttribute("aria-label")).toBe("Merge queue: Next batch starts in 2 min");
+
+  await fixture.user.clear(minutes()!);
+  await fixture.user.type(minutes()!, "2000{Enter}");
+  expect(minutes()!.getAttribute("aria-invalid")).toBe("true");
+  await fixture.user.clear(minutes()!);
+  await fixture.user.type(minutes()!, "10{Enter}");
+  await waitFor(() => expect(fixture.setProjectSettings).toHaveBeenCalledOnce());
+  expect(fixture.setProjectSettings.mock.calls[0]).toMatchObject([
+    cake,
+    { mergeBatchMinutes: 10, mergeCheckCommand: "pnpm test" },
+  ]);
+
+  fixture.saveProject({}, "planner");
+  expect(minutes()).toBeNull();
+  expect(view().getByText("planner decides what merges and when.")).toBeTruthy();
+
+  // A project without a queue keeps Auto-merge.
+  act(() => fixture.root.navigationStore.selectCakeChat(docsChat));
+  expect(list().getByRole("switch", { name: "Auto-merge: off" })).toBeTruthy();
+  expect(list().queryByRole("button", { name: /^Merge queue/ })).toBeNull();
+});
+
+it("follows a running check, shows its output on demand and stops it", async () => {
+  using fixture = setup();
+  fixture.show({ sessions: [...batch("first"), ...waiting("second")], activity: "checking" });
+  const now = Date.now();
+  fixture.showBatches(
+    record({
+      sessions: [{ sessionId: "first", projectPath: cake, title: "first", commit: commits.first }],
+      checks: [
+        {
+          id: "check",
+          projectPath: cake,
+          command: "pnpm lint && pnpm test",
+          of: "batch",
+          sessionIds: ["first"],
+          startedAt: now - 90_000,
+          estimate: { duration: 300_000, runs: 3 },
+          steps: [
+            { command: "pnpm lint", startedAt: now - 90_000 },
+            { command: "pnpm test", startedAt: now - 60_000 },
+          ],
+        },
+      ],
+    }),
+  );
+  await fixture.open();
+  expect(headline()).toBe("Checking 1 session");
+  const running = part("Checking now");
+  const steps = within(running.getByRole("list", { name: "Check steps" })).getAllByRole("listitem");
+  expect(steps.map((step) => step.textContent)).toEqual([
+    expect.stringMatching(/^pnpm lint.*Passed.*30s$/),
+    expect.stringMatching(/^pnpm test.*Running.*1m/),
+  ]);
+  expect(running.getByText("About 4 min left").title).toBe("Estimated from 3 earlier checks");
+  expect(running.getByRole("progressbar", { name: "Estimated progress" })).toBeTruthy();
+  expect(part("Next batch").getByRole("button", { name: "Check and merge all next" })).toBeTruthy();
+
+  await fixture.user.click(running.getByRole("button", { name: "Show live output" }));
+  expect(fixture.root.mergeQueueStore.openCheckId).toBe("check");
+  act(() =>
+    applySnapshot(fixture.models.mergeCheckLog, {
+      checkId: "check",
+      text: "3 tests passed",
+      truncated: true,
+    }),
+  );
+  expect(running.getByLabelText("Check output").textContent).toBe("3 tests passed");
+  await fixture.user.click(running.getByRole("button", { name: "Stop" }));
+  expect(fixture.stopMergeBatch.mock.calls).toEqual([[cake]]);
+  fixture.show({ sessions: batch("first"), activity: "checking", stopping: true });
+  expect(running.getByRole("button", { name: "Stop" })).toHaveProperty("disabled", true);
+});
+
+it("says that the queue stopped, what failed, who repairs it, and starts again", async () => {
+  using fixture = setup();
+  const problem = {
+    summary: "Check fails on main",
+    detail: "The check fails on main alone. No session is to blame.\n\n12 lines of output",
+    cause: "target" as const,
+    checkId: "check",
+  };
+  fixture.show({ sessions: waiting("first"), problem, stopped: "problem" });
+  fixture.showBatches(
+    record({
+      endedAt: Date.now(),
+      sessions: [
+        {
+          sessionId: "gone",
+          projectPath: cake,
+          title: "Rename the row",
+          commit: commits.first,
+          outcome: "returned",
+          reason: "sidebar.test.ts fails with this change",
+        },
+      ],
+      problem,
+      checks: [
+        {
+          id: "check",
+          projectPath: cake,
+          command: "pnpm test",
+          of: "target",
+          sessionIds: [],
+          startedAt: Date.now() - 60_000,
+          endedAt: Date.now(),
+          result: "exit",
+          logPath: "/logs/check.log",
+          failedTests: { names: ["sidebar.test.ts > counts rows"] },
+        },
+      ],
+    }),
+  );
+  await fixture.open();
+  expect(headline()).toBe("Stopped");
+  expect(queueRow().getAttribute("aria-label")).toBe("Merge queue: Stopped");
+  const problems = part("Problems");
+  expect(problems.getByText("sidebar.test.ts > counts rows")).toBeTruthy();
+  expect(problems.queryByText(/12 lines of output/)).toBeNull();
+  expect(problems.getByText("No session is assigned to repair this.")).toBeTruthy();
+  fixture.show(
+    { sessions: waiting("first"), problem, stopped: "problem" },
+    {
+      workers: [
+        {
+          sessionId: "fixer",
+          projectPath: cake,
+          role: "repair-target",
+          task: "Repairing main: 1 failing test",
+          since: 1,
+        },
+      ],
+    },
+  );
+  expect(problems.getByText("“fixer” is repairing this.")).toBeTruthy();
+  await fixture.user.click(problems.getByRole("button", { name: "Start again" }));
+  expect(fixture.startMergeBatch.mock.calls).toEqual([[cake, undefined]]);
+
+  const history = part("History");
+  await fixture.user.click(history.getByRole("button", { name: /Check fails on main/ }));
+  expect(history.getByRole("button", { name: "Rename the row" })).toBeTruthy();
+  expect(history.getByText("sidebar.test.ts fails with this change")).toBeTruthy();
+  expect(history.getByRole("button", { name: "Show log" })).toBeTruthy();
+
+  // A stop that the user wanted is not a problem.
+  fixture.show({
+    sessions: waiting("first"),
+    problem: { summary: "Stopped", detail: "The user stopped this batch." },
+    stopped: "user",
+  });
+  expect(headline()).toBe("Stopped by you");
+  expect(view().queryByRole("region", { name: "Problems" })).toBeNull();
+});
+
+it("lists a session that works for the queue only under the queue's row", async () => {
+  using fixture = setup();
+  const delegated = () => within(list().getByRole("region", { name: "Delegated" }));
+  const queue = () => within(list().getByRole("region", { name: "Merge queue" }));
+  const count = () =>
+    list().getByRole("region", { name: "Delegated" }).querySelector('[data-slot="group-count"]')
+      ?.textContent;
+  expect(count()).toBe("4");
+  fixture.show(undefined, {
+    unfinished: ["second"],
+    workers: [
+      {
+        sessionId: "fixer",
+        projectPath: cake,
+        role: "rework",
+        task: "Fixing 2 failing tests",
+        since: 1,
+      },
+    ],
+  });
+  expect(queue().getByText("fixer")).toBeTruthy();
+  expect(queue().getByText("Fixing 2 failing tests")).toBeTruthy();
+  expect(delegated().queryByText("fixer")).toBeNull();
+  expect(delegated().getByText("second")).toBeTruthy();
+  expect(count()).toBe("3");
+  await fixture.open();
+  expect(headline()).toBe("Nothing is waiting");
+  expect(part("Still working").getByRole("button", { name: "second" })).toBeTruthy();
+
+  // Without the queue's row, it stays with the other delegated sessions.
+  fixture.show();
+  expect(delegated().getByText("fixer")).toBeTruthy();
+});

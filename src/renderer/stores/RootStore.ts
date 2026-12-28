@@ -1,6 +1,8 @@
 import { ActivityHistoryStore } from "./ActivityHistoryStore";
 import { SourceUpdateStore } from "./SourceUpdateStore";
 import { AutoMergeStore } from "./AutoMergeStore";
+import { CakeChatSessionStore } from "./CakeChatSessionStore";
+import { MergeQueueStore } from "./MergeQueueStore";
 import { DraftMoveStore } from "./DraftMoveStore";
 import { DraftMoveContext } from "./context/DraftMoveContext";
 import { AutomationsStore } from "./AutomationsStore";
@@ -610,6 +612,21 @@ export class RootStore extends Store<{
   get autoMergeStore(): AutoMergeStore {
     return createStore(AutoMergeStore, { operations: this.props.projection.worktreeOperations });
   }
+  @child
+  get mergeQueueStore(): MergeQueueStore {
+    return createStore(MergeQueueStore, {
+      operations: this.props.projection.worktreeOperations,
+      batches: this.props.projection.mergeBatches,
+      log: this.props.projection.mergeCheckLog,
+      autoMerge: () => this.autoMergeStore,
+      shown: () => {
+        const session = this.workspaceSession;
+        return session instanceof CakeChatSessionStore && session.mergeQueueShown
+          ? this.workspaceProjectPath
+          : undefined;
+      },
+    });
+  }
   projectForSession(sessionId: string) {
     return (
       this.cakeChatCollectionStore.summaries.find((chat) => chat.sessionId === sessionId)
@@ -929,7 +946,10 @@ export class RootStore extends Store<{
 
   @child
   get projectSettingsStore(): ProjectSettingsStore {
-    return createStore(ProjectSettingsStore);
+    return createStore(ProjectSettingsStore, {
+      autoMergeEnabled: (projectPath) =>
+        this.autoMergeStore.forProject(projectPath)?.enabled ?? false,
+    });
   }
 
   @child
@@ -1007,6 +1027,7 @@ export class RootStore extends Store<{
       registry: this.sessionRegistry,
       sessionList: this.sidebarStore.sessionListStore,
       metadata: this.sessionMetadataStore,
+      mergeQueueShown: () => this.mergeQueueStore.shownProject,
       selected: () => {
         const owner = this.appShellStore.activeConversation;
         if (!owner || owner.kind === "automation-session") return undefined;

@@ -45,6 +45,8 @@ export class ConversationNavigatorStore extends Store<{
   sessionList: SidebarSessionListStore;
   metadata: SessionMetadataStore;
   selected(): ConversationNavigationTarget | undefined;
+  /** The project whose merge queue covers its Project Chat. */
+  mergeQueueShown?(): string | undefined;
   interact(target: ConversationNavigationTarget): void;
   open(target: ConversationNavigationTarget): void | Promise<void>;
 }> {
@@ -396,6 +398,8 @@ export class ConversationNavigatorStore extends Store<{
   }
 
   get selectedKey(): string | undefined {
+    // Then the queue's own row is the current one.
+    if (this.props.mergeQueueShown?.() !== undefined) return undefined;
     const target = this.props.selected();
     return target ? conversationNavigationTargetKey(target) : undefined;
   }
@@ -832,7 +836,7 @@ export class ConversationNavigatorStore extends Store<{
   /** Presentation groups only; project and family ownership are unchanged. */
   rowGroups(
     projectPath: string | undefined,
-    canAutoMerge: (path: string) => boolean,
+    features: (path: string) => { readonly autoMerge: boolean; readonly mergeQueue: boolean },
   ): readonly ConversationProjectGroup[] {
     const projects: ConversationProjectGroup[] = [];
     const list = this.props.sessionList;
@@ -848,6 +852,10 @@ export class ConversationNavigatorStore extends Store<{
       const archiveRows = archiveExpanded ? this.scopeRows(path, projectPath, true) : [];
       const hasMatches = rows.length > 0 || archiveRows.length > 0;
       if (!scoped && searching && !hasMatches) continue;
+      const { autoMerge, mergeQueue } = features(path);
+      // Without a focused project there is no queue row, so its sessions stay in Delegated.
+      const queueRows =
+        scoped && expanded && mergeQueue ? this.mergeQueueRows(path, projectPath, tree) : undefined;
       const showArchive = expanded && (!searching || archiveRows.length > 0);
       projects.push({
         path,
@@ -857,8 +865,16 @@ export class ConversationNavigatorStore extends Store<{
         headingKey,
         expanded,
         active: expanded
-          ? this.activeGroups(path, rows, searching, canAutoMerge(path), scoped)
+          ? this.activeGroups(
+              path,
+              rows,
+              searching,
+              autoMerge,
+              scoped,
+              queueRows?.moved ?? new Map(),
+            )
           : [],
+        mergeQueue: queueRows?.rows,
         archive: showArchive
           ? {
               count: this.props.catalog.resolvedSessionTotal(path),
@@ -872,20 +888,53 @@ export class ConversationNavigatorStore extends Store<{
     return projects;
   }
 
+  /** Sessions that work for the merge queue nest under its row, with everything below them. */
+  private mergeQueueRows(path: string, projectPath: string, tree: ConversationNavigationTree) {
+    const query = this.query(projectPath);
+    const matching = query.trim() ? matchingConversationNavigationKeys(tree, query) : undefined;
+    const rows: Array<ConversationRow & { readonly task?: string }> = [];
+    /** Every session that shows here and nowhere else, with whether it starts a row of its own. */
+    const moved = new Map<string, boolean>();
+    for (const { sessionId, task } of this.props.metadata.mergeQueueWorkers(path)) {
+      const worker = tree.byKey.get(conversationNavigationKey(sessionId));
+      if (!worker || moved.has(worker.key)) continue;
+      const visit = (node: ConversationNavigationNode, depth: number, shown: boolean) => {
+        moved.set(node.key, node === worker);
+        const visible = shown && (!matching || matching.has(node.key));
+        if (visible) rows.push({ node, depth, ...(node === worker ? { task } : null) });
+        const open = visible && this.isExpanded(projectPath, node.key);
+        for (const child of node.children) visit(child, depth + 1, open);
+      };
+      visit(worker, 1, true);
+    }
+    return { rows, moved };
+  }
+
   private activeGroups(
     path: string,
     rows: readonly ConversationRow[],
     searching: boolean,
     autoMerge: boolean,
     scoped: boolean,
+    moved: ReadonlyMap<string, boolean>,
   ): ConversationRowGroup[] {
     const list = this.props.sessionList;
-    const counts = list.activeSessionKindCounts(path);
+    const counts = { ...list.activeSessionKindCounts(path) };
+    for (const [key, isWorker] of moved) {
+      const target = this.tree(path).byKey.get(key)?.target;
+      if (target?.kind !== "project-session") continue;
+      const kind = list.sessionKindForDisplay(target.sessionId);
+      const handoff = this.props.catalog.find(target.sessionId)?.handoff;
+      // The same units as the counts: families of the user's, and single delegated sessions.
+      if (kind === "user" ? isWorker : !handoff || handoff.currentSessionId === target.sessionId)
+        counts[kind] -= 1;
+    }
     return sessionKinds.flatMap((kind) => {
       const key = this.kindKey(path, kind);
       const matches = rows.filter(
         ({ node }) =>
           node.target.kind === "project-session" &&
+          !moved.has(node.key) &&
           list.sessionKindForDisplay(node.target.sessionId) === kind,
       );
       const hasAutoMerge = scoped && kind === "delegated" && autoMerge;
@@ -941,7 +990,7 @@ const sessionKindLabels = {
 
 type ConversationRow = { node: ConversationNavigationNode; depth: number };
 
-interface ConversationRowGroup {
+export interface ConversationRowGroup {
   readonly kind: SessionKind;
   readonly label: string;
   readonly count: number;
@@ -953,7 +1002,7 @@ interface ConversationRowGroup {
   readonly hasMore: boolean;
 }
 
-interface ConversationProjectGroup {
+export interface ConversationProjectGroup {
   readonly path: string;
   readonly name: string;
   readonly home?: ConversationRow;
@@ -961,6 +1010,8 @@ interface ConversationProjectGroup {
   readonly headingKey: string;
   readonly expanded: boolean;
   readonly active: readonly ConversationRowGroup[];
+  /** Present if the project shows a merge queue: the sessions that work for it. */
+  readonly mergeQueue?: readonly (ConversationRow & { readonly task?: string })[];
   readonly archive?: {
     readonly count?: number;
     readonly expanded: boolean;

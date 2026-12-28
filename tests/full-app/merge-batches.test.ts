@@ -12,7 +12,7 @@ import { startCake } from "./harness/start-cake";
 /**
  * Checked merge batches, on the whole app with real Git. Only the model is scripted, and the
  * clock can jump. The names a test needs from the feature are the three settings in `batching`
- * and the visible text of the queue: its button, its dialog and "Start now".
+ * and the visible text of the queue: its row in Sessions and its view.
  */
 
 type Call = readonly [tool: string, input: object];
@@ -140,6 +140,8 @@ echo "pass $(git rev-parse HEAD) $PWD" >> '${at("checks")}'
   const ask = async (...calls: Call[]) => {
     const request = `Request ${++requests}`;
     const answered = new Promise<string[]>((resolve) => answers.set(request, resolve));
+    if (!screen.queryByRole("combobox", { name: "Message Project Chat" }))
+      await openProjectChat(cake);
     await eventually(() => expect(screen.queryByRole("button", { name: "Stop" })).toBeNull());
     await user.click(await screen.findByRole("combobox", { name: "Message Project Chat" }));
     await user.paste(`${request}\n${plan(...calls)}`);
@@ -196,27 +198,34 @@ echo "pass $(git rev-parse HEAD) $PWD" >> '${at("checks")}'
     return answered;
   };
 
-  const queueButton = () =>
-    within(screen.getByRole("region", { name: "Delegated" })).getByRole("button", {
-      name: /^Merge queue\b/,
-    });
+  const queueRow = () => screen.getByRole("button", { name: /^Merge queue: / });
+  /** Opens the queue in place of Project Chat, where it stays until something else opens. */
   const openQueue = async () => {
-    // A new to-do or session can bring another list to the front.
-    await showSessions(cake);
-    if (!screen.queryByRole("dialog", { name: "Merge queue" })) await user.click(queueButton());
-    return within(await screen.findByRole("dialog", { name: "Merge queue" }));
+    const shown = () => screen.queryByRole("heading", { level: 1 })?.closest("section");
+    if (shown()?.getAttribute("aria-label") !== "Merge queue") {
+      // A new to-do or session can bring another list to the front.
+      await showSessions(cake);
+      await user.click(queueRow());
+    }
+    return within(
+      await waitFor(() => {
+        const view = shown();
+        expect(view?.getAttribute("aria-label")).toBe("Merge queue");
+        return view!;
+      }),
+    );
   };
-  const closeQueue = async () => {
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Merge queue" })).toBeNull());
-  };
-  /** Everything the queue tells the user, opened and closed again. */
+  /** Everything the queue says about work that is in it. */
   const queue = async () => {
-    await openQueue();
-    const summary = queueButton().getAttribute("aria-label") ?? queueButton().textContent;
-    const text = screen.getByRole("dialog", { name: "Merge queue" }).textContent;
-    await closeQueue();
-    return `${summary}\n${text}`;
+    const view = await openQueue();
+    const parts = ["Problems", "Checking now", "Next batch"].flatMap((name) =>
+      view.queryAllByRole("region", { name }).map(({ textContent }) => textContent),
+    );
+    return [
+      `Merge queue: ${view.getByRole("heading", { level: 1 }).textContent}`,
+      view.getByRole("group", { name: "Start batches" }).closest("header")?.textContent,
+      ...parts,
+    ].join("\n");
   };
   /** Delegates finished work and waits until all of it is in the queue. */
   const enqueue = async (tasks: Record<string, Call[]>) => {
@@ -696,7 +705,7 @@ it.each(["while the batch waits", "during the check", "before main moves", "afte
 );
 
 it(
-  "shows the queue in the Delegated header and starts the batch from there",
+  "shows the queue in place of Project Chat and starts the batch from there",
   async () => {
     const project = await startProject({ mergeBatchMinutes: 30 });
     await project.configure();
@@ -704,19 +713,19 @@ it(
       Alpha: [commit("alpha", "alpha")],
       Beta: [commit("beta", "beta")],
     });
-    expect(await project.queue()).toMatch(/2 waiting.*\b(?:2[89]|30) min/);
-    const dialog = await project.openQueue();
-    dialog.getByText("Alpha work");
-    dialog.getByText("Beta work");
+    expect(await project.queue()).toMatch(/starts in (?:2[89]|30) min/);
+    const view = await project.openQueue();
+    view.getByRole("button", { name: "Alpha work" });
+    view.getByRole("button", { name: "Beta work" });
     expect(project.checks()).toEqual([]);
     project.hold();
-    await project.cake.user.click(dialog.getByRole("button", { name: "Start now" }));
+    await project.cake.user.click(view.getByRole("button", { name: "Check and merge all" }));
     await project.checkStarted(1);
     await eventually(async () => expect(await project.queue()).toMatch(/^Merge queue.*checking/i));
     await project.release();
     await project.resolved("Alpha", "Beta");
     // Without delegated sessions the group has no heading, but the queue stays.
-    await screen.findByRole("button", { name: "Merge queue: empty" });
+    await screen.findByRole("button", { name: "Merge queue: Nothing is waiting" });
   },
   limit,
 );

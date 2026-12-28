@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Path, Ref } from "effect";
+import { Deferred, Effect, FileSystem, Option, Path, Ref, Schedule } from "effect";
 import type {
   MergePublication,
   WorktreeRecord,
@@ -8,9 +8,13 @@ import type { WorktreeStorageError } from "../storage/WorktreeStorage";
 import type {
   BranchReplay,
   MergeAuthorization,
+  MergeCheckObserver,
   MergeCheckResult,
   PublishResult,
 } from "./ManagedWorktrees";
+import { checkStepsOf } from "./check-steps";
+import { failedTestsIn } from "./failed-tests";
+import { readLogTail } from "./log-tail";
 import { matchesMerge, mergeCommitsIn } from "./merge-commit-changes";
 import { WorktreeCommands } from "./WorktreeCommands";
 import { outstandingStats } from "./worktree-branch-diff";
@@ -18,6 +22,7 @@ import { closedRecord, type makeWorktreeLanding } from "./WorktreeLanding";
 import type { makeWorktreeLandingQueue } from "./WorktreeLandingQueue";
 import type { WorktreeRepository } from "./WorktreeRepository";
 
+const FAILURE_TAIL_BYTES = 512 * 1_024;
 const internalError = (message: string) => Effect.fail(new Error(message));
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 const cwdOf = (record: WorktreeRecord) => record.checkoutPath ?? record.worktreePath;
@@ -182,20 +187,68 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     batchPath: string,
     commit: string,
     command: { readonly script: string; readonly timeoutSeconds: number },
+    observer?: MergeCheckObserver,
   ): Effect.fn.Return<MergeCheckResult, unknown> {
     const record = yield* find(batchPath);
     yield* checkOut(cwdOf(record), commit);
-    const result = yield* commands
-      .run({
+    const steps = observer && checkStepsOf(command.script);
+    const run = (script: string, watch?: Effect.Effect<void>) =>
+      commands.run({
         label: "check",
-        script: command.script,
+        script,
         workingDirectory: record.worktreePath,
         logName: `merge-check-${commit.slice(0, 12)}-${crypto.randomUUID().slice(0, 8)}`,
         timeout: `${command.timeoutSeconds} seconds`,
-      })
-      .pipe(Effect.result);
-    if (result._tag === "Failure")
-      return { passed: false, reason: result.failure.reason, message: result.failure.message };
+        onStart: (logPath) =>
+          Effect.gen(function* () {
+            yield* observer?.started(logPath, steps?.commands) ?? Effect.void;
+            yield* watch ?? Effect.void;
+          }),
+      });
+    const result = yield* Effect.scoped(
+      Effect.gen(function* () {
+        if (!observer || !steps) return yield* run(command.script).pipe(Effect.result);
+        // Without a place for its marks, the check runs as it is and shows no steps.
+        const marks = yield* fileSystem
+          .makeTempFileScoped({ prefix: "cake-merge-check-" })
+          .pipe(Effect.option);
+        if (Option.isNone(marks)) return yield* run(command.script).pipe(Effect.result);
+        let seen = 0;
+        const look = fileSystem.readFileString(marks.value).pipe(
+          Effect.orElseSucceed(() => ""),
+          Effect.flatMap((text) => {
+            const started = text.split("\n").filter(Boolean).map(Number).slice(seen);
+            seen += started.length;
+            return Effect.forEach(started, observer.stepStarted, { discard: true });
+          }),
+        );
+        const watching = yield* Deferred.make<void>();
+        yield* Deferred.await(watching).pipe(
+          Effect.andThen(look.pipe(Effect.repeat(Schedule.spaced("500 millis")))),
+          Effect.forkScoped,
+        );
+        const result = yield* run(
+          steps.marked(marks.value),
+          Deferred.succeed(watching, undefined).pipe(Effect.asVoid),
+        ).pipe(Effect.result);
+        yield* look;
+        return result;
+      }),
+    );
+    if (result._tag === "Failure") {
+      const { reason, message, logPath } = result.failure;
+      const output = yield* readLogTail(fileSystem, logPath, FAILURE_TAIL_BYTES).pipe(
+        Effect.orElseSucceed(() => ({ text: "", truncated: false })),
+      );
+      const failedTests = failedTestsIn(output.text, output.truncated);
+      return {
+        passed: false,
+        reason,
+        message,
+        logPath,
+        ...(failedTests ? { failedTests } : null),
+      };
+    }
     // Only the output of failed checks is worth keeping.
     yield* fileSystem.remove(result.success, { force: true }).pipe(Effect.ignore);
     return { passed: true };

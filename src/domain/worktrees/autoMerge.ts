@@ -276,8 +276,8 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
       yield* storage.updateAutoMerge(request.id, request.state, reason, undefined, request);
       continue;
     }
-    // A paused queue still takes work in. Resuming authorizes what waits there.
-    if (project?.enabled && project.epoch !== request.epoch) {
+    // The queue takes work in without the switch, which says there only who starts its batches.
+    if (!queued && project?.enabled && project.epoch !== request.epoch) {
       yield* finish(
         request,
         "canceled",

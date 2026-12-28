@@ -1,7 +1,7 @@
 import { computed, Store } from "r-state-tree";
 import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
 import { projectTodoCategory, projectTodoSessionIds } from "../../contracts/projects/project-todos";
-import { mergeManagerProblem } from "../lib/merge-queue-status";
+import { mergeManagerProblem, mergeQueueProblem } from "../lib/merge-queue-status";
 import { isActiveSessionActivity } from "../lib/session-activity";
 import type { SessionLabel } from "../../contracts/application/application-data";
 import type { WorktreeOperationCatalog } from "../models/WorktreeOperationCatalog";
@@ -185,6 +185,14 @@ export class SessionMetadataStore extends Store<{
     return this.todoAttentionReasons.get(sessionId);
   }
 
+  /** The sessions of a project that work for its merge queue, and what each of them does. */
+  mergeQueueWorkers(projectPath: string) {
+    return (
+      this.props.worktreeOperations?.mergeQueueWork.find((work) => work.projectPath === projectPath)
+        ?.workers ?? []
+    );
+  }
+
   /** The session's place in its repository's merge queue. */
   mergeQueueWait(sessionId: string): Extract<SessionWait, { for: "merge-queue" }> | undefined {
     const operations = this.props.worktreeOperations;
@@ -195,28 +203,24 @@ export class SessionMetadataStore extends Store<{
       const manager = queue.managers?.find((manager) => manager.projectPath === projectPath);
       // The first paragraph is the reason. The queue itself also shows the output after it.
       const problem =
-        queue.problem?.detail.split("\n\n", 1)[0] ??
+        mergeQueueProblem(queue)?.detail.split("\n\n", 1)[0] ??
         (manager?.problem && !member.inBatch ? mergeManagerProblem(manager.problem) : undefined);
       if (problem)
         return {
           for: "merge-queue",
-          halted: { by: "problem", reason: `Merge queue stopped: ${problem}` },
+          stopped: `Merge queue stopped: ${problem}`,
         };
       if (member.inBatch) return { for: "merge-queue", activity: queue.activity };
+      if (member.held) return { for: "merge-queue", held: true };
       const project = operations?.autoMergeProjects.find(
         (project) => project.projectPath === projectPath,
       );
-      if (project && !project.enabled)
-        return {
-          for: "merge-queue",
-          halted: {
-            by: "user",
-            reason:
-              "Merge queue paused: Auto-merge is off. Nothing of this project merges until you resume the queue.",
-          },
-        };
-      // Projects on one repository share the timer. It is not for one that has a merge manager.
-      return { for: "merge-queue", startsAt: project && !manager ? queue.startsAt : undefined };
+      // Projects on one repository share the timer. It is not for one that has a merge manager, or
+      // whose batches only the user starts.
+      return {
+        for: "merge-queue",
+        startsAt: project?.enabled && !manager ? queue.startsAt : undefined,
+      };
     }
     return undefined;
   }

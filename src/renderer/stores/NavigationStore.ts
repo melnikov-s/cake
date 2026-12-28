@@ -239,8 +239,12 @@ export class NavigationStore extends Store<{
       this.props.registry.findSession(target.sessionId);
     if (owner?.conversationSessionStore.sideChatStore.target)
       owner.conversationSessionStore.sideChatStore.close();
-    if (target.kind === "cake-chat") await this.openCakeChat(target.sessionId);
-    else await this.openSession(target.sessionId);
+    if (target.kind === "cake-chat") {
+      // Whoever chooses the chat wants the chat; only Back returns to its merge queue.
+      const chat = this.props.cakeChat().registry.find(target.sessionId);
+      if (chat?.mergeQueueShown) chat.showPresentation("normal");
+      await this.openCakeChat(target.sessionId);
+    } else await this.openSession(target.sessionId);
   }
 
   /** Sessions-row activation reveals Chat, including when reselecting the current row. */
@@ -711,6 +715,19 @@ export class NavigationStore extends Store<{
       );
       return false;
     }
+  }
+
+  /** Shows a project's merge queue in place of its Project Chat. */
+  async openMergeQueue(projectPath: string) {
+    // A narrow window's list covers the main pane.
+    if (workspaceAccessoryOverlays()) WorkspaceNavigatorContext.consume(this)?.close();
+    const opening = this.openProjectChat(projectPath);
+    const collection = this.props.cakeChat();
+    const chat =
+      collection.projectChat(projectPath) ?? (await collection.loadedProjectChat(projectPath));
+    // Already with the first frame, so that the chat does not flash.
+    if (chat) collection.registry.load(chat.sessionId).showMergeQueue();
+    return opening;
   }
 
   /** A to-do link names no list. It opens where a click on that to-do's row would. */

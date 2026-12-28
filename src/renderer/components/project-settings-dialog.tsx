@@ -15,6 +15,8 @@ import { Textarea } from "./ui/textarea";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 import { LabelSettings } from "./label-settings";
+import { mergeBatchStartLabels } from "../lib/merge-queue-status";
+import { RadioGroup } from "./ui/radio-group";
 import { ProjectIdentityFields } from "./project-identity-fields";
 import { ProjectMergeWorkflowField } from "./project-merge-workflow-field";
 
@@ -69,6 +71,7 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
             <ProjectMergeWorkflowField
               value={store.worktreeLanding}
               onChange={(value) => store.setWorktreeLanding(value)}
+              hasMergeQueue={store.hasMergeQueue && store.worktreeLanding === "merge"}
               disabled={store.saving}
             />
 
@@ -92,11 +95,33 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                       id="merge-check-help"
                       className="text-xs leading-relaxed text-muted-foreground"
                     >
-                      With Auto-merge on, Cake collects finished sessions and runs this once on all
-                      of them together, in a separate checkout. They merge if it exits with code 0.
-                      Blank merges each session on its own.
+                      Cake collects finished sessions and runs this once on all of them together, in
+                      a separate checkout. They merge if it exits with code 0. Blank merges each
+                      session on its own.
                     </span>
                   </label>
+
+                  {store.hasMergeQueue && (
+                    <div className="grid gap-2 px-3.5 py-3">
+                      <RadioGroup
+                        label="Start batches"
+                        value={store.mergeBatchStart}
+                        options={(["automatic", "manual"] as const).map((value) => ({
+                          value,
+                          label: mergeBatchStartLabels[value],
+                        }))}
+                        onValueChange={(start) => store.setMergeBatchStart(start)}
+                        disabled={store.saving}
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        {store.mergeBatchStart === "manual"
+                          ? "Finished sessions join the merge queue. Nothing merges until you start a batch there."
+                          : store.mergeManagerSessionId
+                            ? "The merge manager starts batches."
+                            : "A batch starts when the collection time is up."}
+                      </p>
+                    </div>
+                  )}
 
                   <label className="flex items-center justify-between gap-4 px-3.5 py-3 phone:flex-wrap">
                     <div className="grid gap-0.5">
@@ -106,18 +131,20 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                       <span id="merge-minutes-help" className="text-xs text-muted-foreground">
                         {store.mergeManagerSessionId
                           ? "Not used while a merge manager decides."
-                          : "Minutes from the first finished session until the check starts."}
+                          : !store.collectsForMinutes
+                            ? "Not used while you start batches."
+                            : "Minutes from the first finished session until the check starts."}
                       </span>
                     </div>
                     <Input
                       aria-label="Minutes to collect sessions"
                       className="w-28 shrink-0 tabular-nums"
                       inputMode="numeric"
-                      disabled={store.mergeManagerSessionId !== ""}
+                      disabled={!store.collectsForMinutes}
                       value={store.mergeBatchMinutesDraft}
                       onChange={(event) => store.setMergeBatchMinutes(event.target.value)}
                       aria-invalid={
-                        store.mergeManagerSessionId === "" && store.mergeBatchMinutes === undefined
+                        store.collectsForMinutes && store.mergeBatchMinutes === undefined
                       }
                       aria-describedby="merge-minutes-help"
                     />
@@ -136,8 +163,8 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                       {(store.mergeManagerNeedsCheck || store.mergeManagerClosed) && (
                         <span id="merge-manager-problem" className="text-xs text-destructive">
                           {store.mergeManagerNeedsCheck
-                            ? "A merge manager needs a check command. Enter one, or use the timer."
-                            : "This session is closed, so nothing merges by itself. Choose an open one, or use the timer."}
+                            ? "A merge manager needs a check command. Enter one, or choose None."
+                            : "This session is closed, so nothing merges by itself. Choose an open one, or None."}
                         </span>
                       )}
                     </div>
@@ -149,7 +176,7 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                       aria-invalid={store.mergeManagerNeedsCheck || store.mergeManagerClosed}
                       aria-describedby="merge-manager-help merge-manager-problem"
                     >
-                      <option value="">None, use the timer</option>
+                      <option value="">None</option>
                       {store.mergeManagerChoices.map(({ sessionId, title }) => (
                         <option key={sessionId} value={sessionId}>
                           {title}

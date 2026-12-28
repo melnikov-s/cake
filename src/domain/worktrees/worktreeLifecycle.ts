@@ -55,7 +55,7 @@ export const requireReviewedMerge = Effect.fn("WorktreeLifecycle.requireReviewed
   if (needsManagedReview(project, record))
     return yield* new WorktreeLandingError({
       operation: "merge",
-      message: `This project's merge manager, session ${project?.mergeManagerSessionId}, decides what merges, so agents cannot merge directly. Declare finished work with worktrees.reportReadiness; the merge manager reviews it and starts it through the merge queue. Only the user can merge without that, with Merge in the session or Start now in the merge queue.`,
+      message: `This project's merge manager, session ${project?.mergeManagerSessionId}, decides what merges, so agents cannot merge directly. Declare finished work with worktrees.reportReadiness; the merge manager reviews it and starts it through the merge queue. Only the user can merge without that, with Merge in the session or by starting a batch in the merge queue.`,
     });
 });
 

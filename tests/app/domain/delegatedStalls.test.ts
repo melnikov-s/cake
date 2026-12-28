@@ -17,6 +17,7 @@ import { WorktreeLandingAgent } from "../../../src/services/worktrees/WorktreeLa
 import { WorktreeLandingCompletion } from "../../../src/services/worktrees/WorktreeLandingCompletion";
 import { WorktreeLandingCoordinator } from "../../../src/services/worktrees/WorktreeLandingCoordinator";
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
+import { emptyMergeQueueStorage } from "../../helpers/fakes/mergeQueueStorage";
 
 import {
   cakeRun,
@@ -354,7 +355,7 @@ describe("delegated sessions without a next step", () => {
   const queueWork = Effect.fn("queueWork")(function* (
     cake: Cake,
     worker: string,
-    { batch, paused = false }: { batch: "stopped" | "running"; paused?: boolean },
+    { batch, by }: { batch: "stopped" | "running"; by?: "user" },
   ) {
     yield* cake.run(
       Effect.gen(function* () {
@@ -364,7 +365,7 @@ describe("delegated sessions without a next step", () => {
             ...state,
             projects: state.projects.map((item) => ({
               ...item,
-              autoMergeEnabled: !paused,
+              autoMergeEnabled: true,
               settings: { ...defaultProjectSettings(), mergeCheckCommand: "check" },
             })),
           }),
@@ -384,9 +385,7 @@ describe("delegated sessions without a next step", () => {
         const requestIds = new Set(["declaration"]);
         yield* SubscriptionRef.update(landing.state, (state) => ({
           ...state,
-          autoMergeProjects: [
-            { projectPath: project, enabled: !paused, epoch: "epoch", status: "" },
-          ],
+          autoMergeProjects: [{ projectPath: project, enabled: true, epoch: "epoch", status: "" }],
           mergeBatches: new Map([
             [
               project,
@@ -394,6 +393,7 @@ describe("delegated sessions without a next step", () => {
                 ? {
                     stopped: {
                       requestIds,
+                      ...(by ? { by } : null),
                       problem: { summary: "Check fails on main", detail: "One test failed." },
                     },
                   }
@@ -424,6 +424,7 @@ describe("delegated sessions without a next step", () => {
             }),
             Layer.mock(WorktreeLandingAgent, {}),
             Layer.mock(WorktreeLandingCompletion, {}),
+            emptyMergeQueueStorage(),
           ]),
         ),
       )
@@ -471,9 +472,9 @@ describe("delegated sessions without a next step", () => {
   );
 
   it.effect.each([
-    { batch: "running" as const, paused: false },
-    { batch: "stopped" as const, paused: true },
-  ])("leaves work in a queue alone (batch $batch, paused by the user: $paused)", (state) =>
+    { batch: "running" as const },
+    { batch: "stopped" as const, by: "user" as const },
+  ])("leaves work in a queue alone (batch $batch, stopped by: $by)", (state) =>
     Effect.gen(function* () {
       const cake = yield* start(makeDisk());
       const worker = yield* cake.handled();

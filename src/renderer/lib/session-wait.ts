@@ -15,11 +15,10 @@ export type SessionWait =
       readonly activity?: MergeQueueActivity;
       /** When its batch may start, in epoch milliseconds. */
       readonly startsAt?: number;
-      /**
-       * Nothing of it merges now, because a problem stopped the queue or the user paused it. The
-       * reason names the merge queue in full.
-       */
-      readonly halted?: { readonly by: "problem" | "user"; readonly reason: string };
+      /** It keeps its place, and no batch takes it until somebody releases it. */
+      readonly held?: true;
+      /** Why nothing merges now. It names the merge queue in full. */
+      readonly stopped?: string;
     };
 
 /**
@@ -28,6 +27,6 @@ export type SessionWait =
  */
 export function sessionWaitLabel(wait: SessionWait) {
   if (wait.for === "user") return "Waiting on you";
-  if (!wait.halted) return "In merge queue";
-  return wait.halted.by === "problem" ? "Queue stopped" : "Queue paused";
+  if (wait.stopped) return "Queue stopped";
+  return wait.held ? "Held in queue" : "In merge queue";
 }

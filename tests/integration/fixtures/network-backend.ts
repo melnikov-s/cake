@@ -89,6 +89,7 @@ import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
 import { TokenUsages } from "../../../src/services/integrations/TokenUsages";
 import { PlanUsages } from "../../../src/services/integrations/PlanUsages";
 import { IntegrationPlugins } from "../../../src/services/integrations/plugins/IntegrationPlugins";
+import { emptyMergeQueueStorage } from "../../helpers/fakes/mergeQueueStorage";
 import { fakePiModels } from "../../helpers/fakes/piModels";
 import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveStorage";
 import { inMemoryDeliveredMessages } from "../../helpers/deliveredMessages";
@@ -317,6 +318,7 @@ export const makeNetworkTestBackend = Effect.fn("NetworkTest.backend")(function*
     Layer.mock(WorktreeLandingAgent, {}),
     Layer.mock(WorktreeLandingCompletion, {}),
     WorktreeLandingCoordinatorLive,
+    emptyMergeQueueStorage(),
     application,
     activity,
     Layer.mock(DiskWrites, {}),

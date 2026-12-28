@@ -71,6 +71,8 @@ export interface SessionListItemProps {
   activityTime: string;
   /** Shown instead of the time. */
   wait?: SessionWait;
+  /** What the session is at, in a few words. Shown instead of the time, but a wait comes first. */
+  task?: string;
   /** Recursive navigation keeps an idle status track even without actions. */
   showIdleStatus?: boolean;
   labels: readonly SessionLabel[];
@@ -168,6 +170,7 @@ export const SessionListItem = observer(function SessionListItem({
   childrenWorking,
   activityTime,
   wait,
+  task,
   showIdleStatus = false,
   labels,
   avatarSeed,
@@ -221,11 +224,9 @@ export const SessionListItem = observer(function SessionListItem({
       ? managedWorktree?.baseBranch !== defaultBranch
       : managedWorktree?.baseBranch !== "main" && managedWorktree?.baseBranch !== "master");
   const hasActivityTime =
-    Boolean(wait) || isActiveSessionActivity(activity) || Boolean(activityTime.trim());
+    Boolean(wait || task) || isActiveSessionActivity(activity) || Boolean(activityTime.trim());
   const waitReason =
-    wait?.for === "user"
-      ? (wait.reason ?? sessionActivityLabel(wait.activity))
-      : wait?.halted?.reason;
+    wait?.for === "user" ? (wait.reason ?? sessionActivityLabel(wait.activity)) : wait?.stopped;
   // The dots of work and of attention come first. The green one does not: a queued session needs
   // nothing from the user.
   const showQueue =
@@ -417,6 +418,14 @@ export const SessionListItem = observer(function SessionListItem({
                   <SessionWaitStatus wait={wait} reason={waitReason}>
                     <ContributionStatsText stats={contributionStats} />
                   </SessionWaitStatus>
+                ) : task ? (
+                  <span
+                    data-slot="session-task"
+                    className="min-w-0 truncate text-xs text-muted-foreground"
+                    title={task}
+                  >
+                    {task}
+                  </span>
                 ) : (
                   hasActivityTime && (
                     <SessionActivityTime

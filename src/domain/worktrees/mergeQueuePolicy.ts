@@ -1,4 +1,5 @@
 import type { ProjectRecord, ProjectSettings } from "../../contracts/application/application-data";
+import type { MergeBatchStart } from "../../contracts/worktrees/auto-merge";
 import type { MergeStarter, WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
 
 /** The command that checks a project's finished work together, if it has one. */
@@ -35,7 +36,7 @@ export const joinsMergeQueue = (
   needsManagedReview(project, record) ||
   (mergeCheckOf(project) !== undefined && !record.parentWorktreePath);
 
-/** Whether the project's delegated work merges through the queue, also while it is paused. */
+/** Whether the project's delegated work merges through the queue, whoever starts its batches. */
 export const hasMergeQueue = (project: ProjectRecord | undefined) => joinsMergeQueue(project, {});
 
 /**
@@ -70,15 +71,31 @@ export const managedRemovalProblem = (
     ? "Nothing was removed. While this project has a merge manager, only the user can remove it: right-click the project in the sidebar, Remove Project…. Ask the user to do that."
     : undefined;
 
+/** Finished work joins the queue either way. This only decides who may start a batch with it. */
+export const batchStartOf = (project: ProjectRecord | undefined): MergeBatchStart =>
+  project?.autoMergeEnabled ? "automatic" : "manual";
+
+/** Who decides about a project's work now. */
+export interface BatchRules {
+  readonly managerSessionId: string | undefined;
+  readonly batchStart: MergeBatchStart;
+}
+export const batchRulesOf = (project: ProjectRecord | undefined): BatchRules => ({
+  managerSessionId: project?.mergeManagerSessionId,
+  batchStart: batchStartOf(project),
+});
+
 /**
- * Whether a batch that this starter chose may merge a project's work. The timer leaves a managed
- * project alone, and a manager's batch ends when somebody else decides. The user may always. An
- * interrupted merge of an older version does not name its starter, and that permits nothing.
+ * Whether a batch that this starter chose may go on merging a project's work. The timer leaves a
+ * managed project alone, and a manager's batch ends when somebody else decides. The user may
+ * always. An interrupted merge of an older version does not name its starter, and that permits
+ * nothing.
  */
-export const mayStartWith = (
-  starter: MergeStarter | undefined,
-  managerSessionId: string | undefined,
-) =>
+export const mayGoOnWith = (starter: MergeStarter | undefined, { managerSessionId }: BatchRules) =>
   starter !== undefined &&
   (starter.by === "user" ||
     (starter.by === "manager" ? starter.managerSessionId : undefined) === managerSessionId);
+
+/** Whether it may start one. Only the user starts batches of a project that waits for the user. */
+export const mayStartWith = (starter: MergeStarter | undefined, rules: BatchRules) =>
+  mayGoOnWith(starter, rules) && (starter?.by === "user" || rules.batchStart === "automatic");

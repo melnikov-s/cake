@@ -1,5 +1,7 @@
 import { Schema } from "effect";
-import { MergeQueue } from "./auto-merge";
+import { MergeBatchStart, MergeQueue } from "./auto-merge";
+import { MergeBatchRecord } from "./merge-queue-history";
+import { MergeQueueWork } from "./merge-queue-work";
 
 /** A full ID, so that it names exactly one commit. */
 const ReviewedCommit = Schema.String.check(
@@ -18,12 +20,35 @@ export const StartMergeBatchInput = Schema.Struct({
 });
 export interface StartMergeBatchInput extends Schema.Schema.Type<typeof StartMergeBatchInput> {}
 
+const Note = Schema.Trim.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(16_384)));
 export const RequestCorrectionInput = Schema.Struct({
   sessionId: SessionId,
   commit: ReviewedCommit,
-  instructions: Schema.Trim.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(16_384))),
+  instructions: Note,
 });
 export interface RequestCorrectionInput extends Schema.Schema.Type<typeof RequestCorrectionInput> {}
+
+/** The same note goes to every session. */
+export const ReturnMergeWorkInput = Schema.Struct({
+  sessions: StartMergeBatchInput.fields.sessions,
+  note: Note,
+});
+export interface ReturnMergeWorkInput extends Schema.Schema.Type<typeof ReturnMergeWorkInput> {}
+
+export const HoldMergeWorkInput = Schema.Struct({
+  sessionIds: Schema.Array(SessionId).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+  /** False lets batches take the work again. */
+  held: Schema.Boolean,
+});
+export interface HoldMergeWorkInput extends Schema.Schema.Type<typeof HoldMergeWorkInput> {}
+
+export const AssignQueueRepairInput = Schema.Struct({ sessionId: SessionId });
+export interface AssignQueueRepairInput extends Schema.Schema.Type<typeof AssignQueueRepairInput> {}
+
+export const SetMergeBatchStartInput = Schema.Struct({ start: MergeBatchStart });
+export interface SetMergeBatchStartInput extends Schema.Schema.Type<
+  typeof SetMergeBatchStartInput
+> {}
 
 /** What Cake found out about work that a manager's batch could not merge. */
 export const MergeFinding = Schema.Struct({ problem: Schema.String, evidence: Schema.String });
@@ -48,7 +73,8 @@ export interface MergeBatchResult extends Schema.Schema.Type<typeof MergeBatchRe
 
 export const ManagedMergeQueue = Schema.Struct({
   projectPath: Schema.String,
-  autoMerge: Schema.Boolean,
+  /** `manual`: only the user starts batches. */
+  batchStart: MergeBatchStart,
   checkCommand: Schema.String,
   sessions: Schema.Array(
     Schema.Struct({
@@ -70,6 +96,15 @@ export const ManagedMergeQueue = Schema.Struct({
   activity: MergeQueue.fields.activity,
   problem: MergeQueue.fields.problem,
   lastBatch: Schema.optionalKey(MergeBatchResult),
+  /** Whether the calling session may decide, or why not. */
+  decides: Schema.Boolean,
+  /** Whether it may also start a batch. */
+  mayStart: Schema.Boolean,
+  stopped: MergeQueue.fields.stopped,
+  /** Who works for this queue, and who still works on something that joins it. */
+  work: Schema.optionalKey(MergeQueueWork),
+  /** The latest batches of this repository, newest first. One without `endedAt` runs now. */
+  batches: Schema.Array(MergeBatchRecord),
 });
 export interface ManagedMergeQueue extends Schema.Schema.Type<typeof ManagedMergeQueue> {}
 
@@ -86,4 +121,8 @@ export interface MergeQueueControl {
   inspect(): Promise<ManagedMergeQueue>;
   startBatch(input: StartMergeBatchInput): Promise<StartMergeBatchResult>;
   requestCorrection(input: RequestCorrectionInput): Promise<void>;
+  stopBatch(): Promise<void>;
+  hold(input: HoldMergeWorkInput): Promise<void>;
+  setBatchStart(input: SetMergeBatchStartInput): Promise<void>;
+  assignRepair(input: AssignQueueRepairInput): Promise<void>;
 }

@@ -1,15 +1,20 @@
 import type { CakeOperationDefinition } from "../../contracts/agent/cake-operation";
 import { Schema } from "effect";
 import {
+  AssignQueueRepairInput,
+  HoldMergeWorkInput,
   ManagedMergeQueue,
   type MergeQueueControl,
   RequestCorrectionInput,
+  SetMergeBatchStartInput,
   StartMergeBatchInput,
   StartMergeBatchResult,
 } from "../../contracts/worktrees/merge-manager";
 
-const managerOnly =
-  "Only for the session that the user chose as this project's merge manager; Cake checks that on every call. Agents cannot choose or change it: Project settings, Merge queue, Merge manager.";
+const deciderOnly =
+  "For the session that the user chose as this project's merge manager, or for Project Chat while the user has chosen none; Cake checks that on every call. Agents cannot choose or change the manager: Project settings, Merge queue, Merge manager.";
+const Nothing = Schema.Record(Schema.String, Schema.Never);
+const Accepted = Schema.Struct({ accepted: Schema.Literal(true) });
 
 export function createCakeMergeQueueOperations(
   control: MergeQueueControl,
@@ -18,12 +23,14 @@ export function createCakeMergeQueueOperations(
     {
       command: "worktrees.mergeQueue",
       topic: "worktrees",
-      summary: "Merge manager: inspect finished work and batch results",
+      summary: "Merge queue: inspect finished work and batch results",
       guidance: [
-        managerOnly,
+        deciderOnly,
+        "Project Chat can always read this. decides says whether you may also act, and mayStart whether you may start a batch. With batchStart manual only the user can.",
         "waiting: can start now. held: keeps its place, reason says why it cannot start. unsettled: declared, its turn still runs. in-batch: being combined, checked or merged. returned: its session corrects it. failed: Cake or the session gave up; reason says why.",
         "To review, read the changes in worktreePath, for example git diff <baseBranch>...<commit>, and the session's own report with sessions.read. Reading only: never commit, rebase or merge there.",
         "validationClaimed is the session's own claim. finding is what Cake found in your last batch with this commit: the conflict, or the check output that it was blamed for.",
+        "work: sessions that repair something for the queue, sessions still at work that join it, and work that nobody repairs. batches: the latest ones with each check, its steps, its failed tests and logPath, the file with its output. A batch without endedAt runs now. estimate comes from earlier runs and is no promise.",
       ],
       inputSchema: Schema.Struct({}),
       outputSchema: ManagedMergeQueue,
@@ -34,13 +41,14 @@ export function createCakeMergeQueueOperations(
     {
       command: "worktrees.startMergeBatch",
       topic: "worktrees",
-      summary: "Merge manager: check chosen work together and merge it",
+      summary: "Merge queue: check chosen work together and merge it",
       guidance: [
-        managerOnly,
+        deciderOnly,
         "Pass exactly the sessions that you reviewed, each with the full commit ID that this queue returned and you reviewed. If one of them changed, left or cannot merge, nothing starts and the error names every reason.",
         "Cake combines them on the current target, runs the project's check command once, and merges only the exact commit that passed. A session that conflicts or fails is taken out with a finding, and the others are checked again and merge. You cannot skip the check.",
+        "Refused while batchStart is manual: then only the user starts batches, and you say what is ready.",
         "One batch runs at a time in a repository. A second call is refused, not queued.",
-        "Do not poll. When the batch ends, its result comes to this session as a message.",
+        "Do not poll. When the batch ends, a merge manager gets its result as a message. Project Chat finds it in worktrees.mergeQueue.",
       ],
       inputSchema: StartMergeBatchInput,
       outputSchema: StartMergeBatchResult,
@@ -64,9 +72,9 @@ export function createCakeMergeQueueOperations(
     {
       command: "worktrees.requestCorrection",
       topic: "worktrees",
-      summary: "Merge manager: send work back to its own session",
+      summary: "Merge queue: send work back to its own session",
       guidance: [
-        managerOnly,
+        deciderOnly,
         "Takes the work out of the queue, also out of a running batch, and prompts its session with your instructions, Cake's finding if there is one, and how to declare readiness again. Do not send the same request with sessions.send.",
         "The corrected work joins the queue as a new commit, so review it again. If the session ends without new readiness, it shows as failed and Project Chat is told.",
         "Refused if the session already got the same commit back and declared it again unchanged.",
@@ -86,6 +94,82 @@ export function createCakeMergeQueueOperations(
       execute: async (input) => {
         // SAFETY: CakeOperationRegistry parsed this input with RequestCorrectionInput.
         await control.requestCorrection(input as RequestCorrectionInput);
+        return { accepted: true };
+      },
+    },
+    {
+      command: "worktrees.stopMergeBatch",
+      topic: "worktrees",
+      summary: "Merge queue: stop the running batch",
+      guidance: [
+        deciderOnly,
+        "Ends the check, and forgets a batch that was chosen to start next. A merge that is just happening is finished. What had not merged keeps its place and waits for the next batch.",
+        "Refused if the batch also has work of another project on the same repository.",
+      ],
+      inputSchema: Nothing,
+      outputSchema: Accepted,
+      examples: [{ input: {} }],
+      result: "Confirmation that the batch is ending.",
+      execute: async () => {
+        await control.stopBatch();
+        return { accepted: true };
+      },
+    },
+    {
+      command: "worktrees.holdMergeWork",
+      topic: "worktrees",
+      summary: "Merge queue: hold finished work, or release it",
+      guidance: [
+        deciderOnly,
+        "Held work keeps its place, and no batch takes it. A running batch goes on without it. Its session is not asked for anything; to have it changed, use worktrees.requestCorrection.",
+        "A hold stays when the session declares newer readiness, until it is released. Only the user can release what the user holds.",
+      ],
+      inputSchema: HoldMergeWorkInput,
+      outputSchema: Accepted,
+      examples: [{ input: { sessionIds: ["queued-session-id"], held: true } }],
+      result: "Confirmation that all of them changed. If one cannot, none does.",
+      execute: async (input) => {
+        // SAFETY: CakeOperationRegistry parsed this input with HoldMergeWorkInput.
+        await control.hold(input as HoldMergeWorkInput);
+        return { accepted: true };
+      },
+    },
+    {
+      command: "worktrees.setMergeBatchStart",
+      topic: "worktrees",
+      summary: "Merge queue: let only the user start batches",
+      guidance: [
+        deciderOnly,
+        "automatic: a batch starts when its collection time is up, or when the merge manager decides. manual: finished work joins and waits, and only the user starts batches. Read it as batchStart in worktrees.mergeQueue or mergeBatchStart in project.settings.get.",
+        "You can set manual. Only the user can set automatic, because that lets work merge without asking. So ask before you set manual.",
+        "It affects new batches only. A running one goes on; worktrees.stopMergeBatch ends it. How long the queue collects work is mergeBatchMinutes in the project settings.",
+      ],
+      inputSchema: SetMergeBatchStartInput,
+      outputSchema: Accepted,
+      examples: [{ input: { start: "manual" } }],
+      result: "Confirmation that the setting is saved.",
+      execute: async (input) => {
+        // SAFETY: CakeOperationRegistry parsed this input with SetMergeBatchStartInput.
+        await control.setBatchStart(input as SetMergeBatchStartInput);
+        return { accepted: true };
+      },
+    },
+    {
+      command: "worktrees.assignQueueRepair",
+      topic: "worktrees",
+      summary: "Merge queue: show which session repairs a stopped queue",
+      guidance: [
+        deciderOnly,
+        "After the queue stopped and you gave a session the repair, name that session here. The user then sees it under Merge queue with what it repairs, which Cake takes from the failed check. It gives the session no permission and sends it nothing.",
+        "It is shown until it finishes work of its own, closes, or a batch merges.",
+      ],
+      inputSchema: AssignQueueRepairInput,
+      outputSchema: Accepted,
+      examples: [{ input: { sessionId: "repairing-session-id" } }],
+      result: "Confirmation that the session is shown.",
+      execute: async (input) => {
+        // SAFETY: CakeOperationRegistry parsed this input with AssignQueueRepairInput.
+        await control.assignRepair(input as AssignQueueRepairInput);
         return { accepted: true };
       },
     },

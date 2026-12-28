@@ -20,6 +20,7 @@ import type {
   WorktreeRebaseOutcome,
   WorktreeStatus,
 } from "../../contracts/worktrees/worktree-contract";
+import type { FailedTests } from "../../contracts/worktrees/merge-queue-history";
 import type { ManagedWorktreeError } from "../../contracts/worktrees/managed-worktrees-errors";
 
 /** Why a checkout is being removed; configured remove commands receive it as `{removeReason}`. */
@@ -70,7 +71,19 @@ export type MergeCheckResult =
       readonly reason: "exit" | "crash" | "timeout" | "start";
       /** The end of the output, and where all of it is. */
       readonly message: string;
+      readonly logPath: string;
+      readonly failedTests?: FailedTests | undefined;
     };
+
+/** What a running check reports about itself. */
+export interface MergeCheckObserver {
+  /** `commands` are its steps, if Cake can tell them apart. The first one starts at once. */
+  readonly started: (
+    logPath: string,
+    commands: ReadonlyArray<string> | undefined,
+  ) => Effect.Effect<void>;
+  readonly stepStarted: (index: number) => Effect.Effect<void>;
+}
 
 export type PublishResult =
   | { readonly outcome: "landed" }
@@ -111,6 +124,7 @@ interface MergeBatchesService {
     batchPath: string,
     commit: string,
     command: { readonly script: string; readonly timeoutSeconds: number },
+    observer?: MergeCheckObserver,
   ) => Effect.Effect<MergeCheckResult, ManagedWorktreeError>;
   /** Moves the target to exactly the checked commit and writes every receipt at once.
    * A failure keeps the publication for `recoverBatch`. */

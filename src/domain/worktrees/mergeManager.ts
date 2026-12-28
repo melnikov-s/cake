@@ -1,33 +1,20 @@
 import { DateTime, Effect, SubscriptionRef } from "effect";
 import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
-import type {
-  ManagedMergeQueue,
-  MergeQueueControl,
-  RequestCorrectionInput,
-  ReviewedSession,
-  StartMergeBatchInput,
-} from "../../contracts/worktrees/merge-manager";
-import { WorktreeLandingError } from "../../contracts/worktrees/worktree-landing-data";
+import type { ManagedMergeQueue, MergeQueueControl } from "../../contracts/worktrees/merge-manager";
 import { ApplicationState } from "../../services/storage/ApplicationState";
+import { MergeQueueStorage } from "../../services/storage/MergeQueueStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
-import {
-  WorktreeLandingCoordinator,
-  type ManagerSelection,
-} from "../../services/worktrees/WorktreeLandingCoordinator";
+import { WorktreeLandingCoordinator } from "../../services/worktrees/WorktreeLandingCoordinator";
+import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { whileSwitchHeld } from "./autoMergeReadiness";
 import { operationIdOf, receiptIn } from "./autoMergeSettlement";
-import {
-  cameBackUnchanged,
-  giveBack,
-  isQueued,
-  repositoryOf,
-  standingOf,
-  updateBatch,
-  type Member,
-} from "./mergeQueue";
 import { managerProblem } from "./mergeManagerStatus";
-import { mergeCheckOf } from "./mergeQueuePolicy";
+import { isQueued, standingOf } from "./mergeQueue";
+import { repositoryOf } from "./mergeQueueRepository";
+import * as decisions from "./mergeQueueDecisions";
+import { asRefusal, authorize, refuse, type MergeQueueDecider } from "./mergeQueueDecisions";
+import { batchStartOf, mergeCheckOf } from "./mergeQueuePolicy";
 
 /**
  * Lets one session that the user chose decide what a project's merge queue merges and when. It
@@ -40,9 +27,7 @@ export interface MergeManagerCaller {
   readonly projectPath: string;
 }
 
-const refuse = (message: string) =>
-  new WorktreeLandingError({ operation: "mergeManager", message });
-const asRefusal = Effect.mapError((error: { readonly message: string }) => refuse(error.message));
+const INSPECTED_BATCHES = 10;
 
 const saveManager = Effect.fn("MergeManager.save")(function* (
   projectPath: string,
@@ -82,172 +67,22 @@ export const assign = Effect.fn("MergeManager.assign")(function* (
   yield* saveManager(projectPath, sessionId).pipe(asRefusal);
 });
 
-/** Asked on every call, so taking the role away works at once. */
-const managedProject = Effect.fn("MergeManager.managedProject")(function* (
-  caller: MergeManagerCaller,
-) {
-  const project = (yield* ApplicationState)
+/** Project Chat decides like a merge manager while the user has chosen none. */
+export const deciderOf = (caller: MergeManagerCaller): MergeQueueDecider => ({
+  ...caller,
+  by: caller.sessionId === projectChatSessionId(caller.projectPath) ? "project-chat" : "manager",
+});
+
+/** Everything somebody needs to decide, except the changes themselves, which are in Git. */
+export const inspect = Effect.fn("MergeManager.inspect")(function* (caller: MergeManagerCaller) {
+  const decider = deciderOf(caller);
+  const known = (yield* ApplicationState)
     .snapshot()
     .projects.find((item) => item.path === caller.projectPath);
-  if (!project || project.mergeManagerSessionId !== caller.sessionId)
-    return yield* refuse(
-      "This session is not the project's merge manager. Only the user can choose one: Project settings, Merge queue, Merge manager. Agents cannot change it.",
-    );
-  const problem = yield* managerProblem(project.path, caller.sessionId);
-  if (problem)
-    return yield* refuse(
-      `This session cannot act as merge manager any more: ${problem}. Nothing merges by itself until the user chooses another one in Project settings, Merge queue.`,
-    );
-  return project;
-});
-
-/** The manager's own work, or that of its family, needs someone else's decision. */
-const isOwnWork = Effect.fn("MergeManager.isOwnWork")(function* (
-  caller: MergeManagerCaller,
-  sessionId: string,
-) {
-  if (sessionId === caller.sessionId) return true;
-  const storage = yield* SessionFamilyStorage;
-  const family = yield* storage.familyForMember(caller.sessionId);
-  return (
-    family !== undefined &&
-    (yield* storage.familyForMember(sessionId))?.familyId === family.familyId
-  );
-});
-
-/** The queued work that the manager reviewed, or why the queue cannot act on it any more. */
-const reviewedMember = Effect.fn("MergeManager.reviewedMember")(function* (
-  caller: MergeManagerCaller,
-  { sessionId, commit }: ReviewedSession,
-) {
-  if (yield* isOwnWork(caller, sessionId))
-    return { problem: "a merge manager cannot decide about its own work or its family's" };
-  const request = ((yield* (yield* SessionFamilyStorage).state()).autoMergeRequests ?? []).findLast(
-    (item) => item.sessionId === sessionId && item.projectPath === caller.projectPath,
-  );
-  if (!request) return { problem: "it has not declared readiness in this project" };
-  const record = (yield* (yield* ManagedWorktrees).records()).find(
-    (item) => item.worktreePath === request.workspacePath,
-  );
-  if (request.outcome?.merged || receiptIn(record, request))
-    return { problem: "it is already merged" };
-  if (!isQueued(request))
-    return { problem: `it is not in the queue${request.message ? `: ${request.message}` : ""}` };
-  if (request.commit !== commit)
-    return { problem: `it now declares ${request.commit}, not the ${commit} you reviewed` };
-  const standing = yield* standingOf(request);
-  return standing.status === "eligible"
-    ? { member: standing.member }
-    : { problem: standing.reason };
-});
-
-/** Starts exactly what was reviewed, or nothing. */
-export const startBatch = Effect.fn("MergeManager.startBatch")(function* (
-  caller: MergeManagerCaller,
-  { sessions }: StartMergeBatchInput,
-) {
-  yield* managedProject(caller);
-  const members: Member[] = [];
-  const problems: string[] = [];
-  for (const reviewed of sessions) {
-    const { member, problem } = yield* reviewedMember(caller, reviewed);
-    if (member) members.push(member);
-    else problems.push(`${reviewed.sessionId}: ${problem}`);
-  }
-  if (problems.length)
-    return yield* refuse(
-      `Nothing started. Inspect the queue again, then choose again.\n${problems.join("\n")}`,
-    );
-  const repository = yield* repositoryOf(caller.projectPath);
-  const selected: ManagerSelection = {
-    by: "manager",
-    batchId: crypto.randomUUID(),
-    projectPath: caller.projectPath,
-    managerSessionId: caller.sessionId,
-    requestIds: new Set(members.map(({ request }) => operationIdOf(request))),
-  };
-  // One step, so that of two calls at the same time only one starts a batch.
-  const blocker = yield* SubscriptionRef.modify(
-    (yield* WorktreeLandingCoordinator).state,
-    (state) => {
-      const batch = state.mergeBatches?.get(repository) ?? {};
-      const reason = batch.running
-        ? "a batch is running in this repository"
-        : batch.selected
-          ? `batch ${batch.selected.batchId} is about to start`
-          : batch.startNow
-            ? "the user started a batch"
-            : batch.unfinished?.problem.detail;
-      return reason
-        ? [reason, state]
-        : [
-            undefined,
-            {
-              ...state,
-              mergeBatches: new Map(state.mergeBatches).set(repository, { ...batch, selected }),
-            },
-          ];
-    },
-  );
-  if (blocker) return yield* refuse(`Nothing started: ${blocker}.`);
-  yield* Effect.logInfo("Merge manager chose a batch", {
-    batchId: selected.batchId,
-    projectPath: caller.projectPath,
-    managerSessionId: caller.sessionId,
-    sessions: members.map(({ request }) => ({
-      sessionId: request.sessionId,
-      commit: request.commit,
-    })),
-  });
-  return { batchId: selected.batchId };
-});
-
-/** Takes work out of the queue, also out of a running batch, and has its own session correct it. */
-export const requestCorrection = Effect.fn("MergeManager.requestCorrection")(function* (
-  caller: MergeManagerCaller,
-  { instructions, ...reviewed }: RequestCorrectionInput,
-) {
-  const repository = yield* repositoryOf(caller.projectPath);
-  // Work that is just being merged is merged first, and then there is nothing to correct.
-  yield* whileSwitchHeld(
-    [caller.projectPath],
-    Effect.gen(function* () {
-      yield* managedProject(caller);
-      const { member, problem } = yield* reviewedMember(caller, reviewed);
-      if (!member) return yield* refuse(`Nothing was sent to ${reviewed.sessionId}: ${problem}.`);
-      if (yield* cameBackUnchanged(member.request))
-        return yield* refuse(
-          "The session already got this commit back and declared it again without a change. Read its answer, then start it in a batch, or tell the user why it should not merge.",
-        );
-      const operationId = operationIdOf(member.request);
-      const finding = (yield* SubscriptionRef.get(
-        (yield* WorktreeLandingCoordinator).state,
-      )).mergeBatches
-        ?.get(repository)
-        ?.findings?.get(operationId);
-      const sent = yield* giveBack(
-        member,
-        "The project's merge manager asks for a correction.",
-        [
-          `Session ${caller.sessionId}, which the user chose as merge manager, writes:\n\n${instructions}`,
-          ...(finding ? [`Cake's own finding: ${finding.problem}\n\n${finding.evidence}`] : []),
-        ].join("\n\n"),
-      );
-      if (!sent)
-        return yield* refuse(
-          `Nothing was sent to ${reviewed.sessionId}: it left the queue just now. Inspect the queue again.`,
-        );
-      yield* updateBatch(repository, (state) => ({
-        ...state,
-        findings: new Map([...(state.findings ?? [])].filter(([id]) => id !== operationId)),
-      }));
-    }),
-  );
-});
-
-/** Everything a manager needs to decide, except the changes themselves, which are in Git. */
-export const inspect = Effect.fn("MergeManager.inspect")(function* (caller: MergeManagerCaller) {
-  const project = yield* managedProject(caller);
+  // Project Chat can always look. A merge manager only takes its decisions.
+  const readOnly =
+    decider.by === "project-chat" && known?.mergeManagerSessionId !== undefined ? known : undefined;
+  const project = readOnly ?? (yield* authorize(decider));
   const document = yield* (yield* SessionFamilyStorage).state();
   const records = yield* (yield* ManagedWorktrees).records();
   const state = yield* SubscriptionRef.get((yield* WorktreeLandingCoordinator).state);
@@ -305,28 +140,52 @@ export const inspect = Effect.fn("MergeManager.inspect")(function* (caller: Merg
   }
   const problem = batch?.unfinished?.problem ?? batch?.running?.blocked ?? batch?.stopped?.problem;
   const lastBatch = batch?.results?.get(project.path);
+  const work = state.mergeQueueWork?.find((item) => item.projectPath === project.path);
   const queue: ManagedMergeQueue = {
     projectPath: project.path,
-    autoMerge: project.autoMergeEnabled === true,
+    batchStart: batchStartOf(project),
     checkCommand: mergeCheckOf(project)?.script ?? "",
     sessions,
     ...(batch?.running ? { activity: batch.running.activity } : null),
     ...(problem ? { problem } : null),
     ...(lastBatch ? { lastBatch } : null),
+    decides: readOnly === undefined,
+    mayStart: readOnly === undefined && batchStartOf(project) === "automatic",
+    ...(batch?.stopped && !batch.running ? { stopped: batch.stopped.by ?? "problem" } : null),
+    ...(work ? { work } : null),
+    batches: (yield* SubscriptionRef.get((yield* MergeQueueStorage).state)).batches
+      .filter((item) => item.repository === repository)
+      .slice(0, INSPECTED_BATCHES),
   };
   return queue;
 });
 
 type ManagerServices = Effect.Services<
-  ReturnType<typeof inspect | typeof startBatch | typeof requestCorrection>
+  ReturnType<
+    | typeof inspect
+    | typeof decisions.startBatch
+    | typeof decisions.returnWork
+    | typeof decisions.stopBatch
+    | typeof decisions.holdWork
+    | typeof decisions.setBatchStart
+    | typeof decisions.assignRepair
+  >
 >;
 
 /** The operations of one session, whose identity comes from its runtime. */
 export const makeMergeQueueControl = (
   caller: MergeManagerCaller,
   run: <A, E>(effect: Effect.Effect<A, E, ManagerServices>) => Promise<A>,
-): MergeQueueControl => ({
-  inspect: () => run(inspect(caller)),
-  startBatch: (input) => run(startBatch(caller, input)),
-  requestCorrection: (input) => run(requestCorrection(caller, input)),
-});
+): MergeQueueControl => {
+  const decider = deciderOf(caller);
+  return {
+    inspect: () => run(inspect(caller)),
+    startBatch: (input) => run(decisions.startBatch(decider, input)),
+    requestCorrection: ({ instructions, ...reviewed }) =>
+      run(decisions.returnWork(decider, { sessions: [reviewed], note: instructions })),
+    stopBatch: () => run(decisions.stopBatch(decider)),
+    hold: (input) => run(decisions.holdWork(decider, input)),
+    setBatchStart: ({ start }) => run(decisions.setBatchStart(decider, start)),
+    assignRepair: ({ sessionId }) => run(decisions.assignRepair(decider, sessionId)),
+  };
+};

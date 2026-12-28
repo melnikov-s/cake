@@ -30,11 +30,16 @@ The command starts at once and builds Cake before launching it. Only its build c
 `sidebar-session-groups-long`, and `browser-sidebar-session-groups-long` for the browser app and phones, show
 where a session group with more than 40 sessions ends, with "Show more" above the resolved sessions.
 
-`sidebar-session-groups-queue` opens the merge queue while it collects (`default`), `paused` and `checking`;
+`merge-queue-view` shows the merge queue in the main pane and its row in the sidebar: `waiting`, `selected` (only
+the user starts batches), `checking`, `stopped`, `empty`, and `settings` for its part of Project settings. It renders the
+real app over made-up backend updates, because no seeded backend holds a check or a repair still. At 620 px or less it is
+the phone layout.
+
+`sidebar-session-groups-queue` opens the queue of a real backend while it collects (`default`) and `checking`;
 `sidebar-session-groups-queue-empty` while nothing waits, and `browser-merge-queue` in the browser app and on phones.
 
 `session-waits` shows what each delegated session waits for: `default`, `narrow` at the smallest panel width,
-`paused` with Auto-merge off, and `collapsed`. A running batch takes all waiting work, so it renders the real list and Stores over made-up backend
+and `collapsed`. A running batch takes all waiting work, so it renders the real list and Stores over made-up backend
 updates instead of a seeded backend.
 
 `chat-item-errors` shows a Project Chat with two items that could not be shown, one with its details open. It

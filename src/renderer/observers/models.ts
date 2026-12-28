@@ -52,6 +52,12 @@ import type { Conversation } from "../models/Conversation";
 import type { DiscussionCatalog } from "../models/DiscussionCatalog";
 import type { SubagentCatalog } from "../models/SubagentCatalog";
 import type { ScheduledMessageCatalog } from "../models/ScheduledMessageCatalog";
+import type { MergeBatchCatalog } from "../models/MergeBatchCatalog";
+import type { MergeCheckLog } from "../models/MergeCheckLog";
+import type {
+  MergeBatchRecord,
+  MergeCheckOutput,
+} from "../../contracts/worktrees/merge-queue-history";
 import type { WaitingMessages } from "../models/WaitingMessages";
 import type { CakeChatControls } from "../models/CakeChatControls";
 import type { SessionCatalog } from "../models/SessionCatalog";
@@ -103,6 +109,10 @@ interface ModelSource {
   readonly loadedCakeChatIds?: () => ReadonlyArray<string>;
   /** Whether to follow what waits in chats that are not loaded. */
   readonly waitingMessagesVisible?: () => boolean;
+  /** The project whose merge queue is open. */
+  readonly mergeQueueProject?: () => string | undefined;
+  /** The check whose output is open. */
+  readonly mergeCheckId?: () => string | undefined;
   readonly automationSessionTargets?: () => ReadonlyArray<{ sessionId: string }>;
   readonly projectSessionTargets: () => ReadonlyArray<ObservedProjectSessionTarget>;
   /**
@@ -112,6 +122,9 @@ interface ModelSource {
   readonly stagedProjectSessionTargets?: () => ReadonlyArray<ObservedProjectSessionTarget>;
   readonly cakeChatTargets: () => ReadonlyArray<CakeChatTarget>;
 }
+
+const optional = <T, R>(value: T | undefined, map: (value: T) => R) =>
+  value === undefined ? undefined : map(value);
 
 type StreamFactory<Update> = (client: CakeIpcClientService) => Stream.Stream<Update, unknown>;
 
@@ -150,6 +163,8 @@ type ModelInput = {
   readonly projects: ProjectCatalog;
   readonly automations?: AutomationCatalog;
   readonly waitingMessages?: WaitingMessages | undefined;
+  readonly mergeBatches?: { projectPath: string; model: MergeBatchCatalog } | undefined;
+  readonly mergeCheckLog?: { checkId: string; model: MergeCheckLog } | undefined;
   readonly automationSessions?: ReadonlyArray<{
     target: { sessionId: string };
     conversation: Conversation;
@@ -483,6 +498,39 @@ export const createModelObserver = (
             }),
         },
       );
+
+    const mergeBatches = input.mergeBatches;
+    if (mergeBatches) {
+      const { projectPath, model } = mergeBatches;
+      observe(
+        `merge-batches:${projectPath}`,
+        model,
+        (client) => client.managedWorktrees.observeMergeBatches({ projectPath }),
+        (batches: readonly MergeBatchRecord[]) =>
+          batch(() => {
+            model.projectPath = projectPath;
+            model.batches.splice(0, model.batches.length, ...batches);
+          }),
+      );
+    }
+    const mergeCheckLog = input.mergeCheckLog;
+    if (mergeCheckLog) {
+      const { checkId, model } = mergeCheckLog;
+      observe(
+        `merge-check-output:${checkId}`,
+        model,
+        (client) => client.managedWorktrees.observeMergeCheckOutput({ checkId }),
+        ({ text, truncated }: MergeCheckOutput) =>
+          Object.assign(model, { checkId, text, truncated, observationError: undefined }),
+        {
+          // Up to 64 KB that nobody reads any more.
+          clear: () =>
+            Object.assign(model, { checkId: undefined, text: "", observationError: undefined }),
+          failed: (error) =>
+            Object.assign(model, { checkId, text: "", observationError: failureMessage(error) }),
+        },
+      );
+    }
 
     const worktreeOperations = input.worktreeOperations;
     if (worktreeOperations)
@@ -876,6 +924,14 @@ export const createModelObserver = (
         waitingMessages: source.waitingMessagesVisible?.()
           ? source.projection.waitingMessages
           : undefined,
+        mergeBatches: optional(source.mergeQueueProject?.(), (projectPath) => ({
+          projectPath,
+          model: source.projection.mergeBatches,
+        })),
+        mergeCheckLog: optional(source.mergeCheckId?.(), (checkId) => ({
+          checkId,
+          model: source.projection.mergeCheckLog,
+        })),
         automationSessions: (source.automationSessionTargets?.() ?? []).map((target) => ({
           target,
           conversation: source.projection.automationConversation(target.sessionId),
@@ -1009,6 +1065,8 @@ export const observeModels = (runtime: Runtime, projection: RootProjection, root
         workingDirectory: workspacePath,
       })),
     loadedCakeChatIds: () => root.cakeChatCollectionStore.registry.targets,
+    mergeQueueProject: () => root.mergeQueueStore.shownProject,
+    mergeCheckId: () => root.mergeQueueStore.openCheckId,
     waitingMessagesVisible: () => root.appShellStore.workspace === "automations",
     automationSessionTargets: () => root.automationSessionsStore.observationTargets,
     projectSessionTargets: () => root.projectSessionObservationTargets,

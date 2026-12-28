@@ -366,6 +366,9 @@ export function coordinatorCakeOperations(
       ...(options.cakeChatWorktrees
         ? createCakeChatWorktreeOperations(options.cakeChatWorktrees)
         : []),
+      ...(options.mergeQueueControl
+        ? createCakeMergeQueueOperations(options.mergeQueueControl)
+        : []),
       ...(options.cakeChatProjects
         ? createCakeChatProjectOperations(options.cakeChatProjects)
         : []),

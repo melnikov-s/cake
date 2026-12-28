@@ -1,3 +1,8 @@
+import type {
+  HoldMergeWorkInput,
+  ReturnMergeWorkInput,
+  ReviewedSession,
+} from "../../contracts/worktrees/merge-manager";
 import type { MessageOutboxStore } from "../stores/MessageOutboxStore";
 import type {
   WidgetEvent,
@@ -445,7 +450,23 @@ interface ManagedWorktreeCommands {
     enabled: boolean,
     options?: ClientCommandOptions,
   ): Promise<void>;
-  startMergeBatch(projectPath: string, options?: ClientCommandOptions): Promise<void>;
+  /** Without sessions it takes everything that waits. */
+  startMergeBatch(
+    projectPath: string,
+    sessions?: ReadonlyArray<ReviewedSession>,
+    options?: ClientCommandOptions,
+  ): Promise<void>;
+  stopMergeBatch(projectPath: string, options?: ClientCommandOptions): Promise<void>;
+  holdMergeWork(
+    projectPath: string,
+    input: HoldMergeWorkInput,
+    options?: ClientCommandOptions,
+  ): Promise<void>;
+  returnMergeWork(
+    projectPath: string,
+    input: ReturnMergeWorkInput,
+    options?: ClientCommandOptions,
+  ): Promise<void>;
   /** Null gives the decisions back to the queue's timer. */
   setMergeManager(
     projectPath: string,

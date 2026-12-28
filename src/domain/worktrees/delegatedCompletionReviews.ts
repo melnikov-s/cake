@@ -154,11 +154,12 @@ function decision(
   else if (request.runId !== landing.autoMergeRunId) reason = mergeReview.expired;
   else if (!isDirectProjectChatDelegation(document, request, projectChatSessionId(projectPath)))
     reason = mergeReview.indirect;
-  else if (!preference?.enabled) {
-    reason = mergeReview.disabled;
-    // It is about to join the paused queue.
-    if (hasMergeQueue(project)) availableAt = afterGrace;
-  } else if (request.epoch !== preference.epoch) reason = mergeReview.changed;
+  else if (hasMergeQueue(project)) {
+    // It is about to join the queue.
+    reason = mergeReview.waiting;
+    availableAt = afterGrace;
+  } else if (!preference?.enabled) reason = mergeReview.disabled;
+  else if (request.epoch !== preference.epoch) reason = mergeReview.changed;
   else if (
     settledAt !== null &&
     (request.message === "Waiting for session to become idle" ||

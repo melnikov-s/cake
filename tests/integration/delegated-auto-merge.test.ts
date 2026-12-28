@@ -41,6 +41,7 @@ import { familyStorageHarness } from "../app/helpers/familyStorageHarness";
 import { fakeApplicationState } from "../helpers/fakes/applicationState";
 import { fakeCakeSessionRuntimes } from "../helpers/fakes/cakeSessionRuntimes";
 import { fakeClientEvents } from "../helpers/fakes/clientEvents";
+import { emptyMergeQueueStorage } from "../helpers/fakes/mergeQueueStorage";
 import { fakeRendererRequestCoordinator } from "../helpers/fakes/rendererRequestCoordinator";
 import { makeTestWorktreeService } from "../helpers/worktree-service";
 
@@ -130,6 +131,7 @@ it.each([
       const dependencies = Layer.mergeAll(
         familyStorageHarness().layer,
         WorktreeLandingCoordinatorLive,
+        emptyMergeQueueStorage(),
         fakeApplicationState({
           snapshot: () => application,
           transact: (change) =>

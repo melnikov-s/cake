@@ -73,8 +73,16 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
   @snapshot presentationMode: ProjectSessionPresentationMode = "normal";
   @snapshot workspaceChatSidebarVisible = true;
 
+  /** The project's merge queue is open in place of this chat. Any other view of it closes that. */
+  mergeQueueShown = false;
+
   showPresentation(mode: ProjectSessionPresentationMode) {
     this.presentationMode = mode;
+    this.mergeQueueShown = false;
+  }
+  showMergeQueue() {
+    this.showPresentation("normal");
+    this.mergeQueueShown = true;
   }
   toggleWorkspaceChatSidebar() {
     this.workspaceChatSidebarVisible = !this.workspaceChatSidebarVisible;

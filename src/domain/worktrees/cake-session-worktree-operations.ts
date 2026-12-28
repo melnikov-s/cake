@@ -15,7 +15,7 @@ const mergeResult =
 /** Shared behavior guidance for every surface that exposes Cake's native worktree merge. */
 const worktreeMergeGuidance = [
   "Only projects configured to Merge with Cake allow direct landing. Projects configured to Merge outside Cake use their external pull request workflow; do not invoke merging or report auto-merge readiness for them.",
-  "Projects with a merge manager refuse this command for every agent, also for its own or a child's worktree. Commit and declare readiness with worktrees.reportReadiness instead; the merge manager reviews the work and starts it. Only the user can merge past it, with Merge in the session or Start now in the merge queue.",
+  "Projects with a merge manager refuse this command for every agent, also for its own or a child's worktree. Commit and declare readiness with worktrees.reportReadiness instead; the merge manager reviews the work and starts it. Only the user can merge past it, with Merge in the session or by starting a batch in the merge queue.",
   "This is Cake's normal Merge workflow, identical to the Merge action in the Cake UI: Cake prompts the owning session to commit any uncommitted worktree changes, replays the worktree branch onto the branch it was created from through Cake's serialized repository landing queue, and marks the worktree landed. It never resolves the session.",
   "The call waits until the landing lands, fails, stalls, or needs the owning agent (bounded to about two minutes), then returns a structured report. Follow its nextStep text.",
   "Conflicts: Cake rebases the worktree branch onto the target and, on conflicts, prompts the owning session to resolve them inside its own worktree (outcome awaiting-agent with conflictFiles). When that turn ends Cake retries automatically. If the worktree is still blocked the outcome is stalled; once the owner has finished, call worktrees.merge again to retry.",
@@ -115,7 +115,7 @@ export function createCakeChatWorktreeOperations(
             guidance: [
               "For when Cake told you that the merge queue stopped. Remove the cause first, for example have the target branch repaired. If the check failed by chance, crashed or ran out of time, you can call this at once. If it stops for the same reason again, find the cause instead of repeating this.",
               "Cake combines and checks the work again, and merges only what passes. This skips no check and approves nothing.",
-              "Refused while the user has paused the queue, in a project with a merge manager, and when no batch has stopped.",
+              "Refused in a project where only the user starts batches (mergeBatchStart is manual), in a project with a merge manager, and when no batch has stopped.",
               "Do not poll. Cake wakes you if the queue stops again.",
             ],
             // An empty Struct accepts any field, so a projectPath would silently mean this project.

@@ -1,0 +1,85 @@
+import { useState } from "react";
+import { observer, useStore } from "r-state-tree/react";
+import type { MergeBatchRecord } from "../../../contracts/worktrees/merge-queue-history";
+import { mergeBatchOutcome } from "../../lib/merge-queue-status";
+import { RootStore } from "../../stores/RootStore";
+import { DisclosureTrigger } from "../ui/disclosure-trigger";
+import { MetaList } from "../ui/meta-list";
+import { ShortTime } from "../ui/short-time";
+import { MergeCheck } from "./merge-check";
+import { MergeQueueSection } from "./merge-queue-section";
+import { MergeQueueSession } from "./merge-queue-session";
+
+const starters = {
+  timer: "Started by the timer",
+  user: "Started by you",
+  "project-chat": "Started by Project Chat",
+  manager: "Started by the merge manager",
+} satisfies Record<MergeBatchRecord["startedBy"], string>;
+const outcomes = { merged: "Merged", returned: "Sent back", left: "Not merged" };
+
+const FinishedBatch = observer(function FinishedBatch({ batch }: { batch: MergeBatchRecord }) {
+  const [open, setOpen] = useState(false);
+  const { title, status } = mergeBatchOutcome(batch);
+  return (
+    <li className="border-b border-hairline-subtle last:border-b-0">
+      <DisclosureTrigger
+        className="min-h-9"
+        open={open}
+        status={status}
+        title={title}
+        trailing={<ShortTime at={batch.endedAt ?? batch.startedAt} />}
+        onClick={() => setOpen(!open)}
+      />
+      {open && (
+        <div className="grid gap-4 pb-4">
+          <MetaList
+            className="text-xs text-muted-foreground"
+            items={[starters[batch.startedBy], `Into ${batch.targetBranch}`]}
+          />
+          {batch.problem && (
+            <p className="text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere">
+              {batch.problem.detail}
+            </p>
+          )}
+          <ul>
+            {batch.sessions.map(({ sessionId, title, outcome, reason, landedCommit }) => (
+              <MergeQueueSession
+                key={sessionId}
+                sessionId={sessionId}
+                title={title}
+                facts={[
+                  outcomes[outcome ?? "left"],
+                  landedCommit && <code className="font-mono">{landedCommit.slice(0, 9)}</code>,
+                ]}
+                note={reason}
+              />
+            ))}
+          </ul>
+          {batch.checks.map((check) => (
+            <MergeCheck key={check.id} check={check} batch={batch} />
+          ))}
+        </div>
+      )}
+    </li>
+  );
+});
+
+/** Finished batches of this repository, newest first. */
+export const MergeQueueHistory = observer(function MergeQueueHistory({
+  projectPath,
+}: {
+  projectPath: string;
+}) {
+  const batches = useStore(RootStore).mergeQueueStore.history(projectPath);
+  if (!batches.length) return null;
+  return (
+    <MergeQueueSection title="History">
+      <ul>
+        {batches.map((batch) => (
+          <FinishedBatch key={batch.id} batch={batch} />
+        ))}
+      </ul>
+    </MergeQueueSection>
+  );
+});

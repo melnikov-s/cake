@@ -5,6 +5,7 @@ import { Cause, Effect, Fiber, Option, Schema, Stream } from "effect";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import * as agentControl from "../../../src/domain/application/agentControl";
 import * as mergeManager from "../../../src/domain/worktrees/mergeManager";
+import * as mergeQueueDecisions from "../../../src/domain/worktrees/mergeQueueDecisions";
 import * as sessionChats from "../../../src/domain/conversations/sessionChats";
 import { sessionReference } from "../../../src/contracts/project-sessions/session-reference";
 import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
@@ -582,6 +583,7 @@ const managed = Effect.gen(function* () {
   // It keeps its own command, so nothing of its own ever joins.
   const keeper = yield* leave("keeper");
   const caller = { sessionId: keeper.sessionId, projectPath: project };
+  const decider = mergeManager.deciderOf(caller);
   yield* mergeManager.assign(project, keeper.sessionId);
   const listed = Effect.fn("Test.listed")(function* (task: SessionBinding) {
     const { sessions } = yield* mergeManager.inspect(caller);
@@ -589,7 +591,7 @@ const managed = Effect.gen(function* () {
   });
   const start = Effect.fn("Test.start")(function* (task: SessionBinding) {
     const commit = git("-C", task.workingDirectory, "rev-parse", "HEAD");
-    return yield* mergeManager.startBatch(caller, {
+    return yield* mergeQueueDecisions.startBatch(decider, {
       sessions: [{ sessionId: task.sessionId, commit }],
     });
   });
@@ -625,10 +627,9 @@ const managed = Effect.gen(function* () {
   // The session that corrects it leaves its tests running, which is not the end of its turn.
   const first = yield* requestOf(task.sessionId);
   assert.ok(first);
-  yield* mergeManager.requestCorrection(caller, {
-    sessionId: task.sessionId,
-    commit: first.commit,
-    instructions: `${finishTask}, LEAVE THE SLOW TESTS managedAgain`,
+  yield* mergeQueueDecisions.returnWork(decider, {
+    sessions: [{ sessionId: task.sessionId, commit: first.commit }],
+    note: `${finishTask}, LEAVE THE SLOW TESTS managedAgain`,
   });
   yield* answerOf(task, running("managedAgain"));
   yield* settle;

@@ -22,7 +22,8 @@ export const WorkspaceModeControls = observer(function WorkspaceModeControls({
   onOpenIde,
   onToggleTerminal,
 }: {
-  mode: ProjectSessionPresentationMode;
+  /** Undefined while something else than these covers the chat. */
+  mode: ProjectSessionPresentationMode | undefined;
   terminalAvailable: boolean;
   terminalOpen: boolean;
   browserHost?: boolean;

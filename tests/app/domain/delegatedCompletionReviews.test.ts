@@ -269,68 +269,71 @@ it.effect("runs a due source-idle review without rebuilding the unchanged plan",
   }).pipe(Effect.provide(test.layer));
 });
 
-it.effect("does not ask for a review of work that is about to join a paused merge queue", () => {
-  const id = sessionId(0);
-  const test = fixture([todo("todo", id)], [relationship(id)]);
-  return Effect.gen(function* () {
-    const request = {
-      id: "turn",
-      sessionId: id,
-      projectPath: path,
-      workspacePath: "/tree",
-      epoch: "epoch",
-      commit: "a".repeat(40),
-      runId: "run",
-      state: "ready" as const,
-      readyToMerge: true,
-      settledAt,
-    };
-    test.updateApplication((state) => ({
-      ...state,
-      projects: state.projects.map((project) => ({
-        ...project,
-        settings: { ...defaultProjectSettings(), mergeCheckCommand: "pnpm test" },
-      })),
-    }));
-    test.updateDocument((state) => ({
-      ...state,
-      sessionPurposes: [
-        { sessionId: id, projectPath: path, purpose: "delegated", createdPurpose: "delegated" },
-      ],
-      spawnedSessions: [
-        {
-          sessionId: id,
-          projectPath: path,
-          workingDirectory: "/tree",
-          requester: {
-            kind: "cake-chat",
-            sessionId: projectChatSessionId(path),
-            title: "Project Chat",
+it.effect(
+  "does not ask for a review of work that is about to join a merge queue whose batches the user starts",
+  () => {
+    const id = sessionId(0);
+    const test = fixture([todo("todo", id)], [relationship(id)]);
+    return Effect.gen(function* () {
+      const request = {
+        id: "turn",
+        sessionId: id,
+        projectPath: path,
+        workspacePath: "/tree",
+        epoch: "epoch",
+        commit: "a".repeat(40),
+        runId: "run",
+        state: "ready" as const,
+        readyToMerge: true,
+        settledAt,
+      };
+      test.updateApplication((state) => ({
+        ...state,
+        projects: state.projects.map((project) => ({
+          ...project,
+          settings: { ...defaultProjectSettings(), mergeCheckCommand: "pnpm test" },
+        })),
+      }));
+      test.updateDocument((state) => ({
+        ...state,
+        sessionPurposes: [
+          { sessionId: id, projectPath: path, purpose: "delegated", createdPurpose: "delegated" },
+        ],
+        spawnedSessions: [
+          {
+            sessionId: id,
+            projectPath: path,
+            workingDirectory: "/tree",
+            requester: {
+              kind: "cake-chat",
+              sessionId: projectChatSessionId(path),
+              title: "Project Chat",
+            },
+            reportDelivered: false,
+            handoffSettled: false,
           },
-          reportDelivered: false,
-          handoffSettled: false,
-        },
-      ],
-      autoMergeRequests: [request],
-    }));
-    const coordinator = yield* WorktreeLandingCoordinator;
-    yield* SubscriptionRef.update(coordinator.state, (state) => ({
-      ...state,
-      autoMergeRunId: "run",
-      autoMergeProjects: [{ projectPath: path, epoch: "other", enabled: false, status: "Off" }],
-    }));
-    yield* TestClock.setTime(0);
-    yield* test.reconcile;
-    test.updateDocument((state) => ({
-      ...state,
-      autoMergeRequests: [{ ...request, queuedAt: 1 }],
-    }));
-    yield* TestClock.adjust("10 minutes");
-    yield* test.reconcile;
-    expect(test.projectTodo()?.needsAttention).toBeFalsy();
-    expect(test.counts()).toEqual({ writes: 0, archiveReads: 0 });
-  }).pipe(Effect.provide(test.layer));
-});
+        ],
+        autoMergeRequests: [request],
+      }));
+      const coordinator = yield* WorktreeLandingCoordinator;
+      yield* SubscriptionRef.update(coordinator.state, (state) => ({
+        ...state,
+        autoMergeRunId: "run",
+        autoMergeProjects: [{ projectPath: path, epoch: "other", enabled: false, status: "Off" }],
+      }));
+      yield* TestClock.setTime(0);
+      yield* test.reconcile;
+      test.updateDocument((state) => ({
+        ...state,
+        autoMergeRequests: [{ ...request, queuedAt: 1 }],
+      }));
+      yield* TestClock.adjust("10 minutes");
+      yield* test.reconcile;
+      expect(test.projectTodo()?.needsAttention).toBeFalsy();
+      expect(test.counts()).toEqual({ writes: 0, archiveReads: 0 });
+    }).pipe(Effect.provide(test.layer));
+  },
+);
 
 it.effect("asks for a review of a finished task only if it had a managed worktree", () => {
   const [checkout = "", worktree = ""] = [sessionId(1), sessionId(2)];

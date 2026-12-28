@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { applySnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
+import { defaultProjectSettings } from "../../src/contracts/application/application-data";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
 import { ConversationNavigator } from "../../src/renderer/components/conversation-navigator";
 import { applyDocumentTheme } from "../../src/renderer/lib/resolved-color-theme";
@@ -54,6 +55,7 @@ const fixture = createRendererStoreFixture({
   projects: [
     {
       ...projectRecord({ path, name: "Cake" }),
+      settings: { ...defaultProjectSettings(), mergeCheckCommand: "pnpm test" },
       todos: {
         ...emptyProjectTodos(),
         items: [
@@ -94,9 +96,7 @@ applyManagedWorktreeCatalogUpdate(fixture.models.worktrees, {
 });
 applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
   operations: [],
-  autoMergeProjects: [
-    { projectPath: path, enabled: !query.has("paused"), epoch: "one", status: "" },
-  ],
+  autoMergeProjects: [{ projectPath: path, enabled: true, epoch: "one", status: "" }],
   mergeQueues: [
     {
       projectPaths: [path],

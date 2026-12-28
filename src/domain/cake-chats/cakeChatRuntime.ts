@@ -122,6 +122,7 @@ import { TokenUsages } from "../../services/integrations/TokenUsages";
 import type { PiModels } from "../../services/pi/PiModels";
 import { makePiCallbackExecutor } from "../../services/pi/PiCallbackAdapter";
 import * as mergeQueue from "../worktrees/mergeQueue";
+import { makeMergeQueueControl } from "../worktrees/mergeManager";
 import * as worktreeMerges from "../worktrees/worktreeMerges";
 import { WorktreeLandingCoordinator } from "../../services/worktrees/WorktreeLandingCoordinator";
 import { WorktreeLandingAgent } from "../../services/worktrees/WorktreeLandingAgent";
@@ -271,6 +272,17 @@ const CAKE_CHAT_OPERATIONS = [
   "subagents.abort",
   "subagents.close",
   "notifications.send",
+] as const;
+
+/** Only for a permanent Project Chat, and only for its own project. */
+const MERGE_QUEUE_OPERATIONS = [
+  "worktrees.mergeQueue",
+  "worktrees.startMergeBatch",
+  "worktrees.requestCorrection",
+  "worktrees.stopMergeBatch",
+  "worktrees.holdMergeWork",
+  "worktrees.setMergeBatchStart",
+  "worktrees.assignQueueRepair",
 ] as const;
 
 export type CakeChatRuntimeServices =
@@ -774,7 +786,12 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
         ? [
             ...CAKE_CHAT_OPERATIONS.filter((command) => !command.startsWith("settings.cake-chat.")),
             ...(owningProjectChat
-              ? ["todos.recommend", "sessions.release-review", "sessions.handoff"]
+              ? [
+                  "todos.recommend",
+                  "sessions.release-review",
+                  "sessions.handoff",
+                  ...MERGE_QUEUE_OPERATIONS,
+                ]
               : []),
           ]
         : CAKE_CHAT_OPERATIONS,
@@ -848,6 +865,19 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                 )
             : undefined,
       },
+      mergeQueueControl:
+        owningProjectChat && Option.isSome(landingCoordinator) && Option.isSome(landingAgent)
+          ? makeMergeQueueControl(
+              { sessionId: target.sessionId, projectPath: owningProjectChat.path },
+              (effect) =>
+                run(
+                  effect.pipe(
+                    Effect.provideService(WorktreeLandingCoordinator, landingCoordinator.value),
+                    Effect.provideService(WorktreeLandingAgent, landingAgent.value),
+                  ),
+                ),
+            )
+          : undefined,
       cakeChatProjects: {
         list: (input, signal) =>
           run(projects.listForAgent(input).pipe(Effect.map(toJsonValue)), { signal }),

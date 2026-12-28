@@ -102,8 +102,8 @@ typing, new items and window blur keep it open. Arrow keys,
 Home and End navigate headers; Escape inside the stack returns focus to its owner,
 never intercepting composer Escape. New counts do not expand sections or move focus.
 A section with `onActivate` runs that action from the strip instead of opening a list.
-Independent header actions remain outside the disclosure trigger. `MergeQueueButton` is a line of
-its own under the Delegated header, because its status text does not fit beside the switch. Project Auto-merge
+Independent header actions remain outside the disclosure trigger. `MergeQueueNavigatorSection` is a
+section of its own above Delegated, and a project that has it shows no Auto-merge switch. Project Auto-merge
 uses the shared Switch with a visible label and a purple icon only when on. It
 appears in the expanded composer Activity panel only for a conversation with running
 work belonging to the selected eligible project. At narrow widths the decorative
@@ -159,16 +159,16 @@ bar the session has (cloud, worktree, session start or resolved), or to a cap of
 
 [`NavigationRail`](../../src/renderer/components/ui/navigation-rail.tsx) reveals project/action labels as an overlay on hover or focus-within, with a touch-only focus affordance and independently scrolling sections. `IconButton.label` supplies visible labels for the rail, including existing popover triggers. The transient `ProjectRailStore` reserves the overlay edge in native editor/browser bounds without moving the conversation layout.
 
-| Component                                                                                                                                    | Use for                                                                                   |
-| -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| [NavItem](../../src/renderer/components/ui/nav-item.tsx)                                                                                     | Accessible navigation rows with labels, descriptions, badges and trailing controls.       |
-| [NavigationHighlight](../../src/renderer/components/ui/navigation-highlight.tsx)                                                             | Decorative moving hover/selection backgrounds; keep navigation authority with the caller. |
-| [ReorderControls](../../src/renderer/components/ui/reorder-controls.tsx), [SortableItem](../../src/renderer/components/ui/sortable-item.tsx) | Keyboard controls and drag-and-drop wrappers for ordered items.                           |
-| [Avatar](../../src/renderer/components/ui/avatar.tsx)                                                                                        | Shared project/session identity artwork.                                                  |
-| [ThinkingBubble](../../src/renderer/components/ui/thinking-bubble.tsx), [StepProgress](../../src/renderer/components/ui/step-progress.tsx)   | Processing and stepped progress presentation.                                             |
-| [ContentTransition](../../src/renderer/components/ui/content-transition.tsx)                                                                 | Visual handoff between changing content; not a navigation or loading owner.               |
-| [SidePanel](../../src/renderer/components/ui/side-panel.tsx), [ResizeHandle](../../src/renderer/components/ui/resize-handle.tsx)             | Shared panel (including compact chat headers) and resizing presentation.                  |
-| [WorkspacePanelToggle](../../src/renderer/components/ui/workspace-panel-toggle.tsx)                                                          | Workspace sidebar/chat visibility controls.                                               |
+| Component                                                                                                                                                                                                    | Use for                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| [NavItem](../../src/renderer/components/ui/nav-item.tsx)                                                                                                                                                     | Accessible navigation rows with labels, descriptions, badges and trailing controls.       |
+| [NavigationHighlight](../../src/renderer/components/ui/navigation-highlight.tsx)                                                                                                                             | Decorative moving hover/selection backgrounds; keep navigation authority with the caller. |
+| [ReorderControls](../../src/renderer/components/ui/reorder-controls.tsx), [SortableItem](../../src/renderer/components/ui/sortable-item.tsx)                                                                 | Keyboard controls and drag-and-drop wrappers for ordered items.                           |
+| [Avatar](../../src/renderer/components/ui/avatar.tsx)                                                                                                                                                        | Shared project/session identity artwork.                                                  |
+| [ThinkingBubble](../../src/renderer/components/ui/thinking-bubble.tsx), [StepProgress](../../src/renderer/components/ui/step-progress.tsx), [ProgressBar](../../src/renderer/components/ui/progress-bar.tsx) | Processing, stepped progress and a measured or estimated share.                           |
+| [ContentTransition](../../src/renderer/components/ui/content-transition.tsx)                                                                                                                                 | Visual handoff between changing content; not a navigation or loading owner.               |
+| [SidePanel](../../src/renderer/components/ui/side-panel.tsx), [ResizeHandle](../../src/renderer/components/ui/resize-handle.tsx)                                                                             | Shared panel (including compact chat headers) and resizing presentation.                  |
+| [WorkspacePanelToggle](../../src/renderer/components/ui/workspace-panel-toggle.tsx)                                                                                                                          | Workspace sidebar/chat visibility controls.                                               |
 
 [`ProjectChatHeaderLink`](../../src/renderer/components/project-chat-header-link.tsx) composes
 `IconButton` and `Avatar` for header navigation to the owning registered Project's existing

@@ -5,11 +5,18 @@ import * as managedWorktrees from "../../domain/worktrees/managedWorktrees";
 import * as worktreeChanges from "../../domain/worktrees/worktreeChanges";
 import * as worktreeCatalog from "../../domain/worktrees/worktreeCatalog";
 import * as autoMergeReadiness from "../../domain/worktrees/autoMergeReadiness";
+import * as mergeBatchHistory from "../../domain/worktrees/mergeBatchHistory";
 import * as mergeManager from "../../domain/worktrees/mergeManager";
 import * as mergeQueue from "../../domain/worktrees/mergeQueue";
+import * as mergeQueueDecisions from "../../domain/worktrees/mergeQueueDecisions";
 import * as worktreeLandings from "../../domain/worktrees/worktreeLandings";
 import { ManagedWorktreeRpc } from "../protocol/ManagedWorktreeRpc";
 import { RendererConnection } from "../protocol/RendererConnectionMiddleware";
+
+const asMergeQueueError = Effect.mapError(
+  (error: { readonly message: string }) =>
+    new WorktreeLandingError({ operation: "mergeQueue", message: error.message }),
+);
 
 export const managedWorktreeHandlers = ManagedWorktreeRpc.of({
   "managedWorktrees.setAutoMerge": ({ projectPath, enabled }) =>
@@ -20,8 +27,32 @@ export const managedWorktreeHandlers = ManagedWorktreeRpc.of({
         (error) => new WorktreeLandingError({ operation: "setAutoMerge", message: error.message }),
       ),
     ),
-  "managedWorktrees.startMergeBatch": ({ projectPath }) =>
-    Effect.flatMap(RendererConnection, () => mergeQueue.startNow(projectPath)),
+  "managedWorktrees.startMergeBatch": ({ projectPath, sessions }) =>
+    Effect.flatMap(RendererConnection, () =>
+      sessions
+        ? mergeQueueDecisions.startBatch({ by: "user", projectPath }, { sessions })
+        : mergeQueue.startNow(projectPath),
+    ).pipe(asMergeQueueError),
+  "managedWorktrees.stopMergeBatch": ({ projectPath }) =>
+    Effect.flatMap(RendererConnection, () =>
+      mergeQueueDecisions.stopBatch({ by: "user", projectPath }),
+    ).pipe(asMergeQueueError),
+  "managedWorktrees.holdMergeWork": ({ projectPath, ...input }) =>
+    Effect.flatMap(RendererConnection, () =>
+      mergeQueueDecisions.holdWork({ by: "user", projectPath }, input),
+    ).pipe(asMergeQueueError),
+  "managedWorktrees.returnMergeWork": ({ projectPath, ...input }) =>
+    Effect.flatMap(RendererConnection, () =>
+      mergeQueueDecisions.returnWork({ by: "user", projectPath }, input),
+    ).pipe(asMergeQueueError),
+  "managedWorktrees.observeMergeBatches": ({ projectPath }) =>
+    Stream.unwrap(
+      Effect.flatMap(RendererConnection, () => mergeBatchHistory.observeBatches(projectPath)),
+    ),
+  "managedWorktrees.observeMergeCheckOutput": ({ checkId }) =>
+    Stream.unwrap(
+      Effect.flatMap(RendererConnection, () => mergeBatchHistory.observeOutput(checkId)),
+    ),
   "managedWorktrees.setMergeManager": ({ projectPath, sessionId }) =>
     Effect.flatMap(RendererConnection, () => mergeManager.assign(projectPath, sessionId)),
   "managedWorktrees.confirmAgentPrompt": (request) =>

@@ -9,6 +9,8 @@ import { ProjectCatalog } from "./ProjectCatalog";
 import { Conversation } from "./Conversation";
 import { SessionCatalog } from "./SessionCatalog";
 import { WorktreeCatalog } from "./WorktreeCatalog";
+import { MergeBatchCatalog } from "./MergeBatchCatalog";
+import { MergeCheckLog } from "./MergeCheckLog";
 import { WorktreeOperationCatalog } from "./WorktreeOperationCatalog";
 import { DiscussionCatalog } from "./DiscussionCatalog";
 import { SubagentCatalog } from "./SubagentCatalog";
@@ -29,6 +31,8 @@ export class RootProjection extends Model {
   @child(Conversation) automationConversations: Conversation[] = observable([]);
   @child(WorktreeCatalog) worktrees = WorktreeCatalog.create();
   @child(WorktreeOperationCatalog) worktreeOperations = WorktreeOperationCatalog.create();
+  @child(MergeBatchCatalog) mergeBatches = MergeBatchCatalog.create();
+  @child(MergeCheckLog) mergeCheckLog = MergeCheckLog.create();
   @child(CakeChatCatalog) cakeChatCatalog = CakeChatCatalog.create();
   @child(ArtifactCatalog) artifacts = ArtifactCatalog.create();
   @child(Conversation) projectConversations: Conversation[] = observable([]);

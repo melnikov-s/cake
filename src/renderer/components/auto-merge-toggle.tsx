@@ -1,6 +1,7 @@
 import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
 import type { Project } from "../models/Project";
+import { hasMergeQueue } from "../lib/merge-queue-status";
 import { cn } from "@/lib/utils";
 import { Switch } from "./ui/switch";
 import { IconSizeProvider } from "./ui/icon-size";
@@ -8,7 +9,12 @@ import { TooltipBubble, useTooltip } from "./ui/tooltip";
 import { MergeResolveIcon } from "./ui/icons";
 
 export function canShowAutoMerge(project: Project | undefined) {
-  return project !== undefined && project.settings.worktreeLanding !== "pull-request";
+  // With a merge queue, the queue says when batches start, and there is no second switch.
+  return (
+    project !== undefined &&
+    project.settings.worktreeLanding !== "pull-request" &&
+    !hasMergeQueue(project)
+  );
 }
 
 /** Explicit project ownership only; never infer scope from window selection. */

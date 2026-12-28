@@ -7,10 +7,11 @@ import type {
   AutoMergeRequest,
   ProjectAutoMerge,
 } from "../../contracts/worktrees/auto-merge";
+import type { MergeReturn } from "../../contracts/worktrees/merge-queue-work";
 
-/** These projection records are flat except for the request outcome. Ignore key order
+/** These projection records are flat except for a request's outcome and return. Ignore key order
  * and absent versus undefined optional fields across transport snapshots. */
-function sameFields<T extends AutoMergeRequest | ProjectAutoMerge | AutoMergeOutcome>(
+function sameFields<T extends AutoMergeRequest | ProjectAutoMerge | AutoMergeOutcome | MergeReturn>(
   left: T,
   right: T,
 ) {
@@ -19,6 +20,11 @@ function sameFields<T extends AutoMergeRequest | ProjectAutoMerge | AutoMergeOut
   const keys = [...Object.keys(left), ...Object.keys(right)] as (keyof T)[];
   return keys.every((key) => Object.is(left[key], right[key]));
 }
+
+const sameNested = <T extends AutoMergeOutcome | MergeReturn>(
+  left: T | undefined,
+  right: T | undefined,
+) => left === right || Boolean(left && right && sameFields(left, right));
 
 export function applyWorktreeOperationCatalogUpdate(
   model: WorktreeOperationCatalog,
@@ -36,12 +42,13 @@ export function applyWorktreeOperationCatalogUpdate(
     if (
       model.autoMergeRequests.length !== requests.length ||
       !requests.every((request, index) => {
-        const { outcome, ...fields } = request;
-        const { outcome: previousOutcome, ...previousFields } = model.autoMergeRequests[index]!;
+        const { outcome, returned, ...fields } = request;
+        const previous = model.autoMergeRequests[index]!;
+        const { outcome: previousOutcome, returned: previousReturn, ...previousFields } = previous;
         return (
           sameFields(fields, previousFields) &&
-          (outcome === previousOutcome ||
-            Boolean(outcome && previousOutcome && sameFields(outcome, previousOutcome)))
+          sameNested(outcome, previousOutcome) &&
+          sameNested(returned, previousReturn)
         );
       })
     )
@@ -50,6 +57,9 @@ export function applyWorktreeOperationCatalogUpdate(
     // Small nested records, and the backend sends their fields in a fixed order.
     if (JSON.stringify(model.mergeQueues) !== JSON.stringify(queues))
       model.mergeQueues.splice(0, model.mergeQueues.length, ...queues);
+    const work = update.mergeQueueWork ?? [];
+    if (JSON.stringify(model.mergeQueueWork) !== JSON.stringify(work))
+      model.mergeQueueWork.splice(0, model.mergeQueueWork.length, ...work);
     for (let index = model.operations.length - 1; index >= 0; index -= 1)
       if (!incomingPaths.has(model.operations[index]!.workspacePath))
         model.operations.splice(index, 1);

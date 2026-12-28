@@ -28,9 +28,10 @@ export const CakeChatPaneHeader = observer(function CakeChatPaneHeader({
   const root = useStore(RootStore);
   const cakeChatCollection = root.cakeChatCollectionStore;
   const terminal = root.terminalStore;
+  const queueShown = root.mergeQueueStore.shownProject !== undefined;
   return (
     <>
-      {!paneSession.conversationSessionStore.chatStore.composerVisible && (
+      {!queueShown && !paneSession.conversationSessionStore.chatStore.composerVisible && (
         <ConversationActivity
           sessionId={paneSession.sessionId}
           subagents={paneSession.subagentActivityStore}
@@ -53,9 +54,9 @@ export const CakeChatPaneHeader = observer(function CakeChatPaneHeader({
         </>
       ) : (
         <SessionToolsGroup>
-          <SessionArtifactMenu session={paneSession} />
+          {!queueShown && <SessionArtifactMenu session={paneSession} />}
           <WorkspaceModeControls
-            mode="normal"
+            mode={queueShown ? undefined : "normal"}
             terminalAvailable={terminal.available}
             terminalOpen={paneSession.sessionId === cakeChatCollection.sessionId && terminal.open}
             ideAvailable={cakeChatCollection.summaries.some(
@@ -66,10 +67,12 @@ export const CakeChatPaneHeader = observer(function CakeChatPaneHeader({
             onOpenIde={() => void root.projectWorkbenchStore.presentationStore.openIde()}
             onToggleTerminal={() => void terminal.toggle()}
           />
-          <SessionMoreMenu
-            session={paneSession}
-            chatStore={paneSession.conversationSessionStore.chatStore}
-          />
+          {!queueShown && (
+            <SessionMoreMenu
+              session={paneSession}
+              chatStore={paneSession.conversationSessionStore.chatStore}
+            />
+          )}
         </SessionToolsGroup>
       )}
     </>

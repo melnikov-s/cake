@@ -95,8 +95,8 @@ newest completion first within each group;
 legacy sessions fall back to their last activity time. A delegated session that needs
 something says so in place of its last activity time: "Waiting on you" with the amber dot, then
 its place in the merge queue. That text always names the queue: "In merge queue" with the minutes
-left or what its batch does, "Queue stopped" after a problem, or "Queue paused" by the
-user, both with the reason in the tooltip. A queued session shows the merge icon in muted gray
+left or what its batch does, "Queue stopped" after a problem with the reason in the tooltip, or
+"Held in queue". A queued session shows the merge icon in muted gray
 where the status dot goes, not a dot in another color. Amber and blue dots replace the icon; the
 icon replaces a green one, because a queued session needs nothing from the user. Without either
 text, the time stays; it is the only sign of how long the session has been idle. A row in My Sessions says "Waiting on you"
@@ -106,7 +106,13 @@ is not a session row. Resolved disclosure, count, and paging belong to each proj
 Only the selected project shows Auto-merge beside the Delegated label, if eligible; the
 switch keeps that place while Delegated is empty. Its
 conversations also show the switch in expanded composer Activity while work is
-running. In Code and Browser, the same Workspace strip also offers Chat,
+running. A project with a merge queue has no such switch. It shows a Merge queue row above
+Delegated instead, with the sessions that work for the queue under it, each with its task in
+place of the metadata line. Those sessions appear only there and do not count as Delegated.
+The row opens the queue in the main pane in place of Project Chat, without a composer. The view's
+heading is the queue's state, and its sections are Problems, Checking now, Next batch, Working for
+the queue, Still working and History; a section without content is left out. When batches start is
+one setting at the top of the view, repeated in Project settings. In Code and Browser, the same Workspace strip also offers Chat,
 which shows the focused conversation without duplicating it in Main. Widgets opens the chosen full-pane widget, or the
 first applicable widget if none is chosen. Its chevron changes or clears the choice.
 The choice survives tab switches and relaunch; applicable widgets keep their view

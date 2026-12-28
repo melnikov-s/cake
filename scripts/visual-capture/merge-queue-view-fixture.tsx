@@ -1,0 +1,316 @@
+import { createRoot } from "react-dom/client";
+import { applySnapshot } from "r-state-tree";
+import { StoreProvider } from "r-state-tree/react";
+import { defaultProjectSettings } from "../../src/contracts/application/application-data";
+import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
+import type { AutoMergeRequest, MergeQueue } from "../../src/contracts/worktrees/auto-merge";
+import type {
+  MergeBatchRecord,
+  MergeCheckRun,
+} from "../../src/contracts/worktrees/merge-queue-history";
+import type { MergeQueueWork } from "../../src/contracts/worktrees/merge-queue-work";
+import { App } from "../../src/renderer/components/app";
+import { applyDocumentTheme } from "../../src/renderer/lib/resolved-color-theme";
+import { applyWorktreeOperationCatalogUpdate } from "../../src/renderer/reducers/WorktreeOperationReducer";
+import { projectRecord, sessionSummary } from "../../tests/app/renderer/fixtures/catalog-fixtures";
+import { createRendererStoreFixture } from "../../tests/app/renderer/renderer-store-fixture";
+
+/** The real app over real Stores. Only what the backend would send is made up. */
+const path = "/project";
+const chatId = `project-chat:${"a".repeat(64)}`;
+const query = new URLSearchParams(location.search);
+const state = query.get("state")!;
+const now = Date.now();
+const ago = (minutes: number) => now - minutes * 60_000;
+const iso = (minutes: number) => new Date(ago(minutes)).toISOString();
+const commit = (index: number) => index.toString(16).repeat(40);
+const command = "pnpm typecheck && pnpm lint && pnpm test:unit && pnpm test:electron";
+
+const titles = {
+  passkey: "Sign in with a passkey",
+  usage: "Show plan usage in the sidebar",
+  scroll: "Keep the scroll position when a chat reopens",
+  drafts: "Move drafts between projects",
+  retry: "Retry failed requests",
+  libraries: "Update vulnerable libraries",
+  editor: "Protect the editor server from websites",
+  repair: "Fix the sidebar counts",
+};
+type Id = keyof typeof titles;
+const ids = Object.keys(titles) as Id[];
+const at = (id: Id) => ({ sessionId: id, commit: commit(ids.indexOf(id) + 1) });
+const inBatch = (id: Id) => ({ ...at(id), projectPath: path, title: titles[id] });
+
+const run = (value: Partial<MergeCheckRun>): MergeCheckRun => ({
+  id: "check",
+  projectPath: path,
+  command,
+  of: "batch",
+  sessionIds: [],
+  startedAt: ago(7),
+  estimate: { duration: 12 * 60_000, runs: 6 },
+  ...value,
+});
+const steps = (...started: number[]) =>
+  command.split(" && ").map((step, index) => ({
+    command: step,
+    ...(started[index] === undefined ? null : { startedAt: ago(started[index]) }),
+  }));
+const batch = (value: Partial<MergeBatchRecord>): MergeBatchRecord => ({
+  id: "batch",
+  repository: "/project/.git",
+  projectPaths: [path],
+  targetBranch: "main",
+  startedBy: "user",
+  startedAt: ago(7),
+  sessions: [],
+  checks: [],
+  ...value,
+});
+const earlier = [
+  batch({
+    id: "yesterday",
+    startedBy: "timer",
+    startedAt: ago(190),
+    endedAt: ago(171),
+    sessions: [
+      { ...inBatch("editor"), outcome: "merged", landedCommit: commit(11) },
+      {
+        ...inBatch("drafts"),
+        outcome: "returned",
+        reason: "The check fails with this change.",
+        checkId: "part",
+      },
+    ],
+    checks: [
+      run({
+        id: "part",
+        of: "part",
+        sessionIds: ["drafts"],
+        startedAt: ago(180),
+        endedAt: ago(174),
+        result: "exit",
+        steps: steps(180, 179, 178),
+        logPath: "/logs/part.log",
+        failedTests: {
+          names: ["drafts.test.ts > keeps a draft", "drafts.test.ts > moves a draft"],
+        },
+      }),
+    ],
+  }),
+  batch({
+    id: "earlier",
+    startedAt: ago(1500),
+    endedAt: ago(1488),
+    sessions: [
+      { ...inBatch("libraries"), title: "Remove duplicate tests", outcome: "merged" },
+      { ...inBatch("retry"), title: "Tidy the release notes", outcome: "merged" },
+    ],
+  }),
+];
+const rework: MergeQueueWork["workers"][number] = {
+  sessionId: "drafts",
+  projectPath: path,
+  role: "rework",
+  task: "Fixing 2 failing tests",
+  since: ago(171),
+  checkId: "part",
+};
+const waiting = (...waitingIds: Id[]) =>
+  waitingIds.map((sessionId) => ({ sessionId, inBatch: false }));
+const failure = {
+  summary: "Check fails on main",
+  detail: `The check fails on main alone, at ${"4".repeat(12)}. Nothing was merged and no session is to blame. Repair main, then start the merge queue again.\n\nOutput`,
+  cause: "target" as const,
+  checkId: "main",
+};
+
+interface Scene {
+  automatic: boolean;
+  queue?: Omit<MergeQueue, "projectPaths">;
+  work?: Partial<MergeQueueWork>;
+  batches: MergeBatchRecord[];
+}
+const held = { sessionId: "libraries", inBatch: false, held: true as const };
+const collecting: Scene = {
+  automatic: true,
+  queue: {
+    sessions: [...waiting("passkey", "usage", "scroll"), held],
+    startsAt: now + 12.5 * 60_000,
+  },
+  work: { workers: [rework], unfinished: ["retry"] },
+  batches: earlier,
+};
+const scenes: Record<string, Scene> = {
+  waiting: collecting,
+  selected: {
+    ...collecting,
+    automatic: false,
+    queue: { sessions: collecting.queue!.sessions },
+  },
+  settings: collecting,
+  checking: {
+    automatic: true,
+    queue: {
+      sessions: [
+        { sessionId: "passkey", inBatch: true },
+        { sessionId: "usage", inBatch: true },
+        ...waiting("scroll"),
+      ],
+      activity: "checking",
+      startsAt: now + 21.5 * 60_000,
+    },
+    work: { workers: [rework], unfinished: ["retry", "libraries"] },
+    batches: [
+      batch({
+        startedBy: "timer",
+        sessions: [inBatch("passkey"), inBatch("usage")],
+        checks: [run({ sessionIds: ["passkey", "usage"], steps: steps(7, 6.2, 5.1) })],
+      }),
+      ...earlier,
+    ],
+  },
+  stopped: {
+    automatic: true,
+    queue: {
+      sessions: waiting("passkey", "usage"),
+      problem: failure,
+      stopped: "problem",
+    },
+    work: {
+      workers: [
+        {
+          sessionId: "repair",
+          projectPath: path,
+          role: "repair-target",
+          task: "Repairing main: 2 failing tests",
+          since: ago(4),
+          checkId: "main",
+        },
+        rework,
+      ],
+      unfinished: ["retry"],
+    },
+    batches: [
+      batch({
+        startedBy: "timer",
+        startedAt: ago(16),
+        endedAt: ago(4),
+        sessions: [
+          { ...inBatch("passkey"), outcome: "left" },
+          { ...inBatch("usage"), outcome: "left" },
+        ],
+        checks: [
+          run({
+            id: "main",
+            of: "target",
+            startedAt: ago(9),
+            endedAt: ago(4),
+            result: "exit",
+            steps: steps(9, 8.5, 8),
+            logPath: "/logs/main.log",
+            failedTests: {
+              names: [
+                "tests/app/renderer/sidebar.test.tsx > counts the delegated sessions",
+                "tests/app/renderer/sidebar.test.tsx > keeps the count when a session resolves",
+              ],
+            },
+          }),
+        ],
+        problem: failure,
+      }),
+      ...earlier,
+    ],
+  },
+  empty: { automatic: true, batches: [] },
+};
+const scene = scenes[state]!;
+const listed = ids.filter((id) => id !== "editor" && (id !== "repair" || state === "stopped"));
+const working = new Set<string>([
+  ...(scene.work?.unfinished ?? []),
+  ...(scene.work?.workers ?? []).map(({ sessionId }) => sessionId),
+]);
+
+const fixture = createRendererStoreFixture({
+  browserHost: query.has("browser"),
+  projects: [
+    {
+      ...projectRecord({ path, name: "Cake" }),
+      settings: { ...defaultProjectSettings(), mergeCheckCommand: command },
+    },
+    projectRecord({ path: "/docs", name: "Docs" }),
+  ],
+  sessions:
+    state === "empty"
+      ? []
+      : listed.map((id, index) =>
+          sessionSummary({
+            sessionId: id,
+            title: titles[id],
+            projectPath: path,
+            workingDirectory: `/worktrees/${id}`,
+            purpose: "delegated",
+            createdAt: iso(60 + index * 9),
+            modifiedAt: iso(3 + index * 6),
+            running: working.has(id),
+            ...(working.has(id) ? { workingStartedAt: ago(3 + index) } : null),
+          }),
+        ),
+});
+applySnapshot(fixture.models.cakeChatCatalog, {
+  loaded: true,
+  sessions: [
+    { sessionId: CAKE_CHAT_SESSION_ID, title: "Cake Chat" },
+    { sessionId: chatId, title: "Project Chat", projectPath: path },
+  ].map((chat) => ({
+    ...chat,
+    createdAt: iso(9_000),
+    modifiedAt: iso(9),
+    messageCount: 1,
+    resolved: false,
+    unread: false,
+  })),
+});
+applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
+  operations: [],
+  autoMergeProjects: [{ projectPath: path, enabled: scene.automatic, epoch: "one", status: "" }],
+  autoMergeRequests: (scene.queue?.sessions ?? []).map(
+    ({ sessionId }, index): AutoMergeRequest => ({
+      ...at(sessionId as Id),
+      id: sessionId,
+      projectPath: path,
+      workspacePath: `/worktrees/${sessionId}`,
+      readyToMerge: true,
+      epoch: "one",
+      runId: "run",
+      state: "ready",
+      queuedAt: ago(17 - index * 4),
+    }),
+  ),
+  mergeQueues: scene.queue ? [{ projectPaths: [path], ...scene.queue }] : [],
+  mergeQueueWork: scene.work
+    ? [{ projectPath: path, unfinished: [], workers: [], abandoned: [], ...scene.work }]
+    : [],
+});
+applySnapshot(fixture.models.mergeBatches, { projectPath: path, batches: scene.batches });
+applySnapshot(fixture.models.mergeCheckLog, {
+  checkId: "check",
+  text: [
+    " ✓ tests/app/domain/mergeQueue.test.ts (41 tests) 812ms",
+    " ✓ tests/app/domain/worktreeLifecycle.test.ts (18 tests) 390ms",
+    " ✓ tests/app/renderer/drafts.test.tsx (12 tests) 1240ms",
+    " ✓ tests/app/renderer/sidebar.test.tsx (27 tests) 2011ms",
+  ].join("\n"),
+  truncated: true,
+});
+
+if (query.has("browser")) document.documentElement.dataset.host = "browser";
+applyDocumentTheme(query.get("theme") === "dark" ? "dark" : "light");
+fixture.root.workspaceNavigatorStore.show("sessions");
+await fixture.root.navigationStore.openMergeQueue(path);
+if (state === "settings") fixture.root.projectSettingsStore.open(path);
+createRoot(document.getElementById("root")!).render(
+  <StoreProvider store={fixture.root}>
+    <App browserMode={query.has("browser")} />
+  </StoreProvider>,
+);

@@ -14,6 +14,12 @@ import {
   WorktreePromptDecision,
   WorktreeLandingError,
 } from "../../contracts/worktrees/worktree-landing-data";
+import {
+  HoldMergeWorkInput,
+  ReturnMergeWorkInput,
+  StartMergeBatchInput,
+} from "../../contracts/worktrees/merge-manager";
+import { MergeBatchRecord, MergeCheckOutput } from "../../contracts/worktrees/merge-queue-history";
 import { ManagedWorktreeCatalogUpdate } from "../../contracts/worktrees/managed-worktree-data";
 import { WorktreeOperationCatalogUpdate } from "../../contracts/worktrees/worktree-operation-data";
 import { ManagedWorktreeError } from "../../contracts/worktrees/managed-worktrees-errors";
@@ -60,8 +66,39 @@ export const ManagedWorktreeRpc = RpcGroup.make(
     success: Schema.Void,
     error: WorktreeLandingError,
   }),
-  Rpc.make("managedWorktrees.startMergeBatch", {
+  Rpc.make("managedWorktrees.stopMergeBatch", {
     payload: { projectPath: Schema.NonEmptyString },
+    success: Schema.Void,
+    error: WorktreeLandingError,
+  }),
+  Rpc.make("managedWorktrees.holdMergeWork", {
+    payload: { projectPath: Schema.NonEmptyString, ...HoldMergeWorkInput.fields },
+    success: Schema.Void,
+    error: WorktreeLandingError,
+  }),
+  Rpc.make("managedWorktrees.returnMergeWork", {
+    payload: { projectPath: Schema.NonEmptyString, ...ReturnMergeWorkInput.fields },
+    success: Schema.Void,
+    error: WorktreeLandingError,
+  }),
+  /** The batches of the project's repository, newest first. */
+  Rpc.make("managedWorktrees.observeMergeBatches", {
+    payload: { projectPath: Schema.NonEmptyString },
+    success: Schema.Array(MergeBatchRecord),
+    stream: true,
+  }),
+  /** The end of a check's output, until the check ends. */
+  Rpc.make("managedWorktrees.observeMergeCheckOutput", {
+    payload: { checkId: Schema.NonEmptyString },
+    success: MergeCheckOutput,
+    stream: true,
+  }),
+  Rpc.make("managedWorktrees.startMergeBatch", {
+    payload: {
+      projectPath: Schema.NonEmptyString,
+      /** Absent for everything that waits. */
+      sessions: Schema.optionalKey(StartMergeBatchInput.fields.sessions),
+    },
     success: Schema.Void,
     error: WorktreeLandingError,
   }),

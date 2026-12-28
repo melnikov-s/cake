@@ -5,6 +5,7 @@ import type {
   MergeQueue,
   ProjectAutoMerge,
 } from "../../contracts/worktrees/auto-merge";
+import type { MergeQueueWork } from "../../contracts/worktrees/merge-queue-work";
 import type { MergeBatchResult, MergeFinding } from "../../contracts/worktrees/merge-manager";
 import type { WorktreeLandingOperation } from "../../contracts/worktrees/worktree-landing-data";
 
@@ -12,6 +13,12 @@ import type { WorktreeLandingOperation } from "../../contracts/worktrees/worktre
 export type BatchStarter =
   | { readonly by: "timer" }
   | { readonly by: "user" }
+  /** Chosen sessions instead of everything that waits. */
+  | {
+      readonly by: "user" | "project-chat";
+      readonly batchId: string;
+      readonly requestIds: ReadonlySet<string>;
+    }
   | {
       readonly by: "manager";
       readonly batchId: string;
@@ -19,24 +26,29 @@ export type BatchStarter =
       readonly managerSessionId: string;
       readonly requestIds: ReadonlySet<string>;
     };
+/** What somebody chose for one batch. */
+export type BatchSelection = Extract<BatchStarter, { requestIds: ReadonlySet<string> }>;
 /** What a merge manager chose for one batch. */
 export type ManagerSelection = Extract<BatchStarter, { by: "manager" }>;
 
 /** One repository's batch in this app run. Which sessions wait is in their declarations. */
 export interface MergeBatchState {
-  /** "Start now" was pressed: the next batch does not wait for its timer. */
+  /** The user started everything: the next batch does not wait for its timer. */
   readonly startNow?: boolean;
   /** The next batch. */
-  readonly selected?: ManagerSelection;
+  readonly selected?: BatchSelection;
   /** What Cake found in batches of a merge manager, by declaration. The manager acts on it. */
   readonly findings?: ReadonlyMap<string, MergeFinding>;
   /** How the last batch of each project's merge manager ended. */
   readonly results?: ReadonlyMap<string, MergeBatchResult>;
   readonly running?: {
+    readonly batchId: string;
     readonly requestIds: ReadonlySet<string>;
     readonly activity: NonNullable<MergeQueue["activity"]>;
     /** Why the checked batch cannot merge yet. */
     readonly blocked?: MergeQueue["problem"];
+    /** Somebody stopped it. No work of it is eligible any more, so it ends by itself. */
+    readonly stoppedBy?: "user" | "agent";
   };
   /** The last batch ended without a verdict on these. Their timer does not start another one. */
   readonly stopped?: {
@@ -44,6 +56,8 @@ export interface MergeBatchState {
     readonly problem: NonNullable<MergeQueue["problem"]>;
     /** Where the target was. The same problem at another commit is another stop. */
     readonly target?: string | undefined;
+    /** On purpose, so there is nothing to repair. */
+    readonly by?: "user" | "agent";
   };
   /** An interrupted merge that Cake can neither finish nor undo. It tries again on every pass, and
    * nothing else merges before. */
@@ -63,6 +77,7 @@ export interface WorktreeLandingCoordinatorState {
   readonly mergeQueues?: ReadonlyArray<MergeQueue>;
   /** Sessions whose queued work nothing will merge until somebody acts, with the reason. */
   readonly stoppedWork?: ReadonlyMap<string, string>;
+  readonly mergeQueueWork?: ReadonlyArray<MergeQueueWork>;
   /** Current-run repair checkpoints keyed by immutable declaration ID. No restart replay. */
   readonly autoMergeRepairProgress?: ReadonlyMap<string, string>;
 }

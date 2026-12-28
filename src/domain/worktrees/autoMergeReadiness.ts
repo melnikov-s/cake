@@ -246,7 +246,7 @@ export const report = Effect.fn("AutoMerge.reportReadiness")(function* (
     .snapshot()
     .projects.find((item) => item.path === record.projectPath);
   // The merge queue checks what it merges, so its sessions do not have to claim that they did. Work
-  // also joins it while it is paused.
+  // joins it whoever starts its batches.
   const checkedByQueue =
     joinsMergeQueue(owner, record) &&
     isDirectProjectChatDelegation(

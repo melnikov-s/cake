@@ -73,6 +73,19 @@ export const ConversationBreadcrumb = observer(function ConversationBreadcrumb({
       node.relationship !== "home" &&
       (node.target.kind !== "cake-chat" || node.target.sessionId !== CAKE_CHAT_SESSION_ID),
   );
+  const queueCurrent =
+    projectPath !== undefined &&
+    lineage.length === 0 &&
+    root.mergeQueueStore.shownProject === projectPath;
+  // The way back to the queue from a session that it lists.
+  const queueStep =
+    queueCurrent ||
+    (projectPath !== undefined &&
+      lineage.some(
+        ({ target }) =>
+          target.kind === "project-session" &&
+          root.mergeQueueStore.concerns(projectPath, target.sessionId),
+      ));
   return (
     <div className="flex h-full w-full min-w-0 items-center">
       <nav
@@ -100,14 +113,33 @@ export const ConversationBreadcrumb = observer(function ConversationBreadcrumb({
         ) : (
           <ProjectConversationLink
             projectPath={projectPath}
-            current={lineage.length === 0 && !currentTitle}
+            current={lineage.length === 0 && !currentTitle && !queueCurrent}
             // Give up the project name before the conversation title, retaining the artwork.
             className={
-              lineage.length > 0 || currentTitle
+              lineage.length > 0 || currentTitle || queueStep
                 ? "min-w-[26px] max-w-full shrink-[1000]"
                 : "min-w-0 max-w-full shrink-0"
             }
           />
+        )}
+        {queueStep && (
+          <>
+            <span aria-hidden="true" className="shrink-0 text-muted-foreground">
+              ›
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              className={cn(
+                "h-6 shrink-0 px-1 text-xs font-normal text-muted-foreground transition-colors [app-region:no-drag]",
+                queueCurrent && "font-medium text-foreground",
+              )}
+              aria-current={queueCurrent ? "page" : undefined}
+              onClick={() => void root.navigationStore.openMergeQueue(projectPath!)}
+            >
+              Merge queue
+            </Button>
+          </>
         )}
         {currentTitle && (
           <>

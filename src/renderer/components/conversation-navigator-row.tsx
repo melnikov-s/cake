@@ -23,6 +23,7 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
   projectPath,
   containingProjectPath,
   mine = false,
+  task,
 }: {
   node: ConversationNavigationNode;
   depth: number;
@@ -30,6 +31,8 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
   mine?: boolean;
   /** Project identity already supplied by a containing Project Chat heading. */
   containingProjectPath?: string;
+  /** What this session does for the merge queue that it is listed under. */
+  task?: string;
 }) {
   const root = useStore(RootStore);
   const store = root.conversationNavigatorStore;
@@ -153,7 +156,8 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
             selected={selected}
             resolved={session.resolved}
             activity={activity}
-            wait={wait}
+            wait={task && wait?.for !== "user" ? undefined : wait}
+            task={task}
             labels={root.sessionMetadataStore.sessionLabels(session.sessionId)}
             avatarSeed={session.sessionId}
             avatarsEnabled={avatarsEnabled}

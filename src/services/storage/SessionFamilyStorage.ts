@@ -4,6 +4,7 @@ import {
   type AutoMergeOutcome,
   type AutoMergeRequest,
 } from "../../contracts/worktrees/auto-merge";
+import type { MergeReturn } from "../../contracts/worktrees/merge-queue-work";
 import { ReadableMessageReference } from "../../contracts/conversations/message-reference";
 import type { StoredPassiveNotice } from "../../contracts/conversations/passive-notice";
 import {
@@ -108,6 +109,7 @@ export class SessionFamilyStorage extends Context.Service<
       outcome?: AutoMergeOutcome,
       expected?: AutoMergeExpectation,
       readyToMerge?: boolean,
+      returned?: MergeReturn,
     ) => Effect.Effect<boolean, SessionFamilyStorageError>;
     /** Puts a ready declaration into the merge queue. */
     readonly queueAutoMerge: (
@@ -969,6 +971,7 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         outcome?: AutoMergeOutcome,
         expected?: AutoMergeExpectation,
         readyToMerge?: boolean,
+        returned?: MergeReturn,
       ) {
         let applied = false;
         const reportedAt = DateTime.formatIso(yield* DateTime.now);
@@ -1000,6 +1003,7 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
           };
           if (message) Object.assign(changed, { message });
           if (outcome) Object.assign(changed, { outcome });
+          if (returned) Object.assign(changed, { returned });
           const next = {
             ...document,
             autoMergeRequests: document.autoMergeRequests?.map((item) =>

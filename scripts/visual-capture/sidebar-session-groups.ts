@@ -4,7 +4,7 @@ import { agent } from "./integration-icons.ts";
 import { recoveryRecordFileName } from "../../src/services/storage/internal/recoveryRecordFiles";
 import { mkdir, readFile, utimes, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import {
   defaultApplicationState,
   defaultProjectSettings,
@@ -197,18 +197,14 @@ async function seedMergeQueue(state: string, project: string, empty: boolean) {
   }));
 }
 
-async function prepareMergeQueue(page: Page, group: Locator, state: string) {
-  await group.getByRole("button", { name: /^Merge queue: (?:2 waiting|empty)/ }).click();
-  const dialog = page.getByRole("dialog", { name: "Merge queue", exact: true });
-  await expect(dialog.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
-  if (state === "paused") {
-    await dialog.getByRole("button", { name: "Pause", exact: true }).click();
-    await expect(dialog.getByText("Paused · 2 waiting", { exact: true })).toBeVisible();
-  }
+async function prepareMergeQueue(page: Page, state: string) {
+  await page.getByRole("button", { name: /^Merge queue: / }).click();
+  const headline = page.getByRole("main").getByRole("heading", { level: 1 });
   if (state === "checking") {
-    await dialog.getByRole("button", { name: "Start now", exact: true }).click();
-    await expect(dialog.getByText("Checking 2", { exact: true })).toBeVisible();
-  }
+    await expect(headline).toHaveText(/^Next batch starts in/);
+    await page.getByRole("button", { name: "Check and merge all", exact: true }).click();
+    await expect(headline).toHaveText("Checking 2 sessions");
+  } else await expect(headline).toHaveText(/^(?:Next batch starts in|Nothing is waiting)/);
 }
 
 /** Actual Sessions groups, with persisted purpose metadata and on-demand archive rows. */
@@ -661,14 +657,16 @@ function createScenario(
           return Math.max(...leftEdges) - Math.min(...leftEdges);
         })
         .toBeLessThanOrEqual(0.5);
-      // Auto-merge stays available when nothing is delegated.
-      await expect(project.getByRole("switch", { name: /^Auto-merge:/ })).toBeVisible();
+      // Auto-merge stays available when nothing is delegated. A merge queue replaces it.
+      await expect(project.getByRole("switch", { name: /^Auto-merge:/ })).toHaveCount(
+        queue ? 0 : 1,
+      );
       await expect(mine.getByRole("switch")).toHaveCount(0);
       if (variant === "mixed") {
         await expect(list.getByRole("region", { name: "Build tools" })).toHaveCount(0);
         await expect(list.getByRole("region", { name: "Release archive" })).toHaveCount(0);
       }
-      if (queue) await prepareMergeQueue(page, group, state);
+      if (queue) await prepareMergeQueue(page, state);
       if (state === "expanded") {
         await expect(group.getByText("Review catalog paging", { exact: true })).toBeVisible();
       }
@@ -687,7 +685,7 @@ function createScenario(
       await page.mouse.move(1, 1);
     },
     region: (page, state) =>
-      linked && state !== "sidebar"
+      queue || (linked && state !== "sidebar")
         ? page.locator("body")
         : state === "my-sessions-narrow"
           ? page.getByRole("complementary", { name: "Current conversation companion" })
@@ -695,11 +693,10 @@ function createScenario(
   };
 }
 
-/** The merge queue's popup in the browser app, which alone has the phone layout. */
+/** The merge queue in the browser app, which alone has the phone layout. */
 export async function prepareBrowserMergeQueue(page: Page, state: string) {
   await openProjectSessions(page, "Open Project Chat for visual-capture-project");
-  const group = page.getByRole("region", { name: "Delegated", exact: true });
-  await prepareMergeQueue(page, group, state);
+  await prepareMergeQueue(page, state);
   await page.mouse.move(1, 1);
 }
 
@@ -758,7 +755,7 @@ export const browserSidebarSessionGroupsScenario = {
 };
 export const seedLongSessionGroups = longScenario.seed;
 
-const queueStates = ["default", "paused", "checking"] as const;
+const queueStates = ["default", "checking"] as const;
 const queueScenario = createScenario("queue", queueStates);
 export const browserMergeQueueScenario = {
   name: "browser-merge-queue",

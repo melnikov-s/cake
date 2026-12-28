@@ -89,7 +89,7 @@ import { searchDiagnostics } from "../diagnostics/searchDiagnostics";
 import * as projects from "../projects/projects";
 import type { TriggerServices } from "../triggers/agentConditions";
 import { whileSwitchHeld } from "../worktrees/autoMergeReadiness";
-import { managedSettingsProblem } from "../worktrees/mergeQueuePolicy";
+import { batchStartOf, hasMergeQueue, managedSettingsProblem } from "../worktrees/mergeQueuePolicy";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import type { acquireOptions } from "../project-sessions/projectSessionRuntime";
 import * as sessionChats from "../conversations/sessionChats";
@@ -394,19 +394,20 @@ export const invoke: (
             ).pipe(Effect.result);
             if (Result.isFailure(saved)) return fail(saved.failure.message);
           }
+          const current = owner.snapshot().projects.find((item) => item.path === project.path);
           return toJsonValue({
             ok: true,
             command,
             scope: "project",
             projectPath: project.path,
+            ...(hasMergeQueue(current) ? { mergeBatchStart: batchStartOf(current) } : null),
             ...(project.mergeManagerSessionId
               ? { mergeManagerSessionId: project.mergeManagerSessionId }
               : null),
             settings: summarizeProjectIconSettings({
               browserDefaultUrl: "",
               browserFavorites: [],
-              ...(owner.snapshot().projects.find((item) => item.path === project.path)?.settings ??
-                defaultProjectSettings()),
+              ...(current?.settings ?? defaultProjectSettings()),
             }),
           });
         }

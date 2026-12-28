@@ -400,10 +400,32 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
           (client) => client.managedWorktrees.setAutoMerge({ projectPath, enabled }),
           options,
         ),
-      startMergeBatch: (projectPath, options) =>
+      startMergeBatch: (projectPath, sessions, options) =>
         execute(
           "managedWorktrees.startMergeBatch",
-          (client) => client.managedWorktrees.startMergeBatch({ projectPath }),
+          (client) =>
+            client.managedWorktrees.startMergeBatch({
+              projectPath,
+              ...(sessions ? { sessions } : null),
+            }),
+          options,
+        ),
+      stopMergeBatch: (projectPath, options) =>
+        execute(
+          "managedWorktrees.stopMergeBatch",
+          (client) => client.managedWorktrees.stopMergeBatch({ projectPath }),
+          options,
+        ),
+      holdMergeWork: (projectPath, input, options) =>
+        execute(
+          "managedWorktrees.holdMergeWork",
+          (client) => client.managedWorktrees.holdMergeWork({ projectPath, ...input }),
+          options,
+        ),
+      returnMergeWork: (projectPath, input, options) =>
+        execute(
+          "managedWorktrees.returnMergeWork",
+          (client) => client.managedWorktrees.returnMergeWork({ projectPath, ...input }),
           options,
         ),
       setMergeManager: (projectPath, sessionId, options) =>

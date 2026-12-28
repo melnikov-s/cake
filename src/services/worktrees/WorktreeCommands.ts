@@ -9,6 +9,8 @@ export interface WorktreeCommandRequest {
   /** Output is appended to one log per worktree name. */
   readonly logName: string;
   readonly timeout?: Duration.Input;
+  /** Runs before the script starts, with the path of its log. */
+  readonly onStart?: (logPath: string) => Effect.Effect<void>;
 }
 
 export class WorktreeCommandError extends Schema.TaggedError<WorktreeCommandError>()(

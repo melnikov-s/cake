@@ -258,7 +258,7 @@ it("follows the merge queue from its countdown to the merge", () => {
   expect(view.status("worker")).toBe(time);
 });
 
-it("says that the merge queue stopped or is paused, and why", () => {
+it("says that the merge queue stopped, and why", () => {
   using view = setup([session("worker", "delegated")]);
   const startsAt = Date.now() + 90_000;
   const waiting = { sessions: [{ sessionId: "worker", inBatch: false }], startsAt };
@@ -287,14 +287,19 @@ it("says that the merge queue stopped or is paused, and why", () => {
   expectHalted("Queue stopped", "Merge queue stopped: The check fails on main alone.");
   view.showQueue({ ...waiting, managers });
   expectHalted("Queue stopped", "it was resolved");
-  view.showQueue(waiting, false);
-  expectHalted("Queue paused", "Merge queue paused: Auto-merge is off");
-  // Resuming would not start it again, so the problem comes first.
   view.showQueue({ ...waiting, problem }, false);
   expectHalted("Queue stopped", "Merge queue stopped: The check fails on main alone.");
   view.showQueue(waiting);
   expect(view.status("worker")).toBe("In merge queue · 2 min");
   expect(view.open("worker").hasAttribute("aria-description")).toBe(false);
+
+  // Neither the user's own stop nor their own start is a problem, and no timer runs for them.
+  view.showQueue({ ...waiting, problem, stopped: "user" });
+  expect(view.status("worker")).toBe("In merge queue · 2 min");
+  view.showQueue(waiting, false);
+  expect(view.status("worker")).toBe("In merge queue");
+  view.showQueue({ sessions: [{ sessionId: "worker", inBatch: false, held: true }], startsAt });
+  expect(view.status("worker")).toBe("Held in queue");
 });
 
 it("keeps rows in My Sessions, except when one asked the user", () => {

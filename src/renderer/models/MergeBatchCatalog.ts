@@ -1,0 +1,8 @@
+import { Model, observable } from "r-state-tree";
+import type { MergeBatchRecord } from "../../contracts/worktrees/merge-queue-history";
+
+/** The latest batches of the repository whose merge queue is open, newest first. */
+export class MergeBatchCatalog extends Model {
+  projectPath: string | undefined;
+  batches: MergeBatchRecord[] = observable([]);
+}

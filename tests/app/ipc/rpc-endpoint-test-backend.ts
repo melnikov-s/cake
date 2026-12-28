@@ -55,6 +55,7 @@ import { ArtifactGarbageCollector } from "../../../src/services/artifacts/Artifa
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
 import { fakePiModels } from "../../helpers/fakes/piModels";
+import { emptyMergeQueueStorage } from "../../helpers/fakes/mergeQueueStorage";
 import { fakeRendererRequestCoordinator } from "../../helpers/fakes/rendererRequestCoordinator";
 import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveStorage";
 import { fakeSessionFamilyStorage } from "../../helpers/fakes/sessionFamilyStorage";
@@ -127,6 +128,7 @@ export const unusedEndpointServices = Layer.mergeAll(
   Layer.mock(WindowStateStorage, {}),
   Layer.mock(InlineWidgets, {}),
   WorktreeLandingCoordinatorLive,
+  emptyMergeQueueStorage(),
   Layer.mock(WorktreeLandingCompletion, {}),
   Layer.mock(WorktreeLandingAgent, {}),
   Layer.mock(PiSettings, {}),

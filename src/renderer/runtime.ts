@@ -286,6 +286,9 @@ export const makeRemoteRuntime = (
           ...remote.managedWorktrees,
           observeCatalog: () => ready(remote.managedWorktrees.observeCatalog()),
           observeOperations: () => ready(remote.managedWorktrees.observeOperations()),
+          observeMergeBatches: (input) => ready(remote.managedWorktrees.observeMergeBatches(input)),
+          observeMergeCheckOutput: (input) =>
+            ready(remote.managedWorktrees.observeMergeCheckOutput(input)),
         },
         events: {
           application: () =>

@@ -11,6 +11,7 @@ import {
   PROJECT_ICON_DATA_MAX_LENGTH,
 } from "../../../src/contracts/application/application-data";
 import { ProjectSettingsDialog } from "../../../src/renderer/components/project-settings-dialog";
+import { applyWorktreeOperationCatalogUpdate } from "../../../src/renderer/reducers/WorktreeOperationReducer";
 import type { Client } from "../../../src/renderer/client/Client";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
@@ -30,6 +31,7 @@ function renderProjectSettings(client: TestClientOverrides, settings = defaultPr
     user: userEvent.setup(),
     store,
     root: rootFixture.root,
+    models: rootFixture.models,
     [Symbol.dispose]() {
       view.unmount();
       rootFixture[Symbol.dispose]();
@@ -251,12 +253,21 @@ describe("Project settings workflow", () => {
 
   it("saves the merge queue settings, always with a time limit, and hides them for merging outside Cake", async () => {
     const save = setProjectSettings();
-    using fixture = renderProjectSettings({ workspaces: { setProjectSettings: save } });
+    const setAutoMerge = vi.fn(async () => undefined);
+    using fixture = renderProjectSettings({
+      workspaces: { setProjectSettings: save },
+      managedWorktrees: { setAutoMerge },
+    });
     const field = (name: string) => screen.getByRole("textbox", { name });
     const submit = screen.getByRole("button", { name: "Save settings" });
     expect(field("Minutes to collect sessions")).toHaveProperty("value", "30");
     expect(field("Check time limit in minutes")).toHaveProperty("value", "60");
+    expect(screen.queryByRole("group", { name: "Start batches" })).toBeNull();
     await fixture.user.type(field("Check command"), "pnpm test");
+    // Auto-merge was off, so nothing starts by itself unless the user says so.
+    expect(screen.getByRole("radio", { name: "When I start it" })).toHaveProperty("checked", true);
+    expect(field("Minutes to collect sessions")).toHaveProperty("disabled", true);
+    await fixture.user.click(screen.getByRole("radio", { name: "Automatically" }));
     await fixture.user.clear(field("Minutes to collect sessions"));
     await fixture.user.type(field("Minutes to collect sessions"), "10");
     for (const invalid of ["0", "x"]) {
@@ -278,6 +289,46 @@ describe("Project settings workflow", () => {
       mergeBatchMinutes: 10,
       mergeCheckTimeoutSeconds: 900,
     });
+    expect(setAutoMerge).toHaveBeenCalledExactlyOnceWith(projectPath, true, expect.anything());
+    // The first batch already follows the settings that were saved with it.
+    expect(save.mock.invocationCallOrder[0]!).toBeLessThan(
+      setAutoMerge.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("lets only the user start batches before it saves a check command, and never touches Auto-merge without a queue", async () => {
+    const save = setProjectSettings();
+    const setAutoMerge = vi.fn(async () => undefined);
+    using fixture = renderProjectSettings({
+      workspaces: { setProjectSettings: save },
+      managedWorktrees: { setAutoMerge },
+    });
+    act(() =>
+      applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
+        operations: [],
+        autoMergeProjects: [{ projectPath, enabled: true, epoch: "1", status: "" }],
+      }),
+    );
+    const submitSettings = () =>
+      fixture.user.click(screen.getByRole("button", { name: "Save settings" }));
+    act(() => fixture.store.open(projectPath));
+    const command = screen.getByRole("textbox", { name: "Check command" });
+    await fixture.user.type(command, "pnpm test");
+    await fixture.user.click(screen.getByRole("radio", { name: "When I start it" }));
+    await fixture.user.clear(command);
+    await submitSettings();
+    await waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect(setAutoMerge).not.toHaveBeenCalled();
+
+    act(() => fixture.store.open(projectPath));
+    await fixture.user.type(screen.getByRole("textbox", { name: "Check command" }), "pnpm test");
+    await fixture.user.click(screen.getByRole("radio", { name: "When I start it" }));
+    await submitSettings();
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect(setAutoMerge).toHaveBeenCalledExactlyOnceWith(projectPath, false, expect.anything());
+    expect(setAutoMerge.mock.invocationCallOrder[0]!).toBeLessThan(
+      save.mock.invocationCallOrder[1]!,
+    );
   });
 
   it("saves who manages merges on its own, before the other settings, and only when it changed", async () => {
@@ -307,13 +358,17 @@ describe("Project settings workflow", () => {
       ],
     });
     using _root = rootFixture;
+    applyWorktreeOperationCatalogUpdate(rootFixture.models.worktreeOperations, {
+      operations: [],
+      autoMergeProjects: [{ projectPath, enabled: true, epoch: "1", status: "" }],
+    });
     const store = rootFixture.root.projectSettingsStore;
     const user = userEvent.setup();
     store.open(projectPath);
     render(<ProjectSettingsDialog store={store} />);
     const select = () => screen.getByRole("combobox", { name: "Merge manager" });
     expect([...select().querySelectorAll("option")].map((option) => option.textContent)).toEqual([
-      "None, use the timer",
+      "None",
       "Closed session",
       "Reviewer",
     ]);
@@ -352,7 +407,7 @@ describe("Project settings workflow", () => {
     expect(calls).toEqual(["settings", [projectPath, "reviewer"], "settings"]);
 
     act(() => store.open(projectPath));
-    await user.selectOptions(select(), "None, use the timer");
+    await user.selectOptions(select(), "None");
     expect(screen.getByRole("textbox", { name: "Minutes to collect sessions" })).toHaveProperty(
       "disabled",
       false,

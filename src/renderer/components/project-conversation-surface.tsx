@@ -13,6 +13,7 @@ import type { ProjectSessionStore } from "../stores/ProjectSessionStore";
 import { projectTranscriptBehaviorFor } from "../lib/project-transcript-behavior";
 import { projectComposerAccessory } from "./project-composer-accessory";
 import { ProjectComposerHeader } from "./project-composer-header";
+import { MergeQueueView } from "./merge-queue/merge-queue-view";
 import { ProjectPaneHeader } from "./project-pane-header";
 import { SessionForkStatus } from "./session-fork-status";
 import { CakeChatSessionStore } from "../stores/CakeChatSessionStore";
@@ -28,6 +29,7 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
 }) {
   const root = useStore(RootStore);
   const chatTitle = useChatTitle();
+  const mergeQueueProject = root.mergeQueueStore.shownProject;
   const store = root.projectWorkbenchStore;
   const projectOpen = store.projectOpenStore;
   const settings = root.settingsStore;
@@ -119,7 +121,9 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
           : projectChatProps(session)
       }
       wrapPane={(session, conversation) =>
-        session instanceof CakeChatSessionStore ? (
+        session instanceof CakeChatSessionStore && mergeQueueProject !== undefined ? (
+          <MergeQueueView projectPath={mergeQueueProject} header={chatTitle} />
+        ) : session instanceof CakeChatSessionStore ? (
           <div className="flex h-full min-h-0 min-w-0 flex-col">
             <ProjectTodoSelectionBar todos={session.todos} />
             <div className="min-h-0 flex-1">{conversation}</div>
