@@ -169,6 +169,10 @@ export const validationCommands = {
     priority: 2,
     steps: [["node", "scripts/measure-worktree-scale.mjs"]],
   },
+  "measure:state-writes": {
+    priority: 2,
+    steps: [["node", "scripts/measure-state-writes.mjs"]],
+  },
   "measure:backend-amplification": {
     priority: 2,
     steps: [["node", "scripts/measure-backend-amplification.mjs"]],

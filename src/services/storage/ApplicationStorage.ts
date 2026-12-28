@@ -30,13 +30,14 @@ import {
 import { CakePrompts } from "../../contracts/application/cake-prompt-data";
 import { makeModelPresetPrompts, type ModelPresetPrompts } from "./ModelPresetPrompts";
 import versionFivePromptDefaults from "./internal/application-v5-prompt-defaults.json" with { type: "json" };
-import { atomicWriteFile, type AtomicFileStage } from "./internal/atomicFile";
+import { makeJournaledDocument, type JournaledDocumentError } from "./internal/journaledDocument";
 import {
   ApplicationEncodeError,
   ApplicationWriteError,
 } from "../../contracts/storage/application-storage-errors";
 
-const APPLICATION_DOCUMENT_VERSION = 12;
+/** Version 13 has the data of version 12. A build that reads only the snapshot must refuse it. */
+const APPLICATION_DOCUMENT_VERSION = 13;
 export const APPLICATION_DOCUMENT_NAME = "application.json";
 
 class ApplicationReadError extends Schema.TaggedError<ApplicationReadError>()(
@@ -46,7 +47,7 @@ class ApplicationReadError extends Schema.TaggedError<ApplicationReadError>()(
 
 export class ApplicationMalformedDocumentError extends Schema.TaggedError<ApplicationMalformedDocumentError>()(
   "ApplicationMalformedDocumentError",
-  { reason: Schema.Literals(["json", "envelope"]), message: Schema.String },
+  { reason: Schema.Literals(["json", "envelope", "journal"]), message: Schema.String },
 ) {}
 
 export class ApplicationUnsupportedVersionError extends Schema.TaggedError<ApplicationUnsupportedVersionError>()(
@@ -460,8 +461,16 @@ function archiveRevisions(state: ApplicationStateValue, previous?: ReadonlyMap<s
   return revisions;
 }
 
-const writeError = (stage: AtomicFileStage, cause: unknown) =>
-  new ApplicationWriteError({ stage, message: messageOf(cause) });
+const writeError = (cause: unknown) =>
+  new ApplicationWriteError({ stage: "write", message: messageOf(cause) });
+const saveError = ({ stage, message }: JournaledDocumentError) =>
+  stage === "encode"
+    ? new ApplicationEncodeError({ message })
+    : new ApplicationWriteError({ stage: stage === "rename" ? "rename" : "write", message });
+const loadError = ({ stage, message }: JournaledDocumentError) =>
+  stage === "json" || stage === "journal"
+    ? new ApplicationMalformedDocumentError({ reason: stage, message })
+    : new ApplicationReadError({ message });
 
 export const makeApplicationStorageLive = (
   userDataDirectory: string,
@@ -483,22 +492,16 @@ export const makeApplicationStorageLive = (
         archiveError,
       );
 
-      const syncPath = Effect.fn("ApplicationStorage.syncPath")(
-        (target: string, flag: "r" | "r+") =>
-          Effect.scoped(
-            Effect.flatMap(fileSystem.open(target, { flag }), (handle) => handle.sync),
-          ).pipe(Effect.mapError((cause) => writeError("write", cause))),
-      );
-      // Node cannot open Windows directory handles with the flags needed for fsync.
-      const syncDirectory = () =>
-        process.platform === "win32" || archiveDatabase
-          ? Effect.void
-          : syncPath(userDataDirectory, "r");
-      const syncUnlocked = Effect.fn("ApplicationStorage.sync")(function* () {
-        if (archiveDatabase) return;
-        yield* syncPath(documentPath, "r+");
-        yield* syncDirectory();
+      // To-dos, labels and read state of every project are in this document, so an update saves only
+      // what changed. An isolated in-memory filesystem has no files to append to or sync.
+      const stored = makeJournaledDocument({
+        fileSystem,
+        path,
+        documentPath,
+        version: APPLICATION_DOCUMENT_VERSION,
+        journaled: !archiveDatabase,
       });
+      const syncUnlocked = () => stored.sync().pipe(Effect.mapError(saveError));
       const saveUnlocked = Effect.fn("ApplicationStorage.save")(function* (
         state: ApplicationStateValue,
         changes: readonly TodoArchiveChanges[],
@@ -507,11 +510,6 @@ export const makeApplicationStorageLive = (
         const data = yield* Schema.encodeEffect(ApplicationState)(state).pipe(
           Effect.mapError((cause) => new ApplicationEncodeError({ message: cause.message })),
         );
-        const content = yield* Effect.try({
-          try: () =>
-            `${JSON.stringify({ version: APPLICATION_DOCUMENT_VERSION, data }, null, 2)}\n`,
-          catch: (cause) => new ApplicationEncodeError({ message: messageOf(cause) }),
-        });
         const revisions = yield* Effect.try({
           try: () => archiveRevisions(state, base),
           catch: (cause) => new ApplicationEncodeError({ message: messageOf(cause) }),
@@ -524,61 +522,35 @@ export const makeApplicationStorageLive = (
         );
         const stage = yield* Effect.try({
           try: () => archive.plan(revisions, batches, base),
-          catch: (cause) => writeError("write", cause),
+          catch: writeError,
         });
         if (stage) {
           yield* fileSystem
             .makeDirectory(userDataDirectory, { recursive: true, mode: 0o700 })
-            .pipe(Effect.mapError((cause) => writeError("write", cause)));
+            .pipe(Effect.mapError(writeError));
           // A previous rename may not have reached disk (even across a process
           // restart). Confirm the selected generation before retiring any fallback.
           if (
             base.size ||
-            (yield* fileSystem
-              .exists(documentPath)
-              .pipe(Effect.mapError((cause) => writeError("write", cause))))
+            (yield* fileSystem.exists(documentPath).pipe(Effect.mapError(writeError)))
           )
             yield* syncUnlocked();
-          yield* Effect.try({ try: stage, catch: (cause) => writeError("write", cause) });
+          yield* Effect.try({ try: stage, catch: writeError });
         }
-        const sync = !archiveDatabase && (base.size > 0 || revisions.size > 0);
-        yield* atomicWriteFile(fileSystem, path, documentPath, content, writeError, {
-          sync,
-          onCommitted: () => {
-            archive.publish(revisions);
-            // Rename already committed. Returning a write failure would leave the
-            // application projection on the wrong side of that commit.
-            return sync
-              ? syncDirectory().pipe(
-                  Effect.catch((cause) =>
-                    Effect.logWarning(
-                      "Application committed but directory sync failed; durability unconfirmed",
-                      cause.message,
-                    ),
-                  ),
-                )
-              : Effect.void;
-          },
-        });
+        yield* stored
+          .write(data, {
+            sync: !archiveDatabase && (base.size > 0 || revisions.size > 0),
+            onCommitted: () => Effect.sync(() => archive.publish(revisions)),
+          })
+          .pipe(Effect.mapError(saveError));
       });
 
       const loadUnlocked = Effect.fn("ApplicationStorage.load")(function* () {
-        const exists = yield* fileSystem
-          .exists(documentPath)
-          .pipe(Effect.mapError((cause) => new ApplicationReadError({ message: cause.message })));
-        if (!exists) {
+        const parsed = yield* stored.read().pipe(Effect.mapError(loadError));
+        if (parsed === undefined) {
           archive.publish(new Map());
           return { state: defaultApplicationState(), source: "missing" as const };
         }
-
-        const text = yield* fileSystem
-          .readFileString(documentPath)
-          .pipe(Effect.mapError((cause) => new ApplicationReadError({ message: cause.message })));
-        const parsed: unknown = yield* Effect.try({
-          try: () => JSON.parse(text),
-          catch: (cause) =>
-            new ApplicationMalformedDocumentError({ reason: "json", message: messageOf(cause) }),
-        });
 
         const envelopeResult = yield* Effect.result(
           Schema.decodeUnknownEffect(StoredEnvelope)(parsed),
@@ -615,6 +587,8 @@ export const makeApplicationStorageLive = (
           });
 
         const changes: TodoArchiveChanges[] = [];
+        // From version 12 on, the document already refers to the archive.
+        const archived = version >= 12;
         while (version < APPLICATION_DOCUMENT_VERSION) {
           if (version === 0) {
             const legacy = yield* Schema.decodeUnknownEffect(LegacyApplicationState)(data).pipe(
@@ -717,6 +691,8 @@ export const makeApplicationStorageLive = (
               ),
             );
             data = migrateVersionEleven(previous, changes);
+          } else if (version === 12) {
+            // The data is the same. Saving it lets later changes be appended.
           } else
             return yield* new ApplicationMigrationError({
               fromVersion: version,
@@ -756,10 +732,10 @@ export const makeApplicationStorageLive = (
           try: () => archiveRevisions(state),
           catch: archiveError,
         });
-        if (!migrated)
+        if (archived)
           yield* Effect.try({ try: () => archive.verify(revisions), catch: archiveError });
         if (migrated || repaired)
-          yield* saveUnlocked(state, changes, migrated ? new Map() : revisions);
+          yield* saveUnlocked(state, changes, archived ? revisions : new Map());
         else archive.publish(revisions);
         return { state, source: migrated ? ("migrated" as const) : ("current" as const) };
       });

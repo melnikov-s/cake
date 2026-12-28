@@ -53,7 +53,7 @@ export const TODO_ARCHIVE_NAME = "todo-archive.sqlite";
 
 // application.json is the commit record. Each revision names a list incarnation (not a
 // reusable project path) and a generation. A SQLite commit prepares the next generation
-// without invalidating the old one. Either side of a failed/interrupted JSON replacement
+// without invalidating the old one. Either side of a failed/interrupted save of that file
 // is immediately readable, including after restart. Subsequent cleanup is gated by
 // syncing the selected application.json and its directory.
 const schema = `

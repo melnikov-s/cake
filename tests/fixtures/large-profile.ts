@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DOCUMENT_VERSION } from "../../src/services/storage/sessionFamilyDocumentCodec";
@@ -6,10 +7,11 @@ const sessionId = (index: number) => `10000000-0000-4000-8000-${String(index).pa
 const words = "Checked the change, ran the focused tests and recorded what remains open. ";
 
 /** A session-families document of about 9 MB: delivered reports, as a year of delegation leaves. */
-export const largeFamilyDocument = (reports = 2_000) =>
+export const largeFamilyDocument = (reports = 2_000, journal?: string) =>
   `${JSON.stringify(
     {
       version: DOCUMENT_VERSION,
+      ...(journal ? { journal } : null),
       data: {
         families: [],
         spawnedSessions: [],
@@ -60,5 +62,10 @@ export async function growWindowState(file: string, project: string, drafts = 80
   await writeFile(file, JSON.stringify(document));
 }
 
-export const writeLargeFamilies = (cakeHome: string) =>
-  writeFile(join(cakeHome, "state", "session-families.json"), largeFamilyDocument());
+/** As Cake leaves a document of this size: changes go to its journal. */
+export async function writeLargeFamilies(cakeHome: string) {
+  const state = join(cakeHome, "state");
+  const journal = randomUUID();
+  await writeFile(join(state, `session-families.${journal}.journal`), "");
+  await writeFile(join(state, "session-families.json"), largeFamilyDocument(undefined, journal));
+}

@@ -29,7 +29,7 @@ import {
   Effect,
   FileSystem,
   Layer,
-  Option,
+  type Option,
   Path,
   Schema,
   Semaphore,
@@ -40,8 +40,9 @@ import {
   type Stream,
   SubscriptionRef,
 } from "effect";
-import { atomicWriteFile, type AtomicFileStage } from "./internal/atomicFile";
+import { makeJournaledDocument } from "./internal/journaledDocument";
 import { timedStorageRead } from "./internal/timedStorageRead";
+import type { JsonValue } from "../../contracts/serialization/json-contract";
 import { SessionFamilyStorageError } from "../../contracts/storage/session-family-storage-errors";
 
 import type {
@@ -598,43 +599,29 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
       });
       const revision = yield* SubscriptionRef.make(0);
 
-      // Pending delivery and other workflows share this document. Decode it again
-      // only after the file changes; every atomic rewrite replaces the file's identity.
+      // Every record of every session is in this document, so an update saves only what changed.
+      const stored = makeJournaledDocument({
+        fileSystem,
+        path,
+        documentPath,
+        version: DOCUMENT_VERSION,
+      });
+      // Pending delivery and other workflows share this document. Decode it again only after a change.
       let decoded:
-        | {
-            readonly version: string;
-            readonly document: SessionFamilyDocument;
-            readonly text: string;
-          }
+        | { readonly source: JsonValue; readonly document: SessionFamilyDocument }
         | undefined;
       const loadUnlocked = Effect.fn("SessionFamilyStorage.loadUnlocked")(function* () {
-        if (
-          !(yield* fileSystem
-            .exists(documentPath)
-            .pipe(Effect.mapError((e) => storageError("load", e))))
-        ) {
-          decoded = undefined;
+        const source = yield* stored
+          .read()
+          .pipe(Effect.mapError((cause) => storageError("load", cause)));
+        if (source === undefined)
           return { families: [], turns: [], spawnedSessions: [] } satisfies SessionFamilyDocument;
-        }
-        const info = yield* fileSystem
-          .stat(documentPath)
-          .pipe(Effect.mapError((e) => storageError("load", e)));
-        const version = [
-          Option.getOrUndefined(info.ino),
-          info.size,
-          Option.getOrUndefined(info.mtime)?.getTime(),
-        ].join(":");
-        if (decoded?.version === version) return decoded.document;
-        const text = yield* fileSystem
-          .readFileString(documentPath)
-          .pipe(Effect.mapError((e) => storageError("load", e)));
-        const document = yield* decodeSessionFamilyDocument(text);
-        decoded = { version, document, text };
+        if (decoded?.source === source) return decoded.document;
+        const document = yield* decodeSessionFamilyDocument(source);
+        decoded = { source, document };
         return document;
       });
 
-      const writeError = (stage: AtomicFileStage, cause: unknown) =>
-        storageError(`save:${stage}`, cause);
       const saveUnlocked = Effect.fn("SessionFamilyStorage.saveUnlocked")(function* (
         document: SessionFamilyDocument,
       ) {
@@ -645,12 +632,12 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         const data = yield* Schema.encodeEffect(SessionFamilyDocument)(validated).pipe(
           Effect.mapError((cause) => storageError("save", cause)),
         );
-        const content = `${JSON.stringify({ version: DOCUMENT_VERSION, data })}\n`;
-        // Many updates rebuild the document without changing a record.
-        if (content === decoded?.text) return;
-        decoded = undefined;
-        yield* atomicWriteFile(fileSystem, path, documentPath, content, writeError);
-        yield* SubscriptionRef.update(revision, (value) => value + 1);
+        // Many updates rebuild the document without changing a record. Those write nothing.
+        yield* stored
+          .write(data, {
+            onCommitted: () => SubscriptionRef.update(revision, (value) => value + 1),
+          })
+          .pipe(Effect.mapError((cause) => storageError(`save:${cause.stage}`, cause)));
       });
 
       const list = Effect.fn("SessionFamilyStorage.list")(() =>

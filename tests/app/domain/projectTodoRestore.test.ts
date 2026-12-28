@@ -106,32 +106,29 @@ const fixture = Effect.fn("Restore.fixture")(function* (
     cakeChatTodos: { ...emptyProjectTodos(), items: cake },
   };
   yield* fs.writeFileString(file, JSON.stringify({ version: 11, data: initial }));
-  const faults = { failRename: false, failSync: false, afterTransition: false, writes: 0 };
+  const faults = { failSave: false, failSync: false, afterTransition: false, writes: 0 };
+  const denied = (method: string) =>
+    PlatformError.systemError({ _tag: "PermissionDenied", module: "RestoreTest", method });
+  const save = Effect.suspend(() => {
+    if (faults.failSave) return Effect.fail(denied("save"));
+    faults.writes++;
+    return Effect.void;
+  });
   const archive = makeApplicationStorageLive(dir, `${dir}/prompts`).pipe(
     Layer.provide(
       Layer.succeed(FileSystem.FileSystem, {
         ...fs,
         open: (target, options) =>
-          target === file && options?.flag === "r+" && faults.failSync
-            ? Effect.fail(
-                PlatformError.systemError({
-                  _tag: "PermissionDenied",
-                  module: "RestoreTest",
-                  method: "sync",
-                }),
-              )
-            : fs.open(target, options),
+          Effect.gen(function* () {
+            if (target === file && options?.flag === "r+" && faults.failSync)
+              return yield* denied("sync");
+            // A large list is saved by adding the change to a journal.
+            if (options?.flag === "a") yield* save;
+            return yield* fs.open(target, options);
+          }),
         rename: (source, target) =>
           Effect.gen(function* () {
-            if (target === file) {
-              if (faults.failRename)
-                return yield* PlatformError.systemError({
-                  _tag: "PermissionDenied",
-                  module: "RestoreTest",
-                  method: "rename",
-                });
-              faults.writes++;
-            }
+            if (target === file) yield* save;
             yield* fs.rename(source, target);
           }),
       }),
@@ -197,7 +194,7 @@ const fixture = Effect.fn("Restore.fixture")(function* (
         Effect.sync(() => ({ version: 1 as const, directories: { [directory]: [...resolved] } })),
       restoreProject: (id) =>
         Effect.sync(() => {
-          if (resolved.delete(id)) faults.failRename = faults.afterTransition;
+          if (resolved.delete(id)) faults.failSave = faults.afterTransition;
           return undefined;
         }),
     }),
@@ -217,7 +214,7 @@ const fixture = Effect.fn("Restore.fixture")(function* (
       list: () => Effect.succeed([discussion]),
       setResolved: (record, done) =>
         Effect.sync(() => {
-          faults.failRename = faults.afterTransition;
+          faults.failSave = faults.afterTransition;
           discussion = { ...record, status: done ? "resolved" : "open" };
           return discussion;
         }),
@@ -349,12 +346,12 @@ it.effect(
       for (const i of restored.keys()) f.present.add(`active-${i}`);
       yield* f.run(
         Effect.gen(function* () {
-          f.faults.failRename = true;
+          f.faults.failSave = true;
           yield* snoozes.initialize();
           expect((yield* todos.list(project)).items).toHaveLength(0);
         }),
       );
-      f.faults.failRename = false;
+      f.faults.failSave = false;
       f.reads.length = 0;
       yield* f.run(
         Effect.gen(function* () {
@@ -392,11 +389,11 @@ it.effect("two failed migration renames do not multiply the 965 archived rows or
       ...active(35),
       ...Array.from({ length: 965 }, (_, i) => work(i, work(i).id)),
     ]);
-    f.faults.failRename = true;
+    f.faults.failSave = true;
     for (let attempt = 0; attempt < 2; attempt++) {
       expect((yield* f.run(Effect.void).pipe(Effect.flip))._tag).toBe("ApplicationWriteError");
     }
-    f.faults.failRename = false;
+    f.faults.failSave = false;
     expect((yield* f.run(todos.list(project))).items).toHaveLength(35);
     const db = new DatabaseSync(f.database, { readOnly: true });
     try {
@@ -435,7 +432,7 @@ it.effect(
 );
 
 it.effect.each([session, root])(
-  "recovers %s restore after the notification rename fails, including global family descendants",
+  "recovers %s restore after saving the notification fails, including global family descendants",
   (id) =>
     Effect.gen(function* () {
       const f = yield* fixture(
@@ -450,9 +447,9 @@ it.effect.each([session, root])(
       const failure = yield* f
         .run(sessions.restore({ sessionId: id, workingDirectory: project }))
         .pipe(Effect.flip);
-      expect(failure.message).toContain("rename");
+      expect(failure.message).toContain("save");
       expect(f.resolved.has(id)).toBe(false);
-      f.faults.failRename = false;
+      f.faults.failSave = false;
       yield* f.run(
         Effect.gen(function* () {
           expect((yield* controls.list(project, {})).total).toBe(36);
@@ -483,7 +480,7 @@ it.effect(
         )
         .pipe(Effect.flip);
       expect(f.status()).toBe("open");
-      f.faults.failRename = false;
+      f.faults.failSave = false;
       yield* f.run(
         Effect.gen(function* () {
           yield* snoozes.initialize();

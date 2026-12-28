@@ -17,6 +17,8 @@ import {
   validateCatalog,
   type DecodedBlob,
 } from "./artifactStorageCodec";
+import { makeJournaledDocument } from "./internal/journaledDocument";
+import { DOCUMENT_VERSION } from "./sessionFamilyDocumentCodec";
 
 const LegacyMetadata = Schema.Struct({
   protocol: Schema.Literal("cake.artifact/v1"),
@@ -81,8 +83,15 @@ export const makeLegacyArtifactMigration = ({
   const blobPath = (value: string) => path.join(blobDirectory, `${value}.json`);
   const readLegacySessionProvenance = Effect.fn("ArtifactStorage.readLegacySessionProvenance")(
     function* () {
-      const familyPath = path.join(path.dirname(root), "session-families.json");
-      if (!(yield* fileSystem.exists(familyPath).pipe(Effect.orElseSucceed(() => false))))
+      const stored = yield* makeJournaledDocument({
+        fileSystem,
+        path,
+        documentPath: path.join(path.dirname(root), "session-families.json"),
+        version: DOCUMENT_VERSION,
+      })
+        .read()
+        .pipe(Effect.mapError((cause) => storageError("migrate", cause)));
+      if (stored === undefined)
         return {
           sessionIds: new Set<string>(),
           parentBySessionId: new Map<string, string>(),
@@ -104,8 +113,7 @@ export const makeLegacyArtifactMigration = ({
           ),
         }),
       });
-      const decoded = yield* readText("migrate", familyPath).pipe(
-        Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(schema))),
+      const decoded = yield* Schema.decodeUnknownEffect(schema)(stored).pipe(
         Effect.mapError((cause) => storageError("migrate", cause)),
       );
       const sessionIds = new Set<string>();

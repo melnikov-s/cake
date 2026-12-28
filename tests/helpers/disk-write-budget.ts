@@ -8,11 +8,11 @@ export interface DiskWriteBudget {
 }
 
 /**
- * TEMPORARY: a real change to either file still rewrites all of it, unsent drafts and delivered
- * reports included. Remove an entry once its file is stored in parts. Idle checks pass no
- * exceptions, because neither file may be written when nothing changed.
+ * TEMPORARY: a real change to this file still rewrites all of it, unsent drafts included. Remove it
+ * once the file is stored in parts. Idle checks pass no exceptions, because it may not be written
+ * when nothing changed.
  */
-const temporaryExceptions = ["window-state.json", "session-families.json"];
+const temporaryExceptions = ["window-state.json"];
 
 const isException = ({ file }: DiskWriteFile, exceptions: readonly string[]) =>
   exceptions.some((name) => file.endsWith(`/${name}`));

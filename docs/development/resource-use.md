@@ -191,9 +191,26 @@ the log and Settings.
 | `tests/electron/resource-use.smoke.spec.ts`   | `pnpm test:electron:run` | The whole app with a 7 MB window state too: idle for 65 seconds, switching, typing, sending                |
 
 Budgets are in the tests. `temporaryExceptions` in `tests/helpers/disk-write-budget.ts` lists
-`window-state.json` and `session-families.json`, because a real change still rewrites the whole
-file. The idle checks allow no exceptions. Remove an entry when its file is stored in parts; do
-not add one to make a new writer pass.
+`window-state.json`, because a real change still rewrites the whole file. The idle checks allow no
+exceptions. Remove the entry when the file is stored in parts; do not add one to make a new writer
+pass.
+
+### Session records and application state
+
+On December 28, 2026, a day of real use wrote 24 GB: 15.8 GB to `session-families.json` in 1,987
+writes and 3.9 GB to `application.json` in 1,114. Each change rewrote the whole file, and
+`application.json` was rewritten even when nothing had changed. Now a change is
+[appended to a journal](../architecture/cake-storage.md#large-documents), which has its own line in
+the reading, such as `state/session-families.*.journal`.
+
+`pnpm measure:state-writes [--baseline-ref REV] [--scale DAYS]` repeats the same number of updates
+on generated files of the same size, through the real stores. Measured on an Apple silicon Mac, with
+the one conversion of each file on the first day included:
+
+RESULTS
+
+macOS counts more than Cake does, because each synced append also writes a full block and file system
+metadata: about 15 KB.
 
 ## Add a resource
 

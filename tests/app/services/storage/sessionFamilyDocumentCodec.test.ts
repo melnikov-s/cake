@@ -77,9 +77,10 @@ describe("session family persisted codec", () => {
     "migrates v%i membership and obligations to a current roundtrip",
     (version) =>
       Effect.gen(function* () {
-        const document = yield* decodeSessionFamilyDocument(
-          JSON.stringify({ version, data: persistedData(version) }),
-        );
+        const document = yield* decodeSessionFamilyDocument({
+          version,
+          data: persistedData(version),
+        });
         expect(document.families[0]?.children[0]).toEqual(
           version <= 2
             ? {
@@ -111,9 +112,10 @@ describe("session family persisted codec", () => {
               ],
         );
         const encoded = yield* Schema.encodeEffect(SessionFamilyDocument)(document);
-        const reopened = yield* decodeSessionFamilyDocument(
-          JSON.stringify({ version: DOCUMENT_VERSION, data: encoded }),
-        );
+        const reopened = yield* decodeSessionFamilyDocument({
+          version: DOCUMENT_VERSION,
+          data: encoded,
+        });
         expect(reopened).toEqual(document);
       }),
   );
@@ -123,15 +125,13 @@ describe("session family persisted codec", () => {
     (version) =>
       Effect.gen(function* () {
         const data = persistedData(version);
-        const document = yield* decodeSessionFamilyDocument(
-          JSON.stringify({
-            version,
-            data: {
-              ...data,
-              turns: [...data.turns, { ...turn, turnId: "quiet", expectsResponse: false }],
-            },
-          }),
-        );
+        const document = yield* decodeSessionFamilyDocument({
+          version,
+          data: {
+            ...data,
+            turns: [...data.turns, { ...turn, turnId: "quiet", expectsResponse: false }],
+          },
+        });
         expect(document.turns.map((item) => item.turnId)).toEqual(["turn"]);
       }),
   );
@@ -148,12 +148,10 @@ describe("session family persisted codec", () => {
     },
   ])("rejects invalid current family membership: $message", ({ children, message }) =>
     Effect.gen(function* () {
-      const error = yield* decodeSessionFamilyDocument(
-        JSON.stringify({
-          version: DOCUMENT_VERSION,
-          data: { families: [{ ...family, children }], turns: [], spawnedSessions: [] },
-        }),
-      ).pipe(Effect.flip);
+      const error = yield* decodeSessionFamilyDocument({
+        version: DOCUMENT_VERSION,
+        data: { families: [{ ...family, children }], turns: [], spawnedSessions: [] },
+      }).pipe(Effect.flip);
       expect(error.operation).toBe("load");
       expect(error.message).toContain(message);
     }),
@@ -161,11 +159,8 @@ describe("session family persisted codec", () => {
 
   it.effect("rejects malformed and future documents as typed load failures", () =>
     Effect.gen(function* () {
-      for (const text of [
-        "not JSON",
-        JSON.stringify({ version: DOCUMENT_VERSION + 1, data: {} }),
-      ]) {
-        const error = yield* decodeSessionFamilyDocument(text).pipe(Effect.flip);
+      for (const stored of ["no envelope", { version: DOCUMENT_VERSION + 1, data: {} }]) {
+        const error = yield* decodeSessionFamilyDocument(stored).pipe(Effect.flip);
         expect(error._tag).toBe("SessionFamilyStorageError");
         expect(error.operation).toBe("load");
       }

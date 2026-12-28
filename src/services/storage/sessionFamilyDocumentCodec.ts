@@ -3,6 +3,7 @@ import {
   type ResultDelivery,
   migrateResultDelivery,
 } from "../../contracts/conversations/result-delivery";
+import type { JsonValue } from "../../contracts/serialization/json-contract";
 import { SessionFamilyStorageError } from "../../contracts/storage/session-family-storage-errors";
 import {
   SessionFamily,
@@ -12,7 +13,8 @@ import {
   SessionFamilyDocument,
 } from "../../contracts/session-families/session-family-document";
 
-export const DOCUMENT_VERSION = 13;
+/** Version 14 has the data of version 13. A build that reads only the snapshot must refuse it. */
+export const DOCUMENT_VERSION = 14;
 const LegacyDelivery = {
   continuation: Schema.optionalKey(Schema.Literals(["none", "resume"])),
   reportPolicy: Schema.optionalKey(Schema.Literals(["digest", "interrupt"])),
@@ -107,15 +109,11 @@ export const validateDocument = (document: SessionFamilyDocument): SessionFamily
 };
 
 export const decodeSessionFamilyDocument = Effect.fn("SessionFamilyStorage.decodeDocument")(
-  function* (text: string) {
-    const parsed: unknown = yield* Effect.try({
-      try: () => JSON.parse(text),
-      catch: (cause) => storageError("load", cause),
-    });
-    const envelope = yield* Schema.decodeUnknownEffect(StoredEnvelope)(parsed).pipe(
+  function* (stored: JsonValue) {
+    const envelope = yield* Schema.decodeUnknownEffect(StoredEnvelope)(stored).pipe(
       Effect.mapError((cause) => storageError("load", cause)),
     );
-    if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, DOCUMENT_VERSION].includes(envelope.version))
+    if (envelope.version < 1 || envelope.version > DOCUMENT_VERSION)
       return yield* storageError(
         "load",
         `Unsupported session family document version ${envelope.version}`,

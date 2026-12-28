@@ -371,7 +371,7 @@ cross-session message.
   user text; the transcript shows only Cake context pills.
 - Waiting never moves the saved `dueAt`: every pass checks a waiting recipient again without
   writing. A delivery that fails is retried after a minute, and that time stays in memory. One
-  waiting batch must not rewrite `session-families.json`, which holds every session's records.
+  waiting batch must not write to `session-families.json` or its journal again and again.
 - The admission `turnId` is recorded before submission. After a restart, an existing Pi input
   receipt settles exactly the notices marked with that turn and the journaled digest receipts;
   otherwise the batch is rebuilt. Items arriving during an in-flight batch open the next batch.

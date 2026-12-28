@@ -192,8 +192,8 @@ it.effect(
       const revision = state.projects[0]?.todos?.archiveRevision;
       assert.ok(revision);
       events.length = 0;
-      // An intent-only commit still replaces the file containing the archive selector.
-      yield* storage.save(state);
+      // A commit without archive changes still replaces the file containing the archive selector.
+      yield* storage.save({ ...state, globalCustomInstructions: "Changed" });
       assert.deepEqual(events, ["temporary", "rename", "directory"]);
       events.length = 0;
       faults.failSyncAfterRename = true;

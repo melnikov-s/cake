@@ -19,6 +19,7 @@ filtering for shared custom directories. Tests must explicitly isolate both home
 ~/.cake/
 ├── state/
 │   ├── application.json
+│   ├── application.<id>.journal    # Changes since application.json was written; see Large documents
 │   ├── builtin-integrations.json   # IDs of built-in integrations the user turned on
 │   ├── todo-archive.sqlite         # ApplicationStorage; completed to-dos
 │   ├── delivered-messages.sqlite   # DeliveredMessages; IDs of messages Cake took in, no text
@@ -27,6 +28,7 @@ filtering for shared custom directories. Tests must explicitly isolate both home
 │   ├── worktrees.json
 │   ├── session-metadata/
 │   ├── session-families.json
+│   ├── session-families.<id>.journal
 │   ├── disk-writes.json           # Counts per file for the last day; no contents
 │   ├── recovery-intents/
 │   ├── session-bindings/          # Which integration owns each custom session, and its title
@@ -479,9 +481,47 @@ Versioned files are the default. Introduce a database only when a concrete
 capability needs cross-record queries, multi-entity transactions, indexing,
 high write concurrency, or scale that files cannot support.
 
+### Large documents
+
+`application.json` and `session-families.json` hold the records of every project and session and
+change thousands of times a day. Above 32 KB, `internal/journaledDocument.ts` stores such a document
+as a snapshot and a journal:
+
+```text
+session-families.json            {"version": 14, "journal": "<id>", "data": …}
+session-families.<id>.journal    <checksum> <patch>     one line for each update
+```
+
+Loading applies the journal to the snapshot. A save compares the new data with what is stored,
+appends the difference and syncs it. A save without a difference writes nothing. Once the journal is
+as large as its snapshot (at least 1 MB), the next save replaces both. A smaller document has no
+journal and is replaced as a whole, which costs the drive about as much as a synced append.
+
+| Situation                                              | Result                                                                                |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| Crash during an append                                 | The unfinished last line is dropped and logged. Everything before it is kept          |
+| Failed append                                          | The save fails and its bytes are removed, so a restart does not find them             |
+| Crash while the snapshot is replaced                   | The old snapshot still names the old journal. A new one starts with an unused journal |
+| Directory sync fails after a snapshot was replaced     | The old journal is kept, in case the rename is lost                                   |
+| The filesystem cannot sync directories                 | The document is saved as a whole each time                                            |
+| Damage before the last line, or a missing journal      | Loading fails. Cake never continues with older data                                   |
+| Another program replaced a file while Cake was running | Session records are read again. Application state is saved as a whole                 |
+
+A checksum covers the snapshot and all earlier lines, so a line fits only its own history. Each
+patch is applied to the stored data and compared with the new data before it is appended. If they
+differ, the document is saved as a whole instead.
+
+If both an append and the removal of its bytes fail, Cake continues with the older data and tries
+the removal again before the next save. Exiting before that succeeds can leave the failed change in
+place.
+
+One process owns these files. Do not edit a snapshot that names a journal: remove `journal` as well,
+and with it every change saved since. Application version 13 and session family version 14 have the
+data of the versions before them. The number changed because an older build would ignore the journal.
+
 ### Completed to-dos
 
-Application document version 12 keeps the open items of each Project and global
+From version 12 on, the application document keeps the open items of each Project and global
 Cake Chat in `application.json`. The 1,000-item limit applies to open work,
 including snoozed items. Completion moves the item to `todo-archive.sqlite`
 without a retention limit. Reopening moves it back. Indexed ID, session and
@@ -509,7 +549,7 @@ and is not consulted by ordinary list or search requests.
 
 The application document's per-list
 `archiveRevision` selects a committed SQLite generation. During an edit the old
-generation remains readable until the atomic document replacement selects the
+generation remains readable until the saved document selects the
 new one. On restart an absent database or missing referenced revision is an
 error, not an empty archive. A Project removed and later registered at the same
 path does not inherit the old list.
@@ -535,7 +575,7 @@ Node does not expose the directory sync needed here on Windows. There the file
 sync and process-crash recovery apply, not a power-loss guarantee for rename.
 
 Back up and restore the state directory **as a unit with the backend stopped**.
-Do not restore just the JSON file, pair it with a database from another point
+Do not restore just the JSON file, pair it with a database or journal from another point
 in time, or use an older Cake build with the new document.
 
 ## Workflow recovery boundaries
