@@ -15,6 +15,7 @@ export interface SidebarSessionItemProps extends Omit<
   SessionListItemProps,
   | "integration"
   | "activityTime"
+  | "backgroundJobs"
   | "labelIds"
   | "availableLabels"
   | "renameInput"
@@ -93,6 +94,7 @@ export const SidebarSessionItem = observer(function SidebarSessionItem({
       onResolve={management ? row.onResolve : undefined}
       onSetLabels={management ? row.onSetLabels : undefined}
       associated={store.isSessionAssociatedWithFocusedTodos(session.sessionId)}
+      backgroundJobs={sessionMetadata?.backgroundJobs(session.sessionId)}
       activityTime={store.sessionActivityTime(session.modifiedAt)}
       childrenWorking={
         isActiveSessionActivity(activity) &&

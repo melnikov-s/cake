@@ -54,6 +54,7 @@ const signalFor = Effect.fn("ProjectSessions.signalFor")(function* (
     workingDirectory: location.workingDirectory,
     running: status?.streaming ?? false,
     ...(status?.waitingForBackground ? { waitingForBackground: true } : null),
+    ...(status?.backgroundJobs ? { backgroundJobs: status.backgroundJobs } : null),
     ...(status?.workingStartedAt !== undefined
       ? { workingStartedAt: status.workingStartedAt }
       : null),

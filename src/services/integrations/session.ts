@@ -31,6 +31,11 @@ import type {
 import { artifactPointerSchema } from "../../contracts/artifacts/artifact-contract";
 import { readSessionWebUrl } from "../../contracts/integrations/session-web-url";
 import type {
+  BackgroundJob,
+  BackgroundOutputTimes,
+} from "../../contracts/conversations/background-work";
+import { backgroundJobs, plainOutput } from "./background-jobs";
+import type {
   CakeIntegration,
   IntegrationEvent,
   IntegrationObservation,
@@ -234,6 +239,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   /** Every live report enters here, before it waits in the event queue. */
   const receive = (event: IntegrationObservation) => {
     if (closed) return;
+    // A server prints for as long as it runs, so output alone must not count as progress.
+    if (event.type === "background-output") return void Queue.offerUnsafe(events, event);
     lastEventAt = clock.currentTimeMillisUnsafe();
     if (event.type === "progress") return;
     if (event.type === "plan-limit") {
@@ -288,6 +295,10 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   let executingIds: readonly string[] = [];
   let backgroundWork = false;
   let backgroundCommand = false;
+  let jobs: readonly BackgroundJob[] | undefined;
+  /** The jobs that the session list was last told about. */
+  let announcedJobs = "[]";
+  let outputTimes: BackgroundOutputTimes = {};
   /**
    * Keeps the session open without a window while `busy`, because closing it ends its agent's
    * program and everything that runs in it. An agent may go on just after it said that it is done,
@@ -466,6 +477,10 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     status = { ...status, streaming: value.streaming, pending: active().length > 0 };
     backgroundWork = value.backgroundWork === true;
     backgroundCommand = value.backgroundCommand === true;
+    jobs = backgroundJobs(value, jobs, clock.currentTimeMillisUnsafe());
+    outputTimes = Object.fromEntries(
+      Object.entries(outputTimes).filter(([jobId]) => jobs?.some(({ id }) => id === jobId)),
+    );
     noteWork();
     return value;
   };
@@ -843,7 +858,11 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     queuedLanes = (queued ?? []).map((item) => item.delivery).join(" ");
     runningTurns.queue(queuedIds);
     noteWork();
-    const projected = lost ? withLostBackground(project(value, queued)) : project(value, queued);
+    const current = {
+      ...project(value, queued),
+      ...(Object.keys(outputTimes).length ? { backgroundOutput: outputTimes } : null),
+    };
+    const projected = lost ? withLostBackground(current) : current;
     if (cards?.issue === undefined) return projected;
     warnAfter ??= projected.parts.findLast((part) => !("queuedInput" in part))?.id;
     return withCardWarning(projected, cards.issue, warnAfter);
@@ -947,7 +966,10 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         hydrate(event.snapshot);
         yield* captureDialogue(event.snapshot);
         // Work can end without a settlement, when an unread message goes back to the queue.
-        if (switched && (!snapshot.streaming || held.size)) yield* activity;
+        const nowJobs = JSON.stringify(jobs);
+        const otherJobs = nowJobs !== announcedJobs;
+        announcedJobs = nowJobs;
+        if (otherJobs || (switched && (!snapshot.streaming || held.size))) yield* activity;
         // A Cake-submitted turn records metadata once, when it settles.
         const external = !event.snapshot.streaming && active().length === 0;
         yield* PubSub.publish(updates, {
@@ -993,6 +1015,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             streaming: value.streaming,
             backgroundWork,
             backgroundCommand,
+            ...(jobs ? { backgroundJobs: jobs } : null),
           });
           yield* PubSub.publish(lifecycle, {
             _tag: "StreamingChanged",
@@ -1029,6 +1052,16 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         if (!answering()) yield* settleHeld();
         // A message that still goes out wakes the agent, and its turn has an outcome of its own.
         if (!turns.size || (yield* run("queue", readPause)).holds) yield* loseBackground();
+        return;
+      }
+      case "background-output": {
+        const { jobId, at } = event;
+        if (!jobs?.some(({ id }) => id === jobId) || !Number.isFinite(at)) return;
+        outputTimes = { ...outputTimes, [jobId]: at };
+        yield* PubSub.publish(updates, {
+          _tag: "Event",
+          event: { type: "background-output", sessionId, jobId, at },
+        });
         return;
       }
       case "disconnected": {
@@ -1771,6 +1804,16 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       const agents = workingUnasked();
       return agents || backgroundCommand ? { agents, commands: backgroundCommand } : undefined;
     },
+    backgroundJobOutput: Effect.fn("Integrations.backgroundJobOutput")(function* (jobId: string) {
+      const { backgroundJobOutput: read } = session;
+      if (!read || !jobs?.some(({ id, hasOutput }) => id === jobId && hasOutput))
+        return yield* new SessionRuntimeError({
+          operation: "backgroundJobOutput",
+          message: "This session has no running job with output that Cake can read",
+        });
+      const { text } = yield* run("backgroundJobOutput", () => read.call(session, jobId));
+      return { text: plainOutput(text) };
+    }),
     profile: options.profile._tag,
     reviewChat: options.profile._tag === "DiscussionSession" && runtime.reportOnly === true,
     snapshot,
@@ -1973,8 +2016,11 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       }),
     assertIdleForResolution,
     withdrawForResolution,
-    status: () =>
-      held.size && !status.streaming ? { ...status, waitingForBackground: true } : status,
+    status: (): CakeSessionRuntimeStatus => ({
+      ...status,
+      ...(held.size && !status.streaming ? { waitingForBackground: true } : null),
+      ...(jobs?.length ? { backgroundJobs: jobs } : null),
+    }),
     /** What the integration last reported, if it did. */
     contextMetadata: () => contextMetadata,
     active,

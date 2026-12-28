@@ -17,6 +17,7 @@ export class SessionSummary extends Model {
   unread = false;
   running = false;
   waitingForBackground: boolean | undefined;
+  backgroundJobs: ProjectSessionSummary["backgroundJobs"];
   workingStartedAt: number | undefined;
   recoveryIssue: string | undefined;
   latestTurnOutcome: ProjectSessionSummary["latestTurnOutcome"];

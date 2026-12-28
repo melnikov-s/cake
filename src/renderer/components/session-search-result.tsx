@@ -40,6 +40,7 @@ export const SessionSearchResult = observer(function SessionSearchResult({
       resolved={session.resolved}
       managedWorktree={sidebar.managedWorktree(session.workingDirectory)}
       activity={sidebar.sessionListStore.sessionActivityForDisplay(session)}
+      backgroundJobs={sessionMetadata.backgroundJobs(session.sessionId)}
       activityTime={sidebar.sessionActivityTime(session.modifiedAt)}
       labels={sessionMetadata.sessionLabels(session.sessionId)}
       avatarSeed={session.sessionId}

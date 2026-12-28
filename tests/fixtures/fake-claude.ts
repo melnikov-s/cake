@@ -1187,6 +1187,39 @@ function reportTask(type: string, status: string, ...left: string[]) {
   });
   backgroundTasks(...left);
 }
+/**
+ * The turn ends while exactly these commands go on. Each new one gets the file for its output,
+ * which the test writes. `file` is another one that it names instead.
+ */
+async function leaveJobs(jobs: readonly { id: string; description: string; file?: string }[]) {
+  const directory = join(realpathSync(process.env.CLAUDE_CONFIG_DIR ?? ""), "jobs", sessionId);
+  mkdirSync(join(directory, "tasks"), { recursive: true });
+  send({
+    type: "system",
+    subtype: "background_tasks_changed",
+    uuid: randomUUID(),
+    session_id: sessionId,
+    tasks: jobs.map(({ id, description }) => ({
+      task_id: id,
+      task_type: "local_bash",
+      description,
+    })),
+  });
+  for (const { id, description, file } of jobs) {
+    const own = join(directory, "tasks", `${id}.output`);
+    if (existsSync(own)) continue;
+    appendFileSync(own, "");
+    const input = { command: id, description, run_in_background: true };
+    const output = file ?? own;
+    await tool("Bash", input, `Command running in background with ID: ${id}.`, {
+      stdout: "",
+      stderr: "",
+      backgroundTaskId: id,
+      backgroundOutputPath: output,
+    });
+  }
+  await say(text("Left them running."));
+}
 /** Really runs the command, in the shell that Claude Code 2.1.358 would take. */
 async function runInShell({ command, background }: Fields) {
   const { spawn } = await import("node:child_process");
@@ -1526,6 +1559,8 @@ async function run(message: Fields) {
       await say(text(answer.content.map((block: Fields) => block.text ?? "").join("")));
     } else if (current.text.startsWith("Use the skill "))
       await useSkill(current.text.slice("Use the skill ".length));
+    else if (current.text.startsWith("Leave jobs "))
+      await leaveJobs(JSON.parse(current.text.slice("Leave jobs ".length)));
     else if (current.text.startsWith("Run in the shell "))
       await runInShell(JSON.parse(current.text.slice("Run in the shell ".length)));
     else await say(text(images ? `Saw ${images} image` : `Echo: ${current.text}`));

@@ -30,6 +30,7 @@ import { sharedRunOf } from "../../contracts/conversations/shared-run";
 import { imageInputUnsupportedMessage } from "../../contracts/models/model-input";
 import { HostConnectionContext } from "./context/HostConnectionContext";
 import { SessionMetadataContext } from "./context/SessionMetadataContext";
+import { isBackgroundActivity } from "../lib/session-activity";
 import type { SubmitProblem } from "./SubmitProblem";
 
 type ComposerCapabilities = Omit<
@@ -173,7 +174,9 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
   }
 
   private get waitsForBackground() {
-    return SessionMetadataContext.consume(this)?.sessionActivity(this.sessionId) === "background";
+    return isBackgroundActivity(
+      SessionMetadataContext.consume(this)?.sessionActivity(this.sessionId),
+    );
   }
 
   private get composerOperationOwner() {

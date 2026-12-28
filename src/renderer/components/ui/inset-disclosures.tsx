@@ -35,7 +35,10 @@ export interface InsetDisclosureSection {
   /** A fresh set requests one reveal of the matching data-inset-item rows. */
   arrivals?: ReadonlySet<string>;
   onOpen?(): void;
-  renderContent(collapse: () => void): ReactNode;
+  /** Runs from the strip instead of opening a sheet, for items that have their place elsewhere. */
+  onActivate?(): void;
+  /** What the sheet shows. */
+  renderContent?(collapse: () => void): ReactNode;
   /**
    * Shows the first of its items on a line of its own below the strip. `list` is the count that
    * opens the sheet with all of them; a single item has none.
@@ -43,7 +46,8 @@ export interface InsetDisclosureSection {
   renderLine?(list: ReactNode): ReactNode;
 }
 
-const hasSheet = (section: InsetDisclosureSection) => !section.renderLine || section.count > 1;
+const hasSheet = (section: InsetDisclosureSection) =>
+  !section.onActivate && (!section.renderLine || section.count > 1);
 
 /**
  * Closes an open sheet on a finished click or tap outside it, without touching the event or focus.
@@ -170,10 +174,11 @@ export function InsetDisclosures({
         )}
         aria-label={section.accessibleLabel}
         aria-description={section.accessibleDescription}
-        aria-expanded={open}
-        aria-controls={`${prefix}-${section.id}-panel`}
-        onPointerDownCapture={markInside}
+        aria-expanded={section.onActivate ? undefined : open}
+        aria-controls={section.onActivate ? undefined : `${prefix}-${section.id}-panel`}
+        onPointerDownCapture={section.onActivate ? undefined : markInside}
         onClick={() => {
+          if (section.onActivate) return section.onActivate();
           if (!open) section.onOpen?.();
           setOpenId(open ? null : section.id);
         }}
@@ -280,7 +285,7 @@ export function InsetDisclosures({
                     </IconButton>
                   </div>
                 </div>
-                <div className="p-1.5">{section.renderContent(collapse)}</div>
+                <div className="p-1.5">{section.renderContent?.(collapse)}</div>
               </>
             )}
           </div>
@@ -313,17 +318,19 @@ export function InsetDisclosures({
                           <span className="min-w-0 flex-1 truncate text-left font-medium text-foreground">
                             {section.preview}
                           </span>
-                          <span
-                            aria-hidden="true"
-                            className="ml-auto flex shrink-0 items-center gap-1.5"
-                          >
-                            {section.count > 1 && (
-                              <span className="rounded bg-foreground/[0.08] px-1.5 py-0.5 text-xs font-medium tabular-nums text-muted-foreground">
-                                {section.count}
-                              </span>
-                            )}
-                            {chevron(section)}
-                          </span>
+                          {!section.onActivate && (
+                            <span
+                              aria-hidden="true"
+                              className="ml-auto flex shrink-0 items-center gap-1.5"
+                            >
+                              {section.count > 1 && (
+                                <span className="rounded bg-foreground/[0.08] px-1.5 py-0.5 text-xs font-medium tabular-nums text-muted-foreground">
+                                  {section.count}
+                                </span>
+                              )}
+                              {chevron(section)}
+                            </span>
+                          )}
                         </>
                       ) : section.restingLabel ? (
                         <>

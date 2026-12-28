@@ -172,6 +172,7 @@ const deliveries = {
   "projectSessions.lookup": "read",
   "projectSessions.navigate": "action",
   "projectSessions.open": "routine",
+  "projectSessions.readBackgroundJob": "read",
   "projectSessions.rename": "action",
   "projectSessions.resolve": "action",
   "projectSessions.resolveWorkingDirectory": "action",

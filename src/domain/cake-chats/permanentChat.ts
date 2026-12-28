@@ -725,6 +725,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         emit({ ...event, usage: withLimit(event.usage) });
         return;
       case "part-removed":
+      case "background-output":
         emit(event);
         return;
       case "extension-ui": {

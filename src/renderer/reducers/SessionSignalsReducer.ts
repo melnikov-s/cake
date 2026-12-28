@@ -55,6 +55,7 @@ export function applySessionSignalsUpdate(
         session.resolved = false;
         session.running = signal.running;
         session.waitingForBackground = signal.waitingForBackground;
+        session.backgroundJobs = signal.backgroundJobs;
         session.workingStartedAt = signal.workingStartedAt;
         session.unread = signal.unread;
         session.recoveryIssue = signal.recoveryIssue;
@@ -63,6 +64,7 @@ export function applySessionSignalsUpdate(
         session.resolved = true;
         session.running = false;
         session.waitingForBackground = undefined;
+        session.backgroundJobs = undefined;
       } else if (update._tag === "Removed" || !session.resolved) model.sessions.splice(index, 1);
     }
   });

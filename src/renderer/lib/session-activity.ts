@@ -5,12 +5,14 @@ import {
 
 /**
  * `blocked` recovery needs input; `stopped` is a deliberate cancellation; `background` is a task
- * between turns that goes on in a command or agent the last one started.
+ * between turns that goes on in a command or agent the last one started, and `queued` is one where
+ * all of that still waits for its turn.
  */
 export type SessionActivity =
   | "waiting"
   | "running"
   | "background"
+  | "queued"
   | "blocked"
   | "unread"
   | "stopped";
@@ -18,12 +20,13 @@ export type SessionActivity =
 /** Work diagnostics and readiness are independent of navigation badges and read state. */
 export type SessionWorkActivity = Exclude<SessionActivity, "unread"> | "ready" | "error";
 
-/** Chat activity never uses the generic StatusDot's gray default/pending treatment. */
+/** Gray only says that nothing runs yet. */
 export const sessionActivityDotStatus = {
   waiting: "attention",
   blocked: "attention",
   running: "running",
   background: "accent",
+  queued: "pending",
   unread: "success",
   ready: "success",
   error: undefined,
@@ -77,6 +80,7 @@ const hiddenActivityPrecedence: readonly SessionActivity[] = [
   "unread",
   "running",
   "background",
+  "queued",
 ];
 
 /** A collapsed group surfaces its most urgent hidden row: attention, then unread, then work. */
@@ -91,9 +95,13 @@ export function mostUrgentSessionActivity(
   return hiddenActivityPrecedence[best];
 }
 
+/** The task goes on in what its last turn left behind, whether that runs or waits. */
+export const isBackgroundActivity = (activity: SessionActivity | SessionWorkActivity | undefined) =>
+  activity === "background" || activity === "queued";
+
 /** Waiting sessions still own an active turn, and a task in the background is unfinished. */
 export function isActiveSessionActivity(
   activity: SessionActivity | SessionWorkActivity | undefined,
 ) {
-  return activity === "waiting" || activity === "running" || activity === "background";
+  return activity === "waiting" || activity === "running" || isBackgroundActivity(activity);
 }

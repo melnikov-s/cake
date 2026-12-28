@@ -197,6 +197,7 @@ export function applySessionCatalogGroupUpdate(
       if (existing && belongsToGroup(existing)) {
         existing.running = event.running;
         existing.waitingForBackground = event.waitingForBackground;
+        existing.backgroundJobs = event.backgroundJobs;
         if (event.workingStartedAt !== undefined)
           existing.workingStartedAt = event.workingStartedAt ?? undefined;
         if (event.recoveryIssue !== undefined)

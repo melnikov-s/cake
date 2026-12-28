@@ -56,6 +56,7 @@ export const ProjectComposerHeader = observer(function ProjectComposerHeader({
             placement="strip"
             sessionId={session.sessionId}
             subagents={session.subagentActivityStore}
+            jobs={session.backgroundJobsStore}
             sideChat={session.conversationSessionStore.sideChatStore}
             chat={session.conversationSessionStore.chatStore}
           />

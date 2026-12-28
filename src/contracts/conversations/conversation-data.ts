@@ -10,6 +10,7 @@ import { ProjectSessionPresentationMode } from "../project-sessions/project-sess
 import { ConversationResponseMode } from "./response-mode-reminders";
 import { sharedRunField } from "./shared-run";
 import { OriginalInput } from "./original-input";
+import { BackgroundOutputTimes } from "./background-work";
 
 const boundedId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
 const boundedText = Schema.String.check(Schema.isMaxLength(262_144));
@@ -124,6 +125,7 @@ export const ConversationSnapshot = Schema.Struct({
   usage: Schema.optionalKey(Schema.Json),
   compatibility: Schema.Json,
   extensionUi: Schema.Json,
+  backgroundOutput: Schema.optionalKey(BackgroundOutputTimes),
   tree: Schema.Array(Schema.Json),
 });
 export interface ConversationSnapshot extends Schema.Schema.Type<typeof ConversationSnapshot> {}
@@ -160,6 +162,8 @@ export const ConversationEvent = Schema.TaggedUnion({
     diagnostics: Schema.optionalKey(Schema.Array(Schema.String)),
   },
   ExtensionUi: { sessionId: boundedId, event: Schema.Json },
+  /** A background job wrote something. The output itself is read only when someone opens it. */
+  BackgroundOutput: { sessionId: boundedId, jobId: Schema.String, at: Schema.Number },
   TurnAccepted: { sessionId: boundedId, turnId: TurnId, delivery: Schema.String },
   TurnSettled: {
     sessionId: boundedId,

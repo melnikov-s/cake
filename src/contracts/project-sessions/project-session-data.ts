@@ -1,6 +1,7 @@
 import { SessionPurpose } from "./session-purpose";
 import { validModelIdentity } from "../models/integration-model-data";
 import { Schema } from "effect";
+import { BackgroundJob } from "../conversations/background-work";
 import { SessionContextMetadata } from "../conversations/session-context-metadata";
 import {
   conversationSnapshotSchema,
@@ -58,6 +59,8 @@ export const ProjectSessionSummary = Schema.Struct({
   running: Schema.Boolean,
   /** No turn is running, but the task goes on in a command or agent that the last one started. */
   waitingForBackground: Schema.optionalKey(Schema.Boolean),
+  /** What the session left running, also while a turn runs. Absent when nothing is. */
+  backgroundJobs: Schema.optionalKey(Schema.Array(BackgroundJob)),
   /** Runtime-owned start of this working stretch; absent when idle or unknown. */
   workingStartedAt: Schema.optionalKey(Schema.Number),
   /** Recovery paused safely; this session needs fresh user input, not automatic replay. */
@@ -202,6 +205,12 @@ export const ProjectSessionTarget = Schema.Struct({
   workingDirectory: Schema.optionalKey(boundedPath),
 });
 export interface ProjectSessionTarget extends Schema.Schema.Type<typeof ProjectSessionTarget> {}
+
+export const BackgroundJobTarget = Schema.Struct({
+  ...ProjectSessionTarget.fields,
+  jobId: boundedId,
+});
+export interface BackgroundJobTarget extends Schema.Schema.Type<typeof BackgroundJobTarget> {}
 
 export const ProjectSessionCompanionActionInput = Schema.Struct({
   ...ProjectSessionTarget.fields,

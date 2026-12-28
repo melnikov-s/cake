@@ -4,6 +4,7 @@ import {
   type IncomingPartAnchor,
 } from "../lib/incoming-part-order";
 import type { EphemeralInstruction } from "../../contracts/cake-chats/ephemeral-instructions";
+import type { BackgroundOutputTimes } from "../../contracts/conversations/background-work";
 import type { PresetContext } from "../../contracts/model-presets/preset-context";
 import { Model, child, computed, id, modelRef, observable, transient } from "r-state-tree";
 import type {
@@ -101,6 +102,8 @@ export class Conversation extends Model {
   diagnostics: string[] = observable([]);
   commands: ConversationSnapshot["commands"] = observable([]);
   usage: ConversationSnapshot["usage"] = undefined;
+  /** When each background job last wrote something. Which jobs there are is in the session list. */
+  @transient backgroundOutput: BackgroundOutputTimes = {};
   @child(CompatibilityResource) resources: CompatibilityResource[] = observable([]);
   @child(ResourceDiagnostic) resourceDiagnostics: ResourceDiagnostic[] = observable([]);
   @child(SessionTreeEntry) tree: SessionTreeEntry[] = observable([]);

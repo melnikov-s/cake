@@ -1,0 +1,181 @@
+/** @vitest-environment jsdom */
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { StoreProvider } from "r-state-tree/react";
+import { expect, it, vi } from "vitest";
+import type { BackgroundJob } from "../../../src/contracts/conversations/background-work";
+import { ConversationNavigator } from "../../../src/renderer/components/conversation-navigator";
+import { ProjectConversationSurface } from "../../../src/renderer/components/project-conversation-surface";
+import { applySessionCatalogGroupUpdate } from "../../../src/renderer/reducers/CatalogReducer";
+import { applyConversationSnapshot } from "../../../src/renderer/reducers/ConversationReducer";
+import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
+import { createRendererStoreFixture } from "./renderer-store-fixture";
+
+const sessionId = "10000000-0000-4000-8000-000000000020";
+const projectPath = "/project";
+const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000 - 1_000;
+
+const suite = (): BackgroundJob => ({
+  id: "suite",
+  description: "Run the full Electron suite",
+  state: "running",
+  since: minutesAgo(53),
+  hasOutput: true,
+});
+const captures = (): BackgroundJob => ({
+  id: "captures",
+  description: "Capture the composer screenshots",
+  state: "queued",
+  since: minutesAgo(26),
+  hasOutput: true,
+});
+
+/** One delegated session that waits for these jobs: its row in the sidebar and its open chat. */
+function setup(jobs: readonly BackgroundJob[]) {
+  const summary = (current: readonly BackgroundJob[]) =>
+    Object.assign(
+      sessionSummary({ sessionId, title: "Undo bug", projectPath, purpose: "delegated" }),
+      { waitingForBackground: current.length > 0, backgroundJobs: current },
+    );
+  const readBackgroundJob = vi.fn(async (_: { sessionId: string; jobId: string }) => ({
+    text: "[611/1184] undo.spec.ts",
+  }));
+  const fixture = createRendererStoreFixture({
+    projects: [projectRecord({ path: projectPath })],
+    sessions: [summary(jobs)],
+    client: { projectSessions: { open: async () => undefined, readBackgroundJob } },
+  });
+  const session = fixture.root.sessionRegistry.load(sessionId, projectPath);
+  const showOutputTimes = (backgroundOutput: Record<string, number>) =>
+    applyConversationSnapshot(session.model, {
+      sessionId,
+      sessionFile: `${projectPath}/${sessionId}.jsonl`,
+      parts: [{ id: "request", kind: "text", role: "user", text: "Fix undo", status: "complete" }],
+      models: [],
+      thinkingLevel: "off",
+      availableThinkingLevels: ["off"],
+      streaming: false,
+      diagnostics: [],
+      commands: [],
+      compatibility: { resources: [], diagnostics: [] },
+      extensionUi: { statuses: [] },
+      tree: [],
+      backgroundOutput,
+    });
+  showOutputTimes({});
+  fixture.root.navigationStore.selectProjectSession(sessionId);
+  fixture.root.projectWorkbenchStore.showLoadedSession(sessionId);
+  fixture.root.sessionLayoutStore.showSession(sessionId);
+  const view = render(
+    <StoreProvider store={fixture.root}>
+      <ConversationNavigator projectPath={projectPath} />
+      <ProjectConversationSurface browserMode={false} />
+    </StoreProvider>,
+  );
+  const row = () =>
+    view.container.querySelector<HTMLElement>('[data-slot="conversation-navigator-row"]')!;
+  return {
+    readBackgroundJob,
+    user: userEvent.setup(),
+    lines: () =>
+      screen.queryAllByRole("listitem").filter((item) => item.dataset.slot === "background-job"),
+    bar: () => screen.queryByRole("button", { name: /^Background jobs/ }),
+    /** The dots of the first line, the bar and the sidebar row. */
+    gray: () =>
+      [
+        document.querySelector('[data-slot="background-job"]'),
+        screen.getByRole("button", { name: /^Background jobs/ }),
+        row(),
+      ].map((place) =>
+        place!
+          .querySelector(".session-status, .rounded-full.shrink-0")!
+          .classList.contains("bg-muted-foreground"),
+      ),
+    reason: () => row().querySelector<HTMLElement>('[data-slot="background-job-reason"]'),
+    showOutputTimes: (times: Record<string, number>) => act(() => showOutputTimes(times)),
+    publish: (...next: BackgroundJob[]) =>
+      act(() =>
+        applySessionCatalogGroupUpdate(
+          fixture.models.sessionCatalog,
+          { projectPath, resolved: false },
+          { _tag: "Event", revision: 1, event: { _tag: "Upserted", session: summary(next) } },
+        ),
+      ),
+    [Symbol.dispose]() {
+      view.unmount();
+      fixture[Symbol.dispose]();
+    },
+  };
+}
+
+it("shows the same jobs in the chat, the bar and the sidebar until the last one ends", () => {
+  using view = setup([suite(), captures()]);
+  expect(view.lines().map((line) => line.textContent?.trim())).toEqual([
+    expect.stringMatching(/^Run the full Electron suite.*Running 53 min$/),
+    expect.stringMatching(/^Capture the composer screenshots.*Queued 26 min$/),
+  ]);
+  expect(view.bar()?.getAttribute("aria-label")).toBe("Background jobs, 1 running, 1 queued");
+  expect(view.reason()?.textContent).toBe("1 running, 1 queued, 53 min");
+  expect(view.reason()?.title).toBe(
+    "Run the full Electron suite, running 53 min\nCapture the composer screenshots, queued 26 min",
+  );
+
+  view.publish(suite());
+  expect(view.lines()).toHaveLength(1);
+  expect(view.reason()?.textContent).toBe("Running 53 minRun the full Electron suite");
+
+  view.publish();
+  expect(view.lines()).toEqual([]);
+  expect(view.bar()).toBeNull();
+  expect(view.reason()).toBeNull();
+});
+
+it("shows a gray dot everywhere while every job is queued", () => {
+  using view = setup([captures()]);
+  expect(view.reason()?.textContent).toBe("Queued 26 minCapture the composer screenshots");
+  expect(view.gray()).toEqual([true, true, true]);
+  view.publish(suite(), captures());
+  expect(view.gray()).toEqual([false, false, false]);
+});
+
+it("says only that work goes on when the integration gives no details", () => {
+  using view = setup([{ id: "background", state: "running" }]);
+  const [line] = view.lines();
+  expect(line?.textContent?.trim()).toBe("Background workRunning");
+  expect(within(line!).queryByRole("button")).toBeNull();
+  expect(view.reason()?.textContent).toBe("Background work");
+});
+
+it("reads the output of an opened job again only when it grew, and forgets it when closed", async () => {
+  using view = setup([suite(), captures()]);
+  expect(view.readBackgroundJob).not.toHaveBeenCalled();
+  await view.user.click(within(view.lines()[0]!).getByRole("button"));
+  const output = await screen.findByRole("group", {
+    name: "Output of Run the full Electron suite",
+  });
+  await waitFor(() => expect(output.textContent).toContain("[611/1184] undo.spec.ts"));
+  expect(view.readBackgroundJob).toHaveBeenCalledTimes(1);
+  expect(view.readBackgroundJob.mock.calls[0]?.[0]).toMatchObject({ sessionId, jobId: "suite" });
+
+  view.showOutputTimes({ captures: Date.now() });
+  expect(view.readBackgroundJob).toHaveBeenCalledTimes(1);
+  view.readBackgroundJob.mockResolvedValue({ text: "[612/1184] <b>redo</b>" });
+  view.showOutputTimes({ suite: Date.now() });
+  await waitFor(() => expect(output.textContent).toContain("[612/1184] <b>redo</b>"));
+  expect(view.lines()[0]?.textContent).toMatch(/Last output \d+ s ago/);
+
+  await view.user.click(within(view.lines()[0]!).getAllByRole("button")[0]!);
+  expect(screen.queryByRole("group", { name: /^Output of/ })).toBeNull();
+  view.showOutputTimes({ suite: Date.now() + 1 });
+  expect(view.readBackgroundJob).toHaveBeenCalledTimes(2);
+});
+
+it("says so when Cake can’t read the output", async () => {
+  using view = setup([suite()]);
+  view.readBackgroundJob.mockRejectedValue(new Error("Permission denied: /private/path"));
+  await view.user.click(within(view.lines()[0]!).getByRole("button"));
+  expect(
+    (await screen.findByText("Cake can’t read this output.")).closest("[role=group]"),
+  ).toBeTruthy();
+  expect(screen.queryByText(/private/)).toBeNull();
+});

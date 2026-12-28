@@ -44,6 +44,7 @@ import { resolutionNamespace } from "./projectSessionResolution";
 import { acquireOptions } from "./projectSessionRuntime";
 import {
   ProjectSessionError,
+  type BackgroundJobTarget,
   type ProjectSessionAttachInput,
   type ProjectSessionAttachResult,
   type ProjectSessionCompanionActionInput,
@@ -886,6 +887,23 @@ export const getChangelog = Effect.fn("ProjectSessions.getChangelog")(function* 
     asError("getChangelog"),
     Effect.map((markdown) => markdown ?? ""),
   );
+});
+
+/** Reads only from the session that left the job running, and never opens it for that. */
+export const readBackgroundJob = Effect.fn("ProjectSessions.readBackgroundJob")(function* ({
+  jobId,
+  ...target
+}: BackgroundJobTarget) {
+  const sessions = yield* CakeSessionRuntimes;
+  const runtime = { ...(yield* findLocation(target)), sessionId: target.sessionId };
+  const unavailable = new ProjectSessionError({
+    operation: "readBackgroundJob",
+    message: "This job isn’t running any more",
+  });
+  if (!(yield* sessions.hasCurrent(runtime))) return yield* unavailable;
+  const handle = yield* sessions.acquireCurrent(runtime).pipe(asError("readBackgroundJob"));
+  if (!handle.backgroundJobOutput) return yield* unavailable;
+  return yield* handle.backgroundJobOutput(jobId).pipe(asError("readBackgroundJob"));
 });
 
 export const navigate = Effect.fn("ProjectSessions.navigate")(function* (

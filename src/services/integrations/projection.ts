@@ -370,6 +370,12 @@ export const PresentationEvent = Schema.Union([
     event: extensionUiEventSchema,
   }),
   Schema.Struct({
+    type: Schema.Literal("background-output"),
+    sessionId: id,
+    jobId: id,
+    at: Schema.Number,
+  }),
+  Schema.Struct({
     type: Schema.Literal("turn-accepted"),
     sessionId: id,
     turnId: id,

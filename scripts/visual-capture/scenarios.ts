@@ -1,4 +1,5 @@
 import { backgroundTurnScenario } from "./background-turn";
+import { createBackgroundJobsScenario } from "./background-jobs";
 import { createBackgroundWorkScenario } from "./background-work";
 import { createTodoRecommendationScenario } from "./todo-recommendation";
 import { createIncomingMessagesScenario } from "./incoming-messages";
@@ -11077,6 +11078,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   createIncomingMessagesScenario(cakeChatScenario),
   createMergeQueueViewScenario(cakeChatScenario),
   createSessionWaitsScenario(cakeChatScenario),
+  createBackgroundJobsScenario(cakeChatScenario),
   createChatItemErrorsScenario(cakeChatScenario),
   createEphemeralInstructionsScenario(cakeChatScenario),
   createBackgroundWorkScenario(cakeChatScenario),

@@ -2,9 +2,11 @@ import type { ReactNode } from "react";
 import type { InsetDisclosureSection } from "./ui/inset-disclosures";
 import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
+import type { BackgroundJobsStore } from "../stores/BackgroundJobsStore";
 import type { SubagentActivityStore } from "../stores/SubagentActivityStore";
 import type { SideChatStore } from "../stores/SideChatStore";
 import type { ChatStore } from "../stores/ChatStore";
+import { backgroundJobsSection } from "./background-jobs-section";
 import { messageSections } from "./incoming-messages";
 import { Button } from "./ui/button";
 import { ActivityDisclosure } from "./ui/activity-disclosure";
@@ -19,6 +21,7 @@ export const ConversationActivity = observer(function ConversationActivity({
   sessionId,
   subagents,
   sideChat,
+  jobs,
   chat,
   onOpen,
   placement = "header",
@@ -28,6 +31,8 @@ export const ConversationActivity = observer(function ConversationActivity({
   sessionId: string;
   subagents: SubagentActivityStore;
   sideChat: SideChatStore;
+  /** What the pane's own session left running. */
+  jobs?: BackgroundJobsStore;
   /** The chat whose message box this is above; its incoming and scheduled messages end the bar. */
   chat?: ChatStore;
   onOpen?(): void;
@@ -42,7 +47,11 @@ export const ConversationActivity = observer(function ConversationActivity({
     .filter((session) => session.status === "running");
   const runs = subagents.activeRuns.filter((run) => run.status === "running");
   const running = sessions.length + runs.length;
-  const sections = chat ? [...composerSections, ...messageSections(chat)] : composerSections;
+  const sections = [
+    ...(jobs ? backgroundJobsSection(jobs) : []),
+    ...composerSections,
+    ...(chat ? messageSections(chat) : []),
+  ];
   if (running === 0 && sections.length === 0 && !composerNextAction) return null;
   const projectPath =
     running > 0 && placement !== "header" ? root.projectForSession(sessionId) : undefined;

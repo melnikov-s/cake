@@ -33,6 +33,7 @@ import { ToastContext } from "./context/ToastContext";
 import { TodoArchiveStore } from "./TodoArchiveStore";
 import { TodoReferencesStore } from "./TodoReferencesStore";
 import { describeError } from "../lib/error-details";
+import { isBackgroundActivity } from "../lib/session-activity";
 
 export type ProjectTodoFilter = "all" | "needs_me" | "running" | "idle";
 
@@ -602,7 +603,7 @@ export class ProjectTodosStore extends Store<{
         continue;
       }
       const activity = metadata.sessionWorkActivity(link.sessionId);
-      if (activity === "running" || activity === "background") running += 1;
+      if (activity === "running" || isBackgroundActivity(activity)) running += 1;
       else if (activity === "waiting") waiting += 1;
       else if (activity === "blocked") blocked += 1;
       else if (activity === "error") error += 1;

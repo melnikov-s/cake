@@ -4,7 +4,6 @@ import type {
   HookInput,
   HookJSONOutput,
   Query,
-  SDKBackgroundTasksChangedMessage,
   SDKMessage,
   SDKResultMessage,
   SDKSessionStateChangedMessage,
@@ -33,6 +32,7 @@ import {
   returnedNotice,
   SessionQueue,
 } from "../../host-queue";
+import { BackgroundJobs, leftRunning, type BackgroundTask } from "./background";
 import {
   claudeSelection,
   contextIn,
@@ -174,7 +174,6 @@ interface Active {
   /** The message after it, which Claude answers together with this one. */
   readonly together?: string;
 }
-type BackgroundTask = SDKBackgroundTasksChangedMessage["tasks"][number];
 interface UnreadReport {
   /** False if the task was stopped or left without a report, so that maybe no turn follows. */
   readonly expected: boolean;
@@ -280,6 +279,10 @@ export class ClaudeSession implements IntegrationSession {
   /** So is anything else in the background, such as a shell command. */
   #backgroundCommands = false;
   #backgroundTasks: readonly BackgroundTask[] = [];
+  readonly #jobs = new BackgroundJobs(
+    () => this.#publish(),
+    (jobId, at) => this.#request.emit({ type: "background-output", jobId, at }),
+  );
   /** What ended in the background, by task, while Claude can still get a turn to read about it. */
   readonly #unreadReports = new Map<string, UnreadReport>();
   /** The one that the running turn is about, if Claude takes it by itself. */
@@ -434,6 +437,7 @@ export class ClaudeSession implements IntegrationSession {
       ),
       backgroundWork: this.#backgroundAgents,
       backgroundCommand: this.#backgroundCommands || (this.#goesOn && !this.#backgroundAgents),
+      backgroundJobs: this.#jobs.list,
       queuePaused: this.#queue.paused,
       commands: this.#commands,
       extensionUi: { statuses: this.#status ? [{ key: statusKey, text: this.#status }] : [] },
@@ -497,6 +501,10 @@ export class ClaudeSession implements IntegrationSession {
 
   async history(cursor: string) {
     return olderPage(this.#conversation, cursor);
+  }
+
+  backgroundJobOutput(jobId: string) {
+    return this.#jobs.output(jobId);
   }
 
   // Sending
@@ -823,6 +831,7 @@ export class ClaudeSession implements IntegrationSession {
     this.#backgroundAgents = false;
     this.#backgroundCommands = false;
     this.#backgroundTasks = [];
+    this.#jobs.clear();
     this.#unreadReports.clear();
     this.#goesOn = false;
     this.#programState = undefined;
@@ -945,6 +954,8 @@ export class ClaudeSession implements IntegrationSession {
           this.#compactedFrom = undefined;
           if (this.#live) this.#measure(this.#live);
         }
+        const left = Option.getOrUndefined(leftRunning(result));
+        if (left) this.#jobs.noteResult(left, message.session_id ?? this.#nativeRef);
         const report = Option.getOrUndefined(toolReport(result));
         const content = Option.getOrElse(contentBlocks(message.message.content), () => "");
         if (!message.parent_tool_use_id && hasToolResult(content))
@@ -1043,7 +1054,10 @@ export class ClaudeSession implements IntegrationSession {
         this.#backgroundTasks = tasks;
         const agents = tasks.some(({ task_type }) => agentTasks.has(task_type));
         const commands = tasks.some(({ task_type }) => !agentTasks.has(task_type));
-        const same = agents === this.#backgroundAgents && commands === this.#backgroundCommands;
+        const same =
+          !this.#jobs.update(tasks) &&
+          agents === this.#backgroundAgents &&
+          commands === this.#backgroundCommands;
         this.#backgroundAgents = agents;
         this.#backgroundCommands = commands;
         if (tasks.length) this.#goesOn = true;

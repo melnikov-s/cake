@@ -8,7 +8,9 @@ import {
   ProjectSessionResolutionDomainFailure,
   WorkingDirectoryResolutionResult,
 } from "../../contracts/project-sessions/project-session-resolution";
+import { BackgroundJobOutput } from "../../contracts/conversations/background-work";
 import {
+  BackgroundJobTarget,
   FinishFocusInput,
   ProjectSessionAttachInput,
   ProjectSessionAttachResult,
@@ -66,6 +68,11 @@ export const ProjectSessionRpc = RpcGroup.make(
   Rpc.make("projectSessions.getChangelog", {
     payload: ProjectSessionTarget,
     success: Schema.String,
+    error: ProjectSessionError,
+  }),
+  Rpc.make("projectSessions.readBackgroundJob", {
+    payload: BackgroundJobTarget,
+    success: BackgroundJobOutput,
     error: ProjectSessionError,
   }),
   Rpc.make("projectSessions.navigate", {

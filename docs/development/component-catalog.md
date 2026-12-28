@@ -102,6 +102,11 @@ typing, new items and window blur keep it open. Arrow keys,
 Home and End navigate headers; Escape inside the stack returns focus to its owner,
 never intercepting composer Escape. New counts do not expand sections or move focus.
 A section with `onActivate` runs that action from the strip instead of opening a list.
+[`backgroundJobsSection`](../../src/renderer/components/background-jobs-section.tsx) does so: it
+scrolls to [`BackgroundJobRows`](../../src/renderer/components/background-job-rows.tsx) after the last
+message, the only place that lists the jobs and opens their output. Both, and
+[`BackgroundJobReason`](../../src/renderer/components/ui/background-job-reason.tsx) in a session's
+row, read `SessionMetadataStore.backgroundJobs`.
 Independent header actions remain outside the disclosure trigger. `MergeQueueNavigatorSection` is a
 section of its own above Delegated, and a project that has it shows no Auto-merge switch. Project Auto-merge
 uses the shared Switch with a visible label and a purple icon only when on. It

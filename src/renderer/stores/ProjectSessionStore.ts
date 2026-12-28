@@ -22,6 +22,7 @@ import { ConversationHistoryStore } from "./ConversationHistoryStore";
 import { SessionArtifactsStore } from "./SessionArtifactsStore";
 import type { ArtifactCatalog } from "../models/ArtifactCatalog";
 import { MessageCommentsStore } from "./MessageCommentsStore";
+import { BackgroundJobsStore } from "./BackgroundJobsStore";
 import { SubagentActivityStore } from "./SubagentActivityStore";
 import { WorktreeStore, type WorktreeStoreProps } from "./WorktreeStore";
 import { SessionChangesStore } from "./SessionChangesStore";
@@ -390,6 +391,16 @@ export class ProjectSessionStore extends Store<ProjectSessionStoreProps> {
       retirement: this.props.retirement,
       onResolveWorkspace: (workspacePath, options) =>
         this.navigation.resolveWorktreeWorkspace(workspacePath, options),
+    });
+  }
+
+  @child
+  get backgroundJobsStore(): BackgroundJobsStore {
+    return createStore(BackgroundJobsStore, {
+      sessionId: this.sessionId,
+      workingDirectory: () => this.workspacePath,
+      model: this.model,
+      showEnd: () => this.conversationSessionStore.chatStore.transcriptInteraction.returnToBottom(),
     });
   }
 

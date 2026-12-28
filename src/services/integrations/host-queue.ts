@@ -941,6 +941,9 @@ export function withHostQueue(
       ...(rawSession.history
         ? { history: async (cursor: string) => own(await rawSession.history!(cursor)) }
         : null),
+      ...(rawSession.backgroundJobOutput
+        ? { backgroundJobOutput: rawSession.backgroundJobOutput.bind(rawSession) }
+        : null),
       ...(rawSession.fork ? { fork: rawSession.fork.bind(rawSession) } : null),
       ...(pruneTools ? { pruneTools } : null),
       ...(rawSession.contextOutline

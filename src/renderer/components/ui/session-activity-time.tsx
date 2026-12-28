@@ -1,5 +1,9 @@
 import { useEffect, useState } from "react";
-import { isActiveSessionActivity, type SessionActivity } from "../../lib/session-activity";
+import {
+  isActiveSessionActivity,
+  isBackgroundActivity,
+  type SessionActivity,
+} from "../../lib/session-activity";
 import { cn } from "../../lib/utils";
 import { formatElapsed } from "./loading-state";
 
@@ -20,7 +24,7 @@ export function SessionActivityTime({
   focusMode: boolean;
 }) {
   const working = isActiveSessionActivity(activity);
-  const verb = activity === "background" ? "Waiting" : "Working";
+  const verb = isBackgroundActivity(activity) ? "Waiting" : "Working";
   const startedAt =
     working && !childrenWorking && Number.isFinite(workingStartedAt) ? workingStartedAt : undefined;
   const [now, setNow] = useState(() => Date.now());

@@ -81,6 +81,7 @@ export function unloadTranscript(model: Conversation) {
     });
     model.modelCatalog = undefined;
     model.historyCursor = undefined;
+    model.backgroundOutput = {};
     model.earlierParts.splice(0);
     model.incomingAnchors.splice(0);
     model.incomingParts.splice(0);
@@ -195,6 +196,7 @@ export function applyConversationSnapshot(
     model.reconcileIncomingOrder(parsed.parts);
     model.options = parsed.options;
     model.effectiveOptions = parsed.effectiveOptions;
+    model.backgroundOutput = parsed.backgroundOutput ?? {};
   });
 }
 
@@ -297,7 +299,9 @@ function applyConversationEvent(model: Conversation, event: ConversationEvent) {
         model.diagnostics.splice(0, model.diagnostics.length, ...event.diagnostics);
     } else if (event._tag === "TurnAccepted" || event._tag === "TurnSettled") {
       if (!model.lifecycleObserved) applyTurnLifecycle(model, event);
-    } else if (event._tag === "ExtensionUi")
+    } else if (event._tag === "BackgroundOutput")
+      model.backgroundOutput = { ...model.backgroundOutput, [event.jobId]: event.at };
+    else if (event._tag === "ExtensionUi")
       applyExtensionUiEvent(model, Schema.decodeUnknownSync(extensionUiEventSchema)(event.event));
   });
 }

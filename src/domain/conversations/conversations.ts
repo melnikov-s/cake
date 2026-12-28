@@ -113,6 +113,7 @@ const projectSnapshot = (snapshot: RuntimeConversationSnapshot): ConversationSna
     compatibility: toJsonValue(snapshot.compatibility),
     extensionUi: toJsonValue(snapshot.extensionUi),
     tree: snapshot.tree.map(toJsonValue),
+    ...(snapshot.backgroundOutput ? { backgroundOutput: snapshot.backgroundOutput } : null),
   };
   if (snapshot.historyCursor !== undefined)
     Object.assign(projected, { historyCursor: snapshot.historyCursor });
@@ -150,6 +151,13 @@ const projectEvent = (event: SessionRuntimeEvent): ConversationEvent => {
       };
     case "extension-ui":
       return { _tag: "ExtensionUi", sessionId: event.sessionId, event: toJsonValue(event.event) };
+    case "background-output":
+      return {
+        _tag: "BackgroundOutput",
+        sessionId: event.sessionId,
+        jobId: event.jobId,
+        at: event.at,
+      };
     case "turn-accepted":
       return {
         _tag: "TurnAccepted",

@@ -1,0 +1,247 @@
+import { appendFile, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { it } from "@effect/vitest";
+import { Effect, Stream } from "effect";
+import { afterEach, expect, vi } from "vitest";
+import type { CakeIntegration, IntegrationSnapshot } from "../../../../src/integration-sdk";
+import { backgroundJobs, plainOutput } from "../../../../src/services/integrations/background-jobs";
+import claude from "../../../../src/services/integrations/builtin/claude/adapter";
+import { queueState } from "../../../../src/services/integrations/builtin/claude/background";
+import { CakeSessionRuntimes } from "../../../../src/services/integrations/CakeSessionRuntimes";
+import { installFakeClaude } from "../../../helpers/fakeClaude";
+import {
+  inBackend,
+  openIntegrationSession,
+  sessionId,
+  temporaryRoot,
+} from "../../helpers/integrationSession";
+
+const configuration = {
+  integration: "cake.claude",
+  provider: "claude",
+  modelId: "default",
+  thinkingLevel: "off",
+  fastMode: false,
+} as const;
+
+afterEach(() => vi.unstubAllEnvs());
+
+const until = Effect.fn("Test.until")(function* <A, E, R>(
+  read: Effect.Effect<A, E, R>,
+  accept: (value: A) => boolean,
+) {
+  for (let attempt = 0; attempt < 800; attempt += 1) {
+    const value = yield* read;
+    if (accept(value)) return value;
+    yield* Effect.sleep("10 millis");
+  }
+  return yield* Effect.die(new Error("Timed out waiting for the session"));
+});
+
+const open = (waitsForBackground: boolean) =>
+  Effect.gen(function* () {
+    /** How often the session list was told to read this session again. */
+    const told = { count: 0 };
+    const session = yield* openIntegrationSession({
+      configuration,
+      waitsForBackground: Effect.succeed(waitsForBackground),
+      onTurnActivityChanged: Effect.sync(() => void (told.count += 1)),
+    });
+    const root = process.env.CLAUDE_CONFIG_DIR ?? "";
+    const runtimes = yield* CakeSessionRuntimes;
+    const project = join(root, "..", "..");
+    const status = runtimes.currentStatus({
+      sessionId,
+      workingDirectory: project,
+      sessionDirectory: join(project, "sessions"),
+    });
+    return {
+      ...session,
+      told,
+      status,
+      jobs: Effect.map(status, (current) => current?.backgroundJobs),
+      leave: Effect.fn("Test.leave")(function* (jobs: readonly object[]) {
+        yield* session.handle.prompt(`Leave jobs ${JSON.stringify(jobs)}`);
+        yield* until(session.handle.snapshot(), ({ streaming }) => streaming);
+        yield* until(session.handle.snapshot(), ({ streaming }) => !streaming);
+      }),
+      write: (id: string, text: string) =>
+        Effect.promise(() =>
+          appendFile(join(root, "jobs", sessionId, "tasks", `${id}.output`), text),
+        ),
+      output: (id: string) => session.handle.backgroundJobOutput!(id),
+    };
+  });
+type Session = Effect.Success<ReturnType<typeof open>>;
+
+const withSession = <A, E, R>(
+  use: (session: Session & { root: string }) => Effect.Effect<A, E, R>,
+  waitsForBackground = false,
+) =>
+  Effect.gen(function* () {
+    const root = yield* temporaryRoot;
+    const fake = installFakeClaude(root);
+    yield* Effect.addFinalizer(() => Effect.promise(() => fake.ended()));
+    vi.stubEnv("CLAUDE_CONFIG_DIR", fake.config);
+    const home = join(root, "home");
+    yield* Effect.promise(() => mkdir(home));
+    const plugin: CakeIntegration = claude({ HOME: home, PATH: "/usr/bin:/bin", ...fake.env });
+    return yield* inBackend(
+      Effect.flatMap(open(waitsForBackground), (session) => use({ ...session, root })),
+      root,
+      plugin,
+    );
+  });
+
+const suite = { id: "suite", description: "Run the full Electron suite" };
+const captures = { id: "captures", description: "Capture the composer screenshots" };
+
+it.live("lists what the session left running until each job ends", () =>
+  withSession((session) =>
+    Effect.gen(function* () {
+      const before = Date.now();
+      yield* session.leave([suite, captures]);
+      const jobs = yield* session.jobs;
+      expect(jobs).toEqual([
+        { ...suite, state: "running", since: expect.any(Number), hasOutput: true },
+        { ...captures, state: "running", since: expect.any(Number), hasOutput: true },
+      ]);
+      expect(jobs?.[0]?.since).toBeGreaterThanOrEqual(before);
+      // The user's own session doesn't wait for them, and still shows them.
+      expect((yield* session.status)?.waitingForBackground).toBeUndefined();
+
+      yield* session.leave([captures]);
+      expect(yield* session.jobs).toEqual([jobs![1]]);
+      yield* session.leave([]);
+      expect(yield* session.jobs).toBeUndefined();
+    }),
+  ),
+);
+
+it.live("follows a job from the queue to its run, without telling the list about its output", () =>
+  withSession(
+    (session) =>
+      Effect.gen(function* () {
+        const written: number[] = [];
+        yield* session.handle.updates.pipe(
+          Stream.runForEach((update) =>
+            Effect.sync(() => {
+              if (update._tag === "Event" && update.event.type === "background-output")
+                written.push(update.event.at);
+            }),
+          ),
+          Effect.forkScoped,
+        );
+        yield* session.leave([captures]);
+        expect((yield* session.status)?.waitingForBackground).toBe(true);
+        yield* session.write("captures", "[cake:validation] queued #7 pnpm visual:capture\n");
+        const [queued] = (yield* until(session.jobs, (jobs) => jobs?.[0]?.state === "queued"))!;
+        yield* session.write("captures", "[cake:validation] running #7 (4/4): pnpm visual\n");
+        const [running] = (yield* until(session.jobs, (jobs) => jobs?.[0]?.state === "running"))!;
+        expect(running!.since).toBeGreaterThan(queued!.since!);
+
+        // Only an open chat hears of what follows.
+        yield* Effect.sleep("1200 millis");
+        const { told } = session;
+        const [count, heard] = [told.count, written.length];
+        yield* session.write("captures", "Captured 1 of 12\n");
+        yield* until(
+          Effect.sync(() => written.length),
+          (length) => length > heard,
+        );
+        expect(told.count).toBe(count);
+        expect((yield* session.handle.snapshot()).backgroundOutput).toEqual({
+          captures: written.at(-1),
+        });
+      }),
+    true,
+  ),
+);
+
+it.live("reads the end of a job's output as plain text", () =>
+  withSession((session) =>
+    Effect.gen(function* () {
+      yield* session.leave([suite]);
+      expect(yield* session.output("suite")).toEqual({ text: "" });
+      const lines = Array.from({ length: 9_000 }, (_, index) => `[${index}] passed`);
+      yield* session.write(
+        "suite",
+        `${lines.join("\n")}\n10%\r50%\r\u001b[32m100%\u001b[0m\n<b>\u202eok\u0007</b>\n`,
+      );
+      const { text } = yield* session.output("suite");
+      const shown = text.split("\n");
+      expect(shown).toHaveLength(200);
+      expect(shown.slice(-3)).toEqual(["[8999] passed", "100%", "<b>ok</b>"]);
+    }),
+  ),
+);
+
+it.live("reads nothing but the files of its own running jobs", () =>
+  withSession((session) =>
+    Effect.gen(function* () {
+      const { root } = session;
+      const other = join(root, "jobs", "another-session", "tasks");
+      const own = join(root, "claude", "config", "jobs", sessionId, "tasks");
+      yield* Effect.promise(async () => {
+        await mkdir(other, { recursive: true });
+        await writeFile(join(other, "foreign.output"), "The secret of another session");
+      });
+      yield* session.leave([
+        suite,
+        { id: "foreign", description: "Read elsewhere", file: join(other, "foreign.output") },
+        { id: "climbs", description: "Climb out", file: `${own}/../../x/tasks/climbs.output` },
+        { id: "linked", description: "Follow a link" },
+      ]);
+      const jobs = yield* session.jobs;
+      expect(jobs?.map(({ id, hasOutput = false }) => [id, hasOutput])).toEqual([
+        ["suite", true],
+        ["foreign", false],
+        ["climbs", false],
+        ["linked", true],
+      ]);
+      const refusal = "no running job with output that Cake can read";
+      for (const id of ["foreign", "climbs", "unknown", "../suite"])
+        expect((yield* Effect.flip(session.output(id))).message).toContain(refusal);
+
+      yield* Effect.promise(async () => {
+        await rm(join(own, "linked.output"));
+        await symlink(join(other, "foreign.output"), join(own, "linked.output"));
+      });
+      expect((yield* Effect.flip(session.output("linked"))).message).not.toContain("secret");
+
+      yield* session.leave([]);
+      expect((yield* Effect.flip(session.output("suite"))).message).toContain(refusal);
+    }),
+  ),
+);
+
+const snapshot = (fields: Partial<IntegrationSnapshot>) => fields;
+
+it("says only what an integration reported", () => {
+  const work = snapshot({ backgroundWork: true });
+  // Work that was already there when the session opened began at an unknown time.
+  expect(backgroundJobs(work, undefined, 5)).toEqual([{ id: "background", state: "running" }]);
+  const [started] = backgroundJobs(work, [], 5);
+  expect(started).toEqual({ id: "background", state: "running", since: 5 });
+  expect(backgroundJobs(work, [started!], 9)).toEqual([started]);
+  expect(backgroundJobs(snapshot({}), [started!], 9)).toEqual([]);
+  // The work of a turn that still follows is no job.
+  expect(backgroundJobs({ ...work, backgroundJobs: [] }, [], 5)).toEqual([]);
+  expect(
+    backgroundJobs(snapshot({ backgroundJobs: [{ id: "a", description: " \n " }] }), [], 5),
+  ).toEqual([{ id: "a", state: "running" }]);
+});
+
+it.each([
+  ["Running 12 tests", "running"],
+  ["[cake:validation] queued #1 pnpm test, position 2", "queued"],
+  ["[cake:validation] queued #1\n[cake:validation] running #1 (3/3): pnpm test", "running"],
+  ["[cake:validation] released #1: waited 3 s\n[cake:electron] queued #2", "queued"],
+  ["the log says [cake:validation] queued #1", "running"],
+])("reads the state from %j", (output, state) => {
+  expect(queueState(output)).toBe(state);
+});
+
+it("keeps Windows line ends and empty lines apart", () => {
+  expect(plainOutput("a\r\n\r\nb\r\n")).toBe("a\n\nb");
+});

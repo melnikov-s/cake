@@ -7,6 +7,7 @@ import { IntegrationUnavailablePane } from "./integration-unavailable-pane";
 import { ErrorNotice } from "@/components/error-notice";
 import { LoadingState } from "@/components/ui/loading-state";
 import { FocusedConversationLayout } from "@/components/focused-conversation-layout";
+import { BackgroundJobRows } from "@/components/background-job-rows";
 import { BlockingInterviews } from "@/components/blocking-interviews";
 import { RootStore } from "../stores/RootStore";
 import type { ProjectSessionStore } from "../stores/ProjectSessionStore";
@@ -89,6 +90,7 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
         errorMessage && (paneSession.hydrated || !paneError)
           ? { message: errorMessage, details: errorDetails }
           : undefined,
+      footer: <BackgroundJobRows store={paneSession.backgroundJobsStore} />,
       composerContent: resolved ? undefined : (
         <BlockingInterviews
           interviews={paneSession.conversationSessionStore.interviewStore.interviews}

@@ -3,6 +3,7 @@ import { PresetContext } from "../model-presets/preset-context";
 import { EditorDiffDocument } from "../editor/editor-selection";
 import { Effect, Option, Schema } from "effect";
 import { AgentUpdateSource } from "./agent-update";
+import { BackgroundOutputTimes } from "./background-work";
 import { TurnNoticeSource } from "./turn-stop";
 import type { SessionContextMetadata } from "./session-context-metadata";
 import { ChatContextStatus } from "../cake-chats/chat-context-status";
@@ -820,6 +821,7 @@ export const conversationSnapshotSchema = Schema.Struct({
   usage: Schema.optional(sessionUsageSchema),
   compatibility: defaultKey(compatibilityCatalogSchema, { resources: [], diagnostics: [] }),
   extensionUi: defaultKey(extensionUiStateSchema, { statuses: [] }),
+  backgroundOutput: Schema.optionalKey(BackgroundOutputTimes),
   tree: defaultKey(ipcProjectionArray(sessionTreeEntrySchema, 50_000), []),
 });
 

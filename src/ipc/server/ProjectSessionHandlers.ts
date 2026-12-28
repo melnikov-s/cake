@@ -102,6 +102,8 @@ export const projectSessionHandlers = ProjectSessionRpc.of({
       ),
     ),
   "projectSessions.getChangelog": (target) => projectSessionOperations.getChangelog(target),
+  "projectSessions.readBackgroundJob": (target) =>
+    projectSessionOperations.readBackgroundJob(target),
   "projectSessions.navigate": ({ entryId, summarize, customInstructions, ...target }) => {
     const options = { summarize };
     if (customInstructions !== undefined) Object.assign(options, { customInstructions });

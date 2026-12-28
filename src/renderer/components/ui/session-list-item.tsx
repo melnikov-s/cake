@@ -10,16 +10,22 @@ import { observer } from "r-state-tree/react";
 import type { ProjectIcon, SessionLabel } from "../../../contracts/application/application-data";
 import type { IntegrationIdentity } from "../../../contracts/integrations/icons";
 import type { WorktreeCatalogEntry } from "../../../contracts/worktrees/managed-worktree-data";
-import { isActiveSessionActivity, type SessionActivity } from "../../lib/session-activity";
+import {
+  isActiveSessionActivity,
+  isBackgroundActivity,
+  type SessionActivity,
+} from "../../lib/session-activity";
 import type { SessionWait } from "../../lib/session-wait";
 import { usePhoneLayout } from "../../lib/phone-layout";
 import { cn } from "../../lib/utils";
 import { SessionPurposeIndicator } from "./session-purpose-indicator";
+import type { BackgroundJob } from "../../../contracts/conversations/background-work";
 import type { SessionPurpose } from "../../../contracts/project-sessions/session-purpose";
 import { SessionActivityIndicator, sessionActivityLabel } from "../session-activity-indicator";
 import { WorktreeStatusIcon } from "../worktree-status-icon";
 import { Avatar, type AvatarProps } from "./avatar";
 import { AvatarLabelPicker } from "./avatar-label-picker";
+import { BackgroundJobReason } from "./background-job-reason";
 import { Badge } from "./badge";
 import { DepthRails } from "./depth-rails";
 import { IconButton } from "./icon-button";
@@ -66,6 +72,8 @@ export interface SessionListItemProps {
   associated?: boolean;
   resolved: boolean;
   activity?: SessionActivity;
+  /** What a session in the background goes on with. Shown instead of the time. */
+  backgroundJobs?: readonly BackgroundJob[];
   /** Effective activity comes from descendants, not the parent's own work. */
   childrenWorking?: boolean;
   activityTime: string;
@@ -167,6 +175,7 @@ export const SessionListItem = observer(function SessionListItem({
   associated = false,
   resolved,
   activity,
+  backgroundJobs = [],
   childrenWorking,
   activityTime,
   wait,
@@ -232,6 +241,7 @@ export const SessionListItem = observer(function SessionListItem({
   const showQueue =
     wait?.for === "merge-queue" && activity !== "blocked" && !isActiveSessionActivity(activity);
   const hasStatus = Boolean(activity || showQueue);
+  const reason = !wait && isBackgroundActivity(activity) && backgroundJobs.length > 0;
   const contributionStats = managedWorktree?.contributionStats;
   const hasStats = Boolean(contributionStats?.additions || contributionStats?.deletions);
   const titleSource =
@@ -418,6 +428,8 @@ export const SessionListItem = observer(function SessionListItem({
                   <SessionWaitStatus wait={wait} reason={waitReason}>
                     <ContributionStatsText stats={contributionStats} />
                   </SessionWaitStatus>
+                ) : reason ? (
+                  <BackgroundJobReason jobs={backgroundJobs} />
                 ) : task ? (
                   <span
                     data-slot="session-task"
@@ -443,8 +455,10 @@ export const SessionListItem = observer(function SessionListItem({
                 ) : handoff?.showCurrent ? (
                   <span>· Current</span>
                 ) : null}
-                {hasStats && !wait && <ContributionStatsText stats={contributionStats} />}
-                {branch && (
+                {hasStats && !wait && !reason && (
+                  <ContributionStatsText stats={contributionStats} />
+                )}
+                {branch && !reason && (
                   <>
                     <span
                       data-slot="session-worktree"
@@ -464,7 +478,7 @@ export const SessionListItem = observer(function SessionListItem({
                     </span>
                   </>
                 )}
-                {source && !titleSource && (
+                {source && !titleSource && !reason && (
                   <>
                     <span
                       data-slot="session-source"

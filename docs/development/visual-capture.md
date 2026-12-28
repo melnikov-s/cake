@@ -42,6 +42,10 @@ the phone layout.
 and `collapsed`. A running batch takes all waiting work, so it renders the real list and Stores over made-up backend
 updates instead of a seeded backend.
 
+`background-jobs` shows what a session left running, in the whole app over made-up backend updates: `default` and
+`output` with two jobs, `queued`, `sidebar`, `phone` and `phone-output`. The output states also check that the bar
+brings the jobs back into view, that output opens at its newest line and that no job ends up under the bar.
+
 `chat-item-errors` shows a Project Chat with two items that could not be shown, one with its details open. It
 renders the real chat the same way, because Cake's own projections never produce such items.
 

@@ -30,6 +30,7 @@ export interface PendingSessionSummary {
   unread: boolean;
   running: boolean;
   waitingForBackground?: false;
+  backgroundJobs?: undefined;
   projectPath: string;
   projectName: string;
   workingDirectory: string;

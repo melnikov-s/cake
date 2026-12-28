@@ -722,6 +722,23 @@ export interface IntegrationRun {
   /** Everyone whose messages are part of it so far. */
   readonly participants?: readonly IntegrationSender[];
 }
+/** One command or agent that runs outside a turn. Leave out what you don't know. */
+export interface IntegrationBackgroundJob {
+  /** Names this job only, for as long as the session is open. */
+  readonly id: string;
+  /** What your agent said that it does. Never a guess from the command. */
+  readonly description?: string;
+  /** `queued` only if you know that it waits for its turn. A quiet job is still running. */
+  readonly state?: "running" | "queued";
+  /** When it began to run or to wait, in milliseconds. */
+  readonly since?: number;
+  /** `backgroundJobOutput` can read what it wrote. */
+  readonly hasOutput?: boolean;
+}
+export interface IntegrationBackgroundJobOutput {
+  /** The end of what it wrote. Cake shows the last 200 lines, as plain text. */
+  readonly text: string;
+}
 export interface IntegrationSnapshot {
   readonly messages: readonly IntegrationMessage[];
   /** When present these replace messages for display. Keep recoverable originals in messages or use text parts with entryId and responseToTurnIds. */
@@ -776,6 +793,13 @@ export interface IntegrationSnapshot {
    */
   readonly backgroundCommand?: boolean;
   /**
+   * What `backgroundWork` and `backgroundCommand` stand for: the complete list of what runs outside
+   * a turn now. Cake shows it in the chat and the session list. Emit a new snapshot when a job
+   * starts, ends or changes its state, never for its output. Without this field Cake only says that
+   * something runs in the background; an empty list means that nothing does.
+   */
+  readonly backgroundJobs?: readonly IntegrationBackgroundJob[];
+  /**
    * Who the running work belongs to. Emit a new snapshot as soon as it changes, for example
    * when someone joins. Cake forgets it when a snapshot leaves it out or nothing is running.
    */
@@ -817,6 +841,11 @@ export type IntegrationEvent =
    * computer sleep. Never emit this on a timer.
    */
   | { readonly type: "progress" }
+  /**
+   * A job in `backgroundJobs` wrote something, at `at` in milliseconds. Emit it at most about once a
+   * second for each job, when you learn of it. Never read the output on a timer to find out.
+   */
+  | { readonly type: "background-output"; readonly jobId: string; readonly at: number }
   /**
    * Your agent's program ended while `backgroundWork`, `backgroundCommand` or a turn that it took
    * by itself went on, and no input of Cake's was running. Emit the snapshot without them just
@@ -972,6 +1001,11 @@ export interface IntegrationSession {
    */
   contextOutline?(signal: AbortSignal): Promise<IntegrationContextOutline>;
   history?(cursor: string): Promise<IntegrationSnapshot>;
+  /**
+   * The latest output of a job in `backgroundJobs` with `hasOutput`. Read only its end: it can be
+   * huge. Cake asks when the user opens the job, and again after `background-output`.
+   */
+  backgroundJobOutput?(jobId: string): Promise<IntegrationBackgroundJobOutput>;
   fork?(
     messageId: string,
     title: string,

@@ -3,7 +3,7 @@ import {
   currentSessionOutcome,
   type CakeChatLaunchReport,
 } from "../../contracts/project-sessions/session-reporting";
-import type { SessionWorkActivity } from "./session-activity";
+import { isBackgroundActivity, type SessionWorkActivity } from "./session-activity";
 
 export type LaunchedSessionStatus =
   | "running"
@@ -44,7 +44,7 @@ export function launchedSessionStatus(
   activity: SessionWorkActivity | undefined,
 ): LaunchedSessionStatus {
   if (activity === "waiting" || activity === "blocked") return "needs-you";
-  if (session.running || activity === "running" || activity === "background") return "running";
+  if (session.running || activity === "running" || isBackgroundActivity(activity)) return "running";
   if (activity === "error") return "failed";
   if (activity === "stopped") return "stopped";
   const outcome = currentSessionOutcome(

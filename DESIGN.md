@@ -98,8 +98,10 @@ its place in the merge queue. That text always names the queue: "In merge queue"
 left or what its batch does, "Queue stopped" after a problem with the reason in the tooltip, or
 "Held in queue". A queued session shows the merge icon in muted gray
 where the status dot goes, not a dot in another color. Amber and blue dots replace the icon; the
-icon replaces a green one, because a queued session needs nothing from the user. Without either
-text, the time stays; it is the only sign of how long the session has been idle. A row in My Sessions says "Waiting on you"
+icon replaces a green one, because a queued session needs nothing from the user. A session that
+waits for background work says "Running 53 min" or "Queued 26 min" and what the agent called it, with
+all of it in the tooltip. Its dot is blue, or gray while everything is queued. Without any such text,
+the time stays; it is the only sign of how long the session has been idle. A row in My Sessions says "Waiting on you"
 only after the session asked a question. A collapsed Delegated group shows the amber dot too, but nothing for the merge queue.
 The permanent global Cake Chat
 is not a session row. Resolved disclosure, count, and paging belong to each project's archive.

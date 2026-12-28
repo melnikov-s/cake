@@ -14,3 +14,27 @@ export const stopWorkField = { stopWork: Schema.optionalKey(Schema.Literal(true)
 
 export const describeBackgroundWork = ({ agents, commands }: BackgroundWork) =>
   [agents && "background agents", commands && "background commands"].filter(Boolean).join(" and ");
+
+/** One command or agent that a session left running. */
+export const BackgroundJob = Schema.Struct({
+  id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+  /** What the agent said that it does. Absent if Cake doesn't know. */
+  description: Schema.optionalKey(Schema.String),
+  /** `queued` only where Cake knows that it waits. A quiet job is still running. */
+  state: Schema.Literals(["running", "queued"]),
+  /** When it began to run or to wait, in milliseconds. */
+  since: Schema.optionalKey(Schema.Number),
+  hasOutput: Schema.optionalKey(Schema.Boolean),
+});
+export interface BackgroundJob extends Schema.Schema.Type<typeof BackgroundJob> {}
+
+export const BACKGROUND_OUTPUT_MAX_LENGTH = 64 * 1024;
+/** The end of what a job wrote, as plain text that nobody checked. */
+export const BackgroundJobOutput = Schema.Struct({
+  text: Schema.String.check(Schema.isMaxLength(BACKGROUND_OUTPUT_MAX_LENGTH)),
+});
+export interface BackgroundJobOutput extends Schema.Schema.Type<typeof BackgroundJobOutput> {}
+
+/** When each job last wrote something, in milliseconds, by job. */
+export const BackgroundOutputTimes = Schema.Record(Schema.String, Schema.Number);
+export type BackgroundOutputTimes = Schema.Schema.Type<typeof BackgroundOutputTimes>;

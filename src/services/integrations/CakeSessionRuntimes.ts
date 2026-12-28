@@ -194,7 +194,11 @@ export interface CakeSessionRuntimeAcquireOptions {
 }
 
 import type { SessionModel } from "../../utils/chat-session-end";
-import type { BackgroundWork } from "../../contracts/conversations/background-work";
+import type {
+  BackgroundJob,
+  BackgroundJobOutput,
+  BackgroundWork,
+} from "../../contracts/conversations/background-work";
 import type { SessionModelSwitchStatus } from "../../contracts/conversations/session-model-switch";
 
 export interface CakeSessionHandle {
@@ -311,6 +315,10 @@ export interface CakeSessionHandle {
   readonly end?: Effect.Effect<void>;
   /** What its agent runs in the background now, which `end` stops. */
   readonly backgroundWork?: () => BackgroundWork | undefined;
+  /** The latest output of a job that this session left running. Fails for any other. */
+  readonly backgroundJobOutput?: (
+    jobId: string,
+  ) => Effect.Effect<BackgroundJobOutput, SessionRuntimeError>;
   /** What of that a permanent chat would stop to go on with this model. */
   readonly workStoppedBy?: (next: SessionModel) => BackgroundWork | undefined;
   /** Fails as `abort` would, without stopping anything. Absent where runs are never shared. */
@@ -424,6 +432,8 @@ export interface CakeSessionRuntimeStatus {
   readonly persisted: boolean;
   /** No turn is running, but its task goes on in what the last one left in the background. */
   readonly waitingForBackground?: boolean;
+  /** What the session left running in the background, also while a turn runs. */
+  readonly backgroundJobs?: readonly BackgroundJob[];
 }
 
 /** One session that is open now, whatever kind it is and whoever opened it. */

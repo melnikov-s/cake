@@ -1,4 +1,5 @@
 import { computed, Store } from "r-state-tree";
+import type { BackgroundJob } from "../../contracts/conversations/background-work";
 import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
 import { projectTodoCategory, projectTodoSessionIds } from "../../contracts/projects/project-todos";
 import { mergeManagerProblem, mergeQueueProblem } from "../lib/merge-queue-status";
@@ -302,6 +303,13 @@ export class SessionMetadataStore extends Store<{
     return outcome === "complete" ? "ready" : undefined;
   }
 
+  /** What the session left running, for its chat, the bar above its message box and its row. */
+  backgroundJobs(sessionId: string): readonly BackgroundJob[] {
+    const { catalog } = this.props;
+    if (catalog.resolutionState(sessionId) === true) return [];
+    return catalog.backgroundSession(sessionId)?.backgroundJobs ?? [];
+  }
+
   sessionActivity(sessionId: string): SessionActivity | undefined {
     const catalog = this.props.catalog;
     if (catalog.resolutionState(sessionId) === true) return undefined;
@@ -326,7 +334,10 @@ export class SessionMetadataStore extends Store<{
     if (session && "recoveryIssue" in session && session.recoveryIssue && !session.running)
       return "blocked";
     if (session?.running || activity === "running") return "running";
-    if (session?.waitingForBackground) return "background";
+    if (session?.waitingForBackground) {
+      const jobs = this.backgroundJobs(sessionId);
+      return jobs.length && jobs.every(({ state }) => state === "queued") ? "queued" : "background";
+    }
     if (this.activeSessionIds.has(sessionId)) return "running";
     if (session && "latestTurnOutcome" in session) {
       if (session.latestTurnOutcome === "failed") return "error";
