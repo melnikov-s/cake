@@ -14,6 +14,7 @@ import {
   writeFixtureModels,
 } from "./fixtures/fixture-model";
 import { createSessionInProject, openSession, showSessions } from "./fixtures/workspace-navigation";
+import { readStateDocument } from "../helpers/state-document";
 
 const repository = resolve(import.meta.dirname, "../..");
 const git = promisify(execFile);
@@ -108,7 +109,7 @@ test("an ordinary managed Project Session saves subject changes without creating
     await expect(surface.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
   };
   const todos = async () => {
-    const data = JSON.parse(await readFile(appState, "utf8")).data;
+    const data = (await readStateDocument(appState)).data;
     return {
       project: data.projects[0].todos?.items ?? [],
       global: data.cakeChatTodos?.items ?? [],

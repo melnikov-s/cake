@@ -76,6 +76,8 @@ const setup = Effect.fn("journaledStorageTest.setup")(function* () {
     rename: false,
     append: false,
     truncate: false,
+    /** The journal cannot be synced after its last bytes were removed. */
+    repair: false,
     directory: false,
     directoryAfterRename: false,
   };
@@ -98,7 +100,9 @@ const setup = Effect.fn("journaledStorageTest.setup")(function* () {
     open: (path, options) =>
       fs.open(path, options).pipe(
         Effect.map((handle) =>
-          (faults.append && options?.flag === "a") || (faults.directory && path === directory)
+          (faults.append && options?.flag === "a") ||
+          (faults.repair && options?.flag === "r+" && path.endsWith(".journal")) ||
+          (faults.directory && path === directory)
             ? // The drive takes the bytes, then fails to confirm them.
               Object.create(handle, { sync: { value: Effect.fail(failure("sync")) } })
             : handle,
@@ -107,15 +111,24 @@ const setup = Effect.fn("journaledStorageTest.setup")(function* () {
   };
   const files = Layer.merge(Layer.succeed(FileSystem.FileSystem, controlled), NodePath.layer);
   /** Each start reads the files again, like a restarted backend. */
-  const startFamilies = () =>
-    Layer.build(makeSessionFamilyStorageLive(families).pipe(Layer.provide(files))).pipe(
-      Effect.map((context) => Context.get(context, SessionFamilyStorage)),
-    );
-  const startApplication = () =>
+  const startFamilies = (mayStartJournal?: () => boolean) =>
     Layer.build(
-      ApplicationState.layer.pipe(
-        Layer.provide(makeApplicationStorageLive(directory, join(directory, "prompts"))),
-        Layer.provide(files),
+      Layer.fresh(
+        makeSessionFamilyStorageLive(families, mayStartJournal).pipe(Layer.provide(files)),
+      ),
+    ).pipe(Effect.map((context) => Context.get(context, SessionFamilyStorage)));
+  const startApplication = (from = directory, mayStartJournal?: () => boolean) =>
+    Layer.build(
+      // Fresh, also when a test starts it while another one runs.
+      Layer.fresh(
+        ApplicationState.layer.pipe(
+          Layer.provide(
+            makeApplicationStorageLive(from, join(from, "prompts"), {
+              ...(mayStartJournal ? { mayStartJournal } : null),
+            }),
+          ),
+          Layer.provide(files),
+        ),
       ),
     );
   const journals = (name: string) =>
@@ -494,7 +507,11 @@ describe("large application state", () => {
         const state = yield* ApplicationState;
         yield* state.initialize();
         assert.equal((yield* read()).filter(({ state }) => state === "done").length, 5);
+        // Loading changes nothing. The first change starts the journal.
+        assert.equal(JSON.parse(yield* test.fs.readFileString(test.application)).version, 12);
+        yield* setSessionUnread("first", true);
         const snapshot = yield* test.fs.readFileString(test.application);
+        assert.equal(JSON.parse(snapshot).version, 13);
         const writes = yield* written(
           Effect.gen(function* () {
             yield* setSessionUnread("session", true);
@@ -552,6 +569,149 @@ describe("large application state", () => {
         yield* complete;
         assert.equal((yield* read()).filter(({ state }) => state === "done").length, 6);
       }).pipe(Effect.provide(yield* test.startApplication()));
+    }).pipe(Effect.provide(platform)),
+  );
+
+  it.effect("keeps the archive of a failed completion until nothing can bring it back", () =>
+    Effect.gen(function* () {
+      const test = yield* setup();
+      yield* test.fs.writeFileString(test.application, JSON.stringify({ version: 11, data: seed }));
+      const complete = (index: number) =>
+        todos.update(project.path, { id: ids[index]!, expectedRevision: 1, state: "done" });
+      const done = Effect.fnUntraced(function* () {
+        return (yield* read()).flatMap(({ state }, index) => (state === "done" ? [index] : []));
+      });
+      /** What a restart after a crash at this moment finds, with the files as they are now. */
+      const afterCrash = Effect.fnUntraced(function* () {
+        const copy = yield* test.fs.makeTempDirectoryScoped({ prefix: "cake-journaled-crash-" });
+        yield* test.fs.copy(test.directory, copy, { overwrite: true });
+        return yield* Effect.gen(function* () {
+          yield* (yield* ApplicationState).initialize();
+          return yield* done();
+        }).pipe(Effect.provide(yield* test.startApplication(copy)));
+      });
+      const before = [0, 1, 2, 3, 4];
+      yield* Effect.gen(function* () {
+        yield* (yield* ApplicationState).initialize();
+        yield* complete(10);
+        const saved = [...before, 10];
+        const journal = yield* test.journal("application");
+        const savedBytes = (yield* test.fs.readFile(journal)).length;
+
+        // The drive takes the whole change, fails to confirm it, and it cannot be removed either.
+        test.faults.append = true;
+        test.faults.truncate = true;
+        yield* Effect.flip(complete(11));
+        assert.ok((yield* test.fs.readFile(journal)).length > savedBytes);
+        assert.deepEqual(yield* done(), saved);
+        assert.deepEqual(yield* afterCrash(), [...saved, 11]);
+
+        // The next completion would delete the archive that this change refers to.
+        test.faults.append = false;
+        assert.match((yield* Effect.flip(complete(12))).message, /truncate/);
+        assert.deepEqual(yield* afterCrash(), [...saved, 11]);
+
+        // Removed, but a power loss could still undo the removal.
+        const failed = yield* test.fs.readFile(journal);
+        test.faults.truncate = false;
+        test.faults.repair = true;
+        assert.match((yield* Effect.flip(complete(12))).message, /sync/);
+        assert.deepEqual(yield* afterCrash(), saved);
+        yield* test.fs.writeFile(journal, failed);
+        assert.deepEqual(yield* afterCrash(), [...saved, 11]);
+
+        test.faults.repair = false;
+        yield* complete(12);
+        assert.deepEqual(yield* done(), [...saved, 12]);
+        assert.deepEqual(yield* afterCrash(), [...saved, 12]);
+        yield* complete(11);
+        assert.deepEqual(yield* afterCrash(), [...saved, 11, 12]);
+      }).pipe(Effect.provide(yield* test.startApplication()));
+    }).pipe(Effect.provide(platform)),
+  );
+});
+
+describe("while the previous build may return", () => {
+  it.effect("keeps documents that it can read, and starts journals once it cannot return", () =>
+    Effect.gen(function* () {
+      const test = yield* setup();
+      yield* test.seedFamilies();
+      let accepted = false;
+      const storage = yield* test.startFamilies(() => accepted);
+      yield* storage.recordTurn(turn("first"));
+      const saved = JSON.parse(yield* test.fs.readFileString(test.families));
+      assert.deepEqual(Object.keys(saved), ["version", "data"]);
+      assert.equal(saved.version, 13);
+      assert.equal(saved.data.turns.at(-1).turnId, "first");
+      assert.deepEqual(yield* test.journals("session-families"), []);
+
+      accepted = true;
+      yield* storage.recordTurn(turn("second"));
+      assert.equal(JSON.parse(yield* test.fs.readFileString(test.families)).version, 14);
+      yield* storage.recordTurn(turn("third"));
+      assert.deepEqual(yield* turnIds(yield* test.startFamilies()), [
+        ...savedIds,
+        "first",
+        "second",
+        "third",
+      ]);
+    }).pipe(Effect.provide(platform)),
+  );
+
+  it.effect("goes on with a journal which that build already used", () =>
+    Effect.gen(function* () {
+      const test = yield* setup();
+      yield* test.seedFamilies();
+      const previous = yield* test.startFamilies();
+      yield* previous.recordTurn(turn("first"));
+      const old = yield* test.journal("session-families");
+      const storage = yield* test.startFamilies(() => false);
+      const writes = yield* written(storage.recordTurn(turn("second")));
+      assert.deepEqual(
+        writes.map(({ file }) => file),
+        ["session-families.*.journal"],
+      );
+      const added = yield* outgrow(storage);
+      assert.notEqual(yield* test.journal("session-families"), old);
+      assert.deepEqual(yield* turnIds(yield* test.startFamilies()), [
+        ...savedIds,
+        "first",
+        "second",
+        ...added,
+      ]);
+    }).pipe(Effect.provide(platform)),
+  );
+});
+
+describe("where directories cannot be synced", () => {
+  it.effect("Windows saves whole files, and keeps a journal it was given", () =>
+    Effect.gen(function* () {
+      const test = yield* setup();
+      yield* test.seedFamilies();
+      const elsewhere = yield* test.startFamilies();
+      yield* elsewhere.recordTurn(turn("first"));
+      yield* elsewhere.recordTurn(turn("second"));
+      const old = yield* test.journal("session-families");
+      const platformName = Object.getOwnPropertyDescriptor(process, "platform")!;
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Object.defineProperty(process, "platform", { ...platformName, value: "win32" }),
+        ),
+        () => Effect.sync(() => Object.defineProperty(process, "platform", platformName)),
+      );
+      const storage = yield* test.startFamilies();
+      const added = yield* outgrow(storage);
+      assert.equal(JSON.parse(yield* test.fs.readFileString(test.families)).version, 13);
+      assert.equal(yield* test.journal("session-families"), old);
+      yield* storage.recordTurn(turn("last"));
+      assert.equal(yield* test.journal("session-families"), old);
+      assert.deepEqual(yield* turnIds(yield* test.startFamilies()), [
+        ...savedIds,
+        "first",
+        "second",
+        ...added,
+        "last",
+      ]);
     }).pipe(Effect.provide(platform)),
   );
 });

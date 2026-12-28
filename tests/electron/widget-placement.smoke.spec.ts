@@ -6,6 +6,7 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { widgetAttachmentsScenario } from "../../scripts/visual-capture/scenarios";
 import { openSession } from "./fixtures/workspace-navigation";
 import { pointAtWidgetControl } from "./fixtures/inline-widget";
+import { readStateDocument } from "../helpers/state-document";
 
 const repository = resolve(import.meta.dirname, "../..");
 
@@ -58,7 +59,7 @@ for (const scope of ["global", "session", "project-sessions", "project-chats"] a
       ];
       await writeFile(statePath, JSON.stringify(state));
       const savedAttachment = async () =>
-        JSON.parse(await readFile(statePath, "utf8")).data.widgetAttachments.find(
+        (await readStateDocument(statePath)).data.widgetAttachments.find(
           (entry: { id: string }) => entry.id === "dashboard-left",
         );
       const app = await electron.launch({
@@ -374,11 +375,10 @@ for (const scope of ["global", "session", "project-sessions", "project-chats"] a
         await expect(panel).toHaveCount(0);
         await expect.poll(savedAttachment).toBeUndefined();
         // Source and saved state stay on disk after detaching; existing workflow tests verify reopening.
-        const artifactState = await readFile(
+        const artifactState = await readStateDocument(
           join(paths.cakeHome, "state", "application.json"),
-          "utf8",
         );
-        expect(artifactState).not.toContain('"dashboard-left"');
+        expect(JSON.stringify(artifactState)).not.toContain('"dashboard-left"');
       } finally {
         await app.close();
         await rm(root, { recursive: true, force: true });

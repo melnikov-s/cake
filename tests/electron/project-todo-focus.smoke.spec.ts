@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
@@ -6,6 +6,7 @@ import { expect, test } from "@playwright/test";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
 import { openProjectChat, showTodos } from "./fixtures/workspace-navigation";
+import { readStateDocument } from "../helpers/state-document";
 
 const repository = resolve(import.meta.dirname, "../..");
 
@@ -158,7 +159,7 @@ for (const reducedMotion of [false, true]) {
       await expect(action(31)).toHaveAttribute("aria-pressed", "false");
       expect(await scrolls()).toHaveLength(beforeClear);
       // Focus is a view operation: attention and item revisions have not changed on disk.
-      const saved = JSON.parse(await readFile(file, "utf8")).data.projects[0].todos;
+      const saved = (await readStateDocument(file)).data.projects[0].todos;
       expect(saved.items).toEqual(items);
       await action(31).click();
       await action(31).hover();

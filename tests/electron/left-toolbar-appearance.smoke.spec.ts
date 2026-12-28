@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { windowState } from "../fixtures/window-state";
+import { readStateDocument } from "../helpers/state-document";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
@@ -187,8 +188,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect
         .poll(
           async () =>
-            JSON.parse(await readFile(join(cakeHome, "state", "application.json"), "utf8")).data
-              .leftToolbar,
+            (await readStateDocument(join(cakeHome, "state", "application.json"))).data.leftToolbar,
         )
         .toEqual({ autoHide: false, layout: "dynamic" });
       const windows = await application.evaluate(({ BrowserWindow }) =>

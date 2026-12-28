@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
@@ -6,6 +6,7 @@ import { expect, test } from "@playwright/test";
 import { windowState } from "../fixtures/window-state";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
+import { readStateDocument } from "../helpers/state-document";
 
 const repository = resolve(import.meta.dirname, "../..");
 
@@ -238,7 +239,7 @@ test("My session descendants stay together and mixed to-do session links retain 
     ]);
     await page.screenshot({ path: testInfo.outputPath("mixed-todo-session-links.png") });
     expect(
-      JSON.parse(await readFile(join(state, "session-families.json"), "utf8")).data.sessionPurposes,
+      (await readStateDocument(join(state, "session-families.json"))).data.sessionPurposes,
     ).toHaveLength(4);
   } finally {
     await app.close();

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
@@ -6,6 +6,7 @@ import { expect, test } from "@playwright/test";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
 import { openProjectChat, showTodos } from "./fixtures/workspace-navigation";
+import { readStateDocument } from "../helpers/state-document";
 
 const repository = resolve(import.meta.dirname, "../..");
 
@@ -288,7 +289,7 @@ test("action-first attention: keyboard reason editor, dismiss/restore, snooze, c
     ).toContainText("Choose sidebar or tabs");
     await expect
       .poll(async () => {
-        const saved = JSON.parse(await readFile(file, "utf8"));
+        const saved = await readStateDocument(file);
         return saved.data.projects[0].todos.items.find(
           ({ id }: { id: string }) => id === "00000000-0000-4000-8000-000000000012",
         ).attentionReason;

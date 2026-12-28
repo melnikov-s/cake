@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -8,6 +8,7 @@ import { defaultApplicationState } from "../../src/contracts/application/applica
 import { shortId } from "../../src/contracts/project-sessions/session-reference";
 import { emptyProjectTodos, type ProjectTodo } from "../../src/contracts/projects/project-todos";
 import { installLocalModelHttpGuard } from "./main-harness";
+import { readStateDocument } from "../helpers/state-document";
 
 const repository = resolve(import.meta.dirname, "../..");
 
@@ -201,7 +202,7 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
     await expect.poll(() => requests.length).toBe(2);
     expect(requests[0]).toContain("todos.recommend");
     expect(requests[0]).toContain("The composer recommends to-do");
-    const saved = async () => JSON.parse(await readFile(applicationFile, "utf8")).data.projects[0];
+    const saved = async () => (await readStateDocument(applicationFile)).data.projects[0];
     expect(await saved()).toMatchObject({
       todoRecommendations: { ranked: [{ ...pick, revision: 0 }], later: [] },
       todos,

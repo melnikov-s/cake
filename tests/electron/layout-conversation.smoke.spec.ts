@@ -22,6 +22,7 @@ import { rendererFixturePlugin } from "./fixtures/renderer-fixture-build";
 import { expect, test } from "./fixtures/shared-cake";
 import { withSystemClipboard } from "./clipboard-harness";
 import { openBackgroundWork } from "./fixtures/background-work";
+import { readStateDocument } from "../helpers/state-document";
 
 test.describe.configure({ mode: "parallel" });
 
@@ -91,7 +92,7 @@ for (const theme of ["dark", "light"] as const) {
         .locator(".workbench-composer")
         .getByRole("region", { name: "Needs attention" });
       await expect(panel).toHaveCount(0);
-      const saved = async () => JSON.parse(await readFile(file, "utf8")).data.cakeChatTodos.items;
+      const saved = async () => (await readStateDocument(file)).data.cakeChatTodos.items;
       if (count === 1) {
         await expect(line).toContainText("Review the detailed findings");
         await expect(trigger).toHaveCount(0);

@@ -12,6 +12,7 @@ import { projectChatSessionId } from "../../src/domain/cake-chats/cakeChatLocati
 import { installLocalModelHttpGuard } from "./main-harness";
 import { openBackgroundWork } from "./fixtures/background-work";
 import { leaveRail, openCakeChat } from "./fixtures/workspace-navigation";
+import { readStateDocument } from "../helpers/state-document";
 
 type ModelRequest = { messages: Array<{ role: string; content: unknown }> };
 const chunk = (delta: object, finish_reason: string | null = null) =>
@@ -239,7 +240,7 @@ for (const timing of ["next-user", "timer"] as const)
         // Seed an expired durable deadline while the isolated backend is stopped.
         // Normal five-minute timing remains covered by TestClock domain tests.
         const path = join(cakeHome, "state", "session-families.json");
-        const state = JSON.parse(await readFile(path, "utf8"));
+        const state = await readStateDocument(path);
         state.data.updateBatches = [
           {
             recipientSessionId: passiveId,
@@ -269,9 +270,7 @@ for (const timing of ["next-user", "timer"] as const)
         // The obsolete deadline is discarded without waking this never-opened Project Chat.
         await expect
           .poll(async () => {
-            const state = JSON.parse(
-              await readFile(join(cakeHome, "state", "session-families.json"), "utf8"),
-            );
+            const state = await readStateDocument(join(cakeHome, "state", "session-families.json"));
             return state.data.updateBatches?.length ?? 0;
           })
           .toBe(0);
@@ -369,9 +368,7 @@ for (const timing of ["next-user", "timer"] as const)
           BrowserWindow.getAllWindows().every((window) => !window.isVisible()),
         ),
       ).toBe(true);
-      const persisted = JSON.parse(
-        await readFile(join(cakeHome, "state", "application.json"), "utf8"),
-      );
+      const persisted = await readStateDocument(join(cakeHome, "state", "application.json"));
       expect(
         persisted.data.projects.map((project: { path: string }) => project.path).sort(),
       ).toEqual([passiveProject, promptProject].sort());

@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
@@ -7,6 +7,7 @@ import { expect, test, type ElectronApplication } from "@playwright/test";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { openSettings, showSessions } from "./fixtures/workspace-navigation";
+import { readStateDocument } from "../helpers/state-document";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
@@ -133,8 +134,7 @@ test("permanent Cake Chat retains its input, history and settings across restart
         PI_CODING_AGENT_SESSION_DIR: "",
       },
     });
-  const preferences = async () =>
-    JSON.parse(await readFile(document, "utf8")).data.cakeChatPreferences;
+  const preferences = async () => (await readStateDocument(document)).data.cakeChatPreferences;
   let app = await launch();
   try {
     let page = await app.firstWindow();
@@ -352,7 +352,7 @@ test("permanent Cake Chat retains its input, history and settings across restart
       ]);
     await expect(coordinator.getByRole("img", { name: "Ready, unread" })).toBeVisible();
     await expect
-      .poll(async () => JSON.parse(await readFile(document, "utf8")).data.unreadSessionIds)
+      .poll(async () => (await readStateDocument(document)).data.unreadSessionIds)
       .toContain(CAKE_CHAT_SESSION_ID);
     await openSettings(page);
     await page.getByRole("button", { name: /^Cake Chat\b/ }).click();
@@ -393,7 +393,7 @@ test("permanent Cake Chat retains its input, history and settings across restart
     ).toHaveValue("64000");
     // Relaunch always opens global Cake Chat first (40566199), which reads it.
     await expect
-      .poll(async () => JSON.parse(await readFile(document, "utf8")).data.unreadSessionIds)
+      .poll(async () => (await readStateDocument(document)).data.unreadSessionIds)
       .not.toContain(CAKE_CHAT_SESSION_ID);
     await page.getByRole("button", { name: "Back to chat", exact: true }).click();
     await showSessions(page);

@@ -8,6 +8,7 @@ import { nativeNonChatScript, nonChatProviderSource } from "../fixtures/non-chat
 import { nonChatModelChoiceValue } from "../../src/renderer/lib/non-chat-model-choice";
 import { windowState } from "../fixtures/window-state";
 import { createSessionInProject, openSettings } from "./fixtures/workspace-navigation";
+import { readStateDocument } from "../helpers/state-document";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 test("image/classifier preferences and native execution controls persist and reach native codemode", async () => {
@@ -97,10 +98,7 @@ test("image/classifier preferences and native execution controls persist and rea
     await images.selectOption(imageValue);
     await expect(images).toHaveValue(imageValue);
     await expect
-      .poll(
-        async () =>
-          JSON.parse(await readFile(appDocument, "utf8")).data.nonChatModelPreferences?.image,
-      )
+      .poll(async () => (await readStateDocument(appDocument)).data.nonChatModelPreferences?.image)
       .toEqual({ provider: "non-chat-fixture", modelId: "image-a" });
     await page.getByRole("button", { name: /^Classifiers\b/ }).click();
     await page
@@ -110,8 +108,7 @@ test("image/classifier preferences and native execution controls persist and rea
       );
     await expect
       .poll(
-        async () =>
-          JSON.parse(await readFile(appDocument, "utf8")).data.nonChatModelPreferences?.classifier,
+        async () => (await readStateDocument(appDocument)).data.nonChatModelPreferences?.classifier,
       )
       .toEqual({ provider: "non-chat-fixture", modelId: "classifier-a" });
     await page.getByRole("button", { name: "Execution & resources", exact: true }).click();

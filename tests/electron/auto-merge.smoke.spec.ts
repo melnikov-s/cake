@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test, type Page } from "@playwright/test";
 import type { ElectronRpcTransport } from "../../src/ipc/transport/ElectronRpcTransport";
 import type { WorktreeOperationCatalogUpdate } from "../../src/contracts/worktrees/worktree-operation-data";
+import { readStateDocument } from "../helpers/state-document";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
@@ -103,9 +104,7 @@ test("project Auto-merge persists through supported storage and two isolated Ele
         const enabled = phase !== "disabled-relaunch";
         expect(await preference(page, projectA)).toBe(enabled);
         expect(await preference(page, projectB)).toBe(false);
-        const document = JSON.parse(
-          await readFile(join(cakeHome, "state", "application.json"), "utf8"),
-        );
+        const document = await readStateDocument(join(cakeHome, "state", "application.json"));
         expect(
           document.data.projects.find((project: { path: string }) => project.path === projectA)
             .autoMergeEnabled,

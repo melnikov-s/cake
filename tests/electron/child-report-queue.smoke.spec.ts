@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -7,6 +7,7 @@ import { expect, test } from "@playwright/test";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { windowState } from "../fixtures/window-state";
 import { openSession } from "./fixtures/workspace-navigation";
+import { readStateDocument } from "../helpers/state-document";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
@@ -199,9 +200,7 @@ test("canceling child reports retires their outbox entries and Stop stays stoppe
     await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
     // A queue-only assertion would miss the retry. Check the persistent authority
     // that the real background worker uses, including the already-consumed report.
-    await expect
-      .poll(async () => JSON.parse(await readFile(journal, "utf8")).data.turns.length)
-      .toBe(0);
+    await expect.poll(async () => (await readStateDocument(journal)).data.turns.length).toBe(0);
     const composer = page.getByRole("combobox", { name: "Message", exact: true });
     await composer.click();
     await expect(composer).toBeFocused();

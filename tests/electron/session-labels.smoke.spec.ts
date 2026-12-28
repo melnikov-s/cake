@@ -6,6 +6,7 @@ import { expect, test } from "@playwright/test";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { windowState } from "../fixtures/window-state";
 import { openProjectSettings, showSessions } from "./fixtures/workspace-navigation";
+import { readStateDocument } from "../helpers/state-document";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
@@ -271,7 +272,7 @@ test("session label icons show assigned names without changing picker or row nav
 
     await expect
       .poll(async () => {
-        const stored = JSON.parse(await readFile(applicationDocument, "utf8"));
+        const stored = await readStateDocument(applicationDocument);
         const state = stored.data ?? stored;
         const workflow = state.projects[0].workflow;
         const status = state.globalSessionLabels.find(

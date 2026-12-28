@@ -18,7 +18,7 @@ import {
   type DecodedBlob,
 } from "./artifactStorageCodec";
 import { makeJournaledDocument } from "./internal/journaledDocument";
-import { DOCUMENT_VERSION } from "./sessionFamilyDocumentCodec";
+import { DOCUMENT_VERSION, JOURNAL_VERSION } from "./sessionFamilyDocumentCodec";
 
 const LegacyMetadata = Schema.Struct({
   protocol: Schema.Literal("cake.artifact/v1"),
@@ -88,6 +88,7 @@ export const makeLegacyArtifactMigration = ({
         path,
         documentPath: path.join(path.dirname(root), "session-families.json"),
         version: DOCUMENT_VERSION,
+        journal: { version: JOURNAL_VERSION, mayStart: () => false },
       })
         .read()
         .pipe(Effect.mapError((cause) => storageError("migrate", cause)));

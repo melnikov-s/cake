@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   fixtureCakeCall,
   fixtureDefaultPreset,
   fixtureTextReply,
 } from "../electron/fixtures/fixture-model";
+import { readStateDocument } from "../helpers/state-document";
 
 export const pi = fixtureDefaultPreset({ name: "Local Pi" }).modelPresets[0];
 export const scripted = {
@@ -85,7 +86,7 @@ export async function seedColdMetadata(cakeHome: string, project: string) {
 // Recreate the crash window after the requester durably accepted its result but
 // before Cake retired the outbox entry. Keep the actual family and child turn IDs.
 export async function restoreObligation(journal: string, parentId: string, text: string) {
-  const document = JSON.parse(await readFile(journal, "utf8"));
+  const document = await readStateDocument(journal);
   const [family] = document.data.families;
   assert.equal(family.children.length, 1);
   const [{ sessionId }] = family.children;

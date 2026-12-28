@@ -5,6 +5,7 @@ import { expect, test, type Locator } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { widgetTabsScenario } from "../../scripts/visual-capture/scenarios";
 import { workingDirectorySessionPath } from "../../src/services/storage/session-files";
+import { readStateDocument } from "../helpers/state-document";
 
 const repository = resolve(import.meta.dirname, "../..");
 
@@ -355,7 +356,7 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     await screenshot("workspace-chat-todo-focus.png");
     await focusBar.getByRole("button", { name: "All messages" }).click();
     await expect(focusBar).toHaveCount(0);
-    const stored = JSON.parse(await readFile(applicationFile, "utf8")).data.projects[0];
+    const stored = (await readStateDocument(applicationFile)).data.projects[0];
     expect(stored.todos.items[0]).toMatchObject(item);
     expect(stored.todoRecommendations).toEqual({
       ...project.todoRecommendations,

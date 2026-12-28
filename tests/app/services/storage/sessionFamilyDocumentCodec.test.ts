@@ -4,6 +4,7 @@ import { Effect, Schema } from "effect";
 import { SessionFamilyDocument } from "../../../../src/contracts/session-families/session-family-document";
 import {
   DOCUMENT_VERSION,
+  JOURNAL_VERSION,
   decodeSessionFamilyDocument,
 } from "../../../../src/services/storage/sessionFamilyDocumentCodec";
 
@@ -159,7 +160,7 @@ describe("session family persisted codec", () => {
 
   it.effect("rejects malformed and future documents as typed load failures", () =>
     Effect.gen(function* () {
-      for (const stored of ["no envelope", { version: DOCUMENT_VERSION + 1, data: {} }]) {
+      for (const stored of ["no envelope", { version: JOURNAL_VERSION + 1, data: {} }]) {
         const error = yield* decodeSessionFamilyDocument(stored).pipe(Effect.flip);
         expect(error._tag).toBe("SessionFamilyStorageError");
         expect(error.operation).toBe("load");

@@ -36,8 +36,9 @@ import {
   ApplicationWriteError,
 } from "../../contracts/storage/application-storage-errors";
 
-/** Version 13 has the data of version 12. A build that reads only the snapshot must refuse it. */
-const APPLICATION_DOCUMENT_VERSION = 13;
+const APPLICATION_DOCUMENT_VERSION = 12;
+/** The same data with a journal beside it. A build that reads only the snapshot must refuse it. */
+const APPLICATION_JOURNAL_VERSION = 13;
 export const APPLICATION_DOCUMENT_NAME = "application.json";
 
 class ApplicationReadError extends Schema.TaggedError<ApplicationReadError>()(
@@ -475,7 +476,14 @@ const loadError = ({ stage, message }: JournaledDocumentError) =>
 export const makeApplicationStorageLive = (
   userDataDirectory: string,
   promptsDirectory: string,
-  archiveDatabase?: DatabaseSync,
+  {
+    archiveDatabase,
+    mayStartJournal = () => true,
+  }: {
+    /** For an isolated in-memory filesystem, which has no files to append to or sync. */
+    readonly archiveDatabase?: DatabaseSync;
+    readonly mayStartJournal?: () => boolean;
+  } = {},
 ) =>
   Layer.effect(
     ApplicationStorage,
@@ -493,13 +501,15 @@ export const makeApplicationStorageLive = (
       );
 
       // To-dos, labels and read state of every project are in this document, so an update saves only
-      // what changed. An isolated in-memory filesystem has no files to append to or sync.
+      // what changed.
       const stored = makeJournaledDocument({
         fileSystem,
         path,
         documentPath,
         version: APPLICATION_DOCUMENT_VERSION,
-        journaled: !archiveDatabase,
+        ...(archiveDatabase
+          ? null
+          : { journal: { version: APPLICATION_JOURNAL_VERSION, mayStart: mayStartJournal } }),
       });
       const syncUnlocked = () => stored.sync().pipe(Effect.mapError(saveError));
       const saveUnlocked = Effect.fn("ApplicationStorage.save")(function* (
@@ -575,10 +585,10 @@ export const makeApplicationStorageLive = (
           migrated = true;
         }
 
-        if (version > APPLICATION_DOCUMENT_VERSION)
+        if (version > APPLICATION_JOURNAL_VERSION)
           return yield* new ApplicationUnsupportedVersionError({
             version,
-            currentVersion: APPLICATION_DOCUMENT_VERSION,
+            currentVersion: APPLICATION_JOURNAL_VERSION,
           });
         if (version < 0)
           return yield* new ApplicationMigrationError({
@@ -691,8 +701,6 @@ export const makeApplicationStorageLive = (
               ),
             );
             data = migrateVersionEleven(previous, changes);
-          } else if (version === 12) {
-            // The data is the same. Saving it lets later changes be appended.
           } else
             return yield* new ApplicationMigrationError({
               fromVersion: version,

@@ -18,7 +18,8 @@ This is a trusted user's multi-view environment, not restricted sharing or per-p
 permissions. Sharing with sign-in does not expose editor or development-preview
 proxy routes; protect any separately configured services independently.
 
-Do not run separate Electron and Node backend processes against the same data directory.
+Separate Electron and Node backend processes cannot use the same data directory. The second one
+[fails to start](../architecture/cake-storage.md#one-backend-for-each-state-directory).
 For an isolated standalone host, set both:
 
 - `CAKE_HOME`: nonempty absolute path for Cake state, auxiliary Pi sidecars and cache.

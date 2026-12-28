@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
@@ -11,6 +11,7 @@ import {
 import { projectChatSessionId } from "../../src/domain/cake-chats/cakeChatLocations";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { windowState } from "../fixtures/window-state";
+import { readStateDocument } from "../helpers/state-document";
 
 /**
  * jsdom proves the view and the queue's rules. This proves what only the real app can:
@@ -46,7 +47,7 @@ test("the merge queue view starts chosen work, merges it and shows a failing che
   };
   const mainFiles = () => git(project, "ls-tree", "--name-only", "main").split("\n");
   const savedAutoMerge = async () =>
-    JSON.parse(await readFile(join(state, "application.json"), "utf8")).data.projects.find(
+    (await readStateDocument(join(state, "application.json"))).data.projects.find(
       (item: { path: string }) => item.path === project,
     ).autoMergeEnabled;
   try {

@@ -8,6 +8,7 @@ import { windowState } from "../fixtures/window-state";
 import { createSessionInProject } from "./fixtures/workspace-navigation";
 import { chooseNextNativeMenuItem, chosenNativeMenuLabels } from "./fixtures/native-menu";
 import type { ComposerInputElement } from "../../src/renderer/lib/composer-input-element";
+import { readStateDocument } from "../helpers/state-document";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
@@ -638,15 +639,13 @@ test("shared model and session reference pickers preserve composer input and foc
     };
     await expect.poll(newSessionId).toBeTruthy();
     const created = (await newSessionId())!;
-    const state = JSON.parse(await readFile(join(cakeHome, "state", "application.json"), "utf8"));
+    const state = await readStateDocument(join(cakeHome, "state", "application.json"));
     const [owner] = (state.data ?? state).projects;
     expect(owner.path).toBe(project);
     expect(JSON.stringify(owner.todos ?? {})).not.toContain(created);
     const files = await readdir(join(cakeHome, "state"));
     if (files.includes("session-families.json")) {
-      const family = JSON.parse(
-        await readFile(join(cakeHome, "state", "session-families.json"), "utf8"),
-      );
+      const family = await readStateDocument(join(cakeHome, "state", "session-families.json"));
       expect(JSON.stringify(family.data.passiveNotices ?? [])).not.toContain(created);
     }
     expect(await readdir(sessionDirectory)).toEqual(sessionFiles);

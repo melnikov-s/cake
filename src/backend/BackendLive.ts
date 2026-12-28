@@ -1,4 +1,5 @@
 import { makeAutomationNotesLive } from "../services/storage/AutomationNotes";
+import { makeStateOwnershipLive } from "../services/storage/StateOwnership";
 import * as discussionTitles from "../domain/discussion-sessions/discussionTitles";
 import * as subagentTitles from "../domain/subagents/subagentTitles";
 import { DiscussionTitleRequests } from "../services/discussion-sessions/DiscussionTitleRequests";
@@ -154,6 +155,9 @@ export interface BackendLiveOptions {
   /** Tests cannot wait for the shipped limits. */
   readonly processLimits?: ProcessLimits;
   readonly chatCommandSeconds?: number;
+  /** True while a failed update can still return to the previous build. Saved data must stay
+   * readable for that build until then. */
+  readonly previousBuildMayReturn?: () => boolean;
   /** Tests replace the shipped built-in integrations. */
   readonly builtinIntegrations?: readonly BuiltinIntegration[];
 }
@@ -189,7 +193,10 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     }),
   );
 
-  const applicationStorage = makeApplicationStorageLive(paths.state, paths.prompts);
+  const mayStartJournal = () => !options.previousBuildMayReturn?.();
+  const applicationStorage = makeApplicationStorageLive(paths.state, paths.prompts, {
+    mayStartJournal,
+  });
   const scheduledMessageStorage = makeScheduledMessageStorageLive(paths.state);
   const automationStorage = makeAutomationStorageLive(paths.state);
   const BindingsLive = Layer.merge(
@@ -236,7 +243,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     ScheduledMessages.layer.pipe(Layer.provide(scheduledMessageStorage)),
     CheckRunner.layer,
     PlanLimits.layer.pipe(Layer.provide(makePlanLimitStorageLive(paths.state))),
-    makeSessionFamilyStorageLive(paths.sessionFamilies),
+    makeSessionFamilyStorageLive(paths.sessionFamilies, mayStartJournal),
     makeSessionArchiveStorageLive(paths.resolvedProjectMetadata, {
       activeRoot: paths.piSessions,
       resolvedRoot: paths.piResolvedSessions,
@@ -365,7 +372,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
         makeArtifactProjectionLive(paths.cache),
       ).pipe(Layer.provide(FoundationLive)),
     ),
-  );
+  ).pipe(Layer.provide(makeStateOwnershipLive(paths.state)));
 };
 
 type BackendFoundationLive = ReturnType<typeof makeBackendFoundationLive>;

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -13,6 +13,7 @@ import {
   startFixtureModelServer,
   writeFixtureModels,
 } from "./fixtures/fixture-model";
+import { readStateDocument } from "../helpers/state-document";
 
 const repository = resolve(import.meta.dirname, "../..");
 const existingId = "00000000-0000-4000-8000-000000000011";
@@ -208,8 +209,7 @@ test("a live Project Chat agent can create and link to-dos from Topics", async (
       path: info.outputPath("promoted-topics-after-restart.png"),
       animations: "disabled",
     });
-    const saved = await readFile(applicationFile, "utf8");
-    const state = JSON.parse(saved);
+    const state = await readStateDocument(applicationFile);
     expect(state.data.projects[0].todos.items.map((item: { title: string }) => item.title)).toEqual(
       [existingTitle, newTitle],
     );

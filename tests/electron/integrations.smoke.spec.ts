@@ -39,6 +39,7 @@ import {
   settingsEligibility,
 } from "./fixtures/integration-eligibility";
 import { projectChatId, withChatMemory } from "../helpers/permanentChat";
+import { readStateDocument } from "../helpers/state-document";
 
 const repository = resolve(import.meta.dirname, "../..");
 async function integrations(page: Page) {
@@ -330,7 +331,7 @@ test("a default chosen in Settings starts new sessions on its integration, acros
     // The integration stops offering the default's model while Cake is closed.
     const file = join(cakeHome, "state/application.json");
     page = await restart(async () => {
-      const state = JSON.parse(await readFile(file, "utf8"));
+      const state = await readStateDocument(file);
       for (const preset of state.data.modelPresets)
         if (preset.id === scripted.id) preset.modelId = "withdrawn-model";
       await writeFile(file, JSON.stringify(state));
@@ -360,7 +361,7 @@ test("a default chosen in Settings starts new sessions on its integration, acros
     await sendButton.click();
     await expect.poll(() => assistantRequests.length).toBe(1);
     expect(await created()).toHaveLength(2);
-    const saved = JSON.parse(await readFile(file, "utf8"));
+    const saved = await readStateDocument(file);
     expect(saved.data.defaultModelPresetId).toBe(scripted.id);
   });
 });
@@ -560,7 +561,7 @@ for (const parent of [pi, scripted]) {
       const id = await currentSession(page);
       if (piParent) await modelChoice(page, "bound-pi");
       const journal = join(cakeHome, "state/session-families.json");
-      const pending = async () => JSON.parse(await readFile(journal, "utf8")).data.turns;
+      const pending = async () => (await readStateDocument(journal)).data.turns;
       await expect.poll(pending, { timeout: 15_000 }).toEqual([]);
       const before = (await calls()).length;
       page = await restart(() =>

@@ -5,6 +5,7 @@ import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { widgetAttachmentsScenario } from "../../scripts/visual-capture/scenarios";
 import { openSessionById } from "./fixtures/workspace-navigation";
+import { readStateDocument } from "../helpers/state-document";
 
 const repository = resolve(import.meta.dirname, "../..");
 for (const scenario of ["session", "project-chats", "mixed"] as const) {
@@ -40,8 +41,7 @@ for (const scenario of ["session", "project-chats", "mixed"] as const) {
     state.data.widgetAttachments = scenario === "mixed" ? [outside, compatible] : [outside];
     const before = state.data.widgetAttachments;
     await writeFile(statePath, JSON.stringify(state));
-    const attachments = async () =>
-      JSON.parse(await readFile(statePath, "utf8")).data.widgetAttachments;
+    const attachments = async () => (await readStateDocument(statePath)).data.widgetAttachments;
     const app = await electron.launch({
       args: [repository],
       cwd: repository,

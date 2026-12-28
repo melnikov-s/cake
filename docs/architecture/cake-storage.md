@@ -18,6 +18,7 @@ filtering for shared custom directories. Tests must explicitly isolate both home
 ```text
 ~/.cake/
 ├── state/
+│   ├── owner.sqlite               # Empty; locked by the backend that uses this directory
 │   ├── application.json
 │   ├── application.<id>.journal    # Changes since application.json was written; see Large documents
 │   ├── builtin-integrations.json   # IDs of built-in integrations the user turned on
@@ -500,10 +501,11 @@ journal and is replaced as a whole, which costs the drive about as much as a syn
 | Situation                                              | Result                                                                                |
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------- |
 | Crash during an append                                 | The unfinished last line is dropped and logged. Everything before it is kept          |
-| Failed append                                          | The save fails and its bytes are removed, so a restart does not find them             |
+| Failed append                                          | The save fails. Its bytes are removed and the removal is synced                       |
+| Failed removal of those bytes                          | Every later save and sync tries it again first, and fails until it succeeds           |
 | Crash while the snapshot is replaced                   | The old snapshot still names the old journal. A new one starts with an unused journal |
 | Directory sync fails after a snapshot was replaced     | The old journal is kept, in case the rename is lost                                   |
-| The filesystem cannot sync directories                 | The document is saved as a whole each time                                            |
+| The filesystem cannot sync directories, or Windows     | The document is saved as a whole each time                                            |
 | Damage before the last line, or a missing journal      | Loading fails. Cake never continues with older data                                   |
 | Another program replaced a file while Cake was running | Session records are read again. Application state is saved as a whole                 |
 
@@ -511,13 +513,28 @@ A checksum covers the snapshot and all earlier lines, so a line fits only its ow
 patch is applied to the stored data and compared with the new data before it is appended. If they
 differ, the document is saved as a whole instead.
 
-If both an append and the removal of its bytes fail, Cake continues with the older data and tries
-the removal again before the next save. Exiting before that succeeds can leave the failed change in
-place.
+If both an append and the removal of its bytes fail, Cake continues with the older data. Exiting
+before the removal succeeds can leave the failed change in place. For a completed to-do that is safe:
+the archive deletes the generation which that change names only after a successful sync, and a sync
+removes the change first.
 
-One process owns these files. Do not edit a snapshot that names a journal: remove `journal` as well,
-and with it every change saved since. Application version 13 and session family version 14 have the
-data of the versions before them. The number changed because an older build would ignore the journal.
+Only a snapshot with a journal has application version 13 or session family version 14. The data is
+that of versions 12 and 13. An older build refuses the higher number, because it would ignore the
+journal. Until [an update is accepted](../development/source-updates.md#restarting), the new build
+starts no journal, so that the previous build can still read what the new one saved. It goes on
+with a journal that already exists.
+
+To read a document outside Cake, apply its journal; tests use `tests/helpers/state-document.ts`. Do
+not edit a snapshot that names a journal: remove `journal` as well, and with it every change saved
+since.
+
+### One backend for each state directory
+
+A second backend with the same `CAKE_HOME`, such as another desktop profile or a standalone backend,
+would overwrite records and delete journals in use. `StateOwnership` therefore holds a lock on
+`state/owner.sqlite` for as long as the backend runs. A second backend fails to start and names the
+directory. The system releases the lock when the process ends, also after a crash. Builds from before
+this lock do not check it, and file locks may not work on network drives.
 
 ### Completed to-dos
 
@@ -571,8 +588,9 @@ session state.
 
 These barriers depend on local filesystem and device support for atomic rename
 and `fsync`; they are not a guarantee against hardware or filesystem failure.
-Node does not expose the directory sync needed here on Windows. There the file
-sync and process-crash recovery apply, not a power-loss guarantee for rename.
+Node does not expose the directory sync needed here on Windows. Cake starts no
+journals there, and the file sync and process-crash recovery apply, not a
+power-loss guarantee for rename.
 
 Back up and restore the state directory **as a unit with the backend stopped**.
 Do not restore just the JSON file, pair it with a database or journal from another point
@@ -581,10 +599,9 @@ in time, or use an older Cake build with the new document.
 ## Workflow recovery boundaries
 
 One backend process owns Cake's storage and live coordinators. Desktop IPC and
-network endpoints may share that acquired backend; separate Electron and Node
-backends must not concurrently use the same data directory. This is the
-[documented deployment assumption](../development/headless-backend.md#security-and-data-isolation),
-not a claim that all storage supplies cross-process locking.
+network endpoints may share that acquired backend. A second backend on the same
+state directory [fails to start](#one-backend-for-each-state-directory). The
+stores themselves do no cross-process locking.
 
 Atomic file replacement protects one document. It does not atomically combine
 Cake metadata, a Git checkout, and a Pi transcript. A database transaction over

@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test, type Locator } from "@playwright/test";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
+import { readStateDocument } from "../helpers/state-document";
 
 const repository = resolve(import.meta.dirname, "../..");
 
@@ -180,8 +181,8 @@ test("to-do text selection and copying do not activate rows or their controls", 
     }
 
     const savedSelection = async () =>
-      JSON.parse(await readFile(join(cakeHome, "state", "application.json"), "utf8")).data
-        .projects[0].todos.selectedId;
+      (await readStateDocument(join(cakeHome, "state", "application.json"))).data.projects[0].todos
+        .selectedId;
     await focus.press("Space");
     await expect(focus).toHaveAttribute("aria-pressed", "true");
     // A focused row returns to all messages (889d00037).

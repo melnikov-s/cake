@@ -1,5 +1,5 @@
 import { createServer, type ServerResponse } from "node:http";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
@@ -8,6 +8,7 @@ import { defaultApplicationState } from "../../src/contracts/application/applica
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
 import { installLocalModelHttpGuard } from "./main-harness";
 import { openBackgroundWork } from "./fixtures/background-work";
+import { readStateDocument } from "../helpers/state-document";
 
 function reply(response: ServerResponse, content: string | { name: string; arguments: object }) {
   const tool = typeof content !== "string";
@@ -238,7 +239,7 @@ for (const timing of ["next-user", "timer"] as const)
       await expect
         .poll(async () => {
           try {
-            return JSON.parse(await readFile(familyPath, "utf8")).data.deferredReferences?.length;
+            return (await readStateDocument(familyPath)).data.deferredReferences?.length;
           } catch {
             return 0;
           }
@@ -249,9 +250,7 @@ for (const timing of ["next-user", "timer"] as const)
       await expect(page.getByRole("region", { name: "Needs attention", exact: true })).toHaveCount(
         0,
       );
-      const taskState = JSON.parse(
-        await readFile(join(cakeHome, "state", "application.json"), "utf8"),
-      );
+      const taskState = await readStateDocument(join(cakeHome, "state", "application.json"));
       const task = taskState.data.projects[0].todos.items.find(
         (item: { id: string }) => item.id === todoId,
       );
@@ -275,7 +274,7 @@ for (const timing of ["next-user", "timer"] as const)
       });
       await app.close();
       if (timing === "timer") {
-        const state = JSON.parse(await readFile(familyPath, "utf8"));
+        const state = await readStateDocument(familyPath);
         const recipientSessionId = state.data.deferredReferences[0].recipientSessionId;
         state.data.updateBatches = [
           {

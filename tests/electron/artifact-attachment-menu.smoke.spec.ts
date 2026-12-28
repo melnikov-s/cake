@@ -1,10 +1,11 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { widgetAttachmentsScenario } from "../../scripts/visual-capture/scenarios";
 import { openSessionById } from "./fixtures/workspace-navigation";
+import { readStateDocument } from "../helpers/state-document";
 
 const repository = resolve(import.meta.dirname, "../..");
 
@@ -110,7 +111,7 @@ for (const theme of ["light", "dark"] as const)
         path: testInfo.outputPath(`artifact-attached-workspace-${theme}.png`),
       });
       const application = () =>
-        readFile(join(paths.cakeHome, "state", "application.json"), "utf8").then(JSON.parse);
+        readStateDocument(join(paths.cakeHome, "state", "application.json"));
       await expect
         .poll(async () =>
           (await application()).data.widgetAttachments.find(

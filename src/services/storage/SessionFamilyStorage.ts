@@ -77,6 +77,7 @@ import {
 } from "../../contracts/session-families/session-family-document";
 import {
   DOCUMENT_VERSION,
+  JOURNAL_VERSION,
   decodeSessionFamilyDocument,
   storageError,
   validateDocument,
@@ -581,7 +582,10 @@ const withNoticeDeliveryLock = <A, E, R, E2>(
     (leaseScope) => Scope.close(leaseScope, Exit.void),
   );
 
-export const makeSessionFamilyStorageLive = (documentPath: string) =>
+export const makeSessionFamilyStorageLive = (
+  documentPath: string,
+  mayStartJournal: () => boolean = () => true,
+) =>
   Layer.effect(
     SessionFamilyStorage,
     Effect.gen(function* () {
@@ -605,6 +609,7 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         path,
         documentPath,
         version: DOCUMENT_VERSION,
+        journal: { version: JOURNAL_VERSION, mayStart: mayStartJournal },
       });
       // Pending delivery and other workflows share this document. Decode it again only after a change.
       let decoded:

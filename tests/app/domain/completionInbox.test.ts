@@ -105,7 +105,7 @@ it.effect("loads results saved with decisions, and announces none of them again"
 
     yield* storage.removeDigest(batch.digestIds);
     const written = JSON.parse(files.get(path)!);
-    expect(written.version).toBe(14);
+    expect(written.version).toBe(13);
     expect(written.data.completionInbox).toHaveLength(decided.length);
     for (const item of written.data.completionInbox) {
       expect(item).not.toHaveProperty("state");

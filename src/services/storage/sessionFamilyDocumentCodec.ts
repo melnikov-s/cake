@@ -13,8 +13,9 @@ import {
   SessionFamilyDocument,
 } from "../../contracts/session-families/session-family-document";
 
-/** Version 14 has the data of version 13. A build that reads only the snapshot must refuse it. */
-export const DOCUMENT_VERSION = 14;
+export const DOCUMENT_VERSION = 13;
+/** The same data with a journal beside it. A build that reads only the snapshot must refuse it. */
+export const JOURNAL_VERSION = 14;
 const LegacyDelivery = {
   continuation: Schema.optionalKey(Schema.Literals(["none", "resume"])),
   reportPolicy: Schema.optionalKey(Schema.Literals(["digest", "interrupt"])),
@@ -113,7 +114,7 @@ export const decodeSessionFamilyDocument = Effect.fn("SessionFamilyStorage.decod
     const envelope = yield* Schema.decodeUnknownEffect(StoredEnvelope)(stored).pipe(
       Effect.mapError((cause) => storageError("load", cause)),
     );
-    if (envelope.version < 1 || envelope.version > DOCUMENT_VERSION)
+    if (envelope.version < 1 || envelope.version > JOURNAL_VERSION)
       return yield* storageError(
         "load",
         `Unsupported session family document version ${envelope.version}`,

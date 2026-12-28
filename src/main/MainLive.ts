@@ -27,7 +27,7 @@ import { VsCodeViewsLive } from "../services/vscode/VsCodeViewsLive";
 import { RenderedWidgetCaptureLive } from "../services/widgets/RenderedWidgetCaptureLive";
 import { makeSourceUpdatesLive } from "../layers/SourceUpdatesLive";
 import { makeSourceBuildsLive } from "../services/source-builds/SourceBuildsLive";
-import type { SourceLaunch } from "./source-launch";
+import { startsUpdate, type SourceLaunch } from "./source-launch";
 import { makeBackendLive, type BackendLiveOptions } from "../backend/BackendLive";
 
 export interface MainLiveOptions extends Pick<
@@ -63,6 +63,7 @@ export const makeMainLive = (options: MainLiveOptions) => {
     homeDirectory,
     ...(options.processLimits ? { processLimits: options.processLimits } : null),
     hostProcesses: makeElectronProcesses(options.application),
+    previousBuildMayReturn: startsUpdate,
     ...(options.builtinIntegrations ? { builtinIntegrations: options.builtinIntegrations } : null),
   };
   const cakeChat = cakeChatLocations.configuration(backendOptions);

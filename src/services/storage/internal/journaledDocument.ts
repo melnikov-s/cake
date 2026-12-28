@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { crc32 } from "node:zlib";
-import { Data, Effect, Option, Schema, type FileSystem, type Path } from "effect";
+import { Data, Effect, Option, Result, Schema, type FileSystem, type Path } from "effect";
 import type { JsonValue } from "../../../contracts/serialization/json-contract";
 import { countDiskWrite } from "../../diagnostics/disk-write-ledger";
 import { atomicWriteFile } from "./atomicFile";
@@ -20,10 +20,11 @@ export class JournaledDocumentError extends Data.TaggedError("JournaledDocumentE
 
 interface Journal {
   readonly file: string;
-  /** Bytes of complete changes. Anything after them was never confirmed. */
+  /** Bytes of saved changes. */
   readonly bytes: number;
   /** Checksum over the snapshot and every change so far, so a change only fits its own history. */
   readonly chain: number;
+  /** Bytes after the saved changes may be on disk. Nothing may confirm them. */
   readonly torn: boolean;
 }
 
@@ -87,20 +88,32 @@ function replay(file: string, text: string, snapshot: string, data: JsonValue) {
  *   anywhere else, or a missing journal, is an error and never a silent return to older data.
  * - A new snapshot names a new journal, so an old change can never be applied to it. The old journal
  *   is deleted only once the new snapshot is confirmed on disk.
+ * - A change whose save failed is removed, and the removal synced, before anything else is saved or
+ *   confirmed.
  * - If the files are not as this process left them, the next write replaces the snapshot.
+ * - A snapshot with a journal has its own version, so that a build without journals refuses it. A
+ *   snapshot without one stays readable for that build.
  *
- * The owner serializes all calls.
+ * The owner serializes all calls, and no other process may write the document.
  */
 export const makeJournaledDocument = (options: {
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
   readonly documentPath: string;
   readonly version: number;
-  /** Off for isolated in-memory filesystems, which cannot sync. */
-  readonly journaled?: boolean;
+  /** Absent for isolated in-memory filesystems, which cannot sync. */
+  readonly journal?: {
+    /** The version of a snapshot with a journal. Its data is that of `version`. */
+    readonly version: number;
+    /** False while a build that cannot read a journal may have to take over. */
+    readonly mayStart: () => boolean;
+  };
 }) => {
   const { fileSystem, path, documentPath, version } = options;
-  const journaled = options.journaled ?? true;
+  const journaled = options.journal !== undefined;
+  // Node cannot open Windows directory handles with the flags needed for fsync, so there a new
+  // journal and the rename that names it cannot be confirmed.
+  const syncsDirectories = journaled && process.platform !== "win32";
   const directory = path.dirname(documentPath);
   const name = path.basename(documentPath, ".json");
   const journalFile = (id: string) => path.join(directory, `${name}.${id}.journal`);
@@ -108,9 +121,7 @@ export const makeJournaledDocument = (options: {
 
   const syncFile = (target: string, flag: "r" | "r+") =>
     Effect.scoped(Effect.flatMap(fileSystem.open(target, { flag }), (handle) => handle.sync));
-  // Node cannot open Windows directory handles with the flags needed for fsync.
-  const syncDirectory = () =>
-    process.platform === "win32" || !journaled ? Effect.void : syncFile(directory, "r");
+  const syncDirectory = () => (syncsDirectories ? syncFile(directory, "r") : Effect.void);
 
   const stamp = Effect.fnUntraced(function* (file: string) {
     const info = yield* fileSystem.stat(file).pipe(Effect.option);
@@ -209,7 +220,10 @@ export const makeJournaledDocument = (options: {
     write: { readonly sync: boolean; readonly onCommitted: () => Effect.Effect<void> },
   ) {
     const body = yield* Effect.try({ try: () => JSON.stringify(data), catch: failure("encode") });
-    if (!journaled || Buffer.byteLength(body) <= WHOLE_FILE_LIMIT)
+    // The build that wrote an existing journal can read the next one too.
+    const mayJournal =
+      syncsDirectories && (stored?.journal !== undefined || options.journal?.mayStart());
+    if (!mayJournal || Buffer.byteLength(body) <= WHOLE_FILE_LIMIT)
       return yield* commitSnapshot(body, undefined, write);
     const id = randomUUID();
     let used = false;
@@ -246,7 +260,8 @@ export const makeJournaledDocument = (options: {
     id: string | undefined,
     write: { readonly sync: boolean; readonly onCommitted: () => Effect.Effect<void> },
   ) {
-    const content = `{"version":${version},${id ? `"journal":"${id}",` : ""}"data":${body}}\n`;
+    const savedVersion = id ? options.journal?.version : version;
+    const content = `{"version":${savedVersion},${id ? `"journal":"${id}",` : ""}"data":${body}}\n`;
     const file = id && journalFile(id);
     // A journal may only be deleted once the snapshot that replaces it cannot be lost.
     const sync = write.sync || id !== undefined || (journaled && stored?.journal !== undefined);
@@ -263,14 +278,15 @@ export const makeJournaledDocument = (options: {
           stored = {
             identity: yield* identify(file),
             envelope: { version, data: saved },
-            version,
+            version: savedVersion,
             data: saved,
             snapshotBytes: Buffer.byteLength(content),
             journal: file ? { file, bytes: 0, chain: crc32(content), torn: false } : undefined,
           };
           yield* write.onCommitted();
           // The rename already happened. A failure here would put the owner on the wrong side of it.
-          if (sync)
+          // Where it cannot be confirmed, the replaced journal stays.
+          if (sync && syncsDirectories)
             yield* syncDirectory().pipe(
               Effect.andThen(retireJournals(file)),
               Effect.catch((cause) =>
@@ -285,35 +301,37 @@ export const makeJournaledDocument = (options: {
     );
   });
 
+  /** Removes what a failed save left behind the saved changes. Until the removal is synced too, a
+   * crash could bring the failed change back. */
+  const repair = Effect.fnUntraced(function* (current: Stored, journal: Journal) {
+    const repaired = yield* fileSystem
+      .truncate(journal.file, journal.bytes)
+      .pipe(Effect.andThen(syncFile(journal.file, "r+")), Effect.result);
+    stored = {
+      ...current,
+      identity: yield* identify(journal.file),
+      journal: { ...journal, torn: Result.isFailure(repaired) },
+    };
+    return yield* Effect.fromResult(repaired);
+  }, Effect.uninterruptible);
+
   const append = Effect.fnUntraced(function* (
     current: Stored,
     journal: Journal,
     line: { readonly text: string; readonly chain: number; readonly data: JsonValue },
     onCommitted: () => Effect.Effect<void>,
   ) {
-    const truncate = fileSystem.truncate(journal.file, journal.bytes);
-    yield* (journal.torn ? truncate : Effect.void).pipe(
-      Effect.andThen(
-        Effect.scoped(
-          Effect.flatMap(fileSystem.open(journal.file, { flag: "a" }), (handle) =>
-            handle.writeAll(Buffer.from(line.text)).pipe(
-              Effect.tap(() => Effect.sync(() => countDiskWrite(journal.file, line.text))),
-              Effect.andThen(handle.sync),
-            ),
-          ),
+    if (journal.torn) yield* repair(current, journal).pipe(fail("write"));
+    yield* Effect.scoped(
+      Effect.flatMap(fileSystem.open(journal.file, { flag: "a" }), (handle) =>
+        handle.writeAll(Buffer.from(line.text)).pipe(
+          Effect.tap(() => Effect.sync(() => countDiskWrite(journal.file, line.text))),
+          Effect.andThen(handle.sync),
         ),
       ),
+    ).pipe(
       // The caller is told that nothing was saved, so nothing of it may be found after a restart.
-      Effect.tapError(() =>
-        Effect.gen(function* () {
-          const removed = yield* Effect.isSuccess(truncate);
-          stored = {
-            ...current,
-            identity: yield* identify(journal.file),
-            journal: { ...journal, torn: !removed },
-          };
-        }),
-      ),
+      Effect.tapError(() => repair(current, journal).pipe(Effect.ignore)),
       fail("write"),
     );
     stored = {
@@ -347,7 +365,7 @@ export const makeJournaledDocument = (options: {
     // SAFETY: owners pass what their Schema encoded for JSON. Members that are undefined are skipped.
     const data = encoded as JsonValue;
     const current = yield* unchanged();
-    if (current?.version === version) {
+    if (current && current.version === (current.journal ? options.journal?.version : version)) {
       const patch = yield* Effect.try({
         try: () => diffJson(current.data, data),
         catch: failure("encode"),
@@ -381,9 +399,10 @@ export const makeJournaledDocument = (options: {
     yield* replaceSnapshot(data, { sync, onCommitted });
   });
 
-  /** Confirms that what was saved has reached the disk. */
+  /** Confirms that what was saved has reached the disk, and nothing else. */
   const sync = Effect.fn("JournaledDocument.sync")(function* () {
     if (!journaled) return;
+    if (stored?.journal?.torn) yield* repair(stored, stored.journal).pipe(fail("write"));
     yield* syncFile(documentPath, "r+").pipe(
       Effect.andThen(stored?.journal ? syncFile(stored.journal.file, "r+") : Effect.void),
       Effect.andThen(syncDirectory()),

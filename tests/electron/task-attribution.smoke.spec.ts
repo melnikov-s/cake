@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -14,6 +14,7 @@ import {
   startFixtureModelServer,
   writeFixtureModels,
 } from "./fixtures/fixture-model";
+import { readStateDocument } from "../helpers/state-document";
 
 const repository = resolve(import.meta.dirname, "../..");
 const A = "00000000-0000-4000-8000-000000000011";
@@ -235,7 +236,7 @@ test("Project Chat preserves explicit attention context without overriding norma
     await expect(
       page.getByRole("button", { name: "Open attention: Renderer review" }),
     ).toBeVisible();
-    const saved = JSON.parse(await readFile(join(cakeHome, "state", "application.json"), "utf8"));
+    const saved = await readStateDocument(join(cakeHome, "state", "application.json"));
     expect(
       saved.data.projects[0].todos.items.find((todo: { id: string }) => todo.id === B),
     ).toMatchObject({ state: "open", needsAttention: false });

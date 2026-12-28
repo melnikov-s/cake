@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
@@ -10,6 +10,7 @@ import { shortId } from "../../src/contracts/project-sessions/session-reference"
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { openProjectChat, showTodos } from "./fixtures/workspace-navigation";
+import { readStateDocument } from "../helpers/state-document";
 
 const repository = resolve(import.meta.dirname, "../..");
 type Request = { messages: Array<{ role: string; content: string | object[] | null }> };
@@ -473,9 +474,8 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
     await expect(linkActivity("Ready for review")).toBeVisible();
     // The agent resolves the second session through its tool; linked work closes only when
     // every required session resolves.
-    const beforeToolResolve = JSON.parse(
-      await readFile(join(cakeHome, "state", "application.json"), "utf8"),
-    ).data.projects[0].todos.sequence;
+    const beforeToolResolve = (await readStateDocument(join(cakeHome, "state", "application.json")))
+      .data.projects[0].todos.sequence;
     await send("RESOLVE_LINKED");
     const resolveReceipt = latestToolResult();
     expect(resolveReceipt).toContain('"resolved":true');
@@ -485,9 +485,7 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
     await expect(panel.getByRole("button", { name: "Reopen: Compaction follow-up" })).toBeVisible();
     // First implementation is still open, so the linked to-do stays open.
     await expect(linked).toHaveAttribute("data-todo-section", "Active");
-    const persisted = JSON.parse(
-      await readFile(join(cakeHome, "state", "application.json"), "utf8"),
-    );
+    const persisted = await readStateDocument(join(cakeHome, "state", "application.json"));
     const committedTodos = persisted.data.projects[0].todos;
     expect(
       committedTodos.items.find((item: { id: string }) => item.id === standaloneTodoId),

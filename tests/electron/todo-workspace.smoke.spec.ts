@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
@@ -6,6 +6,7 @@ import { expect, test } from "@playwright/test";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
 import { openProjectChat } from "./fixtures/workspace-navigation";
+import { readStateDocument } from "../helpers/state-document";
 
 const repository = resolve(import.meta.dirname, "../..");
 
@@ -88,8 +89,7 @@ for (const mode of ["Browser Mode", "VS Code"] as const) {
       await workspace.getByRole("button", { name: title, exact: true }).hover();
       await selected.click();
       await expect(selected).toHaveAttribute("aria-pressed", "true");
-      const readTodos = async () =>
-        JSON.parse(await readFile(statePath, "utf8")).data.projects[0].todos;
+      const readTodos = async () => (await readStateDocument(statePath)).data.projects[0].todos;
       // The conversation header stays visible when the pane closes.
       await expect(page.getByRole("button", { name: "All messages", exact: true })).toBeVisible();
       const modeButton = page

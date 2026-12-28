@@ -5,6 +5,7 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { emptyProjectTodos, type ProjectTodo } from "../../src/contracts/projects/project-todos";
+import { readStateDocument } from "../helpers/state-document";
 
 const repository = resolve(import.meta.dirname, "../..");
 
@@ -169,7 +170,7 @@ for (const theme of ["light", "dark"] as const) {
       const { priorId } = anchor;
       await expect
         .poll(async () =>
-          JSON.parse(await readFile(file, "utf8")).data.projects[0].todos.items.find(
+          (await readStateDocument(file)).data.projects[0].todos.items.find(
             (item: ProjectTodo) => item.id === priorId,
           ),
         )

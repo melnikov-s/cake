@@ -190,7 +190,7 @@ const withStorage = <A, E>(
       (db) => Effect.sync(() => db.close()),
     );
     const layer = Layer.merge(
-      makeApplicationStorageLive("data", "/cake/prompts", db),
+      makeApplicationStorageLive("data", "/cake/prompts", { archiveDatabase: db }),
       makeModelPresetPromptsLive("/cake/prompts"),
     ).pipe(
       Layer.provide(Layer.succeed(FileSystem.FileSystem)(fake.fileSystem)),
@@ -605,7 +605,7 @@ describe("ApplicationStorage", () => {
   );
 
   it.effect("loads a current version envelope", () =>
-    withStorage({ [documentPath]: JSON.stringify({ version: 13, data: current }) }, (storage) =>
+    withStorage({ [documentPath]: JSON.stringify({ version: 12, data: current }) }, (storage) =>
       Effect.gen(function* () {
         const loaded = yield* storage.load();
         assert.strictEqual(loaded.source, "current");
@@ -618,7 +618,7 @@ describe("ApplicationStorage", () => {
     withStorage(
       {
         [documentPath]: JSON.stringify({
-          version: 13,
+          version: 12,
           data: { ...current, trustedProjectPaths: ["/work/cake"] },
         }),
       },
@@ -635,7 +635,7 @@ describe("ApplicationStorage", () => {
     withStorage(
       {
         [documentPath]: JSON.stringify({
-          version: 13,
+          version: 12,
           data: {
             ...current,
             globalCustomInstructions: undefined,
@@ -744,7 +744,7 @@ describe("ApplicationStorage", () => {
       return withStorage(
         {
           [documentPath]: JSON.stringify({
-            version: 13,
+            version: 12,
             data: {
               ...current,
               projects: [{ ...project, todoRecommendation: { id: kept.id, reason: "Old pick" } }],
@@ -777,7 +777,7 @@ describe("ApplicationStorage", () => {
     return withStorage(
       {
         [documentPath]: JSON.stringify({
-          version: 13,
+          version: 12,
           data: {
             ...current,
             projects: [
@@ -962,7 +962,7 @@ describe("ApplicationStorage", () => {
     withStorage(
       {
         [documentPath]: JSON.stringify({
-          version: 13,
+          version: 12,
           data: {
             ...current,
             cakePrompts: {
@@ -1061,7 +1061,7 @@ describe("ApplicationStorage", () => {
           const committed = yield* Effect.gen(function* () {
             yield* (yield* ApplicationState).initialize();
             const migrated = JSON.parse(controls.files.get(documentPath) ?? "{}");
-            assert.equal(migrated.version, 13);
+            assert.equal(migrated.version, 12);
             assert.deepEqual(migrated.data.projects[0].todos.items, saved.items.slice(963));
             assert.ok(storage.todoArchive);
             assert.deepEqual(yield* storage.todoArchive.page(scope, undefined, 0, 1000), {
@@ -1437,7 +1437,7 @@ describe("ApplicationStorage", () => {
             assert.equal(recovered?.sequence, 2);
             assert.equal(recovered?.deliveryToken, null);
             assert.deepEqual(recovered?.pending, []);
-            assert.equal(JSON.parse(controls.files.get(documentPath) ?? "{}").version, 13);
+            assert.equal(JSON.parse(controls.files.get(documentPath) ?? "{}").version, 12);
             assert.deepEqual((yield* storage.load()).state.projects[0]?.todos, recovered);
           }),
       );
@@ -1455,7 +1455,7 @@ describe("ApplicationStorage", () => {
             const persistedText = controls.files.get(documentPath);
             assert.ok(persistedText);
             const persisted = JSON.parse(persistedText);
-            assert.strictEqual(persisted.version, 13);
+            assert.strictEqual(persisted.version, 12);
             assert.ok(!("schemaVersion" in persisted.data));
           }),
         );
@@ -1538,7 +1538,7 @@ describe("ApplicationStorage", () => {
             }
             assert.equal(references[3], undefined);
             const persisted = JSON.parse(controls.files.get(documentPath) ?? "{}");
-            assert.equal(persisted.version, 13);
+            assert.equal(persisted.version, 12);
             assert.deepEqual(persisted.data.modelPresets, loaded.state.modelPresets);
             const firstReference = references[0];
             assert.ok(firstReference);
@@ -1588,7 +1588,7 @@ describe("ApplicationStorage", () => {
         ["{", ApplicationMalformedDocumentError],
         [JSON.stringify({ nope: true }), ApplicationMalformedDocumentError],
         [
-          JSON.stringify({ version: 13, data: { ...current, projects: "invalid" } }),
+          JSON.stringify({ version: 12, data: { ...current, projects: "invalid" } }),
           ApplicationDecodeError,
         ],
         [JSON.stringify({ version: 14, data: current }), ApplicationUnsupportedVersionError],
