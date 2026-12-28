@@ -10,6 +10,7 @@ import * as cakeChatTargets from "../cake-chats/cakeChatTargets";
 import * as discussionSessions from "../discussion-sessions/discussionSessions";
 import * as discussionSessionReferences from "../discussion-sessions/discussionSessionReferences";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
+import { inheritTaskInputProtection } from "../conversations/taskInputs";
 import { supportsDelivery } from "../session-families/automaticDelivery";
 import {
   CakeSessionRuntimes,
@@ -428,6 +429,16 @@ const settleReply = Effect.fn("ScheduledMessages.settleReply")(function* (
   yield* updateMessage(message.id, (item) => (refused ? withoutOccurrence(item) : finished(item)));
 });
 
+/** The rule of a sent message, applied when the chat gets the text. */
+const passOnProtection = Effect.fn("ScheduledMessages.passOnProtection")(function* (
+  { text, createdBySessionId, targetSessionId }: ScheduledMessage,
+  handle: CakeSessionHandle,
+) {
+  if (text === undefined || createdBySessionId === undefined) return;
+  if (handle.profile === "CakeChatSession") return;
+  yield* inheritTaskInputProtection(createdBySessionId, targetSessionId);
+});
+
 /** Where a due message can go now: to its own model, or as the chat is, or nowhere yet. */
 const route = Effect.fn("ScheduledMessages.route")(function* (
   message: ScheduledMessage,
@@ -523,6 +534,8 @@ const reconcileInput = Effect.fn("ScheduledMessages.reconcileInput")(function* (
   if (sendAt === undefined || (!message.pendingOccurrenceId && sendAt > now)) return;
   if (message.pendingOccurrenceId) {
     const receipt = yield* readReceipt(message.pendingOccurrenceId, handle);
+    // An older Cake may have submitted it without this.
+    if (receipt?.status === "consumed") yield* passOnProtection(message, handle);
     if (receipt) return yield* settleReceipt(message, receipt);
   }
   const routed = yield* route(message, snapshot);
@@ -576,6 +589,7 @@ const reconcileInput = Effect.fn("ScheduledMessages.reconcileInput")(function* (
     const attempted = message;
     yield* updateMessage(message.id, () => attempted);
   }
+  yield* passOnProtection(message, handle);
   yield* handle.submit({
     turnId: occurrenceId,
     text: encodeScheduledMessage(text, scheduledMessageOrigin({ ...message, sendAt })),

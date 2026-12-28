@@ -4,6 +4,7 @@ import type { ScheduledMessage } from "../../contracts/scheduled-messages/schedu
 import { ChatMemoryStorage } from "../../services/storage/ChatMemoryStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { describeCondition } from "../../utils/trigger-text";
+import { inheritTaskInputProtection } from "../conversations/taskInputs";
 
 const longest = 300;
 const excerpt = (text: string) => {
@@ -24,7 +25,7 @@ const moment = (iso: string) =>
  * it with the next user message. Its ID is the message's, so doing this again adds nothing.
  */
 export const tellGivenUp = Effect.fn("Triggers.tellGivenUp")(function* (
-  { id, targetSessionId, text, model, trigger }: ScheduledMessage,
+  { id, targetSessionId, createdBySessionId, text, model, trigger }: ScheduledMessage,
   now: number,
 ) {
   if (!trigger?.until || trigger.fired) return;
@@ -47,6 +48,9 @@ export const tellGivenUp = Effect.fn("Triggers.tellGivenUp")(function* (
       createdAt: now,
       text: `${notice.title}. ${notice.detail}`,
     });
+  // The notice quotes the message.
+  if (text !== undefined && createdBySessionId !== undefined)
+    yield* inheritTaskInputProtection(createdBySessionId, targetSessionId);
   yield* (yield* SessionFamilyStorage).deferPassiveNotice({
     id: key,
     recipientSessionId: targetSessionId,

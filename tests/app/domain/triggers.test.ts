@@ -6,7 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, vi } from "vitest";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
-import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
+import {
+  CAKE_CHAT_SESSION_ID,
+  isCakeChatSessionId,
+} from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { parseScheduledMessage } from "../../../src/contracts/conversations/scheduled-message-envelope";
 import type {
   ScheduleMessageInput,
@@ -48,6 +51,7 @@ import { CheckRunner, type CheckResult } from "../../../src/services/triggers/Ch
 import type { PlanUsage } from "../../../src/contracts/models/plan-usage";
 import { fakeApplicationState } from "../../helpers/fakes/applicationState";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
+import { fakeTaskInputStorage } from "../../helpers/fakes/taskInputStorage";
 import { familyStorageHarness } from "../helpers/familyStorageHarness";
 import { planLimitsTestLayer } from "../helpers/triggerTestLayer";
 
@@ -156,6 +160,8 @@ const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk(
   const chats = new Map<string, FakeChat>();
   const sessions = new Map<string, Summary>();
   const receipts = new Map<string, number>();
+  /** Sessions with protected task inputs, or that heard from one. */
+  const protectedSessions = new Set<string>();
   /** Sessions whose program ended with Cake while their background work ran. */
   const interrupted = new Set<string>();
   const checks = {
@@ -178,6 +184,7 @@ const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk(
   const handleOf = (sessionId: string) => {
     const state = chatAt(sessionId);
     return {
+      profile: isCakeChatSessionId(sessionId) ? "CakeChatSession" : "ProjectSession",
       snapshot: () =>
         Effect.succeed({
           streaming: state.streaming,
@@ -269,6 +276,10 @@ const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk(
     planLimitsTestLayer(saved.outages),
     makeChatMemoryStorageLive(saved.directory),
     familyStorageHarness(saved.family, { failWrites: () => saved.full === true }).layer,
+    fakeTaskInputStorage({
+      isRecipient: (id) => Effect.sync(() => protectedSessions.has(id)),
+      protectRecipient: (id) => Effect.sync(() => void protectedSessions.add(id)),
+    }),
     Layer.succeed(IntegrationRegistry, registry),
     Layer.mock(PiModels, {
       list: () => Effect.succeed([{ provider: codexPlan.id, authenticated: true }] as never),
@@ -334,6 +345,7 @@ const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk(
     switched,
     sessions,
     interrupted,
+    protectedSessions,
     checks,
     refusals,
     slow,
@@ -1045,6 +1057,83 @@ describe("a custom check", () => {
           yield* TestClock.adjust("2 seconds");
           expect(f.saved.messages).toEqual([]);
           expect(yield* f.notices("session")).toHaveLength(1);
+        }),
+      );
+    }),
+  );
+});
+
+describe("a message from a session with task inputs", () => {
+  const kinds: readonly (readonly [string, Partial<ScheduleMessageInput>])[] = [
+    ["one-off", { sendAt: iso(minute) }],
+    ["recurring", { sendAt: iso(minute), repeatEverySeconds: hour }],
+    ["event-triggered", { condition: finished() }],
+  ];
+  const from = { createdBySessionId: "sender", targetSessionId: "recipient" };
+  const deliver = (f: Effect.Success<ReturnType<typeof fixture>>) =>
+    Effect.gen(function* () {
+      f.end(worker, "complete");
+      yield* TestClock.adjust("2 minutes");
+      expect(f.texts()).toEqual(["Go on"]);
+    });
+
+  // The sender gets its inputs while the message waits: like a sent one, it counts at delivery.
+  it.effect.each(kinds)("protects who gets a %s one, from its delivery on", ([, when]) =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      yield* f.launch(
+        Effect.gen(function* () {
+          f.sessions.set(worker, { running: true });
+          yield* f.schedule({ ...from, ...when });
+          f.protectedSessions.add("sender");
+          yield* TestClock.adjust("30 seconds");
+          expect(f.received).toEqual([]);
+          expect(f.protectedSessions).toEqual(new Set(["sender"]));
+          yield* deliver(f);
+          expect(f.protectedSessions).toEqual(new Set(["sender", "recipient"]));
+        }),
+      );
+    }),
+  );
+
+  it.effect.each(kinds)("changes nothing for a %s one from any other session", ([, when]) =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      yield* f.launch(
+        Effect.gen(function* () {
+          f.sessions.set(worker, { running: true });
+          yield* f.schedule({ ...from, ...when });
+          yield* deliver(f);
+          expect(f.protectedSessions).toEqual(new Set());
+        }),
+      );
+    }),
+  );
+
+  it.effect("does not close a permanent chat, as a sent message does not", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      yield* f.launch(
+        Effect.gen(function* () {
+          f.protectedSessions.add("sender");
+          yield* f.schedule({ createdBySessionId: "sender", sendAt: iso(minute) });
+          yield* deliver(f);
+          expect(f.protectedSessions).toEqual(new Set(["sender"]));
+        }),
+      );
+    }),
+  );
+
+  it.effect("protects a session that is told what was not sent to it", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      yield* f.launch(
+        Effect.gen(function* () {
+          f.protectedSessions.add("sender");
+          yield* f.schedule({ ...from, condition: check(), until: iso(minute) });
+          yield* TestClock.adjust("2 minutes");
+          expect(yield* f.notices("recipient")).toEqual([expect.stringContaining("Go on")]);
+          expect(f.protectedSessions).toEqual(new Set(["sender", "recipient"]));
         }),
       );
     }),

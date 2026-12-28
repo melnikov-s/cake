@@ -6650,6 +6650,57 @@ it.effect("Project Chat schedules to a session with task inputs, which stay clos
   }).pipe(Effect.scoped),
 );
 
+it.effect("what a session with task inputs schedules stays as closed as what it sends", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture(true);
+    yield* scheduledMessages.initialize().pipe(Effect.provide(f.context));
+    const chat = projectChatSessionId("/project");
+    const call = yield* chatControl(f, chat);
+    const schedule = (text: string) =>
+      f.call("sessions.schedule", { sessionId: target, text, delaySeconds: 10 });
+    const closed = { ok: false, error: expect.stringContaining("task inputs") };
+    // SAFETY: the fixture context provides the worker's chat and Project Session services.
+    yield* Effect.forkScoped(
+      scheduledMessages.runWorker.pipe(Effect.provide(f.context)) as Effect.Effect<never>,
+    );
+
+    yield* schedule("Nothing private");
+    expect(yield* call("sessions.scheduled", {})).toMatchObject({
+      total: 1,
+      messages: [{ label: "Nothing private" }],
+    });
+    yield* TestClock.adjust("11 seconds");
+    expect((yield* Queue.take(f.prompts)).sessionId).toBe(target);
+    expect(yield* call("sessions.context", { sessionId: target })).not.toMatchObject(closed);
+
+    f.protectedSessions.add(source);
+    yield* schedule("See /inputs/contract.pdf");
+    yield* call("sessions.schedule", {
+      sessionId: source,
+      text: "From the chat",
+      delaySeconds: 99,
+    });
+    const waiting = f.storedSchedules().find(({ text }) => text?.includes("contract"));
+    assert.ok(waiting);
+    // The chat still sees its own message, though the session it goes to is closed.
+    const pages: JsonObject[] = [{}, { query: "contract" }, { sessionId: target }];
+    for (const input of pages) {
+      const page = yield* call("sessions.scheduled", input);
+      expect(page).toMatchObject({ ok: true, total: Object.keys(input).length ? 0 : 1 });
+      expect(JSON.stringify(page)).not.toContain("contract");
+    }
+    expect(yield* call("sessions.scheduled-info", { id: waiting.id })).toMatchObject(closed);
+    expect(yield* f.call("sessions.scheduled-info", { id: waiting.id })).toMatchObject({
+      message: { text: "See /inputs/contract.pdf" },
+    });
+
+    yield* TestClock.adjust("11 seconds");
+    expect((yield* Queue.take(f.prompts)).text).toContain("contract.pdf");
+    for (const command of ["sessions.context", "sessions.pending"])
+      expect(yield* call(command, { sessionId: target })).toMatchObject(closed);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("Project Chat resolves a finished session with no desktop bound to the chat", () =>
   Effect.gen(function* () {
     const f = yield* fixture(true);

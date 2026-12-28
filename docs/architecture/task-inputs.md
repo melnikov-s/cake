@@ -46,6 +46,9 @@ grants nothing, also when it links to one.
 A session that received inputs is marked in storage (`isRecipient`), for two things that carry more
 than its words. A permanent chat cannot use the queue and schedule operations on it, because a
 waiting prompt includes its attachments. Cross-session delivery drops attachments, as above.
+Without a session ID, `sessions.scheduled` leaves out messages from or to such a session, and
+`sessions.scheduled-info` refuses them. A chat still sees those that it scheduled itself or that are
+for it.
 Until December 2026 Cake also replaced the text and title of its reports with a notice. Messages
 saved then still show it. Those with an exact source load the original from there.
 
@@ -53,6 +56,9 @@ Routing, correlation and durable report receipts are the same for every session.
 creation passes selected input grants
 directly to recipient admission without depending on a renderer lookup. Protection follows supported cross-session sends,
 Project-local independent sessions, family children and forks, which can name the files.
+A scheduled message passes it on when it is delivered, or when its target is told that it was not
+sent. The stored sender decides, so this includes messages saved before Cake did this. One without a
+stored sender is delivered without protection.
 This does not automatically grant descendants access to the original references.
 
 ## Discovery and explicit inspection

@@ -11,6 +11,7 @@ import { PlanLimits } from "../../services/plan-limits/PlanLimits";
 import { ScheduledMessages } from "../../services/scheduled-messages/ScheduledMessages";
 import type { ChatMemoryStorage } from "../../services/storage/ChatMemoryStorage";
 import type { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
+import type { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { CheckRunner } from "../../services/triggers/CheckRunner";
 import * as automationRuns from "../automations/automationRuns";
 import { applyCheck, evaluate, type Evaluation, type SessionFact } from "./conditions";
@@ -193,7 +194,9 @@ const giveUp = Effect.fn("Triggers.giveUp")(function* (now: number) {
     message.trigger?.until !== undefined &&
     Date.parse(message.trigger.until) <= now;
   if (!messages.snapshot().messages.some(over)) return;
-  const storage = yield* Effect.context<ChatMemoryStorage | SessionFamilyStorage>();
+  const storage = yield* Effect.context<
+    ChatMemoryStorage | SessionFamilyStorage | TaskInputStorage
+  >();
   yield* messages.transact((all) =>
     Effect.forEach(all.filter(over), (message) => tellGivenUp(message, now), {
       discard: true,

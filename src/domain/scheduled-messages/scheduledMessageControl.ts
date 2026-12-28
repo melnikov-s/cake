@@ -5,8 +5,10 @@ import {
   agentScheduledRead,
   type AgentScheduleInput,
 } from "../../contracts/scheduled-messages/agent-scheduled-messages";
+import type { ScheduledMessage } from "../../contracts/scheduled-messages/scheduled-message-data";
 import { ScheduledMessages } from "../../services/scheduled-messages/ScheduledMessages";
 import { ApplicationState } from "../../services/storage/ApplicationState";
+import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { describeWait } from "../../utils/trigger-text";
 import { toJsonValue } from "../../utils/to-json-value";
 import type { AgentControlCaller } from "../application/agentControl";
@@ -85,6 +87,19 @@ function scheduleTiming(input: AgentScheduleInput, now: number): ScheduleTiming 
   };
 }
 
+/** A permanent chat reads its own messages, and none from or to a session with task inputs. */
+const canRead = Effect.fn("ScheduledMessageControl.canRead")(function* (
+  { createdBySessionId, targetSessionId }: ScheduledMessage,
+  caller: AgentControlCaller,
+) {
+  if (caller.kind !== "cake-chat") return true;
+  if (createdBySessionId === caller.sessionId || targetSessionId === caller.sessionId) return true;
+  const inputs = yield* TaskInputStorage;
+  if (createdBySessionId !== undefined && (yield* inputs.isRecipient(createdBySessionId)))
+    return false;
+  return !(yield* inputs.isRecipient(targetSessionId));
+});
+
 /** Backend-owned scheduling controls. Chats and Project Sessions address the same durable
  * schedule; an omitted target means the calling conversation. */
 export const invoke = Effect.fn("ScheduledMessageControl.invoke")(
@@ -153,14 +168,21 @@ export const invoke = Effect.fn("ScheduledMessageControl.invoke")(
           input.sessionId === undefined
             ? undefined
             : yield* sessionReferences.resolve(input.sessionId, caller.sessionId);
+        const messages = yield* scheduledMessages.list(sessionId).pipe(provide);
         return toJsonValue({
           ok: true,
           command,
-          ...agentScheduledPage(yield* scheduledMessages.list(sessionId).pipe(provide), input),
+          ...agentScheduledPage(
+            yield* Effect.filter(messages, (message) => canRead(message, caller)),
+            input,
+          ),
         });
       }
       case "sessions.scheduled-info": {
         const messages = yield* scheduledMessages.list().pipe(provide);
+        const wanted = messages.find(({ id }) => id === invocation.arguments.id);
+        if (wanted && !(yield* canRead(wanted, caller)))
+          return fail("This message is from or to a session that contains task inputs.");
         return toJsonValue({
           ok: true,
           command,

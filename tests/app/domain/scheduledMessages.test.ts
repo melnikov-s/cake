@@ -79,6 +79,7 @@ const fixture = Effect.fn("ScheduledMessagesTest.fixture")(function* (
   const receipts = new Map<string, ScheduledInputReceipt>();
   const queue: PiPendingMessages["items"][number][] = [];
   const removed: string[] = [];
+  const protectedSessions = new Set<string>();
   const promoted: string[] = [];
   const target: {
     streaming: boolean;
@@ -89,6 +90,7 @@ const fixture = Effect.fn("ScheduledMessagesTest.fixture")(function* (
     integrationCapabilities: { receipts: true, steer: true },
   };
   const handle = {
+    profile: "ProjectSession",
     snapshot: () => Effect.succeed(target),
     currentTurnIds: () => Effect.succeed([]),
     pendingMessages: () => Effect.sync(() => ({ items: [...queue] })),
@@ -195,7 +197,17 @@ const fixture = Effect.fn("ScheduledMessagesTest.fixture")(function* (
     if (index >= 0) queue.splice(index, 1);
   };
   return {
-    layer: Layer.mergeAll(TriggerTestLive, layer, application, existing),
+    layer: Layer.mergeAll(
+      TriggerTestLive,
+      layer,
+      application,
+      existing,
+      fakeTaskInputStorage({
+        isRecipient: (id) => Effect.sync(() => protectedSessions.has(id)),
+        protectRecipient: (id) => Effect.sync(() => void protectedSessions.add(id)),
+      }),
+    ),
+    protectedSessions,
     openedTargets,
     closeExisting: () => {
       existingAvailable = false;
@@ -352,6 +364,60 @@ it.effect(
       );
     }).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer))),
 );
+
+describe("messages stored before their protection was passed on", () => {
+  const { repeatEverySeconds: _, ...once } = message;
+  const stored = { ...once, targetSessionId: "recipient" };
+
+  it.effect("protects the target of one that is due, and sends it once", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture([{ ...stored, createdBySessionId: "sender" }]);
+      f.protectedSessions.add("sender");
+      yield* Effect.gen(function* () {
+        yield* f.start();
+        yield* TestClock.adjust("6 seconds");
+        expect(f.protectedSessions.has("recipient")).toBe(true);
+        const [admitted] = f.admitted;
+        if (!admitted) throw new Error("Expected one admission");
+        f.consume(admitted.turnId);
+        yield* TestClock.adjust("5 seconds");
+        expect(f.disk()).toEqual([]);
+        expect(f.admitted).toHaveLength(1);
+      }).pipe(Effect.provide(f.layer));
+    }),
+  );
+
+  it.effect("protects the target of one that already waits in its queue, without a second", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture([
+        { ...stored, createdBySessionId: "sender", pendingOccurrenceId: "admitted-before" },
+      ]);
+      f.protectedSessions.add("sender");
+      f.receipts.set("admitted-before", { status: "pending" });
+      yield* Effect.gen(function* () {
+        yield* f.start();
+        yield* TestClock.adjust("6 seconds");
+        f.consume("admitted-before");
+        yield* TestClock.adjust("2 seconds");
+        expect(f.protectedSessions.has("recipient")).toBe(true);
+        expect(f.disk()).toEqual([]);
+        expect(f.admitted).toEqual([]);
+      }).pipe(Effect.provide(f.layer));
+    }),
+  );
+
+  it.effect("sends one without a sender as before", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture([stored]);
+      yield* Effect.gen(function* () {
+        yield* f.start();
+        yield* TestClock.adjust("6 seconds");
+        expect(f.admitted).toHaveLength(1);
+        expect(f.protectedSessions.size).toBe(0);
+      }).pipe(Effect.provide(f.layer));
+    }),
+  );
+});
 
 describe("ScheduledMessages Side Chat transfer", () => {
   const source = cakeChatSideChatSessionId(7);
