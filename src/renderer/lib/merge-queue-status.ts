@@ -11,6 +11,10 @@ export const mergeQueueActivityLabels = {
   merging: "Merging",
 } satisfies Record<MergeQueueActivity, string>;
 
+/** Why a project's work stays in the queue once its merge manager is gone. */
+export const mergeManagerProblem = (problem: string) =>
+  `The merge manager cannot decide any more: ${problem}. Nothing merges by itself. Choose another one in Project settings, or start the batch yourself.`;
+
 /** Minutes left, rounded up. It renders again only when that number changes. */
 export function useMinutesUntil(time: number | undefined) {
   const [, setTick] = useState(0);

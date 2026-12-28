@@ -19,6 +19,7 @@ const rows = [
   { id: "blocked", title: "Move drafts between projects", branch: "move-drafts", age: 12 },
   { id: "queued", title: "Show plan usage in the sidebar", branch: "plan-usage", age: 20 },
   { id: "checking", title: "Sign in with a passkey", branch: "passkey-sign-in", age: 26 },
+  { id: "stopped", title: "Keep the scroll position", branch: "scroll-position", age: 28 },
   { id: "working", title: "Remove duplicate Electron tests", branch: "electron-tests", age: 31 },
   { id: "background", title: "Update vulnerable libraries", branch: "update-libraries", age: 35 },
   { id: "idle", title: "Investigate a flaky test", branch: "flaky-test", age: 95 },
@@ -46,7 +47,9 @@ const mine = sessionSummary({
   projectPath: path,
   purpose: "user",
   modifiedAt: ago(50),
+  unread: true,
 });
+const query = new URLSearchParams(location.search);
 const fixture = createRendererStoreFixture({
   projects: [
     {
@@ -91,7 +94,9 @@ applyManagedWorktreeCatalogUpdate(fixture.models.worktrees, {
 });
 applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
   operations: [],
-  autoMergeProjects: [{ projectPath: path, enabled: true, epoch: "one", status: "On" }],
+  autoMergeProjects: [
+    { projectPath: path, enabled: !query.has("paused"), epoch: "one", status: "" },
+  ],
   mergeQueues: [
     {
       projectPaths: [path],
@@ -102,10 +107,18 @@ applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
       activity: "checking",
       startsAt: now + 12.5 * minutes,
     },
+    // One repository has one queue. A second one shows a stopped queue beside the running one.
+    {
+      projectPaths: [path],
+      sessions: [{ sessionId: "stopped", inBatch: false }],
+      problem: {
+        summary: "Check fails on main",
+        detail: "The check fails on main alone. Repair main, then start the merge queue again.",
+      },
+    },
   ],
 });
 
-const query = new URLSearchParams(location.search);
 applyDocumentTheme(query.get("theme") === "dark" ? "dark" : "light");
 createRoot(document.getElementById("root")!).render(
   <StoreProvider store={fixture.root}>

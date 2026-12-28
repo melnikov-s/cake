@@ -1,7 +1,11 @@
 import { useState } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import type { MergeQueue } from "../../contracts/worktrees/auto-merge";
-import { mergeQueueActivityLabels, useMinutesUntil } from "../lib/merge-queue-status";
+import {
+  mergeManagerProblem,
+  mergeQueueActivityLabels,
+  useMinutesUntil,
+} from "../lib/merge-queue-status";
 import { RootStore } from "../stores/RootStore";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -149,7 +153,7 @@ const MergeQueuePopover = observer(function MergeQueuePopover({
           {queue.managers?.map(({ projectPath: path, sessionId, problem }) => (
             <p key={path} className="text-muted-foreground">
               {problem
-                ? `The merge manager cannot decide any more: ${problem}. Nothing merges by itself. Choose another one in Project settings, or start the batch yourself.`
+                ? mergeManagerProblem(problem)
                 : `${sessionMetadataStore.sessionTitle(sessionId) ?? "The merge manager"} decides what merges and when.`}
             </p>
           ))}

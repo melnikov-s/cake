@@ -93,9 +93,13 @@ first, then read settled and idle roots, then running roots. Sort settled roots
 newest completion first within each group;
 legacy sessions fall back to their last activity time. A delegated session that needs
 something says so in place of its last activity time: "Waiting on you" with the amber dot, then
-its place in the merge queue, in the words of the queue button. Without either, the time stays;
-it is the only sign of how long the session has been idle. A row in My Sessions says "Waiting on you"
-only after the session asked a question. A collapsed Delegated group shows the amber dot too.
+its place in the merge queue. That text always names the queue: "In merge queue" with the minutes
+left or what its batch does, "Queue stopped" after a problem, or "Queue paused" by the
+user, both with the reason in the tooltip. A queued session shows the merge icon in muted gray
+where the status dot goes, not a dot in another color. Amber and blue dots replace the icon; the
+icon replaces a green one, because a queued session needs nothing from the user. Without either
+text, the time stays; it is the only sign of how long the session has been idle. A row in My Sessions says "Waiting on you"
+only after the session asked a question. A collapsed Delegated group shows the amber dot too, but nothing for the merge queue.
 The permanent global Cake Chat
 is not a session row. Resolved disclosure, count, and paging belong to each project's archive.
 Only the selected project shows Auto-merge beside the Delegated label, if eligible; the

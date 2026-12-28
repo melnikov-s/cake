@@ -17,7 +17,7 @@ export function createSessionWaitsScenario(base: VisualCaptureScenario): VisualC
   return {
     name: "session-waits",
     description: "What each delegated session waits for, in place of its last activity time",
-    states: ["default", "narrow", "collapsed"],
+    states: ["default", "narrow", "paused", "collapsed"],
     async seed(paths, theme) {
       const close = await base.seed(paths, theme);
       const script = join(paths.userData, "session-waits.js");
@@ -47,15 +47,19 @@ export function createSessionWaitsScenario(base: VisualCaptureScenario): VisualC
       // The app's own window opens nothing but the app.
       const blank = "about:blank#session-waits";
       await application!.evaluate(async ({ BrowserWindow }, address) => {
-        await new BrowserWindow({ show: false, webPreferences: { sandbox: true } }).loadURL(
-          address,
-        );
+        await new BrowserWindow({
+          show: false,
+          height: 800,
+          webPreferences: { sandbox: true },
+        }).loadURL(address);
       }, blank);
       const find = () => application!.windows().find((window) => window.url() === blank);
       await expect.poll(() => find() !== undefined).toBe(true);
       view = find()!;
       const width = state === "narrow" ? MIN_WORKSPACE_PANEL_WIDTH : 340;
-      await view.goto(`${url}&width=${width}${state === "collapsed" ? "&collapsed" : ""}`);
+      await view.goto(
+        `${url}&width=${width}${state === "collapsed" || state === "paused" ? `&${state}` : ""}`,
+      );
       const list = view.locator('[data-slot="session-waits"]');
       if (state === "collapsed")
         await expect(
@@ -63,8 +67,12 @@ export function createSessionWaitsScenario(base: VisualCaptureScenario): VisualC
         ).toBeVisible();
       else {
         await expect(list.getByText("Waiting on you", { exact: true })).toHaveCount(2);
-        for (const status of ["In merge queue", "Checking"])
-          await expect(list.getByText(status, { exact: true })).toBeInViewport({ ratio: 1 });
+        const queued = state === "paused" ? "Queue paused" : "In merge queue";
+        for (const status of [queued, "Queue stopped"])
+          await expect(list.getByText(status, { exact: true }).first()).toBeInViewport({
+            ratio: 1,
+          });
+        await expect(list.locator('[data-slot="merge-queue-indicator"]')).toHaveCount(3);
       }
       await view.waitForFunction(() => document.fonts.status === "loaded");
     },

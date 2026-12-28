@@ -1,6 +1,7 @@
 import { computed, Store } from "r-state-tree";
 import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
 import { projectTodoCategory, projectTodoSessionIds } from "../../contracts/projects/project-todos";
+import { mergeManagerProblem } from "../lib/merge-queue-status";
 import { isActiveSessionActivity } from "../lib/session-activity";
 import type { SessionLabel } from "../../contracts/application/application-data";
 import type { WorktreeOperationCatalog } from "../models/WorktreeOperationCatalog";
@@ -190,17 +191,32 @@ export class SessionMetadataStore extends Store<{
     for (const queue of operations?.mergeQueues ?? []) {
       const member = queue.sessions.find((session) => session.sessionId === sessionId);
       if (!member) continue;
-      // A batch that cannot go on does none of these; the queue itself says why.
-      if (member.inBatch)
-        return { for: "merge-queue", activity: queue.problem ? undefined : queue.activity };
       const projectPath = this.projectPath(sessionId);
-      // Projects on one repository share the timer. It is not for one that is paused, which means
-      // that Auto-merge is off, or that has a merge manager.
-      const timed =
-        operations?.autoMergeProjects.some(
-          (project) => project.projectPath === projectPath && project.enabled,
-        ) && !queue.managers?.some((manager) => manager.projectPath === projectPath);
-      return { for: "merge-queue", startsAt: timed ? queue.startsAt : undefined };
+      const manager = queue.managers?.find((manager) => manager.projectPath === projectPath);
+      // The first paragraph is the reason. The queue itself also shows the output after it.
+      const problem =
+        queue.problem?.detail.split("\n\n", 1)[0] ??
+        (manager?.problem && !member.inBatch ? mergeManagerProblem(manager.problem) : undefined);
+      if (problem)
+        return {
+          for: "merge-queue",
+          halted: { by: "problem", reason: `Merge queue stopped: ${problem}` },
+        };
+      if (member.inBatch) return { for: "merge-queue", activity: queue.activity };
+      const project = operations?.autoMergeProjects.find(
+        (project) => project.projectPath === projectPath,
+      );
+      if (project && !project.enabled)
+        return {
+          for: "merge-queue",
+          halted: {
+            by: "user",
+            reason:
+              "Merge queue paused: Auto-merge is off. Nothing of this project merges until you resume the queue.",
+          },
+        };
+      // Projects on one repository share the timer. It is not for one that has a merge manager.
+      return { for: "merge-queue", startsAt: project && !manager ? queue.startsAt : undefined };
     }
     return undefined;
   }

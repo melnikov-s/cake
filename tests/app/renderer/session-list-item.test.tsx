@@ -273,6 +273,18 @@ describe("session row action track", () => {
     expect(onOpen).not.toHaveBeenCalled();
   });
 
+  it("shows the merge queue instead of the unread dot, and not under Resolve", () => {
+    const row = { ...props, wait: { for: "merge-queue" }, onResolve: vi.fn() } as const;
+    const { rerender } = render(<SessionListItem {...row} activity="unread" />);
+    expect(screen.getByRole("img", { name: "In merge queue" })).toBeDefined();
+    expect(screen.queryByRole("img", { name: "Ready, unread" })).toBeNull();
+    // A selected row without a status always shows Resolve in that place.
+    rerender(<SessionListItem {...row} selected />);
+    expect(screen.getByRole("img", { name: "In merge queue" })).toBeDefined();
+    const resolve = screen.getByRole("button", { name: `Resolve ${props.session.title}` });
+    expect(resolve.classList.contains("opacity-0")).toBe(true);
+  });
+
   it.each(["stopped", undefined] as const)("resolves an eligible %s row", (activity) => {
     const onResolve = vi.fn();
     render(<SessionListItem {...props} activity={activity} selected onResolve={onResolve} />);

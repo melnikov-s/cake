@@ -68,6 +68,10 @@ function setup(
     status: (sessionId: string) =>
       row(sessionId).querySelector('[data-slot="session-wait"], time')?.textContent,
     dot: (sessionId: string) => row(sessionId).querySelector(".session-status"),
+    icon: (sessionId: string) =>
+      row(sessionId).querySelector('[data-slot="merge-queue-indicator"]'),
+    tooltip: (sessionId: string) =>
+      row(sessionId).querySelector('[data-slot="session-wait"]')?.getAttribute("title"),
     open: (sessionId: string) =>
       within(row(sessionId)).getByText(sessionId).closest<HTMLElement>("button")!,
     showTodos: (...items: ProjectTodo[]) =>
@@ -165,27 +169,40 @@ it("says what each delegated session waits for, and why the user is needed", () 
     expect(view.dot(id)?.classList.contains("bg-attention")).toBe(true);
   }
   expect(view.status("queued")).toBe("In merge queue · 4 min");
-  expect(view.dot("queued")).toBeNull();
-  expect(view.status("checked")).toBe("Checking");
+  expect(view.tooltip("queued")).toBe("In merge queue · starts in 4 min");
+  expect(view.status("checked")).toBe("In merge queue · checking");
+  for (const id of ["queued", "checked"]) {
+    expect(view.dot(id)).toBeNull();
+    expect(view.icon(id)?.getAttribute("aria-label")).toBe("In merge queue");
+  }
+  for (const id of ["asked", "interrupted", "decision", "working", "background", "idle"])
+    expect(view.icon(id)).toBeNull();
   expect(view.status("working")).toBe("Working");
   expect(view.status("background")).toBe("Waiting");
   expect(view.status("idle")).toBe(time);
   expect(view.open("idle").hasAttribute("aria-description")).toBe(false);
 });
 
-it("puts the user before the merge queue, and the queue before running work", () => {
+it("shows the dots of attention and work before the merge queue's icon", () => {
   using view = setup([session("worker", "delegated", { running: true })]);
   expect(view.status("worker")).toBe("Working");
   view.showQueue({ sessions: [{ sessionId: "worker", inBatch: true }], activity: "merging" });
-  expect(view.status("worker")).toBe("Merging");
+  expect(view.status("worker")).toBe("In merge queue · merging");
+  expect(view.dot("worker")?.getAttribute("aria-label")).toBe("Running");
+  expect(view.icon("worker")).toBeNull();
+  view.publish(session("worker", "delegated"));
+  expect(view.dot("worker")).toBeNull();
+  expect(view.icon("worker")).not.toBeNull();
   view.showTodos(attention(["worker"]));
   expect(view.status("worker")).toBe("Waiting on you");
   expect(view.dot("worker")?.classList.contains("bg-attention")).toBe(true);
+  expect(view.icon("worker")).toBeNull();
 
   view.showTodos();
-  expect(view.status("worker")).toBe("Merging");
+  expect(view.status("worker")).toBe("In merge queue · merging");
+  expect(view.icon("worker")).not.toBeNull();
   view.showQueue();
-  expect(view.status("worker")).toBe("Working");
+  expect(view.icon("worker")).toBeNull();
 });
 
 it("follows a to-do that is snoozed, cleared, or finished", () => {
@@ -221,21 +238,16 @@ it("follows the merge queue from its countdown to the merge", () => {
   expect(view.status("worker")).toBe("In merge queue · 0 min");
 
   for (const [activity, label] of [
-    ["combining", "Combining"],
-    ["checking", "Checking"],
-    ["searching", "Checking"],
-    ["merging", "Merging"],
+    ["combining", "combining"],
+    ["checking", "checking"],
+    ["searching", "checking"],
+    ["merging", "merging"],
   ] as const) {
     view.showQueue({ sessions: batch, activity });
-    expect(view.status("worker")).toBe(label);
+    expect(view.status("worker")).toBe(`In merge queue · ${label}`);
+    expect(view.tooltip("worker")).toBe(`In merge queue · ${label}`);
   }
-  // A blocked batch does not merge, whatever it did last.
-  const problem = { summary: "Check fails on main", detail: "Repair main." };
-  view.showQueue({ sessions: batch, activity: "merging", problem });
-  expect(view.status("worker")).toBe("In merge queue");
-  // The timer in this queue is another project's: this one is paused, or a merge manager decides.
-  view.showQueue({ sessions: waiting, startsAt: Date.now() + 90_000 }, false);
-  expect(view.status("worker")).toBe("In merge queue");
+  // The timer in this queue is another project's: a merge manager decides for this one.
   view.showQueue({
     sessions: waiting,
     startsAt: Date.now() + 90_000,
@@ -244,6 +256,45 @@ it("follows the merge queue from its countdown to the merge", () => {
   expect(view.status("worker")).toBe("In merge queue");
   view.showQueue();
   expect(view.status("worker")).toBe(time);
+});
+
+it("says that the merge queue stopped or is paused, and why", () => {
+  using view = setup([session("worker", "delegated")]);
+  const startsAt = Date.now() + 90_000;
+  const waiting = { sessions: [{ sessionId: "worker", inBatch: false }], startsAt };
+  const blocked = {
+    sessions: [{ sessionId: "worker", inBatch: true }],
+    activity: "merging" as const,
+  };
+  const problem = {
+    summary: "Check fails on main",
+    detail: "The check fails on main alone.\n\n1 test failed",
+  };
+  const managers = [{ projectPath, sessionId: "manager", problem: "it was resolved" }];
+  const expectHalted = (label: string, why: string) => {
+    // Neither the countdown nor what the batch did last: both look like progress.
+    expect(view.status("worker")).toBe(label);
+    expect(view.tooltip("worker")).toContain(why);
+    expect(view.tooltip("worker")).not.toContain("1 test failed");
+    expect(view.open("worker").getAttribute("aria-description")).toContain(why);
+    expect(view.icon("worker")?.getAttribute("aria-label")).toBe("In merge queue");
+    expect(view.icon("worker")?.getAttribute("title")).toContain(why);
+  };
+
+  view.showQueue({ ...waiting, problem });
+  expectHalted("Queue stopped", "Merge queue stopped: The check fails on main alone.");
+  view.showQueue({ ...blocked, problem });
+  expectHalted("Queue stopped", "Merge queue stopped: The check fails on main alone.");
+  view.showQueue({ ...waiting, managers });
+  expectHalted("Queue stopped", "it was resolved");
+  view.showQueue(waiting, false);
+  expectHalted("Queue paused", "Merge queue paused: Auto-merge is off");
+  // Resuming would not start it again, so the problem comes first.
+  view.showQueue({ ...waiting, problem }, false);
+  expectHalted("Queue stopped", "Merge queue stopped: The check fails on main alone.");
+  view.showQueue(waiting);
+  expect(view.status("worker")).toBe("In merge queue · 2 min");
+  expect(view.open("worker").hasAttribute("aria-description")).toBe(false);
 });
 
 it("keeps rows in My Sessions, except when one asked the user", () => {
@@ -258,6 +309,7 @@ it("keeps rows in My Sessions, except when one asked the user", () => {
   view.ask("asked");
   expect(view.status("mine")).toBe(time);
   expect(view.status("child")).toBe(time);
+  expect(view.icon("child")).toBeNull();
   expect(view.dot("mine")).toBeNull();
   expect(view.status("asked")).toBe("Waiting on you");
 });
@@ -277,6 +329,10 @@ it("shows on a collapsed Delegated group that one of its sessions waits for the 
   expect(view.header().getAttribute("aria-expanded")).toBe("false");
   expect(dot()).toBeNull();
   expect(description()).toBe("2 delegated, 1 running");
+  view.showQueue({ sessions: [{ sessionId: "worker", inBatch: true }], activity: "checking" });
+  expect(view.header().querySelector('[data-slot="merge-queue-indicator"]')).toBeNull();
+  expect(description()).toBe("2 delegated, 1 running");
+  view.showQueue();
 
   view.showTodos(attention(["worker"]));
   expect(dot()?.classList.contains("bg-attention")).toBe(true);

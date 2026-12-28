@@ -28,7 +28,7 @@ import { IntegrationIcon } from "./integration-icon";
 import { LabelSwatch } from "./label-swatch";
 import { associationHighlightClassName, NavItem, type NavItemProps } from "./nav-item";
 import { SessionActivityTime } from "./session-activity-time";
-import { SessionWaitStatus } from "./session-wait-status";
+import { MergeQueueIndicator, SessionWaitStatus } from "./session-wait-status";
 import { ContributionStatsText } from "./contribution-stats";
 import { TooltipBubble, useTooltip } from "./tooltip";
 
@@ -223,7 +223,14 @@ export const SessionListItem = observer(function SessionListItem({
   const hasActivityTime =
     Boolean(wait) || isActiveSessionActivity(activity) || Boolean(activityTime.trim());
   const waitReason =
-    wait?.for === "user" ? (wait.reason ?? sessionActivityLabel(wait.activity)) : undefined;
+    wait?.for === "user"
+      ? (wait.reason ?? sessionActivityLabel(wait.activity))
+      : wait?.halted?.reason;
+  // The dots of work and of attention come first. The green one does not: a queued session needs
+  // nothing from the user.
+  const showQueue =
+    wait?.for === "merge-queue" && activity !== "blocked" && !isActiveSessionActivity(activity);
+  const hasStatus = Boolean(activity || showQueue);
   const contributionStats = managedWorktree?.contributionStats;
   const hasStats = Boolean(contributionStats?.additions || contributionStats?.deletions);
   const titleSource =
@@ -474,16 +481,16 @@ export const SessionListItem = observer(function SessionListItem({
             )
           }
           trailing={
-            (activity || canResolve || showIdleStatus || phoneMenu) && (
+            (hasStatus || canResolve || showIdleStatus || phoneMenu) && (
               <div className="flex items-center">
-                {(activity || canResolve || showIdleStatus) && (
+                {(hasStatus || canResolve || showIdleStatus) && (
                   <div
                     className="session-meta relative grid size-6 shrink-0 place-items-center"
                     data-slot="own-activity"
-                    aria-label={activity ? undefined : "Idle"}
-                    title={activity ? undefined : "Idle"}
+                    aria-label={hasStatus ? undefined : "Idle"}
+                    title={hasStatus ? undefined : "Idle"}
                   >
-                    {activity && (
+                    {hasStatus && (
                       <span
                         className={cn(
                           "pointer-events-none col-start-1 row-start-1 flex items-center justify-center",
@@ -491,7 +498,11 @@ export const SessionListItem = observer(function SessionListItem({
                             "group-hover/session:opacity-0 group-focus-within/session:opacity-0",
                         )}
                       >
-                        <SessionActivityIndicator activity={activity} reason={waitReason} />
+                        {showQueue ? (
+                          <MergeQueueIndicator reason={waitReason} />
+                        ) : (
+                          <SessionActivityIndicator activity={activity} reason={waitReason} />
+                        )}
                       </span>
                     )}
                     {canResolve && (
@@ -499,7 +510,7 @@ export const SessionListItem = observer(function SessionListItem({
                         iconSize="inline"
                         className={cn(
                           "session-resolve-action col-start-1 row-start-1 size-6 flex items-center justify-center rounded transition-opacity",
-                          selected && !activity
+                          selected && !hasStatus
                             ? "text-sidebar-selection-foreground/80 opacity-100 hover:bg-sidebar-hover hover:text-sidebar-selection-foreground"
                             : "text-muted-foreground opacity-0 hover:bg-sidebar-hover hover:text-foreground group-hover/session:opacity-100 group-focus-within/session:opacity-100",
                         )}
