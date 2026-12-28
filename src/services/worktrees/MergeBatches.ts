@@ -11,6 +11,7 @@ import type {
   MergeCheckResult,
   PublishResult,
 } from "./ManagedWorktrees";
+import { matchesMerge, mergeCommitsIn } from "./merge-commit-changes";
 import { WorktreeCommands } from "./WorktreeCommands";
 import { outstandingStats } from "./worktree-branch-diff";
 import { closedRecord, type makeWorktreeLanding } from "./WorktreeLanding";
@@ -138,24 +139,6 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     yield* gitMutation(cwd, "checkout", "--quiet", "--detach", commit);
   });
 
-  /**
-   * Replaying drops merge commits, with any change made in them. The result of a merge has them, so
-   * the two must match, like for a single landing. A replay that added nothing must prove the same.
-   */
-  const keepsChanges = Effect.fn("MergeBatches.keepsChanges")(function* (
-    cwd: string,
-    [base, source]: readonly [string, string],
-    onto: string,
-    tip: string,
-  ) {
-    const range = ["--max-count=1", source, `^${base}`, `^${onto}`];
-    const merges = yield* git(cwd, "rev-list", "--merges", ...range);
-    if (!merges.trim() && tip !== onto) return true;
-    const merged = yield* gitOptional(cwd, ["merge-tree", "--write-tree", onto, source]);
-    const tree = (yield* git(cwd, "rev-parse", `${tip}^{tree}`)).trim();
-    return merged._tag === "Some" && merged.value === tree;
-  });
-
   const replay = Effect.fn("MergeBatches.replay")(function* (
     batchPath: string,
     source: { readonly worktreePath: string; readonly commit: string },
@@ -186,7 +169,10 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     );
     if (result._tag === "Success") {
       const tip = yield* commitOf(cwd, "HEAD");
-      return (yield* keepsChanges(cwd, [base, source.commit], onto, tip)) ? { tip } : {};
+      const range = { source: source.commit, base, onto };
+      // A replay that added nothing must prove that nothing was lost, too.
+      const suspect = tip === onto || (yield* mergeCommitsIn(repository, cwd, range)).length > 0;
+      return !suspect || (yield* matchesMerge(repository, cwd, range, tip)) ? { tip } : {};
     }
     if (!(yield* repository.rebaseInProgress(cwd))) return yield* Effect.fail(result.failure);
     return { conflicts: yield* repository.unmergedFiles(cwd) };

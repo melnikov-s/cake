@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -45,6 +45,7 @@ it.each([
   { scenario: "clean-rebase", ending: "revoked", advances: 0 },
   { scenario: "clean-rebase", ending: "aborted", advances: 0 },
   { scenario: "clean-rebase", ending: "canceled", advances: 0 },
+  { scenario: "merge-commit", ending: "complete", advances: 0 },
   { scenario: "separate-files", ending: "complete", advances: 0 },
   { scenario: "separate-files", ending: "withdrawn", advances: 0 },
   { scenario: "separate-files", ending: "committed", advances: 0 },
@@ -90,7 +91,7 @@ it.each([
       );
       await git(source.worktreePath, "add", "-A");
       await git(source.worktreePath, "commit", "-m", "feature with scoped acceptance check");
-      const original = await head(source.worktreePath);
+      let original = await head(source.worktreePath);
       await exec(process.execPath, ["--test", "feature.test.mjs"], { cwd: source.worktreePath });
       const upstreamModule = scenario === "conflict" ? "feature.mjs" : "upstream.mjs";
       await writeFile(join(root, upstreamModule), "export const feature = 'upstream';\n");
@@ -103,6 +104,13 @@ it.each([
       await git(root, "add", upstreamModule, "upstream.test.mjs", "shared.txt");
       await git(root, "commit", "-m", "upstream requirement");
       let targetBeforeRepair = await head(root);
+      if (scenario === "merge-commit") {
+        await git(source.worktreePath, "merge", "--no-commit", "--no-ff", "main");
+        await writeFile(join(source.worktreePath, "fix.txt"), "only in the merge commit\n");
+        await git(source.worktreePath, "add", "-A");
+        await git(source.worktreePath, "commit", "-m", "Merge main with a fix");
+        original = await head(source.worktreePath);
+      }
       const target = {
         sessionId: "owner",
         workingDirectory: source.worktreePath,
@@ -231,6 +239,11 @@ it.each([
                   expect(text).toContain("Automatic clean-rebase validation");
                   expect(text).toContain("No new commit is needed");
                   expect(text).not.toMatch(/conflict|repair|git status|rebase --continue|git add/i);
+                } else if (scenario === "merge-commit") {
+                  expect(yield* Effect.promise(() => head(source.worktreePath))).toBe(original);
+                  expect(operation).not.toHaveProperty("conflictFiles");
+                  expect(text).toContain("only in a merge commit");
+                  expect(text).toContain("Automatic landing repair");
                 } else {
                   expect(operation?.conflictFiles).toEqual(["feature.mjs"]);
                   expect(text).toContain("- feature.mjs");
@@ -257,6 +270,13 @@ it.each([
                         cwd: source.worktreePath,
                         env: { ...process.env, GIT_EDITOR: "true" },
                       });
+                    }
+                    if (scenario === "merge-commit") {
+                      // Exactly what the request says.
+                      const commands = text.slice(text.indexOf("git reset --soft"));
+                      const [reset = ""] = commands.split("\n");
+                      await exec("sh", ["-c", reset], { cwd: source.worktreePath });
+                      await git(source.worktreePath, "commit", "-m", "Feature in one commit");
                     }
                     await git(source.worktreePath, "diff", "--check");
                     const check = await exec(
@@ -407,6 +427,8 @@ it.each([
         }).pipe(Effect.provide(dependencies)),
       );
       expect(await head(root)).toBe(ending === "complete" ? validated : targetBeforeRepair);
+      if (scenario === "merge-commit")
+        expect(await readFile(join(root, "fix.txt"), "utf8")).toBe("only in the merge commit\n");
       if (ending === "complete")
         await exec(process.execPath, ["--test", "feature.test.mjs", "upstream.test.mjs"], {
           cwd: root,

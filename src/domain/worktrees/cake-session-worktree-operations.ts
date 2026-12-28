@@ -52,6 +52,27 @@ export function createSessionWorktreeOperations(
       },
     },
     {
+      command: "worktrees.rebase",
+      requires: "rebaseSession",
+      topic: "worktrees",
+      summary: "Rebase your own managed worktree",
+      guidance: [
+        "Use this instead of git rebase or git merge when your branch needs newer work from its target branch, for example to repair a conflict. It is the Rebase action in the Cake UI, for the calling session's own worktree only. Don't rebase only because the target moved: landing does that.",
+        "Cake lands a branch by replaying its commits, which drops merge commits. If changes are only in a merge commit, this command and every landing stop, change nothing and say how to keep them.",
+        "On conflicts the rebase stays paused in your worktree and you resolve them in this turn. Commit first: a worktree with uncommitted changes is refused.",
+        "It moves only your branch. It is no approval to merge or resolve, and it does not declare readiness.",
+      ],
+      // An empty Struct accepts any field, so a sessionId would silently rebase the caller instead.
+      inputSchema: Schema.Record(Schema.String, Schema.Never),
+      examples: [{ input: {} }],
+      result:
+        "outcome (rebased | unchanged | conflicts), sessionId, workingDirectory, targetBranch, head, conflictFiles and nextStep.",
+      limitations: [
+        "Not available for another session's worktree, for a session that shares its parent's Working Directory, or while a landing of this worktree is in progress.",
+      ],
+      execute: (_input, context) => api().rebaseSession(context.signal),
+    },
+    {
       command: "worktrees.discard",
       requires: "discardSession",
       topic: "worktrees",

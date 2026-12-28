@@ -7,6 +7,12 @@ import type {
 } from "../../contracts/worktrees/worktree-contract";
 import type { WorktreeStorageError } from "../storage/WorktreeStorage";
 import type { LandingPermission, ManagedWorktrees } from "./ManagedWorktrees";
+import {
+  hasOwnChanges,
+  matchesMerge,
+  mergeCommitsIn,
+  MergeCommitChangesError,
+} from "./merge-commit-changes";
 import type { WorktreeRepository } from "./WorktreeRepository";
 import { outstandingStats } from "./worktree-branch-diff";
 
@@ -188,6 +194,7 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
   });
   const statsBeforeMerge = (record: WorktreeRecord, source: string) =>
     outstandingStats(record, source).pipe(Effect.provideService(Git, repository.gitService));
+  /** Replays the branch, or fails and leaves it as it was if that would lose changes. */
   const rebaseOntoTarget = Effect.fn("ManagedWorktrees.rebaseOntoTarget")(function* (
     record: WorktreeRecord,
     target = record.baseBranch,
@@ -195,17 +202,40 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
     const current =
       (yield* Ref.get(recordsRef)).find((entry) => entry.worktreePath === record.worktreePath) ??
       record;
-    const targetHead = (yield* git(record.worktreePath, "rev-parse", target)).trim();
+    const cwd = record.worktreePath;
+    const targetHead = (yield* git(cwd, "rev-parse", target)).trim();
+    const source = (yield* git(cwd, "rev-parse", "HEAD")).trim();
+    const range = { source, base: current.landedSourceCommit ?? targetHead, onto: targetHead };
+    const merges = yield* mergeCommitsIn(repository, cwd, range);
     const result = yield* Effect.result(
       gitMutation(
-        record.worktreePath,
+        cwd,
         "rebase",
         ...(current.landedSourceCommit
           ? ["--onto", targetHead, current.landedSourceCommit]
           : [targetHead]),
       ),
     );
-    const resolving = result._tag === "Failure" && (yield* rebaseInProgress(record.worktreePath));
+    const resolving = result._tag === "Failure" && (yield* rebaseInProgress(cwd));
+    if (merges.length && result._tag === "Success") {
+      const tip = (yield* git(cwd, "rev-parse", "HEAD")).trim();
+      if (!(yield* matchesMerge(repository, cwd, range, tip))) {
+        // Someone may have committed meanwhile. Resetting would drop that commit.
+        if ((yield* git(cwd, "rev-parse", "HEAD")).trim() !== tip)
+          return yield* internalError(
+            `The branch changed while Cake replayed it. Before that it was at ${source}.`,
+          );
+        yield* gitMutation(cwd, "reset", "--keep", source);
+        return yield* Effect.fail(new MergeCommitChangesError(merges, record.baseBranch));
+      }
+    }
+    // Whoever resolves these conflicts would not see what the replay drops.
+    if (resolving)
+      for (const merge of merges)
+        if (yield* hasOwnChanges(repository, cwd, merge)) {
+          yield* gitMutation(cwd, "rebase", "--abort");
+          return yield* Effect.fail(new MergeCommitChangesError(merges, record.baseBranch));
+        }
     if (current.landedSourceCommit && (result._tag === "Success" || resolving))
       yield* updateRecord(current, (entry) => {
         const next = { ...entry };
@@ -217,11 +247,11 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
         return next;
       });
     if (result._tag === "Success") return null;
-    if (resolving) return yield* unmergedFiles(record.worktreePath);
+    if (resolving) return yield* unmergedFiles(cwd);
     return yield* internalError(
       `Cake could not replay the worktree commits onto the target branch: ${messageOf(result.failure)}`,
     );
-  });
+  }, Effect.uninterruptible);
   const hasFreshProposal = Effect.fn("ManagedWorktrees.hasFreshProposal")(function* (
     record: WorktreeRecord,
   ) {
@@ -499,7 +529,23 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
     }
     let lastError = "unknown Git failure";
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const conflicts = yield* rebaseOntoTarget(record);
+      const conflicts = yield* rebaseOntoTarget(record).pipe(
+        Effect.catch((error) =>
+          request.expectedSourceCommit && error instanceof MergeCommitChangesError
+            ? Effect.succeed(error)
+            : Effect.fail(error),
+        ),
+      );
+      // Auto-merge hands this back to the owner. Everyone else gets it as the error.
+      if (conflicts instanceof MergeCommitChangesError)
+        return {
+          outcome: "merge-commit-changes",
+          message: conflicts.message,
+          repairFingerprint: JSON.stringify([
+            request.expectedSourceCommit,
+            (yield* git(record.worktreePath, "rev-parse", record.baseBranch)).trim(),
+          ]),
+        };
       if (conflicts) {
         yield* rememberPendingLanding(record, "preserve");
         return yield* resolvingOutcome(record, request, conflicts);

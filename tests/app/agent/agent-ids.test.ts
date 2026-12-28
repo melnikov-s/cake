@@ -221,6 +221,7 @@ function everyCommand() {
       forkSession: present(),
       routeFamilyMessage: present(),
       mergeSession: present(),
+      rebaseSession: present(),
       discardSession: present(),
       invokeAppControl: present(),
       pendingMessages: present(),

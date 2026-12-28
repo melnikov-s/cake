@@ -92,6 +92,11 @@ describe("Project Session operation capabilities", () => {
       enabled: ["worktrees.merge"],
     },
     {
+      capability: "rebaseSession",
+      overrides: { rebaseSession: async () => null },
+      enabled: ["worktrees.rebase"],
+    },
+    {
       capability: "discardSession",
       overrides: { discardSession: async () => null },
       enabled: ["worktrees.discard"],

@@ -1,1 +1,1 @@
-Family child. Address immediate parent as parent. Only root resolves/restores. Fixed directory: {{workingDirectory}}; do not relocate.
+Family child. Address immediate parent as parent. Only root resolves/restores and declares readiness (worktrees.reportReadiness); commit and report to parent instead. Fixed directory: {{workingDirectory}}; do not relocate.

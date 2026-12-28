@@ -58,6 +58,7 @@ export interface RuntimeOperationApi {
     signal: AbortSignal,
   ): Promise<PiPendingMessages>;
   mergeSession(targetSessionId: string | undefined, signal: AbortSignal): Promise<JsonValue>;
+  rebaseSession(signal: AbortSignal): Promise<JsonValue>;
   discardSession(
     targetSessionId: string | undefined,
     keepBranch: boolean,

@@ -518,16 +518,18 @@ const performLanding: (
     conflictFiles: outcome.outcome === "resolving" ? outcome.files : undefined,
   }));
   if (automatic) {
-    if (outcome.outcome !== "resolving")
+    if (outcome.outcome === "proposal")
       return yield* new WorktreeLandingError({
         operation: "land",
         message: "Automatic preserve landing unexpectedly requested a squash proposal.",
       });
     yield* automatic.revalidate(
-      renderCakePrompt(configuredPrompts(application).worktreePreserveConflict, {
-        target: status.targetBranch,
-        files: outcome.files,
-      }),
+      outcome.outcome === "merge-commit-changes"
+        ? outcome.message
+        : renderCakePrompt(configuredPrompts(application).worktreePreserveConflict, {
+            target: status.targetBranch,
+            files: outcome.files,
+          }),
       "conflict",
       outcome.repairFingerprint,
     );
@@ -538,6 +540,8 @@ const performLanding: (
     }));
     return;
   }
+  if (outcome.outcome === "merge-commit-changes")
+    return yield* new WorktreeLandingError({ operation: "land", message: outcome.message });
   if (
     !(yield* prompt(
       operation,
@@ -952,6 +956,42 @@ export const startRebase = Effect.fn("WorktreeLandings.startRebase")(function* (
   yield* insert(operation);
   yield* run(operation, performRebase(operation));
   return operation;
+});
+
+/**
+ * The user's Rebase for an agent that calls it in its own turn. It gets the conflicts as the
+ * result instead of another turn, so Git alone keeps an unfinished rebase.
+ */
+export const rebaseInTurn = Effect.fn("WorktreeLandings.rebaseInTurn")(function* (input: {
+  readonly workspacePath: string;
+  readonly sessionId: string;
+}) {
+  const { workspacePath, sessionId } = input;
+  const coordinator = yield* WorktreeLandingCoordinator;
+  const worktrees = yield* ManagedWorktrees;
+  yield* requireStatus(workspacePath);
+  const paused = (yield* SubscriptionRef.get(coordinator.state)).operations.get(workspacePath);
+  if (paused?.kind === "rebase" && paused.phase === "stalled")
+    yield* cancel(workspacePath, paused.operationId);
+  const operationId = crypto.randomUUID();
+  return yield* Effect.acquireUseRelease(
+    insert({
+      operationId,
+      workspacePath,
+      sessionId,
+      kind: "rebase",
+      phase: "rebasing",
+      allowDirtyTarget: false,
+    }),
+    () => worktrees.rebase(workspacePath).pipe(asError("rebase")),
+    () =>
+      SubscriptionRef.update(coordinator.state, (state) => {
+        if (state.operations.get(workspacePath)?.operationId !== operationId) return state;
+        const operations = new Map(state.operations);
+        operations.delete(workspacePath);
+        return { ...state, operations };
+      }),
+  );
 });
 
 export const retry = Effect.fn("WorktreeLandings.retry")(function* (input: {

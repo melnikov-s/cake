@@ -281,7 +281,7 @@ export const report = Effect.fn("AutoMerge.reportReadiness")(function* (
   if (family && family.parentSessionId !== target.sessionId)
     return yield* new WorktreeLandingError({
       operation: "readiness",
-      message: "Only the family root may declare merge-and-resolve readiness.",
+      message: `Only the root of this Session Family, session ${family.parentSessionId}, can declare readiness, for the work of the whole family. Commit your work and report it to your parent.`,
     });
   const ids = yield* (yield* CakeSessionRuntimes).executingTurnIds(target);
   // Pi consumes steering and coordination inputs into one run. The oldest accepted

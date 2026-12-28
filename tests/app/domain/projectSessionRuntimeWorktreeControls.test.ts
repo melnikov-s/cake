@@ -81,6 +81,7 @@ describe("Project Session runtime worktree controls", () => {
   it.effect.each(["merge", "pull-request"] as const)(
     "uses current family membership and %s project capability without inferring checkout topology",
     (landing) => {
+      const rebased: string[] = [];
       const invocations: ProjectSessionControlInvocation[] = [];
       const integrations: ProjectSessionRuntimeIntegrations = {
         requestUi: async () => undefined,
@@ -165,6 +166,13 @@ describe("Project Session runtime worktree controls", () => {
               merging: false,
               rebasing: false,
               squashMessageReady: false,
+            }),
+          headState: () =>
+            Effect.succeed({ head: "head", changedFiles: [], merging: false, rebasing: false }),
+          rebase: (workspacePath) =>
+            Effect.sync(() => {
+              rebased.push(workspacePath);
+              return { outcome: "rebased" as const };
             }),
           prepareLanding: () => Effect.void,
           land: () => Effect.succeed({ outcome: "landed" as const }),
@@ -355,6 +363,37 @@ describe("Project Session runtime worktree controls", () => {
           childOptions.runtime.additionalSystemPrompt ?? "",
           /## Personal project instructions\n\nPrefer focused tests for this project\./,
         );
+        assert.equal(childOptions.runtime.worktreeLandingControl?.reportReadiness, undefined);
+        assert.ok(childOptions.runtime.worktreeLandingControl?.proposeSquashMessage);
+        assert.ok(direct.runtime.worktreeLandingControl?.reportReadiness);
+        assert.equal(sideChatOptions.runtime.currentSessionControl?.rebaseSession, undefined);
+        const childRebase = childOptions.runtime.currentSessionControl?.rebaseSession;
+        assert.ok(childRebase);
+        assert.partialDeepStrictEqual(yield* Effect.promise(() => childRebase(signal)), {
+          command: "worktrees.rebase",
+          outcome: "unchanged",
+          workingDirectory: isolatedChildPath,
+        });
+        assert.deepEqual(rebased, [isolatedChildPath]);
+        const sharedOptions = yield* acquireOptions({
+          location: projectLocation,
+          sessionId: sharedChildId,
+          newSession: false,
+        });
+        yield* Effect.promise(() =>
+          assert.rejects(
+            sharedOptions.runtime.currentSessionControl!.rebaseSession!(signal),
+            /shares its parent's Working Directory/,
+          ),
+        );
+        // The root works in the project itself, so it has no worktree to rebase.
+        yield* Effect.promise(() =>
+          assert.rejects(
+            rootControl!.rebaseSession!(signal),
+            /does not have an isolated Cake-managed worktree/,
+          ),
+        );
+        assert.deepEqual(rebased, [isolatedChildPath]);
         const childMerge = childOptions.runtime.currentSessionControl?.mergeSession;
         assert.ok(childMerge);
         yield* Effect.promise(() => childMerge(undefined, signal));

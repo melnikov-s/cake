@@ -22,6 +22,9 @@ import type {
   WorktreeStatus,
 } from "../../../src/contracts/worktrees/worktree-contract";
 import { ManagedWorktreeError } from "../../../src/contracts/worktrees/managed-worktrees-errors";
+import { createCakeChatWorktreeOperations } from "../../../src/domain/worktrees/cake-session-worktree-operations";
+import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
+import { toJsonValue } from "../../../src/utils/to-json-value";
 import * as worktreeMerges from "../../../src/domain/worktrees/worktreeMerges";
 import { WorktreeLandingAgent } from "../../../src/services/worktrees/WorktreeLandingAgent";
 import { WorktreeLandingCompletion } from "../../../src/services/worktrees/WorktreeLandingCompletion";
@@ -660,6 +663,30 @@ describe("WorktreeMerges.mergeAndResolve", () => {
         cleanupFailures: [cleanup],
       });
       expect(() => Schema.decodeUnknownSync(WorktreeMergeAndResolveReport)(report)).not.toThrow();
+      const registry = new CakeOperationRegistry(
+        createCakeChatWorktreeOperations({
+          merge: () => Promise.reject(new Error("unexpected merge")),
+          mergeAndResolve: async () => toJsonValue(report),
+        }),
+      );
+      const { json } = yield* Effect.promise(() =>
+        registry.invoke(
+          { command: "worktrees.merge-and-resolve", input: { sessionId: "owner" } },
+          { signal: new AbortController().signal, toolCallId: "merge", runtime: {} },
+        ),
+      );
+      expect(json).toMatchObject({
+        outcome: "landed-and-resolved",
+        landed: true,
+        resolved: true,
+        cleanupFailures: [
+          {
+            message: "checkout busy",
+            resolvedSessionIds: ["owner"],
+            cleanupFailures: [{ workingDirectory: workspacePath, message: "checkout busy" }],
+          },
+        ],
+      });
       expect(harness.record?.resolveAfterLanding).toBeUndefined();
     }).pipe(Effect.scoped, Effect.provide(layer(harness)));
   });

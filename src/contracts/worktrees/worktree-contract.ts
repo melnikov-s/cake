@@ -62,4 +62,10 @@ export type WorktreeLandOutcome =
       /** Automatic repair identity: source content, target commit and unmerged index entries. */
       readonly repairFingerprint?: string;
     }
+  /** A replay would lose changes, so nothing moved. Only automatic landings; others fail. */
+  | {
+      readonly outcome: "merge-commit-changes";
+      readonly message: string;
+      readonly repairFingerprint: string;
+    }
   | { readonly outcome: "proposal" };

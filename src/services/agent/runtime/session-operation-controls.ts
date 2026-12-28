@@ -26,6 +26,7 @@ export function sessionOperationControls(
   | "pendingMessages"
   | "reorderPendingMessage"
   | "mergeSession"
+  | "rebaseSession"
   | "discardSession"
   | "invokeAppControl"
 > {
@@ -82,6 +83,11 @@ export function sessionOperationControls(
         targetSessionId === undefined ? undefined : await resolveTarget(targetSessionId, signal),
         signal,
       );
+    },
+    async rebaseSession(signal) {
+      const rebase = options.currentSessionControl?.rebaseSession;
+      if (!rebase) throw new Error("Managed Worktree rebase is unavailable in this runtime");
+      return rebase(signal);
     },
     async discardSession(targetSessionId, keepBranch, signal) {
       const discard = options.currentSessionControl?.discardSession;

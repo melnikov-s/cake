@@ -890,6 +890,27 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
                   ),
                 );
               },
+        // A side chat is read-only and uses its parent's identity.
+        rebaseSession: sideChatSessionId
+          ? undefined
+          : async (signal) => {
+              const target = await run(worktreeOperationTarget(), { signal });
+              if (Option.isNone(landingCoordinator))
+                throw new Error("Managed Worktree rebase is unavailable");
+              return toJsonValue(
+                await run(
+                  worktreeMerges
+                    .rebase({
+                      sessionId: target.sessionId,
+                      workspacePath: target.location.workingDirectory,
+                    })
+                    .pipe(
+                      Effect.provideService(WorktreeLandingCoordinator, landingCoordinator.value),
+                    ),
+                  { signal },
+                ),
+              );
+            },
         discardSession: async (targetSessionId, keepBranch, signal) => {
           const target = await run(worktreeOperationTarget(targetSessionId), { signal });
           await run(managedWorktrees.discard(target.location.workingDirectory, keepBranch), {
@@ -1035,7 +1056,9 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
         ),
       worktreeLandingControl: location.managedWorktree
         ? {
+            // Only the family root can declare, for the work of the whole family.
             reportReadiness:
+              !isChild &&
               projectSettings?.worktreeLanding !== "pull-request" &&
               Option.isSome(landingCoordinator)
                 ? (readiness: MergeReadiness) =>

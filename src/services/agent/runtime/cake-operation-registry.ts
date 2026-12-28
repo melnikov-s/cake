@@ -421,10 +421,14 @@ export class CakeOperationRegistry {
       const richResult = isCakeOperationImageResult(executionResult);
       if (operation.outputSchema && richResult)
         throw new Error(`Structured Cake operation ${command} cannot return image content`);
+      const { outputSchema } = operation;
       const result = Schema.decodeUnknownSync(jsonValueSchema)(
-        operation.outputSchema
-          ? Schema.decodeUnknownSync(operation.outputSchema, { onExcessProperty: "error" })(
-              executionResult,
+        outputSchema
+          ? // Decoding can make class instances, such as errors, which are not JSON.
+            Schema.encodeUnknownSync(outputSchema)(
+              Schema.decodeUnknownSync(outputSchema, { onExcessProperty: "error" })(
+                executionResult,
+              ),
             )
           : richResult
             ? executionResult.metadata

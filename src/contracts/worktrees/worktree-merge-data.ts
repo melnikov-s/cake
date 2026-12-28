@@ -37,3 +37,7 @@ export const WorktreeMergeAndResolveReport = Schema.Struct({
 export interface WorktreeMergeAndResolveReport extends Schema.Schema.Type<
   typeof WorktreeMergeAndResolveReport
 > {}
+
+/** Makes a branch one ordinary commit. The merge base, not the target: resetting to a target that moved on would undo its new work. */
+export const squashOntoMergeBase = (target: string) =>
+  `git reset --soft "$(git merge-base HEAD ${target})"\ngit commit`;

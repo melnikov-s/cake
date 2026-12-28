@@ -90,7 +90,7 @@ export interface CakeOperationDefinition<
   /** Optional exact result schema; all programmatic results are JSON.
    * The registry also validates JSON after decoding, allowing authoritative projection
    * schemas whose optional fields include undefined in TypeScript. */
-  outputSchema?: Schema.ConstraintDecoder<unknown, never>;
+  outputSchema?: Schema.ConstraintCodec<unknown, unknown, never, never>;
   /** Bounded multi-outcome operations must expose every outcome in model-facing text. */
   truncateResultText?: boolean;
   examples: readonly CakeOperationExample[];

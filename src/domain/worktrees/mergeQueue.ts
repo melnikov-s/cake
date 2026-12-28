@@ -15,6 +15,7 @@ import {
   type MergeQueue,
 } from "../../contracts/worktrees/auto-merge";
 import { isDirectProjectChatDelegation } from "../../contracts/worktrees/auto-merge-delegation";
+import { squashOntoMergeBase } from "../../contracts/worktrees/worktree-merge-data";
 import type { MergeBatchResult } from "../../contracts/worktrees/merge-manager";
 import type {
   MergePublication,
@@ -286,7 +287,7 @@ export const giveBack = Effect.fn("MergeQueue.giveBack")(function* (
   const repair = Effect.gen(function* () {
     yield* agent.promptAndWait({
       sessionId: request.sessionId,
-      text: `${problem} Nothing of it was merged, and the other sessions in the merge queue go on without it.\n\n${evidence}\n\nRebase onto the current ${record.baseBranch}, fix this, commit, and call worktrees.reportReadiness {readyToMerge: true, taskCompleted: true}. The work then joins the merge queue again. Do not merge, resolve sessions, push, or change Auto-merge. If you cannot fix it, say why and do not report readiness.`,
+      text: `${problem} Nothing of it was merged, and the other sessions in the merge queue go on without it.\n\n${evidence}\n\nRebase onto the current ${record.baseBranch} with worktrees.rebase, fix this, commit, and call worktrees.reportReadiness {readyToMerge: true, taskCompleted: true}. The work then joins the merge queue again. Do not merge, resolve sessions, push, or change Auto-merge. If you cannot fix it, say why and do not report readiness.`,
     });
     yield* workIn(request.workspacePath).pipe(
       Effect.repeat({
@@ -560,7 +561,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
           replayed.conflicts
             ? `This work conflicts with ${baseBranch}${files && ` in ${files}`}.`
             : "Some changes of this work are only in a merge commit, and Cake merges without merge commits.",
-          `Cake replayed ${request.commit.slice(0, 12)} onto ${baseBranch} at ${target.commit.slice(0, 12)}.`,
+          `Cake replayed ${request.commit.slice(0, 12)} onto ${baseBranch} at ${target.commit.slice(0, 12)}.${replayed.conflicts ? "" : `\n\nFirst put the work into one ordinary commit, which keeps those changes:\n${squashOntoMergeBase(baseBranch)}`}`,
         ]);
         continue;
       }

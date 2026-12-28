@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { expect, it } from "vitest";
 import { MergeReadiness, MergeReadinessResult } from "../../../src/contracts/worktrees/auto-merge";
+import { createSessionWorktreeOperations } from "../../../src/domain/worktrees/cake-session-worktree-operations";
 import { createCakeWorktreeOperations } from "../../../src/domain/worktrees/cake-worktree-operations";
 import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 
@@ -42,4 +43,18 @@ it("accepts readiness without a commit and only well-formed commit assertions", 
   expect(valid({ ...base, validatedCommit: "A".repeat(40) })).toBe(true);
   expect(valid({ ...base, validatedCommit: "2c77" })).toBe(false);
   expect(valid({ ...base, validatedCommit: "HEAD" })).toBe(false);
+});
+
+it("refuses a rebase that names another session before it reaches a worktree", async () => {
+  const registry = new CakeOperationRegistry(
+    createSessionWorktreeOperations(() => {
+      throw new Error("The rebase must not run");
+    }),
+  );
+  await expect(
+    registry.invoke(
+      { command: "worktrees.rebase", input: { sessionId: "another-session" } },
+      { signal: new AbortController().signal, toolCallId: "rebase", runtime: {} },
+    ),
+  ).rejects.toThrow("Invalid worktrees.rebase input");
 });

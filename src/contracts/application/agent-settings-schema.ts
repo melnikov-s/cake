@@ -155,10 +155,10 @@ function setting<const Name extends string, Input extends Schema.Constraint>(
   input: Input,
   summary: string,
   example: Record<string, Schema.Json> = {},
-  output: Schema.ConstraintDecoder<unknown, never> = jsonValueSchema,
+  output: Schema.ConstraintCodec<unknown, unknown, never, never> = jsonValueSchema,
   guidance: readonly string[] = [],
   /** What the result has besides `value`. */
-  details: Record<string, Schema.ConstraintDecoder<unknown, never>> = {},
+  details: Record<string, Schema.ConstraintCodec<unknown, unknown, never, never>> = {},
 ) {
   return {
     command: name,

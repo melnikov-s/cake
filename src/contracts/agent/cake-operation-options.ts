@@ -93,6 +93,8 @@ export interface CurrentSessionControl extends ProjectSessionLivePolicyControl {
     sourceEntryId?: string,
   ): Promise<JsonValue | undefined>;
   mergeSession?(targetSessionId: string | undefined, signal: AbortSignal): Promise<JsonValue>;
+  /** Only the calling session's own worktree; no input selects another. */
+  rebaseSession?(signal: AbortSignal): Promise<JsonValue>;
   discardSession?(
     targetSessionId: string | undefined,
     keepBranch: boolean,

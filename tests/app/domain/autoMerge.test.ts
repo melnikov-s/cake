@@ -2347,6 +2347,26 @@ it.effect.each(["d".repeat(40), "dddddddd"])(
   },
 );
 
+it.effect("tells a family child which session must declare readiness", () => {
+  const test = fixture();
+  return Effect.gen(function* () {
+    yield* (yield* SessionFamilyStorage).addChild({
+      familyId: "family",
+      parentSessionId: "family-root",
+      childSessionId: target.sessionId,
+      requestId: "request",
+      projectPath: "/project",
+      parentWorkingDirectory: "/project",
+      childWorkingDirectory: target.workingDirectory,
+      childManagedWorktreePath: target.workingDirectory,
+      createdAt: record.createdAt,
+    });
+    const error = yield* report(target, declareOnlyHead).pipe(Effect.flip);
+    expect(error.message).toContain("session family-root, can declare readiness");
+    expect(yield* requests).toEqual([]);
+  }).pipe(Effect.provide(test.layer));
+});
+
 it.effect("rejects readiness while uncommitted or untracked files remain", () => {
   const test = fixture();
   return Effect.gen(function* () {

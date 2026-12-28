@@ -168,7 +168,8 @@ const makeLayer = (
         if (command === "rev-parse" && args[0] === "--show-prefix")
           return respond(Effect.succeed("\n"));
         if (command === "status") return respond(Effect.succeed(""));
-        if (command === "rev-list") return respond(Effect.succeed("1\n"));
+        if (command === "rev-list")
+          return respond(Effect.succeed(args.includes("--merges") ? "" : "1\n"));
         if (command === "merge-base")
           return respond(
             Effect.fail(
@@ -1100,7 +1101,7 @@ describe("ManagedWorktrees Effect service", () => {
             makeLayer([initial], {
               commonDirectory: () => repository,
               run: (_cwd, args) => {
-                if (args[0] === "rev-list" && args.length === 5)
+                if (args[0] === "rev-list" && args[1] === "--count" && args.length === 5)
                   return Effect.succeed(args.includes(`^${head}`) ? "0\n" : "1\n");
                 if (args[0] === "rev-parse" && args[1] === "HEAD")
                   return Effect.succeed(`${head}\n`);
@@ -1970,7 +1971,8 @@ describe("ManagedWorktrees Effect service", () => {
             return Promise.resolve(_cwd === worktreePath ? "agent/interrupted\n" : "main\n");
           if (command === "rev-parse") return Promise.resolve("head\n");
           if (command === "status" || command === "diff") return Promise.resolve("");
-          if (command === "rev-list") return Promise.resolve("1\n");
+          if (command === "rev-list")
+            return Promise.resolve(args.includes("--merges") ? "" : "1\n");
           return Promise.resolve("");
         };
         const initial = record(repository, worktreePath, "agent/interrupted");

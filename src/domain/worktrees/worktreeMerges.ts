@@ -293,6 +293,44 @@ export const mergeAndResolve = Effect.fn("WorktreeMerges.mergeAndResolve")(funct
   return result;
 });
 
+/** The user's Rebase, called by the agent of the worktree's own session. Moves no target. */
+export const rebase = Effect.fn("WorktreeMerges.rebase")(function* (input: {
+  readonly sessionId: string;
+  readonly workspacePath: string;
+}) {
+  const worktrees = yield* ManagedWorktrees;
+  const before = yield* worktrees.headState(input.workspacePath);
+  const result = yield* worktreeLandings.rebaseInTurn(input);
+  const status = yield* worktrees.status(input.workspacePath);
+  const after = yield* worktrees.headState(input.workspacePath);
+  const target = status?.targetBranch ?? "the target branch";
+  const report = {
+    command: "worktrees.rebase" as const,
+    sessionId: input.sessionId,
+    workingDirectory: input.workspacePath,
+    targetBranch: status?.targetBranch,
+    head: after?.head,
+  };
+  if (result.outcome === "resolving")
+    return {
+      ...report,
+      outcome: "conflicts" as const,
+      conflictFiles: result.files,
+      nextStep: `The rebase onto ${target} is paused in this worktree. Resolve the conflicts now, preserving the intent of both sides. Stage the files and repeat \`GIT_EDITOR=true git rebase --continue\` until Git finishes. To give up, run \`git rebase --abort\`.`,
+    };
+  return before?.head === after?.head
+    ? {
+        ...report,
+        outcome: "unchanged" as const,
+        nextStep: `The branch already contains ${target}.`,
+      }
+    : {
+        ...report,
+        outcome: "rebased" as const,
+        nextStep: `The branch is now on top of ${target}. Repeat only the checks for files that both sides changed. Readiness declared before the rebase does not cover the new HEAD.`,
+      };
+});
+
 const targetError = (message: string) =>
   new WorktreeLandingError({ operation: "resolveMergeTarget", message });
 
