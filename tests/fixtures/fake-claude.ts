@@ -987,8 +987,8 @@ async function signal(name: string) {
 }
 
 /** Only hosts that ask for it are told. */
-function sayState(next: "idle" | "running") {
-  if (programState === next) return;
+function sayState(next: "idle" | "running", again = false) {
+  if (programState === next && !again) return;
   programState = next;
   if (process.env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS && !state.silentAboutState)
     send({
@@ -1002,9 +1002,11 @@ function sayState(next: "idle" | "running") {
 let programState: "idle" | "running" = "idle";
 /** Claude Code keeps running while an agent does, but not for a command. */
 let agentRuns = false;
-/** Nothing is left to do for now. */
-const rest = () => {
-  if (!turn && !ownTurn && !queued.length && !agentRuns) sayState("idle");
+/** Drops the report that a turn of Claude's own is about to read. */
+let dropReport: (() => void) | undefined;
+/** Nothing is left to do for now. Claude Code never says so before a turn that reads a report. */
+const rest = (again = false) => {
+  if (!turn && !ownTurn && !queued.length && !agentRuns && !dropReport) sayState("idle", again);
 };
 
 /**
@@ -1012,7 +1014,7 @@ const rest = () => {
  * `completed`, `failed`, `stopped`, or `limit` if Claude Code stops it at its time limit. Claude
  * then takes a turn by itself to read the report, unless the task was just stopped. That turn
  * begins at the signal `<name>-begin` if it is `late`, and the model answers in it at the signal
- * `<name>-answer`.
+ * `<name>-answer`. The order of the events is that of Claude Code 2.1.358.
  */
 async function backgroundTask(
   name: string,
@@ -1025,24 +1027,23 @@ async function backgroundTask(
   const stopped = Promise.withResolvers<string>();
   stopTask = () => stopped.resolve("stopped");
   const ended = await Promise.race([signal(name), stopped.promise]);
-  const status = ended === "limit" ? "stopped" : ended;
-  send({
-    type: "system",
-    subtype: "task_notification",
-    uuid: randomUUID(),
-    session_id: sessionId,
-    task_id: type,
-    status,
-    output_file: "",
-    summary: `Task ${status}`,
-  });
-  backgroundTasks();
+  reportTask(type, ended === "limit" ? "stopped" : ended);
   agentRuns = false;
-  if (ended === "stopped") return rest();
-  if (ended === "limit") sayState("running");
+  if (ended === "stopped") {
+    await pause(60);
+    return rest(true);
+  }
+  const dropped = new Promise<"dropped">((resolve) => {
+    dropReport = () => resolve("dropped");
+  });
   // The two are separate messages, and nothing says how soon the second one follows.
-  await (late ? signal(`${name}-begin`) : pause(100));
-  while (turn) await pause();
+  const begins = (async () => {
+    await (late ? signal(`${name}-begin`) : pause(100));
+    while (turn || ownTurn) await pause();
+  })();
+  const next = await Promise.race([begins, dropped]);
+  dropReport = undefined;
+  if (next === "dropped") return rest(true);
   const controller = new AbortController();
   ownTurn = controller;
   const aborted = new Promise((_, reject) =>
@@ -1070,6 +1071,20 @@ async function backgroundTask(
   endTurn({ origin: { kind: "task-notification" }, ...broken });
   rest();
 }
+/** A task leaves the list right after its report. */
+function reportTask(type: string, status: string) {
+  send({
+    type: "system",
+    subtype: "task_notification",
+    uuid: randomUUID(),
+    session_id: sessionId,
+    task_id: type,
+    status,
+    output_file: "",
+    summary: `Task ${status}`,
+  });
+  backgroundTasks();
+}
 class ApiError extends Error {}
 /** What still happens between a turn's result and the moment that Claude Code is idle. */
 let beforeRest: (() => Promise<unknown>) | undefined;
@@ -1095,7 +1110,7 @@ async function finishTask(current: Turn) {
   const ready = { readyToMerge: true, taskCompleted: true, validationPassed: true };
   const declare = (by: Turn) => cake("worktrees.reportReadiness", ready, by);
   const [, pace, tests] =
-    /LEAVE THE (SLOW|LATE|QUICK|SETTLING) TESTS (\w+)/.exec(current.text) ?? [];
+    /LEAVE THE (SLOW|LATE|QUICK|SETTLING|CHAINED) TESTS (\w+)/.exec(current.text) ?? [];
   if (tests) {
     const readReport = async (own: Turn) => {
       try {
@@ -1112,7 +1127,19 @@ async function finishTask(current: Turn) {
       if (end === "fail") throw new ApiError("API Error: 500 Internal server error");
       if (end === "interrupt") throw new Error("interrupted");
     };
-    void backgroundTask(tests, "local_bash", readReport, pace !== "SLOW");
+    // Claude's first turn of its own leaves another command. The second one moves a command to the
+    // background too, reads its report between two steps, and only then declares readiness.
+    const runMore = async () => {
+      void backgroundTask(`${tests}Again`, "local_bash", async (own) => {
+        backgroundTasks("local_bash");
+        await tool("Bash", { command: "pnpm lint" }, "Moved to the background");
+        reportTask("local_bash", "completed");
+        await readReport(own);
+      });
+      await say(text(`The ${tests} tests passed; more of them are running.`));
+    };
+    const late = pace !== "SLOW" && pace !== "CHAINED";
+    void backgroundTask(tests, "local_bash", pace === "CHAINED" ? runMore : readReport, late);
     await say(text(`The ${tests} tests are running; I’ll continue when they finish.`));
     const reported = async () => {
       await signal(tests);
@@ -1127,9 +1154,8 @@ async function finishTask(current: Turn) {
   await declare(current);
   const [, server] = /LEAVE THE SERVER (\w+)/.exec(current.text) ?? [];
   if (!server) return say(text("The change is committed and checked."));
-  void backgroundTask(server, "local_bash", () =>
-    say(text(`The change is ready. The ${server} server reached its time limit.`)),
-  );
+  const readEnd = () => say(text(`The change is ready. The ${server} server has ended.`));
+  void backgroundTask(server, "local_bash", readEnd, true);
   await say(text(`The change is checked, and the ${server} server is running.`));
 }
 
@@ -1472,6 +1498,7 @@ function control(request_id: string, request: Fields): Fields | undefined {
         ({ uuid }) => uuid,
       );
       for (const _ of dropped) queueOperation("remove", { reason: "cleared_on_cancel" });
+      dropReport?.();
       if (beginning) dropped.unshift(beginning);
       for (const uuid of dropped) lifecycle(uuid, "cancelled");
       return { still_queued: [], cancelled: [...listed, ...dropped] };

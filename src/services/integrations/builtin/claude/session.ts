@@ -8,7 +8,6 @@ import type {
   SDKMessage,
   SDKResultMessage,
   SDKSessionStateChangedMessage,
-  SDKTaskNotificationMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { Option, Schema } from "effect";
@@ -195,6 +194,16 @@ const canRecall = (
 ): query is Query & { readonly cancelAsyncMessage: (uuid: string) => Promise<boolean> } =>
   "cancelAsyncMessage" in query;
 
+/**
+ * Ends the turn and drops everything that would start another one: messages, which the answer
+ * lists, and reports of background tasks. The SDK's types leave the option out.
+ */
+const cancelAll = (query: Query) => {
+  const interrupt: (options: { readonly cancelQueued: boolean }) => ReturnType<Query["interrupt"]> =
+    query.interrupt.bind(query);
+  return interrupt({ cancelQueued: true });
+};
+
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Why a turn did not succeed. */
@@ -251,10 +260,8 @@ export class ClaudeSession implements IntegrationSession {
   /** So is anything else in the background, such as a shell command. */
   #backgroundCommands = false;
   #backgroundTasks: readonly BackgroundTask[] = [];
-  /** Something in the background ended, and no turn has begun since that can read its report. */
+  /** Something in the background ended, and Claude can still get a turn to read its report. */
   #unreadReport = false;
-  /** How often Claude Code is being asked whether it goes on after a task was stopped. */
-  #askingToGoOn = 0;
   /** Something runs in the background or did, and Claude Code can still go on with a turn. */
   #goesOn = false;
   /** What Claude Code last said it is doing. It is idle only once no turn follows by itself. */
@@ -789,7 +796,6 @@ export class ClaudeSession implements IntegrationSession {
     this.#backgroundCommands = false;
     this.#backgroundTasks = [];
     this.#unreadReport = false;
-    this.#askingToGoOn = 0;
     this.#goesOn = false;
     this.#programState = undefined;
     if (this.#live === live) this.#live = undefined;
@@ -967,9 +973,14 @@ export class ClaudeSession implements IntegrationSession {
       }
       case "session_state_changed":
         this.#programState = message.state;
+        // It never says so between a report and the turn that reads it.
+        if (message.state === "idle") this.#unreadReport = false;
         return void this.#noteOver();
       case "task_notification":
-        return this.#noteReport(live, message);
+        // Without its state, nothing would tell that no turn follows a task that was stopped.
+        if (!message.ambient && (message.status !== "stopped" || this.#programState))
+          this.#unreadReport = true;
+        return;
       case "task_progress":
         // The steps of an agent in the background reach Cake in no other way.
         return this.#request.emit({ type: "progress" });
@@ -985,36 +996,12 @@ export class ClaudeSession implements IntegrationSession {
     }
   }
 
-  /** Something in the background ended. Claude Code gives Claude a turn to read about it. */
-  #noteReport(live: Live, { task_id: id, status, reason, ambient }: SDKTaskNotificationMessage) {
-    const task = this.#backgroundTasks.find(({ task_id }) => task_id === id);
-    // One that never left the foreground has given its result, and `reason` rules a turn out.
-    if (!task || ambient || reason) return;
-    const parent = task.parent_task_id;
-    // The agent that started it reads the report.
-    if (this.#backgroundTasks.some(({ task_id }) => task_id === parent)) return;
-    if (status !== "stopped") {
-      this.#unreadReport = true;
-      return;
-    }
-    // Claude can have stopped it, or Claude Code at a time limit. Only the second gets a turn, and
-    // Claude Code has begun that turn by the time it answers anything it is asked now.
-    if (this.#programState !== "idle") return;
-    this.#askingToGoOn += 1;
-    void contextIn(live.query).then(() => {
-      if (this.#live !== live) return;
-      this.#askingToGoOn -= 1;
-      this.#noteOver();
-    });
-  }
-
   /** Whether what ran in the background is over now, together with the turns that followed it. */
   #noteOver() {
     if (
       !this.#goesOn ||
       this.#backgroundTasks.length ||
       this.#unreadReport ||
-      this.#askingToGoOn ||
       this.#active.size ||
       this.#autonomous ||
       // A version that doesn't tell its state has nothing more to say after a turn.
@@ -1266,22 +1253,40 @@ export class ClaudeSession implements IntegrationSession {
 
   async stop() {
     await this.#queue.stop();
-    await this.#stopTasks();
+    await this.#stopBackground();
   }
 
-  /** An interrupt ends only what a turn does, and the turn can be over already. */
-  async #stopTasks() {
+  /**
+   * An interrupt ends only what a turn does, and the turn can be over already. Claude would then
+   * still get turns to read how its tasks ended, unless those are cancelled too.
+   */
+  async #stopBackground() {
     const live = this.#live;
-    const tasks = this.#backgroundTasks;
-    if (!live || !tasks.length) return;
+    if (!live || !this.#goesOn) return;
+    const stops = this.#backgroundTasks.map(({ task_id }) => live.query.stopTask(task_id));
     const stopped = await within(
       stopTimeout,
-      Promise.all(tasks.map(({ task_id }) => live.query.stopTask(task_id))).then(
-        () => true,
-        () => false,
-      ),
+      Promise.allSettled(stops)
+        .then(async (results) => {
+          // The turn of a message that was sent since then goes on.
+          if (!this.#active.size) await cancelAll(live.query);
+          // One that had just ended can't be stopped.
+          return (
+            results.every(({ status }) => status === "fulfilled") || !this.#backgroundTasks.length
+          );
+        })
+        .catch(() => false),
     );
-    if (!stopped && this.#live === live && this.#backgroundTasks.length) this.#end(live);
+    if (this.#live !== live) return;
+    if (stopped) {
+      this.#unreadReport = false;
+      return void this.#noteOver();
+    }
+    // Nothing is lost that the user didn't stop.
+    this.#goesOn = false;
+    this.#autonomous = false;
+    this.#end(live);
+    this.#publish();
   }
 
   async #interrupt() {
@@ -1293,14 +1298,9 @@ export class ClaudeSession implements IntegrationSession {
     if (this.#autonomous) this.#request.emit({ type: "own-turn-ended", outcome: "aborted" });
     const stopping = Promise.withResolvers<Ended>();
     this.#stopping = stopping;
-    // What waits in Claude Code is cancelled too, so that nothing starts another turn. The answer
-    // lists it. The SDK's types leave the option out.
-    const interrupt: (options: {
-      readonly cancelQueued: boolean;
-    }) => ReturnType<Query["interrupt"]> = live.query.interrupt.bind(live.query);
     const answer = await within(
       stopTimeout,
-      interrupt({ cancelQueued: true }).then(
+      cancelAll(live.query).then(
         async (receipt) => {
           const cancelled = receipt?.cancelled ?? [];
           // Without a message of the user's, there is no turn whose end has to be awaited. Claude

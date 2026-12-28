@@ -12,8 +12,9 @@ import { startDelegation } from "./claude-delegation";
 
 // Delegated Claude workers that end their turn while a command of theirs goes on. Each task is
 // named after what then happens, and reports by itself, so that one failure hides no other.
-const servers = ["served", "lost", "restarted"];
-const paces: Record<string, string> = { quick: "QUICK", settling: "SETTLING", late: "LATE" };
+const servers = ["served", "cut", "unheard", "lost", "restarted"];
+const latePaces = { quick: "QUICK", settling: "SETTLING", late: "LATE" };
+const paces: Record<string, string> = { ...latePaces, chained: "CHAINED" };
 const { project, fake, heard, git, until, backend, ready, delegate, requestOf, close } =
   await startDelegation((task) =>
     servers.includes(task) || task === "dismissed"
@@ -240,7 +241,7 @@ const scenarios = {
   // The command ended after Claude's last words. The turn that reads its report begins only much
   // later: `quick` within the first turn, `settling` between its result and rest, `late` after it.
   ...Object.fromEntries(
-    Object.keys(paces).map((name) => [
+    Object.keys(latePaces).map((name) => [
       name,
       Effect.gen(function* () {
         if (name !== "late") fake.signal(name, "completed");
@@ -260,11 +261,35 @@ const scenarios = {
       }),
     ]),
   ),
+  // As in the session whose readiness was refused: Claude goes on by itself more than once, and a
+  // command reports within the turn that then declares it.
+  chained: Effect.gen(function* () {
+    const task = yield* leave("chained");
+    fake.signal("chained", "completed");
+    fake.signal("chained-answer", "now");
+    yield* answerOf(task, "more of them are running");
+    yield* until(statusOf(task), ({ info }) => info === "waiting-for-background");
+    yield* assertUnfinished(task, "chained");
+    fake.signal("chainedAgain", "completed");
+    fake.signal("chainedAgain-answer", "now");
+    const answer = yield* answers(task, /Refused: [^"]*|and the change is ready/);
+    assert.equal(answer, "and the change is ready");
+    const commit = git("-C", task.workingDirectory, "rev-parse", "HEAD");
+    assert.equal((yield* requestOf(task.sessionId))?.commit, commit);
+    fake.signal("chained-end", "now");
+    yield* landed(task);
+    yield* reported(task, passed("chained"));
+    yield* assertUnreported("chained");
+    assert.equal(told("more of them are running"), 0);
+  }),
   failing: broken("failing", "fail", "API Error: 500"),
   interrupted: broken("interrupted", "interrupt"),
   crashed: broken("crashed", "crash", "Claude Code stopped unexpectedly"),
+  // Claude Code's other answers can take forever, and decide nothing here.
   ended: Effect.gen(function* () {
+    fake.set({ countsAfter: 600_000 });
     const task = yield* leave("ended");
+    fake.set({});
     yield* assertUnfinished(task, "ended");
     fake.signal("ended", "stopped");
     yield* assertFinished(task, "ended");
@@ -289,10 +314,45 @@ const scenarios = {
     fake.signal("served", "limit");
     yield* Effect.sleep("3 seconds");
     assert.equal((yield* requestOf(task.sessionId))?.state, "pending");
+    assert.equal((yield* statusOf(task)).info, "waiting-for-background");
+    yield* assertUnreported("served");
+    fake.signal("served-begin", "now");
     fake.signal("served-answer", "now");
     yield* landed(task);
-    yield* reported(task, "The change is ready. The served server reached its time limit.");
+    yield* reported(task, "The change is ready. The served server has ended.");
   }),
+  // The user stops it after its server has ended and before Claude begins to read about that. The
+  // turn never comes, also if Claude Code doesn't answer the Stop.
+  ...Object.fromEntries(
+    Object.entries({ cut: "limit", unheard: "completed" }).map(([name, end]) => [
+      name,
+      Effect.gen(function* () {
+        const head = git("rev-parse", "HEAD");
+        const task = yield* leave(name);
+        assert.equal((yield* requestOf(task.sessionId))?.state, "pending");
+        fake.signal(name, end);
+        yield* Effect.sleep("1 second");
+        assert.equal((yield* statusOf(task)).info, "waiting-for-background");
+        if (name === "unheard") fake.set({ onInterrupt: "hangs" });
+        yield* sessionChats.abort({ sessionId: task.sessionId, stop: { by: "user" } });
+        fake.signal(`${name}-begin`, "now");
+        fake.signal(`${name}-answer`, "now");
+        yield* until(statusOf(task), ({ info }) => info === "idle");
+        yield* assertWithdrawn(task, head);
+        fake.set({});
+        assert.equal((yield* statusOf(task)).outcome, "stopped");
+        assert.equal(yield* workOf(task), undefined);
+        const { parts } = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const handle = yield* (yield* CakeSessionRuntimes).acquireSession(task.sessionId);
+            return yield* handle.snapshot();
+          }),
+        );
+        assert.doesNotMatch(JSON.stringify(parts), /server has ended|work is lost|unexpectedly/);
+        yield* assertUnreported(name);
+      }),
+    ]),
+  ),
   // The user stops it between its turns, as the composer does. No time limit ends its work.
   ...Object.fromEntries(
     ["halted", "dismissed"].map((name) => [
