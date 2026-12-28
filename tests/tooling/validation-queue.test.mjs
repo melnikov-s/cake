@@ -27,7 +27,7 @@ import {
   validationLane,
   validationPriority,
 } from "../../scripts/validation-run.mjs";
-import { identity } from "../../scripts/electron-process-cleanup.mjs";
+import { identity, sameIdentity } from "../../scripts/electron-process-cleanup.mjs";
 // The shared supervisor's low-level cleanup cases belong to this validation suite.
 import "./electron-process-cleanup.test.mjs";
 
@@ -683,6 +683,80 @@ test("lint and format checks ignore the workspaces that integration tests create
   assert.ok(workspaces.some((path) => path.startsWith(".restart-node-test-")));
   for (const path of new Set(workspaces))
     assert.equal(spawnSync("git", ["check-ignore", "-q", path]).status, 0, path);
+});
+
+test(
+  "a waiter whose ticket disappears joins again in its old place and runs",
+  { timeout: 30_000 },
+  async (t) => {
+    const f = fixture(t);
+    const a = f.start("a");
+    await f.started("a");
+    const waiter = f.start("waiter");
+    const ticket = await f.event(waiter, "queued");
+    const later = f.start("later");
+    await f.event(later, "queued");
+    f.sql((db) => {
+      db.prepare("DELETE FROM requests WHERE id = ?").run(ticket.id);
+      db.prepare("DELETE FROM validation_waiting WHERE request_id = ?").run(ticket.id);
+    });
+    await eventually(
+      () => waiter.stderr().includes(`ticket #${ticket.id} was removed while waiting`),
+      `The waiter never joined again: ${waiter.stderr()}`,
+    );
+    assert.deepEqual(validationQueueState(f.path), { capacity: 1, running: 1, queued: 2 });
+    f.release("a");
+    await success(a);
+    await f.started("waiter");
+    f.absent("later");
+    f.release("waiter");
+    await success(waiter);
+    await f.started("later");
+    f.release("later");
+    await success(later);
+    assert.deepEqual(validationQueueState(f.path), { capacity: 1, running: 0, queued: 0 });
+  },
+);
+
+test(
+  "a queue check in another language and time zone keeps the ticket of a live waiter",
+  { timeout: 30_000 },
+  async (t) => {
+    const f = fixture(t);
+    const cwd = repo(f.root, "repo");
+    const path = validationQueuePath(cwd);
+    f.registries.add(path);
+    setValidationQueueCapacity(1, path);
+    const a = f.start("a", { cwd, queuePath: undefined });
+    await f.started("a");
+    const waiter = f.start("waiter", { cwd, queuePath: undefined });
+    await f.event(waiter, "queued");
+    for (const env of [
+      { LC_ALL: "C", TZ: "UTC" },
+      { LC_ALL: "de_DE.UTF-8", TZ: "Asia/Kolkata" },
+    ]) {
+      const result = spawnSync(process.execPath, [controlPath, "status"], {
+        cwd,
+        encoding: "utf8",
+        env: { ...process.env, ...env },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(JSON.parse(result.stdout).queued, 1);
+    }
+    f.release("a");
+    await success(a);
+    await f.started("waiter");
+    f.release("waiter");
+    await success(waiter);
+    assert.doesNotMatch(waiter.stderr(), /was removed while waiting/);
+  },
+);
+
+test("an owner whose process number now belongs to another process is still stale", () => {
+  assert.equal(sameIdentity("Mon Dec 28 10:58:59 2026", "Mo. 28 Dez. 16:28:59 2026"), true);
+  assert.equal(sameIdentity("Mon Dec 28 10:58:59 2026", "Mon Dec 28 10:58:58 2026"), false);
+  assert.equal(sameIdentity("Mon Dec 28 10:58:59 2026", "Mon Dec 28 10:57:59 2026"), false);
+  assert.equal(sameIdentity("Mon Dec 28 10:58:59 2026", "dead"), false);
 });
 
 test(

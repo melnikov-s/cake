@@ -10,7 +10,7 @@ import { constants, tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { cleanupGroup, groupAlive, identity } from "./electron-process-cleanup.mjs";
+import { cleanupGroup, groupAlive, identity, sameIdentity } from "./electron-process-cleanup.mjs";
 
 const modulePath = fileURLToPath(import.meta.url);
 const marker = "CAKE_ELECTRON_RUN_PARENT";
@@ -36,7 +36,7 @@ function ownerAlive(row) {
   }
   const current = identity(row.owner);
   // An unsuccessful process probe is not evidence that a live owner is stale.
-  return !current || current === row.identity;
+  return !current || sameIdentity(current, row.identity);
 }
 
 // Nested Electron supervisors detach their application groups. Register those
@@ -130,12 +130,20 @@ function pruneStaleRequests(db) {
       !groupAlive(row.group_id) &&
       groups.every((group) => !groupAlive(group.pid))
     ) {
-      db.prepare("DELETE FROM electron_groups WHERE request_id = ?").run(row.id);
-      db.prepare("DELETE FROM requests WHERE id = ?").run(row.id);
-      db.prepare("DELETE FROM admissions WHERE request_id = ?").run(row.id);
-      db.prepare("DELETE FROM request_slots WHERE request_id = ?").run(row.id);
-      if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'validation_waiting'").get())
-        db.prepare("DELETE FROM validation_waiting WHERE request_id = ?").run(row.id);
+      // At once, or a waiter that restores its ticket in between could lose its admission.
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        db.prepare("DELETE FROM electron_groups WHERE request_id = ?").run(row.id);
+        db.prepare("DELETE FROM requests WHERE id = ?").run(row.id);
+        db.prepare("DELETE FROM admissions WHERE request_id = ?").run(row.id);
+        db.prepare("DELETE FROM request_slots WHERE request_id = ?").run(row.id);
+        if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'validation_waiting'").get())
+          db.prepare("DELETE FROM validation_waiting WHERE request_id = ?").run(row.id);
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
     }
   }
 }
@@ -370,11 +378,18 @@ async function supervise() {
   );
   // Aging is a bounded priority credit: an expensive job older by 60 seconds
   // beats a newly queued fast job. FIFO breaks ties; no running job is preempted.
-  if (validation)
-    db.prepare("INSERT INTO validation_waiting(request_id, sort_key) VALUES (?, ?)").run(
-      id,
-      Date.now() + validation.priority * 30_000,
-    );
+  const sortKey = validation && requestedAt + validation.priority * 30_000;
+  // Another process may delete the ticket of a live waiter. The same number restores its place.
+  const keepTicket = () => {
+    const restored = db
+      .prepare("INSERT OR IGNORE INTO requests(id, owner, identity) VALUES (?, ?, ?)")
+      .run(id, process.pid, ownerIdentity).changes;
+    if (validation)
+      db.prepare(
+        "INSERT OR IGNORE INTO validation_waiting(request_id, sort_key) VALUES (?, ?)",
+      ).run(id, sortKey);
+    return restored > 0;
+  };
   const notify = (message) => {
     if (process.connected) process.send(message);
   };
@@ -416,7 +431,9 @@ async function supervise() {
       let position;
       let state;
       let admitted = false;
+      let restored = false;
       try {
+        restored = keepTicket();
         state = queueState(db);
         const waiting = validation
           ? db
@@ -449,6 +466,8 @@ async function supervise() {
         db.exec("ROLLBACK");
         throw error;
       }
+      if (restored)
+        console.error(`[cake:${tag}] ticket #${id} was removed while waiting; joined again`);
       if (admitted) {
         admittedAt = Date.now();
         break;

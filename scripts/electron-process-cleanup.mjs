@@ -7,6 +7,20 @@ export function identity(pid) {
   return result.status === 0 ? result.stdout.trim() : "";
 }
 
+/**
+ * Whether two `identity` texts can name the same start. `ps` prints it in the caller's language and
+ * time zone, which differ between runs. The seconds and the minute within a quarter hour do not.
+ */
+export function sameIdentity(left, right) {
+  if (left === right) return true;
+  const start = (text) => {
+    const time = /\d+:(\d\d):(\d\d)/.exec(text);
+    return time && (Number(time[1]) % 15) * 60 + Number(time[2]);
+  };
+  const time = start(left);
+  return time !== null && time === start(right);
+}
+
 function liveMembers(pid, error) {
   const result = spawnSync("ps", ["-axo", "pgid=,stat="], { encoding: "utf8" });
   if (result.status !== 0) throw error;

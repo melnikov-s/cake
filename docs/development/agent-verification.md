@@ -45,6 +45,7 @@ scripts wait before starting validators, stream output normally, and return the
 child's status. Queue messages show ticket, position, and running/capacity; the
 `released` line shows how long the run waited and how long it ran. Ctrl-C cancels.
 Waiting consumes no test worker and checks admission every 750 ms.
+A waiter whose ticket is removed joins again with the same number and place, and says so.
 
 ```sh
 pnpm validation:queue status

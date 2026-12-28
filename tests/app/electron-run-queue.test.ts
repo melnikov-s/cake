@@ -223,6 +223,36 @@ it("cancels a queued request without starting it or delaying the next ticket", a
   await empty();
 }, 20_000);
 
+it("starts a queued run whose ticket disappeared, in its old place", async () => {
+  const first = start("first");
+  await started("first");
+  const waiter = start("waiter");
+  await event(waiter, "queued");
+  const next = start("next");
+  await event(next, "queued");
+  const db = new DatabaseSync(queuePath);
+  try {
+    db.exec(
+      "DELETE FROM requests WHERE id = (SELECT id FROM requests ORDER BY id LIMIT 1 OFFSET 1)",
+    );
+  } finally {
+    db.close();
+  }
+  await expect
+    .poll(waiter.stderr, { timeout: 10_000 })
+    .toContain("was removed while waiting; joined again");
+  await release("first");
+  expect(await first.exit).toBe(0);
+  await started("waiter");
+  expect(existsSync(join(root, "next.started"))).toBe(false);
+  await release("waiter");
+  expect(await waiter.exit).toBe(0);
+  await started("next");
+  await release("next");
+  expect(await next.exit).toBe(0);
+  await empty();
+}, 30_000);
+
 it("releases after job failure and executable launch failure", async () => {
   const failed = start("failed");
   await started("failed");
