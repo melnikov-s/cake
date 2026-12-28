@@ -161,10 +161,14 @@ for (const surface of ["chat", "activity"] as const) {
       const box = (await toggle.boundingBox())!;
       await page.mouse.move(box.x + box.width / 2, box.y + box.height + 40);
       await expect
-        .poll(async () => {
-          await page.mouse.wheel(0, 400);
-          return (await offsetInView(last)).bottom;
-        })
+        .poll(
+          async () => {
+            await page.mouse.wheel(0, 400);
+            return (await offsetInView(last)).bottom;
+          },
+          // The default backs off to one step a second, too slow for this many steps.
+          { intervals: [100] },
+        )
         .toBeLessThanOrEqual(0);
       // The card's link to its source is a shared action (dc869d46), shown on hover.
       // While the card still runs under the composer, its floating action bar has nowhere to
