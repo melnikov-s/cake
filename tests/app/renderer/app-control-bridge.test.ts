@@ -465,7 +465,7 @@ describe("Application controls over the real Root host", () => {
     expect(
       await fixture.invoke("projects.remove", { path: "/other", deleteSessions: true }),
     ).toMatchObject({ ok: true, path: "/other", deleteSessions: true });
-    expect(remove).toHaveBeenCalledExactlyOnceWith("/other", true, {
+    expect(remove).toHaveBeenCalledExactlyOnceWith("/other", true, "agent", {
       signal: expect.any(AbortSignal),
     });
     expect(cakeChatControlTools().map(({ command }) => command)).not.toContain("projects.remove");

@@ -811,6 +811,7 @@ export const cakeRpcPayloadSchemas = {
   "remove-project": Schema.Struct({
     path: stringMax(4_096),
     deleteSessions: Schema.Boolean,
+    requestedBy: Schema.Literals(["user", "agent"]),
   }),
   "delete-session": Schema.Struct({
     sessionId: bounded(1, 256),

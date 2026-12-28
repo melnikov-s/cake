@@ -762,6 +762,15 @@ it(
     );
     expect(diff).toContain("+BROKEN");
 
+    for (const removal of await project.ask(
+      cakeCall("projects.remove", { path: project.main }),
+      cakeCall("projects.remove", { path: project.main, deleteSessions: true }),
+    ))
+      expect(removal).toContain("only the user can remove it");
+    const [after] = await project.askSession("Manager", inspect);
+    expect(after, "the manager keeps its role and the work its readiness").toBe(before);
+    for (const { worktreePath } of sessions) expect(existsSync(worktreePath)).toBe(true);
+
     const refusals = await project.askSession(
       "Manager",
       cakeCall("worktrees.startMergeBatch", {
@@ -826,6 +835,17 @@ it(
     project.advance(40);
     await project.settle();
     expect(project.subjects()).toEqual(["Add alpha", "Base"]);
+
+    system.menuChoices.push("Remove Project…");
+    await user.pointer({
+      keys: "[MouseRight]",
+      target: screen.getByRole("button", { name: "Open Project Chat for project" }),
+    });
+    const removal = within(await screen.findByRole("alertdialog", { name: "Remove project?" }));
+    await user.click(removal.getByRole("button", { name: "Remove only" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Open Project Chat for project" })).toBeNull(),
+    );
   },
   limit,
 );

@@ -188,6 +188,7 @@ describe("Workspace Sessions navigation workflow", () => {
     expect(removeProject).toHaveBeenCalledWith(
       "/cake",
       true,
+      "user",
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveProperty("disabled", true);
@@ -239,6 +240,7 @@ describe("Workspace Sessions navigation workflow", () => {
     expect(removeProject).toHaveBeenCalledWith(
       "/cake",
       false,
+      "user",
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(screen.queryByRole("alertdialog")).toBeNull();

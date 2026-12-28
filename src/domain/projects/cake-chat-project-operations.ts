@@ -106,6 +106,7 @@ export function createCakeChatProjectOperations(
       guidance: [
         "Only remove a Project when the user explicitly asks. Cake stops its sessions' runtimes and terminals and forgets the Project; the directory and its Git state stay on disk.",
         "deleteSessions defaults to false, which keeps the Project's sessions on disk so re-adding the Project restores them. Set it to true only when the user explicitly asks to delete the sessions too; that is permanent.",
+        "While a Project has a merge manager (mergeManagerSessionId in projects.settings.get), only the user can remove it, with Remove Project… in the sidebar. Cake refuses this command and removes nothing.",
       ],
       inputSchema: AgentProjectRemoveInput,
       examples: [

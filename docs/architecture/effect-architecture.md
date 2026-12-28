@@ -1015,6 +1015,17 @@ renderer RPC does. It runs before Git starts and again under the lock right befo
 A landing that is resumed after a restart does not know who started it, so the user has to press
 Merge again.
 
+Removing a project would end the role too. The sidebar and `projects.remove` reach the backend through
+one RPC, `workspaces.remove-project`, whose `requestedBy` says which of the two it is. Every agent
+route ends in the window's `projects.remove` control, which always sends `agent`.
+`managedRemovalProblem` refuses that for a managed project before `projects.remove` deletes sessions,
+closes terminals or retires declarations.
+
+Agents may still change `worktreeSetupCommands`. Setup runs in the checkout of the check, so it can
+affect the result of a check. That is a trust boundary and not a guard: Cake trusts the project's
+agents with setup, and only the check command, the choice of manager and removal are reserved for the
+user.
+
 In a manager's batch, blame becomes a finding in memory instead of `giveBack`. `requestCorrection`
 calls the same `giveBack`, so its loop guard, wait and failure handling apply.
 [`mergeBatchResults`](../../src/domain/worktrees/mergeBatchResults.ts) reads the outcome from stored

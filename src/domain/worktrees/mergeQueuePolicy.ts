@@ -56,6 +56,18 @@ export const managedSettingsProblem = (
 };
 
 /**
+ * Why this project cannot be removed. Removal forgets the merge manager, so an agent that removes
+ * a managed project and adds it again would end the review that the user requires.
+ */
+export const managedRemovalProblem = (
+  project: ProjectRecord | undefined,
+  requestedBy: "user" | "agent",
+) =>
+  project?.mergeManagerSessionId !== undefined && requestedBy === "agent"
+    ? "Nothing was removed. While this project has a merge manager, only the user can remove it: right-click the project in the sidebar, Remove Project…. Ask the user to do that."
+    : undefined;
+
+/**
  * Whether a batch that this starter chose may merge a project's work. The timer leaves a managed
  * project alone, and a manager's batch ends when somebody else decides. The user may always. An
  * interrupted merge of an older version does not name its starter, and that permits nothing.

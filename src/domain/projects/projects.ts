@@ -28,6 +28,7 @@ import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCa
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { resolutionNamespace } from "../project-sessions/projectSessionResolution";
 import { removeRegistration, whileSwitchHeld } from "../worktrees/autoMergeReadiness";
+import { managedRemovalProblem } from "../worktrees/mergeQueuePolicy";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
 import type { ProjectCatalogUpdate } from "../../contracts/application/catalog-data";
 import type {
@@ -426,6 +427,11 @@ export const remove = Effect.fn("Projects.remove")(function* (
   request: Payload<"remove-project">,
 ) {
   yield* requireAllowed(request.path);
+  const project = (yield* ApplicationState)
+    .snapshot()
+    .projects.find((candidate) => candidate.path === request.path);
+  const problem = managedRemovalProblem(project, request.requestedBy);
+  if (problem) return yield* new ProjectError({ operation: "removeProject", message: problem });
   const access = yield* ProjectAccess;
   const clientWorkspaces = yield* ClientWorkspaces;
   const integrations = yield* ProjectSessionRuntimeHost;

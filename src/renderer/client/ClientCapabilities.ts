@@ -354,10 +354,10 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
             }),
           options,
         ).then((response) => response.state),
-      removeProject: (path, deleteSessions, options) =>
+      removeProject: (path, deleteSessions, requestedBy, options) =>
         execute(
           "workspaces.remove-project",
-          (client) => client.workspaces["remove-project"]({ path, deleteSessions }),
+          (client) => client.workspaces["remove-project"]({ path, deleteSessions, requestedBy }),
           options,
         ).then((response) => response.state),
       deleteSession: (sessionId, options) =>

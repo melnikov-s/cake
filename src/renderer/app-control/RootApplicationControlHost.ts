@@ -235,7 +235,9 @@ export function createRootApplicationControlHost(
       remove: (path, deleteSessions) =>
         capabilities
           .applicationControlStore()
-          .runOperation(() => capabilities.projectRemovalStore.remove(path, deleteSessions)),
+          .runOperation(() =>
+            capabilities.projectRemovalStore.remove(path, deleteSessions, "agent"),
+          ),
     },
     worktrees: {
       merge: async ({ sessionId, workingDirectory }) => {

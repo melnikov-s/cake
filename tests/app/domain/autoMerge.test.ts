@@ -1312,7 +1312,11 @@ it.effect(
           Stream.filter((s) => s.operations.get("/tree")?.phase === "queued"),
           Stream.runHead,
         );
-        yield* projects.remove(7, { path: "/project", deleteSessions: false });
+        yield* projects.remove(7, {
+          path: "/project",
+          deleteSessions: false,
+          requestedBy: "agent",
+        });
         const { state } = yield* projects.register(7, { path: "/project", name: "Re-registered" });
         expect(state.projects.find((p) => p.path === "/project")?.autoMergeEnabled).toBeUndefined();
         const projectsAfter = (yield* SubscriptionRef.get(coordinator.state)).autoMergeProjects;

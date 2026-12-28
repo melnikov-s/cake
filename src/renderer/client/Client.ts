@@ -407,6 +407,7 @@ interface WorkspaceCommands {
   removeProject(
     path: string,
     deleteSessions: boolean,
+    requestedBy: "user" | "agent",
     options?: ClientCommandOptions,
   ): Promise<ApplicationState>;
   deleteSession(sessionId: string, options?: ClientCommandOptions): Promise<ApplicationState>;

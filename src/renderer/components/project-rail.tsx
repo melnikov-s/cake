@@ -530,7 +530,7 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
             setActionError(undefined);
             setBusy(true);
             void root.projectRemovalStore
-              .remove(action.path, deleteSessions)
+              .remove(action.path, deleteSessions, "user")
               .then((removed) => {
                 if (removed) setAction(undefined);
               })

@@ -228,6 +228,7 @@ describe("Root App workflow", () => {
         expect(removeProject).toHaveBeenCalledWith(
           "/alpha",
           deleteSessions,
+          "user",
           expect.objectContaining({ signal: expect.any(AbortSignal) }),
         ),
       );

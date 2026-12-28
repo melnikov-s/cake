@@ -78,69 +78,95 @@ const initialize = Effect.gen(function* () {
   yield* access.allow("/other");
 });
 
+const chooseManager = (path: string) =>
+  Effect.gen(function* () {
+    yield* (yield* ApplicationState).transact((state) =>
+      Effect.succeed({
+        ...state,
+        projects: state.projects.map((project) =>
+          project.path === path ? { ...project, mergeManagerSessionId: "manager" } : project,
+        ),
+      }),
+    );
+  });
+
+function removalFixture() {
+  const stopped: string[] = [];
+  const closed: string[] = [];
+  const deletedFamilies: string[] = [];
+  const retired: string[] = [];
+  const layer = Layer.mergeAll(
+    testLayer([
+      {
+        projectPath: "/project",
+        worktreePath: "/worktree",
+        branch: "feature",
+        baseBranch: "main",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ]),
+    Layer.mock(ProjectSessionRuntimeHost, {
+      stopWorkingDirectory: (path) =>
+        Effect.sync(() => {
+          stopped.push(path);
+        }),
+    }),
+    Layer.mock(Terminal, {
+      closeWorkingDirectory: (path) =>
+        Effect.sync(() => {
+          closed.push(path);
+        }),
+    }),
+    fakeCakeSessionRuntimes({ catalog: () => Stream.empty }),
+    fakeSessionArchiveStorage({ resolvedProjects: () => Stream.empty }),
+    WorktreeLandingCoordinatorLive,
+    fakeSessionFamilyStorage({
+      withCreationLock: (_key, effect) => effect,
+      retireProjectAutoMerge: (path) =>
+        Effect.sync(() => {
+          retired.push(path);
+        }),
+      list: () => Effect.succeed([]),
+      removeProject: (path) =>
+        Effect.sync(() => {
+          deletedFamilies.push(path);
+        }),
+    }),
+    Layer.mock(ArtifactGarbageCollector, { request: () => Effect.void }),
+    Layer.succeed(ProjectSessionConfiguration, {
+      agentDirectory: "/agent",
+      sessionDirectory: "/sessions",
+      resolvedSessionDirectory: "/resolved",
+    }),
+    SessionCatalogChanges.layer,
+    Layer.mock(ArtifactStorage, {}),
+    Layer.mock(ReviewStorage, {
+      agentSessionDirectory: () => {
+        throw new Error("Unexpected review directory lookup");
+      },
+      reviewContextPath: () => {
+        throw new Error("Unexpected review context lookup");
+      },
+      discussionParentContextPath: () => {
+        throw new Error("Unexpected discussion context lookup");
+      },
+    }),
+    SubagentCoordinatorLive.pipe(Layer.provide(makeSubagentStorageTestLayer())),
+    Layer.mock(SubagentEnvironment, {}),
+  );
+  return { layer, stopped, closed, deletedFamilies, retired };
+}
+
 describe("portable Project operations", () => {
-  it.effect.each([false, true])(
-    "removal retires project/worktree associations but preserves other clients (deleteSessions=%s)",
-    (deleteSessions) => {
-      const stopped: string[] = [];
-      const closed: string[] = [];
-      const deletedFamilies: string[] = [];
-      const layer = Layer.mergeAll(
-        testLayer([
-          {
-            projectPath: "/project",
-            worktreePath: "/worktree",
-            branch: "feature",
-            baseBranch: "main",
-            createdAt: "2026-01-01T00:00:00.000Z",
-          },
-        ]),
-        Layer.mock(ProjectSessionRuntimeHost, {
-          stopWorkingDirectory: (path) =>
-            Effect.sync(() => {
-              stopped.push(path);
-            }),
-        }),
-        Layer.mock(Terminal, {
-          closeWorkingDirectory: (path) =>
-            Effect.sync(() => {
-              closed.push(path);
-            }),
-        }),
-        fakeCakeSessionRuntimes({ catalog: () => Stream.empty }),
-        fakeSessionArchiveStorage({ resolvedProjects: () => Stream.empty }),
-        WorktreeLandingCoordinatorLive,
-        fakeSessionFamilyStorage({
-          withCreationLock: (_key, effect) => effect,
-          retireProjectAutoMerge: () => Effect.void,
-          list: () => Effect.succeed([]),
-          removeProject: (path) =>
-            Effect.sync(() => {
-              deletedFamilies.push(path);
-            }),
-        }),
-        Layer.mock(ArtifactGarbageCollector, { request: () => Effect.void }),
-        Layer.succeed(ProjectSessionConfiguration, {
-          agentDirectory: "/agent",
-          sessionDirectory: "/sessions",
-          resolvedSessionDirectory: "/resolved",
-        }),
-        SessionCatalogChanges.layer,
-        Layer.mock(ArtifactStorage, {}),
-        Layer.mock(ReviewStorage, {
-          agentSessionDirectory: () => {
-            throw new Error("Unexpected review directory lookup");
-          },
-          reviewContextPath: () => {
-            throw new Error("Unexpected review context lookup");
-          },
-          discussionParentContextPath: () => {
-            throw new Error("Unexpected discussion context lookup");
-          },
-        }),
-        SubagentCoordinatorLive.pipe(Layer.provide(makeSubagentStorageTestLayer())),
-        Layer.mock(SubagentEnvironment, {}),
-      );
+  it.effect.each([
+    { deleteSessions: false, managed: false, requestedBy: "agent" as const },
+    { deleteSessions: true, managed: false, requestedBy: "agent" as const },
+    { deleteSessions: false, managed: true, requestedBy: "user" as const },
+    { deleteSessions: true, managed: true, requestedBy: "user" as const },
+  ])(
+    "removal retires project/worktree associations but preserves other clients (%j)",
+    ({ deleteSessions, managed, requestedBy }) => {
+      const { layer, stopped, closed, deletedFamilies, retired } = removalFixture();
       return Effect.gen(function* () {
         yield* initialize;
         yield* upsertProject("/project", "Project");
@@ -150,7 +176,13 @@ describe("portable Project operations", () => {
         yield* projects.activateWorkingDirectory(7, "/project");
         yield* projects.activateWorkingDirectory(8, "/worktree");
         yield* projects.activateWorkingDirectory(9, "/other");
-        const result = yield* projects.remove(7, { path: "/project", deleteSessions });
+        if (managed) yield* chooseManager("/project");
+        const result = yield* projects.remove(7, {
+          path: "/project",
+          deleteSessions,
+          requestedBy,
+        });
+        expect(retired).toEqual(["/project"]);
         expect(closed).toEqual(["/project", "/worktree"]);
         expect(stopped).toEqual(["/project", "/worktree"]);
         // Remove only keeps the project's session history.
@@ -163,6 +195,39 @@ describe("portable Project operations", () => {
         expect(workspaces.workspaceForConnection(8)).toBeUndefined();
         expect(workspaces.workspaceForConnection(9)).toBe("/other");
         expect(result.state.projects.map((project) => project.path)).toEqual(["/other"]);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect.each([false, true])(
+    "refuses an agent that removes a project with a merge manager before it changes anything (deleteSessions=%s)",
+    (deleteSessions) => {
+      const { layer, stopped, closed, deletedFamilies, retired } = removalFixture();
+      return Effect.gen(function* () {
+        yield* initialize;
+        yield* upsertProject("/project", "Project");
+        yield* chooseManager("/project");
+        const access = yield* ProjectAccess;
+        yield* access.allow("/worktree");
+        yield* projects.activateWorkingDirectory(7, "/project");
+        const application = yield* ApplicationState;
+        const before = application.snapshot();
+        const refused = yield* Effect.flip(
+          projects.remove(7, { path: "/project", deleteSessions, requestedBy: "agent" }),
+        );
+        expect(refused.message).toContain("only the user can remove it");
+        expect(refused.message).toContain("sidebar");
+        expect({ stopped, closed, deletedFamilies, retired }).toEqual({
+          stopped: [],
+          closed: [],
+          deletedFamilies: [],
+          retired: [],
+        });
+        expect(application.snapshot()).toEqual(before);
+        expect(before.projects[0]?.mergeManagerSessionId).toBe("manager");
+        expect(yield* access.isAllowed("/project")).toBe(true);
+        expect(yield* access.isAllowed("/worktree")).toBe(true);
+        expect((yield* ClientWorkspaces).workspaceForConnection(7)).toBe("/project");
       }).pipe(Effect.provide(layer));
     },
   );

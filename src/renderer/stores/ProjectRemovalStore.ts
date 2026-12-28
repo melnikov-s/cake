@@ -28,7 +28,7 @@ export class ProjectRemovalStore extends Store<ProjectRemovalStoreProps> {
     return ClientContext.consume(this)!;
   }
 
-  async remove(path: string, deleteSessions: boolean) {
+  async remove(path: string, deleteSessions: boolean, requestedBy: "user" | "agent") {
     const chat = this.props.cakeChat();
     const chatIds = chat.summaries
       .filter((session) => session.projectPath === path)
@@ -38,7 +38,9 @@ export class ProjectRemovalStore extends Store<ProjectRemovalStoreProps> {
       ...chatIds,
     ];
     try {
-      await this.client.workspaces.removeProject(path, deleteSessions, { signal: this.signal });
+      await this.client.workspaces.removeProject(path, deleteSessions, requestedBy, {
+        signal: this.signal,
+      });
       if (this.signal.aborted) return false;
     } catch (error) {
       if (this.signal.aborted) return false;
