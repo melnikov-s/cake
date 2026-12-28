@@ -8,6 +8,7 @@ import { Markdown } from "./ai-elements/markdown";
 import { ConversationMarkdownProvider } from "./conversation-markdown-provider";
 import { MarkdownImage } from "./markdown-image";
 import { isAttachmentImageMimeType } from "../../contracts/conversations/attachment-reference-control";
+import { readAnswerTags } from "../../utils/message-answers";
 import { Button } from "./ui/button";
 import { Callout } from "./ui/callout";
 import { CopyButton } from "./ui/copy-button";
@@ -23,7 +24,10 @@ export const MessageSourceCopy = observer(function MessageSourceCopy({
   if (!store.page) return null;
   return (
     <CopyButton
-      getText={() => store.textForCopy()}
+      getText={async () => {
+        const text = await store.textForCopy();
+        return store.page?.message.role === "assistant" ? readAnswerTags(text).text : text;
+      }}
       onError={(error) => store.showCopyError(error)}
       disabled={store.loading}
     />

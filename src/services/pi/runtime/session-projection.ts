@@ -23,6 +23,7 @@ import { createSystemContextProjector } from "./system-context-projection";
 import { toolPruneEntryType, toolPruneMarkerSchema } from "./tool-prune-provenance";
 import { partsFromMessage, type AbortPresentation } from "./message-projection";
 import { boundedProjectionKey, formatUnknown, textFromContent } from "./tool-projection";
+import { readAnswerTags } from "../../../utils/message-answers";
 import { assistantDisplayText } from "./voice-reply";
 import { visibleUserMessageText } from "./user-message-transport";
 import { splitContextReminders } from "./session-context-reminders";
@@ -425,7 +426,7 @@ function entryPreview(entry: SessionEntry, userText?: string) {
     const role = message.role;
     const rawText = splitContextReminders(
       role === "assistant"
-        ? assistantDisplayText(message.content)
+        ? readAnswerTags(assistantDisplayText(message.content)).text
         : "content" in message
           ? textFromContent(message.content)
           : "",

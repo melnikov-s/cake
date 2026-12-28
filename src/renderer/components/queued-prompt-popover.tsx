@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { observer, StoreProvider, useOptionalStore } from "r-state-tree/react";
 import { CaptureDestinationPicker } from "./capture-destination-picker";
+import { queuedMessageText } from "../lib/queued-prompts";
 import { cn } from "../lib/utils";
 import { Markdown } from "./ai-elements/markdown";
 import { Button } from "./ui/button";
@@ -167,9 +168,9 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
       ) : (
         <div className="min-h-0 overflow-y-auto overscroll-contain text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
           {entry.renderUserMessageAsMarkdown ? (
-            <Markdown>{entry.text}</Markdown>
+            <Markdown>{queuedMessageText(entry)}</Markdown>
           ) : (
-            entry.text || `${entry.attachments.length} attachments`
+            queuedMessageText(entry) || `${entry.attachments.length} attachments`
           )}
         </div>
       )}

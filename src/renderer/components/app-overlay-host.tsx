@@ -1,6 +1,7 @@
 import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
 import type { useAppFullscreenResponse } from "../hooks/use-app-fullscreen-response";
+import { readAnswerTags } from "../../utils/message-answers";
 import { projectTranscriptBehaviorFor } from "../lib/project-transcript-behavior";
 import { AgentAvailabilityNotice } from "./agent-availability-notice";
 import { AppNotifications } from "./app-notifications";
@@ -75,7 +76,7 @@ export const AppOverlayHost = observer(function AppOverlayHost({
       {fullscreenPart?.kind === "text" && fullscreenPart.role === "assistant" && (
         <FullscreenMessage
           title="Cake"
-          text={fullscreenPart.text}
+          text={readAnswerTags(fullscreenPart.text, fullscreenPart.status === "streaming").text}
           markdown
           streaming={fullscreenPart.status === "streaming"}
           partId={fullscreenPart.id}

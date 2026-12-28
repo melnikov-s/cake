@@ -7,6 +7,7 @@ import {
   cakeChatSideChatParentId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { isChatTopicId, type ChatSubjectView } from "../../contracts/cake-chats/chat-memory";
+import { readAnswerTags } from "../../utils/message-answers";
 import type { ChatSubjectsStore } from "../stores/ChatSubjectsStore";
 import { Button } from "./ui/button";
 import { Callout } from "./ui/callout";
@@ -17,6 +18,9 @@ import { MetaList } from "./ui/meta-list";
 import { NavItem } from "./ui/nav-item";
 import { ChatTextMessage } from "./chat-message";
 import { HistoryEdge } from "./history-edge";
+
+const messageText = ({ role, text }: ChatSubjectsStore["messages"][number]) =>
+  role === "assistant" ? readAnswerTags(text).text : text;
 
 const SubjectMessages = observer(function SubjectMessages({
   store,
@@ -64,7 +68,7 @@ const SubjectMessages = observer(function SubjectMessages({
                     id: message.key,
                     kind: "text",
                     role: message.role,
-                    text: message.text,
+                    text: messageText(message),
                     status: "complete",
                   }}
                 />
@@ -96,7 +100,7 @@ const SubjectMessages = observer(function SubjectMessages({
                   )}
                 </p>
                 <blockquote className="text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap select-text">
-                  {message.text}
+                  {messageText(message)}
                 </blockquote>
               </li>
             ),

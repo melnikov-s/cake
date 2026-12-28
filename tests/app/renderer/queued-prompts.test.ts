@@ -174,3 +174,16 @@ it("labels a queued worker result by its title and outcome, not its session UUID
   );
   expect(queuedPromptText(plain!)).toBe(`Session ${sessionId} — result\n\nMine`);
 });
+
+it("leaves answer tags out of a waiting agent message, but not out of the user's own", () => {
+  const text = "Is it done? <cake-action>Close the to-do</cake-action>";
+  const update: Extract<UiPart, { kind: "text" }> = {
+    ...queuePart(1, text),
+    agentSource: { title: "Reviewer", href: "cake://session/reviewer" },
+  };
+  const rows = queuedPrompts(
+    [update, queuePart(2, text, { agent: true }), queuePart(3, text)],
+    "a",
+  );
+  expect(rows.map(queuedPromptText)).toEqual(["Is it done?", "Is it done?", text]);
+});

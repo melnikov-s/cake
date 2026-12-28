@@ -1,3 +1,5 @@
+import { readAnswerTags } from "../../utils/message-answers";
+
 const maxSummaryCharacters = 240;
 
 /**
@@ -8,7 +10,7 @@ export function markdownSummary(markdown: string): string | undefined {
   const words: string[] = [];
   let length = 0;
   let fenced = false;
-  for (const raw of markdown.split("\n")) {
+  for (const raw of readAnswerTags(markdown).text.split("\n")) {
     const line = raw.trim();
     if (/^(```|~~~)/.test(line)) {
       fenced = !fenced;

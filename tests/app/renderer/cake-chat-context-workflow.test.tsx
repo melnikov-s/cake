@@ -223,9 +223,19 @@ async function openSubject(action: string, title = "Release schedule") {
 
 it("continues a project topic as a named, restorable My Session without starting or observing a runtime", async () => {
   using f = fixture(chats[1]);
-  f.subjectMessages.mockResolvedValue({ messages: [message("Prior plan", { chatId: chats[1]! })] });
+  f.subjectMessages.mockResolvedValue({
+    messages: [
+      message("Prior plan", { chatId: chats[1]! }),
+      message("Reply", {
+        chatId: chats[1]!,
+        role: "assistant",
+        text: "Shall I start? <cake-action>Start the plan</cake-action>",
+      }),
+    ],
+  });
   await openSubject(continueLabel);
   expect(await screen.findByText("Prior plan")).toBeTruthy();
+  expect(await screen.findByText("Shall I start?")).toBeTruthy();
   const session = f.root.projectWorkbenchStore.activeSession!;
   const id = session.sessionId;
   expect(f.root.conversationNavigatorStore.mySessionsTotal).toBe(1);

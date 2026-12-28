@@ -2,7 +2,7 @@ import type { Nodes } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-import type { Annotation, UiPart } from "../../contracts/conversations/session-contract";
+import type { Annotation, UiPart } from "../contracts/conversations/session-contract";
 
 const openTag = "<cake-action>";
 const answerTag = /<cake-action>([^<\n]+)<\/cake-action>/y;
@@ -109,7 +109,10 @@ export function readAnswerTags(source: string, streaming = false): AnswerableTex
   marked += markdown.slice(end);
   const question = questionIn(marked.replaceAll(removed, " "), first);
   // Without a question nothing says what the labels answer, so they stay in the text.
-  if (!question) return { text: markdown };
+  if (!question) {
+    const remaining = [...labels];
+    return { text: marked.replaceAll(removed, () => remaining.shift() ?? "") };
+  }
   return {
     text: marked
       // A line or list item that held only answers would stay behind empty.

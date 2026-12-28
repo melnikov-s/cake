@@ -1,19 +1,26 @@
 import { shortId } from "../../contracts/project-sessions/session-reference";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import { describeCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
+import { readAnswerTags } from "../../utils/message-answers";
 import type { QueuedPrompt } from "../stores/ChatStore";
 
+type QueuedText = Pick<QueuedPrompt, "text" | "source" | "provenance">;
+
+/** Only an agent's message can offer answers; the user's own words stay as written. */
+export const queuedMessageText = ({ text, source, provenance }: QueuedText) =>
+  source || provenance === "agent" ? readAnswerTags(text).text : text;
+
 /** A worker's queued result reads as its titled outcome, not Cake's `Session <uuid>` lead line. */
-export function queuedPromptText(entry: Pick<QueuedPrompt, "text" | "source">): string {
-  if (!entry.source) return entry.text;
+export function queuedPromptText(entry: QueuedText): string {
+  if (!entry.source) return queuedMessageText(entry);
   const described = describeCrossSessionMessage(entry.text, entry.source);
-  if (!described.outcome) return entry.text;
+  if (!described.outcome) return queuedMessageText(entry);
   const { sender } = entry.source;
   const title =
     sender.title === `Session ${sender.sessionId}`
       ? `Session ${shortId(sender.sessionId)}`
       : sender.title;
-  const body = described.body.replace(/\s+/g, " ").trim();
+  const body = readAnswerTags(described.body).text.replace(/\s+/g, " ").trim();
   return `${title} — ${described.outcome}${body ? `: ${body}` : ""}`;
 }
 

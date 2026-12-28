@@ -1,4 +1,5 @@
 import type { DiscussionCatalog } from "../models/DiscussionCatalog";
+import { readAnswerTags } from "../../utils/message-answers";
 import { subagentTitle } from "./subagent-title";
 import type { SubagentCatalog } from "../models/SubagentCatalog";
 import type { Conversation } from "../models/Conversation";
@@ -35,6 +36,7 @@ export function conversationOwnedNavigation(
     const full = discussions?.threads.find((candidate) => candidate.id === thread.id);
     if (full && !["message", "artifact", "session"].includes(full.anchor.view ?? "")) continue;
     const running = ownRunning(thread.sidecarSessionId) || ("running" in thread && thread.running);
+    const reply = full?.textParts.findLast((part) => part.role === "assistant");
     nodes.push({
       key: conversationNavigationKey(thread.sidecarSessionId),
       title:
@@ -44,7 +46,7 @@ export function conversationOwnedNavigation(
             thread.textParts.find((part) => part.role === "user")?.text
           : undefined) ||
         "Side chat",
-      preview: full?.textParts.findLast((part) => part.role === "assistant")?.text,
+      preview: reply?.text && readAnswerTags(reply.text).text,
       label: "Side chat",
       relationship: "side-chat",
       parentKey: conversationNavigationKey(sessionId),

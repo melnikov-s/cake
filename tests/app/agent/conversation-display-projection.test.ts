@@ -17,6 +17,7 @@ import {
   projectTree,
 } from "../../../src/services/pi/runtime/session-projection";
 import { recoveryInputEntryType } from "../../../src/services/pi/runtime/restart-recovery";
+import { fixtureAnswer } from "../../fixtures/pi-model";
 import { reviewChatReminder } from "../../../src/contracts/reviews/review-chat-context";
 import { splitContextReminders } from "../../../src/services/pi/runtime/session-context-reminders";
 import { updateBatchReminder } from "../../../src/contracts/conversations/update-batch";
@@ -114,6 +115,17 @@ it("hides only the admitted review context while preserving literal user-authore
   );
   expect(readMessageReference(session, { entryId }).text).toBe(text);
   expect(splitContextReminders(userText).text).toBe(userText);
+});
+
+it("leaves answer tags out of the session tree, but not out of the message", () => {
+  const session = SessionManager.inMemory("/project");
+  const text =
+    "> The report asks this.\n\nIs it done? <cake-action>Close the to-do</cake-action>\n\nIt is on main.";
+  const entryId = session.appendMessage(fixtureAnswer(text));
+  expect(projectTree(session).find((entry) => entry.id === entryId)?.preview).toBe(
+    "> The report asks this. Is it done? It is on main.",
+  );
+  expect(readMessageReference(session, { entryId }).text).toBe(text);
 });
 
 it("shows what the user said, live and after a restart, but does not tell the model", () => {

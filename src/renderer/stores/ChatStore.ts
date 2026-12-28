@@ -20,7 +20,7 @@ import type { DictationSubmission } from "./DictationStore";
 import { MessageReferencePreviewStore } from "./MessageReferencePreviewStore";
 import { incomingMessageReferences } from "../lib/incoming-message-references";
 import { messageReplyContext } from "../lib/message-reply-context";
-import { annotationsOn, readAnswerTags } from "../lib/message-answers";
+import { annotationsOn, readAnswerTags } from "../../utils/message-answers";
 import {
   messageReplyAttachmentName,
   messageReplyQuote,

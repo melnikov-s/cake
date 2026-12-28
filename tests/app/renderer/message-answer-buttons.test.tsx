@@ -109,6 +109,24 @@ it("queues an answer while the agent works and marks it at once", async () => {
   expect(view.prompt).toHaveBeenCalledOnce();
 });
 
+it("offers the answers again when sending failed", async () => {
+  using view = open(text);
+  view.composer.draftStore.setText("Half a thought");
+  view.prompt.mockRejectedValueOnce(new Error("The agent did not start"));
+  const answer = async () =>
+    within(await answers()).getByRole("button", { name: "Close the to-do" });
+  await view.user.click(await answer());
+  await waitFor(() => expect(view.composer.error).toContain("The agent did not start"));
+  await waitFor(async () => expect(disabled(await answer())).toBe(false));
+  expect((await answer()).getAttribute("aria-pressed")).toBeNull();
+  expect(view.composer.draftStore.text).toBe("Half a thought");
+  expect(view.composer.draftStore.submissionAttachments).toEqual([]);
+
+  await view.user.click(await answer());
+  within(await answers()).getByRole("button", { name: "Close the to-do", pressed: true });
+  expect(view.prompt).toHaveBeenCalledTimes(2);
+});
+
 it("puts one row after the whole message and leaves the tags out of its text", async () => {
   using _view = open(text);
   const row = await answers();
@@ -120,7 +138,14 @@ it("puts one row after the whole message and leaves the tags out of its text", a
 
 it("keeps the answers through other messages and drops them after another annotation", async () => {
   using view = open(text);
-  const later: UiPart = { ...originalUserPart, id: "later", entryId: "later", text: "Thanks" };
+  const later: UiPart = {
+    id: "later",
+    entryId: "later",
+    kind: "text",
+    role: "user",
+    text: "Thanks",
+    status: "complete",
+  };
   view.publish({ parts: [originalUserPart, agentMessage(text), later] });
   const button = within(await answers()).getByRole("button", { name: "Close the to-do" });
   expect(disabled(button)).toBe(false);

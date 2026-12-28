@@ -20,7 +20,6 @@ import { splitComposerReferences } from "../../contracts/conversations/composer-
 import { isStandaloneDiagram, Markdown } from "@/components/ai-elements/markdown";
 import { cakeHotkeyEventName } from "@/lib/hotkeys";
 import { cn } from "@/lib/utils";
-import { readAnswerTags } from "@/lib/message-answers";
 import { rangeAtOffsets, useMessageHighlights } from "@/lib/message-highlights";
 import { Message, MessageContent, MessageLabel } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
@@ -65,6 +64,7 @@ import { senderLabels } from "../../contracts/conversations/message-sender";
 import { crossSessionPresentation } from "../lib/cross-session-presentation";
 import type { MessageReferencePreviewStore } from "../stores/MessageReferencePreviewStore";
 import type { ResultTodoLink } from "./result-todo-done";
+import { readAnswerTags } from "../../utils/message-answers";
 import { resultTodoOrigin } from "../../utils/result-todo-origin";
 import { canFullscreenText } from "../lib/text-fullscreen";
 
@@ -581,7 +581,7 @@ export const AssistantTextMessage = observer(function AssistantTextMessage({
     [ownMessage, part.text, part.status],
   );
   const answers = behavior.store.answersFor(part);
-  const copyText = presentation?.body ?? ownText;
+  const copyText = presentation ? readAnswerTags(presentation.body).text : ownText;
   const displayText = behavior.assistantDisplayText?.(part.id) ?? ownText;
   const sources = part.crossSession
     ? behavior.store.messageSources.filter((source) => source.props.partId === part.id)
