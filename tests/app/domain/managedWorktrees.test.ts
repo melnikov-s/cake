@@ -63,6 +63,8 @@ const makeLayer = (options: {
   activeWorkingDirectories?: readonly string[];
   activateAfterCatalogChecks?: Readonly<Record<string, number>>;
   runningWorkingDirectories?: readonly string[];
+  /** Sessions here are resolved but still at work, as the kind says. */
+  working?: Readonly<Record<string, "turn" | "background">>;
   discarded: string[];
   cleaned?: string[];
   restored?: string[];
@@ -152,6 +154,21 @@ const makeLayer = (options: {
         ),
     }),
     fakeCakeSessionRuntimes({
+      activeWorkingDirectories: () =>
+        Effect.succeed(
+          Object.entries(options.working ?? {}).flatMap(([path, kind]) =>
+            kind === "turn" ? [path] : [],
+          ),
+        ),
+      liveSessions: () =>
+        Effect.succeed(
+          Object.entries(options.working ?? {}).map(([workingDirectory, kind]) => ({
+            sessionId: `working-${workingDirectory}`,
+            workingDirectory,
+            working: kind === "background",
+            lastEventAt: 0,
+          })),
+        ),
       catalog: ({ workingDirectory }) => {
         const checks = (catalogChecks.get(workingDirectory) ?? 0) + 1;
         catalogChecks.set(workingDirectory, checks);
@@ -190,9 +207,9 @@ const makeLayer = (options: {
               }),
             )
           : Effect.succeed(true),
-      cleanupResolved: (workingDirectory, { admit, lifecycle, retireActive }) =>
+      cleanupResolved: (workingDirectory, { admit, lifecycle }) =>
         Effect.gen(function* () {
-          options.cleanupOptions?.push({ lifecycle, retireActive });
+          options.cleanupOptions?.push({ lifecycle });
           if (options.retained?.includes(workingDirectory))
             return yield* new ManagedWorktreeError({
               operation: "cleanup",
@@ -467,71 +484,109 @@ describe("Managed Worktrees domain cleanup", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect(
-    "retires unlanded pull-request worktrees through the configured command, keeping uncommitted work",
-    () => {
+  it.effect.each(["merge", "pull-request"] as const)(
+    "retires unmerged worktrees through the configured command, keeping uncommitted work (%s)",
+    (worktreeLanding) => {
       const cleaned: string[] = [];
       const cleanupOptions: Array<Parameters<ManagedWorktreesService["cleanupResolved"]>[1]> = [];
-      const records = [
-        record("/project", "/clean", "active"),
-        record("/project", "/dirty", "active"),
-      ];
-      const layer = (landing: ProjectSettings["worktreeLanding"]) =>
+      return Effect.gen(function* () {
+        const plan = yield* managedWorktrees.inspectResolvedForProject("/project");
+        const kept = {
+          workingDirectory: "/dirty",
+          kind: "protected",
+          message: "Checkout has uncommitted changes",
+        };
+        assert.deepEqual(plan.workingDirectories, ["/clean"]);
+        assert.deepEqual(plan.retained, [kept]);
+        const result = yield* managedWorktrees.discardResolvedForProject("/project");
+        assert.deepEqual(result.discardedWorkingDirectories, ["/clean"]);
+        assert.deepEqual(result.failures, [kept]);
+        assert.deepEqual(cleaned, ["/clean"]);
+        const lifecycle = { removeCommand: "tree remove {worktreeName}", timeout: "30 seconds" };
+        assert.deepEqual(cleanupOptions, [{ lifecycle }, { lifecycle }]);
+        yield* managedWorktrees.cleanupResolved("/clean", "/sessions");
+        assert.deepEqual(cleaned, ["/clean", "/clean"]);
+      }).pipe(
+        Effect.provide(
+          makeLayer({
+            records: [
+              record("/project", "/clean", "active"),
+              record("/project", "/dirty", "active"),
+            ],
+            resolvedWorkingDirectories: ["/clean", "/dirty"],
+            projectSettings: {
+              ...defaultProjectSettings(),
+              worktreeRemoveCommand: "tree remove {worktreeName}",
+              worktreeCommandTimeoutSeconds: 30,
+              worktreeLanding,
+            },
+            retained: ["/dirty"],
+            discarded: [],
+            cleaned,
+            cleanupOptions,
+            changes: [],
+          }),
+        ),
+      );
+    },
+  );
+
+  it.effect("keeps a worktree while a resolved session of it still works", () => {
+    const cleaned: string[] = [];
+    return Effect.gen(function* () {
+      const result = yield* managedWorktrees.discardResolvedForProject("/project");
+      assert.deepEqual(result.discardedWorkingDirectories, ["/idle"]);
+      assert.deepEqual(
+        result.failures.map(({ workingDirectory, kind }) => [workingDirectory, kind]),
+        [
+          ["/turn", "protected"],
+          ["/background", "protected"],
+        ],
+      );
+      yield* managedWorktrees.cleanupResolved("/turn", "/sessions");
+      yield* managedWorktrees.cleanupResolved("/background", "/sessions");
+      assert.deepEqual(cleaned, ["/idle"]);
+    }).pipe(
+      Effect.provide(
         makeLayer({
-          records,
-          resolvedWorkingDirectories: ["/clean", "/dirty"],
-          projectSettings: {
-            ...defaultProjectSettings(),
-            worktreeRemoveCommand: "tree remove {worktreeName}",
-            worktreeCommandTimeoutSeconds: 30,
-            worktreeLanding: landing,
-          },
+          records: ["/turn", "/background", "/idle"].map((path) =>
+            record("/project", path, "active"),
+          ),
+          resolvedWorkingDirectories: ["/turn", "/background", "/idle"],
+          working: { "/turn": "turn", "/background": "background" },
+          discarded: [],
+          cleaned,
+          changes: [],
+        }),
+      ),
+    );
+  });
+
+  it.effect("retries at startup only what resolved sessions left open", () => {
+    const cleaned: string[] = [];
+    return Effect.gen(function* () {
+      yield* managedWorktrees.retryResolved();
+      assert.deepEqual(cleaned, ["/unmerged", "/merged"]);
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          records: [
+            record("/project", "/unmerged", "active"),
+            record("/project", "/dirty", "active"),
+            record("/project", "/merged"),
+            record("/project", "/never-resolved", "active"),
+            record("/project", "/gone", "missing"),
+            record("/removed-project", "/orphan", "active"),
+          ],
+          resolvedWorkingDirectories: ["/unmerged", "/dirty", "/merged", "/gone", "/orphan"],
           retained: ["/dirty"],
           discarded: [],
           cleaned,
-          cleanupOptions,
           changes: [],
-        });
-      return Effect.gen(function* () {
-        // Cake-merge projects keep unlanded worktrees when their sessions resolve.
-        yield* Effect.gen(function* () {
-          assert.deepEqual(
-            (yield* managedWorktrees.inspectResolvedForProject("/project")).workingDirectories,
-            [],
-          );
-          yield* managedWorktrees.cleanupResolved("/clean", "/sessions");
-          assert.deepEqual(cleanupOptions, []);
-        }).pipe(Effect.provide(layer("merge")));
-
-        yield* Effect.gen(function* () {
-          assert.deepEqual(
-            (yield* managedWorktrees.inspectResolvedForProject("/project")).workingDirectories,
-            ["/clean"],
-          );
-          const result = yield* managedWorktrees.discardResolvedForProject("/project");
-          assert.deepEqual(result.discardedWorkingDirectories, ["/clean"]);
-          assert.deepEqual(result.failures, [
-            {
-              workingDirectory: "/dirty",
-              kind: "protected",
-              message: "Checkout has uncommitted changes",
-            },
-          ]);
-          assert.deepEqual(cleaned, ["/clean"]);
-          assert.deepEqual(cleanupOptions, [
-            {
-              lifecycle: { removeCommand: "tree remove {worktreeName}", timeout: "30 seconds" },
-              retireActive: true,
-            },
-            {
-              lifecycle: { removeCommand: "tree remove {worktreeName}", timeout: "30 seconds" },
-              retireActive: true,
-            },
-          ]);
-        }).pipe(Effect.provide(layer("pull-request")));
-      });
-    },
-  );
+        }),
+      ),
+    );
+  });
 
   it.effect("does not discard a worktree that gains an active session after discovery", () => {
     const discarded: string[] = [];

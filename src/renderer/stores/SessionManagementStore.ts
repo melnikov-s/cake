@@ -156,7 +156,7 @@ export class SessionManagementStore extends Store<SessionManagementStoreProps> {
             failure.cleanupFailures
               .map(
                 (cleanup) =>
-                  `Sessions resolved; cleanup failed for ${cleanup.workingDirectory}: ${cleanup.message}`,
+                  `Sessions resolved; Cake kept ${cleanup.workingDirectory}: ${cleanup.message}`,
               )
               .join("\n"),
           ),

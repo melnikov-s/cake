@@ -18,6 +18,7 @@ export const sessionResolveDefinition = {
   summary: "Resolve/restore explicit targets",
   guidance: [
     "Never stops work: a target that is still replying is rejected unchanged. Retry after its reply finishes; do not abort it to resolve it.",
+    "Once no open session uses a managed worktree, Cake deletes its folder, merged or not. Unmerged work stays on its branch, and Restore recreates the folder from it. cleanupFailures names each folder that Cake kept and why, such as uncommitted or unknown ignored files; the sessions are resolved all the same.",
     `${PROJECT_TODO_AUTO_COMPLETION_RULE} Resolving all actual session associations completes linked to-dos in Project Chat and global Cake Chat lists. Source/report links do not block completion; source-only items stay open. Restore reopens session-linked Done, except Human Done. Human Mark done resolves required linked sessions first; agent to-do edits never resolve sessions.`,
   ],
 } as const;

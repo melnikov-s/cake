@@ -442,7 +442,7 @@ describe("Worktree operation workflows", () => {
       null,
     );
     expect(
-      await screen.findByText(/Sessions resolved; cleanup failed for \/worktree: Checkout busy/),
+      await screen.findByText(/Sessions resolved; Cake kept \/worktree: Checkout busy/),
     ).toBeDefined();
     expect(screen.queryByText("Session merged and resolved")).toBeNull();
     expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();

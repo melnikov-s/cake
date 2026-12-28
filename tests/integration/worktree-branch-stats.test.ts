@@ -219,7 +219,7 @@ it("restores a removal that was interrupted after its command deleted the branch
   });
   const { worktreePath } = await service.create(project);
   const source = commit(worktreePath, "task.txt", "unmerged\n");
-  await expect(service.cleanupResolved(worktreePath, { retireActive: true })).rejects.toThrow();
+  await expect(service.cleanupResolved(worktreePath)).rejects.toThrow();
   git(project, "gc", "--prune=now");
   await service.restoreResolved(worktreePath);
   expect(git(worktreePath, "rev-parse", "HEAD")).toBe(source);

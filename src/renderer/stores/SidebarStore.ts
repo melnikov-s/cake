@@ -108,10 +108,6 @@ export class SidebarStore extends Store<SidebarStoreProps> {
     return this.props.catalog.projectSessions(path).length;
   }
 
-  resolvedWorktreeCount(path: string) {
-    return this.props.catalog.resolvedWorktrees(path).length;
-  }
-
   toggle() {
     this.hidden = !this.hidden;
   }

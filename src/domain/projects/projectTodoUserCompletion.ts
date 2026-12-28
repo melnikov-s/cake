@@ -14,7 +14,7 @@ const error = (message: string) => new ProjectError({ operation: "completeTodo",
 
 /** Human Done only. Session-driven reconciliation calls completeResolved, never this path.
  * Resolve required work before persisting Done; partial success stays authoritative and retries
- * skip resolved links. No merge, checkout retirement, deletion or turn cancellation.
+ * skip resolved links. No merge, session deletion or turn cancellation.
  */
 export const complete = Effect.fn("ProjectTodos.completeFromUser")(
   function* (scope: string, id: string, expectedRevision: number) {
@@ -60,7 +60,11 @@ export const complete = Effect.fn("ProjectTodos.completeFromUser")(
     }
     for (const target of targets) {
       if (target.kind === "discussion") yield* discussions.setResolved(target.reference, true);
-      else yield* lifecycle.resolve(target, { preserveWork: true });
+      else
+        yield* lifecycle.resolve(target).pipe(
+          // The session is resolved. Delete Resolved Worktrees shows the folder that Cake kept.
+          Effect.catchTag("ResolutionCleanupFailed", () => Effect.void),
+        );
     }
     // Resolution may have automatically completed the item. Re-read associations before the
     // final commit; ordinary revision checks still reject concurrent content/ownership edits.

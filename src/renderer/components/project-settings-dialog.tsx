@@ -325,8 +325,8 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                     id="worktree-remove-help"
                     className="text-xs leading-relaxed text-muted-foreground"
                   >
-                    Removes a discarded, resolved, or failed worktree at {"{checkoutPath}"}. Blank
-                    runs the placeholder command.
+                    Removes a discarded, resolved, or failed worktree at {"{checkoutPath}"}. Do not
+                    force it when {"{removeReason}"} is resolve. Blank runs the placeholder command.
                   </span>
                 </label>
 

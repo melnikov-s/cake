@@ -59,6 +59,9 @@ export const WorktreeRecord = Schema.Struct({
   landedStats: Schema.optionalKey(ContributionStats),
   /** Set only after `retiringSourceRef` keeps the exact source, before invoking checkout removal. */
   retiringSourceCommit: Schema.optionalKey(bounded(1, 256)),
+  /** The branch's last commit when Cake deleted the checkout but kept the branch. Restoring needs
+   * that branch, and must not replace it with an empty one if somebody deleted it since. */
+  keptSourceCommit: Schema.optionalKey(bounded(1, 256)),
   // Adopt this replay base only after conflict resolution completes, never after rebase --abort.
   pendingLandedSourceCommit: Schema.optionalKey(bounded(1, 256)),
   /** Proof of one automatic attempt, not its (separate) resolve intent or mutable checkpoint. */
@@ -71,6 +74,7 @@ export const WorktreeRecord = Schema.Struct({
       resolutionAuthorized: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
+  /** `resolved`: Cake deleted the checkout. `missing`: it disappeared without Cake. */
   state: Schema.optional(Schema.Literals(["active", "landed", "resolved", "discarded", "missing"])),
   // Retirement must retain landing classification. Explicit undefined clears the live projection.
   resolvedFrom: Schema.optional(Schema.Literals(["landed", "discarded"])),
@@ -89,6 +93,17 @@ export const WorktreeRecord = Schema.Struct({
   createdAt: Schema.String,
 });
 export interface WorktreeRecord extends Schema.Schema.Type<typeof WorktreeRecord> {}
+
+type RecordState = Pick<WorktreeRecord, "state" | "resolvedFrom">;
+/** The record of a checkout that should exist. */
+export const isOpenWorktree = ({ state }: RecordState) =>
+  state === undefined || state === "active" || state === "landed";
+/** The checkout is gone, and restoring a session can recreate it. */
+export const isRestorableWorktree = ({ state }: RecordState) =>
+  state === "resolved" || state === "missing";
+/** Merged by Cake, also if the checkout is gone since. */
+export const hasLanded = ({ state, resolvedFrom }: RecordState) =>
+  state === "landed" || resolvedFrom === "landed";
 
 /** Managed Worktree facts included in Project Session domain projections. */
 export const ManagedWorktreeContext = Schema.Struct({

@@ -69,13 +69,12 @@ export const makeTestWorktreeService = (
     rebase: (worktreePath: string) => withService((service) => service.rebase(worktreePath)),
     discard: (worktreePath: string, keepBranch: boolean) =>
       withService((service) => service.discard(worktreePath, keepBranch, lifecycle)),
-    cleanupResolved: (worktreePath: string, options?: { readonly retireActive?: boolean }) =>
-      withService((service) =>
-        service.cleanupResolved(worktreePath, {
-          lifecycle,
-          retireActive: options?.retireActive ?? false,
-        }),
-      ),
+    cleanupResolved: (
+      worktreePath: string,
+      options?: Omit<Parameters<ManagedWorktrees["Service"]["cleanupResolved"]>[1], "lifecycle">,
+    ) => withService((service) => service.cleanupResolved(worktreePath, { lifecycle, ...options })),
+    inspectResolvedCleanup: (worktreePath: string) =>
+      withService((service) => service.inspectResolvedCleanup(worktreePath)),
     restoreResolved: (worktreePath: string) =>
       withService((service) => service.restoreResolved(worktreePath, lifecycle)),
     proposeSquashMessage: (input: {

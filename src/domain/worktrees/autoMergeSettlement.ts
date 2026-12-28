@@ -1,9 +1,8 @@
 import { Effect, SubscriptionRef } from "effect";
 import type { AutoMergeOutcome, AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
-import type { WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
+import { hasLanded, type WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
 import type { WorktreeLandingOperation } from "../../contracts/worktrees/worktree-landing-data";
 import { ClientEvents } from "../../services/clients/ClientEvents";
-import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { recordActivity } from "../../services/storage/ActivityHistory";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
@@ -25,25 +24,10 @@ export const matchesOperation = (
   operation.operationId === operationIdOf(request) &&
   operation.sessionId === request.sessionId;
 
-/**
- * What still uses a worktree. "background" is work without an accepted message, as the session
- * itself reports it and the project dot shows it: an agent that Claude left running, or the turn
- * in which Claude then reads that agent's report. A Pi session has no such work.
- */
-export const workIn = Effect.fn("AutoMerge.workIn")(function* (workspacePath: string) {
-  const sessions = yield* CakeSessionRuntimes;
-  if ((yield* sessions.activeWorkingDirectories()).includes(workspacePath)) return "turn";
-  return (yield* sessions.liveSessions()).some(
-    (session) => session.working && session.workingDirectory === workspacePath,
-  )
-    ? "background"
-    : undefined;
-});
-
 export const receiptIn = (record: WorktreeRecord | undefined, request: AutoMergeRequest) => {
   const receipt = record?.automaticLandingReceipt;
-  return (record?.state === "landed" ||
-    (record?.state === "resolved" && record.resolvedFrom === "landed")) &&
+  return record &&
+    hasLanded(record) &&
     receipt?.operationId === operationIdOf(request) &&
     receipt.sessionId === request.sessionId &&
     receipt.commit === request.commit

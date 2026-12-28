@@ -1,5 +1,9 @@
 import { DateTime, Effect, Exit, FileSystem, Path, Ref } from "effect";
-import type { WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
+import {
+  hasLanded,
+  isRestorableWorktree,
+  type WorktreeRecord,
+} from "../../contracts/worktrees/managed-worktree-data";
 import type { WorktreeStorageError } from "../storage/WorktreeStorage";
 import type {
   WorktreeCheckoutPlan,
@@ -264,7 +268,12 @@ export const makeWorktreeCheckout = Effect.fn("ManagedWorktrees.makeCheckout")(f
       );
       if (!pending) return undefined;
       if (pending.parentWorktreePath && !(yield* exists(pending.parentWorktreePath)))
-        yield* restore(pending.parentWorktreePath);
+        // The branch may be enough. If it is not, restoring fails below.
+        yield* restore(pending.parentWorktreePath).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Cake could not restore the parent of a worktree", cause),
+          ),
+        );
       return yield* withWorktreeLock(target, restoreRecord(normalized));
     });
     const restoreRecord = Effect.fn("ManagedWorktrees.restoreRecord")(function* (
@@ -272,24 +281,35 @@ export const makeWorktreeCheckout = Effect.fn("ManagedWorktrees.makeCheckout")(f
     ): Effect.fn.Return<WorktreeRecord | undefined, unknown> {
       const record = (yield* Ref.get(recordsRef)).find(
         (entry) =>
-          (entry.state === "resolved" || entry.retiringSourceCommit !== undefined) &&
+          (isRestorableWorktree(entry) || entry.retiringSourceCommit !== undefined) &&
           resolveNormalized(entry.worktreePath) === normalized,
       );
       if (!record) return undefined;
       let recreatedSourceCommit: string | undefined;
       if (!(yield* exists(record.worktreePath))) {
-        const targetPath = record.parentWorktreePath ?? record.projectPath;
-        if (!(yield* exists(targetPath)))
+        if (!(yield* exists(record.projectPath)))
           return yield* internalError("The worktree restore target no longer exists");
         const facts = factsOf(record);
         const existing = yield* checkoutForBranch(record.projectPath, record.branch);
-        if (existing)
+        if (existing === facts.checkoutPath && !(yield* exists(existing)))
+          // Git still lists a folder that was deleted without it. This drops that one entry.
+          yield* gitMutation(record.projectPath, "worktree", "remove", existing);
+        else if (existing)
           return yield* internalError(`${record.branch} is already checked out at ${existing}.`);
         const createdBranch = yield* withRepositoryLock(
           record.projectPath,
           Effect.gen(function* () {
             if (yield* revParseExists(record.projectPath, `refs/heads/${record.branch}`))
               return false;
+            if (!record.retiringSourceCommit) {
+              const kept = record.keptSourceCommit;
+              if (kept || record.state === "missing")
+                return yield* internalError(
+                  `The branch ${record.branch} no longer exists, so Cake cannot recreate ${facts.checkoutPath}. Recreate it in ${record.projectPath}${kept ? ` with \`git branch ${record.branch} ${kept}\`` : ""}, then restore the session again.`,
+                );
+              if (record.parentWorktreePath && !(yield* exists(record.parentWorktreePath)))
+                return yield* internalError("The worktree restore target no longer exists");
+            }
             yield* gitMutation(
               record.projectPath,
               "branch",
@@ -347,10 +367,11 @@ export const makeWorktreeCheckout = Effect.fn("ManagedWorktrees.makeCheckout")(f
       }
       const restored = {
         ...record,
-        state: record.state === "landed" || record.resolvedFrom === "landed" ? "landed" : "active",
+        state: hasLanded(record) ? "landed" : "active",
         resolvedFrom: undefined,
       } satisfies WorktreeRecord;
       Reflect.deleteProperty(restored, "retiringSourceCommit");
+      Reflect.deleteProperty(restored, "keptSourceCommit");
       if (recreatedSourceCommit) restored.landedSourceCommit = recreatedSourceCommit;
       yield* updateRecord(record, () => restored);
       if (record.retiringSourceCommit) yield* releaseRetiringSource(record);

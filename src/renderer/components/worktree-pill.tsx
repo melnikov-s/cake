@@ -462,11 +462,7 @@ export const WorktreePill = observer(function WorktreePill({
             <WorktreePillAction
               icon={<ResolveIcon />}
               aria-label="Resolve"
-              tooltip={
-                merges
-                  ? "Resolve worktree sessions"
-                  : "Resolve sessions; removes the worktree unless it has uncommitted changes"
-              }
+              tooltip="Resolve sessions; deletes the worktree folder unless it has uncommitted changes. Unmerged work stays on its branch."
               disabledReason={operationDisabledReason}
               onClick={() => run(actions.resolve())}
             >

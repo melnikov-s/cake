@@ -376,7 +376,7 @@ describe(
     it("saves nothing from a checkout that stays for another reason", async () => {
       transcripts.set("worker", [`![After](${await shot("after.png", 1)})`]);
       await writeFile(join(checkout, "unsaved.ts"), "work\n");
-      await expect(cleanup()).rejects.toThrow(/untracked files\): unsaved\.ts/);
+      await expect(cleanup()).rejects.toThrow(/untracked files: unsaved\.ts/);
       expect(existsSync(join(state, "saved-images"))).toBe(false);
     });
 

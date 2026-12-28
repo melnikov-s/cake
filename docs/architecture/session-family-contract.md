@@ -492,7 +492,7 @@ its normal directory. Catalogs, conversation observations, message admission, an
 cleanup eligibility derive resolution from the root, including when older per-member
 metadata disagrees.
 There is no member-by-member lifecycle transition or synchronization journal.
-Landed descendant worktrees retire child-first after their final effectively
+Descendant worktrees, merged or not, retire child-first after their final effectively
 active session is resolved. A cleanup failure cannot leave children unresolved.
 Restoring recreates parent worktrees before child worktrees, normalizes any
 archived child transcripts from older installations, and restores the root last.

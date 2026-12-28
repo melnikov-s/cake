@@ -84,7 +84,7 @@ describe("Session catalog derivation integration", () => {
     expect(model.find("cached")).toBeUndefined();
   });
 
-  it("derives landed worktrees without loading an archive lane and respects restore/resolve", () => {
+  it("derives worktrees without open sessions without loading an archive lane and respects restore/resolve", () => {
     using fixture = createRendererStoreFixture({
       projects: [projectRecord({ path: "/project" })],
     });
@@ -95,7 +95,15 @@ describe("Session catalog derivation integration", () => {
           worktreePath: "/tree",
           branch: "agent/work",
           baseBranch: "main",
-          state: "landed",
+          state: "active",
+          createdAt: "2026-01-01",
+        },
+        {
+          projectPath: "/project",
+          worktreePath: "/gone",
+          branch: "agent/gone",
+          baseBranch: "main",
+          state: "missing",
           createdAt: "2026-01-01",
         },
       ],

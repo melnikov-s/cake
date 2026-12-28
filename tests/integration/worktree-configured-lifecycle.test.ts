@@ -97,15 +97,11 @@ describe("Configured worktree lifecycle", { timeout: 30_000 }, () => {
     const dirty = await worktrees.create(project, undefined, "dirty", settings);
     await writeFile(join(dirty.worktreePath, "draft.txt"), "unsaved\n");
 
-    await expect(
-      worktrees.cleanupResolved(clean.worktreePath, { retireActive: true }),
-    ).resolves.toBe(true);
+    await expect(worktrees.cleanupResolved(clean.worktreePath)).resolves.toBe(true);
     expect(existsSync(join(trees, name))).toBe(false);
     // The branch keeps the unmerged commit for review or a later restore.
     expect(await git(repo, "log", "-1", "--format=%s", clean.branch)).toBe("change");
-    await expect(
-      worktrees.cleanupResolved(dirty.worktreePath, { retireActive: true }),
-    ).rejects.toMatchObject({
+    await expect(worktrees.cleanupResolved(dirty.worktreePath)).rejects.toMatchObject({
       retentionKind: "protected",
       message: expect.stringMatching(/untracked/),
     });

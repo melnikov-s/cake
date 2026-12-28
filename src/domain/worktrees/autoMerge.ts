@@ -21,8 +21,8 @@ import {
   operationIdOf,
   resolvedMessage,
   settleMerged,
-  workIn,
 } from "./autoMergeSettlement";
+import { workIn } from "./workingDirectoryWork";
 import * as landings from "./worktreeLandings";
 import * as worktreeLifecycle from "./worktreeLifecycle";
 import { isWorkingOn } from "./mergeQueue";

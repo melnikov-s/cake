@@ -7,6 +7,7 @@ import type {
   WorktreeCatalogEntry,
 } from "../../contracts/worktrees/managed-worktree-data";
 import { compareSessionSummariesForSidebar } from "../../utils/session-summary-order";
+import { isOpenWorktree } from "../../contracts/worktrees/managed-worktree-data";
 import { resolveSessionReference } from "../../contracts/project-sessions/session-reference";
 import { ModelCatalogContext } from "./context/ModelCatalogContext";
 import { ClientContext } from "./context/ClientContext";
@@ -337,15 +338,15 @@ export class SessionCatalogStore extends Store<{
   }
 
   resolvedWorktrees(projectPath: string) {
-    // Landing authority is the Worktree catalog, not whichever archive page happens
-    // to be loaded. Background membership vetoes unfinished checkouts without list demand.
+    // Candidates come from the Worktree catalog, not whichever archive page happens to be
+    // loaded. Background membership excludes open sessions without list demand. Main decides.
     const activeDirectories = new Set(
       this.backgroundSessions
         .filter((session) => session.projectPath === projectPath)
         .map((session) => session.workingDirectory),
     );
     return this.managedWorktreesForProject(projectPath).filter(
-      (record) => record.state === "landed" && !activeDirectories.has(record.worktreePath),
+      (record) => isOpenWorktree(record) && !activeDirectories.has(record.worktreePath),
     );
   }
 

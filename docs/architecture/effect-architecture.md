@@ -806,9 +806,8 @@ Auto-merge off. `"pull-request"` (Merge outside Cake) hides Cake merge/Auto-merg
 controls and rejects manual, tool and automatic landing/readiness. `worktreeLifecycle`
 checks current settings at admission and through the engine’s execution authorization
 hook, so queued/replayed requests cannot bypass a live policy change. Mixed projects
-retain their independent opt-ins; selecting an outside-Cake project never disables them. Resolving their sessions retires an active checkout only when it
-has no uncommitted, conflicted or in-progress work; its branch is kept when it has
-commits so restoration can recreate the same Working Directory.
+retain their independent opt-ins; selecting an outside-Cake project never disables them. Both settings
+use the same [cleanup of resolved sessions](#cleanup-of-resolved-sessions).
 
 The Auto-merge toggle persists as `ProjectRecord.autoMergeEnabled` through the existing
 ApplicationState transaction and ApplicationStorage document. Missing values default off.
@@ -857,30 +856,11 @@ Renderer status refreshes coalesce without dropping an update received in flight
 adopted after restart, including squash-message requests; explicit dismissal clears
 the durable landing pause, while terminal-operation acknowledgement cannot discard
 durable resolve intent. Recovery must not resolve an older landed record while a
-later operation is active or while the checkout has unlanded work.
+later operation is active or while the checkout has work to land.
 
 Landing and rebase require the source checkout to remain on its recorded branch.
 Dirty-target approval applies only to preserve landings: squash commits require a
-clean target index and checkout. Automatic resolved cleanup refuses dirty,
-conflicted, or newly committed source work and uses non-forced checkout removal
-(`{removeReason}` is `resolve` for configured commands).
-Removing a parent requires removing its extant child worktrees first. Cleanup Git
-failures remain visible rather than being reported as successful removal;
-successful removal also releases the checkout's landing reservations. Project-wide
-resolved-worktree cleanup uses this same safe, restorable retirement path, not
-forced discard.
-
-Ignored files protect a checkout too, except these at its root: `.visual-captures/`,
-`.vitest-cache/`, `test-results/`, `out/`, `node_modules`, and the r-state-tree inspector records
-(`.r-state-tree-inspector.json`, `.r-state-tree-browser-inspector.json` and the plugin's
-`<record>.<uuid>.tmp`). Git must ignore a folder as a whole, or a symlink in its place;
-`WorktreeRetirement` keeps the checkout when Git tracks files in it. Git removes symlinks without
-following them. Any other ignored file, such as `.env` or a nested `packages/app/node_modules`,
-keeps the checkout, and the message names it.
-
-Just before removal, `domain/worktrees/linkedImages.ts` copies the images in the checkout that
-messages link to into [`SavedImages`](cake-storage.md#images-from-deleted-checkouts). If that fails,
-the checkout stays. Explicit Discard does not save them.
+clean target index and checkout.
 
 The Cake/Project Chat command `worktrees.merge-and-resolve {sessionId}` uses this same backend completion helper as UI Merge & resolve; `worktrees.merge` remains merge-only. Its structured receipt distinguishes Git landing from resolution, including partial resolution failure. Duplicate admission and resolve-intent upgrades serialize with terminal publication through the coordinator's existing state lock. Restart adoption carries the durable resolve intent, and unchanged landed work can complete resolution without another Git landing.
 
@@ -935,6 +915,54 @@ URLs, filesystem reveal, and application lifecycle. A renderer Store may call
 a semantic `Client` Electron operation for a simple native action. It
 uses a domain operation exposed through RPC when Cake business policy or
 multiple Services must be coordinated.
+
+### Cleanup of resolved sessions
+
+When no open session uses a managed worktree any more, Cake deletes its checkout. Merged or not
+decides only whether the branch goes too. `WorktreeRetirement` proves a merge from the local target
+branch: it contains the source commit, or it still contains the recorded landing commit and the
+source has nothing beyond the landing checkpoint. If that fails for any reason, such as a rebase
+that dropped the recorded commit or a deleted parent worktree, the branch stays and the record
+keeps its commit in `keptSourceCommit`.
+
+These keep the checkout:
+
+- a session of it that is open or still working, a running terminal program, or a child worktree
+- a landing that is queued, paused, waiting for an agent or being published by a merge batch
+- a Git operation in progress, a detached HEAD or another branch
+- uncommitted or untracked files
+- an ignored file that is not known to be generated
+
+Known generated folders, defined in `WorktreeRetirement`:
+
+- at the root: `.visual-captures/`, `.performance-captures/`, `.vitest-cache/`, `.pytest_cache/`,
+  `test-results/` and `native/dictation/.build/`
+- anywhere: `node_modules` and `__pycache__`
+- `dist/` and `out/` at the root or beside a `package.json`. Wholly ignored build output can be built
+  again from the branch.
+- the r-state-tree inspector records at the root (`.r-state-tree-inspector.json`,
+  `.r-state-tree-browser-inspector.json` and the plugin's `<record>.<uuid>.tmp`)
+
+Git must ignore the folder as a whole, or a symlink in its place, which Git removes without following
+it. If Git tracks files in the folder, its ignored files count as unknown. An unknown file, such as
+`.env`, exists nowhere else, so it keeps the checkout and the message names it.
+
+Cake checks all of this, saves linked images, closes the terminals and checks again directly before
+`git worktree remove`, which it never forces (`{removeReason}` is `resolve` for configured commands).
+Children go before their parents. Removal releases the checkout's landing reservations.
+
+`managedWorktrees.retryResolved` tries again what was kept, once, 30 seconds after the backend has
+started. Delete Resolved Worktrees in the project menu does the same at once. Its confirmation lists
+what would be deleted, and what is kept and why.
+
+A checkout can also disappear without Cake. When the records load, an open one whose folder is gone
+while its project folder exists becomes `missing`. Restoring a session recreates the folder of a
+`resolved` or `missing` record from its branch before the session can run. If a branch that was kept
+no longer exists, restoring fails and names the branch and, if known, its last commit.
+
+Just before removal, `domain/worktrees/linkedImages.ts` copies the images in the checkout that
+messages link to into [`SavedImages`](cake-storage.md#images-from-deleted-checkouts). If that fails,
+the checkout stays. Explicit Discard does not save them.
 
 ### Merge queue
 

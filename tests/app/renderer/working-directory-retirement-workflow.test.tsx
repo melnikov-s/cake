@@ -211,10 +211,7 @@ describe("Working Directory retirement workflow", () => {
     await fixture.user.click(resolveButton());
     expect(
       await screen.findByText(/Session two is still active/, { selector: "span" }),
-    ).toHaveProperty(
-      "textContent",
-      expect.stringContaining("cleanup failed for /one: Checkout busy"),
-    );
+    ).toHaveProperty("textContent", expect.stringContaining("Cake kept /one: Checkout busy"));
     await waitFor(() =>
       expect(fixture.root.appShellStore.activeConversation).toEqual({
         kind: "cake-chat",

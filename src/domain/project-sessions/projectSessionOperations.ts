@@ -53,6 +53,7 @@ import {
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
 import type { ChatConfiguration } from "../../contracts/conversations/session-contract";
+import { isRestorableWorktree } from "../../contracts/worktrees/managed-worktree-data";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
 import {
   archiveLocation,
@@ -76,9 +77,9 @@ export const acquireTarget = Effect.fn("ProjectSessions.acquireTarget")(function
   },
 ) {
   const sessions = yield* CakeSessionRuntimes;
-  // Older implicit restores could reactivate the transcript without recreating
-  // its retired checkout. Preserve the binding and repair only that known state.
-  if (!newSession && location.managedWorktree?.state === "resolved")
+  // An open session can have no checkout: older implicit restores did not recreate it, or it was
+  // deleted without Cake. Preserve the binding and repair only those known states.
+  if (!newSession && location.managedWorktree && isRestorableWorktree(location.managedWorktree))
     yield* managedWorktrees.restoreResolved(location.workingDirectory).pipe(asError("acquire"));
   yield* (yield* ManagedWorktrees).awaitSetup(location.workingDirectory).pipe(asError("acquire"));
   const options = yield* acquireOptions({

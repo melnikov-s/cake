@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
@@ -30,7 +30,11 @@ import { PhoneActionsButton } from "./ui/phone-actions-button";
 import { NavigationRailSection } from "./ui/navigation-rail-section";
 import { SourceUpdateButton } from "./source-update-button";
 import { StatusDot } from "./ui/status-dot";
-import { ProjectActionDialog, type ProjectAction } from "./project-action-dialog";
+import {
+  ProjectActionDialog,
+  type ProjectAction,
+  type ResolvedWorktreePreview,
+} from "./project-action-dialog";
 import { SessionSearchDialog } from "./session-search-dialog";
 import { SessionActivityIndicator } from "./session-activity-indicator";
 
@@ -237,6 +241,8 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
     return () => root.projectRailStore.setRevealed(false);
   }, [root, hide, drawer, preferences.layout]);
   const [action, setAction] = useState<{ path: string; kind: ProjectAction }>();
+  const [worktrees, setWorktrees] = useState<ResolvedWorktreePreview>();
+  const worktreeCheck = useRef(0);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
   const projectMenu = async (path: string, x: number, y: number, recentSessionId?: string) => {
@@ -259,6 +265,26 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
     else if (selected === "remove-project" || selected === "delete-resolved-worktrees") {
       setActionError(undefined);
       setAction({ path, kind: selected });
+      if (selected === "delete-resolved-worktrees") void checkWorktrees(path);
+    }
+  };
+  const checkWorktrees = async (path: string) => {
+    const check = ++worktreeCheck.current;
+    setWorktrees(undefined);
+    const name = (directory: string) =>
+      root.sidebarStore.managedWorktree(directory)?.branch.replace(/^agent\//, "") ?? directory;
+    try {
+      const plan = await root.projectWorkbenchStore.inspectResolvedWorktrees(path);
+      if (check !== worktreeCheck.current) return;
+      setWorktrees({
+        deleted: plan.workingDirectories.map(name),
+        kept: plan.retained.map(({ workingDirectory, message }) => ({
+          name: name(workingDirectory),
+          reason: message,
+        })),
+      });
+    } catch (error) {
+      if (check === worktreeCheck.current) setActionError(describeError(error).message);
     }
   };
   const recents = root.projectRailStore.recents;
@@ -522,7 +548,7 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
           action={action.kind}
           projectName={projects.nameForPath(action.path)}
           sessionCount={root.sidebarStore.projectSessionCount(action.path)}
-          resolvedWorktreeCount={root.sidebarStore.resolvedWorktreeCount(action.path)}
+          worktrees={worktrees}
           busy={busy}
           error={actionError}
           onCancel={() => setAction(undefined)}

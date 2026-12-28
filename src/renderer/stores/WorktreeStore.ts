@@ -530,7 +530,7 @@ export class WorktreeStore extends Store<WorktreeStoreProps> {
           .flatMap((failure) =>
             failure.cleanupFailures.map(
               (cleanup) =>
-                `Sessions resolved; cleanup failed for ${cleanup.workingDirectory}: ${cleanup.message}`,
+                `Sessions resolved; Cake kept ${cleanup.workingDirectory}: ${cleanup.message}`,
             ),
           )
           .join("\n");

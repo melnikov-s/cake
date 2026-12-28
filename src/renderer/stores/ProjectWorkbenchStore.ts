@@ -368,21 +368,29 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
     }
   }
 
+  /** What Delete Resolved Worktrees would delete now, and what it would keep and why. */
+  inspectResolvedWorktrees(path: string) {
+    return this.client.managedWorktrees.inspectResolvedForProject(path, { signal: this.signal });
+  }
+
   async deleteResolvedWorktrees(path: string) {
     try {
-      const plan = await this.client.managedWorktrees.inspectResolvedForProject(path, {
-        signal: this.signal,
-      });
+      const plan = await this.inspectResolvedWorktrees(path);
       if (this.signal.aborted || !(await this.props.retirement.prepare(plan.workingDirectories)))
         return false;
       const result = await this.client.managedWorktrees.discardResolvedForProject(path, {
         signal: this.signal,
       });
       if (this.signal.aborted) return false;
-      if (result.failures.length > 0) {
+      // The confirmation already showed what is kept. Report only what changed since.
+      const shown = new Map(plan.retained.map((kept) => [kept.workingDirectory, kept.message]));
+      const failures = result.failures.filter(
+        (failure) => shown.get(failure.workingDirectory) !== failure.message,
+      );
+      if (failures.length > 0) {
         this.setError(
           new Error(
-            result.failures
+            failures
               .map(({ kind, workingDirectory, message }) => {
                 const label =
                   kind === "protected"
@@ -472,7 +480,7 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
         ...result.cleanupFailures.flatMap((failure) =>
           failure.cleanupFailures.map(
             (cleanup) =>
-              `Sessions resolved; cleanup failed for ${cleanup.workingDirectory}: ${cleanup.message}`,
+              `Sessions resolved; Cake kept ${cleanup.workingDirectory}: ${cleanup.message}`,
           ),
         ),
       ];

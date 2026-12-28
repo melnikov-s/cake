@@ -2,7 +2,7 @@
 
 For how projects land ready work. [Reports](reports.md#auto-merge-readiness) covers declaring readiness.
 
-Project settings choose Merge with Cake (`worktreeLanding: "merge"`) or Merge outside Cake (`"pull-request"`). Outside-Cake projects use external review/CI/merge queues: no Cake merge, merge-and-resolve or readiness declaration. Managed worktrees, diffs, history, Resolve and explicit Discard remain available. Resolve preserves uncommitted work and branches under the existing retirement policy; it is not permission to discard.
+Project settings choose Merge with Cake (`worktreeLanding: "merge"`) or Merge outside Cake (`"pull-request"`). Outside-Cake projects use external review/CI/merge queues: no Cake merge, merge-and-resolve or readiness declaration. Managed worktrees, diffs, history, Resolve and explicit Discard remain available. Resolve deletes a clean checkout as in every project and keeps an unmerged branch ([what happens to the folder](family-lifecycle.md#folders-of-resolved-sessions)); it is not permission to discard.
 
 The selected project’s Delegated header in Sessions shows its user-owned Auto-merge toggle. When no work is delegated, the header is hidden and the toggle stays in its place. The same toggle appears in expanded Activity above a composer only when the conversation belongs to the selected project and has running work. The setting defaults off and persists per project. Outside-Cake projects do not show a toggle. There is no global override. With Cake merging enabled, manual Merge is available even when Auto-merge is off.
 

@@ -14,6 +14,7 @@ import { startupDiagnostics } from "../services/diagnostics/startup-diagnostics"
 import type { CakePaths } from "../config/CakePaths";
 import * as scheduledMessages from "../domain/scheduled-messages/scheduledMessages";
 import * as autoMerge from "../domain/worktrees/autoMerge";
+import * as managedWorktrees from "../domain/worktrees/managedWorktrees";
 import * as mergeQueue from "../domain/worktrees/mergeQueue";
 import * as delegatedStalls from "../domain/session-families/delegatedStalls";
 import * as delegatedCompletionReviews from "../domain/worktrees/delegatedCompletionReviews";
@@ -528,6 +529,12 @@ export const makeBackendLive = <HostServices, HostError>(
         Effect.forkScoped,
       );
       yield* delegatedStalls.runWorker.pipe(Effect.forkScoped);
+      // Reads every resolved session and runs Git in each checkout, so not while Cake starts.
+      yield* managedWorktrees.retryResolved().pipe(
+        Effect.delay("30 seconds"),
+        Effect.catch((error) => Effect.logError("Worktree cleanup retry failed", error)),
+        Effect.forkScoped,
+      );
       yield* startupDiagnostics.mark("backend-recovery-ready");
     }),
   ).pipe(Layer.provide(Layer.merge(SessionWorkflowsLive, InitializedLive)));

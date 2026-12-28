@@ -111,8 +111,9 @@ describe("WorktreeService", { timeout: 20_000 }, () => {
         },
       },
     });
-    await expect(worktrees.cleanupResolved(sourcePath)).rejects.toThrow(/unlanded work/i);
-    expect((await git(sourcePath, "rev-parse", source.branch)).stdout.trim()).toBe(laterCommit);
+    await expect(worktrees.cleanupResolved(sourcePath)).resolves.toBe(true);
+    expect((await git(repo, "rev-parse", source.branch)).stdout.trim()).toBe(laterCommit);
+    await worktrees.restoreResolved(sourcePath);
     expect(await readFile(join(sourcePath, "later.txt"), "utf8")).toBe("not validated\n");
   });
   it("does not squash the target's pre-existing staged work, even with dirty-target approval", async () => {
@@ -134,26 +135,6 @@ describe("WorktreeService", { timeout: 20_000 }, () => {
     expect(await readFile(join(repo, "personal.txt"), "utf8")).toBe("unfinished target work\n");
     await worktrees.discard(source.worktreePath, false);
   });
-
-  it.each(["dirty", "committed"] as const)(
-    "keeps later %s work when automatic resolved cleanup is requested",
-    async (kind) => {
-      const repo = await repository();
-      const worktrees = service();
-      const source = await worktrees.create(repo);
-      await worktrees.land(source.worktreePath, { request: { strategy: "preserve" } });
-      await writeFile(join(source.worktreePath, "later.txt"), "not landed\n");
-      if (kind === "committed") await commitAll(source.worktreePath, "later work");
-      const before = (await git(source.worktreePath, "rev-parse", "HEAD")).stdout;
-      await expect(worktrees.cleanupResolved(source.worktreePath)).rejects.toThrow(
-        /unlanded work/i,
-      );
-      expect(await readFile(join(source.worktreePath, "later.txt"), "utf8")).toBe("not landed\n");
-      expect((await git(source.worktreePath, "rev-parse", "HEAD")).stdout).toBe(before);
-      expect((await worktrees.records())[0]?.state).toBe("landed");
-      await worktrees.discard(source.worktreePath, false);
-    },
-  );
 
   it("releases the queue when an explicitly discarded worktree had a paused squash landing", async () => {
     const repo = await repository();
@@ -1382,8 +1363,8 @@ describe("WorktreeService", { timeout: 20_000 }, () => {
     ).resolves.toMatchObject({ stdout: expect.stringContaining(record.branch) });
   });
 
-  it.each(["replayed", "newer", "reverted", "ignored"] as const)(
-    "uses conservative, restorable legacy retirement after target replay: %s",
+  it.each(["replayed", "newer", "reverted"] as const)(
+    "retires a checkout whose landing was not recorded, keeping its branch: %s",
     async (scenario) => {
       const repo = await repository();
       const storage = join(repo, ".git", "legacy-worktrees.json");
@@ -1414,28 +1395,8 @@ describe("WorktreeService", { timeout: 20_000 }, () => {
           `- ${source}`,
         );
       }
-      if (scenario === "ignored") {
-        await writeFile(join(repo, ".git", "info", "exclude"), "personal.cache\n");
-        await writeFile(
-          join(record.worktreePath, "personal.cache"),
-          "irreplaceable ignored data\n",
-        );
-      }
       const worktrees = service(storage);
       const tip = (await git(record.worktreePath, "rev-parse", "HEAD")).stdout.trim();
-      if (scenario !== "replayed") {
-        await expect(worktrees.cleanupResolved(record.worktreePath)).rejects.toMatchObject({
-          retentionKind: scenario === "ignored" ? "protected" : "ambiguous",
-        });
-        expect(existsSync(record.worktreePath)).toBe(true);
-        expect(await worktrees.records()).toEqual([legacy]);
-        expect((await git(repo, "rev-parse", record.branch)).stdout.trim()).toBe(tip);
-        if (scenario === "ignored")
-          expect(await readFile(join(record.worktreePath, "personal.cache"), "utf8")).toBe(
-            "irreplaceable ignored data\n",
-          );
-        return;
-      }
       // Ordinary status must not persist the obsolete fork as a landing checkpoint.
       expect(
         (await worktrees.status(record.worktreePath))?.record.landedSourceCommit,
@@ -1445,10 +1406,10 @@ describe("WorktreeService", { timeout: 20_000 }, () => {
       const [retired] = await worktrees.records();
       expect(retired).toMatchObject({ state: "resolved", resolvedFrom: "landed" });
       expect(retired?.landedSourceCommit).toBeUndefined();
-      expect((await git(repo, "rev-parse", record.branch)).stdout.trim()).toBe(source);
+      expect((await git(repo, "rev-parse", record.branch)).stdout.trim()).toBe(tip);
       await expect(worktrees.cleanupResolved(record.worktreePath)).resolves.toBe(false);
       await worktrees.restoreResolved(record.worktreePath);
-      expect((await git(record.worktreePath, "rev-parse", "HEAD")).stdout.trim()).toBe(source);
+      expect((await git(record.worktreePath, "rev-parse", "HEAD")).stdout.trim()).toBe(tip);
     },
   );
 
@@ -1501,6 +1462,30 @@ describe("WorktreeService", { timeout: 20_000 }, () => {
       expect(existsSync(worktreePath)).toBe(false);
     });
 
+    it("is removed with nested and build output", async () => {
+      const { repo, worktrees, worktreePath } = await landedWithOutput();
+      await writeFile(
+        join(repo, ".git", "info", "exclude"),
+        "dist/\n.build/\n.performance-captures/\n__pycache__/\n",
+      );
+      await mkdir(join(worktreePath, "packages", "app"), { recursive: true });
+      await writeFile(join(worktreePath, "packages", "app", "package.json"), "{}\n");
+      await commitAll(worktreePath, "package");
+      for (const folder of [
+        "dist",
+        "packages/app/dist",
+        "packages/app/node_modules",
+        "scripts/__pycache__",
+        ".performance-captures",
+        "native/dictation/.build",
+      ]) {
+        await mkdir(join(worktreePath, folder), { recursive: true });
+        await writeFile(join(worktreePath, folder, "file"), "generated\n");
+      }
+      await expect(worktrees.cleanupResolved(worktreePath)).resolves.toBe(true);
+      expect(existsSync(worktreePath)).toBe(false);
+    });
+
     it("is removed with the inspector records of a killed dev server", async () => {
       const { worktrees, worktreePath } = await landedWithOutput();
       for (const name of [
@@ -1543,12 +1528,12 @@ describe("WorktreeService", { timeout: 20_000 }, () => {
         message: /ignored files that Cake does not delete: \.env\./,
       },
       {
-        name: "a generated folder that is not at the root",
+        name: "ignored output that is neither at the root nor in a package",
         add: async (path: string) => {
-          await mkdir(join(path, "packages", "app", "node_modules"), { recursive: true });
-          await writeFile(join(path, "packages", "app", "node_modules", "file"), "");
+          await mkdir(join(path, "packages", "app", "out"), { recursive: true });
+          await writeFile(join(path, "packages", "app", "out", "file"), "");
         },
-        message: /does not delete: packages\/app\/node_modules\/\./,
+        message: /does not delete: packages\/app\/out\/\./,
       },
       {
         name: "an ignored file in a folder that Git also tracks",
@@ -1573,20 +1558,12 @@ describe("WorktreeService", { timeout: 20_000 }, () => {
       {
         name: "an untracked file",
         add: (path: string) => writeFile(join(path, "new file.ts"), "unsaved\n"),
-        message: /unlanded work \(local changes or untracked files\): new file\.ts\./,
+        message: /uncommitted changes or untracked files: new file\.ts\./,
       },
       {
         name: "a changed file",
         add: (path: string) => writeFile(join(path, "feature.ts"), "changed\n"),
-        message: /unlanded work \(local changes or untracked files\): feature\.ts\./,
-      },
-      {
-        name: "an unlanded commit",
-        add: async (path: string) => {
-          await writeFile(join(path, "later.ts"), "later\n");
-          await commitAll(path, "later");
-        },
-        message: /unlanded work \(commits beyond its landing checkpoint\)/,
+        message: /uncommitted changes or untracked files: feature\.ts\./,
       },
     ])("is kept with everything in it when it also has $name", async ({ add, message }) => {
       const { worktrees, worktreePath } = await landedWithOutput();
@@ -1601,7 +1578,7 @@ describe("WorktreeService", { timeout: 20_000 }, () => {
     });
   });
 
-  it("does not retire a squash-landed checkout after its target loses the confirmed commit", async () => {
+  it("keeps the branch of a squash-landed checkout after its target loses the confirmed commit", async () => {
     const repo = await repository();
     const worktrees = service();
     const record = await worktrees.create(repo);
@@ -1614,11 +1591,10 @@ describe("WorktreeService", { timeout: 20_000 }, () => {
     const [landed] = await worktrees.records();
     expect(landed?.landedTargetCommit).toBe((await git(repo, "rev-parse", "HEAD")).stdout.trim());
     await git(repo, "reset", "--hard", "HEAD^");
-    await expect(worktrees.cleanupResolved(record.worktreePath)).rejects.toMatchObject({
-      retentionKind: "protected",
-      message: expect.stringMatching(/no longer contains the confirmed landing/),
-    });
-    expect(existsSync(record.worktreePath)).toBe(true);
+    const source = (await git(record.worktreePath, "rev-parse", "HEAD")).stdout.trim();
+    await expect(worktrees.cleanupResolved(record.worktreePath)).resolves.toBe(true);
+    expect(existsSync(record.worktreePath)).toBe(false);
+    expect((await git(repo, "rev-parse", record.branch)).stdout.trim()).toBe(source);
   });
 
   it("reconciles an interrupted removal after restart without repeating it or deleting the retained branch", async () => {

@@ -209,18 +209,16 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
           }),
           Layer.succeed(WorktreeLandingCompletion, {
             resolveWorkingDirectory: (workingDirectory) =>
-              worktrees
-                .cleanupResolved(workingDirectory, { lifecycle: {}, retireActive: false })
-                .pipe(
-                  Effect.orDie,
-                  Effect.as({
-                    projectPath: root,
-                    workingDirectory,
-                    resolvedSessionIds: [owners.get(workingDirectory) ?? ""],
-                    failures: [],
-                    cleanupFailures: [],
-                  }),
-                ),
+              worktrees.cleanupResolved(workingDirectory, { lifecycle: {} }).pipe(
+                Effect.orDie,
+                Effect.as({
+                  projectPath: root,
+                  workingDirectory,
+                  resolvedSessionIds: [owners.get(workingDirectory) ?? ""],
+                  failures: [],
+                  cleanupFailures: [],
+                }),
+              ),
           }),
         );
         return yield* Effect.gen(function* () {

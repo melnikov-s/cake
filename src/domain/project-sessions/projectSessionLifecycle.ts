@@ -103,7 +103,7 @@ const cleanupResolved = Effect.fn("ProjectSessions.cleanupResolved")(function* (
       operation,
       resolvedSessionIds,
       cleanupFailures,
-      message: `Sessions resolved, but checkout cleanup needs attention: ${cleanupFailures.map((failure) => `${failure.workingDirectory}: ${failure.message}`).join("; ")} Retry with Delete Resolved Worktrees in the project menu.`,
+      message: `Sessions resolved, but Cake kept their worktree folders: ${cleanupFailures.map((failure) => `${failure.workingDirectory}: ${failure.message}`).join("; ")} Cake tries again when it next starts, or at once with Delete Resolved Worktrees in the project menu.`,
     });
 });
 
@@ -216,10 +216,6 @@ const restoreAuthority = Effect.fn("ProjectSessions.restoreAuthority")(function*
 });
 
 interface ResolutionOptions {
-  /** To-do Done must not retire Managed Worktrees. */
-  readonly preserveWork?: boolean;
-  /** Explicit sidebar Resolve does not authorize retiring unlanded work. */
-  readonly preserveUnlandedWork?: boolean;
   /** The agent that resolves it. A person or a merge otherwise. */
   readonly resolvedBy?: string | undefined;
 }
@@ -460,16 +456,7 @@ const transition = Effect.fn("ProjectSessions.transitionLifecycle")(function* (
         } else {
           yield* commit;
         }
-        if (
-          !options.preserveWork &&
-          !(
-            options.preserveUnlandedWork &&
-            members.some(
-              (member) => member.managedWorktree && member.managedWorktree.state !== "landed",
-            )
-          )
-        )
-          yield* cleanupResolved(members, [...ids, ...peers], operation);
+        yield* cleanupResolved(members, [...ids, ...peers], operation);
       }),
     )
     .pipe(asLifecycleError(operation));

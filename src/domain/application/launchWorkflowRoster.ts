@@ -5,6 +5,7 @@ import { agentListPage } from "../../contracts/agent/agent-list-data";
 import type { AgentSessionListInput } from "../../contracts/project-sessions/agent-session-list";
 import type { CompletionInboxItem } from "../../contracts/conversations/completion-inbox";
 import { workflowRosterGroups as groups } from "../../contracts/project-sessions/workflow-roster";
+import { hasLanded } from "../../contracts/worktrees/managed-worktree-data";
 import { toJsonValue } from "../../utils/to-json-value";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
@@ -159,7 +160,7 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
         (item) =>
           item.worktreePath === spawn.workingDirectory && item.projectPath === spawn.projectPath,
       );
-      const landed = worktree?.state === "landed" || worktree?.resolvedFrom === "landed";
+      const landed = worktree !== undefined && hasLanded(worktree);
       const todo = application.projects
         .find((item) => item.path === spawn.projectPath)
         ?.todos?.items.find((item) =>

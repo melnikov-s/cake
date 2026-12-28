@@ -1,7 +1,8 @@
 import { Deferred, Effect, FileSystem, Layer, Path, Ref, Schema, Semaphore, Stream } from "effect";
-import type {
-  ManagedWorktreeCatalogUpdate,
-  WorktreeRecord,
+import {
+  isOpenWorktree,
+  type ManagedWorktreeCatalogUpdate,
+  type WorktreeRecord,
 } from "../../contracts/worktrees/managed-worktree-data";
 import {
   worktreeStatusSchema,
@@ -201,10 +202,30 @@ export const ManagedWorktreesLive: Layer.Layer<
     );
 
     const inspectRetirement = yield* makeWorktreeRetirement(repository);
+    const landingUnfinished = Effect.fn("ManagedWorktrees.landingUnfinished")(function* (
+      record: WorktreeRecord,
+    ) {
+      return Boolean(
+        record.pendingStrategy ||
+        record.pendingAutomaticLanding ||
+        record.pendingLandingOperationId ||
+        (yield* landingState(record)) ||
+        (yield* Ref.get(recordsRef)).some((entry) =>
+          entry.mergeBatch?.publishing?.members.some(
+            (member) => member.worktreePath === record.worktreePath,
+          ),
+        ),
+      );
+    });
     const checkRetirement = Effect.fn("ManagedWorktrees.checkRetirement")(function* (
       record: WorktreeRecord,
     ) {
       yield* checkDependents(record);
+      if (yield* landingUnfinished(record))
+        return yield* retainCheckout(
+          "protected",
+          "Finish or cancel the pending landing before retrying cleanup.",
+        );
       const setup = (yield* Ref.get(deferredSetups)).get(record.worktreePath);
       if (setup && !(yield* Deferred.isDone(setup)))
         return yield* retainCheckout(
@@ -215,18 +236,27 @@ export const ManagedWorktreesLive: Layer.Layer<
     });
     const cleanupCandidate = Effect.fn("ManagedWorktrees.cleanupCandidate")(function* (
       worktreePath: string,
-      retireActive: boolean,
     ) {
       const normalized = resolveNormalized(worktreePath);
       const record = (yield* Ref.get(recordsRef)).find(
         (entry) => resolveNormalized(entry.worktreePath) === normalized,
       );
-      return record &&
-        (record.state === "landed" ||
-          record.state === "discarded" ||
-          (retireActive && (record.state ?? "active") === "active"))
+      return record && (isOpenWorktree(record) || record.state === "discarded")
         ? record
         : undefined;
+    });
+    /** Whether the checkout was deleted without Cake. An interrupted removal keeps its own evidence,
+     * and without the project folder, for example on an unmounted disk, nothing is certain. */
+    const disappeared = Effect.fn("ManagedWorktrees.disappeared")(function* (
+      record: WorktreeRecord,
+    ) {
+      return (
+        isOpenWorktree(record) &&
+        !record.mergeBatch &&
+        !record.retiringSourceCommit &&
+        !(yield* exists(record.checkoutPath ?? record.worktreePath)) &&
+        (yield* exists(record.projectPath))
+      );
     });
 
     const records = Effect.fn("ManagedWorktrees.records")(function* () {
@@ -380,6 +410,29 @@ export const ManagedWorktreesLive: Layer.Layer<
         ),
       { discard: true },
     ).pipe(Effect.forkIn(scope));
+
+    // Before anything reads the records, so that restoring a session recreates its checkout.
+    const gone = new Set(
+      (yield* Effect.filter(
+        initialRecords,
+        (record) => disappeared(record).pipe(Effect.orElseSucceed(() => false)),
+        { concurrency: 32 },
+      )).map((record) => record.worktreePath),
+    );
+    if (gone.size)
+      yield* mutateRecords((current) =>
+        current.map((record) =>
+          gone.has(record.worktreePath) && isOpenWorktree(record)
+            ? closedRecord(record, "missing")
+            : record,
+        ),
+      ).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Cake could not correct the records of deleted worktrees", {
+            message: messageOf(error),
+          }),
+        ),
+      );
 
     const service = ManagedWorktrees.of({
       observeLandingQueue: landingQueue.observe,
@@ -746,12 +799,12 @@ export const ManagedWorktreesLive: Layer.Layer<
             yield* publish(worktreePath);
           }),
         ),
-      inspectResolvedCleanup: (worktreePath, retireActive) =>
+      inspectResolvedCleanup: (worktreePath) =>
         mapError(
           "ManagedWorktrees.inspectResolvedCleanup",
           Effect.gen(function* () {
-            const record = yield* cleanupCandidate(worktreePath, retireActive);
-            if (!record) return false;
+            const record = yield* cleanupCandidate(worktreePath);
+            if (!record || (yield* disappeared(record))) return false;
             if (record.state !== "discarded") yield* checkRetirement(record);
             return true;
           }),
@@ -760,15 +813,20 @@ export const ManagedWorktreesLive: Layer.Layer<
         mapError(
           "ManagedWorktrees.cleanupResolved",
           Effect.gen(function* () {
-            const pending = yield* cleanupCandidate(worktreePath, options.retireActive);
+            const pending = yield* cleanupCandidate(worktreePath);
             if (!pending) return false;
             const retired = yield* withWorktreeLock(
               pending.worktreePath,
               withWorktreeLock(
                 pending.parentWorktreePath ?? pending.projectPath,
                 Effect.gen(function* () {
-                  const record = yield* cleanupCandidate(worktreePath, options.retireActive);
+                  const record = yield* cleanupCandidate(worktreePath);
                   if (!record) return false;
+                  if (yield* disappeared(record)) {
+                    yield* closeRecord(record, "missing");
+                    yield* landingQueue.remove(record);
+                    return false;
+                  }
                   if (record.state === "discarded") {
                     yield* options.admit ?? Effect.void;
                     yield* closeRecord(record, "resolved");
@@ -778,44 +836,63 @@ export const ManagedWorktreesLive: Layer.Layer<
                     record.projectPath,
                     Effect.gen(function* () {
                       const inspected = yield* checkRetirement(record);
-                      const source = inspected.source;
-                      if (source) {
-                        yield* keepRetiringSource(record, source);
+                      if (!inspected.removed) {
+                        yield* keepRetiringSource(record, inspected.source);
                         yield* updateRecord(record, (current) => ({
                           ...current,
-                          retiringSourceCommit: source,
+                          retiringSourceCommit: inspected.source,
                         }));
                       }
                       return inspected;
                     }),
                   );
-                  if (decision.source) yield* options.beforeRemoval ?? Effect.void;
-                  yield* options.admit ?? Effect.void;
-                  if (decision.source) {
+                  const source = decision.source;
+                  let target = decision.target;
+                  if (decision.removed) yield* options.admit ?? Effect.void;
+                  else {
+                    yield* options.beforeRemoval ?? Effect.void;
+                    // The first admission closes terminals, whose programs can still write files
+                    // that the check then finds. The second finds a session that started since.
+                    yield* options.admit ?? Effect.void;
                     const current = yield* checkRetirement(record);
-                    if (
-                      !current.source ||
-                      current.source !== decision.source ||
-                      current.target !== decision.target
-                    )
+                    if (current.removed || current.source !== source)
                       return yield* retainCheckout(
                         "retryable",
-                        "The source or target changed while preparing cleanup. Retry with the current checkout.",
+                        "The checkout changed while preparing cleanup. Retry with its current state.",
                       );
+                    target = current.target;
+                    yield* options.admit ?? Effect.void;
                     // No repository lock across user commands. Source and target
                     // remain locked against Cake operations, not external Git.
                     yield* removeCheckout(factsOf(record), options.lifecycle, "resolve");
                   }
-                  yield* closeRecord(record, "resolved");
-                  yield* releaseRetiringSource(record);
-                  // Checkout retirement is committed. A failed branch CAS is not a
-                  // failure to retire it and must never delete the newer branch.
-                  const source = decision.source;
-                  if (source && !decision.keepBranch)
+                  const branch = `refs/heads/${record.branch}`;
+                  // A configured remove command may have deleted the branch with the checkout.
+                  if (!target)
                     yield* withRepositoryLock(
                       record.projectPath,
                       Effect.gen(function* () {
-                        const branch = `refs/heads/${record.branch}`;
+                        if (!(yield* revParseExists(record.projectPath, branch)))
+                          yield* gitMutation(
+                            record.projectPath,
+                            "branch",
+                            "--no-track",
+                            record.branch,
+                            source,
+                          );
+                      }),
+                    );
+                  yield* updateRecord(record, (current) => {
+                    const closed = closedRecord(current, "resolved");
+                    return target ? closed : { ...closed, keptSourceCommit: source };
+                  });
+                  yield* releaseRetiringSource(record);
+                  // Checkout retirement is committed. A failed branch CAS is not a
+                  // failure to retire it and must never delete the newer branch.
+                  if (target)
+                    yield* withRepositoryLock(
+                      record.projectPath,
+                      Effect.gen(function* () {
                         const registrations = yield* git(
                           record.projectPath,
                           "worktree",
@@ -824,16 +901,13 @@ export const ManagedWorktreesLive: Layer.Layer<
                           "-z",
                         );
                         if (registrations.split("\0").includes(`branch ${branch}`)) return;
-                        if (
-                          decision.target &&
-                          (yield* git(
-                            record.parentWorktreePath ?? record.projectPath,
-                            "rev-parse",
-                            "--verify",
-                            "HEAD",
-                          )).trim() !== decision.target
-                        )
-                          return;
+                        const current = yield* git(
+                          record.projectPath,
+                          "rev-parse",
+                          "--verify",
+                          `refs/heads/${record.baseBranch}`,
+                        );
+                        if (current.trim() !== target) return;
                         yield* gitMutation(record.projectPath, "update-ref", "-d", branch, source);
                       }),
                     ).pipe(

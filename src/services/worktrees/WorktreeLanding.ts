@@ -44,7 +44,8 @@ export function closedRecord(
 ): WorktreeRecord {
   if (state === "missing" && current.retiringSourceCommit) return current;
   const retainPreviousState =
-    state === "resolved" && (current.state === "landed" || current.state === "discarded");
+    (state === "resolved" && (current.state === "landed" || current.state === "discarded")) ||
+    (state === "missing" && current.state === "landed");
   const closed = {
     ...current,
     state,

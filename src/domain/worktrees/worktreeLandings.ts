@@ -4,6 +4,7 @@ import type {
   WorktreeLandRequest,
   WorktreeStatus,
 } from "../../contracts/worktrees/worktree-contract";
+import { hasLanded } from "../../contracts/worktrees/managed-worktree-data";
 import { recordActivity } from "../../services/storage/ActivityHistory";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
@@ -883,8 +884,8 @@ export const mergeAndResolve = Effect.fn("WorktreeLandings.mergeAndResolve")(fun
       );
       const status = yield* worktrees.status(input.workspacePath).pipe(asError("mergeAndResolve"));
       const alreadyLanded =
-        (record?.state === "landed" ||
-          (record?.state === "resolved" && record.resolvedFrom === "landed")) &&
+        record !== undefined &&
+        hasLanded(record) &&
         (!status || (!gitBlocked(status) && status.aheadCount === 0));
       if (record) yield* worktreeLifecycle.requireDirectMerge(record.projectPath);
       if (
@@ -1279,7 +1280,9 @@ export const inspect = Effect.fn("WorktreeLandings.inspect")(function* (input: {
   );
   let status = yield* worktrees.status(input.workspacePath).pipe(asError("inspect"));
   if (
-    durableRecord?.state === "landed" &&
+    durableRecord &&
+    durableRecord.state !== "resolved" &&
+    hasLanded(durableRecord) &&
     durableRecord.resolveAfterLanding &&
     (!input.automaticOperationId ||
       (durableRecord.automaticLandingReceipt?.operationId === input.automaticOperationId &&

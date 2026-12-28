@@ -371,7 +371,15 @@ describe("Workspace Sessions navigation workflow", () => {
           worktreePath: "/worktree",
           branch: "agent/done",
           baseBranch: "main",
-          state: "landed",
+          state: "active",
+          createdAt: "2026-01-01T00:00:00.000Z",
+        },
+        {
+          projectPath: "/cake",
+          worktreePath: "/unsaved",
+          branch: "agent/unsaved",
+          baseBranch: "main",
+          state: "active",
           createdAt: "2026-01-01T00:00:00.000Z",
         },
       ],
@@ -381,7 +389,13 @@ describe("Workspace Sessions navigation workflow", () => {
           inspectResolvedForProject: async () => ({
             projectPath: "/cake",
             workingDirectories: ["/worktree"],
-            retained: [],
+            retained: [
+              {
+                workingDirectory: "/unsaved",
+                kind: "protected",
+                message: "The checkout has uncommitted changes or untracked files: notes.md.",
+              },
+            ],
           }),
           discardResolvedForProject: discard,
         },
@@ -396,7 +410,18 @@ describe("Workspace Sessions navigation workflow", () => {
       keys: "[MouseRight]",
     });
     const dialog = await screen.findByRole("alertdialog", { name: "Delete resolved worktrees?" });
-    expect(within(dialog).getByText(/Cake will check 1 worktree/)).toBeDefined();
+    const deleted = await within(dialog).findByRole("region", { name: "Worktrees to delete" });
+    expect(
+      within(deleted)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["done"]);
+    const kept = within(dialog).getByRole("region", { name: "Worktrees to keep" });
+    expect(
+      within(kept)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["unsavedThe checkout has uncommitted changes or untracked files: notes.md."]);
     await fixture.user.click(within(dialog).getByRole("button", { name: "Delete worktrees" }));
     await waitFor(() => expect(discard).toHaveBeenCalled());
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveProperty("disabled", true);
@@ -411,10 +436,18 @@ describe("Workspace Sessions navigation workflow", () => {
       pending.resolve({
         projectPath: "/cake",
         discardedWorkingDirectories: ["/worktree"],
-        failures: [],
+        // Already shown before the user confirmed, so not an error.
+        failures: [
+          {
+            workingDirectory: "/unsaved",
+            kind: "protected",
+            message: "The checkout has uncommitted changes or untracked files: notes.md.",
+          },
+        ],
       }),
     );
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.queryByText(/notes\.md/)).toBeNull();
   });
 
   it("renders live waiting/running/failure facts and worktree lifecycle metadata without truncating titles", async () => {

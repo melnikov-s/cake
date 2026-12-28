@@ -51,7 +51,7 @@ const makeStorageLayer = (initial: ReadonlyArray<WorktreeRecord>) =>
   );
 
 const builtIn: WorktreeLifecycle = {};
-const retireLanded = { lifecycle: builtIn, retireActive: false };
+const retirement = { lifecycle: builtIn };
 
 const commandFailure = (label = "setup") =>
   new WorktreeCommandError({
@@ -339,7 +339,12 @@ describe("ManagedWorktrees Effect service", () => {
           ].includes(scenario);
           if (rejected) {
             expect(result).toMatchObject({ _tag: "Failure" });
-            expect(yield* worktrees.records()).toEqual(initial);
+            expect(yield* worktrees.records()).toEqual(
+              // Loading the records already found that this checkout is gone.
+              scenario === "missing-parent"
+                ? initial.map((item) => ({ ...item, state: "missing" }))
+                : initial,
+            );
             expect(calls.some((args) => args[0] === "worktree")).toBe(false);
           } else {
             const expectedBranch = isParent
@@ -674,7 +679,7 @@ describe("ManagedWorktrees Effect service", () => {
             const result = yield* Effect.result(
               operation === "discard"
                 ? worktrees.discard(parentPath, false, builtIn)
-                : worktrees.cleanupResolved(parentPath, retireLanded),
+                : worktrees.cleanupResolved(parentPath, retirement),
             );
             expect(result).toMatchObject({ _tag: "Failure" });
             expect(yield* worktrees.records()).toEqual([parent, child]);
@@ -766,7 +771,7 @@ describe("ManagedWorktrees Effect service", () => {
       ).pipe(Effect.provide(BootstrapLive)),
   );
   it.effect.each(["dirty", "ahead", "remove-failure", "branch-failure"] as const)(
-    "reports unsafe cleanup and preserves the branch on a failed deletion: %s",
+    "reports unsafe cleanup and preserves an unmerged branch or one it cannot delete: %s",
     (scenario) =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -794,10 +799,14 @@ describe("ManagedWorktrees Effect service", () => {
                   if (
                     args[0] === "rev-parse" &&
                     args[1] === "--verify" &&
-                    args[3]?.startsWith("refs/heads/")
+                    args.at(-1)?.startsWith("refs/heads/")
                   )
                     return Effect.succeed("head");
-                  if (args[0] === "merge-base" && args[1] === "--is-ancestor")
+                  if (
+                    scenario !== "ahead" &&
+                    args[0] === "merge-base" &&
+                    args[1] === "--is-ancestor"
+                  )
                     return Effect.succeed("");
                   if (
                     (args[0] === "worktree" && args[1] === "remove") ||
@@ -824,22 +833,24 @@ describe("ManagedWorktrees Effect service", () => {
           yield* Effect.gen(function* () {
             const worktrees = yield* ManagedWorktrees;
             expect(
-              yield* Effect.result(worktrees.cleanupResolved(worktreePath, retireLanded)),
+              yield* Effect.result(worktrees.cleanupResolved(worktreePath, retirement)),
             ).toMatchObject({
-              _tag: scenario === "branch-failure" ? "Success" : "Failure",
+              _tag: scenario === "branch-failure" || scenario === "ahead" ? "Success" : "Failure",
             });
             expect(yield* worktrees.records()).toEqual([
-              scenario === "dirty" || scenario === "ahead"
+              scenario === "dirty"
                 ? initial
                 : {
                     ...initial,
-                    ...(scenario === "branch-failure"
-                      ? { state: "resolved", resolvedFrom: "landed" }
-                      : { retiringSourceCommit: "head" }),
+                    ...(scenario === "remove-failure"
+                      ? { retiringSourceCommit: "head" }
+                      : { state: "resolved", resolvedFrom: "landed" }),
+                    ...(scenario === "ahead" ? { keptSourceCommit: "head" } : null),
                   },
             ]);
-            if (scenario === "dirty" || scenario === "ahead") expect(mutations).toEqual([]);
-            if (scenario === "remove-failure") expect(mutations).toEqual(["worktree"]);
+            if (scenario === "dirty") expect(mutations).toEqual([]);
+            if (scenario === "remove-failure" || scenario === "ahead")
+              expect(mutations).toEqual(["worktree"]);
             if (scenario === "branch-failure")
               expect(mutations).toEqual(["worktree", "update-ref"]);
           }).pipe(Effect.provide(layer));
@@ -1234,7 +1245,9 @@ describe("ManagedWorktrees Effect service", () => {
                       ? Effect.succeed("0\n")
                       : args[0] === "merge-base" && args[1] === "--is-ancestor"
                         ? Effect.succeed("")
-                        : undefined,
+                        : args[0] === "rev-parse" && args.at(-1) === "refs/heads/main"
+                          ? Effect.succeed("target")
+                          : undefined,
                   onRun: (_cwd, args) => {
                     if (args[0] === "worktree" && args[1] === "remove")
                       return fileSystem
@@ -1252,7 +1265,7 @@ describe("ManagedWorktrees Effect service", () => {
 
           yield* Effect.gen(function* () {
             const worktrees = yield* ManagedWorktrees;
-            yield* worktrees.cleanupResolved(worktreePath, retireLanded);
+            yield* worktrees.cleanupResolved(worktreePath, retirement);
             expect(yield* worktrees.records()).toEqual([
               {
                 ...initial,
@@ -1305,7 +1318,7 @@ describe("ManagedWorktrees Effect service", () => {
                 merged: true,
               });
               // A second resolve/unresolve must preserve the classification too.
-              yield* worktrees.cleanupResolved(worktreePath, retireLanded);
+              yield* worktrees.cleanupResolved(worktreePath, retirement);
               yield* worktrees.restoreResolved(worktreePath, builtIn);
               expect(yield* worktrees.records()).toEqual([expectedRecord]);
             }

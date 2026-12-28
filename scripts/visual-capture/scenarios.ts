@@ -28,6 +28,7 @@ import { sidebarSessionGroupsScenarios } from "./sidebar-session-groups.ts";
 import { createInterfaceIconsScenario, createProjectThumbnailsScenario } from "./interface-icons";
 import { browserFavoritesScenario } from "./browser-favorites.ts";
 import { projectSetupScenario } from "./project-setup.ts";
+import { resolvedWorktreesScenario } from "./resolved-worktrees.ts";
 import { attachSessionScenario } from "./attach-session.ts";
 import { serializeModelReference } from "../../src/contracts/model-presets/model-reference.ts";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos.ts";
@@ -10736,6 +10737,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   planUsageScenario,
   userMessageContentOrderScenario,
   projectSetupScenario,
+  resolvedWorktreesScenario,
   chatFirstNavigation,
   scrollNavigator(),
   scrollNavigator(true),

@@ -200,25 +200,24 @@ export interface ManagedWorktreesService extends MergeBatchesService {
     lifecycle: WorktreeLifecycle,
   ) => Effect.Effect<void, ManagedWorktreeError>;
   /**
-   * Retires a resolved Working Directory. Landed checkouts must contain no unlanded work.
-   * With `retireActive`, an unlanded checkout without uncommitted work is removed too and its
-   * branch is kept when it has commits. Returns whether the checkout was retired.
+   * Deletes the checkout of a resolved Working Directory if its branch has everything in it. The
+   * branch goes too only if its work is proven to be merged. Fails, with the reason, if the
+   * checkout is kept. Returns whether it was retired.
    */
   readonly cleanupResolved: <R = never, R2 = never>(
     worktreePath: string,
     options: {
       readonly lifecycle: WorktreeLifecycle;
-      readonly retireActive: boolean;
       /** Runs before an existing checkout is removed. Its failure keeps the checkout. */
       readonly beforeRemoval?: Effect.Effect<void, ManagedWorktreeError, R2>;
-      /** Final owner/process admission, run under the same checkout lock as removal. */
+      /** Owner/process admission, run under the same checkout lock as removal, before and after
+       * the last check of the files. */
       readonly admit?: Effect.Effect<void, ManagedWorktreeError, R>;
     },
   ) => Effect.Effect<boolean, ManagedWorktreeError, R | R2>;
   /** Same Git and dependency checks as retirement, without writing metadata or removing anything. */
   readonly inspectResolvedCleanup: (
     worktreePath: string,
-    retireActive: boolean,
   ) => Effect.Effect<boolean, ManagedWorktreeError>;
   readonly restoreResolved: (
     worktreePath: string,

@@ -47,8 +47,8 @@ import {
   operationIdOf,
   receiptIn,
   settleMerged,
-  workIn,
 } from "./autoMergeSettlement";
+import { workIn } from "./workingDirectoryWork";
 import * as mergeBatchResults from "./mergeBatchResults";
 import { managerProblem } from "./mergeManagerStatus";
 import { mayStartWith, mergeCheckOf } from "./mergeQueuePolicy";

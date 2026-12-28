@@ -247,7 +247,7 @@ describe("Session management workflow", () => {
     );
     expect(fixture.root.sessionRegistry.findSession("child")).toBeUndefined();
     expect(
-      await screen.findByText("Sessions resolved; cleanup failed for /child-tree: Checkout busy", {
+      await screen.findByText("Sessions resolved; Cake kept /child-tree: Checkout busy", {
         selector: "span",
       }),
     ).toBeDefined();

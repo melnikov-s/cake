@@ -293,7 +293,9 @@ projections needed by a surface. References do not transfer ownership.
   settlement.
 - Git landing and Session resolution are separate actions. Sessions sharing a
   Working Directory share its lifecycle controls and terminals; resolving one
-  must not retire a checkout still used by another active Session.
+  must not retire a checkout still used by another active Session. Resolving the
+  last one [deletes the checkout](effect-architecture.md#cleanup-of-resolved-sessions)
+  and keeps an unmerged branch.
 - Private Subagent Sessions are not selectable Project Sessions or Session Family
   children. Project agents use private delegation only on explicit user request.
   Permanent chats have direct read, bash and mcp for quick checks. They work in the project's

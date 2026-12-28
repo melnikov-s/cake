@@ -2634,7 +2634,7 @@ describe("Project Sessions domain", () => {
               Layer.merge(
                 makeLayer(undefined, {
                   onCreateRuntime: () => assert.fail("Restore must not replay a withdrawn input"),
-                  onCleanupResolved: () => assert.fail("Must not retire unmerged work"),
+                  onCleanupResolved: () => assert.fail("The project folder is not a worktree"),
                 }),
                 familyStorageHarness().layer,
               ),
@@ -2644,8 +2644,9 @@ describe("Project Sessions domain", () => {
     }
 
     it.effect(
-      "keeps interrupted outside-Cake worktrees, rejects a stale handle and retains the pending draft after new input",
+      "retires an interrupted outside-Cake worktree, rejects a stale handle and retains the pending draft after new input",
       () => {
+        let retired = 0;
         const tree = {
           projectPath: "/project",
           worktreePath: "/gateway",
@@ -2688,6 +2689,7 @@ describe("Project Sessions domain", () => {
             /Restore session/,
           );
           assert.equal(prompts, 0);
+          assert.equal(retired, 1);
           yield* projectSessionUserLifecycle.setResolved(target, false);
           yield* handle.prompt("new request");
           yield* Effect.promise(() => prompted.promise);
@@ -2711,8 +2713,7 @@ describe("Project Sessions domain", () => {
               {
                 locations: [location],
                 worktreeRecords: [tree],
-                onCleanupResolved: () => assert.fail("Never retire an unlanded branch"),
-                onCloseWorkingDirectory: () => assert.fail("Never close its terminal"),
+                onCleanupResolved: () => retired++,
                 prompt: async () => {
                   prompts++;
                   prompted.resolve();
@@ -4092,6 +4093,7 @@ describe("Project Sessions domain", () => {
     ({ scope, remainingWork }) => {
       const archived: string[] = [];
       let resolved = false;
+      let retired = 0;
       return Effect.gen(function* () {
         const item = yield* projectTodos.create(scope, {
           title: "Review implementation",
@@ -4125,6 +4127,7 @@ describe("Project Sessions domain", () => {
         yield* projectTodoHandlers["projectTodos.mutateUser"](request);
         assert.equal((yield* projectTodos.read(scope, item.id)).revision, done.revision);
         assert.deepEqual(archived, ["session-1"]);
+        assert.equal(retired, 1);
         // A retry of an already-done item must not undo a later explicit session restore.
         yield* projectSessionLifecycle.restore({ sessionId: "session-1" });
         yield* projectTodoHandlers["projectTodos.mutateUser"](request);
@@ -4149,7 +4152,7 @@ describe("Project Sessions domain", () => {
               ),
             onCreateRuntime: () => assert.fail("Done must not start an agent"),
             onDeleteArchive: () => assert.fail("Done must not delete sessions"),
-            onCleanupResolved: () => assert.fail("Done must not retire checkouts"),
+            onCleanupResolved: () => retired++,
             sessionIds: (cwd) => (cwd === "/tree" ? Stream.make("session-1") : Stream.empty),
             locations: [
               {
@@ -4175,6 +4178,54 @@ describe("Project Sessions domain", () => {
       );
     },
   );
+
+  it.effect("human Done completes although Cake keeps the worktree of its session", () => {
+    let resolved = false;
+    return Effect.gen(function* () {
+      const item = yield* projectTodos.create("/project", {
+        title: "Reviewed",
+        description: "Reviewed.",
+        associations: [{ kind: "session", sessionId: "session-1", title: "Work" }],
+      });
+      yield* projectTodoHandlers["projectTodos.mutateUser"]({
+        scope: "/project",
+        mutation: { _tag: "SetState", id: item.id, expectedRevision: 0, state: "done" },
+      });
+      assert.equal(resolved, true);
+      assert.equal((yield* projectTodos.read("/project", item.id)).state, "done");
+    }).pipe(
+      Effect.provide(
+        makeLayer(undefined, {
+          cleanupFailure: true,
+          onArchive: () => {
+            resolved = true;
+          },
+          locate: (_id, location) =>
+            Effect.succeed(location.cwd !== "/tree" ? undefined : resolved ? "resolved" : "active"),
+          sessionIds: (cwd) => (cwd === "/tree" ? Stream.make("session-1") : Stream.empty),
+          locations: [
+            {
+              projectPath: "/project",
+              projectName: "Project",
+              workingDirectory: "/tree",
+              sessionDirectory: "/sessions",
+              resolvedSessionDirectory: "/resolved-sessions",
+            },
+          ],
+          worktreeRecords: [
+            {
+              projectPath: "/project",
+              worktreePath: "/tree",
+              branch: "agent/test",
+              baseBranch: "main",
+              state: "active",
+              createdAt: "2026-01-01T00:00:00.000Z",
+            },
+          ],
+        }),
+      ),
+    );
+  });
 
   it.effect("human Done on unlinked or already-resolved work remains idempotent", () =>
     Effect.gen(function* () {
@@ -7778,6 +7829,7 @@ describe("Project Sessions domain", () => {
       const changes: SessionCatalogChange[] = [];
       let idScans = 0;
       let catalogScans = 0;
+      let scansBeforeResolving: number | undefined;
       return Effect.gen(function* () {
         const result = yield* projectSessionLifecycle.resolveWorkingDirectory("/worktree");
         assert.equal(result.projectPath, "/project");
@@ -7785,7 +7837,8 @@ describe("Project Sessions domain", () => {
         assert.deepEqual(result.failures, []);
         assert.deepEqual(archived, ["worktree-1", "worktree-2"]);
         assert.equal(idScans, 1);
-        assert.equal(catalogScans, 0);
+        // Only cleanup asks the catalog, for sessions that still use the worktree.
+        assert.equal(scansBeforeResolving, 0);
         assert.deepEqual(changes, [
           {
             _tag: "ProjectSessionsTransitioned",
@@ -7823,7 +7876,10 @@ describe("Project Sessions domain", () => {
             onSessionIds: () => idScans++,
             onCatalog: () => catalogScans++,
             onCatalogChange: (change) => changes.push(change),
-            onArchive: (sessionId) => archived.push(sessionId),
+            onArchive: (sessionId) => {
+              scansBeforeResolving ??= catalogScans;
+              archived.push(sessionId);
+            },
           }),
         ),
       );

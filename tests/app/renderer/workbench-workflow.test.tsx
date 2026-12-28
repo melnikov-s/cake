@@ -160,7 +160,7 @@ describe("Workbench workflow", () => {
     );
     fireEvent.contextMenu(screen.getByRole("button", { name: "Open Project Chat for Project" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Delete resolved worktrees?" });
-    expect(within(dialog).getByText(/Cake will check 1 worktree/)).toBeDefined();
+    expect(await within(dialog).findByText("Delete 1")).toBeDefined();
     await fixture.user.click(within(dialog).getByRole("button", { name: "Delete worktrees" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(inspectResolvedForProject).toHaveBeenCalledWith(
