@@ -111,7 +111,7 @@ function Chart({
             className="pointer-events-none absolute inset-x-0 border-t border-dashed border-border"
             style={{ bottom: `${level * 100}%` }}
           >
-            <span className="absolute right-full top-0 mr-2 -translate-y-1/2 text-[11px] text-muted-foreground">
+            <span className="absolute right-full top-0 mr-2 -translate-y-1/2 text-xs text-muted-foreground">
               {tick(level)}
             </span>
           </div>
@@ -136,7 +136,7 @@ function Chart({
             {i % step === 0 && (
               <span
                 className={cn(
-                  "absolute top-full mt-2 whitespace-nowrap text-[11px] text-muted-foreground",
+                  "absolute top-full mt-2 whitespace-nowrap text-xs text-muted-foreground",
                   i === 0 && "left-0",
                   i > 0 && i === points.length - 1 && "right-0",
                 )}
