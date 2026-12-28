@@ -7,6 +7,7 @@ import { Chat } from "../../../src/renderer/components/chat";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import type { TestClientOverrides } from "./test-client";
+import { FullscreenSurfaceFixture } from "./fullscreen-surface-fixture";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 
 type ToolPart = Extract<UiPart, { kind: "tool" }>;
@@ -80,13 +81,13 @@ export function renderWorkLog(
   });
   const view = render(
     <StoreProvider store={fixture.root}>
-      <>
+      <FullscreenSurfaceFixture>
         <Chat
           store={session.conversationSessionStore.chatStore}
           compact
           composerFocusEnabled={false}
         />
-      </>
+      </FullscreenSurfaceFixture>
     </StoreProvider>,
   );
   return {

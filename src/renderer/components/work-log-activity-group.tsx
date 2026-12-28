@@ -3,6 +3,7 @@ import { useStickToBottom } from "use-stick-to-bottom";
 import { observer } from "r-state-tree/react";
 import { LegendList } from "@legendapp/list/react";
 import { WorkLogDiff } from "@/components/ai-elements/work-log-diff";
+import { CopyFilePathButton } from "./copy-file-path-button";
 import { ImagePreview } from "@/components/image-preview";
 import { toolImageCaption, toolImagesAreConversationResults } from "../../utils/cake-tool";
 import { StatusDot, statusDotGapClassName } from "@/components/ui/status-dot";
@@ -440,7 +441,7 @@ export const ActivityGroup = observer(function ActivityGroup({
   return (
     <>
       {workLog}
-      {/* Result images stay visible outside the log with their Pi part identity; inspection images render inside their tool entry. */}
+      {/* Result images stay visible outside the log with their part identity; inspection images render inside their tool entry. */}
       {toolParts.filter(toolImagesAreConversationResults).flatMap(
         (part) =>
           part.outputContent?.flatMap((item, index) =>
@@ -450,15 +451,27 @@ export const ActivityGroup = observer(function ActivityGroup({
                     key={`${part.id}-image-${index}`}
                     data-part-id={part.id}
                     data-slot="tool-output-image"
-                    className="mt-3 overflow-hidden rounded-xl border border-border bg-card"
+                    className={cn(
+                      "mt-3 overflow-hidden rounded-xl border border-border bg-card",
+                      part.name === "image_generation" && "w-fit max-w-full",
+                    )}
                   >
                     <ImagePreview
                       src={`data:${item.mimeType};base64,${item.data}`}
                       alt={toolImageCaption(part) ?? `Tool output image ${index + 1}`}
+                      {...(part.name === "image_generation"
+                        ? {
+                            imageClassName: "max-h-[36vh] object-contain",
+                            className: "flex w-full justify-center",
+                          }
+                        : null)}
                     />
                     {toolImageCaption(part) && (
-                      <figcaption className="px-3 py-2 text-xs text-muted-foreground">
+                      <figcaption className="group/path flex items-center gap-1 px-3 py-2 text-xs break-all text-muted-foreground">
                         {toolImageCaption(part)}
+                        {part.name === "image_generation" && part.filePath ? (
+                          <CopyFilePathButton path={part.filePath} />
+                        ) : null}
                       </figcaption>
                     )}
                   </figure>,

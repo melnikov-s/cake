@@ -26,6 +26,7 @@ function isWidgetReview(part: ToolPart) {
 }
 
 export function toolImageCaption(part: ToolPart) {
+  if (part.name === "image_generation") return part.filePath;
   return [
     "widgets.present",
     "widgets.instantiate",
@@ -45,7 +46,9 @@ export function toolImageCaption(part: ToolPart) {
  */
 export function toolImagesAreConversationResults(part: ToolPart) {
   return (
-    part.name === "codemode" || (toolImageCaption(part) !== undefined && !isWidgetReview(part))
+    part.name === "image_generation" ||
+    part.name === "codemode" ||
+    (toolImageCaption(part) !== undefined && !isWidgetReview(part))
   );
 }
 

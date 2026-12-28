@@ -25,7 +25,7 @@ export class PlanUsages extends Context.Service<
   PlanUsages,
   { readonly read: (request: PlanUsageRequest) => Effect.Effect<PlanUsage> }
 >()("cake/services/integrations/PlanUsages") {
-  /** Codex is no integration: its models run through Pi, which can't tell their usage. */
+  /** Codex reports one account here, whether its integration, Pi's provider, or both are on. */
   static readonly layerWith = (codex: Read) =>
     Layer.effect(
       PlanUsages,

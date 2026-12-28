@@ -247,6 +247,16 @@ it.effect("lists integrations that are on and can tell, and Codex only when in u
       yield* planUsageSources().pipe(Effect.provideService(PiModels, signedOut)),
       [agent],
     );
+    yield* registry.register(integration("cake.codex"));
+    const expected = [
+      agent,
+      { id: "openai-codex", name: "Codex", page: "https://chatgpt.com/settings/usage" },
+    ];
+    assert.deepStrictEqual(
+      yield* planUsageSources().pipe(Effect.provideService(PiModels, signedOut)),
+      expected,
+    );
+    assert.deepStrictEqual(yield* planUsageSources(), expected);
   }).pipe(
     Effect.provide(
       fakePiModels({

@@ -67,6 +67,26 @@ describe("Work-log presentation workflow", () => {
     },
   );
 
+  it("keeps generated images and the original file path available above a collapsed log", async () => {
+    const path = "/home/alex/.codex/generated_images/boat.png";
+    using fixture = renderWorkLog([
+      {
+        id: "generation",
+        kind: "tool",
+        name: "image_generation",
+        state: "success",
+        input: "sailboat",
+        filePath: path,
+        outputContent: [{ type: "image", mimeType: "image/png", data: "AA==" }],
+      },
+    ]);
+    expect(workLog().group.open).toBe(false);
+    expect(screen.getByText(path)).toBeDefined();
+    expect(screen.getByRole("button", { name: `Copy ${path}` })).toBeDefined();
+    await fixture.user.click(screen.getByRole("button", { name: `View ${path} enlarged` }));
+    expect(screen.getAllByRole("img", { name: path })).toHaveLength(2);
+  });
+
   it("reveals native image results as a tool settles and keeps them visible across log disclosure and replay", async () => {
     const tool: Extract<UiPart, { kind: "tool" }> = {
       id: "generate-image",

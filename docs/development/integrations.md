@@ -201,6 +201,18 @@ It runs the installed `claude` with the user's sign-in, inside a macOS sandbox t
 
 A separate `CLAUDE_CONFIG_DIR` isolates all of these files, but it is signed out: on macOS, Claude Code [ties the sign-in to the directory](https://code.claude.com/docs/en/authentication#credential-management). Use a temporary one for checks that need no account, such as `claude plugin disable`. Don't sign in there or copy credentials into it.
 
+## Local Codex
+
+**Codex** (`cake.codex`) runs Project Sessions on the user's local `codex app-server` over stdio. It is separate from Pi’s `openai-codex` provider. Turn it on in **Settings → Integrations** and select Codex in a new session, preset or `models.list`. It uses [the same program and sign-in as plan usage](#codex), not Pi's credentials. If signed out, run `codex login`. Updating the CLI or ChatGPT may be necessary: the minimum is 0.180.0 (including alpha). The experimental v2 protocol was verified with 0.180.0-alpha.5.1. To compare another release, run `codex app-server generate-json-schema --experimental --out <empty directory>` with an empty `CODEX_HOME`.
+
+- **Selection.** `model/list` supplies the models, image input and effort choices. The command sandbox defaults to `danger-full-access` with no approval prompts. Choose `workspace-write` or `read-only` to restrict Codex commands. This does not restrict Cake tools or other MCP servers. A read-only request always gets the read-only sandbox. There is no general per-command veto with full access, so permanent chats requiring that safeguard are refused.
+- **Session.** Cake starts a persistent thread on first send, passes its instructions as developer instructions, and exposes only the session’s granted tools as dynamic functions. A call must match the active thread and turn. The native call ID anchors the Cake tool row. Codex owns its own settings and conversations. A Cake thread appears in Codex’s default local thread list (source `vscode` on the tested version), so other Codex clients can show it too. Outside Cake they don't have its tools. Do not run the same thread in two clients at once.
+- **Delivery.** `SessionQueue` owns waiting messages. Steering goes to `turn/steer` with the expected native turn ID. Stop requests `turn/interrupt`. Cake saves input IDs before dispatch, so a crash between dispatch and the first saved native item cannot cause a duplicate send. A lost turn is reported, not restarted. Unsent queued messages can still run.
+- **History.** `thread/turns/list` with full items reconstructs the same rows as the live notifications. The private integration directory holds delivery IDs, markdown flags and token counts, not messages or images. History needs the program and sign-in, including after a restart. Unknown items are skipped. Only reasoning summaries are displayed. The context gauge uses the last request and model window; totals come from Codex, not a cost estimate. `/compact` uses `thread/compact/start`; custom instructions and Tool Prune aren't supported.
+- **Images.** The native image-generation tool’s result appears outside the collapsed log. Click to enlarge; the caption gives the original path when Codex saved it. Cake uses inline pixels, asks `thread/images/read` for stored images, or reads a saved file under Codex’s generated-images directory. A failure or image limit is shown even if the assistant goes on to reply. An unavailable original is never regenerated automatically.
+
+Offline tests use `tests/fixtures/fake-codex.ts` for both the integration and plan usage. A real session uses the user's plan and creates a real thread, even from an isolated Cake profile.
+
 ## Antigravity
 
 The built-in Antigravity integration (`cake.antigravity`) runs Project Sessions on the `agy` CLI the user already installed, speaking Google's official ACP (Agent Client Protocol) over stdio (`agy acp`). The user's own Google sign-in, settings, rules, skills and MCP servers apply.
@@ -313,7 +325,7 @@ An integration takes part by setting `reportsPlanLimits` and sending a `plan-lim
 
 ### Codex
 
-Codex's models run through Pi, which has no official way to read their usage. OpenAI's own program does, with its own sign-in. The view shows Codex while Pi is signed in to it. `readCodexUsage` in `src/services/integrations/codex-usage.ts` does the read:
+The Codex program reports plan usage with its own sign-in. The view shows one Codex row when the integration is on or Pi is signed in to its Codex provider. `readCodexUsage` in `src/services/integrations/codex-usage.ts` does the read:
 
 - **Program.** Cake looks for `codex` on `PATH`, then in `~/.local/bin`, then in the ChatGPT app (`Contents/Resources/codex-cli/bin/codex`). OpenAI doesn't document that last place, so an update can move it. To use one exact program, set `CAKE_CODEX_EXECUTABLE` to its path.
 - **One read, one process.** Cake starts it, asks both questions and closes its input. It stops what is left of the process group. After 30 seconds without an answer it gives up. It starts no conversation and changes no setting. Codex can renew its own sign-in, as it always does.

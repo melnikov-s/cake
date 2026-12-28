@@ -3,6 +3,8 @@
 Only on user request. sessions.compact generates a model summary for one target, sessions.compact-batch for up to 100; instructions is optional. For tool prune use sessions.tool-prune instead; never substitute model compaction.
 Project Chat/Project Sessions stay in their project; authorized global Cake Chat may span projects. context.compact still applies to the invoking conversation.
 
+Codex uses native thread compaction. It does not accept custom compaction instructions or support Tool Prune.
+
 ## Permanent chats
 
 Project Chat and global Cake Chat have no manual compaction. Cake starts a new session for them when the model changes, the prompt cache expires or the Active context limit is reached. It begins with the open to-dos, the recent subjects and the latest messages between you and the user, about 2,000 tokens. You have already handled those messages: do not answer them or carry them out again.

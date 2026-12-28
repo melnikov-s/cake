@@ -6,7 +6,7 @@ import { IntegrationRegistry } from "../../services/integrations/IntegrationRegi
 import { PiModels } from "../../services/pi/PiModels";
 
 /**
- * Codex runs through Pi, and OpenAI documents no way to read its usage there. Its own program can
+ * Codex also runs through Pi, and OpenAI documents no way to read its usage there. Its own program can
  * tell, where the user has it. Otherwise its guidelines say to link to this page:
  * https://developers.openai.com/siwc/ui-ux-guidelines
  */
@@ -25,7 +25,10 @@ export const planUsageSources = Effect.fn("PlanUsage.sources")(function* () {
     if (integration._tag === "Some" && integration.value.planUsage) sources.push({ id, name });
   }
   const models = yield* (yield* PiModels).list();
-  if (models.some(({ provider, authenticated }) => provider === codex.id && authenticated))
+  if (
+    (yield* registry.has("cake.codex")) ||
+    models.some(({ provider, authenticated }) => provider === codex.id && authenticated)
+  )
     sources.push(codex);
   return sources;
 });

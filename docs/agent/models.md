@@ -11,6 +11,8 @@ Never rebuild it from a preset name or drop a field: edited settings would be lo
 
 ## Use an integration
 
+Built-ins: Claude (`cake.claude`), Codex (`cake.codex`) and Antigravity (`cake.antigravity`). For the local Codex harness, use `models.list {"integration":"cake.codex"}`, not Pi’s `openai-codex` provider. Codex uses its own sign-in. It can generate images in the conversation and normally saves the originals itself. The command sandbox defaults to full access; use the model’s `sandbox` option to narrow it. Use Codex in a Project Session, not a permanent chat.
+
 "Use Aquifer" needs no reference:
 
 1. models.list {}: find its ID under Integrations.

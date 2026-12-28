@@ -42,6 +42,15 @@ export const builtinIntegrations: readonly BuiltinIntegration[] = [
     },
   },
   {
+    id: "cake.codex",
+    name: "Codex",
+    agentName: "Codex",
+    description:
+      "Runs local sessions on your installed Codex CLI, with your Codex sign-in and tools.",
+    icon: "terminal",
+    load: () => import("./codex/adapter"),
+  },
+  {
     id: "cake.antigravity",
     name: "Antigravity",
     agentName: "Antigravity",
