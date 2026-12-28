@@ -25,6 +25,7 @@ import {
   type ActiveSessionFamilies,
   type SessionKind,
 } from "../lib/session-kind";
+import type { SessionWait } from "../lib/session-wait";
 import type { CakeChatCollectionStore } from "./CakeChatCollectionStore";
 import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
 import type { SessionCatalogStore } from "./SessionCatalogStore";
@@ -192,14 +193,38 @@ export class SidebarSessionListStore extends Store<{
     this.expandedSessionKindGroups[this.sessionKindGroupKey(projectPath, kind)] = expanded;
   }
 
-  /** What a collapsed kind header must still surface from its hidden rows. */
+  /**
+   * What the row says instead of its last activity time. A User Session's row says only that the
+   * session asked something; the user already follows the rest there.
+   */
+  sessionWait(sessionId: string): SessionWait | undefined {
+    if (this.metadata.isResolved(sessionId)) return undefined;
+    const activity = this.metadata.sessionActivity(sessionId);
+    if (activity === "waiting") return { for: "user", activity };
+    if (this.sessionKindForDisplay(sessionId) !== "delegated") return undefined;
+    if (activity === "blocked") return { for: "user", activity };
+    const reason = this.metadata.todoAttentionReason(sessionId);
+    if (reason) return { for: "user", activity: "blocked", reason };
+    return this.metadata.mergeQueueWait(sessionId);
+  }
+
+  /**
+   * What a collapsed kind header must still surface from its hidden rows. The Delegated header
+   * already counts the running ones, so there only attention remains.
+   */
   sessionKindGroupActivity(projectPath: string, kind: SessionKind) {
-    return mostUrgentSessionActivity(
+    const activity = mostUrgentSessionActivity(
       this.props.catalog
         .projectSessions(projectPath, false)
         .filter((session) => this.sessionKindForDisplay(session.sessionId) === kind)
-        .map((session) => this.metadata.sessionActivity(session.sessionId)),
+        .map(({ sessionId }) => {
+          const wait = this.sessionWait(sessionId);
+          return wait?.for === "user" ? wait.activity : this.metadata.sessionActivity(sessionId);
+        }),
     );
+    return kind === "user" || activity === "waiting" || activity === "blocked"
+      ? activity
+      : undefined;
   }
 
   private sessionKindGroupKey(projectPath: string, kind: SessionKind) {

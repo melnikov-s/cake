@@ -1,33 +1,34 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import type { MergeQueue } from "../../contracts/worktrees/auto-merge";
+import { mergeQueueActivityLabels, useMinutesUntil } from "../lib/merge-queue-status";
 import { RootStore } from "../stores/RootStore";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 
-const activities = {
-  combining: "Combining",
-  checking: "Checking",
-  searching: "Finding what fails in",
-  merging: "Merging",
-} satisfies Record<NonNullable<MergeQueue["activity"]>, string>;
+const activities = { ...mergeQueueActivityLabels, searching: "Finding what fails in" };
 
 const emptyQueue: MergeQueue = { projectPaths: [], sessions: [] };
 
 /** The state of a queue in a few words. The line in the list has no room for `startWords`. */
-function queueLabel(queue: MergeQueue, now: number, paused: boolean, startWords = "starts in ") {
+function queueLabel(
+  queue: MergeQueue,
+  minutes: number | undefined,
+  paused: boolean,
+  startWords = "starts in ",
+) {
   const batch = queue.sessions.filter((session) => session.inBatch).length;
   const waiting = queue.sessions.length - batch;
   const start = paused
     ? ""
-    : queue.startsAt === undefined
+    : minutes === undefined
       ? queue.managers
         ? queue.managers.some((manager) => manager.problem)
           ? " · manager closed"
           : " · managed"
         : ""
-      : ` · ${startWords}${Math.max(0, Math.ceil((queue.startsAt - now) / 60_000))} min`;
+      : ` · ${startWords}${minutes} min`;
   const parts = [];
   if (paused) parts.push("Paused");
   if (queue.problem) parts.push(queue.problem.summary);
@@ -62,13 +63,7 @@ const MergeQueuePopover = observer(function MergeQueuePopover({
   const { autoMergeStore, conversationNavigatorStore, projectCatalogStore, sessionMetadataStore } =
     useStore(RootStore);
   const [open, setOpen] = useState(false);
-  // The minutes are worked out on every render; this keeps them moving while nothing else changes.
-  const [, setTick] = useState(0);
-  useEffect(() => {
-    const timer = window.setInterval(() => setTick((tick) => tick + 1), 15_000);
-    return () => window.clearInterval(timer);
-  }, []);
-  const now = Date.now();
+  const minutes = useMinutesUntil(queue.startsAt);
   const paused = autoMergeStore.paused(projectPath);
   const switching = autoMergeStore.pendingTarget(projectPath) !== undefined;
   const managed = autoMergeStore.managerOf(projectPath) !== undefined;
@@ -87,7 +82,7 @@ const MergeQueuePopover = observer(function MergeQueuePopover({
       inBatch || !differing.includes(sessionMetadataStore.projectPath(sessionId) ?? projectPath),
   );
   const shown = { ...queue, sessions: own };
-  const label = queueLabel(shown, now, paused);
+  const label = queueLabel(shown, minutes, paused);
   const scope = others.length ? ` ${nameOf(projectPath)}` : "";
   const groups = [
     { title: "In this batch", sessions: own.filter((session) => session.inBatch) },
@@ -116,7 +111,7 @@ const MergeQueuePopover = observer(function MergeQueuePopover({
       >
         <span className="shrink-0">Merge queue</span>
         <span className="ml-auto truncate font-normal tabular-nums">
-          {queueLabel(shown, now, paused, "")}
+          {queueLabel(shown, minutes, paused, "")}
         </span>
       </PopoverTrigger>
       <PopoverContent

@@ -2,6 +2,7 @@ import { backgroundTurnScenario } from "./background-turn";
 import { createBackgroundWorkScenario } from "./background-work";
 import { createTodoRecommendationScenario } from "./todo-recommendation";
 import { createIncomingMessagesScenario } from "./incoming-messages";
+import { createSessionWaitsScenario } from "./session-waits";
 import { createIncomingMessageProposalsScenario } from "./incoming-message-proposals";
 import { verifyStackedAttentionPrototype } from "./stacked-attention-prototype";
 import { createSessionOutcomesScenario } from "./session-outcomes";
@@ -11004,6 +11005,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   queuedAttentionScenario,
   queuedAgentPromptsScenario,
   createIncomingMessagesScenario(cakeChatScenario),
+  createSessionWaitsScenario(cakeChatScenario),
   createBackgroundWorkScenario(cakeChatScenario),
   backgroundTurnScenario,
   createTodoRecommendationScenario(cakeChatScenario),

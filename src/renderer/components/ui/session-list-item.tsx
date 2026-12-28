@@ -11,11 +11,12 @@ import type { ProjectIcon, SessionLabel } from "../../../contracts/application/a
 import type { IntegrationIdentity } from "../../../contracts/integrations/icons";
 import type { WorktreeCatalogEntry } from "../../../contracts/worktrees/managed-worktree-data";
 import { isActiveSessionActivity, type SessionActivity } from "../../lib/session-activity";
+import type { SessionWait } from "../../lib/session-wait";
 import { usePhoneLayout } from "../../lib/phone-layout";
 import { cn } from "../../lib/utils";
 import { SessionPurposeIndicator } from "./session-purpose-indicator";
 import type { SessionPurpose } from "../../../contracts/project-sessions/session-purpose";
-import { SessionActivityIndicator } from "../session-activity-indicator";
+import { SessionActivityIndicator, sessionActivityLabel } from "../session-activity-indicator";
 import { WorktreeStatusIcon } from "../worktree-status-icon";
 import { Avatar, type AvatarProps } from "./avatar";
 import { AvatarLabelPicker } from "./avatar-label-picker";
@@ -27,6 +28,7 @@ import { IntegrationIcon } from "./integration-icon";
 import { LabelSwatch } from "./label-swatch";
 import { associationHighlightClassName, NavItem, type NavItemProps } from "./nav-item";
 import { SessionActivityTime } from "./session-activity-time";
+import { SessionWaitStatus } from "./session-wait-status";
 import { ContributionStatsText } from "./contribution-stats";
 import { TooltipBubble, useTooltip } from "./tooltip";
 
@@ -67,6 +69,8 @@ export interface SessionListItemProps {
   /** Effective activity comes from descendants, not the parent's own work. */
   childrenWorking?: boolean;
   activityTime: string;
+  /** Shown instead of the time. */
+  wait?: SessionWait;
   /** Recursive navigation keeps an idle status track even without actions. */
   showIdleStatus?: boolean;
   labels: readonly SessionLabel[];
@@ -163,6 +167,7 @@ export const SessionListItem = observer(function SessionListItem({
   activity,
   childrenWorking,
   activityTime,
+  wait,
   showIdleStatus = false,
   labels,
   avatarSeed,
@@ -215,7 +220,10 @@ export const SessionListItem = observer(function SessionListItem({
     (defaultBranch
       ? managedWorktree?.baseBranch !== defaultBranch
       : managedWorktree?.baseBranch !== "main" && managedWorktree?.baseBranch !== "master");
-  const hasActivityTime = isActiveSessionActivity(activity) || Boolean(activityTime.trim());
+  const hasActivityTime =
+    Boolean(wait) || isActiveSessionActivity(activity) || Boolean(activityTime.trim());
+  const waitReason =
+    wait?.for === "user" ? (wait.reason ?? sessionActivityLabel(wait.activity)) : undefined;
   const contributionStats = managedWorktree?.contributionStats;
   const hasStats = Boolean(contributionStats?.additions || contributionStats?.deletions);
   const titleSource =
@@ -335,7 +343,9 @@ export const SessionListItem = observer(function SessionListItem({
       {renameInput ?? (
         <NavItem
           ref={navigationRef}
-          actionProps={actionProps}
+          actionProps={
+            waitReason ? { ...actionProps, "aria-description": waitReason } : actionProps
+          }
           className={cn(
             "session-row col-start-2 h-full bg-transparent py-1.5 hover:bg-transparent [&>button]:h-full",
             focusMode && "py-2 text-sm",
@@ -396,22 +406,28 @@ export const SessionListItem = observer(function SessionListItem({
                     {hasActivityTime && " ·"}
                   </span>
                 )}
-                {hasActivityTime && (
-                  <SessionActivityTime
-                    modifiedAt={session.modifiedAt}
-                    workingStartedAt={session.workingStartedAt}
-                    activity={activity}
-                    childrenWorking={childrenWorking}
-                    activityTime={activityTime}
-                    focusMode={focusMode}
-                  />
+                {wait ? (
+                  <SessionWaitStatus wait={wait} reason={waitReason}>
+                    <ContributionStatsText stats={contributionStats} />
+                  </SessionWaitStatus>
+                ) : (
+                  hasActivityTime && (
+                    <SessionActivityTime
+                      modifiedAt={session.modifiedAt}
+                      workingStartedAt={session.workingStartedAt}
+                      activity={activity}
+                      childrenWorking={childrenWorking}
+                      activityTime={activityTime}
+                      focusMode={focusMode}
+                    />
+                  )
                 )}
                 {handoff?.previousIndex ? (
                   <span>· #{handoff.previousIndex}</span>
                 ) : handoff?.showCurrent ? (
                   <span>· Current</span>
                 ) : null}
-                {hasStats && <ContributionStatsText stats={contributionStats} />}
+                {hasStats && !wait && <ContributionStatsText stats={contributionStats} />}
                 {branch && (
                   <>
                     <span
@@ -475,7 +491,7 @@ export const SessionListItem = observer(function SessionListItem({
                             "group-hover/session:opacity-0 group-focus-within/session:opacity-0",
                         )}
                       >
-                        <SessionActivityIndicator activity={activity} />
+                        <SessionActivityIndicator activity={activity} reason={waitReason} />
                       </span>
                     )}
                     {canResolve && (

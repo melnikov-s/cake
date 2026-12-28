@@ -491,7 +491,11 @@ describe("Conversation navigator session groups", () => {
     expect(view.header("Delegated").getAttribute("aria-expanded")).toBe("false");
     expect(view.header("My Sessions").getAttribute("aria-expanded")).toBe("true");
     expect(view.header("Delegated").getAttribute("aria-describedby")).toBeTruthy();
-    expect(within(view.header("Delegated")).queryByRole("img", { hidden: true })).toBeNull();
+    expect(
+      within(view.header("Delegated"))
+        .getAllByRole("img", { hidden: true })
+        .map((dot) => dot.getAttribute("aria-label")),
+    ).toEqual(["Needs your input"]);
     expect(view.sessionIds()).toEqual(["mine-a", "mine-b"]);
     view.publish(delegated("other-worker"));
     expect(view.count("Delegated")).toBe("5 delegated, 1 running");

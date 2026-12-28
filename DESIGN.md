@@ -91,7 +91,12 @@ never beside the project icon. The left rail names it only in the tooltip. Paren
 search reveals matching descendants and their ancestors. Unread settled roots come
 first, then read settled and idle roots, then running roots. Sort settled roots
 newest completion first within each group;
-legacy sessions fall back to their last activity time. The permanent global Cake Chat
+legacy sessions fall back to their last activity time. A delegated session that needs
+something says so in place of its last activity time: "Waiting on you" with the amber dot, then
+its place in the merge queue, in the words of the queue button. Without either, the time stays;
+it is the only sign of how long the session has been idle. A row in My Sessions says "Waiting on you"
+only after the session asked a question. A collapsed Delegated group shows the amber dot too.
+The permanent global Cake Chat
 is not a session row. Resolved disclosure, count, and paging belong to each project's archive.
 Only the selected project shows Auto-merge beside the Delegated label, if eligible; the
 switch keeps that place while Delegated is empty. Its

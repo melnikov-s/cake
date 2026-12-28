@@ -45,6 +45,7 @@ export interface NavItemProps extends Omit<HTMLAttributes<HTMLDivElement>, "onCl
     | "aria-controls"
     | "aria-label"
     | "aria-describedby"
+    | "aria-description"
     | "aria-disabled"
     | "tabIndex"
     | "onMouseDown"

@@ -1,0 +1,120 @@
+import { createRoot } from "react-dom/client";
+import { applySnapshot } from "r-state-tree";
+import { StoreProvider } from "r-state-tree/react";
+import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
+import { ConversationNavigator } from "../../src/renderer/components/conversation-navigator";
+import { applyDocumentTheme } from "../../src/renderer/lib/resolved-color-theme";
+import { applyManagedWorktreeCatalogUpdate } from "../../src/renderer/reducers/WorktreeCatalogReducer";
+import { applyWorktreeOperationCatalogUpdate } from "../../src/renderer/reducers/WorktreeOperationReducer";
+import { projectRecord, sessionSummary } from "../../tests/app/renderer/fixtures/catalog-fixtures";
+import { createRendererStoreFixture } from "../../tests/app/renderer/renderer-store-fixture";
+
+/** The real list over real Stores. Only what the backend would send is made up. */
+const path = "/project";
+const minutes = 60_000;
+const now = Date.now();
+const ago = (time: number) => new Date(now - time * minutes).toISOString();
+const rows = [
+  { id: "decision", title: "Retry failed requests", branch: "retry-failed-requests", age: 4 },
+  { id: "blocked", title: "Move drafts between projects", branch: "move-drafts", age: 12 },
+  { id: "queued", title: "Show plan usage in the sidebar", branch: "plan-usage", age: 20 },
+  { id: "checking", title: "Sign in with a passkey", branch: "passkey-sign-in", age: 26 },
+  { id: "working", title: "Remove duplicate Electron tests", branch: "electron-tests", age: 31 },
+  { id: "background", title: "Update vulnerable libraries", branch: "update-libraries", age: 35 },
+  { id: "idle", title: "Investigate a flaky test", branch: "flaky-test", age: 95 },
+];
+const sessions = rows.map(({ id, title, age }) =>
+  Object.assign(
+    sessionSummary({
+      sessionId: id,
+      title,
+      projectPath: path,
+      workingDirectory: `/worktrees/${id}`,
+      purpose: "delegated",
+      createdAt: ago(age),
+      modifiedAt: ago(age),
+      running: id === "working",
+      ...(id === "blocked" ? { recoveryIssue: "Interrupted" } : null),
+      ...(id === "working" ? { workingStartedAt: now - 3 * minutes } : null),
+    }),
+    id === "background" ? { waitingForBackground: true } : null,
+  ),
+);
+const mine = sessionSummary({
+  sessionId: "mine",
+  title: "Plan the March release",
+  projectPath: path,
+  purpose: "user",
+  modifiedAt: ago(50),
+});
+const fixture = createRendererStoreFixture({
+  projects: [
+    {
+      ...projectRecord({ path, name: "Cake" }),
+      todos: {
+        ...emptyProjectTodos(),
+        items: [
+          {
+            id: "00000000-0000-4000-8000-000000000011",
+            title: "Retry failed requests",
+            description: "",
+            status: "",
+            state: "open",
+            revision: 0,
+            needsAttention: true,
+            attentionReason: "Choose how often a failed request is retried",
+            associations: [{ kind: "session", sessionId: "decision", title: "Retry" }],
+          },
+        ],
+      },
+    },
+  ],
+  sessions: [mine, ...sessions],
+});
+applySnapshot(fixture.models.cakeChatCatalog, {
+  loaded: true,
+  sessions: [
+    { sessionId: `project-chat:${"a".repeat(64)}`, title: "Project Chat", projectPath: path },
+  ],
+});
+applyManagedWorktreeCatalogUpdate(fixture.models.worktrees, {
+  _tag: "Snapshot",
+  worktrees: rows.map(({ id, branch, age }) => ({
+    projectPath: path,
+    worktreePath: `/worktrees/${id}`,
+    branch: `agent/${branch}`,
+    baseBranch: "main",
+    createdAt: ago(age),
+    state: "active",
+    contributionStats: { additions: age * 7, deletions: age * 2 },
+  })),
+});
+applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
+  operations: [],
+  autoMergeProjects: [{ projectPath: path, enabled: true, epoch: "one", status: "On" }],
+  mergeQueues: [
+    {
+      projectPaths: [path],
+      sessions: [
+        { sessionId: "checking", inBatch: true },
+        { sessionId: "queued", inBatch: false },
+      ],
+      activity: "checking",
+      startsAt: now + 12.5 * minutes,
+    },
+  ],
+});
+
+const query = new URLSearchParams(location.search);
+applyDocumentTheme(query.get("theme") === "dark" ? "dark" : "light");
+createRoot(document.getElementById("root")!).render(
+  <StoreProvider store={fixture.root}>
+    <aside
+      data-slot="session-waits"
+      className="flex h-[640px] flex-col bg-sidebar text-foreground"
+      style={{ width: Number(query.get("width")) }}
+    >
+      <ConversationNavigator projectPath={query.has("collapsed") ? undefined : path} />
+    </aside>
+  </StoreProvider>,
+);

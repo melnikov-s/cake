@@ -9,8 +9,11 @@ import { StatusDot } from "./ui/status-dot";
 /** Established session activity language, shared by Project Sessions and the coordinator. */
 export function SessionActivityIndicator({
   activity,
+  reason,
 }: {
   activity: SessionActivity | SessionWorkActivity | undefined;
+  /** A more exact tooltip than the activity's own words. */
+  reason?: string;
 }) {
   const status = activity && sessionActivityDotStatus[activity];
   if (!status) return null;
@@ -30,7 +33,7 @@ export function SessionActivityIndicator({
       role="img"
       aria-hidden={undefined}
       aria-label={label}
-      title={label}
+      title={reason ?? label}
     />
   );
 }

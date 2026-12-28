@@ -1,9 +1,11 @@
 import { computed, Store } from "r-state-tree";
 import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
+import { projectTodoCategory, projectTodoSessionIds } from "../../contracts/projects/project-todos";
 import { isActiveSessionActivity } from "../lib/session-activity";
 import type { SessionLabel } from "../../contracts/application/application-data";
 import type { WorktreeOperationCatalog } from "../models/WorktreeOperationCatalog";
 import type { SessionActivity, SessionWorkActivity } from "../lib/session-activity";
+import type { SessionWait } from "../lib/session-wait";
 import type { ProjectCatalogStore } from "./ProjectCatalogStore";
 import type { SessionCatalogStore } from "./SessionCatalogStore";
 import type { SessionRegistryStore } from "./SessionRegistryStore";
@@ -163,6 +165,44 @@ export class SessionMetadataStore extends Store<{
         ids.add(operation.sessionId);
     }
     return ids;
+  }
+
+  /** Why the user is needed, per session that an open to-do of a project links to. */
+  @computed
+  private get todoAttentionReasons() {
+    const reasons = new Map<string, string>();
+    for (const project of this.props.projects.projects)
+      for (const item of project.todos.items) {
+        if (projectTodoCategory(item) !== "attention" || !item.attentionReason) continue;
+        for (const sessionId of projectTodoSessionIds(item))
+          if (!reasons.has(sessionId)) reasons.set(sessionId, item.attentionReason);
+      }
+    return reasons;
+  }
+
+  todoAttentionReason(sessionId: string) {
+    return this.todoAttentionReasons.get(sessionId);
+  }
+
+  /** The session's place in its repository's merge queue. */
+  mergeQueueWait(sessionId: string): Extract<SessionWait, { for: "merge-queue" }> | undefined {
+    const operations = this.props.worktreeOperations;
+    for (const queue of operations?.mergeQueues ?? []) {
+      const member = queue.sessions.find((session) => session.sessionId === sessionId);
+      if (!member) continue;
+      // A batch that cannot go on does none of these; the queue itself says why.
+      if (member.inBatch)
+        return { for: "merge-queue", activity: queue.problem ? undefined : queue.activity };
+      const projectPath = this.projectPath(sessionId);
+      // Projects on one repository share the timer. It is not for one that is paused, which means
+      // that Auto-merge is off, or that has a merge manager.
+      const timed =
+        operations?.autoMergeProjects.some(
+          (project) => project.projectPath === projectPath && project.enabled,
+        ) && !queue.managers?.some((manager) => manager.projectPath === projectPath);
+      return { for: "merge-queue", startsAt: timed ? queue.startsAt : undefined };
+    }
+    return undefined;
   }
 
   /** Latest structured declaration wins; reading a report never consumes readiness. */

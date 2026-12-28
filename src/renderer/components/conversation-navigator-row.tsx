@@ -71,7 +71,11 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
         ? root.sessionMetadataStore.sessionActivity(session.sessionId)
         : node.activity;
   const working = store.effectiveWorking(node, mine);
-  const activity = sessionActivityWithInheritedWorking(ownActivity, working);
+  const wait = session && root.sidebarStore.sessionListStore.sessionWait(session.sessionId);
+  const activity =
+    wait?.for === "user"
+      ? wait.activity
+      : sessionActivityWithInheritedWorking(ownActivity, working);
   const hideRunningSubtitle =
     node.relationship === "home" &&
     rowProjectPath !== undefined &&
@@ -149,6 +153,7 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
             selected={selected}
             resolved={session.resolved}
             activity={activity}
+            wait={wait}
             labels={root.sessionMetadataStore.sessionLabels(session.sessionId)}
             avatarSeed={session.sessionId}
             avatarsEnabled={avatarsEnabled}

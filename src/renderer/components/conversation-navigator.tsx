@@ -113,9 +113,7 @@ export const ConversationNavigator = observer(function ConversationNavigator({
                               : `${count} delegated, ${running} running`
                           }
                           hiddenActivity={
-                            kind === "user" && !expanded
-                              ? list.sessionKindGroupActivity(path, kind)
-                              : undefined
+                            !expanded ? list.sessionKindGroupActivity(path, kind) : undefined
                           }
                           actions={autoMerge && <AutoMergeToggle projectPath={path} />}
                           onToggle={

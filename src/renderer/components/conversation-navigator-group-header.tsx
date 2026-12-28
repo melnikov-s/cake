@@ -46,7 +46,6 @@ export function ConversationNavigatorGroupHeader({
       )}
       {summary ? (
         <span
-          id={descriptionId}
           data-slot="group-count"
           className="min-w-0 text-left text-balance whitespace-normal tabular-nums"
         >
@@ -106,12 +105,13 @@ export function ConversationNavigatorGroupHeader({
           ) : (
             content
           )}
-          {!summary && describedBy && (
+          {describedBy && (
             <span id={descriptionId} hidden>
               {[
-                count === undefined
-                  ? undefined
-                  : `${count} ${count === 1 ? "session" : "sessions"}`,
+                summary ??
+                  (count === undefined
+                    ? undefined
+                    : `${count} ${count === 1 ? "session" : "sessions"}`),
                 activity && sessionActivityLabel(activity),
               ]
                 .filter(Boolean)
