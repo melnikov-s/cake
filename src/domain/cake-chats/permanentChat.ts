@@ -211,6 +211,24 @@ const messageKey = (part: UiPart) =>
   (part.kind === "text" || part.kind === "skill") && part.renderKey
     ? { key: `${part.kind}:${part.renderKey}`, saved: part.entryId !== undefined }
     : undefined;
+/**
+ * Names rows in their order, so that what was attached to a message is named by that message and its
+ * place in it. It has no key of its own, only the start of the message's ID.
+ */
+const messageKeys = () => {
+  let message: { start: string; key: string; saved: boolean } | undefined;
+  return (part: UiPart) => {
+    const own = messageKey(part);
+    if (own) {
+      const start = /^(.+-)(?:text|skill)$/.exec(part.id)?.[1];
+      message = start === undefined ? undefined : { ...own, start };
+      return own;
+    }
+    if (part.kind !== "attachment" && part.kind !== "annotation") return undefined;
+    if (!message || !part.id.startsWith(message.start)) return undefined;
+    return { key: `${message.key}:${part.id.slice(message.start.length)}`, saved: message.saved };
+  };
+};
 const rowKey = (part: UiPart) => messageKey(part)?.key ?? part.id;
 const isAgentRow = (part: UiPart) =>
   part.kind === "tool" ||
@@ -347,8 +365,9 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   /** Names the message that the agent finished last, until it is saved. A session gives it an ID a
    * little later, so each part the session reports is another chance. */
   let unsaved: string | undefined;
-  /** Messages the last snapshot had from the session's file. */
+  /** Messages the last snapshot had from the session's file, and what was attached to them. */
   let savedMessages: ReadonlySet<string> = new Set();
+  const liveKey = messageKeys();
 
   const configuredLimit = () => runtime.cakeChatPreferences?.().contextLimitTokens;
   const now = Clock.currentTimeMillis;
@@ -396,7 +415,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     const rows = withQuietStart(chatRows(received), times);
     const known = new Set(rows.map(({ id }) => id));
     savedMessages = new Set(
-      received.map(messageKey).flatMap((message) => (message?.saved ? [message.key] : [])),
+      received.map(messageKeys()).flatMap((message) => (message?.saved ? [message.key] : [])),
     );
     const whole = base.historyCursor === undefined;
     const from = whole
@@ -602,7 +621,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         unsaved = finished(event.part) ?? unsaved;
         if (unsaved !== undefined) spawn(saveSteps(owner));
         // A snapshot overtakes the session's events, so a live row can come after its saved one.
-        const message = messageKey(event.part);
+        const message = liveKey(event.part);
         if (message && !message.saved && savedMessages.has(message.key)) return;
         for (const part of labelled(reportMessage(event.part))) emit({ ...event, part });
         return;
