@@ -26,9 +26,10 @@ beforeEach(() => {
     .mockImplementation(async (path: string) => (path === "/alias" ? "/canonical" : path));
   native.spawn.mockReset().mockImplementation((shell: string) => {
     let dataListener: ((data: string) => void) | undefined;
+    let exitListener: ((exit: { exitCode: number }) => void) | undefined;
     const process = {
       process: basename(shell),
-      kill: vi.fn(),
+      kill: vi.fn(() => exitListener?.({ exitCode: 0 })),
       write: vi.fn(),
       resize: vi.fn(),
       onData: vi.fn((listener: (data: string) => void) => {
@@ -37,7 +38,9 @@ beforeEach(() => {
       emitData(data: string) {
         dataListener?.(data);
       },
-      onExit: vi.fn(),
+      onExit: vi.fn((listener: (exit: { exitCode: number }) => void) => {
+        exitListener = listener;
+      }),
     };
     processes.push(process);
     return process;

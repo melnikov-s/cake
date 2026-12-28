@@ -81,7 +81,7 @@ export const makeTerminalLive = () =>
               PubSub.publishUnsafe(events, projected);
             }),
         ),
-        (manager) => Effect.sync(() => manager.disposeAll()),
+        (manager) => Effect.promise(() => manager.disposeAll()),
       );
 
       const attempt = <A>(name: string, evaluate: () => A) =>

@@ -13,9 +13,14 @@ interface TerminalProcess {
   process: IPty;
 }
 
+/** How long a shell may take to save its history after a hang-up. */
+const hangUpGraceMs = 1_000;
+
 /** Owns lazy Working Directory-scoped pseudo terminals and guarantees process cleanup. */
 export class TerminalManager {
   private readonly terminals = new Map<string, TerminalProcess>();
+  /** Every shell that has not exited, also after its terminal was closed. */
+  private readonly running = new Map<IPty, Promise<void>>();
 
   constructor(private readonly emit: (event: TerminalManagerEvent) => void) {}
 
@@ -50,7 +55,11 @@ export class TerminalManager {
           data: data.slice(offset, offset + 262_144),
         });
     });
+    const exited = Promise.withResolvers<void>();
+    this.running.set(terminal, exited.promise);
     terminal.onExit(({ exitCode }) => {
+      this.running.delete(terminal);
+      exited.resolve();
       this.terminals.delete(terminalId);
       this.emit({ type: "exit", ownerId, terminalId, exitCode });
     });
@@ -99,9 +108,24 @@ export class TerminalManager {
     }
   }
 
-  disposeAll() {
-    for (const terminal of this.terminals.values()) terminal.process.kill();
+  /**
+   * A shell that still runs its startup files ignores a hang-up. node-pty waits for every shell when
+   * the process ends, so one that stays would keep Cake from quitting.
+   */
+  async disposeAll() {
     this.terminals.clear();
+    for (const shell of this.running.keys()) shell.kill();
+    let grace: NodeJS.Timeout | undefined;
+    await Promise.race([
+      Promise.all(this.running.values()),
+      new Promise((resolve) => {
+        grace = setTimeout(resolve, hangUpGraceMs);
+      }),
+    ]);
+    clearTimeout(grace);
+    // Windows has no signals, and there the first call already ended the shell.
+    if (process.platform !== "win32")
+      for (const shell of this.running.keys()) shell.kill("SIGKILL");
   }
 
   private owned(ownerId: number, terminalId: string) {
