@@ -463,11 +463,13 @@ for (const [delivery, theme] of [
             }
             throw new Error("Selection word missing");
           }, word);
-          // Element-relative, so the word is scrolled into view before the double-click.
-          await target.dblclick({ position: point });
-          await expect
-            .poll(() => page.evaluate(() => window.getSelection()?.toString().trim()))
-            .toBe(word);
+          // Legend List sorts its row elements up to 500ms after a layout change, and moving a row
+          // drops a selection in it. Select again if that happened in between.
+          await expect(async () => {
+            // Element-relative, so the word is scrolled into view before the double-click.
+            await target.dblclick({ position: point });
+            expect(await page.evaluate(() => window.getSelection()?.toString().trim())).toBe(word);
+          }).toPass({ timeout: 10_000 });
         }
         // Collapse unmounts image reads; reopening must resolve in the same source context.
         await firstToggle.click();
