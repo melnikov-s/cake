@@ -5,7 +5,7 @@ import {
 import { EventEmitter } from "node:events";
 import { it } from "@effect/vitest";
 import { Context, Deferred, Effect, Fiber, Layer, Queue, Schema, Stream } from "effect";
-import type { MenuItemConstructorOptions, PopupOptions } from "electron";
+import type { Menu, MenuItemConstructorOptions, PopupOptions } from "electron";
 import { afterEach, describe, expect, vi } from "vitest";
 import {
   cakeRpcSuccessSchemas,
@@ -21,6 +21,7 @@ import { makeElectronLive } from "../../../../src/services/electron/ElectronLive
 const native = vi.hoisted(() => ({
   power: new Map<string, () => void>(),
   template: [] as MenuItemConstructorOptions[],
+  applicationMenu: null as Menu | null,
   destroyed: false,
   windowShows: [] as (boolean | undefined)[],
   activations: [] as string[],
@@ -96,6 +97,15 @@ vi.mock("electron", () => ({
       native.template = template;
       let onClose: PopupOptions["callback"];
       return {
+        getMenuItemById: (id: string) => {
+          const item = template
+            .flatMap((entry) => (Array.isArray(entry.submenu) ? entry.submenu : []))
+            .find((entry) => entry.id === id);
+          // Like Electron, a built item does not accept another accelerator.
+          return item
+            ? Object.defineProperty({}, "accelerator", { value: item.accelerator })
+            : null;
+        },
         popup: (options: PopupOptions) => {
           onClose = options.callback;
           native.popup(options);
@@ -106,7 +116,10 @@ vi.mock("electron", () => ({
         },
       };
     },
-    setApplicationMenu: () => {},
+    setApplicationMenu: (menu: Menu) => {
+      native.applicationMenu = menu;
+    },
+    getApplicationMenu: () => native.applicationMenu,
   },
   nativeImage: { createFromDataURL: native.decodeImage, createFromBuffer: native.menuIcon },
   clipboard: { write: native.writeClipboard, writeText: native.writeText },
@@ -1033,6 +1046,32 @@ describe("ElectronLive client state", () => {
         yield* electron.stop();
         expect(native.power.size).toBe(0);
       }),
+  );
+
+  it.effect("the application menu shows the chosen Cake Chat shortcut", () =>
+    Effect.gen(function* () {
+      // A smoke process never registers system-wide shortcuts.
+      vi.stubEnv("CAKE_ELECTRON_SMOKE", "1");
+      native.destroyed = false;
+      const context = yield* Layer.build(live);
+      const electron = Context.get(context, Electron);
+      yield* electron.start(windowLifecycle);
+      Context.get(context, ClientWorkspaces).associateWorkspace(1, "/project");
+      const owner = electron.windowsForWorkspace("/project")[0]![1];
+      native.fromId.mockReturnValue(owner.webContents);
+      const accelerator = () =>
+        native.applicationMenu?.getMenuItemById("cake-chat-overlay")?.accelerator;
+      expect(accelerator()).toBe("CommandOrControl+`");
+      for (const [shortcut, shown] of [
+        ["Mod+`", "CommandOrControl+`"],
+        ["Mod+Shift+K", "CommandOrControl+Shift+K"],
+        ["", undefined],
+      ] as const) {
+        yield* electron.configureCakeChatOverlay(1, { shortcut, captureSelectedText: true });
+        expect(accelerator()).toBe(shown);
+      }
+      yield* electron.stop();
+    }),
   );
 
   it.effect("native menu and backend publication share one event authority", () =>

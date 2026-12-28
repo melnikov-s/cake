@@ -21,6 +21,7 @@ import { markCakeWindow } from "./cake-windows";
 import { ScreenCaptureWindow } from "./ScreenCaptureWindow";
 import { AppUpdateChecks } from "./AppUpdateChecks";
 import { CakeChatOverlayWindow } from "./CakeChatOverlayWindow";
+import { DEFAULT_CAKE_CHAT_OVERLAY_SHORTCUT } from "../../contracts/desktop/cake-chat-overlay-data";
 import { captureAccelerator } from "../../contracts/desktop/screen-capture-data";
 import type { CakeWindowFocus } from "./cake-chat-overlay-policy";
 import { ACCESSIBILITY_PERMISSION_MESSAGE, readSelectedText, runOsaScript } from "./selected-text";
@@ -487,7 +488,8 @@ const makeElectronService = (
   const onActivate = () => {
     if (!stopped && windows.size === 0) createWindow();
   };
-  const configureApplicationBranding = () => {
+  let overlayMenuAccelerator = captureAccelerator(DEFAULT_CAKE_CHAT_OVERLAY_SHORTCUT);
+  const installApplicationMenu = () => {
     const windowMenuTail: MenuItemConstructorOptions[] =
       process.platform === "darwin"
         ? [{ type: "separator" }, { role: "front" }]
@@ -562,7 +564,7 @@ const makeElectronService = (
             {
               id: "cake-chat-overlay",
               label: "Drop-down Cake Chat",
-              accelerator: "CommandOrControl+`",
+              accelerator: overlayMenuAccelerator || undefined,
               click: (_item, _window, event) => {
                 if (event.triggeredByAccelerator) overlay.invokeLocalShortcut();
                 else overlay.invoke();
@@ -585,6 +587,9 @@ const makeElectronService = (
         },
       ]),
     );
+  };
+  const configureApplicationBranding = () => {
+    installApplicationMenu();
     // Setting the icon takes about 100 ms, and a hidden application shows none.
     if (process.platform === "darwin" && options.application.dock?.isVisible()) {
       const icon = nativeImage.createFromPath(options.cakeIconPath);
@@ -653,8 +658,12 @@ const makeElectronService = (
           try: () => {
             requireRendererConnection(connectionId);
             overlay.configure(settings);
-            const item = Menu.getApplicationMenu()?.getMenuItemById("cake-chat-overlay");
-            if (item) item.accelerator = captureAccelerator(settings.shortcut);
+            const accelerator = captureAccelerator(settings.shortcut);
+            if (accelerator !== overlayMenuAccelerator) {
+              overlayMenuAccelerator = accelerator;
+              // Electron's menu items keep the accelerator they were built with.
+              installApplicationMenu();
+            }
             return {};
           },
           catch: electronError,
