@@ -33,7 +33,7 @@ const decodeReport = Schema.decodeUnknownOption(Schema.Struct({ handleId: Schema
 
 const fail = (message: string) => new ChatMemoryError({ operation: "file", message });
 
-const executing = ({ executingTurnIds }: FilingContext) =>
+export const executing = ({ executingTurnIds }: FilingContext) =>
   executingTurnIds().pipe(
     Effect.mapError((cause) => fail(cause instanceof Error ? cause.message : String(cause))),
   );
@@ -56,13 +56,13 @@ const useAttention =
   "Nothing is shown. If the user should see the result, put it in the to-do's Latest update and set needsAttention with todos.update.";
 
 /**
- * Lets the current background turn show its result. It must belong to what the user discusses now,
- * not to what they discussed at launch. Only their own messages and clicks change that, so a report
- * or its filing cannot.
+ * Lets the current background turn show its result. It must belong to what the user discusses now.
+ * Only their own messages and clicks change that. Cake compared the two when the report arrived,
+ * so what the agent files or links in this turn cannot make another result fit.
  */
 export const showResult = Effect.fn("ChatMemory.showResult")(function* (
   context: FilingContext,
-  todoId: string,
+  subjectId: string,
 ) {
   const { scope } = context;
   // The text of these turns is in the chat already.
@@ -72,18 +72,26 @@ export const showResult = Effect.fn("ChatMemory.showResult")(function* (
   if ((yield* memory.openedTurns(scope.chatId)).some(({ turnId }) => turnIds.includes(turnId)))
     return;
   const current = yield* memory.currentSubject(scope);
-  if (current?.id !== todoId)
-    return yield* fail(`The user is not discussing to-do ${todoId} now. ${useAttention}`);
-  if (!(yield* memory.reportedTodos(scope, turnIds)).includes(todoId))
+  const name = `${isChatTopicId(subjectId) ? "topic" : "to-do"} ${subjectId}`;
+  if (current?.id !== subjectId)
+    return yield* fail(`The user is not discussing ${name} now. ${useAttention}`);
+  const agents = yield* memory.currentReporters(scope.chatId, turnIds);
+  if (!agents.length)
     return yield* fail(
-      `Nothing this turn received is from a session or subagent of to-do ${todoId}. ${useAttention}`,
+      `Nothing this turn received is from work that was started under ${name} or linked to it before the report arrived. ${useAttention}`,
     );
   yield* memory.saveShownTurns(scope, turnIds, yield* Clock.currentTimeMillis);
-  const list = yield* todoScopeOf(current.chatId);
-  if (list !== undefined)
-    yield* projectTodos
-      .settleShownResult(list, todoId)
-      .pipe(Effect.mapError((error) => fail(error.message)));
+  for (const agent of agents) {
+    const sessionId = parseSessionLink(agent)?.sessionId;
+    // A session that was started under a topic can have a to-do of its own.
+    const todo = sessionId ? yield* projectTodos.ofSession(sessionId) : undefined;
+    const target = todo && (yield* todoTarget(scope.chatId, todo.id));
+    const list = target?._tag === "Todo" ? yield* todoScopeOf(target.chatId) : undefined;
+    if (todo && list !== undefined)
+      yield* projectTodos
+        .settleShownResult(list, todo.id)
+        .pipe(Effect.mapError((error) => fail(error.message)));
+  }
 });
 
 const viewOf = Effect.fnUntraced(function* (subject: ChatSubject | undefined, id: string) {

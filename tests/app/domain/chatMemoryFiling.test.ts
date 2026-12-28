@@ -4,15 +4,22 @@ import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import type { ChatMessage } from "../../../src/contracts/cake-chats/chat-memory";
 import type { InternalInput } from "../../../src/contracts/conversations/internal-input";
-import type { StartedWork } from "../../../src/contracts/cake-chats/chat-memory-operations";
+import type {
+  SentWork,
+  StartedWork,
+} from "../../../src/contracts/cake-chats/chat-memory-operations";
 import { CAKE_CHAT_TODO_SCOPE } from "../../../src/contracts/projects/project-todos";
 import { mergeReview } from "../../../src/contracts/worktrees/completion-review";
-import { rememberReceived } from "../../../src/domain/cake-chats/chatAgentMessages";
+import { subagentLink } from "../../../src/contracts/subagents/subagent-reference";
+import { subagentCompletionInput } from "../../../src/contracts/subagents/subagent-report";
+import { rememberReceived, rememberSent } from "../../../src/domain/cake-chats/chatAgentMessages";
 import * as filing from "../../../src/domain/cake-chats/chatMemoryFiling";
 import { savedRows } from "../../../src/domain/cake-chats/chatTranscript";
+import { workerCapture } from "../../../src/domain/project-sessions/sessionMemory";
 import * as todos from "../../../src/domain/projects/projectTodos";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import { ChatMemoryStorage, type ChatScope } from "../../../src/services/storage/ChatMemoryStorage";
+import { researchOrigin } from "../../fixtures/subagent-report";
 import {
   answer,
   ask,
@@ -493,6 +500,202 @@ describe("showing a background result", () => {
         yield* ask(chat, "t1", 10, about(attachments));
         yield* report("r1", 20, "stranger");
         expect(yield* failure(filing.showResult(during(chat, "r1"), attachments))).toContain(
+          "Nothing this turn received",
+        );
+      }),
+    ),
+  );
+
+  const handleId = "10000000-0000-4000-8000-000000000003";
+  /** The user's turn starts work, as the chat's operations record it. */
+  const start = (
+    turnId: string,
+    command: string,
+    input: SentWork["input"],
+    result: SentWork["result"],
+    scope = chat,
+  ) =>
+    Effect.gen(function* () {
+      const context = during(scope, turnId);
+      yield* filing.fileWork(context, { command, input, result });
+      yield* rememberSent(context, { command, input, result, toolCallId: `call-${turnId}` });
+    });
+  const startSubagent = (turnId: string, handle = handleId, scope = chat) =>
+    start(turnId, "subagents.start", { task: "Research" }, { handleId: handle }, scope);
+  /** A finished subagent. Cake saves what a Project Chat's worker said before it reports. */
+  const subagentReport = Effect.fnUntraced(function* (
+    turnId: string,
+    at: number,
+    { handle = handleId, scope = chat }: { handle?: string; scope?: ChatScope } = {},
+  ) {
+    const parent = scope.sideChatId ?? scope.chatId;
+    const worker = yield* workerCapture(parent, undefined, handle, "Research");
+    yield* (
+      worker?.capture({
+        integration: "pi",
+        entries: [{ id: turnId, role: "assistant", text: "Found it", timestamp: at - 1 }],
+      }) ?? Effect.void
+    );
+    const { text, internal } = subagentCompletionInput(
+      {
+        ...researchOrigin,
+        handleId: handle,
+        projectPath: project,
+        streaming: false,
+        reportRef: subagentLink(parent, handle, turnId),
+        parts: [{ id: "p", kind: "text", role: "assistant", text: "Found it", status: "complete" }],
+      },
+      turnId,
+    );
+    const input = { turnId, text, internal };
+    const subject = yield* filing.reportedTodo(scope, input);
+    if (subject) yield* (yield* ChatMemoryStorage).placeTurn(scope, { id: turnId, at }, subject);
+    yield* rememberReceived(scope, "session", input, at);
+  });
+
+  it.effect("shows a subagent's result on the current topic", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        for (const [scope, topic] of [
+          [chat, "codex"],
+          [cakeChat, "global"],
+        ] as const) {
+          yield* ask(scope, "t1", 10, { subject: topicNamed(topic) });
+          yield* startSubagent("t1", handleId, scope);
+          yield* subagentReport("r1", 20, { scope });
+          yield* filing.showResult(during(scope, "r1"), `topic-${topic}`);
+        }
+      }),
+    ),
+  );
+
+  it.effect("shows a delegated session's result on the current topic", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        const { attachments } = yield* twoSubjects;
+        yield* ask(chat, "t1", 10, { subject: topicNamed("codex") });
+        yield* start("t1", "sessions.send", { text: "Look" }, { target: { sessionId: "helper" } });
+        yield* report("r1", 20, "helper");
+        yield* filing.showResult(during(chat, "r1"), "topic-codex");
+
+        // A new session has a to-do of its own, and the agent put the message back into the topic.
+        yield* start(
+          "t1",
+          "sessions.create",
+          { initialPrompt: "Check" },
+          { sessionId: "attachments-worker" },
+        );
+        expect((yield* (yield* ChatMemoryStorage).currentSubject(chat))?.id).toBe(attachments);
+        yield* filing.setSubject(during(chat, "t1"), { newTopic: "Codex" });
+        const topic = (yield* (yield* ChatMemoryStorage).currentSubject(chat))?.id;
+        assert.ok(topic);
+        const plan = todos.planDelegatedReviews((yield* ApplicationState).snapshot())({
+          sessionId: "attachments-worker",
+          id: "delegated-completion:r2",
+          reason: mergeReview.disabled,
+          settledAt: null,
+        });
+        assert.ok(plan);
+        yield* todos.reviewDelegatedResult(plan, Effect.succeed("review"));
+        yield* report("r2", 30, "attachments-worker");
+        yield* filing.showResult(during(chat, "r2"), topic);
+        expect((yield* todos.read(project, attachments)).needsAttention).toBe(false);
+      }),
+    ),
+  );
+
+  it.effect("shows a result whose topic becomes a to-do only when it arrives", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        yield* ask(chat, "t1", 10, { subject: topicNamed("codex") });
+        yield* startSubagent("t1");
+        yield* answer(chat, "t1", 11);
+        yield* subagentReport("r1", 20);
+        const now = during(chat, "r1");
+        const { todoId } = yield* filing.promoteTopic(now, {
+          topicId: "topic-codex",
+          title: "Codex integration",
+        });
+        const { revision } = yield* todos.read(project, todoId);
+        yield* todos.update(project, {
+          id: todoId,
+          expectedRevision: revision,
+          associations: [
+            { kind: "subagent", parentSessionId: chat.chatId, handleId, title: "Research" },
+          ],
+        });
+        yield* filing.showResult(now, todoId);
+        // Work that this turn starts is still about what the user asked.
+        const next = "10000000-0000-4000-8000-000000000004";
+        yield* startSubagent("r1", next);
+        yield* subagentReport("r2", 30, { handle: next });
+        yield* filing.showResult(during(chat, "r2"), todoId);
+      }),
+    ),
+  );
+
+  it.effect("shows the result of a subagent that got its to-do at launch", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        const { about } = yield* twoSubjects;
+        const { id } = yield* todos.create(project, {
+          title: "Codex integration",
+          description: "",
+          associations: [
+            { kind: "subagent", parentSessionId: chat.chatId, handleId, title: "Research" },
+          ],
+        });
+        yield* ask(chat, "t1", 10, about(id));
+        yield* subagentReport("r1", 20);
+        yield* filing.showResult(during(chat, "r1"), id);
+      }),
+    ),
+  );
+
+  it.effect("refuses a result after the user moved on, whatever the agent files", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        const { attachments, about } = yield* twoSubjects;
+        const memory = yield* ChatMemoryStorage;
+        yield* ask(chat, "t1", 10, { subject: topicNamed("codex") });
+        yield* startSubagent("t1");
+        yield* ask(chat, "t2", 20, { subject: topicNamed("holidays") });
+        yield* subagentReport("r1", 30);
+        const first = during(chat, "r1");
+        expect(yield* failure(filing.showResult(first, "topic-codex"))).toContain("not discussing");
+        expect(yield* failure(filing.showResult(first, "topic-holidays"))).toContain(
+          "Nothing this turn received",
+        );
+
+        yield* ask(chat, "t3", 40, about(attachments));
+        yield* subagentReport("r2", 50);
+        const second = during(chat, "r2");
+        yield* todos.update(project, {
+          id: attachments,
+          expectedRevision: (yield* todos.read(project, attachments)).revision,
+          associations: [
+            { kind: "subagent", parentSessionId: chat.chatId, handleId, title: "Research" },
+          ],
+        });
+        yield* filing.setSubject(second, { todoId: attachments });
+        yield* filing.promoteTopic(second, { topicId: "topic-codex", todoId: attachments });
+        expect(yield* failure(filing.showResult(second, attachments))).toContain(
+          "Nothing this turn received",
+        );
+        expect((yield* memory.currentSubject(chat))?.id).toBe(attachments);
+      }),
+    ),
+  );
+
+  it.effect("keeps work that a side chat started out of the main chat", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        yield* ask(chat, "t1", 10, { subject: topicNamed("codex") });
+        yield* ask(sideChat, "s1", 11);
+        const sent = { target: { sessionId: "helper" } };
+        yield* start("s1", "sessions.send", { text: "Look" }, sent, sideChat);
+        yield* report("r1", 20, "helper");
+        expect(yield* failure(filing.showResult(during(chat, "r1"), "topic-codex"))).toContain(
           "Nothing this turn received",
         );
       }),

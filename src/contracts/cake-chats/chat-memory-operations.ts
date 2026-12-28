@@ -62,6 +62,11 @@ export const MemorySetSubject = Schema.Struct({
 }).check(exactlyOne("todoId", "topicId", "newTopic"));
 export interface MemorySetSubject extends Schema.Schema.Type<typeof MemorySetSubject> {}
 
+export const ShowResult = Schema.Struct({
+  todoId: Schema.optionalKey(todoId),
+  topicId: Schema.optionalKey(ChatTopicId),
+}).check(exactlyOne("todoId", "topicId"));
+
 export const MemoryRenameTopic = Schema.Struct({ topicId: ChatTopicId, title: topicTitle });
 export interface MemoryRenameTopic extends Schema.Schema.Type<typeof MemoryRenameTopic> {}
 
@@ -476,6 +481,6 @@ export interface ChatMemoryControl extends SessionMemoryControl {
   /** Saves what the agent said to another agent. Never fails the work, nor stops with it. */
   recordSent(work: SentWork): Promise<void>;
   /** Shows the rest of the current background turn in the chat. Fails if its result does not
-   * belong to the to-do that the user discusses now. */
-  showResult(todoId: string, signal: AbortSignal): Promise<void>;
+   * belong to the to-do or topic that the user discusses now. */
+  showResult(subjectId: string, signal: AbortSignal): Promise<void>;
 }

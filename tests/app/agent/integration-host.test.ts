@@ -635,6 +635,8 @@ it.effect("marks the row from which a permanent chat shows a background result",
       await expect(cake.call(show(otherTodo), { callId: "refused" })).rejects.toThrow(
         "not discussing",
       );
+      const topic = { command: "messages.show-result", input: { topicId: "topic-other" } };
+      await expect(cake.call(topic, { callId: "topic" })).rejects.toThrow("not discussing");
       expect(saved).toEqual([]);
       expect((await cake.call(show(currentTodo), { callId: "row-1" })).value).toEqual({
         shown: true,

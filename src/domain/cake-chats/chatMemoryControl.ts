@@ -67,7 +67,7 @@ export function makeChatMemoryControl({
     currentTodoFor: (workspacePath, signal) =>
       run(filing.currentTodoFor(context(), workspacePath), { signal }),
     fileWork: (work, signal) => run(filing.fileWork(context(), work), { signal }),
-    showResult: (todoId, signal) => run(filing.showResult(context(), todoId), { signal }),
+    showResult: (subjectId, signal) => run(filing.showResult(context(), subjectId), { signal }),
     recordSent: (work) =>
       run(rememberSent(context(), work), { signal: new AbortController().signal }),
   };

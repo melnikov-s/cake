@@ -216,9 +216,23 @@ export class ChatMemoryStorage extends Context.Service<
     readonly backgroundTurns: (chatId: string) => Result<ReadonlyMap<string, BackgroundTurn>>;
     /** Whether a turn showed what this agent sent since then. */
     readonly wasShown: (agent: string, since: number) => Result<boolean>;
-    /** The to-dos of the agents whose messages these turns brought. */
-    readonly reportedTodos: (
-      scope: ChatScope,
+    /** Remembers which of the user's turns these agents work for. Work that a background turn
+     * starts is for the turn that its report was about, if the user still discussed that. */
+    readonly saveStartedWork: (
+      chatId: string,
+      turnIds: readonly string[],
+      agents: readonly string[],
+    ) => Result<void>;
+    /** Remembers which of these reports are about what the user discusses now: their agent was
+     * started there, or works for that to-do. Call when they arrive, before the agent files them. */
+    readonly saveCurrentReports: (
+      chatId: string,
+      turnId: string,
+      reports: readonly { readonly agent: string; readonly todoId?: string }[],
+    ) => Result<void>;
+    /** The agents of those reports, unless the user has gone on to another subject. */
+    readonly currentReporters: (
+      chatId: string,
       turnIds: readonly string[],
     ) => Result<readonly string[]>;
     /** Messages in a session that were nothing but a subagent's report, each with its turn. */
@@ -361,7 +375,7 @@ export class ChatMemoryStorage extends Context.Service<
 >()("cake/services/storage/ChatMemoryStorage") {}
 
 export const CHAT_MEMORY_DATABASE = "chat-memory.sqlite";
-const version = 8;
+const version = 9;
 const topicMovesSchema = `CREATE TABLE IF NOT EXISTS pending_topic_moves(
   topic TEXT PRIMARY KEY, chat TEXT NOT NULL, todo TEXT NOT NULL
 ) STRICT;
@@ -376,6 +390,15 @@ const openedTodoSchema = "ALTER TABLE turn_subjects ADD COLUMN opened_todo TEXT;
 const shownTurnsSchema = `CREATE TABLE IF NOT EXISTS shown_turns (
   chat_id TEXT NOT NULL, turn_id TEXT NOT NULL, created_at INTEGER NOT NULL,
   PRIMARY KEY (chat_id, turn_id)
+) STRICT;`;
+/** Version 9 added these. They name turns and not subjects, so that filing a turn moves its work. */
+const reportedWorkSchema = `CREATE TABLE IF NOT EXISTS started_work (
+  chat_id TEXT NOT NULL, agent TEXT NOT NULL, user_turn_id TEXT NOT NULL,
+  PRIMARY KEY (chat_id, agent)
+) STRICT;
+CREATE TABLE IF NOT EXISTS current_reports (
+  chat_id TEXT NOT NULL, turn_id TEXT NOT NULL, agent TEXT NOT NULL, user_turn_id TEXT NOT NULL,
+  PRIMARY KEY (chat_id, turn_id, agent)
 ) STRICT;`;
 /** Version 2 added these. Nothing that version 1 saved changes. */
 const agentMessageSchema = `
@@ -468,7 +491,7 @@ function openDatabase(path: string) {
     if (saved < version)
       db.exec(
         `BEGIN IMMEDIATE; ${saved === 0 ? schema : ""} ${saved < 2 ? agentMessageSchema : ""}
-         ${saved < 3 ? openedTodoSchema : ""} ${projectMemorySchema} ${topicMovesSchema} ${shownTurnsSchema} PRAGMA user_version = ${version}; COMMIT;`,
+         ${saved < 3 ? openedTodoSchema : ""} ${projectMemorySchema} ${topicMovesSchema} ${shownTurnsSchema} ${reportedWorkSchema} PRAGMA user_version = ${version}; COMMIT;`,
       );
     return db;
   } catch (error) {
@@ -701,12 +724,11 @@ function makeOperations(db: DatabaseSync) {
            AND NOT EXISTS (SELECT 1 FROM retired_todos WHERE replacement=subjects.id)`,
       )
       .run();
-  /** The subject of the user's newest turn. They can start one without a message, by opening a
-   * to-do. */
-  const newestTurnSubject = (scope: ChatScope) => {
+  /** The user's newest turn. They can start one without a message, by opening a to-do. */
+  const newestTurn = (scope: ChatScope) => {
     const row = db
       .prepare(
-        `SELECT subject_id AS id FROM messages m WHERE chat_id = ? AND side_chat_id IS ?
+        `SELECT subject_id AS id, turn_id FROM messages m WHERE chat_id = ? AND side_chat_id IS ?
            AND merged_at IS NULL
            AND (role = 'user' OR EXISTS (
              SELECT 1 FROM turn_subjects opened WHERE opened.chat_id = m.chat_id
@@ -714,10 +736,10 @@ function makeOperations(db: DatabaseSync) {
          ORDER BY created_at DESC, id DESC LIMIT 1`,
       )
       .get(...inScope(scope));
-    return decodeId(row)?.id;
+    return row && { subjectId: String(row.id), turnId: row.turn_id };
   };
   const currentId = (scope: ChatScope) =>
-    newestTurnSubject(scope) ?? newestTurnSubject({ chatId: scope.chatId });
+    (newestTurn(scope) ?? newestTurn({ chatId: scope.chatId }))?.subjectId;
   /** Where the rest of the turn is, if it has a subject yet. */
   const turnSubject = (scope: ChatScope, turnId: string | undefined) => {
     const { chatId } = scope;
@@ -1018,14 +1040,53 @@ function makeOperations(db: DatabaseSync) {
            WHERE m.agent = ? AND m.direction = 'received' AND m.created_at >= ? LIMIT 1`,
         )
         .get(agent, since) !== undefined,
-    reportedTodos: (scope: ChatScope, turnIds: readonly string[]) =>
-      all(
-        `SELECT DISTINCT subject_id AS id FROM agent_messages
-         WHERE chat_id = ? AND side_chat_id IS ? AND direction = 'received' AND follows_turn = 0
-           AND turn_id IN (SELECT value FROM json_each(?))`,
-        ...inScope(scope),
+    saveStartedWork(chatId: string, turnIds: readonly string[], agents: readonly string[]) {
+      const among = "chat_id = ? AND turn_id IN (SELECT value FROM json_each(?))";
+      const first = (sql: string) => db.prepare(sql).get(chatId, JSON.stringify(turnIds));
+      const turn =
+        first(`SELECT turn_id AS id FROM messages WHERE ${among} AND side_chat_id IS NULL
+          AND role = 'user' ORDER BY created_at DESC, id DESC LIMIT 1`) ??
+        first(`SELECT turn_id AS id FROM turn_subjects WHERE ${among} AND opened = 1 LIMIT 1`) ??
+        first(`SELECT user_turn_id AS id FROM current_reports WHERE ${among} LIMIT 1`);
+      if (!turn) return;
+      db.prepare(
+        `INSERT INTO started_work SELECT ?, value, ? FROM json_each(?) WHERE true
+         ON CONFLICT(chat_id, agent) DO UPDATE SET user_turn_id = excluded.user_turn_id`,
+      ).run(chatId, String(turn.id), JSON.stringify(agents));
+    },
+    saveCurrentReports: (
+      chatId: string,
+      turnId: string,
+      reports: Parameters<ChatMemoryStorage["Service"]["saveCurrentReports"]>[2],
+    ) =>
+      transaction(() => {
+        const newest = newestTurn({ chatId });
+        if (!newest?.turnId) return;
+        for (const { agent, todoId } of reports) {
+          const work = db
+            .prepare("SELECT user_turn_id AS id FROM started_work WHERE chat_id = ? AND agent = ?")
+            .get(chatId, agent);
+          const startedUnder = work && turnSubject({ chatId }, String(work.id));
+          if (todoId !== newest.subjectId && startedUnder !== newest.subjectId) continue;
+          db.prepare("INSERT INTO current_reports VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING").run(
+            chatId,
+            turnId,
+            agent,
+            String(newest.turnId),
+          );
+        }
+      }),
+    currentReporters(chatId: string, turnIds: readonly string[]) {
+      const current = currentId({ chatId });
+      return all(
+        `SELECT agent, user_turn_id FROM current_reports
+         WHERE chat_id = ? AND turn_id IN (SELECT value FROM json_each(?))`,
+        chatId,
         JSON.stringify(turnIds),
-      ).map((row) => String(row.id)),
+      ).flatMap((row) =>
+        turnSubject({ chatId }, String(row.user_turn_id)) === current ? [String(row.agent)] : [],
+      );
+    },
     openedTurns: (chatId: string): readonly OpenedTurn[] =>
       all(
         `SELECT t.turn_id AS turnId, t.opened_todo AS opened,
@@ -1604,7 +1665,9 @@ export const makeChatMemoryStorageLive = (
         saveShownTurns: effect("saveShownTurns"),
         backgroundTurns: effect("backgroundTurns"),
         wasShown: effect("wasShown"),
-        reportedTodos: effect("reportedTodos"),
+        saveStartedWork: effect("saveStartedWork"),
+        saveCurrentReports: effect("saveCurrentReports"),
+        currentReporters: effect("currentReporters"),
         subagentReports: effect("subagentReports"),
         file: (scope, turnIds, subject) =>
           writing(effect("file")(scope, turnIds, subject), () => [scope.chatId]),

@@ -30,7 +30,7 @@ import { isEmptySubagentReport, subagentReport } from "../../contracts/subagents
 import { ChatMemoryStorage, type ChatScope } from "../../services/storage/ChatMemoryStorage";
 import * as projectTodos from "../projects/projectTodos";
 import { currentTarget, todoTarget } from "./chatMemory";
-import { answeredTurn, type FilingContext } from "./chatMemoryFiling";
+import { answeredTurn, executing, type FilingContext } from "./chatMemoryFiling";
 
 type Communication = Pick<
   AgentMessageSave,
@@ -170,16 +170,15 @@ const isText = Schema.is(Schema.NonEmptyString);
 const sentMessages = (address: string, work: SentWork): readonly Communication[] =>
   delivered(address, work).filter(({ agent }) => agent !== sessionLink(address));
 
+/** A project worker supplies the native input ID and a deep link to the assignment. */
+const workerSaves = (address: string, { command }: SentWork) =>
+  isProjectChatSessionId(address) &&
+  (command === "subagents.start" ||
+    command === "subagents.follow-up" ||
+    command === "sessions.fork");
+
 function delivered(address: string, work: SentWork): readonly Communication[] {
   const { command, input, toolCallId, assistantEntryId } = work;
-  // A project worker supplies the native input ID and a deep link to the assignment.
-  if (
-    isProjectChatSessionId(address) &&
-    (command === "subagents.start" ||
-      command === "subagents.follow-up" ||
-      command === "sessions.fork")
-  )
-    return [];
   const receipt = Option.getOrUndefined(decodeReceipt(work.result));
   const text = input[sentTextField(command) ?? ""];
   if (!receipt || receipt.ok === false || !isText(text)) return [];
@@ -268,43 +267,48 @@ const save = Effect.fn("ChatMemory.saveAgentMessages")(function* (
   if (!messages.length) return;
   const memory = yield* ChatMemoryStorage;
   const otherwise = yield* currentTarget(scope);
-  yield* memory.saveAgentMessages(
-    yield* Effect.forEach(
-      messages,
-      Effect.fnUntraced(function* (message) {
-        const worker = parseSubagentLink(message.agent);
-        const sessionId = parseSessionLink(message.agent)?.sessionId;
-        const todo = worker
-          ? yield* projectTodos.ofSubagent(worker.parentSessionId, worker.handleId)
-          : sessionId
-            ? yield* projectTodos.ofSession(sessionId)
-            : undefined;
-        const target = todo && (yield* todoTarget(scope.chatId, todo.id));
-        const linked = todo?.associations.find((link) =>
-          link.kind === "session"
-            ? link.sessionId === sessionId
-            : link.kind === "subagent" && link.handleId === worker?.handleId,
-        )?.title;
-        const known = isGenericTitle(message.agentTitle)
-          ? yield* memory.agentTitle(scope.chatId, message.agent)
-          : message.agentTitle;
-        const agentTitle =
-          known && !isGenericTitle(known)
-            ? known
-            : (linked ?? (message.agentTitle || (worker ? "Subagent" : `Session ${sessionId}`)));
-        return {
-          ...scope,
-          ...carried,
-          ...message,
-          agentTitle,
-          direction,
-          createdAt,
-          ...(target ? { todo: target } : null),
-          otherwise,
-        } satisfies AgentMessageSave;
-      }),
-    ),
+  const saved = yield* Effect.forEach(
+    messages,
+    Effect.fnUntraced(function* (message) {
+      const worker = parseSubagentLink(message.agent);
+      const sessionId = parseSessionLink(message.agent)?.sessionId;
+      const todo = worker
+        ? yield* projectTodos.ofSubagent(worker.parentSessionId, worker.handleId)
+        : sessionId
+          ? yield* projectTodos.ofSession(sessionId)
+          : undefined;
+      const target = todo && (yield* todoTarget(scope.chatId, todo.id));
+      const linked = todo?.associations.find((link) =>
+        link.kind === "session"
+          ? link.sessionId === sessionId
+          : link.kind === "subagent" && link.handleId === worker?.handleId,
+      )?.title;
+      const known = isGenericTitle(message.agentTitle)
+        ? yield* memory.agentTitle(scope.chatId, message.agent)
+        : message.agentTitle;
+      const agentTitle =
+        known && !isGenericTitle(known)
+          ? known
+          : (linked ?? (message.agentTitle || (worker ? "Subagent" : `Session ${sessionId}`)));
+      return {
+        ...scope,
+        ...carried,
+        ...message,
+        agentTitle,
+        direction,
+        createdAt,
+        ...(target ? { todo: target } : null),
+        otherwise,
+      } satisfies AgentMessageSave;
+    }),
   );
+  yield* memory.saveAgentMessages(saved);
+  if (direction === "received" && carried.turnId && !scope.sideChatId)
+    yield* memory.saveCurrentReports(
+      scope.chatId,
+      carried.turnId,
+      saved.map(({ agent, todo }) => ({ agent, ...(todo ? { todoId: todo.id } : null) })),
+    );
 });
 
 /** Memory is not what the chat waits for, so a message that cannot be saved stops nothing. */
@@ -341,7 +345,15 @@ export const rememberSent = Effect.fn("ChatMemory.rememberSent")(function* (
   const lookup = waitedLookup(address, work);
   const messages = lookup ? [lookup.question] : sentMessages(address, work);
   if (!messages.length) return;
-  const source = (yield* (yield* ChatMemoryStorage).sources(scope)).at(-1);
+  const memory = yield* ChatMemoryStorage;
+  if (!lookup && !scope.sideChatId)
+    yield* memory.saveStartedWork(
+      scope.chatId,
+      yield* executing(context),
+      messages.map(({ agent }) => agent),
+    );
+  if (!lookup && workerSaves(address, work)) return;
+  const source = (yield* memory.sources(scope)).at(-1);
   if (!source) return;
   const turnId = yield* answeredTurn(context);
   const carried = { ...(turnId ? { turnId } : null), sourceSessionId: source.sessionId };

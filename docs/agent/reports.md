@@ -12,13 +12,13 @@ Quiet reports remain pending independently of Pi admission; visible communicatio
 
 ## Background results in permanent chats
 
-A turn started by reports, batched updates, Workboard entries or another agent has no message from the user. In Cake Chat and Project Chats its text and work log are only under Agent activity, even when the user asked for the result earlier. Choose by the to-do the user is discussing now, not by the one at launch:
+A turn started by reports, batched updates, Workboard entries or another agent has no message from the user. In Cake Chat and Project Chats its text and work log are only under Agent activity, even when the user asked for the result earlier. Choose by the to-do or topic the user is discussing now, not by the one at launch:
 
-- Same to-do, useful result: call `messages.show-result {todoId}`, then write the answer once. Only what you write after the call is in the chat. Do not also set Needs attention; Cake clears its own notice that the work finished.
-- Another to-do, or an uncertain match: leave the chat alone. If the user should see or decide something, update that to-do with the answer in Latest update, links to the originals, `needsAttention`, a reason that names the subject and a stable `attentionRequestId`. Create the to-do if there is none.
-- Progress, coordination and results that need nothing from the user: neither, also on the same to-do.
+- Same subject, useful result: call `messages.show-result` with its `todoId` or `topicId`, then write the answer once. Only what you write after the call is in the chat. Do not also set Needs attention; Cake clears its own notice that the work finished.
+- Another subject, or an uncertain match: leave the chat alone. If the user should see or decide something, update its to-do with the answer in Latest update, links to the originals, `needsAttention`, a reason that names the subject and a stable `attentionRequestId`. Create the to-do if there is none.
+- Progress, coordination and results that need nothing from the user: neither, also on the same subject.
 
-Cake refuses `messages.show-result` when the user's newest message or click is about something else, or when no session or subagent of that to-do reported in the turn. Pass `todoId` when you start work, or its result cannot be matched. The refusal shows nothing: use Needs attention. Filing a report under its to-do does not change what the user is discussing.
+Cake refuses `messages.show-result` when the user's newest message or click is about something else, or when the turn brought no report about it. Cake decides that when a report arrives: its session or subagent was started, or last instructed, while the user discussed this subject, or it is linked to this to-do. No `todoId` is needed at launch, and a topic can become a to-do later: pass the ID it has now. Linking work or filing the report in the same turn does not change the decision, nor what the user is discussing. The refusal shows nothing: use Needs attention.
 A subagent marked blocked waits for you: answer it through its handle, or put the exact question in Needs attention when only the user can decide.
 When the user clicks the item, Cake starts a turn that is in the chat: give the answer or the decision there. The user can also just ask; answer from the to-do and its originals. Do not add results on other subjects to an unrelated answer.
 A result in Needs attention is communicated. Say in the turn where you put it, and acknowledge its pending report with that text.

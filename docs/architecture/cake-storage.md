@@ -127,6 +127,8 @@ another session's baseline.
 | `agent_messages`                                     | What the chat's agent and other agents said to each other, with a link to the original       |
 | `subjects`                                           | Topics with their titles, and the IDs of to-dos. To-dos stay in their own storage            |
 | `shown_turns`                                        | Background turns that showed a result with `messages.show-result`, and since when            |
+| `started_work`                                       | The user's turn that a session or subagent works for, in the main chat only                  |
+| `current_reports`                                    | Reports that were about what the user discussed when they arrived, with the user's turn      |
 | `turn_subjects`                                      | Where a turn was filed before it had messages, and what the user opened to start it          |
 | `sources`                                            | The ordinary sessions each chat or side chat ran on, their integration, and why started      |
 | `notes`                                              | What happened outside the main chat, for its agent and its transcript                        |
@@ -204,6 +206,10 @@ saved pages. Recovery never starts an agent to read history.
 - One communication has one `key`: its message ID, which a report has both alone and in a digest.
   A record goes under the to-do of the other session or subagent (`follows_turn = 0`), else it
   stays with its turn.
+- `messages.show-result` accepts a turn only if `current_reports` has it and the user still
+  discusses the subject of that `user_turn_id`. Cake decides when the report arrives, before the
+  agent can file or link anything. Both tables name turns, so work follows when its turn is filed
+  elsewhere or its topic becomes a to-do.
 - A report is saved in full, also when its session has files the user attached. `missing: withheld`
   marks older rows, from when Cake left that text out. Sender, time and link are kept, and `ref`
   still opens the original.

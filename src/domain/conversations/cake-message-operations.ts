@@ -11,8 +11,10 @@ import {
 } from "../../contracts/conversations/message-reference";
 import type { CakeOperationDefinition } from "../../contracts/agent/cake-operation";
 import { showResultCommand } from "../../contracts/conversations/show-result";
-import type { ChatMemoryControl } from "../../contracts/cake-chats/chat-memory-operations";
-import { ProjectTodo } from "../../contracts/projects/project-todos";
+import {
+  ShowResult,
+  type ChatMemoryControl,
+} from "../../contracts/cake-chats/chat-memory-operations";
 
 /** Shared by Project Sessions and Cake Chat; composition supplies the trusted controls. */
 export function createMessageOperations(
@@ -107,27 +109,31 @@ export function createMessageOperations(
   ];
 }
 
-const ShowResultInput = Schema.Struct({ todoId: ProjectTodo.fields.id });
-
 /** For permanent chats, where turns that agents start stay out of the conversation. */
 export const createShowResultOperation = (
   memory: Pick<ChatMemoryControl, "showResult">,
 ): CakeOperationDefinition => ({
   command: showResultCommand,
   topic: "messages",
-  summary: "Show a background result on the to-do the user discusses now",
+  summary: "Show a background result on what the user discusses now",
   guidance: [
-    "A turn without a user message stays under Agent activity. When such a turn brings a useful result for the to-do the user is discussing now, call this once and then write the answer: only text after the call is in the chat.",
-    "Cake accepts it only if a session or subagent of that to-do reported in this turn and the user's newest message or click is about the same to-do. If it refuses, the result belongs in Needs attention.",
+    "A turn without a user message stays under Agent activity. When such a turn brings a useful result for the to-do or topic the user is discussing now, call this once with its ID and then write the answer: only text after the call is in the chat.",
+    "Cake accepts it only if this turn brought a report about what the user's newest message or click is about: from work started under that to-do or topic, or linked to the to-do before the report arrived. A topic that you promote in this turn has the to-do's ID. If Cake refuses, the result belongs in Needs attention.",
     "Not for progress, coordination or a result that needs nothing from the user. In a turn with a user message you do not need it.",
   ],
-  inputSchema: ShowResultInput,
-  examples: [{ input: { todoId: "10000000-0000-4000-8000-000000000001" } }],
+  inputSchema: ShowResult,
+  examples: [
+    { input: { todoId: "10000000-0000-4000-8000-000000000001" } },
+    { input: { topicId: "topic-3f9a2c71b0de" } },
+  ],
   result: "shown: true. Write the answer next.",
   async execute(input, { signal, withoutRow }) {
     if (withoutRow)
       throw new Error("Cake could not find this call in the conversation, so it cannot show it.");
-    await memory.showResult(Schema.decodeUnknownSync(ShowResultInput)(input).todoId, signal);
+    const { todoId, topicId } = Schema.decodeUnknownSync(ShowResult)(input);
+    const subjectId = todoId ?? topicId;
+    if (!subjectId) throw new Error("Pass todoId or topicId");
+    await memory.showResult(subjectId, signal);
     return { shown: true };
   },
 });
