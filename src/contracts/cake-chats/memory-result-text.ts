@@ -70,7 +70,7 @@ export const indented = (text: string) => text.replace(/^/gm, "  ");
 function messageLines(message: MemoryMessage | MemoryAgentMessage, alone: boolean) {
   const { turnId, ref, text, totalChars } = message;
   const agent = message.role === "agent" ? message : undefined;
-  const attached = message.role === "agent" ? undefined : message.attached;
+  const said = message.role === "agent" ? undefined : message;
   const link = alone ? (agent?.from ?? agent?.to)?.link : undefined;
   return [
     [
@@ -80,10 +80,12 @@ function messageLines(message: MemoryMessage | MemoryAgentMessage, alone: boolea
       ...(ref && (alone || agent?.missing) ? [`ref ${ref}`] : []),
       ...(alone && "sessionId" in message ? [`session ${message.sessionId ?? ""}`] : []),
       ...(agent?.missing ? [`missing: ${agent.missing}`] : []),
+      ...(said?.corrected ? ["dictation corrected"] : []),
       ...(totalChars === undefined ? [] : [`cut, ${totalChars} characters in all`]),
     ].join(", "),
     ...(text ? [indented(text)] : []),
-    ...(attached ? ["attached:", indented(attached)] : []),
+    ...(said?.attached ? ["attached:", indented(said.attached)] : []),
+    ...(said?.original ? ["original, before dictation cleanup:", indented(said.original)] : []),
     ...(agent?.answer
       ? [
           `your answer ${agent.answer.id}${agent.answer.totalChars === undefined ? "" : `, cut, ${agent.answer.totalChars} characters in all`}:`,

@@ -1,6 +1,7 @@
 import { widgetItemPart } from "../../utils/widget-item-parts";
 import { Store, batch, computed, observable } from "r-state-tree";
 import type { Attachment, UiPart } from "../../contracts/conversations/session-contract";
+import { restoreOriginal, type OriginalInput } from "../../contracts/conversations/original-input";
 
 interface PendingUserMessage {
   /** Also the sender's client id, which admission adopts as the stored input's turn id. */
@@ -16,6 +17,7 @@ interface PendingUserMessage {
   replacingEntryId?: string;
   text: string;
   attachments: Attachment[];
+  original?: OriginalInput;
   parts: UiPart[];
 }
 
@@ -157,73 +159,9 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
     options?: Pick<PendingUserMessage, "preparation" | "resumeQueue">,
     selectedTodoId?: string | null,
   ) {
-    const attachmentParts = attachments.flatMap((attachment, index): UiPart[] => {
-      if (attachment.kind === "text" || attachment.kind === "input" || attachment.kind === "file")
-        return [
-          {
-            id: `optimistic-user-${id}-attachment-${index}`,
-            kind: "attachment",
-            name: attachment.name,
-            mediaType: attachment.kind === "input" ? attachment.mimeType : "text/plain",
-            attachmentKind: "file",
-          },
-        ];
-      if (attachment.kind === "image")
-        return [
-          {
-            id: `optimistic-user-${id}-attachment-${index}`,
-            kind: "attachment",
-            name: attachment.name,
-            mediaType: attachment.mimeType,
-            attachmentKind: "image",
-            data: attachment.data,
-          },
-        ];
-      if (attachment.kind === "source")
-        return [
-          {
-            id: `optimistic-user-${id}-attachment-${index}`,
-            kind: "attachment",
-            name: attachment.name,
-            mediaType: "text/plain",
-            attachmentKind: "source",
-            location: attachment.location,
-            selectedText: attachment.selectedText,
-            comment: attachment.comment,
-          },
-        ];
-      if (attachment.kind === "browser")
-        return [
-          {
-            id: `optimistic-user-${id}-attachment-${index}`,
-            kind: "attachment",
-            name: attachment.name,
-            mediaType: "text/html",
-            attachmentKind: "browser",
-            url: attachment.url,
-            tagName: attachment.tagName,
-            selector: attachment.selector,
-            outerHTML: attachment.outerHTML,
-            browserText: attachment.text,
-          },
-        ];
-      if (attachment.kind === "widget-item")
-        return [widgetItemPart(`optimistic-user-${id}-attachment-${index}`, attachment)];
-      if (attachment.kind === "annotation")
-        return [
-          {
-            id: `optimistic-user-${id}-annotation-${index}`,
-            kind: "annotation",
-            annotations: attachment.annotations,
-          },
-        ];
-      return [];
-    });
+    const attached = attachmentParts(id, attachments);
     const parts: UiPart[] = [
-      ...(text ||
-      attachmentParts.length ||
-      deliveryState === "queued" ||
-      deliveryState === "steering"
+      ...(text || attached.length || deliveryState === "queued" || deliveryState === "steering"
         ? [
             {
               id: `optimistic-user-${id}`,
@@ -237,7 +175,7 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
             },
           ]
         : []),
-      ...attachmentParts,
+      ...attached,
     ];
     const canonical = this.props.canonicalParts();
     this.pending.push({
@@ -255,32 +193,39 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
   }
 
   /** Reconcile the existing preview before sending its final text to the runtime. */
-  finalize(id: string, text: string, deliveryState: "sending" | "steering" | "queued") {
+  finalize(
+    id: string,
+    { text, attachments, original }: Pick<PendingUserMessage, "text" | "attachments" | "original">,
+    deliveryState: "sending" | "steering" | "queued",
+  ) {
     const index = this.pending.findIndex((message) => message.id === id);
     const message = this.pending[index];
     if (!message) return;
-    const parts = message.parts.map((part) =>
-      part.kind === "text" ? { ...part, text, deliveryState } : part,
-    );
+    const parts = [
+      ...message.parts.flatMap((part) =>
+        part.kind === "text"
+          ? [{ ...part, text, deliveryState, ...(original ? { original } : null) }]
+          : [],
+      ),
+      ...attachmentParts(id, attachments),
+    ];
     this.pending.splice(index, 1, {
       ...message,
       preparation: undefined,
       text,
+      attachments,
+      ...(original ? { original } : null),
       parts,
       otherRows: new Set(this.anonymousRows.map((row) => row.key)),
     });
   }
 
+  /** Returns what the person said. */
   remove(id: string) {
     const index = this.pending.findIndex((message) => message.id === id);
     if (index < 0) return undefined;
     const [message] = this.pending.splice(index, 1);
-    return message
-      ? {
-          text: message.text,
-          attachments: message.attachments.map((attachment) => ({ ...attachment })),
-        }
-      : undefined;
+    return message && restoreOriginal(message);
   }
 
   /** A new side chat takes over its first message once it has its own Store. */
@@ -387,6 +332,71 @@ export class OptimisticUserMessagesStore extends Store<OptimisticUserMessagesSto
     return last < 0 ? message.canonicalPartCount : last + 1;
   }
 }
+
+const attachmentParts = (id: string, attachments: readonly Attachment[]): UiPart[] => {
+  return attachments.flatMap((attachment, index): UiPart[] => {
+    if (attachment.kind === "text" || attachment.kind === "input" || attachment.kind === "file")
+      return [
+        {
+          id: `optimistic-user-${id}-attachment-${index}`,
+          kind: "attachment",
+          name: attachment.name,
+          mediaType: attachment.kind === "input" ? attachment.mimeType : "text/plain",
+          attachmentKind: "file",
+        },
+      ];
+    if (attachment.kind === "image")
+      return [
+        {
+          id: `optimistic-user-${id}-attachment-${index}`,
+          kind: "attachment",
+          name: attachment.name,
+          mediaType: attachment.mimeType,
+          attachmentKind: "image",
+          data: attachment.data,
+        },
+      ];
+    if (attachment.kind === "source")
+      return [
+        {
+          id: `optimistic-user-${id}-attachment-${index}`,
+          kind: "attachment",
+          name: attachment.name,
+          mediaType: "text/plain",
+          attachmentKind: "source",
+          location: attachment.location,
+          selectedText: attachment.selectedText,
+          comment: attachment.comment,
+        },
+      ];
+    if (attachment.kind === "browser")
+      return [
+        {
+          id: `optimistic-user-${id}-attachment-${index}`,
+          kind: "attachment",
+          name: attachment.name,
+          mediaType: "text/html",
+          attachmentKind: "browser",
+          url: attachment.url,
+          tagName: attachment.tagName,
+          selector: attachment.selector,
+          outerHTML: attachment.outerHTML,
+          browserText: attachment.text,
+        },
+      ];
+    if (attachment.kind === "widget-item")
+      return [widgetItemPart(`optimistic-user-${id}-attachment-${index}`, attachment)];
+    if (attachment.kind === "annotation")
+      return [
+        {
+          id: `optimistic-user-${id}-annotation-${index}`,
+          kind: "annotation",
+          annotations: attachment.annotations,
+        },
+      ];
+    return [];
+  });
+};
 
 /** A live row and its saved one can share only some of these. */
 const rowIds = (part: UiPart) =>

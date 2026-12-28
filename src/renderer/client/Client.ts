@@ -15,6 +15,10 @@ import type { ArtifactExecutionStatus } from "../../contracts/artifacts/global-a
 import type { ArtifactViewingReport } from "../../contracts/artifacts/artifact-viewing";
 import type { DictationError } from "../../contracts/dictation/dictation-data";
 import type { SharedRun } from "../../contracts/conversations/shared-run";
+import type {
+  CleanedMessage,
+  MessageCleanupInput,
+} from "../../contracts/conversations/message-cleanup";
 import type { EditorColorTheme } from "../../contracts/themes/color-theme";
 import type {
   PrepareFileLocation,
@@ -324,7 +328,10 @@ interface ImageSource {
 
 interface WorkspaceCommands {
   postProcessDictation(text: string, options?: ClientCommandOptions): Promise<string>;
-  postProcessPrompt(text: string, options?: ClientCommandOptions): Promise<string>;
+  postProcessPrompt(
+    input: MessageCleanupInput,
+    options?: ClientCommandOptions,
+  ): Promise<CleanedMessage>;
   setPostProcessPromptsOnSend(
     enabled: boolean,
     options?: ClientCommandOptions,

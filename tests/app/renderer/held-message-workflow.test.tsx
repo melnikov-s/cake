@@ -86,12 +86,12 @@ it("sends the text as written when the page closes while a prompt is cleaned up"
     "Preview",
   );
   fixture.enablePostProcessing();
-  await sendText(fixture, "first words");
-  await sendText(fixture, "second words");
+  await sendText(fixture, "the first words");
+  await sendText(fixture, "the second words");
   expect(page.sent).toEqual([]);
   const { sent } = page.reload();
   await waitFor(() =>
-    expect(sent.map(({ input }) => input.text)).toEqual(["first words", "second words"]),
+    expect(sent.map(({ input }) => input.text)).toEqual(["the first words", "the second words"]),
   );
 });
 
@@ -104,9 +104,11 @@ it("sends a message when its chat is closed while a prompt is cleaned up", async
     "Preview",
   );
   fixture.enablePostProcessing();
-  await sendText(fixture, "written words");
+  await sendText(fixture, "the written words");
   fixture[Symbol.dispose]();
-  await waitFor(() => expect(page.sent.map(({ input }) => input.text)).toEqual(["written words"]));
+  await waitFor(() =>
+    expect(page.sent.map(({ input }) => input.text)).toEqual(["the written words"]),
+  );
 });
 
 it("sends a message when the page closes while its session is loading", async () => {

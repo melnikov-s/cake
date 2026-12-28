@@ -432,6 +432,64 @@ const userMessageMarkdown: VisualCaptureScenario = {
     }),
 };
 
+/** Dictated, cleaned up on send, and saved with what was said. */
+const messageOriginal: VisualCaptureScenario = {
+  name: "message-original",
+  description: "What the user said, on a message that Cake cleaned up before sending",
+  states: ["default"],
+  async seed(paths, theme) {
+    await seedMarkdownCodeWithModel(paths, theme);
+    const sessionFile = join(
+      workspaceSessionDirectory(paths.project, join(paths.cakeHome, "pi", "sessions")),
+      "1970-01-01T00-00-00-000Z_visual-assistant-markdown-code.jsonl",
+    );
+    const text =
+      "Turn on the merge queue once the full interface is here. Until then:\n\n- merge everything directly\n- run one session that fixes what fails";
+    const original = {
+      text: "um okay so turn on the merge cube once we have, once the full interface is here and until then just merge everything directly and like run one session that fixes what fails",
+    };
+    const saved = (await readFile(sessionFile, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const entries = saved.flatMap((entry) =>
+      entry.id === "user-1"
+        ? [
+            {
+              type: "custom",
+              id: "input-1",
+              parentId: entry.parentId,
+              timestamp: entry.timestamp,
+              customType: "cake.internal-input/v1",
+              data: {
+                timestamp: 0,
+                origin: { _tag: "UserWithReminders", text, notices: [], original },
+              },
+            },
+            {
+              ...entry,
+              parentId: "input-1",
+              message: { ...entry.message, content: [{ type: "text", text }] },
+            },
+          ]
+        : [entry],
+    );
+    await writeFile(sessionFile, `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+  },
+  async prepare(page) {
+    await openSeededSession(page, "visual-capture-project", "Turn on the merge queue");
+    const message = page
+      .getByRole("button", { name: "Copy message", exact: true })
+      .locator("xpath=ancestor::article");
+    await message.scrollIntoViewIfNeeded();
+    await message.hover();
+    await message.getByRole("button", { name: "Show original", exact: true }).click();
+    await page.getByRole("dialog", { name: "Original message" }).waitFor();
+    await page.waitForFunction(() => document.fonts.status === "loaded");
+  },
+  region: (page) => page.locator("body"),
+};
+
 const sideChatActions: VisualCaptureScenario = {
   ...assistantMarkdownCode,
   name: "side-chat-actions",
@@ -2617,7 +2675,7 @@ const speechCleanupSettingsScenario: VisualCaptureScenario = {
 const cakePromptsSettingsScenario: VisualCaptureScenario = {
   name: "cake-prompts-settings",
   description: "Universal and scoped instructions plus Cake workflow prompts in Settings",
-  states: ["default", "lower"],
+  states: ["default", "message-cleanup", "lower"],
   async seed(paths, theme) {
     const timestamp = new Date(0).toISOString();
     await Promise.all([
@@ -2664,6 +2722,10 @@ const cakePromptsSettingsScenario: VisualCaptureScenario = {
       await expect(page.getByRole("textbox", { name, exact: true })).toBeVisible();
     }
     await page.waitForFunction(() => document.fonts.status === "loaded");
+    if (state === "message-cleanup") {
+      await page.getByRole("switch", { name: "Post-process prompts on send" }).click();
+      await expect(page.getByRole("textbox", { name: "Message cleanup" })).toBeVisible();
+    }
     if (state === "lower")
       await page.getByRole("textbox", { name: "Squash commit message" }).scrollIntoViewIfNeeded();
   },
@@ -10834,6 +10896,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   widgetSpeechScenario,
   assistantMarkdownCode,
   userMessageMarkdown,
+  messageOriginal,
   assistantDiagrams,
   assistantMarkdownPlainLines,
   assistantMarkdownTable,

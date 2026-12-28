@@ -70,6 +70,11 @@ const promptKeys = [
     "Utility cleanup prompt",
     "Voice & Dictation: instructions for optional utility-model cleanup of dictated text.",
   ],
+  [
+    "messageCleanup",
+    "Message cleanup",
+    "Instructions for cleaning up a chat message and its comments on send, when prompts.postProcessOnSend is on.",
+  ],
 ] as const satisfies ReadonlyArray<readonly [keyof CakePrompts, string, string]>;
 export const CakePromptKey = Schema.Literals(promptKeys.map(([key]) => key));
 
@@ -418,7 +423,7 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     category: "Instructions & prompts",
     label: "Post-process prompts on send",
     description:
-      "Use the utility model to lightly clean up typed or dictated chat prompts before delivery.",
+      "Use the utility model to correct dictation mistakes in chat messages and their comments before delivery. It gets recent messages and project names as context. The original stays with the message.",
     value: Schema.Boolean,
   }),
   ...promptKeys.map(([key, label, description]) =>

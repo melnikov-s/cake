@@ -9,6 +9,7 @@ import { ChatContextStatus } from "../cake-chats/chat-context-status";
 import { MessageTopic } from "../cake-chats/project-chat-topic";
 import { MessageReference } from "./message-reference";
 import { MessageSender } from "./message-sender";
+import { OriginalInput } from "./original-input";
 import { InterviewRecord, InterviewResult } from "../interviews/interview";
 import { ArtifactStableRef } from "../artifacts/artifact-lineage";
 import {
@@ -339,6 +340,8 @@ export const uiPartSchema = Schema.Union([
     entryId: Schema.optional(stringRange(1, 256)),
     /** Presentation identity shared by a live streamed part and its settled durable projection. */
     renderKey: Schema.optional(stringRange(1, 256)),
+    /** What the user said before Cake cleaned up this message and its comments. */
+    original: Schema.optionalKey(OriginalInput),
     /** First line of this assistant part only. Unmarked prose uses ordinary speech filtering. */
     voiceLine: Schema.optionalKey(Schema.Literals(["answer", "ack", "result", "display"])),
     /** End of ordinary speakable prose before an inline display-only suffix. */
@@ -391,6 +394,7 @@ export const uiPartSchema = Schema.Union([
         text: boundedText,
         attachments: Schema.Array(attachmentSchema).check(Schema.isMaxLength(20)),
         renderUserMessageAsMarkdown: Schema.Boolean,
+        original: Schema.optionalKey(OriginalInput),
       }),
     ),
     response: Schema.optional(promptCacheResponseSchema),

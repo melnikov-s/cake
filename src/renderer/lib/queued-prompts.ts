@@ -62,6 +62,7 @@ export function queuedPrompts(parts: readonly UiPart[], sessionId: string): Queu
         turnId: part.queuedInput?.turnId,
         command: part.queuedInput?.command,
         attachments: part.queuedInput?.attachments.slice() ?? [],
+        original: part.queuedInput?.original,
         renderUserMessageAsMarkdown:
           part.queuedInput?.renderUserMessageAsMarkdown ?? part.renderAs === "markdown",
         state: part.deliveryState,

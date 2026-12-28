@@ -5,6 +5,7 @@ import { SubagentReportOrigin } from "../subagents/subagent-data";
 import { AgentUpdate } from "./agent-update";
 import { InternalInput } from "./internal-input";
 import { MessageReference } from "./message-reference";
+import { OriginalInput } from "./original-input";
 
 /** Names the row a card belongs to: the part ID of a tool call, or `inputCardId` of a message. */
 export const SessionCardCallId = Schema.String.check(
@@ -44,7 +45,8 @@ export type InputOrigin = typeof InputOrigin.Type;
  * Proof that Cake itself published a card during one tool call, or sent a message by itself.
  * An integration owns its transcript, so what it reports is display text: only these records
  * may turn a tool row into a question, HTML visual or widget, or name the subagent a message is
- * from. No artifact payload or conversation text.
+ * from. No artifact payload or conversation text, except what the user said before Cake cleaned
+ * it up, which the integration never gets.
  */
 export const SessionCard = Schema.Union([
   Schema.Struct({
@@ -63,6 +65,11 @@ export const SessionCard = Schema.Union([
     kind: Schema.Literal("input"),
     callId: SessionCardCallId,
     origin: InputOrigin,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("original"),
+    callId: SessionCardCallId,
+    original: OriginalInput,
   }),
   /** The agent called `messages.show-result`. */
   Schema.Struct({ kind: Schema.Literal("show-result"), callId: SessionCardCallId }),

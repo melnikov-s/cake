@@ -7,6 +7,7 @@ import { describeCrossSessionMessage } from "../../contracts/conversations/cross
 import { familyBootstrapContext } from "../../contracts/conversations/family-bootstrap";
 import { messageReference, sessionLink } from "../../contracts/conversations/message-reference";
 import { withoutPassiveNotices } from "../../contracts/conversations/internal-input";
+import { originalText } from "../../contracts/conversations/original-input";
 import type { SessionFamilyDocument } from "../../contracts/session-families/session-family-document";
 import { linkedSubjectTarget } from "../../contracts/project-sessions/session-subject";
 import { ChatMemoryError } from "../../contracts/cake-chats/chat-memory";
@@ -65,7 +66,14 @@ export function sessionDialogue(
     let body = parseContextAttachmentBlocks(text).text;
     if (!body) continue;
     if (!crossSession) {
-      messages.push({ ...timing, role, messageId, text: body });
+      const original = internal?.original ?? entry.original;
+      messages.push({
+        ...timing,
+        role,
+        messageId,
+        text: body,
+        ...(original ? { original: originalText(original) } : null),
+      });
       continue;
     }
     if (crossSession.generatedNotice || familyBootstrapContext(body, crossSession)) continue;

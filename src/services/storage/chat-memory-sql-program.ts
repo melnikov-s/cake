@@ -32,7 +32,7 @@ function copyVisibleRows() {
     CREATE TABLE messages(${messages.join(", ")});
     CREATE TABLE subjects(${subjects.join(", ")});
     CREATE VIRTUAL TABLE messages_fts USING fts5(
-      text, attached, content='messages', tokenize='unicode61');`);
+      text, attached, original, content='messages', tokenize='unicode61');`);
   const insert = (table: string, columns: readonly string[]) => {
     const statement = copy.prepare(
       `INSERT INTO ${table} VALUES (${columns.map((name) => `:${name}`).join(", ")})`,

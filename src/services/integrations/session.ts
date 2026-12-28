@@ -60,6 +60,7 @@ import type { SessionBindingStorage } from "../storage/SessionBindingStorage";
 import { inputCardId } from "../../contracts/conversations/session-card";
 import type { SessionCardStorage } from "../storage/SessionCardStorage";
 import {
+  cardOriginal,
   cardPointers,
   cardsThrough,
   inputCard,
@@ -486,7 +487,9 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       if (entry.role !== "user" || !entry.turnId) return [entry];
       const internal = turns.get(entry.turnId)?.internal;
       if (internal) return [{ ...entry, internal }];
-      return cards?.cards.get(inputCardId(entry.turnId))?.kind === "input" ? [] : [entry];
+      if (cards?.cards.get(inputCardId(entry.turnId))?.kind === "input") return [];
+      const original = cardOriginal(cards?.cards, entry.turnId);
+      return [original ? { ...entry, original } : entry];
     });
     if (entries.length) {
       const title = (yield* storage.get(sessionId))?.name ?? snapshotTitle(value);

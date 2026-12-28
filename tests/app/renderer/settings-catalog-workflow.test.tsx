@@ -377,7 +377,7 @@ describe("settings catalog through the cake tool", () => {
     expect(overview.categories).toContainEqual({ category: "Cake Chat", settings: 2, changed: 0 });
     expect(overview.categories).toContainEqual({
       category: "Instructions & prompts",
-      settings: 12,
+      settings: 13,
       changed: 1,
     });
     expect(overview.categories.map(({ category, settings }) => ({ category, settings }))).toEqual(

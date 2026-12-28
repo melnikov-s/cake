@@ -303,6 +303,7 @@ export class ProjectSessionCreationStore extends Store<ProjectSessionCreationSto
         text: input.text,
         renderUserMessageAsMarkdown: input.renderUserMessageAsMarkdown,
         attachments: input.attachments,
+        ...(input.original === undefined ? null : { original: input.original }),
         ...(input.clientId === undefined ? null : { clientId: input.clientId }),
         ...(titleWork ? { automaticTitle: false } : null),
         ...(input.presentationMode !== undefined

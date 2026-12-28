@@ -29,6 +29,7 @@ import {
   type CanonicalTranscriptBehavior,
 } from "./chat-message";
 import { OpenedTodoBadge } from "./opened-todo-badge";
+import { OriginalMessage } from "./original-message";
 import { ReviewRunMessage } from "./chat-transcript-elements";
 import { RetryNotice } from "./retry-notice";
 import { ContextPill } from "./ui/context-pill";
@@ -187,6 +188,7 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
         messageActions={
           <>
             {part.text.trim() && <CopyButton getText={async () => part.text} />}
+            {part.original && <OriginalMessage original={part.original} />}
             {part.entryId &&
               behavior.store.nativeControls &&
               behavior.store.transcriptInteraction.canToggleUserMessageMarkdown &&

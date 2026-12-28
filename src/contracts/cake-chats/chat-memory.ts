@@ -108,6 +108,8 @@ export const ChatMessage = Schema.Struct({
   text: Schema.String,
   /** User messages only: comments on selected text, and the names of attachments. For agents. */
   attached: Schema.optionalKey(Schema.String),
+  /** User messages only: what they said before Cake cleaned it up. Found by search, and for agents. */
+  original: Schema.optionalKey(Schema.String),
   createdAt: epochMillis,
   turnId: Schema.optionalKey(identity),
   sourceSessionId: identity,

@@ -13,11 +13,14 @@ import {
   Struct,
 } from "effect";
 import {
+  cleanedInput,
   InternalInput,
   isOpenedTodo,
+  originalInputOf,
   withoutSessionReports,
   type OpenedTodo,
 } from "../../contracts/conversations/internal-input";
+import { originalText } from "../../contracts/conversations/original-input";
 import {
   builtinSlashCommands,
   instructSlashCommand,
@@ -215,9 +218,15 @@ const error = (cause: unknown) => (cause instanceof Error ? cause : new Error(St
 const isUser = (part: UiPart) => part.kind === "text" && part.role === "user";
 const visibleText = (input: IntegrationInput) => input.displayText ?? input.text;
 /** What memory keeps of a message besides the subject it is filed under. */
-const spoken = ({ turnId, attachments }: RuntimeRecoveryInput, text: string) => {
+const spoken = ({ turnId, attachments, internal }: RuntimeRecoveryInput, text: string) => {
   const attached = attachmentSummary(attachments);
-  return { turnId, text, ...(attached ? { attached } : null) };
+  const original = originalInputOf(internal);
+  return {
+    turnId,
+    text,
+    ...(attached ? { attached } : null),
+    ...(original ? { original: originalText(original) } : null),
+  };
 };
 /** A message's live row and its saved one share this. */
 const messageKey = (part: UiPart) =>
@@ -265,12 +274,23 @@ const isFromUser = ({ text, metadata = {} }: IntegrationInput) => {
   return isOpenedTodo(internal) || isTopicHumanInput(text, internal);
 };
 const wantsResume = (input: IntegrationInput) => input.metadata?.resumeQueue === true;
-/** The reminders sent with a message repeat its old text. */
-const withText = (input: IntegrationInput, text: string): IntegrationInput => ({
-  ...Struct.omit(input, ["displayText", "metadata"]),
-  text,
-  ...(input.metadata ? { metadata: Struct.omit(input.metadata, ["internal"]) } : null),
-});
+/** The reminders sent with a message repeat its old text. What the user said first stays. */
+const withText = (input: IntegrationInput, text: string): IntegrationInput => {
+  const { metadata } = input;
+  const internal = cleanedInput(
+    text,
+    originalInputOf(Option.getOrUndefined(decodeInternal(metadata ?? {}))?.internal),
+  );
+  return {
+    ...Struct.omit(input, ["displayText", "metadata"]),
+    text,
+    ...(metadata
+      ? {
+          metadata: { ...Struct.omit(metadata, ["internal"]), ...(internal ? { internal } : null) },
+        }
+      : null),
+  };
+};
 const emptySnapshot = (
   chat: PermanentChat,
   commands: ConversationSnapshot["commands"] = [],

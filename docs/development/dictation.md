@@ -223,8 +223,12 @@ cleaning punctuation, filler, stutters and nearby spoken corrections. A model pr
 cannot guarantee semantic fidelity; review important instructions before submission.
 
 The chat composer always inserts text as recognized, in the desktop app and in the web app.
-Chat prompts have their own setting, **Post-process prompts on send**, which covers the whole
-prompt. Other dictation fields and standalone voice mode clean up automatically.
+Chat messages have their own setting, **Instructions & prompts → Post-process prompts on send**.
+It cleans the whole message and its comments with the utility model when they are sent, and uses
+the latest messages and the project's names to correct misheard words. **Message cleanup** is its
+prompt. While the setting is on, comment fields and capture notes insert plain recognition, so that
+one text is not cleaned twice. **Show original** on a cleaned message shows what was said.
+Other dictation fields and standalone voice mode clean up automatically.
 Recognition itself can still revise recent text in either mode.
 
 Tune shared speech detection in **Speech input** settings; capture changes take effect

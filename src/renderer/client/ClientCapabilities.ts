@@ -223,12 +223,12 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
           (client) => client.workspaces["post-process-dictation"]({ text }),
           options,
         ).then((response) => response.text),
-      postProcessPrompt: (text, options) =>
+      postProcessPrompt: (input, options) =>
         execute(
           "workspaces.post-process-prompt",
-          (client) => client.workspaces["post-process-prompt"]({ text }),
+          (client) => client.workspaces["post-process-prompt"](input),
           options,
-        ).then((response) => response.text),
+        ),
       setPostProcessPromptsOnSend: (enabled, options) =>
         execute(
           "workspaces.set-post-process-prompts-on-send",

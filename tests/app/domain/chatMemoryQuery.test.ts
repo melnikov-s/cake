@@ -58,6 +58,43 @@ const report = (key: string, extra: Partial<AgentMessageSave> = {}): AgentMessag
 });
 
 describe("querying memory with SQL", () => {
+  it.effect("finds a cleaned message by what it says and by what the user said", () =>
+    withPermanentChats(
+      Effect.gen(function* () {
+        const attached = "Comment on “the header”: Too tall.";
+        const original = "turn on the merge cube\nComment: um too tall";
+        yield* ask(chat, "t1", 10, { text: "Turn on the merge queue.", attached, original });
+        // Rows from before Cake kept originals look like these two.
+        yield* ask(chat, "t2", 20, { text: "Is it on?", attached: "notes.md" });
+        yield* ask(chat, "t3", 30, { text: "Thanks" });
+        for (const words of ["merge queue", "merge cube", "um too tall"])
+          expect(
+            yield* values(
+              chat,
+              `SELECT m.id FROM messages_fts JOIN messages m ON m.rowid = messages_fts.rowid
+               WHERE messages_fts MATCH '"${words}"'`,
+            ),
+          ).toEqual(["m1"]);
+        expect(yield* rows(chat, "SELECT text, attached, original FROM messages")).toEqual([
+          ["Turn on the merge queue.", attached, original],
+          ["Is it on?", "notes.md", null],
+          ["Thanks", null, null],
+        ]);
+        const alone = yield* recall.read(from(chat), { messageId: "m1" });
+        expect(alone.messages).toEqual([
+          expect.objectContaining({ text: "Turn on the merge queue.", attached, original }),
+        ]);
+        // A page only says that the message was corrected, so that nothing is read twice.
+        const page = yield* recall.read(from(chat), { subjectId: alone.subject.id });
+        expect(page.messages[0]).toMatchObject({
+          text: "Turn on the merge queue.",
+          corrected: true,
+        });
+        expect(JSON.stringify(page)).not.toContain("merge cube");
+      }),
+    ),
+  );
+
   it.effect("joins, counts and ranks messages, in the user's time", () =>
     withPermanentChats(
       Effect.gen(function* () {
@@ -80,6 +117,7 @@ describe("querying memory with SQL", () => {
           at: "2026-12-23 23:30:00",
           text: "toolbar",
           attached,
+          original: null,
           subject_id: todo.id,
           turn_id: "t1",
           interim: null,
@@ -377,7 +415,7 @@ describe("limits of a query", () => {
           database,
           rows: { sql: "SELECT 1 WHERE 0", values: [] },
           columns: {
-            messages: ["id", "subject_id", "turn_id", "text", "attached"],
+            messages: ["id", "subject_id", "turn_id", "text", "attached", "original"],
             subjects: ["id"],
           },
           maxRows: 1,

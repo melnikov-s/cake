@@ -280,6 +280,7 @@ export const createSessionMemoryOperations = (
       "subjectId starts with the latest messages. For older ones, pass the returned before. Within a page, the oldest message comes first. roles leaves out the others.",
       "A page has at most limit messages (20 by default), fewer if they are long. Long ones are cut: open them by messageId, or set maxChars.",
       "attached has the user's comments on text they selected, and the names of what they attached.",
+      "“dictation corrected” means that Cake corrected the message before you got it. With messageId, original has what the user said. Search finds both.",
       `${senders} missing: withheld means that an older report was saved without its text: open its ref. summary means that only its beginning was saved. “your answer” is your reply, if the page does not list it. Equal notices are listed once.`,
       "With subjectId, pass sourceRef from memory.outline or a sessionId to read just that source. To open a message in another project, pass project.",
       projects,

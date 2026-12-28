@@ -1,15 +1,19 @@
 import { Store, child, computed, createStore } from "r-state-tree";
-import type { UiPart } from "../../contracts/conversations/session-contract";
+import type { Attachment, UiPart } from "../../contracts/conversations/session-contract";
+import { canCleanUp } from "../../contracts/conversations/message-cleanup";
+import { mapComments, messageComments } from "../../contracts/conversations/original-input";
 import { parseBuiltinCommand } from "../../contracts/conversations/session-contract";
 import { toolPruneUnsupportedMessage } from "../../contracts/project-sessions/session-compaction";
 import { shouldRenderMarkdown } from "../../utils/markdown";
 import type { StoreEvent } from "../events/StoreEvent";
 import { describeError } from "../lib/error-details";
+import { recentMessages } from "../lib/recent-messages";
 import { ComposerDraftStore } from "./ComposerDraftStore";
 import {
   ConversationDeliveryStore,
   type ConversationDeliveryInput,
   type ConversationDeliveryStoreProps,
+  type MessageCleanup,
 } from "./ConversationDeliveryStore";
 import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordinatorStore";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
@@ -24,6 +28,8 @@ export interface ConversationComposerStoreProps extends Pick<
   "captureReviewContext" | "ownsCommand" | "deliver" | "outgoing" | "editMessage"
 > {
   projectPath?(): string | undefined;
+  /** Where the conversation works, if it has no files to suggest from there. */
+  workingDirectory?(): string | undefined;
   sessionId(): string | undefined;
   canonicalParts(): UiPart[];
   isTurnSettled(turnId: string): boolean;
@@ -153,17 +159,50 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
         true,
         renderUserMessageAsMarkdown,
         resumeQueue,
-        postProcessPrompt &&
-          text &&
-          !/^[!/]/.test(text) &&
-          PromptPostProcessingContext.consume(this)?.()
-          ? (signal) => ClientContext.consume(this)!.workspaces.postProcessPrompt(text, { signal })
+        postProcessPrompt && PromptPostProcessingContext.consume(this)?.()
+          ? this.messageCleanup(sessionId, text, attachments)
           : undefined,
         selectedTodoId,
       );
       onSubmitted?.();
       return delivery;
     }
+  }
+
+  /** Undefined for a message that has nothing to clean up. */
+  private messageCleanup(
+    sessionId: string,
+    text: string,
+    attachments: Attachment[],
+  ): MessageCleanup | undefined {
+    const comments = messageComments(attachments);
+    if (
+      !canCleanUp(
+        text,
+        comments.map(({ comment }) => comment),
+      )
+    )
+      return undefined;
+    const directory = this.props.projectPath?.() ?? this.props.workingDirectory?.();
+    const input = {
+      text,
+      comments: comments.map(({ about, comment }) => ({ about: about.slice(0, 600), comment })),
+      recentMessages: recentMessages(this.props.canonicalParts()),
+      sessionId,
+      ...(directory === undefined ? null : { directory }),
+    };
+    return async (signal) => {
+      const cleaned = await ClientContext.consume(this)!.workspaces.postProcessPrompt(input, {
+        signal,
+      });
+      return {
+        text: cleaned.text,
+        attachments: mapComments(
+          attachments,
+          (comment, index) => cleaned.comments[index] || comment,
+        ),
+      };
+    };
   }
 
   beginEditMessage(entryId: string) {

@@ -1,3 +1,4 @@
+import { cleanedInput } from "../../contracts/conversations/internal-input";
 import { reviewFeedbackMessage } from "../../contracts/reviews/review-feedback";
 import {
   reviewFlowInstructions,
@@ -958,20 +959,31 @@ const startOnSessions = Effect.fn("DiscussionSessions.startOnSessions")(function
   const source = yield* sessions.acquireSession(sourceSessionId).pipe(asError("start"));
   // Removed first: a message must never be answered in both chats.
   yield* source.removeQueuedMessage(queuedPart.turnId ?? input.queuedPartId).pipe(asError("start"));
+  const { text } = queuedPart;
+  const internal = cleanedInput(text, queuedPart.original);
+  const message = {
+    text,
+    attachments,
+    markdown: false,
+    human: true,
+    ...(internal ? { internal } : null),
+  };
   const turnId = TurnId.make(
     yield* (
-      input.clientId === undefined
-        ? prepared.handle.prompt(queuedPart.text, attachments)
+      input.clientId === undefined && !internal
+        ? prepared.handle.prompt(text, attachments)
         : prepared.handle.submit({
-            turnId: input.clientId,
+            ...message,
+            turnId: input.clientId ?? crypto.randomUUID(),
             delivery: "prompt",
-            text: queuedPart.text,
-            attachments,
-            markdown: false,
-            human: true,
           })
     ).pipe(
-      Effect.tapError(() => source.followUp(queuedPart.text, attachments).pipe(Effect.ignore)),
+      Effect.tapError(() =>
+        (internal
+          ? source.submit({ ...message, turnId: crypto.randomUUID(), delivery: "follow-up" })
+          : source.followUp(text, attachments)
+        ).pipe(Effect.ignore),
+      ),
       asError("start"),
     ),
   );

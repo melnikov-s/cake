@@ -16,6 +16,7 @@ import {
   detachAdmission,
 } from "../projects/projectTodos";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
+import { cleanedInput } from "../../contracts/conversations/internal-input";
 import type { JsonObject } from "../../contracts/serialization/json-contract";
 import { SESSION_TITLE_MAX_LENGTH } from "../../contracts/conversations/session-contract";
 import { setProjectSessionLabels } from "../application/application";
@@ -498,6 +499,7 @@ const startSession = Effect.fn("ProjectSessions.startSession")(function* (
       yield* handle.applyConfiguration(configuration).pipe(asError("start"));
     if (input.name?.trim() && !continued)
       yield* handle.rename(input.name.trim()).pipe(asError("start"));
+    const internal = cleanedInput(input.text, input.original);
     const turnId = yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const acceptedTurn = yield* restore(
@@ -516,6 +518,7 @@ const startSession = Effect.fn("ProjectSessions.startSession")(function* (
                 attachments: projectAttachments(attachments),
                 markdown: input.renderUserMessageAsMarkdown,
                 human: true,
+                ...(internal ? { internal } : null),
                 ...(input.presentationMode ? { presentationMode: input.presentationMode } : null),
                 ...(subject
                   ? { automaticTitle: false }

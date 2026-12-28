@@ -1924,6 +1924,7 @@ const withAttachments = Effect.fn("Test.withAttachments")(function* (configurati
     text: string,
     attachments: SessionChatPromptInput["attachments"],
     delivery: "prompt" | "steer" = "prompt",
+    original?: SessionChatPromptInput["original"],
   ) => {
     const clientId = crypto.randomUUID();
     return sessionChats
@@ -1934,8 +1935,10 @@ const withAttachments = Effect.fn("Test.withAttachments")(function* (configurati
           attachments,
           renderUserMessageAsMarkdown: false,
           clientId,
+          ...(original ? { original } : null),
         },
         delivery,
+        "human",
       )
       .pipe(Effect.as(clientId));
   };
@@ -1982,6 +1985,42 @@ const withAttachments = Effect.fn("Test.withAttachments")(function* (configurati
     JSON.stringify(items),
   );
   step("a comment without text");
+
+  const original = {
+    text: "um turn on the merge cube",
+    comments: [{ comment: "Call this a skill.", original: "call this a scale" }],
+  };
+  const cleaned = yield* tell(
+    "Turn on the merge queue.",
+    [{ kind: "annotation", annotations: [commentOn("the scale", "Call this a skill.")] }],
+    "prompt",
+    original,
+  );
+  assert.equal(cleaned.text, "Turn on the merge queue.");
+  assert.equal(cleaned.attached, "Comment on “the scale”: Call this a skill.");
+  assert.equal(cleaned.corrected, true);
+  const alone = yield* recall.read(context, { messageId: cleaned.id });
+  assert.equal(
+    alone.messages[0]?.role !== "agent" && alone.messages[0]?.original,
+    "um turn on the merge cube\nComment: call this a scale",
+  );
+  for (const query of ['"merge queue"', '"merge cube"'])
+    assert.ok(
+      (yield* found(query)).some(({ id }) => id === cleaned.id),
+      query,
+    );
+  const sentRow = (yield* wholeTranscript(chat)).find(
+    (part) => part.kind === "text" && part.role === "user" && part.text === cleaned.text,
+  );
+  assert.deepEqual(sentRow?.kind === "text" && sentRow.original, original);
+  // The agent got only the cleaned message. The fake Claude repeats its whole prompt.
+  const heard =
+    configuration === first
+      ? JSON.stringify(request())
+      : JSON.stringify((yield* saved).filter(({ role }) => role === "assistant"));
+  assert.ok(heard.includes("merge queue"));
+  assert.ok(!heard.includes("merge cube"), "The agent got the original too");
+  step("a cleaned message");
 
   const several = yield* tell("Look at these", [
     {

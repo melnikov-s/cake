@@ -5,6 +5,7 @@ import { parseSkillBlock, type AgentSessionEvent } from "@earendil-works/pi-codi
 import type { Tool } from "@earendil-works/pi-ai";
 import { Option, Schema } from "effect";
 import {
+  originalInputOf,
   withoutPassiveNotices,
   type InternalInput,
 } from "../../../contracts/conversations/internal-input";
@@ -298,6 +299,12 @@ export function partsFromMessage(
         text: "",
         status: "complete",
       });
+    const original = originalInputOf(internal);
+    const row = original
+      ? parts.findIndex((part) => part.kind === "text" && part.role === "user")
+      : -1;
+    const said = parts[row];
+    if (original && said?.kind === "text") parts[row] = { ...said, original };
     // A consumed automatic transport still establishes a boundary, even without human prose.
     // Queued FYIs keep no entry identity; UserWithReminders has its own Pi-backed user row.
     const notices = passiveNoticeParts(internal, baseId).map((part) =>

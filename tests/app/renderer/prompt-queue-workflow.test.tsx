@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { CleanedMessage } from "../../../src/contracts/conversations/message-cleanup";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { Client } from "../../../src/renderer/client/Client";
 import { queuePart, queueSessionId, renderQueue } from "./prompt-queue-workflow-fixture";
@@ -115,7 +116,7 @@ describe("Prompt queue workflow", () => {
 
   it.each([true, false])("honors Pause while processing (already paused: %s)", async (paused) => {
     const parts = [queuePart(1, "First waiting"), queuePart(2, "Second waiting")];
-    const result = Promise.withResolvers<string>();
+    const result = Promise.withResolvers<CleanedMessage>();
     const postProcessPrompt = vi.fn(() => result.promise);
     const prompt = vi.fn<Client["sessionChats"]["prompt"]>().mockResolvedValue(turnId);
     const reorderQueuedMessage = vi.fn<Client["sessionChats"]["reorderQueuedMessage"]>();
@@ -125,13 +126,13 @@ describe("Prompt queue workflow", () => {
       postProcessOnSend: true,
       client: { workspaces: { postProcessPrompt }, sessionChats: { prompt, reorderQueuedMessage } },
     });
-    await fixture.user.type(screen.getByRole("combobox"), "New input");
+    await fixture.user.type(screen.getByRole("combobox"), "New input here");
     await fixture.user.keyboard("{Enter}");
     expect(screen.getByText("Processing…")).toBeTruthy();
     expect(queuedTexts()).toEqual(
       paused
-        ? ["New input", "First waiting", "Second waiting"]
-        : ["First waiting", "Second waiting", "New input"],
+        ? ["New input here", "First waiting", "Second waiting"]
+        : ["First waiting", "Second waiting", "New input here"],
     );
     expect(prompt).not.toHaveBeenCalled();
     await fixture.user.click(screen.getByRole("button", { name: "Move up: Second waiting" }));
@@ -140,7 +141,7 @@ describe("Prompt queue workflow", () => {
       commandOptions,
     );
     if (!paused) fixture.publish(parts, true, true);
-    await act(async () => result.resolve("Processed input"));
+    await act(async () => result.resolve({ text: "Processed input", comments: [] }));
     await waitFor(() => expect(prompt).toHaveBeenCalledOnce());
     expect(prompt.mock.calls[0]?.[0]).toMatchObject({ text: "Processed input" });
     expect(prompt.mock.calls[0]?.[0].resumeQueue).toBe(paused ? true : undefined);

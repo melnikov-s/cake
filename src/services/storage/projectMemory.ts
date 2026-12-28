@@ -32,7 +32,7 @@ export interface SessionCapture extends Pick<
   readonly health?: Pick<SessionHealth, "status" | "checkpoint" | "fingerprint">;
   readonly messages: readonly (Pick<
     ChatMessage,
-    "role" | "text" | "createdAt" | "turnId" | "interim"
+    "role" | "text" | "original" | "createdAt" | "turnId" | "interim"
   > & { readonly messageId: string })[];
   readonly agents?: readonly Omit<AgentMessageSave, "chatId" | "sourceSessionId" | "otherwise">[];
 }
@@ -86,9 +86,11 @@ export function makeProjectMemory(
     turnSubject: (scope: ChatScope, turnId: string | undefined) => string | undefined;
     saveAgents: (messages: readonly AgentMessageSave[]) => void;
     topic: (...identity: string[]) => string;
+    /** The text column of a message, with what belongs to it. */
+    savedText: (message: Pick<ChatMessage, "role" | "text" | "original">) => string;
   },
 ) {
-  const { transaction, resolveTarget, currentId, turnSubject, saveAgents } = ops;
+  const { transaction, resolveTarget, currentId, turnSubject, saveAgents, savedText } = ops;
   const latestTurn = ({ chatId, sideChatId }: ChatScope) => {
     const row = db
       .prepare(
@@ -231,7 +233,7 @@ export function makeProjectMemory(
           sessionId,
           sideChatId ?? null,
           role,
-          text,
+          savedText(message),
           createdAt,
           turnId,
           sessionId,

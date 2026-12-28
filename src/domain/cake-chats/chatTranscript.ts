@@ -68,6 +68,7 @@ export const savedRow = (message: ChatMessage): UiPart => ({
   text: message.text,
   status: "complete",
   requestedAt: message.createdAt,
+  ...(message.original === undefined ? null : { original: { text: message.original } }),
   ...(message.messageId ? { entryId: message.messageId } : null),
   ...(message.role === "assistant" && message.turnId
     ? { responseToTurnIds: [message.turnId] }

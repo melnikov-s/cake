@@ -206,9 +206,22 @@ const ApplicationStateV4 = Schema.Struct({
 });
 type ApplicationStateV4 = typeof ApplicationStateV4.Type;
 
+/** The prompts that existed then. A later one must not make this state unreadable. */
+const VersionFivePrompts = Schema.Struct(
+  Struct.pick(CakePrompts.fields, [
+    "worktreeCommit",
+    "worktreeRebaseConflict",
+    "worktreePreserveConflict",
+    "worktreeSquashConflict",
+    "worktreeSquashMessage",
+    "dictationCleanup",
+  ]),
+);
+type VersionFivePrompts = typeof VersionFivePrompts.Type;
+
 const ApplicationStateV5 = Schema.Struct({
   ...ApplicationStateV8.fields,
-  cakePrompts: CakePrompts,
+  cakePrompts: VersionFivePrompts,
 });
 type ApplicationStateV5 = typeof ApplicationStateV5.Type;
 
@@ -327,7 +340,7 @@ const migrateVersionFour = Effect.fn("ApplicationStorage.migrateVersionFour")(
 const migrateVersionFive = Effect.fn("ApplicationStorage.migrateVersionFive")((
   state: ApplicationStateV5,
 ) => {
-  const prompts: { -readonly [Key in keyof CakePrompts]?: string } = {};
+  const prompts: { -readonly [Key in keyof VersionFivePrompts]?: string } = {};
   const oldCommitDefault = [
     "Cake is preparing to merge this worktree into {{target}}, but it has uncommitted changes.",
     "",
@@ -336,7 +349,7 @@ const migrateVersionFive = Effect.fn("ApplicationStorage.migrateVersionFive")((
     "Do not merge, rebase, push, switch branches, or modify the target checkout. Cake will merge the committed branch after this turn finishes.",
   ].join("\n");
   // SAFETY: the decoded version-five schema has exactly these declared prompt keys.
-  for (const key of Object.keys(CakePrompts.fields) as Array<keyof CakePrompts>) {
+  for (const key of Object.keys(VersionFivePrompts.fields) as Array<keyof VersionFivePrompts>) {
     const value = state.cakePrompts[key];
     if (
       value.trim() &&

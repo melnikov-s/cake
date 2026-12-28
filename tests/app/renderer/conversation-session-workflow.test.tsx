@@ -232,7 +232,7 @@ describe.each(["project", "cake-chat"] as const)("%s shared conversation lifecyc
 it.each(["/fixture-command", "!pwd"])(
   "delivers command input without rewriting it (%s)",
   async (text) => {
-    const postProcessPrompt = vi.fn(async () => "Unexpected rewrite");
+    const postProcessPrompt = vi.fn(async () => ({ text: "Unexpected rewrite", comments: [] }));
     const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () =>
       TurnId.make("10000000-0000-4000-8000-000000000001"),
     );
@@ -254,6 +254,112 @@ it.each(["/fixture-command", "!pwd"])(
   },
 );
 
+it.each(["project", "cake-chat"] as const)(
+  "cleans up a %s message and its comments, and keeps what the user said",
+  async (profile) => {
+    const postProcessPrompt = vi.fn<Client["workspaces"]["postProcessPrompt"]>(async () => ({
+      text: "Turn on the merge queue.",
+      comments: ["Call this a skill."],
+    }));
+    let turnId: TurnId | undefined;
+    const prompt = vi.fn<Client["sessionChats"]["prompt"]>(
+      async ({ clientId }) => (turnId = TurnId.make(clientId!)),
+    );
+    using fixture = renderConversationSession(profile, {
+      sessionChats: { prompt },
+      workspaces: { postProcessPrompt },
+    });
+    fixture.enablePostProcessing();
+    act(() =>
+      fixture.composer.draftStore.annotationDraft.add({
+        messageId: "assistant-part",
+        selectedText: "Working on the scale",
+        startOffset: 0,
+        endOffset: 20,
+        contextBefore: "",
+        contextAfter: "",
+        comment: "um call this a scale",
+      }),
+    );
+    await fixture.user.type(
+      screen.getByRole("combobox", { name: fixture.inputLabel }),
+      "um turn on the merge cube",
+    );
+    await fixture.user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(prompt).toHaveBeenCalledOnce());
+    expect(postProcessPrompt).toHaveBeenCalledExactlyOnceWith(
+      {
+        sessionId: fixture.sessionId,
+        text: "um turn on the merge cube",
+        comments: [{ about: "Working on the scale", comment: "um call this a scale" }],
+        recentMessages: [
+          { from: "user", text: "Original prompt" },
+          { from: "assistant", text: "Working on the prompt" },
+        ],
+        ...(profile === "project" ? { directory: "/project" } : null),
+      },
+      { signal: expect.any(AbortSignal) },
+    );
+    const original = {
+      text: "um turn on the merge cube",
+      comments: [{ comment: "Call this a skill.", original: "um call this a scale" }],
+    };
+    expect(prompt.mock.calls[0]?.[0]).toMatchObject({
+      text: "Turn on the merge queue.",
+      original,
+      attachments: [
+        {
+          kind: "annotation",
+          annotations: [{ selectedText: "Working on the scale", comment: "Call this a skill." }],
+        },
+      ],
+    });
+    fixture.publish({
+      streaming: false,
+      parts: [
+        originalUserPart,
+        { ...workingAssistantPart, status: "complete" },
+        {
+          id: "cleaned-part",
+          entryId: "cleaned-entry",
+          turnId: turnId!,
+          kind: "text",
+          role: "user",
+          text: "Turn on the merge queue.",
+          status: "complete",
+          original,
+        },
+      ],
+    });
+    // The first message was sent as written, so it has nothing to show.
+    await fixture.user.click(await screen.findByRole("button", { name: "Show original" }));
+    const shown = await screen.findByRole("dialog", { name: "Original message" });
+    expect(within(shown).getByText("um turn on the merge cube")).toBeDefined();
+    expect(within(shown).getByText("um call this a scale")).toBeDefined();
+  },
+);
+
+it("gives back what the user said when a cleaned message cannot be sent", async () => {
+  const prompt = vi
+    .fn<Client["sessionChats"]["prompt"]>()
+    .mockRejectedValue(new Error("Send unavailable"));
+  using fixture = renderConversationSession("project", {
+    sessionChats: { prompt },
+    workspaces: {
+      postProcessPrompt: async () => ({ text: "Turn on the merge queue.", comments: [] }),
+    },
+  });
+  fixture.enablePostProcessing();
+  const input = screen.getByRole<HTMLTextAreaElement>("combobox", { name: fixture.inputLabel });
+  await fixture.user.type(input, "um turn on the merge cube");
+  await fixture.user.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(input.value).toBe("um turn on the merge cube"));
+  expect(prompt).toHaveBeenCalledWith(
+    expect.objectContaining({ text: "Turn on the merge queue." }),
+    expect.any(Object),
+  );
+});
+
 // Regular Pi permits transcript edits; permanent Durable Cake Chat does not.
 it("retries an edited Project Session prompt", async () => {
   const stoppedAssistant = { ...workingAssistantPart, status: "complete" as const };
@@ -266,7 +372,7 @@ it("retries an edited Project Session prompt", async () => {
       return turnId;
     });
   const prompt = vi.fn<Client["sessionChats"]["prompt"]>();
-  const postProcessPrompt = vi.fn(async () => "Unexpected rewrite");
+  const postProcessPrompt = vi.fn(async () => ({ text: "Unexpected rewrite", comments: [] }));
   using fixture = renderConversationSession("project", {
     sessionChats: { editMessage, prompt },
     workspaces: { postProcessPrompt },

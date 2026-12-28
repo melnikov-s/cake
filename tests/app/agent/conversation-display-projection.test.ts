@@ -116,6 +116,25 @@ it("hides only the admitted review context while preserving literal user-authore
   expect(splitContextReminders(userText).text).toBe(userText);
 });
 
+it("shows what the user said, live and after a restart, but does not tell the model", () => {
+  const text = "Turn on the merge queue.";
+  const original = { text: "turn on the merge cube" };
+  const origin = { _tag: "UserWithReminders" as const, text, notices: [], original };
+  const message = { role: "user" as const, timestamp: 1, content: text };
+  const live = createLiveMessageProjector({ internalInput: () => origin })({
+    type: "message_start",
+    message,
+  });
+  const session = SessionManager.inMemory("/project");
+  session.appendCustomEntry(internalInputEntryType, { timestamp: 1, origin });
+  session.appendMessage(message);
+  for (const parts of [live, projectSessionEntries(session.getEntries())])
+    expect(parts).toEqual([
+      expect.objectContaining({ kind: "text", role: "user", text, original }),
+    ]);
+  expect(JSON.stringify(session.buildSessionContext().messages)).not.toContain("merge cube");
+});
+
 it.each(["", "Please inspect this"])(
   "keeps pinned image originals paired once in live/replay with exact user prose (%j)",
   (userText) => {

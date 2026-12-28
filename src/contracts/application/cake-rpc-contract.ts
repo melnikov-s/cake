@@ -8,6 +8,7 @@ import { Schema } from "effect";
 import { browserCdpTimeoutSchema } from "../browser/browser-deadlines";
 import { PrepareFileLocation, PreparedFileLocation } from "../filesystem/file-location";
 import { piSettingsSchema } from "../conversations/session-contract";
+import { CleanedMessage, MessageCleanupInput } from "../conversations/message-cleanup";
 import { AgentActionNotice } from "./agent-action-notice";
 import { WidgetBrowserOutput } from "../widgets/widget-browser-output";
 import {
@@ -544,7 +545,7 @@ export const cakeRpcPayloadSchemas = {
   "post-process-dictation": Schema.Struct({
     text: bounded(0, 32_000),
   }),
-  "post-process-prompt": Schema.Struct({ text: bounded(1, 262_144) }),
+  "post-process-prompt": MessageCleanupInput,
   "set-post-process-prompts-on-send": Schema.Struct({ enabled: Schema.Boolean }),
   "set-keep-awake-while-agents-work": Schema.Struct({ enabled: Schema.Boolean }),
   "set-resource-alerts": Schema.Struct({ enabled: Schema.Boolean }),
@@ -1043,7 +1044,7 @@ export const cakeRpcSuccessSchemas = {
   "read-workspace-file": cakeRpcResultSchemas["workspace-file"],
   "read-workspace-image": cakeRpcResultSchemas["workspace-image"],
   "post-process-dictation": Schema.Struct({ text: bounded(0, 32_000) }),
-  "post-process-prompt": Schema.Struct({ text: bounded(1, 262_144) }),
+  "post-process-prompt": CleanedMessage,
   "set-post-process-prompts-on-send": cakeRpcResultSchemas["application-state-updated"],
   "set-keep-awake-while-agents-work": cakeRpcResultSchemas["application-state-updated"],
   "set-resource-alerts": cakeRpcResultSchemas["application-state-updated"],

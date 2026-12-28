@@ -97,6 +97,7 @@ export class DiscussionSessionStore extends Store<DiscussionSessionStoreProps> {
       operations: this.props.operations,
       ensureSessionActive: () => true,
       composer: {
+        workingDirectory: () => this.thread.workingDirectory,
         renameSession: async () => {
           throw new Error("Side chats cannot be renamed");
         },

@@ -1,3 +1,4 @@
+import { PromptPostProcessingContext } from "./context/PromptPostProcessingContext";
 import {
   DEFAULT_CAPTURE_ANNOTATION_COLOR,
   type CaptureAnnotationColor,
@@ -116,7 +117,10 @@ export class ScreenCaptureAttachmentStore extends Store<{
         enabled: dictation.enabled,
         muted: dictation.muted,
         deviceId: dictation.deviceId,
-        textProcessingMode: dictation.textProcessingMode,
+        // The message that takes the notes is cleaned up when it is sent.
+        textProcessingMode: PromptPostProcessingContext.consume(this)?.()
+          ? "raw"
+          : dictation.textProcessingMode,
         recognition: speechRecognitionSettings(speech),
         voiceIds: speech.dictationVoiceIds,
       },

@@ -82,3 +82,32 @@ it.effect(
       }),
     ).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer))),
 );
+
+it.effect("saves a cleaned message once, with what the user said", () =>
+  withPermanentChats(
+    Effect.gen(function* () {
+      const text = "Turn on the merge queue.";
+      const original = { text: "turn on the merge cube" };
+      const entry = { id: "entry-1", role: "user" as const, text, timestamp: 2 };
+      // Pi's history has the original in the internal input. Other integrations have it in a card.
+      const fromPi = {
+        ...entry,
+        internal: { _tag: "UserWithReminders" as const, text, notices: [], original },
+      };
+      const memory = yield* ChatMemoryStorage;
+      const capture = (entries: Parameters<typeof sessionDialogue>[2]) =>
+        memory.capture({
+          ...chat,
+          sessionId: "worker",
+          title: "Worker",
+          integration: "pi",
+          subject: topicNamed("queue"),
+          ...sessionDialogue("worker", "Worker", entries),
+        });
+      yield* capture([fromPi]);
+      yield* capture([{ ...entry, original }]);
+      const page = yield* memory.subjectMessages({ subjectId: "topic-queue", limit: 10 });
+      expect(page.messages).toEqual([expect.objectContaining({ text, original: original.text })]);
+    }),
+  ),
+);

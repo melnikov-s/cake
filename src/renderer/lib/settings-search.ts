@@ -358,7 +358,8 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
           {
             label: "Post-process prompts on send",
             targetId: "setting-post-process-prompts",
-            keywords: "composer utility model cleanup typed dictated message before delivery",
+            keywords:
+              "composer utility model message cleanup prompt typed dictated mistakes comments original before delivery",
           },
           {
             label: "Global custom instructions",

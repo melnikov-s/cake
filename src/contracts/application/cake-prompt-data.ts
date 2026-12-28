@@ -2,7 +2,7 @@ import { Schema } from "effect";
 
 const promptTemplate = Schema.String.check(Schema.isMaxLength(32_768));
 
-/** Serialized prompt settings, including the complete version-five representation. */
+/** Every prompt that Cake sends and the user can change. */
 export const CakePrompts = Schema.Struct({
   worktreeCommit: promptTemplate,
   worktreeRebaseConflict: promptTemplate,
@@ -10,6 +10,7 @@ export const CakePrompts = Schema.Struct({
   worktreeSquashConflict: promptTemplate,
   worktreeSquashMessage: promptTemplate,
   dictationCleanup: promptTemplate,
+  messageCleanup: promptTemplate,
 });
 export interface CakePrompts extends Schema.Schema.Type<typeof CakePrompts> {}
 
@@ -21,5 +22,6 @@ export const CakePromptOverrides = Schema.Struct({
   worktreeSquashConflict: Schema.optionalKey(promptTemplate),
   worktreeSquashMessage: Schema.optionalKey(promptTemplate),
   dictationCleanup: Schema.optionalKey(promptTemplate),
+  messageCleanup: Schema.optionalKey(promptTemplate),
 });
 export interface CakePromptOverrides extends Schema.Schema.Type<typeof CakePromptOverrides> {}

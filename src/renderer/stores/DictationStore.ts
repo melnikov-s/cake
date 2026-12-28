@@ -127,6 +127,8 @@ export class DictationStore extends Store<{
   client: Client["dictation"];
   microphone: Microphone;
   postProcess: Client["workspaces"]["postProcessDictation"];
+  /** Messages are cleaned up when they are sent, so a text that joins one is not cleaned before. */
+  messagesCleanedOnSend?(): boolean;
   beforeCapture?(): Promise<void>;
   /** Another Cake window started listening. */
   onCaptureTaken?(): void;
@@ -188,6 +190,10 @@ export class DictationStore extends Store<{
   /** This window's latest claim; Infinity while one is in flight so older claims never pause it. */
   private captureClaim = -1;
   private microphoneReleaseTimer: ReturnType<typeof setTimeout> | undefined;
+
+  get messagesCleanedOnSend() {
+    return this.props.messagesCleanedOnSend?.() ?? false;
+  }
 
   constructor(props: DictationStore["props"]) {
     super(props);

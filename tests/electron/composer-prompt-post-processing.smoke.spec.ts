@@ -4,23 +4,29 @@ import { dictationFixture } from "./fixtures/dictation";
 import { fixtureTextReply, startFixtureModelServer } from "./fixtures/fixture-model";
 import { openSession, openSettings } from "./fixtures/workspace-navigation";
 
+/** The request also has recent messages. This is the one to clean up. */
+const asks = (body: string, text: string) => {
+  const message = JSON.stringify({ message: { text, comments: [] } }).slice(1, -1);
+  return body.includes(JSON.stringify(message).slice(1, -1));
+};
+
 test("a queued prompt is processed in place without flashing in the transcript", async ({}, testInfo) => {
   const raw = "Um keep a backup";
   const cleaned = "Keep a backup.";
-  const older = "Earlier follow-up";
-  const later = "Later follow-up";
+  const older = "An earlier follow-up";
+  const later = "A later follow-up";
   const reply = Promise.withResolvers<string>();
   const calls: string[] = [];
   const server = await startFixtureModelServer({
     assistant: (_body, index) => (index === 0 ? undefined : fixtureTextReply("Received.")),
     postProcessPrompt: (body) => {
-      if (body.includes(raw)) {
+      const [text = "Start streaming now"] = [raw, older, later].filter((item) => asks(body, item));
+      if (text === raw) {
         calls.push(raw);
         return reply.promise;
       }
-      const text = body.includes(older) ? older : body.includes(later) ? later : "Start streaming";
       calls.push(text);
-      return JSON.stringify({ text });
+      return `<text>${text}</text>`;
     },
   });
   const { root, launch } = await dictationFixture({
@@ -42,7 +48,7 @@ test("a queued prompt is processed in place without flashing in the transcript",
         await composer.press("Enter");
         await expect(composer).toHaveValue("");
       };
-      await send("Start streaming");
+      await send("Start streaming now");
       await expect.poll(() => server.assistantRequests.length).toBe(1);
       server.write("Working on the first request…");
       await expect(page.getByText("Working on the first request…", { exact: true })).toBeVisible();
@@ -95,7 +101,7 @@ test("a queued prompt is processed in place without flashing in the transcript",
       await expect(
         row.getByRole("button", { name: `Cancel queued message: ${raw}` }),
       ).toBeEnabled();
-      await expect.poll(() => calls).toEqual(["Start streaming", older, raw]);
+      await expect.poll(() => calls).toEqual(["Start streaming now", older, raw]);
       const processingRow = await row.elementHandle();
       await send(later);
       const queueLabels = () =>
@@ -106,7 +112,7 @@ test("a queued prompt is processed in place without flashing in the transcript",
       await page.screenshot({ path, animations: "disabled" });
       await testInfo.attach("queued-prompt-processing", { path, contentType: "image/png" });
 
-      reply.resolve(JSON.stringify({ text: cleaned }));
+      reply.resolve(`<text>${cleaned}</text>`);
       await expect(
         queue.getByRole("button", { name: `Edit queued prompt: ${later}` }),
       ).toBeEnabled();
@@ -117,7 +123,7 @@ test("a queued prompt is processed in place without flashing in the transcript",
         ),
       ).toBe(true);
       expect(await monitor.evaluate((observer) => observer.finish())).toBe(false);
-      expect(calls).toEqual(["Start streaming", older, raw, later]);
+      expect(calls).toEqual(["Start streaming now", older, raw, later]);
       expect(server.assistantRequests).toHaveLength(1);
 
       server.release();
@@ -131,7 +137,7 @@ test("a queued prompt is processed in place without flashing in the transcript",
       await app.close();
     }
   } finally {
-    reply.resolve("invalid JSON");
+    reply.resolve("No tags");
     await server.close();
     await rm(root, { recursive: true, force: true, maxRetries: 3 });
   }
@@ -188,8 +194,10 @@ for (const [kind, method, enabled, succeeds] of [
         const composer = page.getByRole("combobox", { name: "Message", exact: true });
         const interim = "Um use JSON";
         const prefix = kind === "mixed" ? "Export request: " : "";
-        const raw = kind === "typed" ? "hi" : prefix + "Um use JSON and keep backups.";
-        const rewritten = kind === "typed" ? "Hi!" : prefix + "Use JSON and keep backups.";
+        const raw =
+          kind === "typed" ? "hi there everyone" : prefix + "Um use JSON and keep backups.";
+        const rewritten =
+          kind === "typed" ? "Hi there, everyone!" : prefix + "Use JSON and keep backups.";
         await composer.click();
         if (kind === "typed") await composer.fill(raw);
         else {
@@ -220,7 +228,7 @@ for (const [kind, method, enabled, succeeds] of [
           expect(calls[0]).toContain(raw);
           expect(server.assistantRequests).toHaveLength(0);
           if (kind === "mixed") await capture("raw-pending");
-          reply.resolve(succeeds ? JSON.stringify({ text: rewritten }) : "invalid JSON");
+          reply.resolve(succeeds ? `<text>${rewritten}</text>` : "No tags");
         }
         await expect.poll(() => server.assistantRequests.length).toBe(1);
         const delivered = succeeds ? rewritten : raw;
@@ -237,7 +245,7 @@ for (const [kind, method, enabled, succeeds] of [
         await app.close();
       }
     } finally {
-      reply.resolve("invalid JSON");
+      reply.resolve("No tags");
       await server.close();
       await rm(root, { recursive: true, force: true, maxRetries: 3 });
     }

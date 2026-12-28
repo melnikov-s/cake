@@ -247,6 +247,7 @@ export const ProjectSessionStartInput = Schema.Struct({
   text: SessionChatPromptInput.fields.text,
   attachments: SessionChatPromptInput.fields.attachments,
   renderUserMessageAsMarkdown: SessionChatPromptInput.fields.renderUserMessageAsMarkdown,
+  original: SessionChatPromptInput.fields.original,
   presentationMode: SessionChatPromptInput.fields.presentationMode,
   clientId: SessionChatPromptInput.fields.clientId,
 });

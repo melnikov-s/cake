@@ -1,4 +1,5 @@
 import type { InternalInput } from "../../contracts/conversations/internal-input";
+import type { OriginalInput } from "../../contracts/conversations/original-input";
 import type { IntegrationSnapshot } from "../../integration-sdk";
 import { integrationMessages } from "./projection";
 
@@ -11,6 +12,8 @@ export interface DialogueEntry {
   readonly turnId?: string;
   readonly interim?: true;
   readonly internal?: InternalInput;
+  /** What the user said before Cake cleaned it up, if `internal` is not known any more. */
+  readonly original?: OriginalInput;
 }
 
 export interface SessionDialogue {

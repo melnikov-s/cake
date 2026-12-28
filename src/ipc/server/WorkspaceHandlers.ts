@@ -28,7 +28,7 @@ const settingsResult = <E, R>(operation: string, effect: Effect.Effect<Applicati
 
 export const workspaceHandlers = WorkspaceRpc.of({
   "workspaces.post-process-dictation": ({ text }) => postProcessDictation(text),
-  "workspaces.post-process-prompt": ({ text }) => postProcessPrompt(text),
+  "workspaces.post-process-prompt": (input) => postProcessPrompt(input),
   "workspaces.set-post-process-prompts-on-send": ({ enabled }) =>
     settingsResult("setPostProcessPromptsOnSend", application.setPostProcessPromptsOnSend(enabled)),
   "workspaces.set-resource-alerts": ({ enabled }) =>

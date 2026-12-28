@@ -747,11 +747,21 @@ export const SettingsPage = observer(function SettingsPage({
                 <SettingsToggle
                   id="setting-post-process-prompts"
                   label="Post-process prompts on send"
-                  description="Use the utility model to lightly clean up typed and dictated chat prompts before delivery."
+                  description="Use the utility model to correct dictation mistakes in messages and comments before they are sent. It also gets recent messages and project names. The original stays with the message."
                   checked={settings.cakePrompts.postProcessOnSend}
                   disabled={!settings.cakePrompts.prompts || settings.cakePrompts.savingPostProcess}
                   onChange={(enabled) => void settings.cakePrompts.setPostProcessOnSend(enabled)}
                 />
+                {settings.cakePrompts.postProcessOnSend && settings.cakePrompts.prompts && (
+                  <SettingsPromptField
+                    id="setting-prompt-message-cleanup"
+                    label="Message cleanup"
+                    description="What to correct in a message, and what to keep."
+                    value={settings.cakePrompts.prompts.messageCleanup ?? ""}
+                    defaultValue={cakePromptDefaults.messageCleanup}
+                    onApply={(value) => void settings.cakePrompts.update("messageCleanup", value)}
+                  />
+                )}
               </SettingsGroup>
               <SettingsSection
                 titleId="global-instructions-title"

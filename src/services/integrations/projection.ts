@@ -23,7 +23,7 @@ import {
 } from "../../contracts/conversations/session-contract";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
-import { InternalInput } from "../../contracts/conversations/internal-input";
+import { InternalInput, originalInputOf } from "../../contracts/conversations/internal-input";
 import { readMessageSender } from "../../contracts/conversations/message-sender";
 import type { SessionCards } from "../../contracts/conversations/session-card";
 import {
@@ -149,6 +149,7 @@ function displayPart(value: UiPart): UiPart {
         "topicTitle",
         "topic",
         "crossSession",
+        "original",
       ]);
       // Only a marker in the text itself makes a result. A claim to have one is not announced.
       return shown.voiceLine === "result" ? { ...shown, voiceLine: "display" } : shown;
@@ -290,6 +291,8 @@ export function projectSnapshot(
             const cross = parseCrossSessionMessage(item.text);
             const scheduled = parseScheduledMessage(item.text);
             const text = item.displayText ?? cross?.text ?? scheduled?.text ?? item.text;
+            const internal = Option.getOrUndefined(decodeInternalInput(item.metadata?.internal));
+            const original = originalInputOf(internal);
             const row: Extract<UiPart, { kind: "text" }> = {
               kind: "text",
               id: `queue:${item.turnId}`,
@@ -305,10 +308,10 @@ export function projectSnapshot(
                 text,
                 attachments: decodeAttachments(item.attachments ?? []),
                 renderUserMessageAsMarkdown: item.metadata?.markdown === true,
+                ...(original ? { original } : null),
               },
             };
             // What Cake sent by itself holds instructions for the agent, not a message to edit.
-            const internal = Option.getOrUndefined(decodeInternalInput(item.metadata?.internal));
             return isAutomaticInput(internal) ? queuedAutomaticInputPart(internal, row) : row;
           }),
         ]

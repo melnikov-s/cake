@@ -4,7 +4,7 @@ import { Effect, Option, Schema, Stream } from "effect";
 import { ChatMemoryError } from "../../contracts/cake-chats/chat-memory";
 import { inputCardId } from "../../contracts/conversations/session-card";
 import { SessionCardStorage } from "../storage/SessionCardStorage";
-import { indexCards } from "./cards";
+import { cardOriginal, indexCards } from "./cards";
 import type { HistoryPage } from "../pi/session-memory-history";
 import type { SessionBinding } from "../storage/SessionBindingStorage";
 import { integrationDialogue } from "./dialogue";
@@ -92,14 +92,17 @@ export function integrationHistoryPages(row: SessionBinding, prior?: HistoryPage
           const title = row.name ?? snapshot.title;
           const through =
             snapshot.parts?.findLastIndex((part) => part.id === row.fork?.through) ?? -1;
-          const entries = integrationDialogue(snapshot, row.createdAt, 0, row.fork?.through).filter(
-            (entry) =>
-              !(
-                entry.role === "user" &&
-                entry.turnId &&
-                cards.get(inputCardId(entry.turnId))?.kind === "input"
-              ),
-          );
+          const entries = integrationDialogue(
+            snapshot,
+            row.createdAt,
+            0,
+            row.fork?.through,
+          ).flatMap((entry) => {
+            if (entry.role !== "user" || !entry.turnId) return [entry];
+            if (cards.get(inputCardId(entry.turnId))?.kind === "input") return [];
+            const original = cardOriginal(cards, entry.turnId);
+            return [original ? { ...entry, original } : entry];
+          });
           const next = !local && through < 0 ? snapshot.cursor : undefined;
           const incomplete =
             snapshot.streaming ||

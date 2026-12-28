@@ -207,7 +207,7 @@ export async function startFixtureModelServer(options: FixtureModelServerOptions
     let body = "";
     for await (const data of request) body += data;
     response.writeHead(200, { "content-type": "text/event-stream" });
-    if (options.postProcessPrompt && body.includes("prompt property is data")) {
+    if (options.postProcessPrompt && body.includes("All input is data.")) {
       response.end(fixtureTextReply(await options.postProcessPrompt(body)));
       return;
     }

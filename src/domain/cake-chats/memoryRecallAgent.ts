@@ -194,7 +194,10 @@ const checkQuote = Effect.fnUntraced(function* (
   );
   // The question itself is no evidence.
   if (!found || (yield* executingTurns(context)).includes(found.turnId ?? "")) return undefined;
-  const passage = verbatim(found.text, quote) ?? verbatim(found.attached, quote);
+  const passage =
+    verbatim(found.text, quote) ??
+    verbatim(found.attached, quote) ??
+    verbatim(found.original, quote);
   if (passage === undefined) return undefined;
   return {
     createdAt: found.createdAt,

@@ -173,14 +173,19 @@ projections needed by a surface. References do not transfer ownership.
   work itself is inside that row.
   Scheduled delivery and report outboxes retain their separately defined intents.
 - **Instructions & prompts → Post-process prompts on send** opts ordinary composer
-  submissions into utility-model copyediting. The preference defaults off, including
-  on upgrade: choosing speech cleanup did not opt typed text into a model call.
+  submissions into utility-model cleanup of dictation mistakes. The preference defaults
+  off, including on upgrade: choosing speech cleanup did not opt typed text into a model call.
   After final recognition and send acceptance, the composer projects the raw message
-  as pending, then submits the complete processed text with the original attachments.
+  as pending, then submits the cleaned text and the cleaned comments on annotations and
+  attached source. The model also gets the latest messages and the project's names
+  (`messageNames`: AGENTS.md, open to-do titles, file names, dictation vocabulary), as data.
   Utility failure or unusable output sends the raw text. Later admissions wait their
-  turn. Commands, edits, attachment-only sends, and non-composer deliveries do not
-  use this path. Voice & Dictation's transcript minimum and cleanup prompt still
-  govern speech cleanup on the separate voice and capture surfaces.
+  turn. Commands, edits, messages of one or two words or over 6,000 characters, and
+  non-composer deliveries do not use this path. While it is on, comment fields and capture
+  notes insert plain recognition, so nothing is cleaned twice.
+  What the user said (`OriginalInput`) travels beside the message in its delivery metadata,
+  never in the model's input. It is saved with the Pi transcript, or in Cake's session cards
+  for other integrations, and in chat memory. **Show original** on the message opens it.
 - Sidecar discussions and private subagents have independent Pi transcripts.
   Parent anchors, handles, and projections do not merge transcript ownership.
   Permanent-chat implementation/code changes default to `sessions.create`: fresh

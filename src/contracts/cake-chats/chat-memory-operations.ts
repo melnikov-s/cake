@@ -143,6 +143,7 @@ export const memoryTables = {
     at: "YYYY-MM-DD HH:MM:SS in the user's time zone",
     text: "empty if missing is withheld",
     attached: "the user's comments on selected text, and the names of attachments",
+    original: "what the user said, if Cake corrected dictation mistakes in text or attached",
     subject_id: "subjects.id",
     turn_id: "shared by a user message and its replies. For memory.set-subject",
     interim: "1 if the assistant said it on the way to its reply",
@@ -155,7 +156,7 @@ export const memoryTables = {
       "withheld if saved without its text, which is at ref, summary if it is only its beginning",
   },
   subjects: { id: "", kind: "todo or topic", title: "", state: "open or done, for a to-do" },
-  messages_fts: { text: "", attached: "" },
+  messages_fts: { text: "", attached: "", original: "" },
 } as const;
 
 export const MEMORY_QUERY_CHARS = 8_000;
@@ -306,6 +307,10 @@ export const MemoryMessage = Schema.Struct({
   text: Schema.String,
   /** The user's comments on text they selected, and the names of what they attached. */
   attached: Schema.optionalKey(Schema.String),
+  /** What the user said before Cake corrected it. Only for a message that is read alone. */
+  original: Schema.optionalKey(Schema.String),
+  /** Set instead of `original` on a page of messages. */
+  corrected: Schema.optionalKey(Schema.Literal(true)),
   /** Length of the whole message, if `text` or `attached` is only its beginning. */
   totalChars: Schema.optionalKey(count),
 });

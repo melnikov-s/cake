@@ -606,6 +606,7 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
         sessionId: input.sessionId,
         text: input.text,
         attachments: input.attachments,
+        ...(input.original === undefined ? null : { original: input.original }),
         renderUserMessageAsMarkdown: input.renderUserMessageAsMarkdown,
         responseMode: input.responseMode ?? "text",
         ...(input.selectedTodoId === undefined ? null : { selectedTodoId: input.selectedTodoId }),

@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import type { SessionCard } from "../../../../src/contracts/conversations/session-card";
 import type { UiPart } from "../../../../src/contracts/conversations/session-contract";
 import {
+  cardOriginal,
   cardPointers,
   cardsThrough,
   indexCards,
@@ -130,6 +131,26 @@ it("records no source for what the user sent", () => {
   expect(
     inputCard({ ...sent, internal: { _tag: "UserWithReminders", text: sent.text, notices: [] } }),
   ).toBeUndefined();
+});
+
+it("keeps what the user said before Cake cleaned up the message", () => {
+  const original = {
+    text: "turn on the merge cube",
+    comments: [{ comment: "Too small.", original: "um too small" }],
+  };
+  const text = "Turn on the merge queue.";
+  const card = inputCard({
+    turnId: "turn-1",
+    text,
+    internal: { _tag: "UserWithReminders", text, notices: [], original },
+  })!;
+  const cards = indexCards([card]);
+  const sent = message("turn-1", text);
+  expect(withCards(sent, cards, "session")).toEqual([{ ...sent, original }]);
+  expect(cardOriginal(cards, "turn-1")).toEqual(original);
+  const other = message("turn-2", text);
+  expect(withCards(other, cards, "session")).toEqual([other]);
+  expect(cardOriginal(cards, "turn-2")).toBeUndefined();
 });
 
 const answer = (id: string): UiPart => ({

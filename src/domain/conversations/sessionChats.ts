@@ -356,6 +356,7 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
         takesUpdates && storage && !message.crossSession && !/^[!/]/.test(message.text),
       );
       const human = !message.crossSession && !/^[!/]/.test(message.text);
+      const original = human && origin === "human" ? input.original : undefined;
       const passive: readonly StoredPassiveNotice[] =
         storage && human && origin === "human"
           ? yield* takePassiveNotices(handle, input.sessionId).pipe(asError("deliver"))
@@ -376,6 +377,7 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
         passive.length ||
         reportPage.length ||
         reviewContext ||
+        original ||
         (human && (text !== message.text || input.clientId !== undefined))
           ? (input.clientId ?? crypto.randomUUID())
           : undefined;
@@ -412,6 +414,7 @@ export const deliver = Effect.fn("SessionChats.deliver")(function* (
                     ? { sessionReports: userMessage.sessionReports }
                     : null),
                   userText: message.text,
+                  ...(original ? { original } : null),
                   ...(input.selectedTodoId === undefined
                     ? null
                     : { selectedTodoId: input.selectedTodoId }),

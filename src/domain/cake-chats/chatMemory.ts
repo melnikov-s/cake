@@ -141,6 +141,7 @@ export interface DialogueMessage {
   readonly messageId?: string;
   readonly text: string;
   readonly attached?: string;
+  readonly original?: string;
   readonly createdAt: number;
 }
 

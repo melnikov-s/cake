@@ -11,6 +11,11 @@ import {
 } from "r-state-tree";
 import type { MessageDelivery } from "../../contracts/conversations/conversation-data";
 import type { Attachment, UiPart } from "../../contracts/conversations/session-contract";
+import {
+  originalOf,
+  restoreOriginal,
+  type OriginalInput,
+} from "../../contracts/conversations/original-input";
 import { parseBuiltinCommand } from "../../contracts/conversations/session-contract";
 import type { StoreEvent } from "../events/StoreEvent";
 import { describeError } from "../lib/error-details";
@@ -31,6 +36,8 @@ export interface ConversationDeliveryInput {
   sessionId: string;
   text: string;
   attachments: Attachment[];
+  /** What the person said, if `text` or a comment was cleaned up. */
+  original?: OriginalInput;
   delivery: ConversationDelivery;
   renderUserMessageAsMarkdown: boolean;
   presentationMode?: ProjectSessionPresentationMode;
@@ -45,6 +52,11 @@ export interface ConversationDeliveryInput {
   clientId?: string;
   resumeQueue?: boolean;
 }
+
+/** Settles with the cleaned message. The attachments keep their number and order. */
+export type MessageCleanup = (
+  signal: AbortSignal,
+) => Promise<Pick<ConversationDeliveryInput, "text" | "attachments">>;
 
 /** After this long without an answer, the composer offers to cancel the send. */
 export const DELIVERY_STALL_MS = 10_000;
@@ -201,7 +213,10 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
         error === undefined ? "Its session was not ready." : describeError(error).message,
       );
     if (error !== undefined && !(error instanceof MessageTakenBack)) this.reportError(error);
-    const { text, attachments = [] } = message.input;
+    const { text, attachments } = restoreOriginal({
+      ...message.input,
+      attachments: message.input.attachments ?? [],
+    });
     // An edit stays an edit, unless the person has typed something else since.
     if (!("entryId" in message.input) || this.props.hasDraft())
       return this.props.restoreDraft(text, attachments);
@@ -246,7 +261,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     restoreOnError: boolean,
     renderUserMessageAsMarkdown: boolean,
     resumeQueue?: boolean,
-    postProcessPrompt?: (signal: AbortSignal) => Promise<string>,
+    postProcessPrompt?: MessageCleanup,
     selectedTodoId?: string | null,
   ): Promise<boolean | { turnId: string }> {
     const sessionId = this.props.sessionId();
@@ -335,22 +350,17 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
     restoreOnError: boolean,
     previewState?: "sending" | "queued" | "steering",
     previous?: Promise<unknown>,
-    postProcessPrompt?: (signal: AbortSignal) => Promise<string>,
+    postProcessPrompt?: MessageCleanup,
   ): Promise<boolean | { turnId: string }> {
-    let text = input.text;
-    const { attachments } = input;
+    let sent: Pick<ConversationDeliveryInput, "text" | "attachments" | "original"> = input;
     const { outbox } = this;
     const giveBack = (error?: unknown) => {
       if (!restoreOnError) {
         if (error !== undefined && !(error instanceof MessageTakenBack)) this.reportError(error);
         return;
       }
-      const { message } = this.props.outgoing(input);
-      this.giveBack(
-        operationId,
-        { ...message, input: { ...message.input, text, attachments } },
-        error,
-      );
+      // The person gets back what they said, not the cleaned text.
+      this.giveBack(operationId, this.props.outgoing(input).message, error);
     };
     let stallTimer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -366,9 +376,14 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
         });
         const cleaning = AbortSignal.any([signal, online.signal]);
         try {
-          const cleaned = (await untilAborted(postProcessPrompt(cleaning), cleaning)).trim();
-          // Cleanup cannot turn a message into a command or erase a text-only send.
-          if ((cleaned || attachments.length) && !/^[!/]/.test(cleaned)) text = cleaned;
+          const cleaned = await untilAborted(postProcessPrompt(cleaning), cleaning);
+          const text = cleaned.text.trim();
+          // Cleanup cannot turn a message into a command or erase its text.
+          if ((text || !input.text) && !/^[!/]/.test(text)) {
+            const next = { text, attachments: cleaned.attachments };
+            const original = originalOf(input, next);
+            if (original) sent = { ...next, original };
+          }
         } catch {
           // Use the accepted raw draft if optional cleanup failed.
         } finally {
@@ -376,7 +391,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
         }
       }
       if (signal.aborted) return false;
-      if (previewState) this.optimisticUserMessages.finalize(operationId, text, previewState);
+      if (previewState) this.optimisticUserMessages.finalize(operationId, sent, previewState);
       this.preparingControllers.delete(operationId);
       this.sending.set(operationId, controller);
       const watch = () => {
@@ -388,7 +403,7 @@ export class ConversationDeliveryStore extends Store<ConversationDeliveryStorePr
       };
       watch();
       const delivered = await untilAborted(
-        this.props.deliver({ ...input, text }).catch(async (error: unknown) => {
+        this.props.deliver({ ...input, ...sent }).catch(async (error: unknown) => {
           if ((await this.takingBack.get(operationId)?.catch(() => undefined)) === "delivered")
             return true;
           throw error;

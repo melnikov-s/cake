@@ -7,6 +7,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import { useOptionalStore } from "r-state-tree/react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 import { ChatComposer } from "@/components/chat-composer";
@@ -21,6 +22,7 @@ import { restoreFocus, useAnnotationDismissal } from "./annotation-dismissal";
 import type { Annotation } from "../../contracts/conversations/session-contract";
 import type { MessageSelectionAnchor } from "../stores/MessageCommentsStore";
 import type { MessageCommentAnchorRect } from "./message-comment-anchor";
+import { DictationStore } from "../stores/DictationStore";
 
 function anchorRect(anchor: HTMLElement | MessageCommentAnchorRect) {
   return anchor instanceof HTMLElement ? anchor.getBoundingClientRect() : anchor;
@@ -102,6 +104,7 @@ export function AnnotationDraftPopover({
     };
   }, [docked]);
 
+  const cleanedOnSend = useOptionalStore(DictationStore)?.messagesCleanedOnSend;
   const dismissal = useAnnotationDismissal({
     surface: surfaceRef,
     input: textareaRef,
@@ -138,6 +141,7 @@ export function AnnotationDraftPopover({
             dictation
             ref={textareaRef}
             data-dictation-submission-owner={dismissal.owner}
+            recognitionOnly={cleanedOnSend}
             autoFocus
             aria-label="Annotation comment"
             placeholder="Add annotation..."

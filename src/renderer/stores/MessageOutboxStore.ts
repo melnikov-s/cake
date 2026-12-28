@@ -1,3 +1,4 @@
+import type { OriginalInput } from "../../contracts/conversations/original-input";
 import { Store, observable } from "r-state-tree";
 import type { Attachment } from "../../contracts/conversations/session-contract";
 import { TurnId, type MessageDelivery } from "../../contracts/conversations/conversation-data";
@@ -25,6 +26,7 @@ export interface OutgoingMessage {
     readonly clientId?: string | undefined;
     readonly text: string;
     readonly attachments?: readonly Attachment[] | undefined;
+    readonly original?: OriginalInput;
   };
 }
 

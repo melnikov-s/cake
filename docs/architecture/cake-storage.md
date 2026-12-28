@@ -191,6 +191,9 @@ saved pages. Recovery never starts an agent to read history.
   the editor or browser. `ChatMessage.attached` holds it for agents; the interface shows only `text`.
   Both are in the `text` column, with a divider that `ChatMemoryStorage` adds and removes, so one
   index finds either. Isolated attachments also name their `attachments.read` reference.
+- A message that Cake cleaned up before sending also keeps what the user said, in
+  `ChatMessage.original`. It is the last part of the same column, behind its own divider, so search
+  finds the cleaned and the original words, and rows from before this need no migration.
 - A session keeps the system prompt it started with, so that it stays cached. `sources.setup` also
   has the instructions and settings text the session was told. When that text changes, the next
   message carries the new version of the changed part.

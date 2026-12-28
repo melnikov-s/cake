@@ -1,3 +1,4 @@
+import { restoreOriginal, type OriginalInput } from "../../contracts/conversations/original-input";
 import type { ProjectChatScrollNavigatorStore } from "./ProjectChatScrollNavigatorStore";
 import type { ConversationHistoryStore } from "./ConversationHistoryStore";
 import { DraftMoveContext } from "./context/DraftMoveContext";
@@ -73,6 +74,7 @@ export interface QueuedPrompt {
   command?: string;
   text: string;
   attachments: Attachment[];
+  original?: OriginalInput;
   renderUserMessageAsMarkdown: boolean;
   /** Admission previews cannot be delivered, reordered, or edited yet. */
   pending?: boolean;
@@ -935,7 +937,10 @@ export class ChatStore extends Store<ChatStoreProps> {
     if (!text.trim() && !entry.attachments.length) return false;
     return DraftMoveContext.consume(this)!.forwardQueued(
       this.id,
-      { text, attachments: entry.attachments.slice() },
+      // It becomes a draft again, so it goes back to what the user said, unless they edited it.
+      text === entry.text
+        ? restoreOriginal(entry)
+        : { text, attachments: entry.attachments.slice() },
       destination,
       async () => {
         const current = this.queuedPrompts.find((item) => item.id === id);

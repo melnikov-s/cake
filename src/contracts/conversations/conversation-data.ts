@@ -9,6 +9,7 @@ import { CrossSessionMessageMetadata } from "./cross-session-message";
 import { ProjectSessionPresentationMode } from "../project-sessions/project-session-presentation";
 import { ConversationResponseMode } from "./response-mode-reminders";
 import { sharedRunField } from "./shared-run";
+import { OriginalInput } from "./original-input";
 
 const boundedId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
 const boundedText = Schema.String.check(Schema.isMaxLength(262_144));
@@ -48,6 +49,8 @@ export const SessionChatPromptInput = Schema.Struct({
   text: boundedText,
   attachments: Schema.Array(attachmentSchema).check(Schema.isMaxLength(20)),
   renderUserMessageAsMarkdown: Schema.Boolean,
+  /** Set when Cake cleaned up what the person said. */
+  original: Schema.optionalKey(OriginalInput),
   /** A human choice for this input only. Null keeps multi-task replies unassigned. */
   selectedTodoId: Schema.optionalKey(Schema.NullOr(Schema.String.check(Schema.isUUID(4)))),
   presentationMode: Schema.optionalKey(ProjectSessionPresentationMode),

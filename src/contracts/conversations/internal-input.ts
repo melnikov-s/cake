@@ -2,6 +2,7 @@ import { Schema, Struct } from "effect";
 import { AgentUpdate } from "./agent-update";
 import { ReviewChatContext } from "../reviews/review-chat-context";
 import { SessionReport } from "../cake-chats/session-report";
+import { OriginalInput } from "./original-input";
 import { PassiveNotice, passiveNoticeContext } from "./passive-notice";
 
 /** Application provenance, supplied by admission code, never inferred from message text. */
@@ -16,6 +17,8 @@ export const InternalInput = Schema.TaggedUnion({
     sessionReports: Schema.optionalKey(Schema.Array(SessionReport)),
     /** Exact human input before application reminders were added. */
     userText: Schema.optionalKey(Schema.String),
+    /** What the person said before Cake cleaned it up. */
+    original: Schema.optionalKey(OriginalInput),
     selectedTodoId: Schema.optionalKey(Schema.NullOr(Schema.String.check(Schema.isUUID(4)))),
     reviewContext: Schema.optionalKey(ReviewChatContext),
   },
@@ -61,6 +64,15 @@ export const InternalInput = Schema.TaggedUnion({
   },
 });
 export type InternalInput = Schema.Schema.Type<typeof InternalInput>;
+
+/** The origin of a message that has nothing from Cake but its original. */
+export const cleanedInput = (
+  text: string,
+  original: OriginalInput | undefined,
+): InternalInput | undefined =>
+  original && { _tag: "UserWithReminders", text, notices: [], userText: text, original };
+export const originalInputOf = (internal: InternalInput | undefined) =>
+  internal?._tag === "UserWithReminders" ? internal.original : undefined;
 
 /** Title of the transcript row for a Workboard delivery. */
 export const workboardDeliveryTitle = "Workboard";

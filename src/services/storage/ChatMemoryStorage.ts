@@ -543,21 +543,35 @@ const decodeConfiguration = Schema.decodeUnknownSync(
 );
 /** Stands between a user message's words and what was attached, in one column with one index. */
 const divider = "\n\u001e\n";
-const savedText = ({ role, text, attached }: Pick<ChatMessage, "role" | "text" | "attached">) =>
+/** Stands before what the user said first. Last in the same column, so that search finds both. */
+const originalDivider = "\n\u001d\n";
+const withoutDividers = (text: string) =>
+  text.replaceAll(divider, "\n\n").replaceAll(originalDivider, "\n\n");
+const savedText = ({
+  role,
+  text,
+  attached,
+  original,
+}: Pick<ChatMessage, "role" | "text" | "attached" | "original">) =>
   role === "user"
-    ? `${text.replaceAll(divider, "\n\n")}${attached ? `${divider}${attached}` : ""}`
+    ? [
+        withoutDividers(text),
+        ...(attached ? [divider, attached.replaceAll(originalDivider, "\n\n")] : []),
+        ...(original ? [originalDivider, withoutDividers(original)] : []),
+      ].join("")
     : text;
 const decodeRow = Schema.decodeUnknownSync(ChatMessage);
 function decodeMessage(row: Record<string, SQLOutputValue | boolean>): ChatMessage {
   const message = decodeRow(row);
-  const at = message.role === "user" ? message.text.indexOf(divider) : -1;
-  return at < 0
-    ? message
-    : {
-        ...message,
-        text: message.text.slice(0, at),
-        attached: message.text.slice(at + divider.length),
-      };
+  if (message.role !== "user") return message;
+  const [sent = "", original] = message.text.split(originalDivider);
+  const at = sent.indexOf(divider);
+  return {
+    ...message,
+    text: at < 0 ? sent : sent.slice(0, at),
+    ...(at < 0 ? null : { attached: sent.slice(at + divider.length) }),
+    ...(original === undefined ? null : { original }),
+  };
 }
 const decodeAgentMessage = Schema.decodeUnknownSync(AgentMessage);
 const OpenedTodoJson = Schema.fromJsonString(OpenedTodo);
@@ -618,19 +632,22 @@ const memoryOf = ({ chatId, sideChatId, projectChatId, permanentOnly }: ChatScop
  * that Cake withholds. Changing what a chat may see means changing `inMemory`, for all of them.
  */
 const queryRows = (scope: ChatScope, exceptTurnIds: readonly string[]) => {
-  const attachedAt = `iif(m.role = 'user', instr(m.text, '${divider}'), 0)`;
+  const originalAt = `iif(m.role = 'user', instr(m.text, '${originalDivider}'), 0)`;
+  const sent = `iif(${originalAt}, substr(m.text, 1, ${originalAt} - 1), m.text)`;
+  const attachedAt = `iif(m.role = 'user', instr(${sent}, '${divider}'), 0)`;
   const listed = `${inMemory}
     AND (m.turn_id IS NULL OR m.turn_id NOT IN (SELECT value FROM json_each(?)))`;
   const values = [...memoryOf(scope), JSON.stringify(exceptTurnIds)];
   return {
     sql: `
       SELECT 'm' || m.id AS id, m.role,
-        iif(${attachedAt}, substr(m.text, 1, ${attachedAt} - 1), m.text) AS text,
-        iif(${attachedAt}, substr(m.text, ${attachedAt} + ${divider.length}), NULL) AS attached,
+        iif(${attachedAt}, substr(${sent}, 1, ${attachedAt} - 1), ${sent}) AS text,
+        iif(${attachedAt}, substr(${sent}, ${attachedAt} + ${divider.length}), NULL) AS attached,
+        iif(${originalAt}, substr(m.text, ${originalAt} + ${originalDivider.length}), NULL) AS original,
         m.subject_id, m.turn_id, m.interim, m.chat_id, m.message_id, NULL AS ref,
         NULL AS direction, NULL AS agent, NULL AS agent_link, NULL AS missing, m.created_at, (SELECT title FROM project_sources WHERE session_id=m.source_session_id) AS source_title
       FROM ${joined} WHERE ${listed}
-      UNION ALL SELECT 'a' || m.id, 'agent', iif(m.missing = 'withheld', '', m.text), NULL,
+      UNION ALL SELECT 'a' || m.id, 'agent', iif(m.missing = 'withheld', '', m.text), NULL, NULL,
         m.subject_id, m.turn_id, NULL, m.chat_id, NULL, m.ref,
         m.direction, m.agent_title, m.agent, m.missing, m.created_at, NULL
       FROM agent_messages m JOIN subjects s ON s.id = m.subject_id WHERE ${listed}
@@ -927,6 +944,7 @@ function makeOperations(db: DatabaseSync) {
     turnSubject,
     saveAgents,
     topic: derivedTopicId,
+    savedText,
   });
   return {
     ...project,
@@ -1289,7 +1307,7 @@ function makeOperations(db: DatabaseSync) {
         limit,
       ).map(({ excerpt, ...row }) => ({
         message: decodeMessage(subjectId ? { ...row, subjectId } : row),
-        excerpt: String(excerpt).replaceAll(divider, "\n").trim(),
+        excerpt: String(excerpt).replaceAll(divider, "\n").replaceAll(originalDivider, "\n").trim(),
       }));
     },
     subjectMessages({

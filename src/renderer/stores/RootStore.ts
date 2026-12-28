@@ -1238,6 +1238,7 @@ export class RootStore extends Store<{
       preferences: this.speechInputSettingsStore,
       client: this.client.dictation,
       postProcess: (input, options) => this.client.workspaces.postProcessDictation(input, options),
+      messagesCleanedOnSend: () => this.settingsStore.cakePrompts.postProcessOnSend,
       microphone: this.props.microphone ?? microphone,
       beforeCapture: () => this.conversationModeStore.exit("dictation-started"),
       onCaptureTaken: () => {

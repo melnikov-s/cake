@@ -7,7 +7,7 @@ import {
   type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
-import { observer } from "r-state-tree/react";
+import { observer, useOptionalStore } from "r-state-tree/react";
 import { IconButton } from "@/components/ui/icon-button";
 import { CheckIcon, CloseIcon, EditIcon, TrashIcon } from "@/components/ui/icons";
 import { Textarea } from "@/components/ui/textarea";
@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils";
 import { restoreFocus, useAnnotationDismissal } from "./annotation-dismissal";
 import type { Annotation } from "../../contracts/conversations/session-contract";
 import type { MessageCommentAnchorRect } from "./message-comment-anchor";
+import { DictationStore } from "../stores/DictationStore";
 
 function anchorRect(anchor: HTMLElement | MessageCommentAnchorRect) {
   return anchor instanceof HTMLElement ? anchor.getBoundingClientRect() : anchor;
@@ -122,6 +123,7 @@ export const AnnotationItemPopover = observer(function AnnotationItemPopover({
     };
   }, [docked]);
 
+  const cleanedOnSend = useOptionalStore(DictationStore)?.messagesCleanedOnSend;
   const dismissal = useAnnotationDismissal({
     surface: surfaceRef,
     input: textareaRef,
@@ -161,6 +163,7 @@ export const AnnotationItemPopover = observer(function AnnotationItemPopover({
             dictation
             ref={textareaRef}
             data-dictation-submission-owner={dismissal.owner}
+            recognitionOnly={cleanedOnSend}
             rows={2}
             aria-label="Edit annotation comment"
             className="max-h-40 min-h-12 resize-none rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30"

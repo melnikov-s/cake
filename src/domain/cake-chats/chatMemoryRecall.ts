@@ -531,11 +531,12 @@ const answersElsewhere = Effect.fnUntraced(function* (
 });
 
 /** Comments stay readable after a long text, so each has a limit of its own. */
-function shownMessage({ text, attached = "" }: ChatMessage, maximum: number) {
+function shownMessage({ text, attached = "", original }: ChatMessage, maximum: number) {
   const parts = [text, attached].map((part) => shorten(part, maximum));
   return {
     text: parts[0]?.text ?? "",
     ...(attached ? { attached: parts[1]?.text ?? "" } : null),
+    ...(original === undefined ? null : { corrected: true as const }),
     ...(parts.some(({ totalChars }) => totalChars !== undefined)
       ? { totalChars: text.length + attached.length }
       : null),
@@ -561,6 +562,7 @@ export const savedMessage = Effect.fn("ChatMemory.savedMessage")(function* (
             message && {
               message,
               attached: "",
+              original: "",
               shown: { ...present.agent(message), ...agentSource(message) },
               cited: { ...present.agent(message), ref: message.ref },
             },
@@ -572,6 +574,7 @@ export const savedMessage = Effect.fn("ChatMemory.savedMessage")(function* (
             message && {
               message,
               attached: message.attached ?? "",
+              original: message.original ?? "",
               shown: { ...present.dialogue(message), ...dialogueSource(message, true) },
               cited: { ...present.dialogue(message), ...dialogueSource(message, false) },
             },
@@ -590,6 +593,7 @@ export const savedMessage = Effect.fn("ChatMemory.savedMessage")(function* (
     cited: found.cited,
     text,
     attached: found.attached,
+    original: found.original,
     turnId,
     createdAt,
   };
@@ -603,13 +607,16 @@ const readMessage = Effect.fnUntraced(function* (
   project?: string,
 ) {
   const found = yield* savedMessage(context, messageId, project);
-  const { subject, text } = found;
-  const total = text.length + found.attached.length;
+  const { subject } = found;
   const end = offset + maxChars;
-  // Paging continues from the text into what was attached to it.
-  const attached = found.attached.slice(
-    Math.max(0, offset - text.length),
-    Math.max(0, end - text.length),
+  // Paging continues from the text into what was attached to it, and then into the original.
+  let total = 0;
+  const [text = "", attached, original] = [found.text, found.attached, found.original].map(
+    (part) => {
+      const start = total;
+      total += part.length;
+      return part.slice(Math.max(0, offset - start), Math.max(0, end - start));
+    },
   );
   return {
     subject,
@@ -617,8 +624,9 @@ const readMessage = Effect.fnUntraced(function* (
     messages: [
       {
         ...found.shown,
-        text: text.slice(offset, end),
+        text,
         ...(attached ? { attached } : null),
+        ...(original ? { original } : null),
         ...(offset || end < total ? { totalChars: total } : null),
       },
     ],

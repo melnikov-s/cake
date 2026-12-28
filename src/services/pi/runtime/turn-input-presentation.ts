@@ -3,7 +3,10 @@ import {
   applyArtifactExitTransition,
   artifactTargetFromReminder,
 } from "../../../contracts/artifacts/artifact-presentation-context";
-import type { InternalInput } from "../../../contracts/conversations/internal-input";
+import {
+  originalInputOf,
+  type InternalInput,
+} from "../../../contracts/conversations/internal-input";
 import type { Attachment, UiPart } from "../../../contracts/conversations/session-contract";
 import type { ProjectSessionPresentationMode } from "../../../contracts/project-sessions/project-session-presentation";
 import {
@@ -166,6 +169,7 @@ export function projectPendingInputParts(
   return parts.flatMap((part) => {
     const item = payloads.get(part.id);
     const internal = item?.turnId ? internalInputById(item.turnId) : undefined;
+    const original = originalInputOf(internal);
     const notices = admittedIncomingParts(internal, item?.text ?? "");
     const row: UiPart =
       part.kind === "text" && item
@@ -188,6 +192,7 @@ export function projectPendingInputParts(
                   : item.text,
               attachments: item.attachments,
               renderUserMessageAsMarkdown: item.renderUserMessageAsMarkdown,
+              ...(original ? { original } : null),
             },
           }
         : part;
