@@ -23,6 +23,8 @@ The command builds Cake before launching it. **Electron captures default to slim
 
 `screen-capture-overlay` captures the real hidden native overlay against a synthetic still (never the user's desktop). Its `default`, `destination`, `destination-project`, `annotate`, `annotation-input`, `annotation-details`, `color-picker`, and `capture-preview` states cover the compact movable strip, the first-screen destination menu with capture-scoped disclosures (all projects collapsed, or only the preselected Project Session's project open), numbered arrows/freehand over varied backgrounds, the shared annotation composer, the theme-independent annotation palette, and hold-Enter automatic bounds with move/resize handles. Capture appends the image and its numbered multiline notes to the destination draft without sending. Copy writes image and plain text together through Electron; destination apps may choose to paste only one format. Cake's composer preserves both. Crops retain original marker numbers and omit drawings outside the cropped bounds. Use the default region capture; whole-window capture targets the owner Cake window.
 
+`background-turn` shows Cake Chat while the agent works on a subagent's report and the user's message waits.
+
 `integration-icons` puts sessions on a declared icon, a built-in icon and no icon beside Pi sessions. `my-sessions` checks that a row's project and integration icons line up with their text; `sessions`, `local-session` and `worktree-session` cover the session list and composer bar; `settings`, `picker` and `chosen` cover the setting.
 
 `sidebar-session-groups-long`, and `browser-sidebar-session-groups-long` for the browser app and phones, show

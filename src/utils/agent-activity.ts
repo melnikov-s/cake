@@ -27,8 +27,6 @@ export interface AgentActivitySplit {
   readonly conversation: UiPart[];
   /** What it leaves to the activity pill, oldest first. */
   readonly entries: readonly AgentActivityEntry[];
-  /** The newest turn is background work of which the conversation shows nothing. */
-  readonly inBackground: boolean;
 }
 
 /**
@@ -225,7 +223,6 @@ export function splitAgentActivity(
 ): AgentActivitySplit {
   const conversation: UiPart[] = [];
   const entries: AgentActivityEntry[] = [];
-  let inBackground = false;
   const userTurnIds = new Set(
     parts.flatMap((part) =>
       part.kind === "text" && part.turnId !== undefined && inputSource(part) === "user"
@@ -275,7 +272,6 @@ export function splitAgentActivity(
     // The call that shows a result is no work to read about.
     if (output.some((part) => part.kind !== "tool" || part.command !== showResultCommand))
       entries.push({ id: `turn-${output[0]!.id}`, kind: "turn", parts: output });
-    inBackground = background && !shown;
   }
-  return { conversation, entries, inBackground };
+  return { conversation, entries };
 }

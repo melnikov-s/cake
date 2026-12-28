@@ -13,9 +13,9 @@ import {
   Struct,
 } from "effect";
 import {
+  InternalInput,
   isOpenedTodo,
   withoutSessionReports,
-  type InternalInput,
   type OpenedTodo,
 } from "../../contracts/conversations/internal-input";
 import {
@@ -129,6 +129,8 @@ interface RunningTurn {
   readonly opened?: OpenedTodo;
   /** Joined a reply that was already running. */
   readonly steers: boolean;
+  /** The user did not start the reply that it joined. */
+  readonly inBackground?: true;
   /** Joined it in an older session. It settles with this turn, which a new session finishes. */
   readonly with?: string;
   /** The session's rows from before this turn. */
@@ -218,6 +220,14 @@ const originalInput = ({ metadata, attachments, ...input }: IntegrationInput) =>
     ...Struct.pick(input, ["turnId", "text", "delivery"]),
     attachments: attachments ?? [],
   });
+const decodeInternal = Schema.decodeUnknownOption(
+  Schema.Struct({ internal: Schema.optionalKey(InternalInput) }),
+);
+/** The user wrote it or opened it. Reports, other chats and schedules wait behind these. */
+const isFromUser = ({ text, metadata = {} }: IntegrationInput) => {
+  const internal = Option.getOrUndefined(decodeInternal(metadata))?.internal;
+  return isOpenedTodo(internal) || isTopicHumanInput(text, internal);
+};
 const wantsResume = (input: IntegrationInput) => input.metadata?.resumeQueue === true;
 /** The reminders sent with a message repeat its old text. */
 const withText = (input: IntegrationInput, text: string): IntegrationInput => ({
@@ -302,6 +312,12 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   /** Why the next message could not start. The queue stays paused until the user acts. */
   let problem: string | undefined;
   const running = new Map<string, RunningTurn>();
+  /** The reply that runs was started by a report, another agent or a schedule. */
+  const worksInBackground = () => {
+    const turns = [...running.values()];
+    const asked = turns.find(({ steers }) => !steers) ?? turns[0];
+    return asked !== undefined && !isFromUser(asked.input);
+  };
   const lookups = makeLookupReminder();
   const withdrawn = new Set<string>();
   /** Steering messages taken back from a session. It reports them as aborted, which they are not. */
@@ -931,6 +947,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     running.set(item.turnId, {
       input: item,
       steers,
+      ...(steers && worksInBackground() ? { inBackground: true } : null),
       ...(isOpenedTodo(input.internal) ? { opened: input.internal } : null),
       ...(before ? { before } : null),
     });
@@ -1013,8 +1030,10 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   );
   const next: Effect.Effect<void, never, Services> = gate.withPermit(
     Effect.gen(function* () {
-      yield* untilIdle;
+      // The end of the turn that runs asks again. Waiting for it here would hold up a steer.
       if (closed || running.size > 0) return;
+      yield* untilIdle;
+      if (closed) return;
       if (paused && !released.has(queue[0]?.turnId ?? "")) return;
       const item = queue.shift();
       if (!item) return;
@@ -1351,10 +1370,13 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     if (!current || !running.size || stopping || current.source.integration === "pi") return;
     const { streaming, queuePaused } = yield* current.handle.snapshot();
     if (streaming || !queuePaused || stopping) return;
-    const before = queue.length;
+    const before = new Map(running);
     yield* takeBackSteers();
-    if (queue.length === before) return;
-    paused = true;
+    const returned = [...before].filter(([id]) => queue.some(({ turnId }) => turnId === id));
+    if (!returned.length) return;
+    // Only a crash of the user's own reply is theirs to look at first.
+    if (returned.every(([, { inBackground }]) => inBackground)) spawn(next);
+    else paused = true;
     yield* publish;
   });
 
@@ -1383,9 +1405,13 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       spawn(next);
       return yield* publish;
     }
-    if (running.size > 0 || (input.delivery === "follow-up" && (paused || queue.length > 0))) {
+    // Between two turns nothing overtakes what waits already.
+    const waits = queue.length > 0 && !paused && !resumed;
+    if (running.size > 0 || waits || (input.delivery === "follow-up" && paused)) {
       const item = { ...input, delivery: "follow-up" as const };
-      queue = resumed ? [item, ...queue] : [...queue, item];
+      const behind = isFromUser(item) ? queue.findLastIndex(isFromUser) + 1 : queue.length;
+      queue.splice(resumed ? 0 : behind, 0, item);
+      if (running.size === 0) spawn(next);
       return yield* publish;
     }
     yield* untilIdle;
@@ -1398,7 +1424,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     );
   }, gate.withPermit);
 
-  const stop = Effect.fn("PermanentChat.stop")(
+  const interrupt = Effect.fn("PermanentChat.interrupt")(
     function* (reason: TurnStop | undefined) {
       if (queue.length) paused = true;
       released = new Set();
@@ -1414,10 +1440,20 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       if (queue.length) paused = true;
       // The reply had already ended in the old session, which therefore has nothing to stop.
       for (const turnId of waiting?.turnIds ?? []) finish(turnId, "aborted");
-      yield* publish;
     },
     Effect.ensuring(Effect.sync(() => (stopping = false))),
   );
+  const stop = Effect.fn("PermanentChat.stop")(function* (reason: TurnStop | undefined) {
+    const wasInBackground = !paused && worksInBackground();
+    yield* interrupt(reason);
+    // The user stopped what kept their message waiting, not the message.
+    if (wasInBackground && queue.some(isFromUser)) {
+      queue = [...queue.filter(isFromUser), ...queue.filter((item) => !isFromUser(item))];
+      paused = false;
+      spawn(next);
+    }
+    yield* publish;
+  });
 
   const position = (turnId: string) => {
     const index = queue.findIndex((item) => item.turnId === turnId);
@@ -1560,13 +1596,18 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
             const isUnread = ({ delivery }: IntegrationInput) => delivery === "steer";
             if (!all.some((item) => item.turnId === turnId && isUnread(item)))
               queue.unshift(take(turnId));
-            yield* stop(undefined);
-            // Older than what the user sends now.
-            queue = [...queue.filter(isUnread), ...queue.filter((item) => !isUnread(item))];
+            yield* interrupt(undefined);
+            // What the agent did not read of the user's is older than what they send now.
+            const place = (item: IntegrationInput) => {
+              if (isUnread(item) && isFromUser(item)) return 0;
+              return item.turnId === turnId ? 1 : 2;
+            };
+            queue = queue.toSorted((left, right) => place(left) - place(right));
             const read = !queue.some((item) => item.turnId === turnId);
             paused = false;
             problem = undefined;
             spawn(next);
+            yield* publish;
             if (read)
               return yield* Effect.fail(
                 new Error("The agent read that message just before it stopped."),

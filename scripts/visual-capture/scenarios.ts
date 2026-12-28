@@ -1,4 +1,5 @@
 import { createAgentActivityScenario } from "./agent-activity";
+import { backgroundTurnScenario } from "./background-turn";
 import { createIncomingMessagesScenario } from "./incoming-messages";
 import { createIncomingMessageProposalsScenario } from "./incoming-message-proposals";
 import { verifyStackedAttentionPrototype } from "./stacked-attention-prototype";
@@ -11021,6 +11022,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   queuedAgentPromptsScenario,
   createIncomingMessagesScenario(cakeChatScenario),
   createAgentActivityScenario(cakeChatScenario),
+  backgroundTurnScenario,
   scheduledPromptsScenario,
   taskInputAttachmentsScenario,
   projectChatTodos,

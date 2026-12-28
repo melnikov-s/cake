@@ -148,7 +148,7 @@ const QueuedPromptLanes = observer(function QueuedPromptLanes({
                           </span>
                           <span
                             className={
-                              entry.processing || entry.unsent
+                              entry.processing || entry.unsent || !entry.pending
                                 ? undefined
                                 : "sr-only @min-[30rem]/queue:not-sr-only"
                             }

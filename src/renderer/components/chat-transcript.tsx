@@ -322,7 +322,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
     (!focused || matchingParts.at(-1) === store.parts.at(-1)) &&
     chatWorkIsActive(
       parts,
-      store.streaming && (focused || !store.worksInBackground),
+      store.streaming,
       store.submitting,
       Boolean(
         behavior.waitingForUser || behavior.interviews?.some((interview) => interview.requested),

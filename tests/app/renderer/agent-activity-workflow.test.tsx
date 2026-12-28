@@ -272,8 +272,8 @@ const opened: UiPart = {
 it("leaves the discussion alone when another subject's result arrives, and shows it on request", async () => {
   using view = renderPermanentChat(live);
   const before = document.querySelector(".transcript")!.textContent;
-  view.publish([...live, timingReport], true);
-  expect(document.querySelector(".transcript")!.textContent).toBe(before);
+  view.publish([...live, ...timingWork], true);
+  expect(transcript().queryByText(/Startup waits for the font|I put it in Needs/)).toBeNull();
   view.publish([...live, ...timingWork]);
   view.setTodos([timingTodo]);
   expect(document.querySelector(".transcript")!.textContent).toBe(before);
@@ -315,13 +315,18 @@ it("shows the result of the to-do under discussion once, without its preparation
   expect(screen.queryByRole("button", { name: /^Open attention/ })).toBeNull();
 });
 
-it("shows no loading state for work the chat does not show", () => {
+it("shows that the agent works for the whole of a background turn, without the work", () => {
   using view = renderPermanentChat(live);
   const loading = () => document.querySelector('.transcript [data-slot="loading-state"]');
-  view.publish([...live, timingReport], true);
   expect(loading()).toBeNull();
-  view.publish([...live, timingReport, text("next", "And the thumbnails?")], true);
+  view.publish([...live, timingReport], true);
   expect(loading()).not.toBeNull();
+  const work = text("work", "Reading the startup trace.", { role: "assistant" });
+  view.publish([...live, timingReport, work], true);
+  expect(loading()).not.toBeNull();
+  expect(transcript().queryByText("Reading the startup trace.")).toBeNull();
+  view.publish([...live, timingReport, work]);
+  expect(loading()).toBeNull();
 });
 
 it("never hides a turn that answers the user", () => {

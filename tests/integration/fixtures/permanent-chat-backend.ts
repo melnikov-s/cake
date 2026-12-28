@@ -52,6 +52,7 @@ import * as projectTodoAttention from "../../../src/domain/projects/projectTodoA
 import * as projectTodos from "../../../src/domain/projects/projectTodos";
 import { createProjectChatScrollNavigator } from "../../../src/renderer/lib/project-chat-scroll-navigator";
 import { chatSections } from "../../../src/renderer/lib/transcript-task-sections";
+import { splitAgentActivity } from "../../../src/utils/agent-activity";
 import { groupTranscriptParts } from "../../../src/utils/chat-transcript-items";
 import {
   CakeSessionRuntimes,
@@ -2610,7 +2611,7 @@ const interrupted = Effect.gen(function* () {
   yield* idle;
   assert.match(
     lastUser(request()),
-    /<cake-subject[\s\S]*Current subject: to-do 00000000-0000-4000-8000-0000000000b1[\s\S]*Which login page\?$/,
+    /<cake-subject[\s\S]*Current subject: to-do 000000b1[\s\S]*Which login page\?$/,
   );
   step("message from a to-do");
 
@@ -2646,10 +2647,7 @@ const interrupted = Effect.gen(function* () {
   assert.equal(headings(opened).at(-1), "00000000-0000-4000-8000-0000000000b1");
   assert.ok(!words(opened).some((row) => row.includes("The user opened")));
   yield* send(chat, "The first one");
-  assert.match(
-    lastUser(request()),
-    /Current subject: to-do 00000000-0000-4000-8000-0000000000b1[\s\S]*The first one$/,
-  );
+  assert.match(lastUser(request()), /Current subject: to-do 000000b1[\s\S]*The first one$/);
   step("opened attention");
 
   // Steering joins the reply. A steer that nobody read goes back to the queue on a stop.
@@ -2889,6 +2887,271 @@ const importedChat = (start: "first" | "second") =>
     ]);
     step("failed import");
   });
+
+/** What waits behind a turn that a report started goes out by itself, the user's messages first. */
+const waitsBehindReports = Effect.fn("Test.waitsBehindReports")(function* (
+  configuration: typeof first,
+) {
+  const chat = yield* acquireAvailable(chatId);
+  const sessions = yield* CakeSessionRuntimes;
+  const onClaude = configuration === claude;
+  const settlement = (turnId: string) => sessions.turnSettlement(target, turnId);
+  const settled = (turnId: string, outcome: string) =>
+    until(`${outcome}: ${turnId}`, settlement(turnId), (value) => value === outcome);
+  const userTexts = ({ messages }: Request) =>
+    messages.filter(({ role }) => role === "user").map(({ content }) => textOf(content));
+  /** Everything the agent was given, oldest first, without the notes that Cake adds. */
+  const given = () =>
+    onClaude
+      ? fake
+          .log()
+          .filter(({ event }) => event === "user")
+          .map(({ message }) => textOf([message.message.content.at(-1)]))
+      : server.assistantRequests.length
+        ? userTexts(request()).map((text) => text.split("</cake-chat-context>\n\n").at(-1) ?? "")
+        : [];
+  const timesGiven = (text: string) => given().filter((each) => each === text).length;
+  const waiting = Effect.map(chat.pendingMessages(), ({ items }) =>
+    items.map(({ text, lane }) => [text, lane]),
+  );
+  /** As the renderer sends it: a busy Claude gets a follow-up, and Pi a prompt. */
+  const ask = (text: string) =>
+    Effect.flatMap(chat.snapshot(), ({ streaming }) =>
+      onClaude && streaming ? chat.followUp(text) : chat.prompt(text),
+    );
+  const report = (text: string, delivery: "prompt" | "follow-up" = "follow-up") =>
+    chat.submit({
+      turnId: crypto.randomUUID(),
+      text,
+      delivery,
+      attachments: [],
+      markdown: false,
+      internal: {
+        _tag: "AgentUpdate",
+        update: { id: crypto.randomUUID(), text, source: { title: workerTask, href: workerLink } },
+      },
+    });
+  const works = "Run the long command";
+  /** Starts a turn that goes on until `endStep`. */
+  const begins = Effect.fnUntraced(function* (start: Effect.Effect<string, unknown>) {
+    const asked = server.assistantRequests.length;
+    if (onClaude)
+      yield* Effect.promise(() => rm(join(fake.config, "signal-command"), { force: true }));
+    else script.push({ reply: "", hold: true });
+    const turnId = yield* start;
+    yield* until("the turn works", chat.snapshot(), ({ parts }) =>
+      onClaude
+        ? parts.some((part) => part.kind === "tool" && part.state === "running")
+        : server.assistantRequests.length > asked,
+    );
+    return turnId;
+  });
+  const endStep = () => (onClaude ? fake.signal("command", "go") : server.release());
+  const shown = Effect.map(chat.snapshot(), ({ parts }) =>
+    words(splitAgentActivity(parts, chatId).conversation),
+  );
+  /** Sent once, and answered in the chat, not only under Agent activity. */
+  const answered = Effect.fnUntraced(function* (turnId: string, text: string) {
+    yield* settled(turnId, "complete");
+    assert.equal(timesGiven(text), 1, JSON.stringify(given()));
+    const rows = yield* until(`the answer to ${text}`, shown, (all) => {
+      const at = all.lastIndexOf(`user: ${text}`);
+      return at >= 0 && all[at + 1]?.startsWith("assistant: ") === true;
+    });
+    assert.equal(rows.filter((row) => row === `user: ${text}`).length, 1);
+    assert.equal((yield* saved).filter((item) => item.text === text).length, 1);
+  });
+
+  yield* chat.applyConfiguration(choose(configuration));
+  yield* send(chat, "Hello there");
+
+  // The turn ends. The user's message goes before the report that came first.
+  const ends = yield* begins(report(works));
+  const early = yield* report("An early report");
+  const where = yield* ask("Where are we?");
+  assert.deepEqual(yield* waiting, [
+    ["Where are we?", "follow-up"],
+    ["An early report", "follow-up"],
+  ]);
+  assert.equal((yield* chat.snapshot()).streaming, true);
+  assert.equal(timesGiven("Where are we?"), 0);
+  endStep();
+  yield* answered(where, "Where are we?");
+  yield* settled(early, "complete");
+  assert.equal(yield* settlement(ends), "complete");
+  assert.deepEqual(given().slice(-2), ["Where are we?", "An early report"]);
+  step("a message behind a background turn");
+
+  // Just before, at and just after the moment at which the report starts its turn.
+  for (const [index, order] of (["before", "at", "after", "between"] as const).entries()) {
+    const text = `Question ${index}`;
+    const news = `News ${index}`;
+    let asked: string;
+    let told: string;
+    if (order === "between") {
+      // Both arrive while the answer to the user ends.
+      const own = yield* begins(ask(works));
+      told = yield* report(news);
+      endStep();
+      yield* settled(own, "complete");
+      asked = yield* ask(text);
+    } else if (order === "before") {
+      asked = yield* ask(text);
+      told = yield* report(news, "prompt");
+    } else if (order === "after") {
+      told = yield* report(news, "prompt");
+      asked = yield* ask(text);
+    } else
+      [told, asked] = yield* Effect.all([report(news, "prompt"), ask(text)], {
+        concurrency: "unbounded",
+      });
+    yield* answered(asked, text);
+    yield* settled(told, "complete");
+    assert.equal(timesGiven(news), 1);
+    yield* idle;
+  }
+  step("a message at the moment a report starts a turn");
+
+  // Send now ends the background turn, and leaves no queue behind that holds what comes next.
+  const interrupted = yield* begins(report(works));
+  const now = yield* ask("Answer me now");
+  yield* chat.sendQueuedMessageNow((yield* chat.pendingMessages()).items[0]?.partId);
+  yield* answered(now, "Answer me now");
+  yield* settled(interrupted, "aborted");
+  assert.equal((yield* chat.snapshot()).queuePaused, false);
+  yield* idle;
+  yield* answered(yield* ask("The next one"), "The next one");
+  yield* idle;
+  yield* begins(report(works));
+  const behind = yield* ask("One more");
+  endStep();
+  yield* answered(behind, "One more");
+  yield* idle;
+  if (onClaude) {
+    // Claude had not begun with the report, which is then handled once, after the user's message.
+    fake.set({ beginsAfter: 1_000 });
+    const unread = yield* report("An unread report");
+    yield* until(
+      "Claude has the report",
+      Effect.sync(() => given().at(-1)),
+      (text) => text === "An unread report",
+    );
+    const chosen = yield* ask("Before the report");
+    yield* chat.sendQueuedMessageNow((yield* chat.pendingMessages()).items[0]?.partId);
+    fake.set({});
+    yield* answered(chosen, "Before the report");
+    yield* settled(unread, "complete");
+    assert.deepEqual(given().slice(-3), [
+      "An unread report",
+      "Before the report",
+      "An unread report",
+    ]);
+    yield* idle;
+  }
+  step("the queue after Send now");
+
+  // The same when the message had been steered into the background turn.
+  const steeredInto = yield* begins(report(works));
+  const steered = yield* ask("Read this soon");
+  const row = Effect.map(chat.pendingMessages(), ({ items }) => items[0]?.partId ?? "");
+  yield* chat.steerQueuedMessage(yield* row);
+  assert.deepEqual(yield* waiting, [["Read this soon", "steering"]]);
+  yield* until("the waiting row", chat.snapshot(), ({ parts }) =>
+    parts.some(
+      (part) =>
+        part.kind === "text" && part.text === "Read this soon" && part.deliveryState === "steering",
+    ),
+  );
+  yield* chat.sendQueuedMessageNow(yield* row);
+  yield* settled(steered, "complete");
+  yield* settled(steeredInto, "aborted");
+  assert.equal((yield* chat.snapshot()).queuePaused, false);
+  yield* idle;
+  yield* answered(yield* ask("After the steer"), "After the steer");
+  yield* idle;
+  yield* begins(report(works));
+  const later = yield* ask("And later");
+  endStep();
+  yield* answered(later, "And later");
+  yield* idle;
+  step("the queue after Send now on a steered message");
+
+  // A steered message waits until the agent has read it, and is answered in the chat.
+  yield* begins(report(works));
+  const read = yield* ask("Read this in between");
+  yield* chat.steerQueuedMessage(yield* row);
+  assert.deepEqual(yield* waiting, [["Read this in between", "steering"]]);
+  endStep();
+  yield* until("it is read", waiting, (items) => items.length === 0);
+  yield* settled(read, "complete");
+  assert.match((yield* shown).slice(-2).join("\n"), /^user: Read this in between\nassistant: /);
+  yield* idle;
+  step("a steered message in a background turn");
+
+  // Stop ends the background turn, and not what the user waits to hear.
+  const stopped = yield* begins(report(works));
+  const other = yield* report("A late report");
+  const kept = yield* ask("Still my question");
+  yield* chat.abort({ by: "user" });
+  yield* settled(stopped, "aborted");
+  yield* answered(kept, "Still my question");
+  yield* settled(other, "complete");
+  assert.equal((yield* chat.snapshot()).queuePaused, false);
+  yield* idle;
+
+  // A stop of the user's own reply still holds what waits, and so does a pause.
+  const mine = yield* begins(ask(works));
+  const held = yield* ask("Held by the stop");
+  assert.deepEqual(yield* waiting, [["Held by the stop", "follow-up"]]);
+  yield* chat.abort({ by: "user" });
+  yield* settled(mine, "aborted");
+  const quiet = until("no turn runs", sessions.executingTurnIds(target), (ids) => !ids.length);
+  yield* quiet;
+  const past = yield* begins(report(works, "prompt"));
+  endStep();
+  yield* settled(past, "complete");
+  yield* quiet;
+  yield* Effect.sleep("300 millis");
+  assert.deepEqual(yield* waiting, [["Held by the stop", "follow-up"]]);
+  assert.equal((yield* chat.snapshot()).queuePaused, true);
+  yield* chat.setQueuePaused(false);
+  yield* answered(held, "Held by the stop");
+  yield* idle;
+  step("stop and pause");
+
+  // The background turn fails.
+  if (onClaude) {
+    const crashes = Effect.fnUntraced(function* (text: string, steers: boolean) {
+      const failing = yield* begins(report(works));
+      const turnId = yield* ask(text);
+      if (steers) {
+        const heard = given().length;
+        yield* chat.steerQueuedMessage(yield* row);
+        yield* until(
+          "Claude has it",
+          Effect.sync(() => given().length),
+          (n) => n > heard,
+        );
+      }
+      fake.kill();
+      yield* settled(failing, "failed");
+      yield* settled(turnId, "complete");
+      assert.equal((yield* chat.snapshot()).queuePaused, false);
+      assert.equal((yield* shown).filter((line) => line === `user: ${text}`).length, 1);
+      yield* idle;
+    });
+    yield* crashes("After the crash", false);
+    yield* crashes("Unread at the crash", true);
+  } else {
+    script.push({ reply: 'data: {"error":{"message":"Bad request","code":400}}\n\n' });
+    const failing = yield* report("A report that fails", "prompt");
+    const turnId = yield* ask("After the failure");
+    yield* until("the failure", settlement(failing), (value) => value !== undefined);
+    yield* answered(turnId, "After the failure");
+    assert.equal(yield* settlement(failing), "failed");
+  }
+  step("a background turn that fails");
+});
 
 /** Only Cake starts the context over on Claude, between replies and during one. */
 const claudeLimit = Effect.gen(function* () {
@@ -3867,6 +4130,7 @@ type Needs = Effect.Services<
   | typeof spoken
   | typeof betweenAgents
   | typeof answersInThread
+  | ReturnType<typeof waitsBehindReports>
   | typeof claudeLimit
   | typeof planRunsOut
   | typeof chatGptRunsOut
@@ -4044,6 +4308,10 @@ try {
     await backend(interrupted);
     server.release();
     await backend(resumed);
+  } else if (process.env.CAKE_TEST_PART === "waiting on Pi") {
+    await backend(waitsBehindReports(first));
+  } else if (process.env.CAKE_TEST_PART === "waiting on Claude") {
+    await backend(waitsBehindReports(claude));
   } else if (process.env.CAKE_TEST_PART === "import") {
     const turns = Array.from({ length: oldTurns }, (_, index) => index + 1);
     await writeDurableChat(

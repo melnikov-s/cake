@@ -285,15 +285,6 @@ describe("turns that agents start", () => {
         activity: [["report"]],
       });
   });
-
-  it("are in the background until they show something", () => {
-    const inBackground = (parts: UiPart[]) => splitAgentActivity(parts, projectChat).inBackground;
-    expect(inBackground([...asked, report])).toBe(true);
-    expect(inBackground([...asked, report, answer("recap")])).toBe(true);
-    expect(inBackground([...asked, report, show])).toBe(false);
-    expect(inBackground([...asked, report, answer("recap"), text("next")])).toBe(false);
-    expect(inBackground([text("question"), tool("read"), report])).toBe(false);
-  });
 });
 
 describe("answers to the user", () => {

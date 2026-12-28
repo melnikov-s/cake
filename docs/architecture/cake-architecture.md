@@ -165,6 +165,12 @@ projections needed by a surface. References do not transfer ownership.
   Regular Pi records input-consumption identities in its own transcript metadata,
   allowing restart to reconstruct unconsumed inputs without replaying consumed
   messages. A permanent chat keeps its own queue and recovery record.
+  When a turn there ends, fails or is stopped, the user's waiting messages go out before
+  waiting reports and messages from other agents. Stop holds the queue, except
+  when it ends a turn that the user did not start and their message waits. After Send now the
+  queue goes on. While a turn started by a report or
+  another agent runs, the chat shows the usual working indicator, and the work itself is only
+  under Agent activity.
   Scheduled delivery and report outboxes retain their separately defined intents.
 - **Instructions & prompts → Post-process prompts on send** opts ordinary composer
   submissions into utility-model copyediting. The preference defaults off, including
