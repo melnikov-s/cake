@@ -480,3 +480,93 @@ for (const reports of [true, false])
         );
       }),
   );
+
+it.live("goes on after Cake restarts while a custom agent answers a message it got again", () =>
+  Effect.gen(function* () {
+    const root = yield* temporaryRoot;
+    const agent = customAgent();
+    const before = yield* inBackend(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        yield* steer(session);
+        yield* stop(session);
+        yield* session.handle.submit(typed(3, "continue"));
+        yield* answers(agent, 2);
+        return conversation((yield* session.handle.snapshot()).parts);
+      }),
+      root,
+      agent.integration,
+    );
+    yield* inBackend(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        yield* session.replay;
+        yield* Effect.sleep("100 millis");
+        expect(conversation((yield* session.handle.snapshot()).parts)).toEqual(before);
+        expect(session.settled).toEqual([]);
+        expect(yield* session.handle.snapshot()).toMatchObject({ streaming: true });
+        yield* answerAll(agent, 2, 3);
+        yield* settles(session, "2 complete", "3 complete");
+        expect(texts(agent)).toEqual(inOrder);
+        settledOnce(session);
+      }),
+      root,
+      agent.integration,
+    );
+  }),
+);
+
+for (const away of [false, true])
+  it.live(
+    `doesn't show or send a message again that a custom agent ${away ? "answered while Cake was closed" : "still answers after Cake restarts"}`,
+    () =>
+      Effect.gen(function* () {
+        const root = yield* temporaryRoot;
+        const agent = customAgent();
+        const before = yield* inBackend(
+          Effect.gen(function* () {
+            const session = yield* openWatched;
+            const { handle } = session;
+            yield* steer(session);
+            yield* handle.submit(message(3, "continue", "follow-up"));
+            yield* stop(session);
+            const { items } = yield* handle.pendingMessages();
+            yield* handle.sendQueuedMessageNow(
+              items.find(({ text }) => text === "Hurry this up")?.partId,
+            );
+            yield* answers(agent, 2);
+            // The other message still waits after the stop.
+            expect((yield* handle.snapshot()).queuePaused).toBe(true);
+            return conversation((yield* handle.snapshot()).parts);
+          }),
+          root,
+          agent.integration,
+        );
+        if (away) agent.finish();
+        yield* inBackend(
+          Effect.gen(function* () {
+            const session = yield* openWatched;
+            const { handle } = session;
+            yield* session.replay;
+            yield* Effect.sleep("100 millis");
+            expect((yield* waiting(session)).map((row) => row.split(": ")[1])).toEqual([
+              "continue",
+            ]);
+            expect(yield* notices(session)).toEqual([]);
+            if (!away) agent.finish();
+            yield* settles(session, "2 complete");
+            expect(conversation((yield* handle.snapshot()).parts)).toEqual([
+              ...before,
+              "assistant: Done.",
+            ]);
+            yield* handle.setQueuePaused(false);
+            yield* answerAll(agent, 3, 3);
+            yield* settles(session, "3 complete");
+            expect(texts(agent)).toEqual(inOrder);
+            settledOnce(session);
+          }),
+          root,
+          agent.integration,
+        );
+      }),
+  );

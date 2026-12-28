@@ -39,7 +39,7 @@ interface ControlledTurn {
  * Minimal custom integration that declares `capabilities.queue` (plus `steer` and `recover`)
  * without implementing `session.queue`. Cake's integration host provides the full queue UX.
  */
-function makeMinimalCustomIntegration() {
+function makeMinimalCustomIntegration({ namesTurns = true } = {}) {
   const messages: IntegrationMessage[] = [];
   const consumed = new Set<string>();
   const active = new Map<string, ControlledTurn>();
@@ -51,7 +51,7 @@ function makeMinimalCustomIntegration() {
   const snapshot = () => ({
     messages: [...messages],
     streaming: active.size > 0,
-    activeTurnIds: [...active.keys()],
+    ...(namesTurns ? { activeTurnIds: [...active.keys()] } : null),
   });
 
   const publish = () => {
@@ -104,7 +104,8 @@ function makeMinimalCustomIntegration() {
                 turnId: input.turnId,
               });
               publish();
-              request.emit({
+              // The turn can have begun before Cake restarted.
+              emitCurrent?.({
                 type: "settled",
                 turnId: input.turnId,
                 outcome: "complete",
@@ -114,7 +115,8 @@ function makeMinimalCustomIntegration() {
             fail(reason: string) {
               if (!active.delete(input.turnId)) return;
               publish();
-              request.emit({
+              // The turn can have begun before Cake restarted.
+              emitCurrent?.({
                 type: "settled",
                 turnId: input.turnId,
                 outcome: "failed",
@@ -434,6 +436,118 @@ it.live("recovers queued and consumed turns across a Cake restart using the host
         yield* until(
           Effect.sync(() => settled),
           (list) => list.some((s) => s.turnId === t2Id && s.outcome === "complete"),
+        );
+      }),
+      root,
+      harness.integration,
+    );
+  }),
+);
+
+it.live.each([
+  { reports: "the turn", namesTurns: true, paused: false },
+  { reports: "only that it works", namesTurns: false, paused: false },
+  { reports: "the turn, past a paused queue", namesTurns: true, paused: true },
+])(
+  "waits after a Cake restart for an agent that still works on a turn, if it reports $reports",
+  ({ namesTurns, paused }) =>
+    Effect.gen(function* () {
+      const root = yield* temporaryRoot;
+      const harness = makeMinimalCustomIntegration({ namesTurns });
+      const { running, waiting } = yield* inBackend(
+        Effect.gen(function* () {
+          const { handle } = yield* openSession;
+          const running = yield* handle.prompt("Long work");
+          const waiting = yield* handle.followUp("Then this");
+          if (paused) yield* handle.setQueuePaused(true);
+          return { running, waiting };
+        }),
+        root,
+        harness.integration,
+      );
+      yield* inBackend(
+        Effect.gen(function* () {
+          const settled: string[] = [];
+          const session = yield* openIntegrationSession({
+            configuration,
+            onTurnSettled: ({ turnId, outcome, result }) =>
+              Effect.sync(() => {
+                settled.push(`${turnId === running ? "running" : "waiting"} ${outcome}`);
+                if (outcome === "complete") expect(result?.text).toMatch(/^Reply: /);
+              }),
+          });
+          const { handle, replay } = session;
+          yield* replay;
+          yield* Effect.sleep("100 millis");
+          expect(settled).toEqual([]);
+          expect(harness.submitted.map(({ turnId }) => turnId)).toEqual([running]);
+          expect(yield* handle.snapshot()).toMatchObject({
+            streaming: true,
+            queuePaused: paused,
+          });
+          expect((yield* handle.listQueuedMessages()).followUp).toEqual(["Then this"]);
+
+          harness.active.get(running)?.finish();
+          yield* until(
+            Effect.sync(() => settled.length),
+            (count) => count === 1,
+          );
+          expect(settled).toEqual(["running complete"]);
+          if (paused) {
+            yield* Effect.sleep("100 millis");
+            expect(harness.active.size).toBe(0);
+            yield* handle.setQueuePaused(false);
+          }
+          yield* until(
+            Effect.sync(() => harness.active.has(waiting)),
+            Boolean,
+          );
+          harness.active.get(waiting)?.finish();
+          yield* until(
+            Effect.sync(() => settled.length),
+            (count) => count === 2,
+          );
+          expect(settled).toEqual(["running complete", "waiting complete"]);
+        }),
+        root,
+        harness.integration,
+      );
+    }),
+);
+
+it.live("fails a turn that the agent no longer works on after a Cake restart, and goes on", () =>
+  Effect.gen(function* () {
+    const root = yield* temporaryRoot;
+    const harness = makeMinimalCustomIntegration();
+    const { ended, waiting } = yield* inBackend(
+      Effect.gen(function* () {
+        const { handle } = yield* openSession;
+        const ended = yield* handle.prompt("Long work");
+        return { ended, waiting: yield* handle.followUp("Then this") };
+      }),
+      root,
+      harness.integration,
+    );
+    harness.active.clear();
+    yield* inBackend(
+      Effect.gen(function* () {
+        const failures = new Map<string, string | undefined>();
+        const session = yield* openIntegrationSession({
+          configuration,
+          onTurnSettled: ({ turnId, outcome, message }) =>
+            Effect.sync(() => void (outcome === "failed" && failures.set(turnId, message))),
+        });
+        yield* session.replay;
+        yield* until(
+          Effect.sync(() => harness.active.has(waiting)),
+          Boolean,
+        );
+        yield* until(
+          Effect.sync(() => failures.size),
+          (count) => count === 1,
+        );
+        expect(failures.get(ended)).toBe(
+          "Cake restarted before Minimal Custom finished this turn.",
         );
       }),
       root,

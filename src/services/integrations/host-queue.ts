@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { Schema } from "effect";
 import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
 import { toolPruneCommand } from "../../contracts/project-sessions/session-compaction";
@@ -607,6 +607,15 @@ export class SessionQueue<Prepared = void> {
   }
 }
 
+/** What an agent calls a message that it gets for the nth time again. A restarted Cake finds it. */
+function resentId(turnId: string, time: number) {
+  const hex = createHash("sha256").update(`${turnId} again ${time}`).digest("hex");
+  // Version and variant bits, because an agent may take only UUIDs.
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+/** Ends the search for the latest one if an agent claims to know every ID. */
+const maxResent = 50;
+
 interface HostQueueOptions {
   readonly steer: boolean;
   readonly recover: boolean;
@@ -633,14 +642,16 @@ export function withHostQueue(
    * What the agent calls messages that it gets again although it may have read them. It would
    * ignore an ID that it already knows.
    */
-  const nativeIds = new Map<string, string>();
+  const resent = new Map<string, number>();
   const cakeIds = new Map<string, string>();
-  const nativeId = (turnId: string) => nativeIds.get(turnId) ?? turnId;
+  const nativeId = (turnId: string) => {
+    const time = resent.get(turnId);
+    return time === undefined ? turnId : resentId(turnId, time);
+  };
   const cakeId = (id: string) => cakeIds.get(id) ?? id;
   const renew = (turnId: string) => {
-    const id = randomUUID();
-    nativeIds.set(turnId, id);
-    cakeIds.set(id, turnId);
+    resent.set(turnId, (resent.get(turnId) ?? 0) + 1);
+    cakeIds.set(nativeId(turnId), turnId);
   };
   const idleWaiters: (() => void)[] = [];
   let stopping = false;
@@ -816,21 +827,70 @@ export function withHostQueue(
     emit(event);
   };
 
+  /** What the agent knows of a message, by the ID that it was given last. */
+  const latestReceipt = async ({ turnId, delivery }: IntegrationInput) => {
+    let receipt = await rawSession.receipt?.(turnId);
+    // Only steering is ever given again under another ID.
+    while (receipt !== undefined && delivery === "steer" && (resent.get(turnId) ?? 0) < maxResent) {
+      const next = await rawSession.receipt?.(resentId(turnId, (resent.get(turnId) ?? 0) + 1));
+      if (next === undefined) break;
+      renew(turnId);
+      receipt = next;
+    }
+    return receipt;
+  };
+
+  /** Not every agent says which turns it works on. It only ever has those of one run. */
+  const worksOn = ({ activeTurnIds, streaming }: IntegrationSnapshot, turnId: string) =>
+    activeTurnIds?.includes(turnId) ?? streaming;
+
+  /**
+   * Settles what the agent was given before a restart and no longer works on. What it still works
+   * on keeps the queue waiting, until the agent settles it.
+   */
+  const reconcile = async (given: readonly IntegrationInput[], paused: boolean) => {
+    // Set first, so that a turn which ends in the meantime takes itself out again.
+    for (const input of given) active.set(input.turnId, input);
+    const snap = await rawSession.snapshot().then(own, (error: unknown) => {
+      for (const { turnId } of given) active.delete(turnId);
+      throw error;
+    });
+    for (const { turnId } of given) {
+      if (worksOn(snap, turnId) || !active.delete(turnId)) continue;
+      const answer = completedReply(snap, turnId);
+      emit(
+        answer !== undefined
+          ? { type: "settled", turnId, outcome: "complete", result: answer }
+          : paused
+            ? { type: "settled", turnId, outcome: "aborted" }
+            : {
+                type: "settled",
+                turnId,
+                outcome: "failed",
+                message: `Cake restarted before ${options.name} finished this turn.`,
+              },
+      );
+    }
+    notifyIdle();
+  };
+
   const recover = options.recover
     ? async (inputs: readonly IntegrationInput[], paused: boolean) => {
         const saved = new Set<string>();
         const remaining: IntegrationInput[] = [];
-        const current = await rawSession.snapshot();
+        const receipts = new Map<string, InputReceipt | undefined>();
+        for (const input of inputs) receipts.set(input.turnId, await latestReceipt(input));
+        const current = own(await rawSession.snapshot());
         for (const input of inputs) {
           const { turnId, delivery } = input;
-          const status = await rawSession.receipt?.(turnId);
+          const status = receipts.get(turnId);
           // It waited after a stop, or Cake ended during one.
           const unsure =
             status === "consumed" &&
             paused &&
             delivery === "steer" &&
             !isCrossSessionInput(input) &&
-            !current.activeTurnIds?.includes(turnId) &&
+            !worksOn(current, turnId) &&
             completedReply(current, turnId) === undefined;
           if (status === "canceled") emit({ type: "settled", turnId, outcome: "aborted" });
           else if (unsure) {
@@ -847,31 +907,15 @@ export function withHostQueue(
           isSaved: (id) => saved.has(id),
         });
         if (rawSession.recover) {
-          await engine.hold(() => rawSession.recover!(consumed, paused));
-          const snap = await rawSession.snapshot();
+          const known = consumed.map((input) => ({ ...input, turnId: nativeId(input.turnId) }));
+          await engine.hold(() => rawSession.recover!(known, paused));
+          const snap = own(await rawSession.snapshot());
           for (const id of snap.activeTurnIds ?? [])
             active.set(
               id,
               inputs.find(({ turnId }) => turnId === id),
             );
-        } else if (consumed.length > 0) {
-          const snap = await rawSession.snapshot();
-          for (const input of consumed) {
-            const answer = completedReply(snap, input.turnId);
-            emit(
-              answer !== undefined
-                ? { type: "settled", turnId: input.turnId, outcome: "complete", result: answer }
-                : paused
-                  ? { type: "settled", turnId: input.turnId, outcome: "aborted" }
-                  : {
-                      type: "settled",
-                      turnId: input.turnId,
-                      outcome: "failed",
-                      message: `Cake restarted before ${options.name} finished this turn.`,
-                    },
-            );
-          }
-        }
+        } else if (consumed.length > 0) await reconcile(consumed, paused);
         await publish();
         await engine.advance();
       }
