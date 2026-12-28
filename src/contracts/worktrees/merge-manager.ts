@@ -15,7 +15,21 @@ const SessionId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(
 export const ReviewedSession = Schema.Struct({ sessionId: SessionId, commit: ReviewedCommit });
 export interface ReviewedSession extends Schema.Schema.Type<typeof ReviewedSession> {}
 
+export const MergeRepair = Schema.Struct({
+  target: ReviewedCommit,
+  patch: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(262144)),
+  reason: Schema.Trim.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(1024))),
+});
+export interface MergeRepair extends Schema.Schema.Type<typeof MergeRepair> {}
+
+export const RunMergeCommandInput = Schema.Struct({
+  sessions: Schema.Array(ReviewedSession).check(Schema.isMaxLength(100)),
+  command: Schema.Trim.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(16384))),
+});
+export interface RunMergeCommandInput extends Schema.Schema.Type<typeof RunMergeCommandInput> {}
+
 export const StartMergeBatchInput = Schema.Struct({
+  repair: Schema.optionalKey(MergeRepair),
   sessions: Schema.Array(ReviewedSession).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
 });
 export interface StartMergeBatchInput extends Schema.Schema.Type<typeof StartMergeBatchInput> {}
@@ -42,7 +56,10 @@ export const HoldMergeWorkInput = Schema.Struct({
 });
 export interface HoldMergeWorkInput extends Schema.Schema.Type<typeof HoldMergeWorkInput> {}
 
-export const AssignQueueRepairInput = Schema.Struct({ sessionId: SessionId });
+export const AssignQueueRepairInput = Schema.Struct({
+  sessionId: SessionId,
+  repairTarget: Schema.optionalKey(Schema.Boolean),
+});
 export interface AssignQueueRepairInput extends Schema.Schema.Type<typeof AssignQueueRepairInput> {}
 
 export const SetMergeBatchStartInput = Schema.Struct({ start: MergeBatchStart });
@@ -119,6 +136,7 @@ export interface RestartMergeQueueResult extends Schema.Schema.Type<
 
 export interface MergeQueueControl {
   inspect(): Promise<ManagedMergeQueue>;
+  runCommand(input: RunMergeCommandInput): Promise<StartMergeBatchResult>;
   startBatch(input: StartMergeBatchInput): Promise<StartMergeBatchResult>;
   requestCorrection(input: RequestCorrectionInput): Promise<void>;
   stopBatch(): Promise<void>;

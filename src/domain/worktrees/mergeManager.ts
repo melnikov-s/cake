@@ -17,8 +17,8 @@ import { asRefusal, authorize, refuse, type MergeQueueDecider } from "./mergeQue
 import { batchStartOf, mergeCheckOf } from "./mergeQueuePolicy";
 
 /**
- * Lets one session that the user chose decide what a project's merge queue merges and when. It
- * only chooses: `mergeQueue` still combines, checks, blames and merges, by the same rules.
+ * Lets one session that the user chose decide what a project's merge queue merges and when. Cake
+ * still owns the check, publication and recovery.
  */
 
 /** The calling session, as Cake knows it. Never taken from the call. */
@@ -163,6 +163,7 @@ export const inspect = Effect.fn("MergeManager.inspect")(function* (caller: Merg
 type ManagerServices = Effect.Services<
   ReturnType<
     | typeof inspect
+    | typeof decisions.runCommand
     | typeof decisions.startBatch
     | typeof decisions.returnWork
     | typeof decisions.stopBatch
@@ -180,12 +181,14 @@ export const makeMergeQueueControl = (
   const decider = deciderOf(caller);
   return {
     inspect: () => run(inspect(caller)),
+    runCommand: (input) => run(decisions.runCommand(decider, input)),
     startBatch: (input) => run(decisions.startBatch(decider, input)),
     requestCorrection: ({ instructions, ...reviewed }) =>
       run(decisions.returnWork(decider, { sessions: [reviewed], note: instructions })),
     stopBatch: () => run(decisions.stopBatch(decider)),
     hold: (input) => run(decisions.holdWork(decider, input)),
     setBatchStart: ({ start }) => run(decisions.setBatchStart(decider, start)),
-    assignRepair: ({ sessionId }) => run(decisions.assignRepair(decider, sessionId)),
+    assignRepair: ({ sessionId, repairTarget }) =>
+      run(decisions.assignRepair(decider, sessionId, repairTarget)),
   };
 };

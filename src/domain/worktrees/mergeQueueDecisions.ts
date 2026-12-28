@@ -4,6 +4,7 @@ import type {
   HoldMergeWorkInput,
   ReturnMergeWorkInput,
   ReviewedSession,
+  RunMergeCommandInput,
   StartMergeBatchInput,
 } from "../../contracts/worktrees/merge-manager";
 import { failedCommand } from "../../contracts/worktrees/merge-queue-history";
@@ -37,7 +38,7 @@ import { noteTask, repairTask } from "./mergeQueueTasks";
 
 /**
  * What the user, a merge manager or Project Chat decides about a project's merge queue. They only
- * choose: `mergeQueue` still combines, checks, blames and merges, by the same rules for everyone.
+ * choose: `mergeQueue` owns combination, checks and publication.
  */
 export type MergeQueueDecider =
   | { readonly by: "user"; readonly projectPath: string }
@@ -147,12 +148,15 @@ const reviewedMember = Effect.fn("MergeQueue.reviewedMember")(function* (
 });
 
 /** Starts exactly what was looked at, or nothing. The user can also choose while a batch runs. */
-export const startBatch = Effect.fn("MergeQueue.startBatch")(function* (
+const select = Effect.fn("MergeQueue.select")(function* (
   decider: MergeQueueDecider,
-  { sessions }: StartMergeBatchInput,
+  { sessions, repair }: StartMergeBatchInput,
+  command?: string,
 ) {
   const project = yield* authorize(decider);
-  if (decider.by !== "user" && batchStartOf(project) === "manual")
+  if ((command !== undefined || repair) && decider.by !== "manager")
+    return yield* refuse("Only the project's merge manager can diagnose or repair a batch.");
+  if (command === undefined && decider.by !== "user" && batchStartOf(project) === "manual")
     return yield* refuse(
       "Nothing started. In this project only the user starts batches (mergeBatchStart is manual). Tell the user what is ready and which sessions you would merge together. You can still hold work or send it back.",
     );
@@ -168,6 +172,41 @@ export const startBatch = Effect.fn("MergeQueue.startBatch")(function* (
       `Nothing started. ${decider.by === "user" ? "Look at" : "Inspect"} the queue again, then choose again.\n${problems.join("\n")}`,
     );
   const repository = yield* repositoryOf(decider.projectPath);
+  const branch =
+    members[0]?.record.baseBranch ??
+    (yield* SubscriptionRef.get((yield* MergeQueueStorage).state)).batches.find((batch) =>
+      batch.projectPaths.includes(project.path),
+    )?.targetBranch ??
+    "main";
+  if (
+    (command !== undefined || repair) &&
+    members.some((member) => member.record.baseBranch !== branch)
+  )
+    return yield* refuse("Choose sessions that merge into the same branch.");
+  if (repair) {
+    const { batches } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
+    const failed = batches.some(
+      (batch) =>
+        batch.startedBy === "manager" &&
+        batch.repository === repository &&
+        batch.checks.some(
+          (check) =>
+            check.id === batch.problem?.checkId &&
+            check.projectPath === project.path &&
+            sessions.every(
+              ({ sessionId, commit }) =>
+                check.sessionIds.includes(sessionId) &&
+                batch.sessions.some(
+                  (item) => item.sessionId === sessionId && item.commit === commit,
+                ),
+            ),
+        ),
+    );
+    if (!failed)
+      return yield* refuse(
+        "Repair only commits from a failed manager check. Start a normal batch for new work.",
+      );
+  }
   const chosen = {
     batchId: crypto.randomUUID(),
     requestIds: new Set(members.map(({ request }) => operationIdOf(request))),
@@ -176,6 +215,8 @@ export const startBatch = Effect.fn("MergeQueue.startBatch")(function* (
     decider.by === "manager"
       ? {
           ...chosen,
+          ...(command !== undefined ? { diagnostic: { command, branch } } : null),
+          ...(repair ? { repair } : null),
           by: "manager",
           projectPath: decider.projectPath,
           managerSessionId: decider.sessionId,
@@ -223,6 +264,13 @@ export const startBatch = Effect.fn("MergeQueue.startBatch")(function* (
   });
   return { batchId: selected.batchId };
 });
+
+export const startBatch = (decider: MergeQueueDecider, input: StartMergeBatchInput) =>
+  select(decider, input);
+export const runCommand = (
+  decider: MergeQueueDecider,
+  { sessions, command }: RunMergeCommandInput,
+) => select(decider, { sessions }, command);
 
 /**
  * Ends the running batch and forgets the next one. Nothing of it is eligible from then on, so it
@@ -354,7 +402,7 @@ export const returnWork = Effect.fn("MergeQueue.returnWork")(function* (
               )
             : yield* reviewedMember(decider, reviewed);
         if (!member) return problem ?? "it is not in the queue";
-        if (decider.by !== "user" && (yield* cameBackUnchanged(member.request)))
+        if (decider.by === "project-chat" && (yield* cameBackUnchanged(member.request)))
           return "The session already got this commit back and declared it again without a change. Read its answer, then start it in a batch, or tell the user why it should not merge";
         const operationId = operationIdOf(member.request);
         const finding = (yield* SubscriptionRef.get(
@@ -424,6 +472,7 @@ export const setBatchStart = Effect.fn("MergeQueue.setBatchStart")(function* (
 export const assignRepair = Effect.fn("MergeQueue.assignRepair")(function* (
   decider: MergeQueueDecider,
   sessionId: string,
+  repairTarget = false,
 ) {
   yield* authorize(decider);
   const repository = yield* repositoryOf(decider.projectPath);
@@ -446,12 +495,13 @@ export const assignRepair = Effect.fn("MergeQueue.assignRepair")(function* (
     (item) => item.repository === repository,
   );
   const run = batch?.checks.find((item) => item.id === checkId);
+  const targetRepair = cause === "target" || (decider.by === "manager" && repairTarget);
   const worker: MergeQueueWorker = {
     sessionId,
     projectPath: decider.projectPath,
-    role: cause === "target" ? "repair-target" : "repair-batch",
+    role: targetRepair ? "repair-target" : "repair-batch",
     task: repairTask(
-      cause === "target" ? (batch?.targetBranch ?? "the target branch") : "the merge check",
+      targetRepair ? (batch?.targetBranch ?? "the target branch") : "the merge check",
       { command: failedCommand(run), failedTests: run?.failedTests },
       cause === "target" ? "its check fails" : summary.toLowerCase(),
     ),

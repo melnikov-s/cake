@@ -121,6 +121,8 @@ function services(options: {
     repositoryIdentity: () => Effect.fail(failure("repositoryIdentity")),
     batchTarget: () => Effect.fail(failure("batchTarget")),
     replayInBatch: () => Effect.fail(failure("replayInBatch")),
+    repairBatch: () => Effect.fail(failure("repairBatch")),
+    batchChanges: () => Effect.fail(failure("batchChanges")),
     checkBatch: () => Effect.fail(failure("checkBatch")),
     publishBatch: () => Effect.fail(failure("publishBatch")),
     recoverBatch: () => Effect.fail(failure("recoverBatch")),

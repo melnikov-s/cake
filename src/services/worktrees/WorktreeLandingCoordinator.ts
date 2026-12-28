@@ -6,7 +6,11 @@ import type {
   ProjectAutoMerge,
 } from "../../contracts/worktrees/auto-merge";
 import type { MergeQueueWork } from "../../contracts/worktrees/merge-queue-work";
-import type { MergeBatchResult, MergeFinding } from "../../contracts/worktrees/merge-manager";
+import type {
+  MergeBatchResult,
+  MergeFinding,
+  MergeRepair,
+} from "../../contracts/worktrees/merge-manager";
 import type { WorktreeLandingOperation } from "../../contracts/worktrees/worktree-landing-data";
 
 /** Who chose what is in a batch. */
@@ -21,6 +25,8 @@ export type BatchStarter =
     }
   | {
       readonly by: "manager";
+      readonly repair?: MergeRepair;
+      readonly diagnostic?: { readonly command: string; readonly branch: string };
       readonly batchId: string;
       readonly projectPath: string;
       readonly managerSessionId: string;
@@ -56,6 +62,7 @@ export interface MergeBatchState {
     readonly problem: NonNullable<MergeQueue["problem"]>;
     /** Where the target was. The same problem at another commit is another stop. */
     readonly target?: string | undefined;
+    readonly managerSessionId?: string;
     /** On purpose, so there is nothing to repair. */
     readonly by?: "user" | "agent";
   };

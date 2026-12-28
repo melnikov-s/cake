@@ -332,6 +332,13 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
         const decider = mergeManager.deciderOf(caller);
         return {
           inspect: mergeManager.inspect(caller),
+          diagnose: (command: string, ...sessions: ReviewedSession[]) =>
+            decisions.runCommand(decider, { command, sessions }),
+          repair: (target: string, patch: string, ...sessions: ReviewedSession[]) =>
+            decisions.startBatch(decider, {
+              sessions,
+              repair: { target, patch, reason: "Fix the combination" },
+            }),
           start: (...sessions: ReviewedSession[]) => decisions.startBatch(decider, { sessions }),
           correct: (reviewed: ReviewedSession, note: string) =>
             decisions.returnWork(decider, { sessions: [reviewed], note }),
@@ -1940,6 +1947,154 @@ it("starts nothing of a review that is out of date, and leaves out work that cha
   expect(project.subjects()).toEqual(["Work of delta", "Work of beta", "Base"]);
 }, 60_000);
 
+const fixBroken = "--- a/broken.txt\n+++ b/broken.txt\n@@ -1 +1 @@\n-BROKEN\n+fixed\n";
+
+it("diagnoses main and a selection in disposable checkouts, then checks only the manager's repaired selection", async () => {
+  const project = setup();
+  project.manage("manager");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const manager = cake.as("manager");
+      const tree = yield* cake.join("broken", { "broken.txt": "BROKEN\n" });
+      yield* cake.join("other", { "other.txt": "other\n" });
+      yield* cake.join("waiting", { "waiting.txt": "waiting\n" });
+      const broken = yield* reviewed(cake, "broken");
+      const other = yield* reviewed(cake, "other");
+      const target = git(project.root, "rev-parse", "main");
+      writeFileSync(join(project.root, "unrelated.txt"), "user edits\n");
+      yield* manager.start(broken, other);
+      yield* cake.until(() => project.prompts.length === 1);
+      expect(project.prompts[0]?.text).toContain("waiting work");
+      expect(project.checks()).toHaveLength(1);
+      expect((yield* Effect.flip(cake.as("other").diagnose("true"))).message).toContain(
+        "not the project's merge manager",
+      );
+      yield* manager.diagnose(
+        "test ! -e broken.txt && cat unrelated.txt && echo target-only && echo overwritten > unrelated.txt",
+      );
+      yield* cake.until(() => project.prompts.length === 2);
+      expect(project.prompts[1]?.text).toContain("base\ntarget-only");
+      yield* manager.diagnose(
+        "test ! -e other.txt && cat broken.txt && echo changed > broken.txt",
+        broken,
+      );
+      yield* cake.until(() => project.prompts.length === 3);
+      expect(project.prompts[2]?.text).toContain("Passed.");
+      expect(project.prompts[2]?.text).toContain("BROKEN");
+      expect(readFileSync(join(tree, "broken.txt"), "utf8")).toBe("BROKEN\n");
+      expect(project.subjects()).toEqual(["Base"]);
+      expect(project.checks()).toHaveLength(1);
+      expect((yield* manager.inspect).batches).toHaveLength(1);
+      yield* manager.correct(other, "Check the integration separately.");
+      yield* cake.until(() =>
+        cake.request("other").pipe(Effect.map((item) => item?.state === "failed")),
+      );
+      yield* manager.repair(target, fixBroken.replace("+fixed", "+still BROKEN"), broken);
+      yield* cake.until(() => project.prompts.length === 5);
+      expect(project.subjects()).toEqual(["Base"]);
+      expect(project.checks()).toHaveLength(2);
+      yield* manager.repair(target, fixBroken, broken);
+      yield* cake.until(() => project.prompts.length === 6);
+      expect(project.subjects()).toEqual([
+        "Merge queue repair: Fix the combination",
+        "Work of broken",
+        "Base",
+      ]);
+      expect(project.checks()).toHaveLength(3);
+      expect((yield* manager.inspect).batches[0]?.repair).toMatchObject({
+        managerSessionId: "manager",
+        commit: project.checks().at(-1),
+      });
+      expect(git(project.root, "rev-parse", "main")).toBe(project.checks().at(-1));
+      expect(readFileSync(join(project.root, "unrelated.txt"), "utf8")).toBe("user edits\n");
+      expect(readFileSync(join(project.root, "broken.txt"), "utf8")).toBe("fixed\n");
+      expect((yield* manager.inspect).lastBatch?.sessions).toMatchObject([
+        {
+          sessionId: "broken",
+          commit: broken.commit,
+          outcome: "merged",
+          landedCommit: git(project.root, "rev-parse", "main^"),
+        },
+      ]);
+    }),
+  );
+}, 60000);
+
+it("recovers the exact checked repair after a crash without changing the session receipt", async () => {
+  const project = setup();
+  project.manage("manager");
+  const saved = project.at("repair-records");
+  const index = project.at("repair-index");
+  refuseMerge(project, () => {
+    copyFileSync(project.storage, saved);
+    copyFileSync(join(project.root, ".git/index"), index);
+  });
+  let source = "";
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const manager = cake.as("manager");
+      yield* cake.join("broken", { "broken.txt": "BROKEN\n" });
+      const broken = yield* reviewed(cake, "broken");
+      source = broken.commit;
+      yield* manager.start(broken);
+      yield* cake.until(() => project.prompts.length === 1);
+      yield* manager.repair(git(project.root, "rev-parse", "main"), fixBroken, broken);
+      yield* cake.until((queue) => queue?.problem?.summary === "Waiting for the main checkout");
+      expect(project.checks()).toHaveLength(2);
+    }),
+  );
+  project.during.before = undefined;
+  copyFileSync(saved, project.storage);
+  copyFileSync(index, join(project.root, ".git/index"));
+  writeFileSync(join(project.root, "broken.txt"), "fixed\n");
+  writeFileSync(join(project.root, "mine.txt"), "mine\n");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      // The queue drops the session as soon as it sees a receipt. Wait for settlement
+      // to copy that receipt to the readiness outcome as well.
+      yield* cake.until(() =>
+        cake.request("broken").pipe(Effect.map((item) => item?.state === "landed")),
+      );
+      expect((yield* cake.request("broken"))?.commit).toBe(source);
+      expect((yield* cake.request("broken"))?.outcome?.landedCommit).toBe(
+        git(project.root, "rev-parse", "main^"),
+      );
+    }),
+  );
+  expect(git(project.root, "rev-parse", "main")).toBe(project.checks().at(-1));
+  expect(git(project.root, "status", "--porcelain")).toBe("?? mine.txt");
+  expect(project.checks()).toHaveLength(2);
+}, 60000);
+
+it("does not transplant a repair after main moves or a selected member leaves", async () => {
+  const project = setup();
+  project.manage("manager");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const manager = cake.as("manager");
+      yield* cake.join("broken", { "broken.txt": "BROKEN\n" });
+      const tree = yield* cake.join("other", { "other.txt": "other\n" });
+      const chosen = [yield* reviewed(cake, "broken"), yield* reviewed(cake, "other")];
+      const target = git(project.root, "rev-parse", "main");
+      expect((yield* Effect.flip(manager.repair(target, fixBroken, ...chosen))).message).toContain(
+        "failed manager check",
+      );
+      yield* manager.start(...chosen);
+      yield* cake.until(() => project.prompts.length === 1);
+      yield* manager.repair(target, fixBroken, ...chosen);
+      git(project.root, "commit", "--allow-empty", "-qm", "Moved");
+      yield* cake.until(() => project.prompts.length === 2);
+      expect(project.prompts.at(-1)?.text).toContain("target moved");
+      yield* manager.repair(git(project.root, "rev-parse", "main"), fixBroken, ...chosen);
+      yield* cake.storage.invalidateAutoMerge(tree);
+      yield* cake.until(() => project.prompts.length === 3);
+      expect(project.prompts.at(-1)?.text).toContain("selected work changed");
+      expect(project.checks()).toHaveLength(1);
+      expect(project.subjects()).toEqual(["Moved", "Base"]);
+    }),
+  );
+}, 60000);
+
 it("leaves work that fails to the manager, who has its session correct it", async () => {
   const project = setup();
   project.manage("manager");
@@ -1955,30 +2110,29 @@ it("leaves work that fails to the manager, who has its session correct it", asyn
         sessionId: "manager",
         text: expect.stringContaining("this is BROKEN"),
       });
+      for (const part of [
+        "Check failed",
+        "check.sh",
+        "broken.txt",
+        "fine.txt",
+        "Batch duration",
+        "Briefly explain",
+        "Other queued work",
+      ])
+        expect(project.prompts[0]?.text).toContain(part);
       expect(yield* manager.inspect).toMatchObject({
-        sessions: [
-          {
-            sessionId: "broken",
-            status: "waiting",
-            finding: {
-              problem: "The merge check fails with this work.",
-              evidence: expect.stringContaining("this is BROKEN"),
-            },
-          },
-        ],
+        sessions: ["broken", "fine"].map((sessionId) => ({ sessionId, status: "waiting" })),
         lastBatch: {
-          sessions: [
-            { sessionId: "broken", outcome: "needs-correction" },
-            { sessionId: "fine", outcome: "merged" },
-          ],
+          sessions: ["broken", "fine"].map((sessionId) => ({ sessionId, outcome: "not-merged" })),
         },
       });
-      const checks = project.checks().length;
       yield* cake.pass;
       yield* cake.pass;
-      expect(project.checks()).toHaveLength(checks);
+      expect(yield* cake.notices).toEqual([]);
+      expect(project.checks()).toHaveLength(1);
+      expect(project.subjects()).toEqual(["Base"]);
 
-      yield* manager.correct(broken, "Use a word that passes.");
+      yield* manager.correct(broken, "Use a word that passes. Output: this is BROKEN");
       expect(project.prompts[1]?.sessionId).toBe("broken");
       for (const part of ["Use a word that passes.", "Session manager", "this is BROKEN"])
         expect(project.prompts[1]?.text).toContain(part);
@@ -1987,7 +2141,7 @@ it("leaves work that fails to the manager, who has its session correct it", asyn
       yield* cake.until(() =>
         cake.request("broken").pipe(Effect.map((item) => item?.state === "failed")),
       );
-      // Its session insists on the same commit. Asking for the same again would go on forever.
+      // The manager can ask for a different correction even at the same commit.
       yield* cake.redeclare("broken");
       const insisted = yield* cake.request("broken");
       yield* cake.storage.updateAutoMerge(
@@ -2009,8 +2163,19 @@ it("leaves work that fails to the manager, who has its session correct it", asyn
         undefined,
         false,
       );
-      expect((yield* Effect.flip(manager.correct(broken, "Again."))).message).toContain(
-        "without a change",
+      yield* manager.correct(broken, "Change the wording instead.");
+      yield* cake.until(() =>
+        cake.request("broken").pipe(Effect.map((item) => item?.state === "failed")),
+      );
+      expect(project.prompts.at(-1)?.text).toContain("Change the wording instead.");
+      yield* manager.start(yield* reviewed(cake, "fine"));
+      yield* cake.until(() =>
+        project.prompts.some(
+          (p) =>
+            p.sessionId === "manager" &&
+            p.text.includes("fine work") &&
+            p.text.includes(": merged"),
+        ),
       );
       writeFileSync(join(tree, "broken.txt"), "repaired\n");
       git(tree, "commit", "-qam", "Repair broken");

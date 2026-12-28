@@ -64,7 +64,7 @@ export type BranchReplay =
   | { readonly tip?: undefined; readonly conflicts?: undefined };
 
 export type MergeCheckResult =
-  | { readonly passed: true }
+  | { readonly passed: true; readonly output?: string }
   | {
       readonly passed: false;
       /** Only `exit` is a verdict on the commit. */
@@ -120,11 +120,23 @@ interface MergeBatchesService {
     source: { readonly worktreePath: string; readonly commit: string },
     onto: string,
   ) => Effect.Effect<BranchReplay, ManagedWorktreeError>;
+  readonly repairBatch: (
+    batchPath: string,
+    onto: string,
+    patch: string,
+    message: string,
+  ) => Effect.Effect<string, ManagedWorktreeError>;
+  readonly batchChanges: (
+    batchPath: string,
+    from: string,
+    to: string,
+  ) => Effect.Effect<string, ManagedWorktreeError>;
   readonly checkBatch: (
     batchPath: string,
     commit: string,
     command: { readonly script: string; readonly timeoutSeconds: number },
     observer?: MergeCheckObserver,
+    captureOutput?: boolean,
   ) => Effect.Effect<MergeCheckResult, ManagedWorktreeError>;
   /** Moves the target to exactly the checked commit and writes every receipt at once.
    * A failure keeps the publication for `recoverBatch`. */

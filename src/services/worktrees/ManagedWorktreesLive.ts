@@ -943,6 +943,10 @@ export const ManagedWorktreesLive: Layer.Layer<
         mapError("ManagedWorktrees.batchTarget", mergeBatches.batchTarget(worktreePath)),
       replayInBatch: (...input) =>
         mapError("ManagedWorktrees.replayInBatch", mergeBatches.replayInBatch(...input)),
+      repairBatch: (...input) =>
+        mapError("ManagedWorktrees.repairBatch", mergeBatches.repairBatch(...input)),
+      batchChanges: (...input) =>
+        mapError("ManagedWorktrees.batchChanges", mergeBatches.batchChanges(...input)),
       checkBatch: (...input) =>
         mapError("ManagedWorktrees.checkBatch", mergeBatches.checkBatch(...input)),
       publishBatch: (...input) =>

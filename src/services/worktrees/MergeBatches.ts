@@ -183,11 +183,43 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     return { conflicts: yield* repository.unmergedFiles(cwd) };
   });
 
+  /** The repair is its own commit, never part of a session's source or receipt. */
+  const repairBatch = Effect.fn("MergeBatches.repair")(function* (
+    batchPath: string,
+    onto: string,
+    patch: string,
+    message: string,
+  ) {
+    const record = yield* find(batchPath);
+    const cwd = cwdOf(record);
+    yield* checkOut(cwd, onto);
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const file = yield* fileSystem.makeTempFileScoped({ prefix: "cake-merge-repair-" });
+        yield* fileSystem.writeFileString(file, patch.endsWith("\n") ? patch : patch + "\n");
+        yield* gitMutation(cwd, "apply", "--cached", "--", file);
+      }),
+    );
+    const tree = (yield* git(cwd, "write-tree")).trim();
+    if (tree === (yield* git(cwd, "rev-parse", onto + "^{tree}")).trim())
+      return yield* internalError("The repair changed nothing.");
+    return (yield* gitMutation(cwd, "commit-tree", tree, "-p", onto, "-m", message)).trim();
+  });
+  const batchChanges = Effect.fn("MergeBatches.changes")(function* (
+    batchPath: string,
+    from: string,
+    to: string,
+  ) {
+    const cwd = cwdOf(yield* find(batchPath));
+    return (yield* git(cwd, "diff", "--stat=120,80,12", from, to, "--")).trim();
+  });
+
   const check = Effect.fn("MergeBatches.check")(function* (
     batchPath: string,
     commit: string,
     command: { readonly script: string; readonly timeoutSeconds: number },
     observer?: MergeCheckObserver,
+    captureOutput = false,
   ): Effect.fn.Return<MergeCheckResult, unknown> {
     const record = yield* find(batchPath);
     yield* checkOut(cwdOf(record), commit);
@@ -248,6 +280,12 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
         logPath,
         ...(failedTests ? { failedTests } : null),
       };
+    }
+    if (captureOutput) {
+      const tail = yield* readLogTail(fileSystem, result.success, 16384).pipe(
+        Effect.orElseSucceed(() => ({ text: "Output unavailable", truncated: false })),
+      );
+      return { passed: true, output: tail.text + "\nFull log: " + result.success };
     }
     // Only the output of failed checks is worth keeping.
     yield* fileSystem.remove(result.success, { force: true }).pipe(Effect.ignore);
@@ -549,6 +587,8 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
   return {
     batchTarget: (worktreePath: string) => find(worktreePath).pipe(Effect.flatMap(targetOf)),
     replayInBatch: replay,
+    repairBatch,
+    batchChanges,
     checkBatch: check,
     publishBatch: publish,
     recoverBatch: recover,

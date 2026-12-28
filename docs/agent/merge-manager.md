@@ -1,6 +1,6 @@
 # Merge manager
 
-For projects whose [merge queue](auto-merge.md#merge-queue) should follow a session's judgment instead of a timer. The user chooses one session per project. It reviews finished work, decides what merges together and when, and sends work back. Cake still combines the branches, runs the check command, finds which branch fails, moves the target, resolves the merged sessions and recovers after a crash.
+For projects whose [merge queue](auto-merge.md#merge-queue) should follow a session's judgment instead of a timer. The user chooses one session per project. It reviews finished work, decides what merges together and when, and sends work back. Cake still combines the branches, runs the check command, moves the target, resolves the merged sessions and recovers after a crash.
 
 Without a merge manager, nothing here applies and the queue's timer works as before.
 
@@ -22,7 +22,7 @@ To stop, choose "None" and cancel the check-in. The timer then starts batches ag
 - Agents can still change `worktreeSetupCommands` and the other worktree commands. Setup runs in the checkout where the check runs, so it can change the check's environment and even make a check pass that would fail. It does not change the check command or who decides what merges. Cake does not guard against this: a managed project trusts its agents with setup. `project.settings.get` shows the current commands.
 - The project needs its check command. Project settings refuses to clear it. If it is missing anyway, finished work waits and nothing merges, also work that claims its own validation.
 - Agents cannot use `worktrees.merge` or `worktrees.merge-and-resolve` in this project, not even for their own work or a child's. The user still can: Merge in the session, or a batch in the merge queue. A child worktree that merges into its parent's branch is not affected; the merge manager reviews the parent.
-- Work that conflicts or fails in a manager's batch does not go back to its session by itself. It keeps its place with a finding until the manager acts. In a batch that the user started, Cake sends it back as usual.
+- A replay conflict leaves a finding. A failed check stops a manager's batch immediately. All unchecked or unmerged work keeps its place. Cake does not test the target, bisect, retry, assign blame or return sessions automatically. In a batch that the user started, Cake sends it back as usual.
 - If the merge manager is resolved, deleted or handed off to another integration, its tools are refused, its running batch ends and nothing merges by itself. The queue and Project settings say so. The role does not move to another session; the user chooses again.
 
 ## After a restart
@@ -38,13 +38,15 @@ They refuse every other session, side chats and private workers. Project Chat ha
 
 - `worktrees.mergeQueue`: finished work with commit, worktree, status, reason and finding, what the queue does now, who works for it, the last batch's result, and the latest batches with their checks and failed tests.
 - `worktrees.startMergeBatch {sessions: [{sessionId, commit}]}`: starts exactly these, or nothing. `commit` is the full ID from `worktrees.mergeQueue`. It is refused if one of them has a newer commit, left the queue, is still working or already merged, or if a batch is running or about to start in this repository. The merge manager's own work and that of its family is refused too.
-- `worktrees.requestCorrection {sessionId, commit, instructions}`: takes work out of the queue and prompts its session with the instructions and Cake's finding. The corrected commit joins the queue again.
+- `worktrees.runMergeCommand {sessions, command}`: manager only. Pass `[]` for the target or a selection of reviewed commits. Cake runs the command in a disposable checkout with project setup, then messages the result. This is not a sandbox: use relative paths and leave shared files, dependencies and Git refs alone. It cannot approve a merge.
+- For a batch integration fix, add `repair: {target, patch, reason}` to `worktrees.startMergeBatch`. Use the full target SHA, a repository-relative unified Git diff and a short explanation. Choose all or some commits from one failed manager check. Cake applies a separate repair commit after replay, then checks the entire result. A moved target or missing member stops the repair. The sessions keep their own commits and receipts. A failed repair does not carry over: supply the full patch again.
+- `worktrees.requestCorrection {sessionId, commit, instructions}`: takes work out of the queue and prompts its session with the instructions and any conflict finding. Include relevant check output in the note. The corrected commit joins the queue again.
 - `worktrees.holdMergeWork {sessionIds, held}`: keeps work in its place but out of every batch, or releases it.
 - `worktrees.stopMergeBatch {}`: ends the running check. Refused if the batch also has work of another project.
 - `worktrees.setMergeBatchStart {start: "manual"}`: from then on only the user starts batches.
-- `worktrees.assignQueueRepair {sessionId}`: shows the user which session repairs a stopped queue.
+- `worktrees.assignQueueRepair {sessionId}`: shows the user which session repairs a stopped queue. Set `repairTarget: true` for target work. Arrange that work in a separate session through Project Chat, outside the manager’s family.
 
-The result of a batch comes to the merge manager as a message. Do not poll. If the batch stopped without blaming a session, Project Chat is woken too, so that it can have the cause repaired. Only the merge manager, or the user, starts the next batch.
+The result of a batch comes to the merge manager as a message. Do not poll. For a failed check it includes the command, output, timing, session changes and other waiting work. Project Chat is not asked to act on the same failure. Only the merge manager, or the user, starts the next batch.
 
 Never merge, rebase, commit or push by hand to get around a refusal.
 
@@ -75,8 +77,8 @@ Merge manager check-in.
 5. Start it with worktrees.startMergeBatch, with the commits that you reviewed. Then end the turn. The result comes as a message.
 
 When a result comes:
-   - needs-correction: read the finding. Send the work back with what it has to change. If the finding is about another session's change or a flaky check, say so to me and start it again at most once.
-   - A stopped batch: nobody is to blame. If the target branch itself fails, tell me and start nothing until it is repaired.
+   - Read the failure and briefly explain what you decided and why. Use worktrees.runMergeCommand on the target or selected work if useful.
+   - Return individual work with specific notes, repair the combination in worktrees.startMergeBatch, do both, or rerun if warranted. For a target issue ask Project Chat for an independent investigation or repair session and name it with worktrees.assignQueueRepair.
    - not-merged: look at the queue again. Do not start it again without a new review if its commit changed.
 
 If the check command itself is wrong, tell me. Only I can change it.

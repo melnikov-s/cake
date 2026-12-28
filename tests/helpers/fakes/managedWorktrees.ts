@@ -27,6 +27,8 @@ const neutralManagedWorktrees = (): Service => ({
   repositoryIdentity: (projectPath) => Effect.succeed(projectPath),
   batchTarget: () => unstubbed("ManagedWorktrees.batchTarget"),
   replayInBatch: () => unstubbed("ManagedWorktrees.replayInBatch"),
+  repairBatch: () => unstubbed("ManagedWorktrees.repairBatch"),
+  batchChanges: () => unstubbed("ManagedWorktrees.batchChanges"),
   checkBatch: () => unstubbed("ManagedWorktrees.checkBatch"),
   publishBatch: () => unstubbed("ManagedWorktrees.publishBatch"),
   recoverBatch: () => unstubbed("ManagedWorktrees.recoverBatch"),

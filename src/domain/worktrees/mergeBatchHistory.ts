@@ -77,6 +77,9 @@ const change = (id: string, next: (batch: MergeBatchRecord) => MergeBatchRecord)
 
 export const begin = (record: MergeBatchRecord) => save((batches) => [record, ...batches]);
 
+export const recordRepair = (id: string, repair: NonNullable<MergeBatchRecord["repair"]>) =>
+  change(id, (batch) => ({ ...batch, repair }));
+
 export const settle = (
   batchId: string,
   sessionId: string,

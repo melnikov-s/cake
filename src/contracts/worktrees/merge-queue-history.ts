@@ -49,6 +49,14 @@ export const MergeBatchRecord = Schema.Struct({
   projectPaths: Schema.Array(Schema.String),
   targetBranch: Schema.String,
   startedBy: Schema.Literals(["timer", "user", "project-chat", "manager"]),
+  /** A separate integration commit, not attributed to a session's branch. */
+  repair: Schema.optionalKey(
+    Schema.Struct({
+      managerSessionId: Schema.String,
+      reason: Schema.String,
+      commit: Schema.String,
+    }),
+  ),
   startedAt: Milliseconds,
   /** Absent while it runs. */
   endedAt: Schema.optionalKey(Milliseconds),

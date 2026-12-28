@@ -830,13 +830,22 @@ it(
     const [accepted, second] = await project.askSession("Manager", start, start);
     expect(JSON.parse(accepted!)).toMatchObject({ batchId: expect.any(String) });
     expect(second).toContain("Nothing started");
-    await project.resolved("Alpha");
     const received = (name: string) =>
       project.received.filter(({ session }) => session === name).map(({ text }) => text);
     await eventually(() =>
       expect(received("Manager").at(-1)).toContain("Last line: this is BROKEN"),
     );
-    expect(project.subjects()).toEqual(["Add alpha", "Base"]);
+    expect(project.subjects()).toEqual(["Base"]);
+    expect(received("Manager").at(-1)).toContain("Briefly explain");
+    await project.askSession(
+      "Manager",
+      cakeCall("worktrees.runMergeCommand", {
+        sessions: [alpha],
+        command: "git log -1 --format=%s",
+      }),
+    );
+    await eventually(() => expect(received("Manager").at(-1)).toContain("Add alpha"));
+    expect(project.subjects()).toEqual(["Base"]);
     expect(received("Beta"), "only the manager sends work back").toHaveLength(0);
 
     await project.askSession(
@@ -848,6 +857,11 @@ it(
     );
     await eventually(() => expect(received("Beta")).toHaveLength(1));
     expect(received("Beta")[0]).toContain("Write a word that passes.");
+    await project.askSession(
+      "Manager",
+      cakeCall("worktrees.startMergeBatch", { sessions: [alpha] }),
+    );
+    await project.resolved("Alpha");
     await project.settle();
     expect(await project.queue()).toContain("Gamma work");
     expect(project.subjects()).toEqual(["Add alpha", "Base"]);
