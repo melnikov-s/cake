@@ -130,6 +130,11 @@ export class ChatMemoryStorage extends Context.Service<
   {
     readonly capture: (batch: SessionCapture) => Result<void>;
     readonly health: (scope: ChatScope, sessionId?: string) => Result<readonly SessionHealth[]>;
+    /** Public dialogue and messages sent to this predecessor, never the whole subject. */
+    readonly handoffRecords: (
+      projectChatId: string,
+      sessionId: string,
+    ) => Result<ChatRecordPage["records"]>;
     readonly sessionTopicTitle: (
       chatId: string,
       subjectId: string,
@@ -948,6 +953,37 @@ function makeOperations(db: DatabaseSync) {
   });
   return {
     ...project,
+    handoffRecords(projectChatId: string, sessionId: string): ChatRecordPage["records"] {
+      // Delivery may already be indexed by the sending Project Chat. Match the
+      // recipient, not the sender's transcript or the other work on its to-do.
+      const agent = sessionLink(sessionId);
+      const records = new Map<string, ChatRecordPage["records"][number]>();
+      for (const order of ["ASC LIMIT 1", "DESC LIMIT 64"]) {
+        for (const row of all(
+          `SELECT ${messageColumns} FROM messages m
+           WHERE m.chat_id=? AND m.source_session_id=? AND m.side_chat_id IS NULL AND ${projectFilter}
+           ORDER BY m.created_at ${order}`,
+          sessionId,
+          sessionId,
+          projectChatId,
+          projectChatId,
+        ))
+          records.set(`m${row.id}`, { _tag: "Dialogue", message: decodeMessage(row) });
+        for (const row of all(
+          `SELECT ${agentMessageColumns} FROM agent_messages m
+           WHERE m.chat_id IN (?,?) AND m.agent=? AND m.direction='sent'
+             AND m.side_chat_id IS NULL AND m.missing IS NULL AND ${projectFilter}
+           ORDER BY m.created_at ${order}`,
+          projectChatId,
+          sessionId,
+          agent,
+          projectChatId,
+          projectChatId,
+        ))
+          records.set(`a${row.id}`, { _tag: "Agent", message: decodeAgentMessage(row) });
+      }
+      return [...records.values()];
+    },
     // A replacement can be empty. Never expose it via the ordinary message
     // index or authorize a private session's topic as a public one.
     sessionTopicTitle(chatId: string, subjectId: string, chain: readonly string[]) {
@@ -1689,6 +1725,7 @@ export const makeChatMemoryStorageLive = (
       return ChatMemoryStorage.of({
         capture: effect("capture"),
         health: effect("health"),
+        handoffRecords: effect("handoffRecords"),
         sessionTopicTitle: effect("sessionTopicTitle"),
         retiredSessionSubject: effect("retiredSessionSubject"),
         deleteTodo: (chatId, id, erase, title, delegated, deletedAt) =>

@@ -46,8 +46,10 @@ type TurnLifecycle = Required<
 export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(function* ({
   sessionId,
   location,
+  handoffRoot,
   sideChatSessionId,
 }: {
+  readonly handoffRoot?: string | undefined;
   readonly sideChatSessionId?: string | undefined;
   readonly sessionId: string;
   readonly location: ProjectSessionLocation;
@@ -334,6 +336,6 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
   };
   const dialogue = sideChatSessionId
     ? undefined
-    : yield* sessionCapture(sessionId, projectChatSessionId(location.projectPath));
+    : yield* sessionCapture(sessionId, projectChatSessionId(location.projectPath), handoffRoot);
   return { ...hooks, ...(dialogue ? { dialogue } : null) };
 });

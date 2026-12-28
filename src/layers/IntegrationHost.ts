@@ -150,7 +150,7 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
       let dialogue: string | undefined;
       if (!isolated && runtime.handoffDialogue) {
         // As on Pi, reserve half the reported context for native turns and other
-        // instructions. No reported window means no arbitrary character cutoff.
+        // instructions. Without a reported window use the handoff's own limit.
         const model = current;
         const catalog = await integration.models?.catalog({ cached: true, signal: lifetime });
         const window = catalog?.models.find(

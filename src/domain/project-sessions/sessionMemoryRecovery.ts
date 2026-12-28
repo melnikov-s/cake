@@ -20,6 +20,7 @@ import {
   SessionBindingStorage,
   type SessionBinding,
 } from "../../services/storage/SessionBindingStorage";
+import { handoffChain, indexHandoffs } from "../../services/storage/sessionHandoffChain";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { SubagentStorage } from "../../services/storage/SubagentStorage";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
@@ -40,6 +41,7 @@ interface Source {
   readonly chatId: string;
   readonly sessionId: string;
   readonly binding?: SessionBinding;
+  readonly handoffRoot?: string | undefined;
   readonly worker?: Worker;
   readonly path?: string;
   readonly prior?: SessionHealth;
@@ -73,6 +75,7 @@ const recover = Effect.fn("SessionMemory.recover")(function* ({
   chatId,
   sessionId,
   binding,
+  handoffRoot,
   worker,
   path,
   prior,
@@ -93,7 +96,9 @@ const recover = Effect.fn("SessionMemory.recover")(function* ({
   yield* pages.pipe(
     Stream.runForEach((page: HistoryPage) =>
       Effect.gen(function* () {
-        filing ??= yield* worker ? workerFiling(chatId, worker) : sessionFiling(sessionId, chatId);
+        filing ??= yield* worker
+          ? workerFiling(chatId, worker)
+          : sessionFiling(sessionId, chatId, handoffRoot);
         title = worker?.title ?? page.title ?? title ?? (worker ? "Subagent" : "Session");
         const dialogue = worker
           ? subagentDialogue(
@@ -116,7 +121,7 @@ const recover = Effect.fn("SessionMemory.recover")(function* ({
         else {
           filing ??= yield* worker
             ? workerFiling(chatId, worker)
-            : sessionFiling(sessionId, chatId);
+            : sessionFiling(sessionId, chatId, handoffRoot);
           yield* memory.capture({
             chatId,
             sessionId,
@@ -180,9 +185,9 @@ const recoverWorkers = Effect.fn("SessionMemory.workers")(function* (
 
 const scan = Effect.fn("SessionMemory.scan")(function* (root: string) {
   const memory = yield* ChatMemoryStorage;
-  const known = new Map(
-    (yield* (yield* SessionBindingStorage).list()).map((row) => [row.sessionId, row]),
-  );
+  const bindings = yield* (yield* SessionBindingStorage).list();
+  const known = new Map(bindings.map((row) => [row.sessionId, row]));
+  const chains = indexHandoffs(bindings);
   const registered = yield* locations({ includeInactive: true });
   const archives = yield* SessionArchiveStorage;
   const families = (yield* (yield* SessionFamilyStorage).state()).families;
@@ -234,6 +239,7 @@ const scan = Effect.fn("SessionMemory.scan")(function* (root: string) {
         chatId,
         sessionId,
         ...(binding ? { binding } : null),
+        handoffRoot: binding?.handoffFrom ? chains.get(sessionId)?.sessionIds[0] : undefined,
         ...(path ? { path } : null),
         ...(prior ? { prior } : null),
       });
@@ -311,6 +317,7 @@ const changed = Effect.fn("SessionMemory.changed")(function* (
     sessionId,
     ...(path ? { path } : null),
     ...(binding ? { binding } : null),
+    handoffRoot: binding?.handoffFrom ? (yield* handoffChain(sessionId)).sessionIds[0] : undefined,
     ...(prior ? { prior } : null),
   });
 });

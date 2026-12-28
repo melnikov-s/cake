@@ -437,17 +437,22 @@ try {
         assert.ok(options.runtime.handoffDialogue);
         const prompt = options.runtime.handoffDialogue();
         assert.equal(prompt.split("Scripted answer: Remember the lilac door").length, 2);
+        assert.match(prompt, /memory\.read \{subjectId:/);
         assert.ok(prompt.indexOf("What color?") > prompt.indexOf("Remember the lilac door"));
         assert.match(prompt, /Pi reply/);
         const finalHandle = yield* sessions.acquire(options);
         yield* finalHandle.prompt("Check inherited dialogue");
         yield* waitForAnswer(finalHandle, "Dialogue intact");
-        if (subjectHandoff) {
+        {
           const memory = yield* ChatMemoryStorage;
+          const records = yield* memory.handoffRecords(projectChatSessionId(project), sessionId);
+          const subjectId = records.find((row) => row._tag === "Dialogue")?.message.subjectId;
+          assert.ok(subjectId);
+          if (subjectHandoff) assert.equal(subjectId, "topic-linked");
           const page = yield* memory
             .subjectMessages({
               chatId: projectChatSessionId(project),
-              subjectId: "topic-linked",
+              subjectId,
               limit: 50,
             })
             .pipe(

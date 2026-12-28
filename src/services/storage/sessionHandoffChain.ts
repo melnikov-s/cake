@@ -2,7 +2,7 @@ import { Effect, Option } from "effect";
 import { SessionBindingStorage, type SessionBinding } from "./SessionBindingStorage";
 
 /** Each successor commits exactly one edge. Never infer continuity from title, path or provider. */
-function indexHandoffs(rows: readonly SessionBinding[]) {
+export function indexHandoffs(rows: readonly SessionBinding[]) {
   const next = new Map<string, SessionBinding>();
   const successors = new Set<string>();
   for (const row of rows)

@@ -3,7 +3,10 @@ import {
   isProjectChatSessionId,
   cakeChatSideChatParentId,
 } from "../../contracts/cake-chats/cake-chat-identity";
-import { describeCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
+import {
+  describeCrossSessionMessage,
+  type CrossSessionMessageMetadata,
+} from "../../contracts/conversations/cross-session-message";
 import { familyBootstrapContext } from "../../contracts/conversations/family-bootstrap";
 import { messageReference, sessionLink } from "../../contracts/conversations/message-reference";
 import { withoutPassiveNotices } from "../../contracts/conversations/internal-input";
@@ -27,6 +30,25 @@ import { todoTarget } from "../cake-chats/chatMemory";
 import { ofSession, ofSubagent } from "../projects/projectTodos";
 
 type Agent = NonNullable<SessionCapture["agents"]>[number];
+
+/** Keep bootstrap instructions and automatic outcomes out of memory and handoff history. */
+export function deliveredAgentText(
+  sessionId: string,
+  body: string,
+  crossSession: CrossSessionMessageMetadata,
+) {
+  if (crossSession.generatedNotice || familyBootstrapContext(body, crossSession)) return undefined;
+  const description = describeCrossSessionMessage(body, crossSession);
+  // Automatic handoffs point to the worker's own assistant entry. The permanent chat
+  // already records its own receipt, and a project parent needs no second copy.
+  if (description.outcome) return undefined;
+  if (crossSession.messageId === sessionId && body.startsWith("Assignment #")) {
+    const assignment = /\n\nDescription: [^\n]*\n\n([\s\S]+)$/.exec(body);
+    if (!assignment?.[1]) return undefined;
+    body = assignment[1];
+  }
+  return body;
+}
 
 /** Shared by the native append path and recovery. Internal inputs are transport, not speech. */
 export function sessionDialogue(
@@ -63,7 +85,7 @@ export function sessionDialogue(
       internal?.userText ?? withoutPassiveNotices(entry.text, internal),
       internal?.userText !== undefined,
     );
-    let body = parseContextAttachmentBlocks(text).text;
+    const body = parseContextAttachmentBlocks(text).text;
     if (!body) continue;
     if (!crossSession) {
       const original = internal?.original ?? entry.original;
@@ -76,16 +98,8 @@ export function sessionDialogue(
       });
       continue;
     }
-    if (crossSession.generatedNotice || familyBootstrapContext(body, crossSession)) continue;
-    const description = describeCrossSessionMessage(body, crossSession);
-    // Automatic handoffs point to the worker's own assistant entry. The permanent chat
-    // already records its own receipt, and a project parent needs no second copy.
-    if (description.outcome) continue;
-    if (crossSession.messageId === sessionId && body.startsWith("Assignment #")) {
-      const assignment = /\n\nDescription: [^\n]*\n\n([\s\S]+)$/.exec(body);
-      if (!assignment?.[1]) continue;
-      body = assignment[1];
-    }
+    const delivered = deliveredAgentText(sessionId, body, crossSession);
+    if (!delivered) continue;
     agents.push({
       ...timing,
       key: `sent:${crossSession.messageId}`,
@@ -93,7 +107,7 @@ export function sessionDialogue(
       agent: sessionLink(sessionId),
       agentTitle: title || `Session ${sessionId}`,
       ref: messageReference(sessionId, messageId),
-      text: body,
+      text: delivered,
     });
   }
   return { messages, agents };
@@ -162,6 +176,7 @@ function ancestry(state: SessionFamilyDocument, sessionId: string) {
 export const sessionFiling = Effect.fn("SessionMemory.filing")(function* (
   sessionId: string,
   chatId: string,
+  handoffRoot?: string,
 ) {
   const state = yield* (yield* SessionFamilyStorage).state();
   const { child, parentSessionId, sideChatId } = ancestry(state, sessionId);
@@ -188,14 +203,20 @@ export const sessionFiling = Effect.fn("SessionMemory.filing")(function* (
       ? yield* ofSession(parentSessionId)
       : undefined);
   const subject = todo && (yield* todoTarget(chatId, todo.id));
-  if (!child && sessionPurpose(state, sessionId) === "user")
-    return { ...visibility, ...(subject && todo ? { todoIds: [todo.id] } : null) };
+  // Empty intermediate handoffs have no memory rows. Anchor the successor to
+  // the original session without changing its native identity or visibility.
+  const user = !child && sessionPurpose(state, sessionId) === "user";
+  const parent =
+    handoffRoot ??
+    (!user && parentSessionId
+      ? sideChatId === parentSessionId
+        ? chatId
+        : parentSessionId
+      : undefined);
   return {
     ...visibility,
-    ...(subject ? { subject } : null),
-    ...(parentSessionId
-      ? { parentSessionId: sideChatId === parentSessionId ? chatId : parentSessionId }
-      : null),
+    ...(parent ? { parentSessionId: parent } : null),
+    ...(subject && todo ? (user ? { todoIds: [todo.id] } : { subject }) : null),
   };
 });
 
@@ -205,6 +226,7 @@ const failed = (error: { readonly message: string }) =>
 export const sessionCapture = Effect.fn("SessionMemory.sessionCapture")(function* (
   sessionId: string,
   projectChatId: string,
+  handoffRoot?: string,
 ) {
   const memory = yield* Effect.serviceOption(ChatMemoryStorage);
   if (Option.isNone(memory)) return;
@@ -224,7 +246,7 @@ export const sessionCapture = Effect.fn("SessionMemory.sessionCapture")(function
       dialogue.messages.find((item) => item.role === "user")?.text.slice(0, 120) ||
       dialogue.agents[0]?.agentTitle ||
       "Session";
-    const filing = yield* sessionFiling(sessionId, projectChatId).pipe(
+    const filing = yield* sessionFiling(sessionId, projectChatId, handoffRoot).pipe(
       Effect.provideService(ApplicationState, state),
       Effect.provideService(SessionFamilyStorage, families),
     );

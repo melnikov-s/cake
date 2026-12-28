@@ -303,11 +303,22 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
         Effect.mapError((cause) => compositionError("acquireOptions", cause)),
       )).get(sessionId)
     : undefined;
+  const memoryAllowed = access
+    .isAllowed(location.projectPath)
+    .pipe(
+      Effect.map(
+        (allowed) =>
+          allowed &&
+          application.snapshot().projects.some(({ path }) => path === location.projectPath),
+      ),
+    );
   const prior =
     handoff?.currentSessionId === sessionId
-      ? yield* prepareHandoffDialogue(handoff.sessionIds.slice(0, -1)).pipe(
-          Effect.mapError((cause) => compositionError("acquireOptions", cause)),
-        )
+      ? yield* prepareHandoffDialogue(
+          handoff.sessionIds.slice(0, -1),
+          location.projectPath,
+          Option.isSome(memory) && (yield* memoryAllowed) ? memory.value : undefined,
+        ).pipe(Effect.mapError((cause) => compositionError("acquireOptions", cause)))
       : undefined;
   const subject = sideChatSessionId
     ? undefined
@@ -400,6 +411,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
       resolved: false,
     }),
     ...(yield* makeTurnLifecycle({
+      handoffRoot: handoff && handoff.index > 1 ? handoff.sessionIds[0] : undefined,
       sessionId,
       location,
       ...(sideChatSessionId ? { sideChatSessionId } : null),
@@ -412,17 +424,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
               projectChatSessionId(location.projectPath),
               sessionId,
               memory.value,
-              access
-                .isAllowed(location.projectPath)
-                .pipe(
-                  Effect.map(
-                    (allowed) =>
-                      allowed &&
-                      application
-                        .snapshot()
-                        .projects.some(({ path }) => path === location.projectPath),
-                  ),
-                ),
+              memoryAllowed,
               makePiCallbackExecutor(
                 Context.add(configuredContext, ChatMemoryStorage, memory.value),
               ),

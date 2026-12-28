@@ -12,7 +12,7 @@ import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorag
 import { handoffChain } from "../../services/storage/sessionHandoffChain";
 import { cakeModelCatalog } from "../model-presets/cake-model-selection";
 import { requireLaunchModel } from "../model-presets/launch-model";
-import { handoffDialogue } from "./handoffDialogue";
+import { prepareHandoffDialogue } from "./handoffDialogue";
 import { prepareOwnership, finishOwnership } from "./handoffOwnership";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
 import { asError, lookupWithLocation } from "./projectSessionMetadata";
@@ -85,7 +85,7 @@ export const handoff = Effect.fn("ProjectSessions.handoff")(
             );
         });
         yield* assertIdle();
-        yield* handoffDialogue(chain.sessionIds);
+        yield* prepareHandoffDialogue(chain.sessionIds, location.projectPath);
         const create = destination.create?.bind(destination);
         const nativeRef = create
           ? yield* Effect.tryPromise({
