@@ -4,6 +4,7 @@ import type { ApplicationState as ApplicationStateValue } from "../../contracts/
 import {
   CAKE_CHAT_SESSION_ID,
   isCakeChatSessionId,
+  isPermanentChatId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { UPDATE_BATCH_WINDOW_MS } from "../../contracts/conversations/update-batch";
@@ -19,6 +20,7 @@ import {
   familyMemberIds,
   focusSessionIds,
   NOTICE_DELIVERY_MAX_FAILURES,
+  STALL_PREFIX,
   type SessionFamilyDocument,
   type SpawnedSession,
 } from "../../contracts/session-families/session-family-document";
@@ -27,7 +29,6 @@ import {
   CakeSessionRuntimes,
   type LiveSession,
 } from "../../services/integrations/CakeSessionRuntimes";
-import { listOriginals, readOriginal } from "../../services/integrations/history-sources";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { ScheduledMessages } from "../../services/scheduled-messages/ScheduledMessages";
 import { ApplicationState } from "../../services/storage/ApplicationState";
@@ -41,7 +42,7 @@ import {
   WorktreeLandingCoordinator,
   type WorktreeLandingCoordinatorState,
 } from "../../services/worktrees/WorktreeLandingCoordinator";
-import type { ProjectSessionLocation } from "../../contracts/project-sessions/project-session-data";
+import { excerpt, lastMessage, type LastMessage } from "../conversations/lastMessage";
 import { archiveLocation, findLocation } from "../project-sessions/projectSessionMetadata";
 import { resolutionNamespace } from "../project-sessions/projectSessionResolution";
 import { runningWorkChanges, workerActive, workingSessions } from "../projects/projectActivity";
@@ -65,9 +66,8 @@ const STALL_WAKE_LIMIT_MS = 3 * UPDATE_BATCH_WINDOW_MS;
 /** Tries before Cake leaves a session that it cannot read to the user. */
 const MAX_FAILURES = 3;
 
-const stallPrefix = "stall:";
 const stallId = (sessionId: string, lastMessage: string) =>
-  stallPrefix +
+  STALL_PREFIX +
   createHash("sha256")
     .update(JSON.stringify([sessionId, lastMessage]))
     .digest("hex");
@@ -206,7 +206,7 @@ function nextStep(delegation: Delegation, facts: Facts): string | undefined {
   if (
     document.coordinatorDigest?.some(
       (item) =>
-        item.sessionId === sessionId && !item.userInputOnly && !item.id.startsWith(stallPrefix),
+        item.sessionId === sessionId && !item.userInputOnly && !item.id.startsWith(STALL_PREFIX),
     ) ||
     document.deferredReferences?.some(
       (item) =>
@@ -252,48 +252,8 @@ function nextStep(delegation: Delegation, facts: Facts): string | undefined {
   return undefined;
 }
 
-/** How much of the message the wake itself has. The rest is behind its link. */
-const EXCERPT = 1_500;
-/** Assistant messages that only call tools have no text. */
-const LOOK_BACK = 20;
-
-interface LastMessage {
-  /** Of any message, so that a prompt without an answer counts as new activity too. */
-  readonly newest: string;
-  readonly text?: string;
-  readonly ref?: string;
-}
-
-const lastMessage = Effect.fn("DelegatedStalls.lastMessage")(function* (
-  sessionId: string,
-  { workingDirectory, sessionDirectory }: ProjectSessionLocation,
-) {
-  const target = { sessionId, workingDirectory, sessionDirectory };
-  const last = Effect.fnUntraced(function* (
-    roles: readonly ("user" | "assistant")[],
-    count: number,
-  ) {
-    const { total } = yield* listOriginals(target, { sessionId, roles, limit: 1 });
-    if (!total) return [];
-    const offset = Math.max(0, total - count);
-    return (yield* listOriginals(target, { sessionId, roles, offset, limit: count })).messages;
-  });
-  const newest = (yield* last(["user", "assistant"], 1)).at(-1)?.entryId ?? "none";
-  for (const { entryId, ref } of (yield* last(["assistant"], LOOK_BACK)).toReversed()) {
-    const text = (yield* readOriginal(target, { entryId, maxChars: 20_000 })).text.trim();
-    if (text) return { newest, text, ref } satisfies LastMessage;
-  }
-  return { newest } satisfies LastMessage;
-});
-
 const describeLast = ({ text }: LastMessage) =>
-  text === undefined
-    ? "It has not answered yet."
-    : `Its last message: ${
-        text.length > EXCERPT
-          ? `${text.slice(0, EXCERPT)}… [cut at ${EXCERPT} characters; the link has all of it]`
-          : text
-      }`;
+  text === undefined ? "It has not answered yet." : `Its last message: ${excerpt(text)}`;
 
 /** One line of the owner's next batch. The inbox entry with the same ID makes it the only one. */
 const wake = Effect.fn("DelegatedStalls.wake")(function* (
@@ -474,7 +434,7 @@ function makeReconciler() {
     for (const id of watches.keys()) if (!present.has(id)) watches.delete(id);
     const waiting = new Map(
       facts.document.coordinatorDigest?.flatMap((item) =>
-        item.id.startsWith(stallPrefix) ? [[item.sessionId, item] as const] : [],
+        item.id.startsWith(STALL_PREFIX) ? [[item.sessionId, item] as const] : [],
       ),
     );
     // The owner is not told of a stall that is over, or of a session that is not its own any more.
@@ -525,6 +485,63 @@ function makeReconciler() {
   });
 }
 
+/**
+ * A session that lost its agent, or that Cake could not resume, never settles its turns. After the
+ * grace period they fail, so that whoever waits for them hears of it through normal delivery.
+ */
+function makeDeadTurns() {
+  const since = new Map<string, number>();
+  return Effect.fn("DelegatedStalls.settleDeadTurns")(function* () {
+    const storage = yield* SessionFamilyStorage;
+    const { turns, pendingWithdrawals } = yield* storage.state();
+    const open = turns.filter(
+      (turn) =>
+        !turn.outcome &&
+        !turn.reported &&
+        !isPermanentChatId(turn.sessionId) &&
+        !pendingWithdrawals?.includes(turn.sessionId),
+    );
+    const openIds = new Set(open.map(({ turnId }) => turnId));
+    for (const id of since.keys()) if (!openIds.has(id)) since.delete(id);
+    if (!open.length) return undefined;
+    const { live, busy } = yield* gather();
+    const recovery = yield* Effect.serviceOption(RuntimeRecoveryStorage);
+    const now = yield* Clock.currentTimeMillis;
+    let next: number | undefined;
+    for (const { turnId, sessionId } of open) {
+      const saved =
+        busy.has(sessionId) || Option.isNone(recovery)
+          ? undefined
+          : yield* recovery.value.get(sessionId);
+      // A queue that the user paused still waits for the user.
+      const dead =
+        !busy.has(sessionId) &&
+        saved?.state !== "stopped" &&
+        (saved?.state === "blocked" || !live.has(sessionId));
+      if (!dead) {
+        since.delete(turnId);
+        continue;
+      }
+      const from = since.get(turnId) ?? now;
+      since.set(turnId, from);
+      if (now < from + STALL_GRACE_MS) {
+        next = Math.min(next ?? Infinity, from + STALL_GRACE_MS);
+        continue;
+      }
+      yield* storage.settleTurn(turnId, "failed", {
+        outcome: "failed",
+        text: saved?.issue
+          ? `Cake could not go on with the session: ${saved.issue}`
+          : "The session lost its agent before it finished. Send it a message to continue.",
+      });
+      yield* Effect.logWarning("A session can't finish its turn; telling its requester").pipe(
+        Effect.annotateLogs({ sessionId, turnId }),
+      );
+    }
+    return next;
+  });
+}
+
 /** Looks when something changed, and when a grace period ends. Never on a schedule. */
 export const runWorker = Effect.gen(function* () {
   const application = yield* ApplicationState;
@@ -542,8 +559,15 @@ export const runWorker = Effect.gen(function* () {
     { concurrency: "unbounded", discard: true },
   ).pipe(Effect.forkScoped);
   const reconcile = makeReconciler();
+  const settleDeadTurns = makeDeadTurns();
   while (true) {
-    const next = yield* reconcile().pipe(
+    const next = yield* Effect.gen(function* () {
+      const dead = yield* settleDeadTurns();
+      const stalled = yield* reconcile();
+      return dead === undefined || stalled === undefined
+        ? (dead ?? stalled)
+        : Math.min(dead, stalled);
+    }).pipe(
       Effect.catchCause((cause) =>
         Effect.logError("Delegated stall pass failed", cause).pipe(
           Effect.andThen(Clock.currentTimeMillis),

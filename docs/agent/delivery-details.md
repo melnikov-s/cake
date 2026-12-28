@@ -12,6 +12,20 @@ A delegated task goes on after its turn while a command or agent that its worker
 Workboard completion is passive coordination, not satisfaction of a correlated launch reply. Do not add manual sessions.reply, private wake-up or polling to force completion. Prompt wording cannot reroute runtime obligations.
 Direct questions are immediate. outcome:blocked escalates after the worker turn settles even in notification mode; ordinary notification completion/failure stays passive. Composer holds are bounded; stop-all and explicit withdrawal remain authoritative.
 
+## How a delegated task can end
+
+You get exactly one message for each task you are owed a result for, also across restarts:
+
+- It completes or fails: its result. If it failed or gave no result, the message has the reason, if known, and its last message.
+- The user stops it, or withdraws your message before it was read: a notice that it stopped, with its last message.
+- Its agent program crashes, Cake can't continue it after a restart, or it can't go on for another reason: a notice that it failed, with its last message. Cake waits a minute before it says that a session can't go on.
+- Its background work is lost: one failed report with its last message.
+- It is merged, resolved or deleted before you had the result: the result still comes, up to five minutes later if it waits in a batch. The merge outcome is a separate line. If it was resolved or deleted without an answer, the notice says so.
+- You stop or resolve it yourself: nothing about work that hadn't ended. A result it already had still comes.
+- The user moves it to My Sessions: a passive notice.
+
+A queue that the user paused has not ended; its messages wait for the user. If you no longer exist when the result comes, or Cake can't deliver it after three attempts, the to-do linked to the session shows it as undelivered.
+
 ## Pending batches
 
 Result notifications and quiet worker reports share one pending batch per conversation. The first item starts its timer; the next user message takes the batch and cancels it. Otherwise delivery is one turn within five minutes or sooner before estimated prompt-cache expiry; unknown/expired cache uses five minutes. FYIs and routine board posts are retained separately and never ride on a timed batch or other automated turn.

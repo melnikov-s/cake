@@ -86,6 +86,7 @@ export const abort = Effect.fn("Subagents.abort")(function* (
   parentSessionId: string,
   rawHandleId: string,
   confirmSharedRun?: string,
+  by?: "parent",
 ) {
   const handle = yield* requireHandle(parentSessionId, rawHandleId);
   if (handle.status !== "queued" && handle.status !== "running") return;
@@ -98,6 +99,9 @@ export const abort = Effect.fn("Subagents.abort")(function* (
     ...current,
     status: "aborted",
     streaming: false,
+    ...(by === "parent" && !current.recovery.lookup
+      ? { recovery: { ...current.recovery, stoppedByParent: true as const } }
+      : null),
   }));
   yield* checkpoint(handle.handleId);
   if (handle.status === "queued" || !handle.runtimeHandle) {

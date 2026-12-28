@@ -4195,6 +4195,32 @@ describe("Subagents", () => {
     }),
   );
 
+  it.effect("tells the parent that a worker was stopped, unless the parent stopped it", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture();
+      yield* Effect.gen(function* () {
+        const launch = Effect.gen(function* () {
+          const { handleId } = yield* subagents.start(
+            { continuation: "resume", task: "Investigate" },
+            parent(fixture),
+          );
+          yield* Queue.take(fixture.childStarted);
+          return handleId;
+        });
+        const byParent = yield* launch;
+        yield* subagentLifetime.abort("parent", byParent, undefined, "parent");
+        const byUser = yield* launch;
+        yield* subagentLifetime.abort("parent", byUser);
+        const told = Schema.decodeUnknownSync(subagentData.SubagentResult)(
+          yield* Queue.take(fixture.reports),
+        );
+        assert.equal(told.handleId, byUser);
+        assert.equal(told.status, "aborted");
+        assert.equal(yield* Queue.size(fixture.reports), 0);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
   it.effect("a worker's run that other people use is stopped only with its confirmation", () =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture();

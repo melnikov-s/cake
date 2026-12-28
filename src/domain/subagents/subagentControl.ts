@@ -172,7 +172,9 @@ export const makeSubagentControl =
           signal,
         ).then((value) => Schema.decodeUnknownSync(jsonValueSchema)(value)),
       abort: (handleId, parentSessionId, confirmSharedRun) =>
-        runEffect(subagentLifetime.abort(parentSessionId, handleId, confirmSharedRun)).then(() =>
+        runEffect(
+          subagentLifetime.abort(parentSessionId, handleId, confirmSharedRun, "parent"),
+        ).then(() =>
           Schema.decodeUnknownSync(jsonValueSchema)({
             handleId,
             status: "aborted",

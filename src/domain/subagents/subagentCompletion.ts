@@ -163,6 +163,12 @@ export const snapshotResult = Effect.fn("Subagents.snapshotResult")(function* (
   return result;
 });
 
+/** The parent stopped this worker itself. Only answers that it has not had are news to it. */
+export const needsNoNotice = (
+  { stoppedByParent }: Pick<SubagentRecord, "stoppedByParent">,
+  { status, earlierAnswers }: Pick<SubagentResult, "status" | "earlierAnswers">,
+) => stoppedByParent === true && status === "aborted" && !earlierAnswers?.length;
+
 export const completeHandle = Effect.fn("Subagents.completeHandle")(function* (
   handleId: SubagentHandleId,
   result: SubagentResult,
@@ -173,6 +179,7 @@ export const completeHandle = Effect.fn("Subagents.completeHandle")(function* (
     if (!current || current.result) return [undefined, state] as const;
     const notify =
       current.recovery.notifyOnCompletion &&
+      !needsNoNotice(current.recovery, result) &&
       current.waiters === 0 &&
       (current.completionDisposition === "pending" ||
         current.completionDisposition === "notifying");

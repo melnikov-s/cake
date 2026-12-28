@@ -170,6 +170,13 @@ returns. Only consumed input IDs count when correlating a child's reply.
 
 ### Result delivery
 
+When the task of a delegated session or subagent ends, whoever started it gets exactly one of
+these: the session's own result, or a message from Cake that it stopped without completing, with
+the reason if known and its last message. Nothing that happens afterwards (merge, Resolve, delete,
+restart) cancels it. Delivery never holds up a merge either: the merge may finish first, and what is
+owed is sent afterwards, also from a resolved session. `ignore` owes nothing, and neither does work
+that the requester stopped or resolved itself. [How each ending is handled](#owed-results-after-the-session-ends).
+
 - **Expect reply** (`reply`): application-confirmed completion transports the correlated result
   and automatically starts an idle parent or queues behind active work. No steering or concurrent
   parent turns. The app does not wait for a new user message.
@@ -258,12 +265,14 @@ Queue contents and incomplete handoffs do not
 veto the archive. Only the family root may move the family; Git landing and checkout retirement
 still have their separate admission and safety checks.
 
-Resolve fences turn admission and automatic delivery, then parks queue inputs and pending
-handoffs durably before withdrawing runnable copies. Pi keeps original transcript evidence;
+Resolve fences turn admission and automatic delivery, then parks queue inputs and the handoffs
+between the resolved sessions durably before withdrawing runnable copies. What they owe to a
+conversation outside them stays live; see
+[Owed results after the session ends](#owed-results-after-the-session-ends). Pi keeps original transcript evidence;
 withdrawn drafts, including attachments and commands, remain in the recovery journal, and
 parked delivery records keep their original payloads. A verified withdrawal records a canceled
 cross-session receipt, not delivery. If Pi saves an answer before withdrawal wins, settlement
-attaches that evidence to the parked turn without reopening its handoff. If the callback did not
+attaches that evidence to the turn: a parked one stays parked, a live one is delivered. If the callback did not
 survive a crash, retrying Resolve reads the saved Pi answer without opening the runtime. It writes
 the parked report and coordination outcome before removing the provisional withdrawal record,
 so another failure can safely retry from the same evidence. The write-ahead fence keeps a partially
@@ -271,8 +280,38 @@ withdrawn queue and its private workers from starting, in this process and after
 family root archive commits the whole family; restore does not make parked work runnable again.
 
 The archive also marks the retained results of the resolved sessions as `closed`, so that they are
-not announced again. That does not cancel message delivery. Restoring does not reopen those
+not announced again. That does not cancel message delivery: lines that already wait in a batch
+stay in it. Only the stall reminder about a resolved session is dropped. Restoring does not reopen those
 results; new work reports with fresh identities. The auto-merge outcome line remains.
+
+#### Owed results after the session ends
+
+`fenceResolution` splits the obligations (`turns` and `coordinatorDigest`) of the resolved sessions.
+Those between members of the same Resolve move to `retainedResolution` and are never sent: their
+recipients are resolved too. Those owed to anyone else stay where they are, and the normal delivery
+pass and batches send them once the fence is lifted. Existing `retainedResolution` records stay as
+they are; Cake does not send old ones.
+
+When the archive is committed, a request to the session that never got an answer settles as
+`aborted` with a report that says so. If the requester resolved the session itself, it settles
+without a notice. If Cake stops between the fence and the archive, the fence stays up until Resolve
+is retried. If it stops after the archive, the next start lifts the fence and sends what is owed.
+
+`withLastWords` reads the session's last message once, before a notice about a failed or
+result-less end is sent, and saves it as `lastMessage` on the turn, so a retry sends the same text.
+Results and declared outcomes speak for themselves and carry none.
+
+`makeDeadTurns` finds turns that nothing will settle anymore: after a minute, those of a session
+whose recovery is blocked or whose runtime is not open settle as `failed`. A queue that the user
+paused is not one of these.
+
+Deleting a session keeps its owed results too. The transcript is gone, so the notice carries the
+report text instead of a link. Removing a project keeps what its sessions owe to conversations
+elsewhere.
+
+If the recipient is resolved or deleted, or a handoff used up its delivery attempts,
+`undeliveredResults` puts the result on the session's linked to-do as "Undelivered", once. A to-do
+that the user marked Done stays done and shows it in its status only.
 
 A report reaches its recipient once per answer, not once per request turn. One answer can settle
 several request turns read into the same run (for example an assignment plus a steered "continue").
@@ -318,7 +357,8 @@ cross-session message.
   another delivery to the conversation, and still carries the items while one runs. Only a batch
   that is taking them at that moment leaves them out, since the batch delivers them itself.
 - When due, the worker waits while the recipient streams, has active turns or queued input,
-  holds a Cake Chat composer draft, is explicitly stopped/blocked, or is resolved. Items that arrive
+  holds a Cake Chat composer draft, or is explicitly stopped/blocked. Items for a recipient that is
+  resolved or deleted go to the linked to-do instead. Items that arrive
   meanwhile join the waiting batch. It then admits one follow-up input with `internal: UpdateBatch`,
   the digest/reference reminders and a `Cake batched updates` reminder. There is no
   user text; the transcript shows only Cake context pills.
@@ -345,7 +385,7 @@ cancellation receipts settle retries even after transcript compaction. Composer 
 by the existing two-minute presence timeout. A user input retains priority over a report-started run.
 
 Each result handoff gets at most three failed automatic delivery attempts. Exhausted
-handoffs pause independently and retain their original result, journal IDs, admission
+handoffs show on the linked to-do, pause independently and retain their original result, journal IDs, admission
 receipts and last error across restart; healthy handoffs and other worker lanes continue.
 `sessions.deliveries` lists the calling conversation's failed handoffs and retrying/paused
 status. After fixing the cause, `sessions.deliveries.retry {id}` re-arms that handoff's
@@ -406,7 +446,8 @@ are rejected rather than silently redirected. Resolution
 requires all members to be inactive and no family turn to have accepted delivery
 pending consumption. Only an explicit human Resolve stops running Pi turns. It
 joins tool cleanup and settlement before taking the family admission lock, then
-withdraws verified requests without generating cancellation replies. The same
+withdraws verified requests. Requesters outside the family hear once that their request was
+resolved unanswered. The same
 rule applies to standalone sessions. Unconsumed text and attachments stay in
 recovery metadata outside the replay queue. Restore never submits them. An answer,
 delivery attempt or uncertain request blocks withdrawal. Agent resolution, landing

@@ -623,6 +623,7 @@ const makeLayer = (
       saveUpdateBatch: () => Effect.void,
       closeUpdateBatch: () => Effect.void,
       discardUpdates: () => Effect.void,
+      recordLastMessage: () => Effect.void,
       deferReferenceNotice: () => Effect.void,
       releaseAttentionReports: () => Effect.void,
       markReferenceAdmissions: () => Effect.void,
@@ -638,7 +639,7 @@ const makeLayer = (
       takePendingUpdates: (_recipientSessionId, effect) => Effect.map(effect, Option.some),
       withdrawNotices: () => Effect.void,
       removeUnmaterializedChild: () => Effect.void,
-      forgetRetainedResolution: () => Effect.void,
+      forgetDeletedSessions: () => Effect.void,
       removeProject: (projectPath) =>
         hooks.familyRemovalError
           ? Effect.fail(
@@ -2608,7 +2609,15 @@ describe("Project Sessions domain", () => {
               userInitiated: true,
             });
             assert.equal((yield* projectSessionMetadata.inspect(target)).resolved, true);
-            assert.deepEqual((yield* storage.state()).turns, []);
+            // Its requester still hears that nobody answered.
+            assert.deepEqual(
+              (yield* storage.state()).turns.map(({ turnId, outcome, report }) => [
+                turnId,
+                outcome,
+                report?.outcome,
+              ]),
+              [[turn.turnId, "aborted", "stopped"]],
+            );
             const record = yield* recovery.get(sessionId);
             assert.deepEqual(record?.inputs, []);
             assert.deepEqual(record?.withdrawnInputs, [input, draft]);
@@ -7930,7 +7939,7 @@ describe("Project Sessions domain", () => {
     });
 
     it.effect(
-      "the landing resolution (auto-merge, merge-and-resolve) closes the result; restore keeps it closed",
+      "the landing resolution (auto-merge, merge-and-resolve) ends the review, not the delivery; restore keeps it closed",
       () =>
         Effect.gen(function* () {
           yield* report("worktree-1", "turn-1");
@@ -7944,7 +7953,7 @@ describe("Project Sessions domain", () => {
           assert.deepEqual(result.resolvedSessionIds, ["worktree-1"]);
           const afterResolve = {
             results: ["other-1"],
-            digest: ["other-1"],
+            digest: ["worktree-1", "other-1"],
           };
           assert.deepEqual(yield* open, afterResolve);
           // Restoring reopens the conversation, not results of already-landed work.
@@ -7978,7 +7987,7 @@ describe("Project Sessions domain", () => {
         ),
     );
 
-    it.effect("sessions.resolve on a family root closes every member's results", () =>
+    it.effect("sessions.resolve on a family root ends the review of every member's results", () =>
       Effect.gen(function* () {
         const storage = yield* SessionFamilyStorage;
         yield* storage.addChild({
@@ -7994,7 +8003,7 @@ describe("Project Sessions domain", () => {
         yield* report("parent", "parent-turn");
         yield* report("child", "child-turn");
         yield* projectSessionLifecycle.resolve({ sessionId: "parent" });
-        assert.deepEqual(yield* open, { results: [], digest: [] });
+        assert.deepEqual(yield* open, { results: [], digest: ["parent", "child"] });
       }).pipe(Effect.provide(Layer.merge(makeLayer(), familyStorageHarness().layer))),
     );
   });

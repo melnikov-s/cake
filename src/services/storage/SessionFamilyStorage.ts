@@ -61,7 +61,11 @@ import {
   familyMemberIds,
   type FamilyTurn,
   deliverableReport,
+  isOwedResult,
   isWithdrawableRequest,
+  DELETED_UNANSWERED,
+  RESOLVED_UNANSWERED,
+  STALL_PREFIX,
   type SpawnedSession,
   type SessionParent,
   type SessionRelationship,
@@ -225,10 +229,13 @@ export class SessionFamilyStorage extends Context.Service<
       turnId: string,
       deliveryTurnId: string,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
-    /** Fence startup and admission, then park pending delivery material without acknowledging it. */
+    /** Fence startup and admission. What the resolved sessions owe each other is parked. What they
+     * owe anyone else stays due, and lifting the fence settles requests that got no answer.
+     * `resolvedBy` is the session that resolved them itself, which needs no notice of that. */
     readonly fenceResolution: (
       sessionIds: readonly string[],
       pending: boolean,
+      resolvedBy?: string,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
     readonly completeNotice: (turnId: string) => Effect.Effect<void, SessionFamilyStorageError>;
     /** The obligation to deliver for a finished turn. Turns that one reply settled for the same
@@ -300,6 +307,11 @@ export class SessionFamilyStorage extends Context.Service<
     readonly removeDigest: (
       ids: ReadonlyArray<string>,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
+    /** What a session without a result said last. The first reading is the one that is sent. */
+    readonly recordLastMessage: (
+      turnId: string,
+      text: string,
+    ) => Effect.Effect<void, SessionFamilyStorageError>;
     readonly markNoticeFailure: (
       turnId: string,
       message: string,
@@ -349,10 +361,15 @@ export class SessionFamilyStorage extends Context.Service<
     readonly removeUnmaterializedChild: (
       sessionId: string,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
-    readonly forgetRetainedResolution: (
+    readonly forgetDeletedSessions: (
       sessionIds: readonly string[],
     ) => Effect.Effect<void, SessionFamilyStorageError>;
-    readonly removeProject: (projectPath: string) => Effect.Effect<void, SessionFamilyStorageError>;
+    /** Deletes what belongs to a project and its chat. A caller elsewhere still hears how the
+     * sessions that it started there ended. */
+    readonly removeProject: (
+      projectPath: string,
+      projectChatId: string,
+    ) => Effect.Effect<void, SessionFamilyStorageError>;
     readonly list: () => Effect.Effect<ReadonlyArray<SessionFamily>, SessionFamilyStorageError>;
     readonly familyForMember: (
       sessionId: string,
@@ -380,6 +397,8 @@ interface ProjectTaskSettlement {
   readonly mergeReady: boolean;
   /** Another message was accepted after this turn, which had retired its review by then. */
   readonly followed?: boolean;
+  /** Its background work was lost, so it failed. Nothing goes on by itself, so it needs a review. */
+  readonly workLost?: boolean;
 }
 
 function retireTaskReviews(
@@ -1125,13 +1144,15 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
                 .map((item) => item.id),
             );
             if (!closed.size) return document;
-            // The auto-merge outcome line stays.
+            // The review is over, but a result still on its way to its caller stays queued.
             return {
               ...document,
               completionInbox: document.completionInbox?.map((item) =>
                 closed.has(item.id) ? { ...item, closed: true } : item,
               ),
-              coordinatorDigest: document.coordinatorDigest?.filter((item) => !closed.has(item.id)),
+              coordinatorDigest: document.coordinatorDigest?.filter(
+                (item) => !closed.has(item.id) || !item.id.startsWith(STALL_PREFIX),
+              ),
             };
           }),
       );
@@ -1557,8 +1578,8 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
             (owner.delegatedBySessionId === undefined ||
               owner.delegatedBySessionId === turn.senderSessionId) &&
             (turn.adopted || turn.requestMessageId === spawn.sessionId) &&
-            outcome === "complete" &&
-            finalResult
+            ((outcome === "complete" && finalResult) ||
+              (outcome === "failed" && projectTask.workLost))
               ? { turnId, settledAt, workspacePath: projectTask.workspacePath }
               : undefined;
           return {
@@ -1692,6 +1713,17 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
             ),
           })),
       );
+      const recordLastMessage = Effect.fn("SessionFamilyStorage.recordLastMessage")(
+        (turnId: string, text: string) =>
+          update((document) => ({
+            ...document,
+            turns: document.turns.map((turn) =>
+              turn.turnId === turnId && turn.lastMessage === undefined
+                ? { ...turn, lastMessage: text }
+                : turn,
+            ),
+          })),
+      );
       const markNoticeFailure = Effect.fn("SessionFamilyStorage.markNoticeFailure")(
         (turnId: string, message: string) =>
           update((document) => ({
@@ -1745,17 +1777,35 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
           spawn.sessionId === sessionId ? { ...spawn, lastReport: report } : spawn,
         );
       const fenceResolution = Effect.fn("SessionFamilyStorage.fenceResolution")(
-        (sessionIds: readonly string[], pending: boolean) =>
-          update((document) => {
+        (sessionIds: readonly string[], pending: boolean, resolvedBy?: string) =>
+          update((current) => {
             const ids = new Set(sessionIds);
+            // Whoever is not resolved along with a session still hears how its request ended.
+            const document = pending
+              ? current
+              : {
+                  ...current,
+                  turns: current.turns.map((turn) =>
+                    turn.reported || turn.outcome || !ids.has(turn.sessionId)
+                      ? turn
+                      : resolvedBy !== undefined && resolvedBy === turn.senderSessionId
+                        ? settledTurn(
+                            turn,
+                            "aborted",
+                            undefined,
+                            { by: "session", sessionId: resolvedBy, title: "its requester" },
+                            undefined,
+                          )
+                        : settledTurn(turn, "aborted", RESOLVED_UNANSWERED, undefined, undefined),
+                  ),
+                };
             const fence = new Set(document.pendingWithdrawals);
             for (const id of ids) {
               if (pending) fence.add(id);
               else fence.delete(id);
             }
             const turns = document.turns.filter(
-              (turn) =>
-                !turn.reported && (ids.has(turn.sessionId) || ids.has(turn.senderSessionId)),
+              (turn) => !turn.reported && ids.has(turn.sessionId) && ids.has(turn.senderSessionId),
             );
             const reports = (document.deferredReferences ?? []).filter((item) =>
               ids.has(item.recipientSessionId),
@@ -1763,15 +1813,11 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
             const notices = (document.passiveNotices ?? []).filter(
               (item) => !item.delivered && ids.has(item.recipientSessionId),
             );
-            const closing = new Set(
-              (document.completionInbox ?? [])
-                .filter((item) => ids.has(item.sessionId) && !item.closed)
-                .map((item) => item.id),
-            );
-            const digest = (document.coordinatorDigest ?? []).filter(
-              (item) =>
-                closing.has(item.id) ||
-                (item.coordinatorSessionId !== undefined && ids.has(item.coordinatorSessionId)),
+            // What another session still owes a resolved one is settled when its batch is due.
+            const digest = (document.coordinatorDigest ?? []).filter((item) =>
+              item.coordinatorSessionId !== undefined && ids.has(item.coordinatorSessionId)
+                ? ids.has(item.sessionId) || !isOwedResult(item)
+                : ids.has(item.sessionId) && item.id.startsWith(STALL_PREFIX),
             );
             const retained = document.retainedResolution;
             return {
@@ -2306,72 +2352,101 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
           }),
         };
       };
-      const forgetRetainedResolution = Effect.fn("SessionFamilyStorage.forgetRetainedResolution")(
+      const forgetDeletedSessions = Effect.fn("SessionFamilyStorage.forgetDeletedSessions")(
         (sessionIds: readonly string[]) =>
-          update((document) => ({ ...document, ...filterRetained(document, new Set(sessionIds)) })),
+          update((document) => {
+            const ids = new Set(sessionIds);
+            return {
+              ...document,
+              ...filterRetained(document, ids),
+              turns: document.turns.map((turn) =>
+                ids.has(turn.sessionId) && turn.report?.resultMessageRef
+                  ? { ...turn, report: Struct.omit(turn.report, ["resultMessageRef"]) }
+                  : turn,
+              ),
+              ...(document.coordinatorDigest && {
+                coordinatorDigest: document.coordinatorDigest.map((item) =>
+                  ids.has(item.sessionId) && item.resultMessageRef
+                    ? {
+                        ...Struct.omit(item, ["resultMessageRef"]),
+                        summary: (item.report?.text ?? item.summary).slice(0, 2000),
+                      }
+                    : item,
+                ),
+              }),
+            };
+          }),
       );
-      const removeProject = Effect.fn("SessionFamilyStorage.removeProject")((projectPath: string) =>
-        update((document) => {
-          const removedFamilies = document.families.filter(
-            (family) => family.projectPath === projectPath,
-          );
-          const removedMembers = new Set(removedFamilies.flatMap(familyMemberIds));
-          for (const spawn of document.spawnedSessions)
-            if (spawn.projectPath === projectPath) removedMembers.add(spawn.sessionId);
-          return {
-            ...filterRetained(document, removedMembers),
-            ...(document.sessionPurposes
-              ? {
-                  sessionPurposes: document.sessionPurposes.filter(
-                    (item) => item.projectPath !== projectPath,
-                  ),
-                }
-              : null),
-            ...(document.coordinatorDigest
-              ? {
-                  coordinatorDigest: document.coordinatorDigest.filter(
-                    (item) => !removedMembers.has(item.sessionId),
-                  ),
-                }
-              : null),
-            ...(document.deferredReferences
-              ? {
-                  deferredReferences: document.deferredReferences.filter(
-                    (item) => !removedMembers.has(item.recipientSessionId),
-                  ),
-                }
-              : null),
-            ...(document.updateBatches
-              ? {
-                  updateBatches: document.updateBatches.filter(
-                    (item) => !removedMembers.has(item.recipientSessionId),
-                  ),
-                }
-              : null),
-            ...(document.handledReports
-              ? {
-                  handledReports: document.handledReports.filter(
-                    (item) => !removedMembers.has(item.recipientSessionId),
-                  ),
-                }
-              : null),
-            ...(document.sessionParents
-              ? {
-                  sessionParents: document.sessionParents.filter(
-                    (parent) => parent.projectPath !== projectPath,
-                  ),
-                }
-              : null),
-            spawnedSessions: document.spawnedSessions.filter(
-              (spawn) => spawn.projectPath !== projectPath,
-            ),
-            families: document.families.filter((family) => family.projectPath !== projectPath),
-            turns: document.turns.filter(
-              (turn) =>
-                !removedMembers.has(turn.sessionId) && !removedMembers.has(turn.senderSessionId),
-            ),
-          };
-        }),
+      const removeProject = Effect.fn("SessionFamilyStorage.removeProject")(
+        (projectPath: string, projectChatId: string) =>
+          update((document) => {
+            const removedFamilies = document.families.filter(
+              (family) => family.projectPath === projectPath,
+            );
+            const removedMembers = new Set(removedFamilies.flatMap(familyMemberIds));
+            for (const spawn of document.spawnedSessions)
+              if (spawn.projectPath === projectPath) removedMembers.add(spawn.sessionId);
+            const survives = (callerId: string | undefined) =>
+              callerId !== projectChatId && !(callerId && removedMembers.has(callerId));
+            return {
+              ...filterRetained(document, removedMembers),
+              ...(document.sessionPurposes
+                ? {
+                    sessionPurposes: document.sessionPurposes.filter(
+                      (item) => item.projectPath !== projectPath,
+                    ),
+                  }
+                : null),
+              ...(document.coordinatorDigest
+                ? {
+                    coordinatorDigest: document.coordinatorDigest.filter(
+                      (item) =>
+                        !removedMembers.has(item.sessionId) ||
+                        (isOwedResult(item) && survives(item.coordinatorSessionId)),
+                    ),
+                  }
+                : null),
+              ...(document.deferredReferences
+                ? {
+                    deferredReferences: document.deferredReferences.filter(
+                      (item) => !removedMembers.has(item.recipientSessionId),
+                    ),
+                  }
+                : null),
+              ...(document.updateBatches
+                ? {
+                    updateBatches: document.updateBatches.filter(
+                      (item) => !removedMembers.has(item.recipientSessionId),
+                    ),
+                  }
+                : null),
+              ...(document.handledReports
+                ? {
+                    handledReports: document.handledReports.filter(
+                      (item) => !removedMembers.has(item.recipientSessionId),
+                    ),
+                  }
+                : null),
+              ...(document.sessionParents
+                ? {
+                    sessionParents: document.sessionParents.filter(
+                      (parent) => parent.projectPath !== projectPath,
+                    ),
+                  }
+                : null),
+              spawnedSessions: document.spawnedSessions.filter(
+                (spawn) => spawn.projectPath !== projectPath,
+              ),
+              families: document.families.filter((family) => family.projectPath !== projectPath),
+              turns: document.turns.flatMap((turn) =>
+                !survives(turn.senderSessionId)
+                  ? []
+                  : removedMembers.has(turn.sessionId) && !turn.reported && !turn.outcome
+                    ? [settledTurn(turn, "aborted", DELETED_UNANSWERED, undefined, undefined)]
+                    : [turn],
+              ),
+            };
+          }),
       );
       return SessionFamilyStorage.of({
         advanceBoardDelivery,
@@ -2462,6 +2537,7 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
         saveUpdateBatch,
         closeUpdateBatch,
         discardUpdates,
+        recordLastMessage,
         markNoticeFailure,
         retryNoticeDelivery,
         withNoticeDelivery: (recipientSessionId, operation, effect) =>
@@ -2530,7 +2606,7 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
           ),
         withdrawNotices,
         removeUnmaterializedChild,
-        forgetRetainedResolution,
+        forgetDeletedSessions,
         removeProject,
       });
     }),

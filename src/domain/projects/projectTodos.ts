@@ -979,6 +979,81 @@ export const surfaceStall = Effect.fn("ProjectTodos.surfaceStall")(function* ({
   return surfaced;
 });
 
+/**
+ * Shows a result that no caller can hear any more on the to-do of the first of these sessions that
+ * has one. A to-do that closed with its sessions opens again. One that the user closed, or that
+ * already asks for something else, only has it in its status. False if there is no such to-do.
+ */
+export const surfaceUndelivered = Effect.fn("ProjectTodos.surfaceUndelivered")(function* ({
+  sessionIds,
+  id,
+  reason,
+  source,
+}: {
+  readonly sessionIds: readonly string[];
+  readonly id: string;
+  readonly reason: string;
+  readonly source?: { readonly ref: string; readonly title: string } | undefined;
+}) {
+  const { snapshot, todoArchive } = yield* ApplicationState;
+  let owner: Owner | undefined;
+  for (const sessionId of sessionIds) {
+    const matches = yield* owners(snapshot(), sessionId, todoArchive);
+    owner = matches.length === 1 ? matches[0] : undefined;
+    if (owner) break;
+  }
+  if (!owner) return false;
+  const { scope, item: found } = owner;
+  const key = `undelivered:${id}`;
+  yield* change(scope, [found.id], (value) =>
+    Effect.sync(() => {
+      const item = value.items.find((other) => other.id === found.id);
+      if (!item || item.completionReviews?.[key] === id) return value;
+      const link = source && { kind: "source" as const, ...source };
+      const shown = {
+        completionReviews: { ...item.completionReviews, [key]: id },
+        ...(link &&
+        item.associations.length < 20 &&
+        !item.associations.some(
+          (other) => projectTodoAssociationKey(other) === projectTodoAssociationKey(link),
+        )
+          ? { associations: [...item.associations, link] }
+          : null),
+      };
+      const reopens =
+        item.state === "done" &&
+        item.completion?.by !== "user" &&
+        openProjectTodoCount(value.items) < PROJECT_TODO_OPEN_LIMIT;
+      const updated =
+        reopens || (item.state === "open" && !item.needsAttention)
+          ? commit(
+              reopens ? commit(item, { state: "open" }, "sessions") : item,
+              { ...shown, needsAttention: true, attentionReason: reason, attentionRequestId: id },
+              "agent",
+            )
+          : commit(
+              item,
+              { ...shown, status: [item.status, reason].filter(Boolean).join("\n").slice(-4096) },
+              "agent",
+            );
+      const next = {
+        ...value,
+        items: value.items.map((other) => (other === item ? updated : other)),
+      };
+      return reopens
+        ? enqueue(next, {
+            _tag: "ItemState",
+            id: item.id,
+            title: item.title,
+            state: "open",
+            sequence: value.sequence + 1,
+          })
+        : next;
+    }),
+  );
+  return true;
+});
+
 /** Persist automatic completion through the same authority/projection as explicit user edits.
  * No write/publication for a repeated reconciliation with no candidates.
  */

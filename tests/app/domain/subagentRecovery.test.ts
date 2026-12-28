@@ -271,12 +271,13 @@ const answered = {
 
 it.effect.each([
   // The worker's own checkpoint says that it was stopped, or only its runtime's does.
-  { status: "aborted", state: "active", expected: "aborted" },
-  { status: "running", state: "stopped", expected: "aborted" },
-  { status: "running", state: "blocked", expected: "error" },
+  { status: "aborted", state: "active", expected: "aborted", answers: true },
+  { status: "running", state: "stopped", expected: "aborted", answers: true },
+  { status: "running", state: "blocked", expected: "error", answers: true },
+  { status: "running", state: "blocked", expected: "error", answers: false },
 ] as const)(
-  "a follow-up that ends with the process ($status, $state) does not take the finished answer with it",
-  ({ status, state, expected }) => {
+  "a worker that ends with the process ($status, $state, answered: $answers) still reports to its parent",
+  ({ status, state, expected, answers }) => {
     const sessionId = CAKE_CHAT_SESSION_ID;
     const input = (turnId: string) => ({
       turnId,
@@ -338,8 +339,11 @@ it.effect.each([
       assert.equal(reports.length, 1);
       assert.equal(reports[0]?.id, record.completionId);
       assert.equal(reports[0]?.source?.status, expected);
-      assert.ok(reports[0]?.text.includes("Answer 1:\n\nMain finding."));
-      assert.ok(reports[0]?.text.includes(expected === "error" ? "failed." : "was stopped."));
-    }).pipe(Effect.provide(recoveryLayer(answered)));
+      assert.equal(reports[0]?.text.includes("Answer 1:\n\nMain finding."), answers);
+      const ending = answers
+        ? { aborted: "Its last follow-up was stopped.", error: "Its last follow-up failed." }
+        : { aborted: "Subagent aborted", error: "Subagent error: Review interrupted" };
+      assert.ok(reports[0]?.text.includes(ending[expected]));
+    }).pipe(Effect.provide(recoveryLayer(answers ? answered : snapshot)));
   },
 );

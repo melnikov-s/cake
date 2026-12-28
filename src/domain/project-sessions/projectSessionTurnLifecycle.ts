@@ -4,7 +4,11 @@ import { ActivityHistory } from "../../services/storage/ActivityHistory";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
 import { substantiveTurnResult } from "../../contracts/pi/turn-result-data";
-import { projectSessionTurnReport, stoppedTurnReport } from "./projectSessionTurnReport";
+import {
+  lostWorkReport,
+  projectSessionTurnReport,
+  stoppedTurnReport,
+} from "./projectSessionTurnReport";
 import type { ProjectSessionLocation } from "../../contracts/project-sessions/project-session-data";
 import type { CakeSessionRuntimeAcquireOptions } from "../../services/integrations/CakeSessionRuntimes";
 import { AutomationEvents } from "../../services/automations/AutomationEvents";
@@ -83,6 +87,8 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
     // Unread metadata is best-effort; defects and cancellation are not persistence failures.
     Effect.catch((error) => Effect.logWarning("Could not mark finished turn unread", error)),
   );
+  /** The turn that left the work running already told its requester that the work is lost. */
+  let toldOfLoss = false;
   const hooks: TurnLifecycle = {
     checkExecution: families.withMemberLock(
       sessionId,
@@ -195,6 +201,10 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
     onBackgroundLost: (text) =>
       Effect.gen(function* () {
         yield* markFinishedTurnUnread;
+        if (toldOfLoss) {
+          toldOfLoss = false;
+          return;
+        }
         const state = yield* families.state();
         if (sessionPurpose(state, sessionId) !== "delegated") return;
         const family = state.families.find((item) => familyMember(item, sessionId));
@@ -204,8 +214,8 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
           (family && familyMember(family, sessionId)?.parentSessionId) ??
           state.spawnedSessions.find((item) => item.sessionId === sessionId)?.requester.sessionId;
         if (!owner) return;
-        // The turn that left the work running has reported already, so this is a report of its
-        // own. It wakes the owner, because nothing else would.
+        // No request waits for an answer any more, so this is a report of its own. It wakes the
+        // owner, because nothing else would.
         yield* families.recordTurn({
           sessionId,
           senderSessionId: owner,
@@ -291,27 +301,25 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
             ...(event.result?.entryId ? { entryId: event.result.entryId } : null),
             text: todoReport,
           });
-        const failed = event.outcome === "failed" || event.result?.stopReason === "error";
+        const lost = event.workLost === true && familyTurn !== undefined && !familyTurn.reported;
+        toldOfLoss = lost || (toldOfLoss && event.workLost === true);
+        const failed = event.outcome === "failed" || event.result?.stopReason === "error" || lost;
         const outcome = event.outcome === "aborted" ? "aborted" : failed ? "failed" : "complete";
+        const turnReport = event.handedOver
+          ? stoppedTurnReport(familyTurn, event)
+          : projectSessionTurnReport(sessionId, familyTurn, outcome, event.result, event.message);
         yield* families
           .settleTurn(
             event.turnId,
             outcome,
-            event.handedOver
-              ? stoppedTurnReport(familyTurn, event)
-              : projectSessionTurnReport(
-                  sessionId,
-                  familyTurn,
-                  outcome,
-                  event.result,
-                  event.message,
-                ),
+            lost && outcome === "failed" ? lostWorkReport(turnReport) : turnReport,
             event.stop,
             {
               sessionId,
               workspacePath: location.workingDirectory,
               mergeReady: !event.workLost && Boolean(substantiveTurnResult(event.result)),
               ...(event.followed ? { followed: true } : null),
+              ...(lost ? { workLost: true } : null),
             },
             event.result?.answeredTurnIds,
           )

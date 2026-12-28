@@ -124,6 +124,8 @@ export interface SpawnedSession extends Schema.Schema.Type<typeof SpawnedSession
  */
 export const FamilyTurn = Schema.Struct({
   report: Schema.optionalKey(SessionCompletionReport),
+  /** What the session said last, for a caller that gets no result. Empty if it said nothing. */
+  lastMessage: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2000))),
   /** Settlement snapshot for idempotent result delivery. */
   landingHold: Schema.optionalKey(LandingHold),
   /** The session executing the request. */
@@ -168,6 +170,20 @@ export const isWithdrawableRequest = (turn: FamilyTurn) =>
   !turn.replyMessageIds?.length &&
   turn.deliveryError === undefined &&
   !turn.deliveryFailureCount;
+
+/** What a caller hears of a request that Resolve withdrew before the session answered it. */
+export const RESOLVED_UNANSWERED: SessionCompletionReport = {
+  outcome: "stopped",
+  text: "The session was resolved before it answered this request.",
+};
+
+export const DELETED_UNANSWERED: SessionCompletionReport = {
+  outcome: "stopped",
+  text: "The session was deleted before it answered this request.",
+};
+
+/** Digest lines of Cake's own reminder about an idle session, not of a result. */
+export const STALL_PREFIX = "stall:";
 /** One quiet status line waiting for the user's next Cake Chat message. */
 export const CoordinatorDigestItem = Schema.Struct({
   /** Absent denotes the global chat, including existing persisted inbox items. */
@@ -186,6 +202,9 @@ export const CoordinatorDigestItem = Schema.Struct({
   report: Schema.optionalKey(Schema.Struct(Struct.pick(SessionReport.fields, ["text", "missing"]))),
   reportedAt: Schema.String,
 });
+/** A result its caller still has to hear, unlike reminders, board news and merge outcomes. */
+export const isOwedResult = (item: CoordinatorDigestItem) =>
+  !item.userInputOnly && !item.id.startsWith(STALL_PREFIX) && !item.id.startsWith("board:");
 export interface CoordinatorDigestItem extends Schema.Schema.Type<typeof CoordinatorDigestItem> {}
 /**
  * One open batch timer per recipient conversation. Opened when the first deferred update

@@ -194,7 +194,7 @@ it.effect.each([
   }),
 );
 
-it.effect("retains a parked answer even if the independent coordination receipt write fails", () =>
+it.effect("keeps an answer due even if the independent coordination receipt write fails", () =>
   Effect.gen(function* () {
     const test = yield* fixture({ familyLayer: familyStorageHarness().layer });
     yield* Effect.gen(function* () {
@@ -233,8 +233,8 @@ it.effect("retains a parked answer even if the independent coordination receipt 
         .pipe(Effect.flip);
       expect(outcome).toBe(badReceipt);
       const state = yield* storage.state();
-      expect(state.turns).toEqual([]);
-      expect(state.retainedResolution?.turns[0]).toMatchObject({
+      expect(state.retainedResolution?.turns ?? []).toEqual([]);
+      expect(state.turns[0]).toMatchObject({
         outcome: "complete",
         reported: false,
         report: { text: "Late answer with findings." },
@@ -303,4 +303,41 @@ it.effect.each(["defect", "interruption"] as const)(
         expect(test.publish).not.toHaveBeenCalled();
       }).pipe(Effect.provide(test.dependencies));
     }),
+);
+
+it.effect("tells the requester once that a finished turn's background work is lost", () =>
+  Effect.gen(function* () {
+    const test = yield* fixture({ familyLayer: familyStorageHarness().layer });
+    yield* Effect.gen(function* () {
+      const storage = yield* SessionFamilyStorage;
+      yield* storage.recordTurn({
+        sessionId: "session",
+        senderSessionId: "requester",
+        turnId: "turn",
+        requestMessageId: "request",
+        threadId: "thread",
+        reported: false,
+      });
+      const hooks = yield* makeTurnLifecycle({ sessionId: "session", location });
+      yield* hooks.onTurnSettled({
+        sessionId: "session",
+        turnId: "turn",
+        outcome: "complete",
+        workLost: true,
+        result: {
+          stopReason: "stop",
+          text: "The checks are running.",
+          entryId: "answer",
+          respondsToSessionId: "requester",
+        },
+      });
+      yield* hooks.onBackgroundLost?.("The agent's program ended.") ?? Effect.void;
+      const { turns } = yield* storage.state();
+      expect(turns).toHaveLength(1);
+      expect(turns[0]).toMatchObject({ outcome: "failed", report: { outcome: "failed" } });
+      expect(turns[0]?.report?.text).toMatch(
+        /That work is lost\.[\s\S]*Its last message: The checks are running\.$/,
+      );
+    }).pipe(Effect.provide(test.dependencies));
+  }),
 );

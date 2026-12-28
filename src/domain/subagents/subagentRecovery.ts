@@ -18,7 +18,7 @@ import { acquireOptions as projectOptions } from "../project-sessions/projectSes
 import { acquireOptions as chatOptions } from "../cake-chats/cakeChatRuntime";
 import * as chatLocations from "../cake-chats/cakeChatLocations";
 import { makeSubagentParent, type SubagentControlRequirements } from "./subagentControl";
-import { completionReport, hasQuietReport } from "./subagentCompletion";
+import { completionReport, hasQuietReport, needsNoNotice } from "./subagentCompletion";
 import { restore } from "./subagents";
 import { readEarlierAnswers } from "./subagentAnswers";
 
@@ -40,7 +40,8 @@ export function recoverWorkerIntent(
         ? (intent.issue ?? "Review interrupted worker activity before continuing.")
         : "Worker input withdrawn",
       pendingInputs: [],
-      completionDisposition: "waited",
+      // Nobody chose this end, so the parent still hears of it.
+      ...(blocked ? null : { completionDisposition: "waited" as const }),
     };
   }
   return { ...record, pendingInputs };
@@ -125,6 +126,7 @@ const reconcileInterruptedAbort = Effect.fn("SubagentRecovery.reconcileInterrupt
             if (received) return;
           }
           const earlierAnswers = yield* readEarlierAnswers(record, "aborted", { parts: [] });
+          if (needsNoNotice(record, { status: "aborted", earlierAnswers })) return;
           yield* families.deferReferenceNotice(
             completionReport(record, { status: "aborted", error, parts: [], earlierAnswers }),
           );

@@ -150,6 +150,12 @@ export function formatCrossSessionReportText(
   return `Session ${sessionId} — ${outcome}\n\n${text}`;
 }
 
+const LAST_MESSAGE = "\n\nIts last message: ";
+
+/** A session that ended without a result leaves its caller the last thing it said. */
+export const withLastMessage = (text: string, lastMessage: string | undefined) =>
+  lastMessage && !text.includes(lastMessage) ? text + LAST_MESSAGE + lastMessage : text;
+
 /** Agent-facing body of a generated lifecycle notice (`generatedNotice: true`). */
 export function formatCrossSessionNoticeText(sessionId: string, notice: CrossSessionNotice) {
   const session = `Session ${sessionId}`;
@@ -203,7 +209,7 @@ export interface CrossSessionMessageDescription {
   readonly relation: "request" | "reply" | "notice";
   /** Present when the body led with Cake's `Session <id> — <outcome>` report line. */
   readonly outcome?: CrossSessionReportOutcome;
-  /** Present for recognized generated notices; the body is then empty. */
+  /** Present for recognized generated notices; the body is then the session's last message. */
   readonly notice?: CrossSessionNotice;
   readonly expectsResponse: boolean;
   readonly resultDelivery?: ResultDelivery;
@@ -220,8 +226,12 @@ export function describeCrossSessionMessage(
     expectsResponse: metadata.expectsResponse,
     resultDelivery: metadata.resultDelivery,
   };
-  const notice = metadata.generatedNotice ? parseNoticeText(sessionId, text.trim()) : undefined;
-  if (notice) return { ...common, relation: "notice", notice, body: "" };
+  if (metadata.generatedNotice) {
+    const at = text.indexOf(LAST_MESSAGE);
+    const notice = parseNoticeText(sessionId, (at < 0 ? text : text.slice(0, at)).trim());
+    const body = at < 0 ? "" : text.slice(at).trim();
+    if (notice) return { ...common, relation: "notice", notice, body };
+  }
   const relation = metadata.generatedNotice
     ? "notice"
     : metadata.replyToMessageId

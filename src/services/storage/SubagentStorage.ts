@@ -40,6 +40,8 @@ export const SubagentRecord = Schema.Struct({
   /** Absent in pre-intent recovery records. New admissions always persist the choice. */
   continuation: Schema.optionalKey(ParentContinuation),
   notifyOnCompletion: Schema.Boolean,
+  /** Its parent agent stopped it, which is no news to that agent. */
+  stoppedByParent: Schema.optionalKey(Schema.Literal(true)),
   completionId: Schema.String,
   completionDisposition: Schema.Literals(["pending", "waited", "notifying", "notified"]),
   status: SubagentStatus,

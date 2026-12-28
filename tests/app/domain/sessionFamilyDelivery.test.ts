@@ -9,6 +9,7 @@ import {
   runPass,
   runWorker,
 } from "../../../src/domain/session-families/sessionFamilies";
+import { ensureSession, ofSession } from "../../../src/domain/projects/projectTodos";
 import { MessageBoardStorage } from "../../../src/services/storage/MessageBoardStorage";
 import { deliver } from "../../../src/domain/session-families/sessionFamilyCompletion";
 import { makeTurnLifecycle } from "../../../src/domain/project-sessions/projectSessionTurnLifecycle";
@@ -27,6 +28,7 @@ import { makeProjectSessionRuntimeMechanismTestLayer } from "./projectSessionRun
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import { familyStorageHarness } from "../helpers/familyStorageHarness";
+import { projectTodoLayer } from "../helpers/projectTodoHarness";
 import {
   makeRuntimeRecoveryStorageTestLayer,
   fakeRuntime,
@@ -1032,13 +1034,17 @@ describe("Session Family outcome delivery", () => {
     ),
   );
 
-  it.effect("does not restore or message a resolved parent", () =>
+  it.effect("shows a result for a resolved parent on a to-do, without restoring the parent", () =>
     Effect.gen(function* () {
       const storage = yield* SessionFamilyStorage;
       yield* storage.addChild(reservation);
       yield* storage.recordTurn(outcome);
+      yield* ensureSession("/project", outcome.sessionId, "Child task", "");
       yield* Effect.scoped(deliver(outcome));
-      assert.equal((yield* storage.state()).turns.length, 1);
+      assert.equal((yield* storage.state()).turns.length, 0);
+      const todo = yield* ofSession(outcome.sessionId);
+      assert.equal(todo?.needsAttention, true);
+      assert.match(todo?.attentionReason ?? "", /^Undelivered: /);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -1046,6 +1052,7 @@ describe("Session Family outcome delivery", () => {
           environment,
           fakeSessionArchiveStorage({ locate: () => Effect.succeed("resolved" as const) }),
           fakeCakeSessionRuntimes(),
+          projectTodoLayer(),
         ),
       ),
     ),

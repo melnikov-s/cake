@@ -13,6 +13,7 @@ import {
 import { encodeCrossSessionMessage } from "../../src/contracts/conversations/cross-session-message";
 import { ManagedWorktreeError } from "../../src/contracts/worktrees/managed-worktrees-errors";
 import { projectChatSessionId } from "../../src/domain/cake-chats/cakeChatLocations";
+import { retainNotification } from "../../src/domain/session-families/sessionFamilyCompletion";
 import { makeTurnLifecycle } from "../../src/domain/project-sessions/projectSessionTurnLifecycle";
 import { runPass } from "../../src/domain/worktrees/autoMerge";
 import { initialize, report } from "../../src/domain/worktrees/autoMergeReadiness";
@@ -50,13 +51,14 @@ it.each([
   "fresh turn after restart",
   "family root",
   "undelivered child outcome",
+  "result waiting in a batch",
   "executing child",
   "merge queue",
   "merge queue, executing child",
   "merge queue, archive fails",
   "merge queue, checkout stays",
 ] as const)(
-  "lands a validated direct delegation and resolves without a report receipt, parking pending outcomes, unless work is executing (%s)",
+  "lands a validated direct delegation and resolves without a report receipt, keeping its result due, unless work is executing (%s)",
   { timeout: 20_000 },
   async (scenario) => {
     const temp = await realpath(await mkdtemp(join(tmpdir(), "cake-auto-handoff-")));
@@ -74,6 +76,8 @@ it.each([
     const executingChild = scenario.endsWith("executing child");
     const archiveFails = scenario.endsWith("archive fails");
     const checkoutStays = scenario.endsWith("checkout stays");
+    const batched = scenario === "result waiting in a batch";
+    const resultDelivery = batched ? ("notification" as const) : ("reply" as const);
     const turnId = restarted ? "00000000-0000-4000-8000-000000000002" : sessionId;
     try {
       await mkdir(root);
@@ -240,7 +244,7 @@ it.each([
               title: "Direct delegation",
               requester: sender,
               reportDelivered: false,
-              resultDelivery: "reply",
+              resultDelivery,
               handoffSettled: false,
             });
             // Bootstrap from the saved preference. On restart, old readiness cannot replay
@@ -300,7 +304,7 @@ it.each([
                     threadId: sessionId,
                     sequence: restarted ? 2 : 1,
                     expectsResponse: true,
-                    resultDelivery: "reply",
+                    resultDelivery,
                     sender,
                   },
                 ),
@@ -343,6 +347,13 @@ it.each([
               message: "Waiting for session to become idle",
             });
             expect((yield* SubscriptionRef.get(coordinator.state)).operations.size).toBe(0);
+            if (batched) {
+              const [turn] = (yield* families.state()).turns;
+              if (turn) yield* retainNotification(turn);
+              expect((yield* families.state()).coordinatorDigest?.map(({ id }) => id)).toEqual([
+                turnId,
+              ]);
+            }
             active = false;
             const pass = runPass().pipe(Effect.andThen(mergeQueue.runPass()));
             yield* pass;
@@ -376,16 +387,21 @@ it.each([
               expect(result.autoMergeRequests?.at(-1)?.message).toMatch(
                 /^Auto-merged and resolved; cleanup needs attention: .*The checkout is in use\./,
               );
-            // Resolve parks unreported outcomes as evidence that can no longer be delivered.
-            const parked = !executingChild;
-            const saved = parked ? (result.retainedResolution?.turns ?? []) : result.turns;
-            if (parked) expect(result.turns).toEqual([]);
-            expect(saved.map((turn) => turn.turnId).sort()).toEqual(
-              scenario === "undelivered child outcome" ? [turnId, "child-turn"].sort() : [turnId],
-            );
-            for (const turn of saved)
+            // Its caller is still open, so the result stays due whatever became of the session.
+            expect(result.turns.map((turn) => turn.turnId)).toEqual(batched ? [] : [turnId]);
+            for (const turn of result.turns)
               expect(turn).toMatchObject({ reported: false, outcome: "complete" });
-            expect(result.spawnedSessions[0]?.reportDelivered).toBe(false);
+            // The merge outcome comes beside the result, not instead of it.
+            if (batched)
+              expect(result.coordinatorDigest).toMatchObject([
+                { id: turnId, summary: "Implemented the fixture and ran its acceptance check." },
+                { id: `auto-merge:${turnId}`, autoMergeOutcome: { merged: true } },
+              ]);
+            // Only what a family owes itself ends with it.
+            expect((result.retainedResolution?.turns ?? []).map((turn) => turn.turnId)).toEqual(
+              scenario === "undelivered child outcome" ? ["child-turn"] : [],
+            );
+            expect(result.spawnedSessions[0]?.reportDelivered).toBe(batched);
             expect(result.handledReports ?? []).toEqual([]);
             expect(
               yield* archive.locate(sessionId, { cwd: worktreePath, ...archiveLocation }),

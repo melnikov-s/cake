@@ -60,27 +60,23 @@ const running = (task: string) =>
     ? `The change is checked, and the ${task} server is running.`
     : `The ${task} tests are running`;
 const passed = (task: string) => `The ${task} tests pass, and the change is ready.`;
-/** What the Project Chat was told, apart from its own words in the same conversation. */
-const told = (text: string) => heard.filter((message) => message.includes(text)).length;
+/** How a notice about a session that ended without a result quotes it. */
+const quote = "Its last message: ";
+/** What the Project Chat was told, apart from its own words and from such quotes. */
+const told = (text: string) =>
+  heard.filter((message) => message.replaceAll(quote + text, "").includes(text)).length;
+const quoted = (text: string) => heard.filter((message) => message.includes(quote + text)).length;
 const hears = (text: string) =>
   until(
     Effect.sync(() => told(text)),
     (count) => count > 0,
   );
 
-/**
- * The Project Chat is told this, or was about to be: resolving a session that landed retires a
- * report that is still on its way.
- */
-const reported = Effect.fn("Test.reported")(function* (task: SessionBinding, text: string) {
-  const report = Effect.gen(function* () {
-    if (told(text)) return text;
-    const { turns, retainedResolution } = yield* (yield* SessionFamilyStorage).state();
-    return [...turns, ...(retainedResolution?.turns ?? [])].find(
-      ({ sessionId }) => sessionId === task.sessionId,
-    )?.report?.text;
-  });
-  assert.equal(yield* until(report, (found) => found !== undefined), text);
+/** The Project Chat is told this once, also if the session landed and was resolved before that. */
+const reported = Effect.fn("Test.reported")(function* (text: string) {
+  yield* hears(text);
+  yield* Effect.sleep("3 seconds");
+  assert.equal(told(text), 1);
 });
 
 const todoOf = Effect.fn("Test.todoOf")(function* ({ sessionId }: SessionBinding) {
@@ -161,12 +157,22 @@ const assertUnfinished = Effect.fn("Test.assertUnfinished")(function* (
   yield* assertUnasked(task);
   yield* assertNeverQueued(task);
 });
-/** As without background work: the chat has the last words, and the to-do asks for a review. */
+/**
+ * The chat has the last words once, as the result or quoted in the report that the work is lost,
+ * and the to-do asks for a review.
+ */
 const assertFinished = Effect.fn("Test.assertFinished")(function* (
   task: SessionBinding,
   name: string,
+  lost = false,
 ) {
-  yield* hears(running(name));
+  const count = lost ? quoted : told;
+  yield* until(
+    Effect.sync(() => count(running(name))),
+    (found) => found > 0,
+  );
+  yield* settle;
+  assert.deepEqual([told(running(name)), quoted(running(name))], lost ? [0, 1] : [1, 0]);
   const todo = yield* until(todoOf(task), (item) => item?.needsAttention === true);
   assert.match(
     todo?.attentionReason ?? "",
@@ -281,7 +287,7 @@ const scenarios = {
     yield* assertNeverQueued(task);
     fake.signal("resumed-end", "now");
     yield* landed(task);
-    yield* reported(task, passed("resumed"));
+    yield* reported(passed("resumed"));
     yield* assertUnreported("resumed");
   }),
   // The command ended after Claude's last words. The turn that reads its report begins only much
@@ -303,7 +309,7 @@ const scenarios = {
         fake.signal(`${name}-answer`, "now");
         fake.signal(`${name}-end`, "now");
         yield* landed(task);
-        yield* reported(task, passed(name));
+        yield* reported(passed(name));
         assert.equal(told(running(name)), 0);
       }),
     ]),
@@ -325,7 +331,7 @@ const scenarios = {
     assert.equal((yield* requestOf(task.sessionId))?.commit, commit);
     fake.signal("chained-end", "now");
     yield* landed(task);
-    yield* reported(task, passed("chained"));
+    yield* reported(passed("chained"));
     yield* assertUnreported("chained");
     assert.equal(told("more of them are running"), 0);
   }),
@@ -348,7 +354,7 @@ const scenarios = {
     assert.deepEqual([declared?.commit, declared?.state], [commit, "pending"]);
     fake.signal("fixed-end", "now");
     yield* landed(task);
-    yield* reported(task, passed("fixed"));
+    yield* reported(passed("fixed"));
   }),
   failing: broken("failing", "fail", "API Error: 500"),
   interrupted: broken("interrupted", "interrupt"),
@@ -370,7 +376,7 @@ const scenarios = {
     const since = heard.length;
     fake.kill();
     yield* hearsFailure(task, since, "That work is lost");
-    yield* assertFinished(task, "lost");
+    yield* assertFinished(task, "lost", true);
     yield* assertWithdrawn(task, head);
   }),
   // A server ends at Claude Code's time limit, and Claude then gets a turn.
@@ -386,7 +392,7 @@ const scenarios = {
     fake.signal("served-begin", "now");
     fake.signal("served-answer", "now");
     yield* landed(task);
-    yield* reported(task, "The change is ready. The served server has ended.");
+    yield* reported("The change is ready. The served server has ended.");
   }),
   // Nothing tells whether a turn follows. The task fails instead of landing, and says why.
   ...Object.fromEntries(
@@ -534,7 +540,7 @@ const scenarios = {
     fake.signal("joined-answer", "now");
     fake.signal("joined-end", "now");
     yield* landed(task);
-    yield* reported(task, passed("joined"));
+    yield* reported(passed("joined"));
     assert.equal(told(running("joined")), 0);
     assert.ok(!(yield* todoOf(task))?.needsAttention);
   }),
@@ -694,7 +700,7 @@ try {
         "restarted",
         Effect.gen(function* () {
           yield* hearsFailure(task, since, "That work is lost");
-          yield* assertFinished(task, "restarted");
+          yield* assertFinished(task, "restarted", true);
           yield* assertWithdrawn(task, head);
         }),
       );

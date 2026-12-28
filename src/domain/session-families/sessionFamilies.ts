@@ -1,4 +1,5 @@
 import * as workboardDeliveries from "./workboardDeliveries";
+import * as undeliveredResults from "./undeliveredResults";
 import * as updateBatches from "./updateBatches";
 import * as projectTodoAttention from "../projects/projectTodoAttention";
 import { Cause, Effect, Schedule } from "effect";
@@ -6,6 +7,7 @@ import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStor
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { deliver } from "./sessionFamilyCompletion";
 import {
+  familyMemberIds,
   NOTICE_DELIVERY_MAX_FAILURES,
   type SessionFamilyChild,
 } from "../../contracts/session-families/session-family-document";
@@ -17,9 +19,16 @@ export const initialize = Effect.fn("SessionFamilies.initialize")(function* <E, 
 ) {
   const storage = yield* SessionFamilyStorage;
   const archive = yield* SessionArchiveStorage;
+  // Cake can stop after Resolve committed and before it lifted its fence. Nothing else would.
+  const saved = yield* storage.state();
+  for (const id of saved.pendingWithdrawals ?? []) {
+    const family = saved.families.find((item) => familyMemberIds(item).includes(id));
+    if (yield* archive.resolvedProjectEntry(family?.parentSessionId ?? id))
+      yield* storage.fenceResolution([...(family ? familyMemberIds(family) : [id])], false);
+  }
   // Reconcile before family delivery workers or host endpoints are admitted.
   // Index the protecting obligations once, not one freshness check per retained child.
-  const initial = yield* storage.state();
+  const initial = saved.pendingWithdrawals?.length ? yield* storage.state() : saved;
   const protectedSessions = new Set([
     ...initial.turns.map((turn) => turn.sessionId),
     ...(initial.retainedResolution?.turns ?? []).map((turn) => turn.sessionId),
@@ -113,6 +122,8 @@ export const runPass = Effect.fn("SessionFamilies.deliverPendingNotices")(functi
       ) &&
       turn.outcome &&
       !turn.reported &&
+      // Resolve decides first whether this caller still takes anything.
+      !state.pendingWithdrawals?.includes(turn.senderSessionId) &&
       (turn.deliveryFailureCount ?? 0) < NOTICE_DELIVERY_MAX_FAILURES,
   );
   yield* Effect.forEach(
@@ -131,6 +142,21 @@ export const runPass = Effect.fn("SessionFamilies.deliverPendingNotices")(functi
             ).pipe(
               Effect.annotateLogs({ turnId: turn.turnId, sessionId: turn.sessionId }),
               Effect.andThen(storage.markNoticeFailure(turn.turnId, Cause.pretty(cause))),
+              Effect.andThen(
+                (turn.deliveryFailureCount ?? 0) + 1 >= NOTICE_DELIVERY_MAX_FAILURES
+                  ? undeliveredResults
+                      .surfaceTurn(
+                        turn,
+                        state.spawnedSessions.find((item) => item.sessionId === turn.sessionId),
+                        "Cake could not deliver it to the session that asked for it",
+                      )
+                      .pipe(
+                        Effect.catch((error) =>
+                          Effect.logError("Could not show an undelivered result", error),
+                        ),
+                      )
+                  : Effect.void,
+              ),
             ),
         ),
       ),

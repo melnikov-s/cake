@@ -21,14 +21,15 @@ import { CakeChatComposerPresence } from "../../services/session-catalogs/CakeCh
 import { RuntimeRecoveryStorage } from "../../services/storage/RuntimeRecoveryStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import {
+  isOwedResult,
   type SessionFamilyDocument,
   type UpdateBatch,
 } from "../../contracts/session-families/session-family-document";
 import * as cakeChatDigest from "../cake-chats/cakeChatDigest";
+import * as undeliveredResults from "./undeliveredResults";
 import { resolve as resolveChat } from "../cake-chats/cakeChatLocations";
 import * as chatTargets from "../cake-chats/cakeChatTargets";
 import { findLocation } from "../project-sessions/projectSessionMetadata";
-import { resolutionNamespace } from "../project-sessions/projectSessionResolution";
 import { acquireOptions } from "../project-sessions/projectSessionRuntime";
 
 const UPDATE_BATCH_RETRY_MS = 60_000;
@@ -122,15 +123,19 @@ const deliverBatch = Effect.fn("UpdateBatches.deliverBatch")(function* (
             error.operation === "acquireSession" ? Effect.succeed(undefined) : Effect.fail(error),
           ),
         );
-      if (!isCakeChatSessionId(recipientSessionId) && existing?.profile !== "DiscussionSession") {
-        const location = yield* findLocation({ sessionId: recipientSessionId });
-        const namespace = yield* resolutionNamespace(recipientSessionId, {
-          cwd: location.workingDirectory,
-          activeRoot: location.sessionDirectory,
-          resolvedRoot: location.resolvedSessionDirectory,
-        });
-        // A resolved conversation never receives deferred updates; they are dropped, not held.
-        if (namespace !== "active") return yield* storage.discardUpdates(recipientSessionId);
+      if (
+        existing?.profile !== "DiscussionSession" &&
+        (yield* undeliveredResults.isGone(recipientSessionId))
+      ) {
+        // A resolved conversation never receives deferred updates. Results that other sessions
+        // owe it are shown on their to-dos; the rest is dropped.
+        for (const item of (yield* storage.state()).coordinatorDigest ?? [])
+          if (item.coordinatorSessionId === recipientSessionId && isOwedResult(item))
+            yield* undeliveredResults.surface(
+              { ...item, callerSessionId: recipientSessionId },
+              "The session that asked for it was resolved or deleted",
+            );
+        return yield* storage.discardUpdates(recipientSessionId);
       }
       const handle =
         existing?.profile === "DiscussionSession"
@@ -227,6 +232,8 @@ export const makePass = Effect.fn("UpdateBatches.makePass")(function* () {
     for (const recipientSessionId of retryAt.keys())
       if (!pending.has(recipientSessionId)) retryAt.delete(recipientSessionId);
     for (const recipientSessionId of pending) {
+      // Resolve decides first whether this conversation still takes anything.
+      if (state.pendingWithdrawals?.includes(recipientSessionId)) continue;
       const batch = state.updateBatches?.find(
         (item) => item.recipientSessionId === recipientSessionId,
       );

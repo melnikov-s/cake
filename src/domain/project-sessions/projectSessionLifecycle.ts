@@ -11,6 +11,7 @@ import {
   type WorkingDirectoryResolutionFailure,
 } from "../../contracts/project-sessions/project-session-resolution";
 import * as artifacts from "../artifacts/artifacts";
+import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import * as managedWorktrees from "../worktrees/managedWorktrees";
 import { childCheckoutsFirst } from "../worktrees/worktreeRetirementOrder";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
@@ -127,11 +128,13 @@ const archiveAuthority = Effect.fn("ProjectSessions.archiveAuthority")(function*
     afterCommit,
     resolvedSessionIds = [sessionId],
     peers,
+    resolvedBy,
   }: {
     readonly publish?: boolean;
     readonly afterCommit?: Effect.Effect<void, ProjectSessionError>;
     readonly resolvedSessionIds?: readonly string[];
     readonly peers?: readonly string[];
+    readonly resolvedBy?: string | undefined;
   } = {},
 ) {
   const archive = yield* SessionArchiveStorage;
@@ -157,7 +160,9 @@ const archiveAuthority = Effect.fn("ProjectSessions.archiveAuthority")(function*
     }
     const families = yield* SessionFamilyStorage;
     if ((yield* families.state()).pendingWithdrawals?.some((id) => resolvedSessionIds.includes(id)))
-      yield* families.fenceResolution(resolvedSessionIds, false).pipe(asError(operation));
+      yield* families
+        .fenceResolution(resolvedSessionIds, false, resolvedBy)
+        .pipe(asError(operation));
     yield* subagentLifetime.clearWorkerResolutionFence(sessionId);
     // Every entry point (merge-and-resolve, auto-merge, sessions.resolve, Done) commits here, so
     // no review/merge/resolve/next-step decision outlives the work it asked about.
@@ -215,6 +220,8 @@ interface ResolutionOptions {
   readonly preserveWork?: boolean;
   /** Explicit sidebar Resolve does not authorize retiring unlanded work. */
   readonly preserveUnlandedWork?: boolean;
+  /** The agent that resolves it. A person or a merge otherwise. */
+  readonly resolvedBy?: string | undefined;
 }
 
 type LifecycleTransition =
@@ -248,22 +255,21 @@ const reconcileResolution = (
         for (const input of inputs) yield* settleReceipt(targetSessionId, input, "aborted");
       },
     ),
-    settled: Effect.fn("ProjectSessions.reconcileParkedAnswer")(
+    settled: Effect.fn("ProjectSessions.reconcileSavedAnswer")(
       function* (sessionId, input, result) {
         const outcome = result.stopReason === "stop" ? "complete" : "failed";
-        const parked = (yield* storage
-          .state()
-          .pipe(asError(operation))).retainedResolution?.turns.find(
+        const document = yield* storage.state().pipe(asError(operation));
+        const owed = [...(document.retainedResolution?.turns ?? []), ...document.turns].find(
           (turn) => turn.turnId === input.turnId && turn.sessionId === sessionId,
         );
-        // This is a storage-only recovery, not a live turn callback. Only the
-        // already parked obligation can gain evidence; do not publish or wake.
-        if (parked)
+        // This is a storage-only recovery, not a live turn callback. The saved answer
+        // becomes the result that is owed; do not publish or wake.
+        if (owed)
           yield* storage
             .settleTurn(
               input.turnId,
               outcome,
-              projectSessionTurnReport(sessionId, parked, outcome, result),
+              projectSessionTurnReport(sessionId, owed, outcome, result),
             )
             .pipe(asError(operation));
         yield* settleReceipt(sessionId, input, outcome);
@@ -398,6 +404,7 @@ const transition = Effect.fn("ProjectSessions.transitionLifecycle")(function* (
           ...(publishFamily ? { afterCommit: publishFamily } : null),
           resolvedSessionIds: [...ids, ...peers],
           peers,
+          resolvedBy: options.resolvedBy,
         }).pipe(
           Effect.andThen(
             publish
@@ -628,7 +635,7 @@ export const deleteResolved = Effect.fn("ProjectSessions.deleteResolved")(functi
   yield* Effect.gen(function* () {
     yield* subagentLifetime.deleteOwned(sessionId).pipe(asError(operation));
     yield* (yield* CakeSessionRuntimes).forgetRecovery(sessionId).pipe(asError(operation));
-    yield* families.forgetRetainedResolution([sessionId]).pipe(asError(operation));
+    yield* families.forgetDeletedSessions([sessionId]).pipe(asError(operation));
     yield* artifacts.deleteSession(entry.workingDirectory, sessionId).pipe(asError(operation));
     yield* reviews.deleteSession(entry.workingDirectory, sessionId).pipe(asError(operation));
     yield* (yield* ProjectAccess).forgetSessionLocation(sessionId).pipe(asError(operation));
@@ -711,7 +718,7 @@ export const deleteProjectSessions = Effect.fn("ProjectSessions.deleteProjectSes
   );
   if (forgotten.size > 0) {
     const sessionIds = [...forgotten];
-    yield* families.forgetRetainedResolution(sessionIds).pipe(asError(operation));
+    yield* families.forgetDeletedSessions(sessionIds).pipe(asError(operation));
     yield* forgetProjectSessions(sessionIds).pipe(asError(operation));
     yield* Effect.forEach(sessionIds, (id) =>
       access.forgetSessionLocation(id).pipe(asError(operation)),
@@ -719,7 +726,9 @@ export const deleteProjectSessions = Effect.fn("ProjectSessions.deleteProjectSes
   }
   // Session deletion removes direct links only. Family links remain effective while
   // any member survives and are removed only after the permanent family record commits.
-  yield* families.removeProject(projectPath).pipe(asError(operation));
+  yield* families
+    .removeProject(projectPath, projectChatSessionId(projectPath))
+    .pipe(asError(operation));
   yield* Effect.forEach(
     projectFamilies,
     (family) => artifacts.deleteFamily(family.familyId).pipe(asError(operation)),

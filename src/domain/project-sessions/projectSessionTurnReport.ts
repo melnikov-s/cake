@@ -1,3 +1,4 @@
+import { withLastMessage } from "../../contracts/conversations/cross-session-message";
 import { messageReference } from "../../contracts/conversations/message-reference";
 import { describeTurnStop, type TurnStop } from "../../contracts/conversations/turn-stop";
 import {
@@ -37,6 +38,18 @@ export function projectSessionTurnReport(
     }
   );
 }
+
+/** A finished turn whose background work ended with the agent's program did not finish its task. */
+export const lostWorkReport = (
+  report: SessionCompletionReport | undefined,
+): SessionCompletionReport => ({
+  ...report,
+  outcome: "failed",
+  text: withLastMessage(
+    "The agent’s program ended while a command or agent that it left in the background was still running. That work is lost. Send the session a message to continue.",
+    report?.text,
+  ).slice(0, 100_000),
+});
 
 /**
  * What the requester still gets from a turn that was stopped: who stopped it, the integration's

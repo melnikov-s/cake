@@ -31,6 +31,14 @@ it.effect("retains each result and its notice once, also after its session is re
     ]);
     yield* storage.closeResolvedCompletions(["child"]);
     yield* queue("first");
+    // Its caller has not had them yet, so they stay queued.
+    expect((yield* storage.state()).coordinatorDigest?.map((item) => item.id)).toEqual([
+      "first",
+      "second",
+      "other",
+    ]);
+    yield* storage.removeDigest(["first", "second"]);
+    yield* queue("first");
     const state = yield* storage.state();
     expect(state.completionInbox?.map((item) => [item.id, item.closed ?? false])).toEqual([
       ["first", true],

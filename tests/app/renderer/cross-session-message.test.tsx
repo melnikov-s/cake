@@ -8,6 +8,7 @@ import { SessionMessage } from "../../../src/renderer/components/session-message
 import {
   encodeCrossSessionMessage,
   formatCrossSessionNoticeText,
+  withLastMessage,
   formatCrossSessionReportText,
 } from "../../../src/contracts/conversations/cross-session-message";
 import { projectSessionEntries } from "../../../src/services/pi/runtime/session-projection";
@@ -346,6 +347,20 @@ describe("cross-session message presentation", () => {
     expect(region.querySelector('[data-slot="message-content"]')?.textContent).not.toContain(
       metadata.messageId,
     );
+  });
+
+  it("shows what the session said last below the notice", () => {
+    renderPersisted(
+      encodeCrossSessionMessage(
+        withLastMessage(
+          formatCrossSessionNoticeText("source-session", { kind: "failed" }),
+          "The parser is done.",
+        ),
+        { ...metadata, generatedNotice: true },
+      ),
+    );
+    expect(screen.getByText("Its last message: The parser is done.")).toBeTruthy();
+    expect(screen.queryByText(/Session source-session/)).toBeNull();
   });
 
   it("preserves authored reply prose and links that resemble delivery scaffolding", () => {

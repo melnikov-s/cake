@@ -4,6 +4,7 @@ import {
   encodeCrossSessionMessage,
   formatCrossSessionNoticeText,
   formatCrossSessionReportText,
+  withLastMessage,
   parseCrossSessionMessage,
   type CrossSessionMessageMetadata,
   type CrossSessionNotice,
@@ -98,6 +99,15 @@ describe("cross-session message format", () => {
       generatedNotice: true,
     });
     expect(described).toMatchObject({ relation: "notice", notice, body: "" });
+    const quoting = withLastMessage(
+      formatCrossSessionNoticeText(childId, notice),
+      "The parser is done.\n\nThe checks still run.",
+    );
+    expect(roundTrip(quoting, { ...fromChild, generatedNotice: true })).toMatchObject({
+      relation: "notice",
+      notice,
+      body: "Its last message: The parser is done.\n\nThe checks still run.",
+    });
   });
 
   it("keeps unrecognized or spoofed lead text whole instead of dropping content", () => {

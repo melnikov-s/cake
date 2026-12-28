@@ -101,7 +101,7 @@ describe("SessionFamilyStorage", () => {
         const storage = yield* SessionFamilyStorage;
         assert.equal(sessionPurpose(yield* storage.state(), "child"), "user");
         assert.equal((yield* storage.state()).sessionPurposes?.[0]?.createdPurpose, "delegated");
-        yield* storage.removeProject("/project");
+        yield* storage.removeProject("/project", "project-chat");
         assert.deepEqual((yield* storage.state()).sessionPurposes, []);
       }).pipe(Effect.provide(familyStorageHarness(harness.files).layer));
     }),
@@ -150,7 +150,7 @@ describe("SessionFamilyStorage", () => {
             { sessionId: "task", parentSessionId: "creator", projectPath: "/project" },
           ]);
           assert.deepEqual((yield* storage.state()).families, []);
-          yield* storage.removeProject("/project");
+          yield* storage.removeProject("/project", "project-chat");
           assert.deepEqual((yield* storage.state()).sessionParents, []);
         }).pipe(Effect.provide(familyStorageHarness(harness.files).layer));
       }),
@@ -990,8 +990,35 @@ describe("SessionFamilyStorage", () => {
           requestMessageId: "request-1",
         }),
       );
-      yield* storage.removeProject("/project");
+      yield* storage.removeProject("/project", "project-chat");
       assert.deepEqual(yield* storage.state(), { families: [], turns: [], spawnedSessions: [] });
+    }).pipe(Effect.provide(testLayer())),
+  );
+
+  it.effect("keeps what the sessions of a removed project owe to chats elsewhere", () =>
+    Effect.gen(function* () {
+      const storage = yield* SessionFamilyStorage;
+      yield* storage.addChild(child("request-1", "child-1"));
+      const owed = { sessionId: "child-1", outcome: "complete" as const };
+      for (const [turnId, senderSessionId, fields] of [
+        ["finished", "cake-chat", owed],
+        ["unanswered", "cake-chat", { sessionId: "child-1" }],
+        ["own-chat", "project-chat", owed],
+      ] as const)
+        yield* storage.recordTurn({
+          ...turn({ turnId, senderSessionId, requestMessageId: turnId }),
+          ...fields,
+        });
+      yield* storage.removeProject("/project", "project-chat");
+      const { turns } = yield* storage.state();
+      assert.deepEqual(
+        turns.map(({ turnId, outcome }) => [turnId, outcome]),
+        [
+          ["finished", "complete"],
+          ["unanswered", "aborted"],
+        ],
+      );
+      assert.match(turns[1]?.report?.text ?? "", /was deleted before it answered/);
     }).pipe(Effect.provide(testLayer())),
   );
 

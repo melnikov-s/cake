@@ -39,7 +39,7 @@ const transitionOne = Effect.fn("AgentSessionResolution.transitionOne")(function
     yield* lifecycle.restore(target);
     return [];
   }
-  return yield* lifecycle.resolve(target).pipe(
+  return yield* lifecycle.resolve(target, { resolvedBy: scope.callingSessionId }).pipe(
     Effect.as<readonly ResolutionCleanupFailure[]>([]),
     // The archive already committed; only checkout retirement needs attention.
     Effect.catchTag("ResolutionCleanupFailed", (failure) =>

@@ -140,7 +140,7 @@ export function crossSessionPresentation(
   if (described.notice) {
     const notice = noticePresentation(described.notice);
     badges.push(notice.badge);
-    body = notice.body;
+    body = [notice.body, sourceBody].filter(Boolean).join("\n\n");
   }
   if (described.outcome) badges.push(outcomeBadges[described.outcome]);
   if (described.expectsResponse)

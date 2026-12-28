@@ -4,11 +4,9 @@ import { appendMessageReferences } from "../../contracts/conversations/message-r
 import { isReferenceNotification } from "../../contracts/conversations/reference-notification";
 import * as projectTodoAttention from "../projects/projectTodoAttention";
 import * as completionInbox from "../conversations/completionInbox";
-import {
-  isCakeChatSessionId,
-  isPermanentChatId,
-} from "../../contracts/cake-chats/cake-chat-identity";
+import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
 import { reportMessageId } from "../conversations/reportMessageId";
+import { excerpt, lastMessage } from "../conversations/lastMessage";
 import { inheritTaskInputProtection } from "../conversations/taskInputs";
 import type {
   CakeChatLaunchStatus,
@@ -33,6 +31,7 @@ import {
   type SpawnedSession,
 } from "../../contracts/session-families/session-family-document";
 import * as chatTargets from "../cake-chats/cakeChatTargets";
+import * as undeliveredResults from "./undeliveredResults";
 import { SessionFamilyStorageError } from "../../contracts/storage/session-family-storage-errors";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
 import {
@@ -41,6 +40,7 @@ import {
   formatCrossSessionNoticeText,
   formatCrossSessionReportText,
   parseCrossSessionMessage,
+  withLastMessage,
 } from "../../contracts/conversations/cross-session-message";
 const failure = (message: string) =>
   new SessionFamilyStorageError({ operation: "familyLifecycle", message });
@@ -51,13 +51,36 @@ const isCorrelationId = Schema.is(CrossSessionMessageMetadata.fields.threadId);
 const reportCorrelationId = (id: string) =>
   isCorrelationId(id) ? id : reportMessageId(`legacy-correlation:${id}`);
 
+/** Read once and kept with the obligation: every attempt must send the same text. */
+const withLastWords = Effect.fn("SessionFamilies.withLastWords")(function* (turn: FamilyTurn) {
+  if (
+    turn.lastMessage !== undefined ||
+    // An answer needs no last words, whether the turn or a message of the session gives it.
+    (turn.outcome === "complete" && (turn.report || turn.replyMessageIds?.length))
+  )
+    return turn;
+  const last = yield* projectSessionMetadata.findLocation({ sessionId: turn.sessionId }).pipe(
+    Effect.flatMap((location) => lastMessage(turn.sessionId, location)),
+    Effect.timeout("3 seconds"),
+    // The notice itself must arrive even if the session cannot be read.
+    Effect.catch((error) =>
+      Effect.logDebug("Could not read the last message of a stopped session", error).pipe(
+        Effect.as(undefined),
+      ),
+    ),
+  );
+  const text = last?.text ? excerpt(last.text) : "";
+  yield* (yield* SessionFamilyStorage).recordLastMessage(turn.turnId, text);
+  return { ...turn, lastMessage: text };
+});
+
 export const deliver = Effect.fn("SessionFamilies.deliverNotice")(function* (turn: FamilyTurn) {
   const storage = yield* SessionFamilyStorage;
   if (!turn.outcome || turn.reported) return;
   // Retries, stale pass snapshots and further turns settled by the same answer owe nothing.
   const claimed = yield* storage.claimReportDelivery(turn.turnId);
   if (!claimed) return;
-  turn = claimed;
+  turn = stoppedByRequester(claimed) ? claimed : yield* withLastWords(claimed);
   // Retain quiet results before touching either runtime or the source checkout.
   // A dead requester (including legacy Side Chats) must not hold this handoff open.
   if (
@@ -133,8 +156,11 @@ export const deliver = Effect.fn("SessionFamilies.deliverNotice")(function* (tur
       activeRoot: senderLocation.sessionDirectory,
       resolvedRoot: senderLocation.resolvedSessionDirectory,
     })) !== "active"
-  )
-    return;
+  ) {
+    // Resolve parks what a family owes itself, so this caller was resolved without the session.
+    yield* undeliveredResults.surfaceTurn(turn, undefined, CALLER_GONE);
+    return yield* storage.completeNotice(turn.turnId);
+  }
   const sessions = yield* CakeSessionRuntimes;
   yield* storage.withMemberLock(
     turn.senderSessionId,
@@ -186,20 +212,23 @@ export const deliver = Effect.fn("SessionFamilies.deliverNotice")(function* (tur
           turn.sessionId,
           report.outcome,
           appendMessageReferences(
-            report.text,
+            withLastMessage(report.text, lastWords(turn)),
             report.resultMessageRef ? [report.resultMessageRef] : [],
           ),
         )
-      : formatCrossSessionNoticeText(
-          turn.sessionId,
-          missingResponse
-            ? { kind: "no-reply", requestMessageId: turn.requestMessageId }
-            : {
-                kind: "interrupted",
-                reason,
-                requestMessageId: turn.requestMessageId,
-                ...(stoppedBy ? { stoppedBy } : null),
-              },
+      : withLastMessage(
+          formatCrossSessionNoticeText(
+            turn.sessionId,
+            missingResponse
+              ? { kind: "no-reply", requestMessageId: turn.requestMessageId }
+              : {
+                  kind: "interrupted",
+                  reason,
+                  requestMessageId: turn.requestMessageId,
+                  ...(stoppedBy ? { stoppedBy } : null),
+                },
+          ),
+          lastWords(turn),
         ),
     {
       version: 1,
@@ -333,6 +362,11 @@ const deliverOutcome = Effect.fn("SessionFamilies.deliverOutcome")(function* (
   );
 });
 
+const CALLER_GONE = "The session that asked for it was resolved or deleted";
+
+const lastWords = (turn: FamilyTurn) =>
+  turn.outcome === "complete" && turn.report ? undefined : turn.lastMessage;
+
 /** A deliberate stop by the session that is owed the result settles without a notice. */
 const stoppedByRequester = (turn: FamilyTurn) =>
   turn.outcome === "aborted" &&
@@ -360,8 +394,17 @@ const launchStatus = (
         ? "interrupted"
         : "stopped";
 
-/** One compact status line; Cake Chat reads the full report on demand. */
+/** The line of a session that ended without a result has its last message as well. */
 const digestSummary = (turn: FamilyTurn, report: SessionCompletionReport | undefined) => {
+  const line = statusLine(turn, report);
+  const last = lastWords(turn);
+  return last && !report?.text.includes(last)
+    ? `${line ? `${line.replace(/\.$/, "")}. ` : ""}Its last message: ${last}`.slice(0, 2000)
+    : line;
+};
+
+/** One compact status line; Cake Chat reads the full report on demand. */
+const statusLine = (turn: FamilyTurn, report: SessionCompletionReport | undefined) => {
   if (!report)
     return turn.outcome === "aborted"
       ? turn.stop
@@ -393,9 +436,9 @@ const boundedReferences = (text: string) => {
   return `${flat.slice(0, shown)} [references truncated: showing ${shown} of ${flat.length} characters; the full list is the linked report]`;
 };
 
-/** What a permanent chat remembers of a report that reaches it only as a digest line. */
-const digestReport = (turn: FamilyTurn, report: SessionCompletionReport | undefined) =>
-  report && isPermanentChatId(turn.senderSessionId) ? { text: report.text } : undefined;
+/** The report behind a digest line: a permanent chat remembers it, and it outlives its session. */
+const digestReport = (report: SessionCompletionReport | undefined) =>
+  report ? { text: report.text } : undefined;
 
 const queueTurnCompletion = Effect.fn("SessionFamilies.queueTurnCompletion")(function* (
   turn: FamilyTurn,
@@ -405,7 +448,7 @@ const queueTurnCompletion = Effect.fn("SessionFamilies.queueTurnCompletion")(fun
 ) {
   const report = deliverableReport(turn);
   const status = launchStatus(turn, report);
-  const remembered = digestReport(turn, report);
+  const remembered = digestReport(report);
   yield* completionInbox.queue({
     ...(remembered ? { report: remembered } : null),
     id: turn.turnId,
@@ -447,7 +490,7 @@ export const retainNotification = Effect.fn("SessionFamilies.retainNotification"
   turn = current;
   yield* queueTurnCompletion(turn, spawn, undefined, true);
   const report = deliverableReport(turn);
-  const remembered = digestReport(turn, report);
+  const remembered = digestReport(report);
   yield* storage.digestNotice(turn.turnId, {
     ...(remembered ? { report: remembered } : null),
     id: turn.turnId,
@@ -494,22 +537,25 @@ const deliverRequesterNotice = Effect.fn("SessionFamilies.deliverRequesterNotice
           turn.sessionId,
           report.outcome,
           appendMessageReferences(
-            report.text,
+            withLastMessage(report.text, lastWords(turn)),
             report.resultMessageRef ? [report.resultMessageRef] : [],
           ),
         )
-      : formatCrossSessionNoticeText(
-          turn.sessionId,
-          turn.outcome === "aborted" && turn.stop
-            ? { kind: "stopped", stoppedBy: describeTurnStop(turn.stop, "agent") }
-            : {
-                kind:
-                  turn.outcome === "aborted"
-                    ? "canceled"
-                    : turn.outcome === "failed"
-                      ? "failed"
-                      : "no-result",
-              },
+      : withLastMessage(
+          formatCrossSessionNoticeText(
+            turn.sessionId,
+            turn.outcome === "aborted" && turn.stop
+              ? { kind: "stopped", stoppedBy: describeTurnStop(turn.stop, "agent") }
+              : {
+                  kind:
+                    turn.outcome === "aborted"
+                      ? "canceled"
+                      : turn.outcome === "failed"
+                        ? "failed"
+                        : "no-result",
+                },
+          ),
+          lastWords(turn),
         ),
     {
       version: 1,
@@ -571,6 +617,12 @@ const deliverRequesterNotice = Effect.fn("SessionFamilies.deliverRequesterNotice
     (yield* presence.value.holdsInterrupts(turn.senderSessionId))
   )
     return;
+  if (yield* undeliveredResults.isGone(turn.senderSessionId)) {
+    yield* undeliveredResults.surfaceTurn(turn, spawn, CALLER_GONE);
+    if (spawn) yield* storage.recordLaunchReport(spawn.sessionId, launchReport);
+    yield* storage.completeNotice(turn.turnId);
+    return yield* publishLaunch;
+  }
   // Cold permanent chats use their primary runtime; independent Project requesters use normal acquisition.
   const sender = isCakeChatSessionId(turn.senderSessionId)
     ? yield* chatTargets.acquireAvailable(turn.senderSessionId)
