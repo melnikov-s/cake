@@ -7,6 +7,7 @@ import {
   chatMemoryBaseline,
   chatMemoryInstructions,
 } from "../contracts/cake-chats/chat-memory-prompt";
+import { ephemeralInstructionsGuidance } from "../contracts/cake-chats/ephemeral-instructions-prompt";
 import type { ChatConfiguration } from "../contracts/conversations/session-contract";
 import { composePresetPrompt } from "../contracts/model-presets/preset-context";
 import { chatSourceLocation } from "../domain/cake-chats/cakeChatLocations";
@@ -22,6 +23,7 @@ import {
   page,
   type PermanentChat,
 } from "../domain/cake-chats/chatTranscript";
+import { makeEphemeralInstructionControl } from "../domain/cake-chats/ephemeralInstructions";
 import { importDurableChat } from "../domain/cake-chats/importDurableChats";
 import { latestMessages } from "../domain/cake-chats/latestMessages";
 import * as permanentChat from "../domain/cake-chats/permanentChat";
@@ -29,6 +31,7 @@ import { promptCommands } from "../domain/projects/promptCommands";
 import type { IntegrationCapabilities, IntegrationHost } from "../integration-sdk";
 import { cakeAgentDocumentationDirectory } from "../services/agent/runtime/cake-agent-documentation";
 import { CakeOperationRegistry } from "../services/agent/runtime/cake-operation-registry";
+import { readSkillFile } from "../services/agent/runtime/skill-file";
 import { prepareAgentResources, skillIndex } from "../services/agent/runtime/agent-resources";
 import { makeChangeSignal } from "../services/change-feeds/ChangeSignal";
 import { runtimeError } from "../services/integrations/commands";
@@ -180,6 +183,7 @@ const composeInstructions = Effect.fn("PermanentChats.composeInstructions")(func
     skillLines(skills),
     scope.chatId === CAKE_CHAT_SESSION_ID || sideChat ? "" : PROJECT_VOICE_INSTRUCTIONS,
     chatMemoryInstructions(scope.chatId === CAKE_CHAT_SESSION_ID ? "Cake Chat" : "Project Chat"),
+    ephemeralInstructionsGuidance,
     chatMemoryBaseline({
       clock,
       ...(yield* baselineSubjects(scope)),
@@ -268,6 +272,7 @@ export const PermanentChatsLive = Layer.effect(
           voiceTurn: () => running?.voice() === true,
           ...makeChatMemoryControl(memoryOptions),
         },
+        ephemeralInstructions: makeEphemeralInstructionControl(scope, memoryOptions.run),
       };
       const options: CakeSessionRuntimeAcquireOptions = { ...requested, runtime };
       const chat: PermanentChat = {
@@ -327,6 +332,8 @@ export const PermanentChatsLive = Layer.effect(
                   options,
                   emit,
                   limitShell,
+                  readSkill: (path) =>
+                    Effect.promise(() => readSkillFile(path, options.runtime.agentDir)),
                   promptCommands: promptCommands(chat.workingDirectory).pipe(
                     Effect.provideService(PiAgentResources, resources),
                   ),

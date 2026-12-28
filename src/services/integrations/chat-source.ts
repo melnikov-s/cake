@@ -1,5 +1,10 @@
 import type { ExplicitCakeModelSelection } from "../../contracts/model-presets/cake-model-selection";
-import type { IntegrationToolOutput, LimitShell, ReplyContext } from "../../integration-sdk";
+import type {
+  IntegrationToolOutput,
+  LimitShell,
+  LoadedSkillFile,
+  ReplyContext,
+} from "../../integration-sdk";
 
 /** Given to an ordinary session that a permanent chat or one of its side chats runs on. */
 export interface ChatSourceRuntime {
@@ -29,6 +34,11 @@ export interface ChatSourceRuntime {
   readonly afterTool: (output: IntegrationToolOutput) => string | undefined;
   /** Gives the shell that the agent's commands run in, which stops them at the time limit. */
   readonly limitShell: LimitShell;
+  /**
+   * Told when a skill was run in a way that its rows do not show. Claude Code has a tool for skills
+   * and expands the user's commands by itself. Other integrations open the skill's file.
+   */
+  readonly skillLoaded: (skill: LoadedSkillFile) => void;
   /** Chooses the chat's model. The session itself keeps the one it has. */
   readonly setModel: (model: ExplicitCakeModelSelection) => Promise<void>;
 }

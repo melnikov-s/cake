@@ -9,6 +9,8 @@ const run = promisify(execFile);
 it.concurrent.each([
   ["sessions", "goes on over changing Pi and Claude sessions, and after a restart"],
   ["instructions", "tells a running session what the user changed, without a new prompt"],
+  ["skills on Pi", "keeps skills and temporary instructions active until they are closed"],
+  ["skills on Claude", "keeps skills and temporary instructions active until they are closed"],
   ["interruptions", "handles reports, steering, side chats, and a restart during a reply"],
   ["waiting on Pi", "sends what waits behind a report's turn, the user's messages first"],
   ["waiting on Claude", "sends what waits behind a report's turn, the user's messages first"],

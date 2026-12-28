@@ -135,6 +135,7 @@ another session's baseline.
 | `sources`                                            | The ordinary sessions each chat or side chat ran on, their integration, and why started      |
 | `notes`                                              | What happened outside the main chat, for its agent and its transcript                        |
 | `chosen_configurations`                              | The model each chat or side chat was last set to                                             |
+| `ephemeral_instructions`                             | The skills and temporary instructions of each chat or side chat, with the text of each       |
 | `side_chat_todos`                                    | To-dos created in a side chat, until a note reports them                                     |
 | `project_sources`                                    | Session owner, originating subject, title, reconciliation checkpoint, fingerprint and status |
 | `record_links`                                       | Additional subject memberships by stable message ID, without copying dialogue                |

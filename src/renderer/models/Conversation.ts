@@ -3,6 +3,7 @@ import {
   orderIncomingParts,
   type IncomingPartAnchor,
 } from "../lib/incoming-part-order";
+import type { EphemeralInstruction } from "../../contracts/cake-chats/ephemeral-instructions";
 import type { PresetContext } from "../../contracts/model-presets/preset-context";
 import { Model, child, computed, id, modelRef, observable, transient } from "r-state-tree";
 import type {
@@ -95,6 +96,8 @@ export class Conversation extends Model {
     outcome: "complete" | "failed" | "aborted";
     stopped?: boolean;
   }> = observable([]);
+  /** Skills and temporary instructions active in this permanent chat. Durable state is Cake's. */
+  @transient ephemeralInstructions: readonly EphemeralInstruction[] = [];
   diagnostics: string[] = observable([]);
   commands: ConversationSnapshot["commands"] = observable([]);
   usage: ConversationSnapshot["usage"] = undefined;

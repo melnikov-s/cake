@@ -72,6 +72,7 @@ it.effect("forks the running session after its last finished reply", () =>
         integration: "pi",
         messageId: "reply-t1",
         instructions,
+        from: { sessionId: "running", until: 11 },
       });
       expect(forks).toEqual([
         {
@@ -197,6 +198,39 @@ it.effect("gives a side chat its own address and the chat's prompt", () =>
       expect(yield* memory.chosenConfiguration(scope)).toEqual(configuration);
       // The chat itself still runs on its own session.
       expect((yield* memory.sources(chat)).at(-1)?.sessionId).toBe("running");
+    }),
+  ),
+);
+
+it.effect("gives a side chat what was active in the context it has, and its own list", () =>
+  withChat(() =>
+    Effect.gen(function* () {
+      const memory = yield* ChatMemoryStorage;
+      const item = (text: string, addedAt: number, sourceSessionId?: string) => ({
+        id: crypto.randomUUID(),
+        kind: "instruction" as const,
+        text,
+        addedBy: "user" as const,
+        addedAt,
+        ...(sourceSessionId ? { sourceSessionId } : null),
+      });
+      yield* memory.changeEphemeralInstructions(chat, () => [
+        item("Known", 5, "running"),
+        item("After the reply", 15, "running"),
+        item("Waits for the next message", 5),
+      ]);
+      const { sideChatId } = yield* chatForks.startSideChat({
+        chatId: chat.chatId,
+        place,
+        configuration,
+        title: "Side chat",
+      });
+      const scope = { chatId: chat.chatId, sideChatId };
+      expect(yield* memory.ephemeralInstructions(scope)).toMatchObject([
+        { text: "Known", sourceSessionId: "running-fork-1" },
+      ]);
+      yield* memory.changeEphemeralInstructions(scope, () => []);
+      expect(yield* memory.ephemeralInstructions(chat)).toHaveLength(3);
     }),
   ),
 );

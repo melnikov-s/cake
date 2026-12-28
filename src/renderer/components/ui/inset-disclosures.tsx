@@ -22,6 +22,8 @@ export interface InsetDisclosureSection {
   summary: ReactNode;
   /** Concise inline label for compact horizontal strip placement (e.g. "1 running"). */
   compactLabel?: ReactNode;
+  /** Says label and count in one phrase on the strip, alone or beside others. */
+  restingLabel?: string;
   /** Primary actionable item preview surfaced directly on the resting strip. */
   preview?: ReactNode;
   /** Secondary controls shown inside the expanded panel header rather than the resting strip. */
@@ -322,6 +324,13 @@ export function InsetDisclosures({
                             )}
                             {chevron(section)}
                           </span>
+                        </>
+                      ) : section.restingLabel ? (
+                        <>
+                          <span className="min-w-0 truncate tabular-nums">
+                            {section.restingLabel}
+                          </span>
+                          {!multiSection && chevron(section)}
                         </>
                       ) : section.compactLabel && multiSection ? (
                         <span className="min-w-0 truncate tabular-nums">

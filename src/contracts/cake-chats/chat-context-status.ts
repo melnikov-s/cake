@@ -9,6 +9,8 @@ export const ChatContextStatus = Schema.Struct({
     Schema.Struct({
       /** The user chose another model, so the next message starts a new session. */
       changesModel: Schema.Boolean,
+      /** The user closed a skill or temporary instruction that is still in the context. */
+      closedInstructions: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
 });

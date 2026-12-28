@@ -44,6 +44,7 @@ describe("when a permanent chat starts a new session", () => {
       started: pi,
       wanted: pi,
       configuredLimit: undefined,
+      hasClosedInstructions: false,
       now,
       ...rest,
     });
@@ -60,6 +61,12 @@ describe("when a permanent chat starts a new session", () => {
   });
   it("starts one when the prompt cache has expired", () => {
     expect(end({ usage: { cache: cache(now) } })).toBe("cache-expired");
+  });
+  it("starts one without a skill or instruction that was closed", () => {
+    expect(end({ hasClosedInstructions: true })).toBe("instructions-closed");
+    expect(end({ hasClosedInstructions: true, usage: { cache: cache(now) } })).toBe(
+      "cache-expired",
+    );
   });
   it("starts one at the limit, which never exceeds the model's window", () => {
     expect(end({ usage: { context: context(299_999) } })).toBeUndefined();

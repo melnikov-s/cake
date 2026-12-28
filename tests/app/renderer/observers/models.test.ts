@@ -260,6 +260,7 @@ describe("Project Session composition observer", () => {
       },
       cakeChats: {
         observeCatalog: () => Stream.never,
+        observeEphemeralInstructions: () => Stream.never,
         observeControls: () => Stream.never,
         observeSideChats: () => Stream.never,
         observeSideChatMetadata: () => Stream.never,
@@ -559,6 +560,7 @@ describe("Project Session composition observer", () => {
       cakeChats: {
         observeCatalog: () => Stream.never,
         observeSideChats: () => Stream.never,
+        observeEphemeralInstructions: () => Stream.never,
         observeControls: () => Stream.never,
       },
     });
@@ -1442,6 +1444,7 @@ describe("Cake Chat composition observer", () => {
       cakeChats: {
         observeCatalog: () => Stream.never,
         observeSideChats: () => Stream.never,
+        observeEphemeralInstructions: () => Stream.never,
         observeControls: () => Stream.never,
       },
       scheduledMessages: {
@@ -1489,6 +1492,7 @@ describe("Cake Chat composition observer", () => {
       cakeChats: {
         observeCatalog: () => Stream.never,
         observeSideChats: () => Stream.never,
+        observeEphemeralInstructions: () => Stream.never,
         observeControls: () =>
           Stream.make({ _tag: "Snapshot" as const, requests: currentRequests }).pipe(
             Stream.concat(Stream.fromQueue(controls)),

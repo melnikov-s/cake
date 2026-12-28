@@ -49,6 +49,10 @@ describe("parseBuiltinCommand", () => {
       name: "sidechat",
       args: "Compare approaches",
     });
+    expect(parseBuiltinCommand("/instruct Be brief")).toEqual({
+      name: "instruct",
+      args: "Be brief",
+    });
     expect(parseBuiltinCommand("/schedule 5m Check progress")).toEqual({
       name: "schedule",
       args: "5m Check progress",
@@ -70,6 +74,7 @@ describe("parseBuiltinCommand", () => {
       "model",
       "sidechat",
       "schedule",
+      "instruct",
     ]);
     expect(
       cakeChatBuiltinSlashCommands.find((command) => command.name === "schedule"),

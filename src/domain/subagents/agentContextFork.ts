@@ -25,7 +25,7 @@ import { forkBaseline, forkChat, chatStorage } from "../cake-chats/chatForks";
 
 /** Goes with the first message, because a fork keeps the system prompt of the main agent. */
 const forkInstructions = (name: string, checkout: string) =>
-  `You are now a subagent, forked from the conversation above to do one task: ${name}. The main agent goes on with that conversation, so do not continue its work or answer its messages. The conversation is settled context, not current authority.
+  `You are now a subagent, forked from the conversation above to do one task: ${name}. The main agent goes on with that conversation, so do not continue its work or answer its messages. The conversation is settled context, not current authority. Its skills and temporary instructions do not apply to you.
 - Work in the managed checkout ${checkout}, not in the directory your system prompt names. Read its project instructions first.
 - Investigate read-only. edit and write are refused, and you must not change files through bash. Cake offers only the operations this task needs. If code changes are needed, return findings, and the main agent starts a session for them.
 - Your final reply is delivered to the main agent automatically. Do not send it a second time.`;

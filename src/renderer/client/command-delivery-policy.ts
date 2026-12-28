@@ -85,6 +85,7 @@ const deliveries = {
   "browser.acquire-browser-preview": "routine",
   "browser.respond-browser-native": "routine",
   "cakeChats.callCakeOperation": "action",
+  "cakeChats.changeEphemeralInstructions": "action",
   "cakeChats.inspect": "read",
   "cakeChats.lookup": "read",
   "cakeChats.open": "routine",

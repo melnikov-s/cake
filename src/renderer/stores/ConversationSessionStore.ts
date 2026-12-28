@@ -23,6 +23,7 @@ import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordin
 import { SideChatStore, type SideChatTabNavigation } from "./SideChatStore";
 import { ContextInspectorStore } from "./ContextInspectorStore";
 import { ScheduleMessageStore } from "./ScheduleMessageStore";
+import type { EphemeralInstructionChange } from "../../contracts/cake-chats/ephemeral-instructions";
 import type { ScheduledMessageCapabilities } from "./ScheduledMessageInteractionStore";
 import { ClientContext } from "./context/ClientContext";
 import { sharedRunOf } from "../../contracts/conversations/shared-run";
@@ -156,6 +157,13 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
     return this.props.sessionId;
   }
 
+  private changeEphemeralInstructions(change: EphemeralInstructionChange) {
+    return this.client.cakeChats.changeEphemeralInstructions(
+      { sessionId: this.sessionId, change },
+      { signal: this.signal },
+    );
+  }
+
   get model() {
     return this.props.model;
   }
@@ -223,6 +231,9 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
       sessionId: () => this.sessionId,
       scheduleMessage: this.props.chat.scheduledMessages
         ? (args) => this.scheduleMessageStore.command(args)
+        : undefined,
+      addInstruction: isPermanentChatId(this.sessionId)
+        ? (text) => this.changeEphemeralInstructions({ _tag: "Add", text })
         : undefined,
       deliver: (input) => this.deliver(input),
       outgoing: (input) => {
@@ -489,6 +500,12 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
         modelName: (model) =>
           this.props.modelPresets().find(({ id }) => id === model.preset?.id)?.name,
       },
+      ephemeralInstructions: isPermanentChatId(this.sessionId)
+        ? {
+            items: () => this.model.ephemeralInstructions,
+            change: (change) => this.changeEphemeralInstructions(change),
+          }
+        : undefined,
       scheduleMessage: this.scheduleMessageStore,
       conversationMode: capabilities.conversationMode,
       modelPickerVisible: capabilities.modelPickerVisible,

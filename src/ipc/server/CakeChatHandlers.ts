@@ -5,6 +5,7 @@ import * as locations from "../../domain/cake-chats/cakeChatLocations";
 import * as cakeChatMetadata from "../../domain/cake-chats/cakeChatMetadata";
 import * as cakeChatOperations from "../../domain/cake-chats/cakeChatOperations";
 import * as cakeChatSideChats from "../../domain/cake-chats/cakeChatSideChats";
+import * as ephemeralInstructions from "../../domain/cake-chats/ephemeralInstructions";
 import { CakeChatError } from "../../contracts/cake-chats/cake-chat-data";
 import type { CakeChatRuntimeConfiguration } from "../../services/cake-chats/CakeChatConfiguration";
 import { CakeChatComposerPresence } from "../../services/session-catalogs/CakeChatComposerPresence";
@@ -48,6 +49,10 @@ export const makeCakeChatHandlers = (configuration: CakeChatRuntimeConfiguration
       Stream.unwrap(
         withConnection((connectionId) => cakeChatOperations.observeControls(target, connectionId)),
       ),
+    "cakeChats.observeEphemeralInstructions": ({ sessionId }) =>
+      Stream.unwrap(ephemeralInstructions.observe(sessionId)),
+    "cakeChats.changeEphemeralInstructions": ({ sessionId, change }) =>
+      ephemeralInstructions.change(sessionId, change),
     "cakeChats.start": (input) =>
       withConnection((connectionId) =>
         messageDelivery.deliverOnce(

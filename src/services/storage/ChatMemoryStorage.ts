@@ -42,6 +42,7 @@ import {
   type ChatRecordPage,
   type ChatSubjectTarget,
 } from "../../contracts/cake-chats/chat-memory";
+import { EphemeralInstruction } from "../../contracts/cake-chats/ephemeral-instructions";
 import {
   EXCERPT_WORDS,
   memoryRoles,
@@ -177,6 +178,14 @@ export class ChatMemoryStorage extends Context.Service<
     readonly chosenConfiguration: (
       scope: ChatScope,
     ) => Result<SessionChatConfiguration | undefined>;
+    /** The skills and temporary instructions of a chat or side chat, oldest first. Closed ones stay
+     * until its agent's context is without them. */
+    readonly ephemeralInstructions: (scope: ChatScope) => Result<readonly EphemeralInstruction[]>;
+    /** Changes them in one step, and returns them as they are then. */
+    readonly changeEphemeralInstructions: (
+      scope: ChatScope,
+      change: (items: readonly EphemeralInstruction[]) => readonly EphemeralInstruction[],
+    ) => Result<readonly EphemeralInstruction[]>;
     /** Oldest first. The last one is current. */
     readonly sources: (scope: ChatScope) => Result<readonly ChatSource[]>;
     readonly source: (sessionId: string) => Result<ChatSource | undefined>;
@@ -375,7 +384,7 @@ export class ChatMemoryStorage extends Context.Service<
 >()("cake/services/storage/ChatMemoryStorage") {}
 
 export const CHAT_MEMORY_DATABASE = "chat-memory.sqlite";
-const version = 10;
+const version = 11;
 const topicMovesSchema = `CREATE TABLE IF NOT EXISTS pending_topic_moves(
   topic TEXT PRIMARY KEY, chat TEXT NOT NULL, todo TEXT NOT NULL
 ) STRICT;
@@ -404,6 +413,10 @@ CREATE TABLE IF NOT EXISTS current_reports (
 const capturedReportsSchema = `CREATE TABLE IF NOT EXISTS captured_reports (
   chat_id TEXT NOT NULL, turn_id TEXT NOT NULL, agent TEXT NOT NULL, created_at INTEGER NOT NULL,
   PRIMARY KEY (chat_id, turn_id, agent)
+) STRICT;`;
+/** Version 11 added the skills and temporary instructions of each chat and side chat. */
+const ephemeralInstructionsSchema = `CREATE TABLE IF NOT EXISTS ephemeral_instructions (
+  address TEXT PRIMARY KEY, items TEXT NOT NULL
 ) STRICT;`;
 /** Version 2 added these. Nothing that version 1 saved changes. */
 const agentMessageSchema = `
@@ -496,7 +509,7 @@ function openDatabase(path: string) {
     if (saved < version)
       db.exec(
         `BEGIN IMMEDIATE; ${saved === 0 ? schema : ""} ${saved < 2 ? agentMessageSchema : ""}
-         ${saved < 3 ? openedTodoSchema : ""} ${projectMemorySchema} ${topicMovesSchema} ${shownTurnsSchema} ${reportedWorkSchema} ${capturedReportsSchema} PRAGMA user_version = ${version}; COMMIT;`,
+         ${saved < 3 ? openedTodoSchema : ""} ${projectMemorySchema} ${topicMovesSchema} ${shownTurnsSchema} ${reportedWorkSchema} ${capturedReportsSchema} ${ephemeralInstructionsSchema} PRAGMA user_version = ${version}; COMMIT;`,
       );
     return db;
   } catch (error) {
@@ -522,6 +535,9 @@ const decodeActivity = Schema.decodeUnknownSync(
   }),
 );
 const decodeSetup = Schema.decodeUnknownSync(Schema.fromJsonString(ChatSourceSetup));
+const decodeEphemeralInstructions = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Array(EphemeralInstruction)),
+);
 const decodeConfiguration = Schema.decodeUnknownSync(
   Schema.fromJsonString(SessionChatConfiguration),
 );
@@ -659,6 +675,12 @@ function makeOperations(db: DatabaseSync) {
       db.exec("ROLLBACK");
       throw error;
     }
+  };
+  const ephemeralInstructions = ({ chatId, sideChatId }: ChatScope) => {
+    const saved = db
+      .prepare("SELECT items FROM ephemeral_instructions WHERE address = ?")
+      .get(sideChatId ?? chatId);
+    return saved ? decodeEphemeralInstructions(saved.items) : [];
   };
   const inScope = ({ chatId, sideChatId }: ChatScope) =>
     [chatId, sideChatId ?? null] satisfies SQLInputValue[];
@@ -956,6 +978,19 @@ function makeOperations(db: DatabaseSync) {
         .get(sideChatId ?? chatId);
       return saved ? decodeConfiguration(saved.configuration) : undefined;
     },
+    ephemeralInstructions,
+    changeEphemeralInstructions: (
+      scope: ChatScope,
+      change: Parameters<ChatMemoryStorage["Service"]["changeEphemeralInstructions"]>[1],
+    ) =>
+      transaction(() => {
+        const items = change(ephemeralInstructions(scope));
+        db.prepare(
+          `INSERT INTO ephemeral_instructions VALUES (?, ?)
+           ON CONFLICT(address) DO UPDATE SET items = excluded.items`,
+        ).run(scope.sideChatId ?? scope.chatId, JSON.stringify(items));
+        return items;
+      }),
     forget: (chatId: string, keys: readonly string[]) =>
       transaction(() => {
         db.prepare(
@@ -1658,6 +1693,9 @@ export const makeChatMemoryStorageLive = (
         saveContinues: effect("saveContinues"),
         chooseConfiguration: effect("chooseConfiguration"),
         chosenConfiguration: effect("chosenConfiguration"),
+        ephemeralInstructions: effect("ephemeralInstructions"),
+        changeEphemeralInstructions: (scope, change) =>
+          writing(effect("changeEphemeralInstructions")(scope, change), () => [scope.chatId]),
         changes: (chatId) =>
           Stream.unwrap(
             PubSub.subscribe(changed).pipe(

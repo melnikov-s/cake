@@ -20,6 +20,7 @@ import {
 } from "../../contracts/conversations/internal-input";
 import {
   builtinSlashCommands,
+  instructSlashCommand,
   type ChatConfiguration,
   type ConversationSnapshot,
   type SessionUsage,
@@ -39,6 +40,10 @@ import {
   withChatContext,
   type ChatGuidance,
 } from "../../contracts/cake-chats/chat-context";
+import {
+  isActiveInstruction,
+  type EphemeralInstruction,
+} from "../../contracts/cake-chats/ephemeral-instructions";
 import { brokenCakeLinks, brokenCakeLinksNote } from "../../contracts/conversations/cake-link";
 import { chatSubjectNote } from "../../contracts/cake-chats/chat-memory-prompt";
 import {
@@ -96,6 +101,8 @@ import {
   type Timeline,
 } from "./chatTranscript";
 import { chatNotesText } from "./chatForks";
+import * as ephemeral from "./ephemeralInstructionItems";
+import { openedSkillFile } from "./openedSkillFile";
 import { makeLookupReminder } from "./lookupReminder";
 import { attachmentSummary } from "../../utils/attachment-summary";
 import {
@@ -120,6 +127,8 @@ interface Current {
   readonly earlier: Earlier;
   /** Agent messages that need no saving: they are saved, or older than the running reply. */
   readonly settledIds: Set<string>;
+  /** Rows in which a skill was run. A row is reported again whenever it changes. */
+  readonly skillRows: Set<string>;
 }
 interface Earlier {
   readonly parts: readonly UiPart[];
@@ -166,6 +175,10 @@ export interface PermanentChatOptions {
   readonly guidance: Effect.Effect<ChatGuidance, unknown>;
   /** The user's prompts and skills, which the chat offers before it has a session. */
   readonly promptCommands: Effect.Effect<ConversationSnapshot["commands"], unknown>;
+  /** The name and text of a SKILL.md, or undefined if it cannot be read. */
+  readonly readSkill: (
+    path: string,
+  ) => Effect.Effect<{ readonly name: string; readonly text: string } | undefined>;
   readonly emit: (event: IntegrationEvent) => void;
   readonly limitShell: LimitShell;
 }
@@ -307,6 +320,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   compose,
   guidance,
   promptCommands,
+  readSkill,
   emit,
   limitShell,
 }: PermanentChatOptions) {
@@ -367,6 +381,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   let unsaved: string | undefined;
   /** Messages the last snapshot had from the session's file, and what was attached to them. */
   let savedMessages: ReadonlySet<string> = new Set();
+  /** The chat's skills and temporary instructions when it was last shown. */
+  let instructions: readonly EphemeralInstruction[] = [];
   const liveKey = messageKeys();
 
   const configuredLimit = () => runtime.cakeChatPreferences?.().contextLimitTokens;
@@ -454,7 +470,12 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       ...Struct.omit(shown(base), ["historyCursor"]),
       usage: withLimit(base.usage),
       ...(earlier.cursor === undefined ? null : { historyCursor: earlier.cursor }),
-      commands: base.commands.filter(({ name }) => !refusedChatCommand(`/${name}`)),
+      commands: [
+        ...(base.commands.some(({ name }) => name === instructSlashCommand.name)
+          ? []
+          : [instructSlashCommand]),
+        ...base.commands.filter(({ name }) => !refusedChatCommand(`/${name}`)),
+      ],
       streaming: base.streaming || running.size > 0,
       parts: [
         ...earlier.parts.filter(({ id }) => !known.has(id)),
@@ -475,7 +496,14 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       chatContext: {
         limitTokens: activeContextLimit(configuredLimit(), contextWindow),
         ...(current
-          ? { current: { changesModel: next !== undefined && changesModel(next) } }
+          ? {
+              current: {
+                changesModel: next !== undefined && changesModel(next),
+                ...(ephemeral.needsFreshContext(instructions, current.source.sessionId, Date.now())
+                  ? { closedInstructions: true as const }
+                  : null),
+              },
+            }
           : null),
       },
     };
@@ -525,6 +553,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     ),
   );
   const snapshot = Effect.fn("PermanentChat.snapshot")(function* () {
+    instructions = yield* memory.ephemeralInstructions(memoryScope);
     if (current) {
       times = yield* timeline(chat, current.source.sessionId);
       const { sessionId, parts } = current.earlier;
@@ -598,6 +627,31 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       Effect.catch((cause) => Effect.logError("Could not save what a permanent chat said", cause)),
     );
 
+  /** A skill that is run becomes active, whoever runs it. */
+  const activate = (owner: Current, skill: Parameters<ChatSourceRuntime["skillLoaded"]>[0]) =>
+    Effect.gen(function* () {
+      const file = skill.path === undefined ? undefined : yield* readSkill(skill.path);
+      const name = skill.name ?? file?.name;
+      const text = file?.text ?? skill.text;
+      if (!name || !text?.trim()) return;
+      const at = yield* now;
+      yield* memory.changeEphemeralInstructions(memoryScope, (items) =>
+        ephemeral.withSkill(items, { name, text, by: skill.by }, owner.source.sessionId, at),
+      );
+    }).pipe(Effect.catch((cause) => Effect.logError("Could not keep a skill active", cause)));
+  const noteSkill = (owner: Current, part: UiPart) => {
+    if (running.size === 0 || owner.skillRows.has(part.id)) return;
+    if (part.kind === "skill") {
+      owner.skillRows.add(part.id);
+      spawn(activate(owner, { name: part.name, text: part.content, by: "user" }));
+      return;
+    }
+    const path = openedSkillFile(part, chat.workingDirectory);
+    if (path === undefined) return;
+    owner.skillRows.add(part.id);
+    spawn(activate(owner, { path, by: "agent" }));
+  };
+
   /** Forwards what the session shows. The chat reports turns, queue and streaming by itself. */
   const forward = (owner: Current, update: SessionRuntimeUpdate) => {
     if (closed || current !== owner) return;
@@ -617,6 +671,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         if (event.streaming || running.size === 0) emit(event);
         return;
       case "part-updated": {
+        noteSkill(owner, event.part);
         if (event.part.kind === "text" && event.part.queuedInput) return;
         unsaved = finished(event.part) ?? unsaved;
         if (unsaved !== undefined) spawn(saveSteps(owner));
@@ -687,6 +742,9 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
             .filter((note) => note !== undefined)
             .join("\n\n") || undefined,
         limitShell,
+        skillLoaded: (skill) => {
+          if (current?.source.sessionId === sessionId) spawn(activate(current, skill));
+        },
         setModel: (model) => promise(configure(model)),
       },
     },
@@ -745,22 +803,32 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     const configuration = configurationNow();
     if (!configuration) return yield* Effect.fail(new Error(missingCakeDefaultModel));
     const told = yield* guidance;
+    const saved = yield* memory.ephemeralInstructions(memoryScope);
+    const at = yield* now;
+    const carried = saved.filter((item) => isActiveInstruction(item, at));
+    const dropped = saved.filter((item) => !carried.includes(item));
+    const composed = yield* compose(configuration, [
+      ...running.keys(),
+      ...queue.map(({ turnId }) => turnId),
+      ...(next === undefined ? [] : [next]),
+    ]);
     const setup = {
-      instructions: yield* compose(configuration, [
-        ...running.keys(),
-        ...queue.map(({ turnId }) => turnId),
-        ...(next === undefined ? [] : [next]),
-      ]),
+      instructions: [composed, ephemeral.ephemeralInstructionsPrompt(carried, dropped)]
+        .filter(Boolean)
+        .join("\n\n"),
       guidance: told,
       configuration: yield* Schema.decodeUnknownEffect(SessionChatConfiguration)(configuration),
     };
     // A canceled message can stop the opening. A session that did open is kept for the next one.
-    yield* Effect.uninterruptible(openSource(reason, configuration.integration ?? "pi", setup));
+    yield* Effect.uninterruptible(
+      openSource(reason, configuration.integration ?? "pi", setup, { carried, dropped }),
+    );
   });
   const openSource = Effect.fn("PermanentChat.openSource")(function* (
     reason: ChatSource["reason"],
     integration: string,
     setup: ChatSourceSetup & { readonly guidance: ChatGuidance },
+    given: Parameters<typeof ephemeral.inNewSource>[1],
   ) {
     const sessionId = crypto.randomUUID();
     const opened = yield* opening.during(
@@ -782,12 +850,17 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     );
     const previous = (yield* memory.sources(memoryScope)).at(-1);
     yield* memory.startSource(source, setup);
+    if (given.carried.length || given.dropped.length)
+      yield* memory.changeEphemeralInstructions(memoryScope, (items) =>
+        ephemeral.inNewSource(items, given, sessionId),
+      );
     const old = current;
     yield* attach({
       source,
       setup,
       told: setup.guidance,
       settledIds: new Set(),
+      skillRows: new Set(),
       earlier: { ...earlier, ...(previous ? { sessionId: previous.sessionId } : null) },
       ...opened,
     });
@@ -823,6 +896,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       setup,
       told,
       settledIds: new Set(),
+      skillRows: new Set(),
       earlier: older
         ? {
             ...(yield* page(chat, historyCursor({ source: older.sessionId }))),
@@ -834,16 +908,29 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   });
 
   /** Makes sure the session that gets the next message is the right one for it. */
-  const prepare = Effect.fn("PermanentChat.prepare")(function* (turnId: string) {
+  const prepare = Effect.fn("PermanentChat.prepare")(function* (
+    turnId: string,
+    /** It waited for other work. That work finishes with what was active when it was queued. */
+    waited: boolean,
+  ) {
     if (!current) return yield* start("first", turnId);
     const before = yield* current.handle.snapshot();
     const started = current.setup?.configuration;
+    const at = yield* now;
     const reason = sessionEnd({
       snapshot: before,
       started,
       wanted,
       configuredLimit: configuredLimit(),
-      now: yield* now,
+      hasClosedInstructions:
+        !waited &&
+        queue.length === 0 &&
+        ephemeral.needsFreshContext(
+          yield* memory.ephemeralInstructions(memoryScope),
+          current.source.sessionId,
+          at,
+        ),
+      now: at,
     });
     if (reason) yield* start(reason, turnId);
   });
@@ -852,6 +939,10 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     const subject = yield* memory.currentSubject(memoryScope);
     const [view] = subject ? yield* describeSubjects([subject]) : [];
     const pending = main ? yield* memory.pendingNotes(chatId) : [];
+    const at = yield* now;
+    const added = (yield* memory.ephemeralInstructions(memoryScope)).filter(
+      (item) => isActiveInstruction(item, at) && item.sourceSessionId !== current?.source.sessionId,
+    );
     const latest = yield* guidance;
     const changed = current && changedGuidance(current.told, latest);
     // The agent can do without it, so it never keeps a message from being sent.
@@ -868,6 +959,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       told: changed ? latest : current?.told,
       texts: [
         ...(changed ? [changed] : []),
+        ...(added.length ? [ephemeral.addedInstructionsNote(added)] : []),
         chatSubjectNote(
           view,
           yield* clock,
@@ -877,9 +969,10 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         ...(brokenLinks.size ? [brokenCakeLinksNote([...brokenLinks])] : []),
       ],
       keys: pending.map(({ key }) => key),
+      instructions: added,
     };
   });
-  const noNotes = { told: undefined, texts: [], keys: [] };
+  const noNotes = { told: undefined, texts: [], keys: [], instructions: [] };
 
   /** The to-do the user wrote from, or opened in the chat. */
   const pickedTodo = ({ internal }: RuntimeRecoveryInput) => {
@@ -1026,6 +1119,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
           yield* memory.saveGuidance(source.sessionId, added.told);
         }
         if (added.keys.length) yield* memory.notesCarried(chatId, added.keys, item.turnId);
+        yield* ephemeral.given(memoryScope, added.instructions, source.sessionId);
         if (added.texts.length) brokenLinks.clear();
       }
       yield* Effect.tryPromise({
@@ -1052,8 +1146,11 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     problem = undefined;
     yield* publish;
   });
-  const begin = Effect.fn("PermanentChat.begin")(function* (item: IntegrationInput) {
-    if (!(yield* hasReceived(item.turnId))) yield* prepare(item.turnId);
+  const begin = Effect.fn("PermanentChat.begin")(function* (
+    item: IntegrationInput,
+    waited: boolean,
+  ) {
+    if (!(yield* hasReceived(item.turnId))) yield* prepare(item.turnId, waited);
     yield* give(item, false);
   });
 
@@ -1080,7 +1177,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       if (paused && !released.has(queue[0]?.turnId ?? "")) return;
       const item = queue.shift();
       if (!item) return;
-      yield* begin(item).pipe(
+      yield* begin(item, true).pipe(
         Effect.catch((cause) =>
           Effect.gen(function* () {
             // Nothing is lost: it waits at the front until the user fixes the cause and resumes.
@@ -1152,6 +1249,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     // Until here a stop ends the reply itself, because the new session may still be starting.
     if (continuing === reply) continuing = undefined;
     if (added.keys.length) yield* memory.notesCarried(chatId, added.keys, turnId);
+    yield* ephemeral.given(memoryScope, added.instructions, owner.source.sessionId);
     if (added.texts.length) brokenLinks.clear();
     yield* publish;
   }).pipe(
@@ -1458,7 +1556,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       return yield* publish;
     }
     yield* untilIdle;
-    yield* begin(input).pipe(
+    yield* begin(input, false).pipe(
       Effect.onError(() =>
         Effect.sync(() => {
           if (resumed) paused = true;
@@ -1627,7 +1725,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
               const run =
                 running.size > 0 && !continuing
                   ? give({ ...item, delivery: "steer" }, true)
-                  : begin(item);
+                  : begin(item, true);
               yield* run.pipe(Effect.onError(() => Effect.sync(() => queue.unshift(item))));
             }),
           ),

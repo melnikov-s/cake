@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { Cause, Effect, Fiber, Layer, Schedule, Schema, Stream } from "effect";
+import { Cause, Effect, Fiber, Layer, Option, Schedule, Schema, Stream } from "effect";
 import { makeBackendLive, type BackendLiveOptions } from "../../../src/backend/BackendLive";
 import { resolveCakePaths } from "../../../src/config/CakePaths";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
@@ -37,6 +37,7 @@ import {
   setUtilityModel,
   updateCakeChatInstructions,
 } from "../../../src/domain/application/application";
+import * as ephemeralInstructions from "../../../src/domain/cake-chats/ephemeralInstructions";
 import { mergeSideChat, startSideChat } from "../../../src/domain/cake-chats/chatForks";
 import * as recall from "../../../src/domain/cake-chats/chatMemoryRecall";
 import { findLocation } from "../../../src/domain/project-sessions/projectSessionMetadata";
@@ -3029,6 +3030,280 @@ const instructionsAfterRestart = Effect.gen(function* () {
   assert.equal((yield* sources).length, 1);
 });
 
+/** Skills and temporary instructions stay active until they are closed, whatever restarts the
+ * agent's context, and closing them restarts it once. */
+const ephemeral = {
+  active: Effect.map(
+    Effect.flatMap(ephemeralInstructions.observe(chatId), Stream.runHead),
+    (items) =>
+      Option.getOrThrow(items).map(
+        ({ kind, name, text, addedBy }) => `${addedBy} ${kind} ${name ?? text}`,
+      ),
+  ),
+  are: (expected: readonly string[]) =>
+    until(
+      `active: ${expected.join()}`,
+      ephemeral.active,
+      (active) => JSON.stringify(active) === JSON.stringify(expected),
+    ),
+  change: (change: Parameters<typeof ephemeralInstructions.change>[1]) =>
+    ephemeralInstructions.change(chatId, change),
+  id: Effect.fnUntraced(function* (which: string) {
+    const items = yield* Effect.flatMap(ephemeralInstructions.observe(chatId), Stream.runHead);
+    const found = Option.getOrThrow(items).find(
+      ({ name, text }) => name === which || text === which,
+    );
+    assert.ok(found, `Not active: ${which}`);
+    return found.id;
+  }),
+  close: Effect.fnUntraced(function* (which: string) {
+    yield* ephemeral.change({ _tag: "Close", id: yield* ephemeral.id(which) });
+  }),
+};
+const plainText = "Use very plain language.";
+const releaseText = "Release.";
+/** The system prompt of the chat's newest session. */
+const newestSystem = (configuration: typeof first) => {
+  if (configuration === first) return systemOf(request());
+  const started = fake
+    .log()
+    .findLast(
+      ({ event, request: asked }) =>
+        event === "control" &&
+        asked.subtype === "initialize" &&
+        JSON.stringify(asked.systemPrompt ?? "").includes("permanent Project Chat"),
+    );
+  assert.ok(started);
+  return [started.request.systemPrompt].flat().join("\n");
+};
+const latestInput = (configuration: typeof first) =>
+  configuration === first
+    ? lastUser(request())
+    : JSON.stringify(fake.log().findLast(({ event }) => event === "user")?.message);
+const reasons = Effect.map(sources, (all) => all.map(({ reason }) => reason));
+const isOff = (system: string, name: string) =>
+  new RegExp(`no longer apply[^]*${name}`).test(system) ||
+  new RegExp(`${name}[^]*no longer apply`).test(system);
+
+const keepsInstructions = Effect.fn("Test.keepsInstructions")(function* (
+  configuration: typeof first,
+) {
+  const onPi = configuration === first;
+  const other = onPi ? second : { ...claude, modelId: "opus" };
+  const chat = yield* acquireAvailable(chatId);
+  yield* chat.applyConfiguration(choose(configuration));
+  const runPlain = onPi ? "/skill:plain explain the cache" : "/plain explain the cache";
+  const callCake = Effect.fnUntraced(function* (command: string, input: JsonObject) {
+    if (onPi) script.push({ reply: fixtureCakeCall(crypto.randomUUID(), { command, input }) });
+    yield* send(chat, onPi ? `Do ${command}` : `Call ${JSON.stringify({ command, input })}`);
+  });
+
+  yield* send(chat, runPlain);
+  yield* ephemeral.are(["user skill plain"]);
+  if (onPi)
+    script.push({
+      reply: fixtureToolCall("open", "read", { path: ".agents/skills/release/SKILL.md" }),
+    });
+  yield* send(chat, onPi ? "How do we release?" : "Use the skill release");
+  yield* callCake("ephemeral-instructions.add", { text: "Answer in one sentence." });
+  yield* ephemeral.are([
+    "user skill plain",
+    "agent skill release",
+    "agent instruction Answer in one sentence.",
+  ]);
+  assert.deepEqual(yield* reasons, ["first"]);
+  step("what is run or added becomes active");
+
+  // Another reason starts the context again. Only SKILL.md comes back, not what was asked with it.
+  yield* chat.applyConfiguration(choose(other));
+  yield* send(chat, "And now?");
+  assert.deepEqual(yield* reasons, ["first", "model-changed"]);
+  const compacted = newestSystem(configuration);
+  const texts = [plainText, releaseText, "Answer in one sentence."];
+  for (const text of texts) assert.equal(occurrences(compacted, `\n${text}`), 1, text);
+  assert.match(compacted, /already active/);
+  assert.ok(compacted.lastIndexOf(plainText) > compacted.indexOf("## Conversation memory"));
+  assert.equal((yield* ephemeral.active).length, 3);
+  yield* send(chat, "Go on");
+  assert.equal((yield* sources).length, 2);
+  step("they come back after a compaction");
+
+  // Closing restarts nothing. The next message does, once for all of them.
+  yield* ephemeral.close("plain");
+  yield* ephemeral.close("Answer in one sentence.");
+  yield* ephemeral.are(["agent skill release"]);
+  assert.equal((yield* sources).length, 2);
+  yield* send(chat, "In your own words");
+  assert.deepEqual((yield* reasons).slice(2), ["instructions-closed"]);
+  const without = newestSystem(configuration);
+  assert.equal(occurrences(without, plainText), 0);
+  assert.equal(occurrences(without, `\n${releaseText}`), 1);
+  assert.ok(isOff(without, "plain"));
+  yield* send(chat, "Go on");
+  assert.equal((yield* sources).length, 3);
+  assert.match(
+    JSON.stringify((yield* chat.snapshot()).parts),
+    /A skill or temporary instruction was closed\./,
+  );
+  step("closing several makes one fresh context");
+
+  yield* ephemeral.change({
+    _tag: "SetEnd",
+    id: yield* ephemeral.id("release"),
+    endsAt: Date.now() + 60_000,
+  });
+  yield* send(chat, "Before the end");
+  assert.equal((yield* sources).length, 3);
+  ahead += 61_000;
+  yield* ephemeral.are([]);
+  yield* send(chat, "After the end");
+  assert.deepEqual((yield* reasons).slice(3), ["instructions-closed"]);
+  assert.equal(occurrences(newestSystem(configuration), `\n${releaseText}`), 0);
+  step("an end time closes");
+
+  // The user's own instruction goes with their next message.
+  yield* ephemeral.change({ _tag: "Add", text: "Say yes or no." });
+  yield* send(chat, "Is it done?");
+  assert.match(latestInput(configuration), /Say yes or no\.[^]*Is it done\?/);
+  yield* send(chat, "Really?");
+  assert.doesNotMatch(latestInput(configuration), /Say yes or no/);
+  // One that was closed before the agent got it never needs a fresh context.
+  yield* ephemeral.change({ _tag: "Add", text: "Never mind." });
+  yield* ephemeral.close("Never mind.");
+  yield* callCake("ephemeral-instructions.remove", { id: yield* ephemeral.id("Say yes or no.") });
+  yield* ephemeral.are([]);
+  yield* send(chat, "Still the same context");
+  assert.equal((yield* sources).length, 4);
+  yield* chat.applyConfiguration(choose(configuration));
+  yield* send(chat, "Another context");
+  assert.equal((yield* sources).length, 5);
+  assert.equal(occurrences(newestSystem(configuration), "\nSay yes or no."), 0);
+  step("the agent removes one without a fresh context");
+
+  if (onPi) yield* closesDuringWork(chat, runPlain);
+
+  // For the next run: one stays, and one is closed that its context still has.
+  yield* send(chat, runPlain);
+  if (onPi)
+    script.push({
+      reply: fixtureToolCall("again", "bash", { command: "cat .agents/skills/release/SKILL.md" }),
+    });
+  yield* send(chat, onPi ? "Read the steps again" : "Use the skill release");
+  yield* ephemeral.are(["user skill plain", "agent skill release"]);
+  yield* ephemeral.close("release");
+});
+
+const closesDuringWork = Effect.fn("Test.closesDuringWork")(function* (
+  chat: CakeSessionHandle,
+  runPlain: string,
+) {
+  yield* send(chat, runPlain);
+  const before = (yield* sources).length;
+  yield* holding(chat, "Take your time");
+  yield* ephemeral.close("plain");
+  yield* ephemeral.are([]);
+  yield* chat.followUp("After that, look at the tests");
+  server.release();
+  yield* idle;
+  assert.match(lastUser(request()), /look at the tests$/);
+  assert.equal((yield* sources).length, before);
+  assert.match(JSON.stringify(request().messages), /Use very plain language/);
+  yield* send(chat, "A new question");
+  assert.equal((yield* sources).length, before + 1);
+  step("running and queued work finishes first");
+
+  // Another reason comes first, and takes the closed one with it.
+  yield* send(chat, runPlain);
+  yield* holding(chat, "Take your time again");
+  yield* ephemeral.close("plain");
+  yield* chat.applyConfiguration(choose(second));
+  yield* chat.followUp("On the other model");
+  server.release();
+  yield* idle;
+  assert.deepEqual((yield* reasons).slice(before + 1), ["model-changed"]);
+  assert.equal(occurrences(systemOf(request()), plainText), 0);
+  yield* send(chat, "No second fresh context");
+  assert.equal((yield* sources).length, before + 2);
+  step("an earlier compaction drops what is closed");
+
+  yield* send(chat, runPlain);
+  unscripted = "The form keeps its text again.";
+  const launched = (text: string) =>
+    until(
+      text,
+      Effect.sync(() =>
+        server.assistantRequests
+          .map((body): Request => JSON.parse(body))
+          .find((item) => lastUser(item).includes(text)),
+      ),
+      (found) => found !== undefined,
+    );
+  script.push({
+    to: "Ask a session",
+    reply: fixtureCakeCall("assign", {
+      command: "sessions.create",
+      input: {
+        workspacePath: project,
+        name: "Login worker",
+        initialPrompt: "Fix the login form.",
+        resultDelivery: "ignore",
+      },
+    }),
+  });
+  yield* chat.prompt("Ask a session");
+  yield* idleWithin(20);
+  const worker = yield* launched("Fix the login form.");
+  assert.ok(worker);
+  assert.doesNotMatch(JSON.stringify(worker.messages), /Use very plain language/);
+  // A fork has the conversation, so it is told that they are not for it.
+  script.push({
+    to: "Ask a fork",
+    reply: fixtureCakeCall("fork", {
+      command: "sessions.fork",
+      input: {
+        workspacePath: project,
+        worktreeName: "investigate",
+        name: "Investigation",
+        initialPrompt: "Find the slow start.",
+      },
+    }),
+  });
+  yield* chat.prompt("Ask a fork");
+  yield* idleWithin(20);
+  const fork = yield* until(
+    "the fork starts",
+    Effect.sync(() =>
+      server.assistantRequests
+        .map((body): Request => JSON.parse(body))
+        .find((item) => /Find the slow start\.[^]*$/.test(lastUser(item))),
+    ),
+    (found) => found !== undefined,
+  );
+  assert.match(lastUser(fork!), /skills and temporary instructions[^]*do not apply to you/i);
+  unscripted = "Done.";
+  yield* ephemeral.close("plain");
+  yield* send(chat, "Back to normal");
+  yield* chat.applyConfiguration(choose(first));
+  step("nothing reaches launched work");
+});
+
+const instructionsSurviveRestart = Effect.fn("Test.instructionsSurviveRestart")(function* (
+  configuration: typeof first,
+) {
+  const chat = yield* acquireAvailable(chatId);
+  yield* ephemeral.are(["user skill plain"]);
+  const before = (yield* sources).length;
+  yield* send(chat, "After the restart");
+  assert.deepEqual((yield* reasons).slice(before), ["instructions-closed"]);
+  const system = newestSystem(configuration);
+  assert.equal(occurrences(system, plainText), 1);
+  assert.equal(occurrences(system, `\n${releaseText}`), 0);
+  yield* ephemeral.are(["user skill plain"]);
+  yield* send(chat, "Go on");
+  assert.equal((yield* sources).length, before + 1);
+  step("a restart keeps them");
+});
+
 /** Enough for the import to take several steps, so that opening the chat has to wait for it. */
 const oldTurns = 1_500;
 const importedChat = (start: "first" | "second") =>
@@ -4342,6 +4617,8 @@ type Needs = Effect.Services<
   | typeof chatGptRunsOut
   | typeof switchesByHand
   | typeof carriesMessages
+  | ReturnType<typeof keepsInstructions>
+  | ReturnType<typeof instructionsSurviveRestart>
   | typeof slowClaude
   | ReturnType<typeof opensTodos>
   | ReturnType<typeof receivesReports>
@@ -4392,6 +4669,15 @@ try {
     join(skill, "SKILL.md"),
     "---\nname: release\ndescription: Release steps\n---\nRelease.\n",
   );
+  const plain = "---\nname: plain\ndescription: Plain language\n---\nUse very plain language.\n";
+  for (const [folder, name, text] of [
+    [".agents", "plain", plain],
+    [".claude", "plain", plain],
+    [".claude", "release", "---\nname: release\ndescription: Release steps\n---\nRelease.\n"],
+  ] as const) {
+    await mkdir(join(project, folder, "skills", name), { recursive: true });
+    await writeFile(join(project, folder, "skills", name, "SKILL.md"), text);
+  }
   const git = (...input: string[]) =>
     execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...input], {
       cwd: project,
@@ -4484,6 +4770,12 @@ try {
   } else if (process.env.CAKE_TEST_PART === "instructions") {
     await backend(changedInstructions);
     await backend(instructionsAfterRestart);
+  } else if (process.env.CAKE_TEST_PART === "skills on Pi") {
+    await backend(keepsInstructions(first));
+    await backend(instructionsSurviveRestart(first));
+  } else if (process.env.CAKE_TEST_PART === "skills on Claude") {
+    await backend(keepsInstructions(claude));
+    await backend(instructionsSurviveRestart(claude));
   } else if (process.env.CAKE_TEST_PART === "artifacts") {
     await backend(presentsArtifacts);
     await backend(presentedAfterRestart);

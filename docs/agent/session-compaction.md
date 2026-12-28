@@ -7,7 +7,7 @@ Codex uses native thread compaction. It does not accept custom compaction instru
 
 ## Permanent chats
 
-Project Chat and global Cake Chat have no manual compaction. Cake starts a new session for them when the model changes, the prompt cache expires or the Active context limit is reached. It begins with the open to-dos, the recent subjects and the latest messages between you and the user, about 2,000 tokens. You have already handled those messages: do not answer them or carry them out again.
+Project Chat and global Cake Chat have no manual compaction. Cake starts a new session for them when the model changes, the prompt cache expires, the Active context limit is reached, or the user closed a [skill or temporary instruction](ephemeral-instructions.md). It begins with the ones still active, the open to-dos, the recent subjects and the latest messages between you and the user, about 2,000 tokens. You have already handled those messages: do not answer them or carry them out again.
 Tool calls, reasoning and other agents' reports are not among them. A cut message names its ID: memory.read {messageId} has all of it. For a vague message check these first, then [memory](history-memory.md).
 
 ## Outcomes and lifetime

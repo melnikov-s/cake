@@ -40,6 +40,7 @@ it.each(["retry", "expire"])("can %s a stopped observation toast", async (mode) 
       cakeChats: {
         observeCatalog: () => Stream.never,
         observeSideChats: () => Stream.never,
+        observeEphemeralInstructions: () => Stream.never,
         observeControls: () => Stream.never,
         observeSideChatMetadata: () => Stream.never,
       },

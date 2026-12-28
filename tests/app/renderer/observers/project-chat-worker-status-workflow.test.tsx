@@ -108,6 +108,7 @@ async function renderWorkerStatus(
             revision: 1,
             sessions: query.resolved ? [] : summaries,
           }).pipe(Stream.concat(Stream.never)),
+        observeEphemeralInstructions: () => Stream.never,
         observeControls: () => Stream.never,
         observeSideChats: () => Stream.never,
         observeSideChatMetadata: () => Stream.never,

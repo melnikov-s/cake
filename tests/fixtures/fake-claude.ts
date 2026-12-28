@@ -2,7 +2,14 @@
 // same transcript files, but has no model, network or credentials. Tests must use this: the real
 // program is never run. Message shapes follow recordings of Claude Code 2.1.
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+} from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { AccountInfo } from "@anthropic-ai/claude-agent-sdk";
@@ -138,7 +145,6 @@ let parent: string | null = null;
 /** The context it continues with: the messages since the latest compaction. */
 let context: Fields[] = [];
 if (resumed) {
-  const { readdirSync } = await import("node:fs");
   const found = readdirSync(projects)
     .map((name) => join(projects, name, `${resumed}.jsonl`))
     .find((path) => existsSync(path));
@@ -262,6 +268,18 @@ const everyCommand: {
   { name: "docx", description: "Write Word files", argumentHint: "", from: "claude.ai" },
   { name: "review", description: "Review the current changes", argumentHint: "[path]" },
 ];
+/** A skill in the project's own directory: its text as the model gets it, without the header. */
+function projectSkill(name: string, input = "") {
+  const base = join(cwd, ".claude", "skills", name);
+  const path = join(base, "SKILL.md");
+  if (!existsSync(path)) return undefined;
+  const body = readFileSync(path, "utf8").replace(/^---\n[\s\S]*?\n---\n/, "");
+  return `Base directory for this skill: ${base}\n\n${body}${input ? `\n\nARGUMENTS: ${input}` : ""}`;
+}
+const skillsDirectory = join(cwd, ".claude", "skills");
+if (existsSync(skillsDirectory))
+  for (const name of readdirSync(skillsDirectory))
+    everyCommand.push({ name, description: `Runs ${name}`, argumentHint: "" });
 const flagSettings: Fields = {};
 let commands = everyCommand;
 /** Bundled skills go as soon as the setting arrives. Others were already read from disk. */
@@ -643,6 +661,26 @@ async function tool(name: string, input: Fields, output: Json, report?: Fields) 
   result(id, output, report ? { tool_use_result: report } : {});
   await afterStep({ tool_name: name, tool_input: input, tool_use_id: id, tool_response: output });
   return id;
+}
+/** The model runs a skill itself. Its text follows the result as a message that nobody wrote. */
+async function useSkill(name: string) {
+  const skill = projectSkill(name);
+  const id = await tool("Skill", { skill: name }, skill ? `Launching skill: ${name}` : "Unknown");
+  if (skill) {
+    const uuid = randomUUID();
+    const message = { role: "user", content: [text(skill)] };
+    known.push(skill);
+    save({ type: "user", uuid, isMeta: true, sourceToolUseID: id, message });
+    send({
+      type: "user",
+      uuid,
+      session_id: sessionId,
+      parent_tool_use_id: null,
+      isSynthetic: true,
+      message,
+    });
+  }
+  await say(text(`Used ${name}.`));
 }
 /** The same value with the keys of every object the other way round. */
 const reordered = (value: Json): Json =>
@@ -1374,8 +1412,19 @@ function contextUsage(total: number) {
 }
 let noted = resumed !== undefined;
 function read_(message: Fields) {
-  known.push(plain(message.message.content));
-  save({ type: "user", uuid: message.uuid, message: message.message });
+  const [, name = "", input] =
+    /^\/([\w-]+)(?: ([\s\S]+))?$/.exec(plain(message.message.content)) ?? [];
+  const skill = name && projectSkill(name, input);
+  if (skill) {
+    // Neither of these is streamed. Only the transcript tells what the command became.
+    known.push(skill);
+    const tags = `<command-message>${name}</command-message>\n<command-name>/${name}</command-name>${input ? `\n<command-args>${input}</command-args>` : ""}`;
+    save({ type: "user", uuid: message.uuid, message: { role: "user", content: tags } });
+    save({ type: "user", isMeta: true, message: { role: "user", content: [text(skill)] } });
+  } else {
+    known.push(plain(message.message.content));
+    save({ type: "user", uuid: message.uuid, message: message.message });
+  }
   save({ type: "attachment", attachment: { type: "environment" } });
   if (!noted) noteRequest();
   noted = true;
@@ -1475,7 +1524,9 @@ async function run(message: Fields) {
       const { command, input } = JSON.parse(current.text.slice("Call ".length));
       const answer = await cake(command, input ?? {}, current);
       await say(text(answer.content.map((block: Fields) => block.text ?? "").join("")));
-    } else if (current.text.startsWith("Run in the shell "))
+    } else if (current.text.startsWith("Use the skill "))
+      await useSkill(current.text.slice("Use the skill ".length));
+    else if (current.text.startsWith("Run in the shell "))
       await runInShell(JSON.parse(current.text.slice("Run in the shell ".length)));
     else await say(text(images ? `Saw ${images} image` : `Echo: ${current.text}`));
   } catch (error) {

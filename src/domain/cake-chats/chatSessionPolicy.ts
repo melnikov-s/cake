@@ -72,10 +72,11 @@ const endings = {
   "model-changed": "You changed the model.",
   "cache-expired": "The prompt cache had expired.",
   "context-limit": "The conversation reached the Active context limit.",
+  "instructions-closed": "A skill or temporary instruction was closed.",
 } satisfies Record<SessionEnd, string>;
 /** Marks in the transcript where the agent stopped seeing what is above. */
 export const compactionNotice = ({ sessionId, reason }: ChatSource): UiPart | undefined =>
-  reason === "model-changed" || reason === "cache-expired" || reason === "context-limit"
+  reason !== "first" && reason !== "fork" && reason !== "import"
     ? {
         kind: "notice",
         id: `chat-compaction:${sessionId}`,

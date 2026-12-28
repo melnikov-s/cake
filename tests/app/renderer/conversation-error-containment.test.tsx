@@ -143,6 +143,7 @@ async function open(sessionId: string) {
       projectSessions: { observeCatalog: () => Stream.never, observeSignals: () => Stream.never },
       cakeChats: {
         observeCatalog: () => Stream.never,
+        observeEphemeralInstructions: () => Stream.never,
         observeControls: () => Stream.never,
         observeSideChats: () => Stream.never,
         observeSideChatMetadata: () => Stream.never,

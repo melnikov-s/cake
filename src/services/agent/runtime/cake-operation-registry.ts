@@ -86,6 +86,11 @@ const cakeTopics = [
     summary: "Past dialogue by subject, text and date",
   },
   {
+    name: "ephemeral-instructions",
+    summary: "Skills and temporary instructions active in this chat",
+    guide: "ephemeral-instructions.md",
+  },
+  {
     name: "projects",
     summary: "Registered projects",
     guide: "application.md",

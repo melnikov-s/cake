@@ -16,6 +16,7 @@ import interactions from "../../../../docs/agent/interactions.md?raw";
 import application from "../../../../docs/agent/application.md?raw";
 import chatTodos from "../../../../docs/agent/chat-todos.md?raw";
 import diagnostics from "../../../../docs/agent/diagnostics.md?raw";
+import ephemeralInstructions from "../../../../docs/agent/ephemeral-instructions.md?raw";
 import delegation from "../../../../docs/agent/delegation.md?raw";
 import nonprojectExecution from "../../../../docs/agent/nonproject-execution.md?raw";
 import communication from "../../../../docs/agent/communication.md?raw";
@@ -80,6 +81,7 @@ const documents = {
   "chat-todos": chatTodos,
   delegation,
   diagnostics,
+  "ephemeral-instructions": ephemeralInstructions,
   "nonproject-execution": nonprojectExecution,
   communication,
   reports,

@@ -2,6 +2,7 @@ import { createIdleTranscripts } from "./idle-transcripts";
 import { Schema, type Stream } from "effect";
 import {
   CAKE_CHAT_SESSION_ID,
+  isPermanentChatId,
   isRetiredSideChat,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { reportConversationProblem } from "../diagnostics/conversation-problems";
@@ -369,6 +370,24 @@ export const createModelObserver = (
         },
       );
     };
+    /** A chat with a transcript open shows them above its message box. */
+    const observeEphemeralInstructions = (model: Conversation) => {
+      const { sessionId } = model;
+      if (!isPermanentChatId(sessionId)) return;
+      observe(
+        `ephemeral-instructions:${sessionId}`,
+        model,
+        (client) => client.cakeChats.observeEphemeralInstructions({ sessionId }),
+        (items) => {
+          model.ephemeralInstructions = items;
+        },
+        {
+          clear: () => {
+            model.ephemeralInstructions = [];
+          },
+        },
+      );
+    };
     const transcriptOptions = (
       model: Conversation,
       permanent = false,
@@ -429,6 +448,7 @@ export const createModelObserver = (
           },
           transcriptOptions(conversation, target._tag === "CakeChatSession"),
         );
+        observeEphemeralInstructions(conversation);
       }
       observeLifecycle(conversation, (client) => client.conversations.observeLifecycle(target));
     }
@@ -645,6 +665,7 @@ export const createModelObserver = (
             ...(retired ? { refused: Schema.is(DiscussionSessionError) } : null),
           },
         );
+        if (!retired) observeEphemeralInstructions(model);
       }
     }
 

@@ -20,6 +20,7 @@ import { SessionBindingStorage } from "../../services/storage/SessionBindingStor
 import { sameModel } from "../../utils/chat-session-end";
 import { UNKNOWN_TODO_TITLE } from "../../utils/topic-title";
 import { lookup as lookupTodos } from "../projects/projectTodos";
+import { copyToFork } from "./ephemeralInstructionItems";
 import { importDurableChat } from "./importDurableChats";
 import {
   baselineSubjects,
@@ -56,6 +57,8 @@ export type ChatForkResult =
       readonly integration: string;
       /** The last message the fork has of its parent. */
       readonly messageId: string;
+      /** The parent's session, and when it said that message. */
+      readonly from: { readonly sessionId: string; readonly until: number };
       /** The parent's system prompt, which the fork keeps. */
       readonly instructions: string;
     }
@@ -113,7 +116,9 @@ const forkPoint = Effect.fn("ChatForks.forkPoint")(function* (
     ? (replies.findLast(({ turnId }) => turnId !== undefined && turnId === anchor.turnId) ??
       replies.find(({ key }) => key === anchor.key))
     : replies.at(-1);
-  return reply?.messageId ? { source, messageId: reply.messageId } : undefined;
+  return reply?.messageId
+    ? { source, messageId: reply.messageId, until: reply.createdAt }
+    : undefined;
 });
 
 /** The system prompt and model of a session. Both stay the same while it lives. */
@@ -137,7 +142,7 @@ export const forkChat = Effect.fn("ChatForks.forkChat")(function* (request: Chat
     const baseline = (reason: string): ChatForkResult => ({ _tag: "Baseline", reason });
     const point = yield* forkPoint(parent, request.messageId);
     if (!point) return baseline("There is no completed reply to fork after.");
-    const { source, messageId } = point;
+    const { source, messageId, until } = point;
     const integration = configuration.integration ?? "pi";
     if (source.integration !== integration)
       return baseline(`The chat ran on ${source.integration}, not on ${integration}.`);
@@ -167,6 +172,7 @@ export const forkChat = Effect.fn("ChatForks.forkChat")(function* (request: Chat
       sessionId,
       integration,
       messageId,
+      from: { sessionId: source.sessionId, until },
       instructions,
     } satisfies ChatForkResult;
   });
@@ -246,7 +252,7 @@ export const startSideChat = Effect.fn("ChatForks.startSideChat")(function* (
   const sideChatId = memorySideChatId(chatId);
   const memory = yield* ChatMemoryStorage;
   const fork = yield* forkChat({ ...request, parent: { chatId }, readOnly: false });
-  if (fork._tag === "Forked")
+  if (fork._tag === "Forked") {
     yield* memory.startSource(
       {
         sessionId: fork.sessionId,
@@ -258,6 +264,8 @@ export const startSideChat = Effect.fn("ChatForks.startSideChat")(function* (
       },
       { instructions: fork.instructions, configuration: request.configuration },
     );
+    yield* copyToFork({ chatId }, fork.from, { chatId, sideChatId }, fork.sessionId);
+  }
   yield* memory.chooseConfiguration({ chatId, sideChatId }, request.configuration);
   return { sideChatId, fork };
 });

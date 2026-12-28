@@ -19,6 +19,10 @@ import {
   DiscussionSessionAcceptedTurn,
   DiscussionThreadMetadata,
 } from "../../contracts/discussion-sessions/discussion-session-data";
+import {
+  EphemeralInstruction,
+  EphemeralInstructionChange,
+} from "../../contracts/cake-chats/ephemeral-instructions";
 import { TurnId } from "../../contracts/conversations/conversation-data";
 import { RendererConnectionMiddleware } from "./RendererConnectionMiddleware";
 
@@ -57,6 +61,20 @@ export const CakeChatRpc = RpcGroup.make(
     success: CakeChatControlUpdate,
     error: CakeChatError,
     stream: true,
+  }),
+  /** What is active in a permanent chat or in one of its side chats. */
+  Rpc.make("cakeChats.observeEphemeralInstructions", {
+    payload: { sessionId: CakeChatTarget.fields.sessionId },
+    success: Schema.Array(EphemeralInstruction),
+    error: CakeChatError,
+    stream: true,
+  }),
+  Rpc.make("cakeChats.changeEphemeralInstructions", {
+    payload: {
+      sessionId: CakeChatTarget.fields.sessionId,
+      change: EphemeralInstructionChange,
+    },
+    error: CakeChatError,
   }),
   Rpc.make("cakeChats.start", {
     payload: CakeChatStartInput,

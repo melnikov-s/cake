@@ -74,6 +74,7 @@ import { planLimitNotice } from "./plan-usage";
 import { olderPage, pageOf, usageOf } from "./snapshot";
 import { sessionNotes, type Notes } from "./store";
 import { writePruned } from "./prune";
+import { expandedEntry, loadedSkill, skillCall, typedSkill } from "./skills";
 import { cakeServer, refusals, toolOutput } from "./tools";
 
 /**
@@ -295,6 +296,8 @@ export class ClaudeSession implements IntegrationSession {
   #leaving = false;
   /** A steering message was sent that Claude reads after the step it is in. */
   #steered = false;
+  /** Skills that Claude ran, by call, whose text comes next. */
+  readonly #skillCalls = new Map<string, string>();
   /** The latest error that Claude Code showed in place of a reply. */
   #refusal: string | undefined;
   /** Ends the Cake tool calls and questions of the turn that is stopped. */
@@ -915,13 +918,19 @@ export class ClaudeSession implements IntegrationSession {
           this.#explained = true;
           this.#refusal = message.uuid;
         }
+        const content = Option.getOrElse(contentBlocks(message.message.content), () => "");
+        if (!message.parent_tool_use_id && !Predicate.isString(content))
+          for (const block of content) {
+            const skill = skillCall(block);
+            if (skill && block.id) this.#skillCalls.set(block.id, skill);
+          }
         const used = Option.getOrUndefined(cacheUse(message.message.usage));
         return this.#add({
           uuid: message.uuid,
           role: "assistant",
           messageId: message.message.id,
           model: message.message.model,
-          content: Option.getOrElse(contentBlocks(message.message.content), () => ""),
+          content,
           timestamp: milliseconds(message.timestamp),
           apiError: message.error !== undefined,
           ...(used ? { cacheUse: used } : null),
@@ -941,6 +950,7 @@ export class ClaudeSession implements IntegrationSession {
         if (!message.parent_tool_use_id && hasToolResult(content))
           for (const [task, unread] of this.#unreadReports)
             this.#unreadReports.set(task, { ...unread, inTime: true });
+        if (!message.parent_tool_use_id && !summary) this.#noteSkillText(content, isSynthetic);
         return this.#add({
           uuid,
           role: summary ? "compaction" : "user",
@@ -968,6 +978,35 @@ export class ClaudeSession implements IntegrationSession {
         if (isLifecycle(other) && other.state === "started") this.#beginReading(other.command_uuid);
       }
     }
+  }
+
+  /**
+   * The text of a skill that Claude ran follows the result of its call, as a message that nobody
+   * wrote. A call that failed, or that ran the skill in a subagent, has none.
+   */
+  #noteSkillText(content: NativeEntry["content"], isSynthetic: boolean | undefined) {
+    if (!isSynthetic) {
+      if (Predicate.isString(content)) return;
+      for (const { type, tool_use_id: id, is_error: failed } of content)
+        if (type === "tool_result" && id && failed) this.#skillCalls.delete(id);
+      return;
+    }
+    const [call] = this.#skillCalls;
+    if (!call) return;
+    this.#skillCalls.delete(call[0]);
+    this.#request.skillLoaded?.(loadedSkill(content, call[1], "agent"));
+  }
+
+  /** Claude Code expands what the user typed without a word. Only its transcript has the text. */
+  async #noteTypedSkill(uuid: string, text: string) {
+    const { skillLoaded } = this.#request;
+    const name = typedSkill(text);
+    if (!skillLoaded || !name) return;
+    if (!this.#commands.some((command) => command.name === name && command.kind === "skill"))
+      return;
+    const saved = await readTranscript(this.#claude.env, this.#nativeRef);
+    const expanded = saved && expandedEntry(saved.entries, uuid);
+    if (expanded) skillLoaded(loadedSkill(expanded.content, name, "user"));
   }
 
   #beginReading(uuid: string) {
@@ -1074,10 +1113,15 @@ export class ClaudeSession implements IntegrationSession {
 
   /** Remembered so that a transcript which later disappears is not taken for an empty one. */
   #began() {
-    const latest = [...this.#active].findLast(([uuid]) => !this.#waits(uuid))?.[1].turnIds.at(-1);
+    const active = [...this.#active].findLast(([uuid]) => !this.#waits(uuid))?.[1];
+    const latest = active?.turnIds.at(-1);
     const uuid = latest === undefined ? undefined : this.#givenId(latest);
     if (uuid === undefined || this.#notes.turn?.uuid === uuid) return;
     this.#note({ turn: { uuid, complete: false } });
+    if (active?.input)
+      this.#noteTypedSkill(uuid, active.input.text).catch((error: Error) => {
+        console.error("Could not read which skill the user ran", error);
+      });
   }
 
   /**

@@ -30,6 +30,7 @@ import type { GlobalControlTool } from "./cake-operation-control";
 import type { ProjectTodoControl } from "../projects/project-todos";
 import type { TodoRecommendationOrder, TodoRecommendInput } from "../projects/todo-recommendations";
 import type { ProjectChatInstructionsControl } from "../projects/project-chat-instructions";
+import type { EphemeralInstructionControl } from "../cake-chats/ephemeral-instruction-operations";
 import type {
   ChatMemoryControl,
   SessionMemoryControl,
@@ -219,6 +220,8 @@ export interface CakeOperationOptions extends Partial<CakeArtifactOperationOptio
   ): Promise<TodoRecommendationOrder>;
   /** Permanent chats on ordinary sessions only. */
   chatMemory?: ChatMemoryControl;
+  /** Permanent chats only. */
+  ephemeralInstructions?: EphemeralInstructionControl;
   sessionMemory?: SessionMemoryControl;
   /** Permanent chats read prompt files before the call, because memory keeps what they said. */
   snapshotPromptFiles?: CurrentSessionControl["snapshotPromptFiles"];

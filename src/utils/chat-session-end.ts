@@ -9,7 +9,7 @@ import { promptCachePrediction } from "./prompt-cache-prediction";
 /** Why a chat goes on in a new session. This is its only kind of compaction. */
 export type SessionEnd = Extract<
   ChatSource["reason"],
-  "model-changed" | "cache-expired" | "context-limit"
+  "model-changed" | "cache-expired" | "context-limit" | "instructions-closed"
 >;
 
 /** What makes a chat change its session. */
@@ -46,9 +46,11 @@ export function sessionEnd(input: {
   readonly started: SessionModel | undefined;
   readonly wanted: SessionModel | undefined;
   readonly configuredLimit: number | undefined;
+  /** Its context still has a skill or temporary instruction that was closed. */
+  readonly hasClosedInstructions: boolean;
   readonly now: number;
 }): SessionEnd | undefined {
-  const { snapshot, started, wanted, configuredLimit, now } = input;
+  const { snapshot, started, wanted, configuredLimit, hasClosedInstructions, now } = input;
   if (started && wanted && !sameModel(started, wanted)) return "model-changed";
   const { context, cache } = snapshot.usage ?? {};
   if (promptCachePrediction(snapshot.parts, started ?? wanted, now, cache)?.state === "likely-cold")
@@ -58,5 +60,5 @@ export function sessionEnd(input: {
     context.tokens >= activeContextLimit(configuredLimit, context.contextWindow)
   )
     return "context-limit";
-  return undefined;
+  return hasClosedInstructions ? "instructions-closed" : undefined;
 }

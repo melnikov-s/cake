@@ -307,6 +307,22 @@ export interface OpenSessionRequest extends SessionBinding {
    * the background. Don't use it for anything else, such as MCP servers.
    */
   readonly limitShell?: LimitShell;
+  /**
+   * Present for a permanent chat, which keeps every skill active that is run in it. Tell it when a
+   * skill reaches the model in a way that your parts don't show. You don't need it for a `skill`
+   * part, or when the agent opens the skill's file with `read` or `bash`.
+   */
+  readonly skillLoaded?: (skill: LoadedSkillFile) => void;
+}
+export interface LoadedSkillFile {
+  /** Who ran it. */
+  readonly by: "user" | "agent";
+  /** Its SKILL.md. Cake reads the name and text there, so that what was asked with it stays out. */
+  readonly path?: string;
+  /** Goes before the name in the file. */
+  readonly name?: string;
+  /** What the model got, for a skill without a file. */
+  readonly text?: string;
 }
 /**
  * Answers with the path of a program that has the shell's name and takes the same arguments. At

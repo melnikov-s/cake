@@ -57,6 +57,7 @@ import type {
 import { inputRefsSchema } from "../../contracts/conversations/task-input";
 import { toJsonValue } from "../../utils/to-json-value";
 import { chatMemoryCommands } from "./cake-chat-memory-operations";
+import { ephemeralInstructionCommands } from "./ephemeral-instruction-operations";
 import * as sharedTodos from "./sharedTodoConversation";
 import { forwardTaskInputControl } from "./taskInputControls";
 import { ProjectError } from "../../contracts/projects/project-error";
@@ -200,6 +201,7 @@ const CAKE_CHAT_OPERATIONS = [
   "todos.unsnooze",
   "todos.promote-topic",
   ...chatMemoryCommands,
+  ...ephemeralInstructionCommands,
   "models.list",
   "models.info",
   "models.reference",

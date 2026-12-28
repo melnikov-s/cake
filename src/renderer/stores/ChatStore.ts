@@ -41,6 +41,10 @@ import {
   ScheduledMessageInteractionStore,
   type ScheduledMessageCapabilities,
 } from "./ScheduledMessageInteractionStore";
+import {
+  EphemeralInstructionStore,
+  type EphemeralInstructionCapabilities,
+} from "./EphemeralInstructionStore";
 import type { ScheduleMessageStore } from "./ScheduleMessageStore";
 import { PromptCacheStore } from "./PromptCacheStore";
 import { SharedRunPromptStore } from "./SharedRunPromptStore";
@@ -206,6 +210,7 @@ export interface ChatStoreProps {
   removeQueuedPrompt?(id: string): void;
   withdrawQueuedPrompt?(id: string): Promise<void>;
   scheduledMessages?: ScheduledMessageCapabilities;
+  ephemeralInstructions?: EphemeralInstructionCapabilities;
   scheduleMessage?: ScheduleMessageStore;
   composerVisible?(): boolean;
   /**
@@ -442,6 +447,13 @@ export class ChatStore extends Store<ChatStoreProps> {
   get scheduledMessageInteraction(): ScheduledMessageInteractionStore {
     return createStore(ScheduledMessageInteractionStore, {
       capabilities: this.props.scheduledMessages,
+    });
+  }
+
+  @child
+  get ephemeralInstructions(): EphemeralInstructionStore {
+    return createStore(EphemeralInstructionStore, {
+      capabilities: this.props.ephemeralInstructions,
     });
   }
 
@@ -801,6 +813,11 @@ export class ChatStore extends Store<ChatStoreProps> {
       return {
         message: this.scheduledMessageInteraction.error,
         title: "Could not cancel scheduled message",
+      };
+    if (this.ephemeralInstructions.error)
+      return {
+        message: this.ephemeralInstructions.error,
+        title: "Could not change the skill or instruction",
       };
     return this.props.error?.();
   }

@@ -355,6 +355,49 @@ describe("ChatMemoryStorage", () => {
     }),
   );
 
+  it.effect(
+    "keeps the skills and instructions of a chat, also in a file from before it could",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* directory;
+        const opened = <A, E>(use: (memory: ChatMemoryStorage["Service"]) => Effect.Effect<A, E>) =>
+          Effect.flatMap(ChatMemoryStorage, use).pipe(
+            Effect.provide(makeChatMemoryStorageLive(path)),
+          );
+        const source = {
+          sessionId: "s1",
+          chatId,
+          integration: "pi",
+          startedAt: 1,
+          reason: "first",
+        } as const;
+        yield* opened((memory) =>
+          memory
+            .startSource(source)
+            .pipe(Effect.andThen(memory.save([user("t1", 10, newTopic("main"))]))),
+        );
+        const db = new DatabaseSync(join(path, CHAT_MEMORY_DATABASE));
+        db.exec("DROP TABLE ephemeral_instructions; PRAGMA user_version = 10;");
+        db.close();
+        const item = {
+          id: "00000000-0000-4000-8000-000000000001",
+          kind: "skill",
+          name: "plain",
+          text: "Use plain words.",
+          addedBy: "user",
+          addedAt: 20,
+        } as const;
+        expect(yield* opened((memory) => memory.ephemeralInstructions({ chatId }))).toEqual([]);
+        yield* opened((memory) => memory.changeEphemeralInstructions({ chatId }, () => [item]));
+        expect(yield* opened((memory) => memory.ephemeralInstructions({ chatId }))).toEqual([item]);
+        expect(
+          yield* opened((memory) => memory.ephemeralInstructions({ chatId, sideChatId: "aside" })),
+        ).toEqual([]);
+        expect(yield* opened((memory) => memory.sources({ chatId }))).toEqual([source]);
+        expect(yield* opened((memory) => memory.turns({ chatId }, ["t1"]))).toEqual(["t1"]);
+      }),
+  );
+
   it.effect("stays on the to-do the user opened, but a late reply does not move the chat", () =>
     withMemory((memory) =>
       Effect.gen(function* () {

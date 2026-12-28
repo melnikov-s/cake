@@ -5,8 +5,9 @@ import { queuedPromptText } from "../lib/queued-prompts";
 import { textPreview } from "../lib/text-preview";
 import { IncomingPrompts } from "./queued-prompts";
 import { ComposerCap } from "./ui/composer-cap";
+import { EphemeralInstructionList } from "./ephemeral-instructions";
 import { ScheduledRows } from "./scheduled-prompts";
-import { ClockIcon, InboxIcon } from "./ui/icons";
+import { ClockIcon, InboxIcon, SkillIcon } from "./ui/icons";
 import { InsetDisclosures, type InsetDisclosureSection } from "./ui/inset-disclosures";
 
 /** Messages that wait for the agent. They get their place in the chat when it reads them. */
@@ -56,6 +57,19 @@ export function messageSections(store: ChatStore, compact = false): InsetDisclos
       ),
     });
   }
+  const active = store.ephemeralInstructions;
+  if (active.items.length)
+    sections.push({
+      id: "ephemeral-instructions",
+      label: "Active in this chat",
+      count: active.items.length,
+      restingLabel: active.summary,
+      icon: <SkillIcon />,
+      summary: null,
+      accessibleLabel: active.summary,
+      regionLabel: "Active in this chat",
+      renderContent: () => <EphemeralInstructionList store={active} />,
+    });
   return sections;
 }
 

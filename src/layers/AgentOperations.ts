@@ -39,6 +39,10 @@ import { createProjectSessionOperations } from "../domain/project-sessions/cake-
 import { createGlobalControlOperations } from "../domain/application/cake-global-control-operations";
 import { createAgentControlOperations } from "../domain/subagents/cake-subagent-operations";
 import {
+  createEphemeralInstructionOperations,
+  ephemeralInstructionCommands,
+} from "../domain/cake-chats/ephemeral-instruction-operations";
+import {
   createChatMemoryOperations,
   createSessionMemoryOperations,
   withFiledWork,
@@ -246,6 +250,7 @@ const allowedInDiscussion = new Set([
   "memory.related",
   "sessions.read",
   "sessions.handoffs",
+  ...ephemeralInstructionCommands,
 ]);
 const refusable = (
   operation: CakeOperationDefinition,
@@ -355,6 +360,9 @@ export function coordinatorCakeOperations(
         ? [createProjectTodoRecommendationOperation(options.recommendProjectTodo)]
         : []),
       ...(chatMemory ? createChatMemoryOperations(chatMemory) : []),
+      ...(options.ephemeralInstructions
+        ? createEphemeralInstructionOperations(options.ephemeralInstructions)
+        : []),
       ...(options.cakeChatWorktrees
         ? createCakeChatWorktreeOperations(options.cakeChatWorktrees)
         : []),

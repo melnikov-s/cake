@@ -718,6 +718,15 @@ const cakeBuiltinSlashCommands = [
 
 export const builtinSlashCommands = [...piBuiltinSlashCommands, ...cakeBuiltinSlashCommands];
 
+/** Only a permanent chat keeps temporary instructions. */
+export const instructSlashCommand = Schema.decodeUnknownSync(slashCommandSchema)({
+  name: "instruct",
+  description: "Add a temporary instruction to this chat",
+  argumentHint: "<instruction>",
+  source: "builtin",
+  sourceInfo: cakeBuiltinSourceInfo,
+});
+
 /** The commands Cake itself carries out in a session of an integration with these capabilities. */
 export const integrationBuiltinSlashCommands = (
   capabilities: typeof IntegrationCapabilities.Type = {},
@@ -735,9 +744,12 @@ export const integrationBuiltinSlashCommands = (
 };
 
 /** Commands supported by both global Cake Chat and Project Chat. */
-export const cakeChatBuiltinSlashCommands = builtinSlashCommands.filter((command) =>
-  ["model", "sidechat", "schedule"].includes(command.name),
-);
+export const cakeChatBuiltinSlashCommands = [
+  ...builtinSlashCommands.filter((command) =>
+    ["model", "sidechat", "schedule"].includes(command.name),
+  ),
+  instructSlashCommand,
+];
 
 /** Pi commands Cake can execute before a Pi Session Runtime exists. */
 export const stagedSessionSlashCommands = builtinSlashCommands.filter(
@@ -748,7 +760,8 @@ export function parseBuiltinCommand(text: string): { name: string; args: string 
   const match = /^\/([^\s]+)(?:\s+([\s\S]*))?$/.exec(text.trim());
   if (!match) return undefined;
   const name = match[1]!.toLocaleLowerCase();
-  if (!builtinSlashCommands.some((command) => command.name === name)) return undefined;
+  if (![...builtinSlashCommands, instructSlashCommand].some((command) => command.name === name))
+    return undefined;
   return { name, args: match[2]?.trim() ?? "" };
 }
 

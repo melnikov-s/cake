@@ -73,6 +73,7 @@ export const ChatSource = Schema.Struct({
     "model-changed",
     "cache-expired",
     "context-limit",
+    "instructions-closed",
     "fork",
     "import",
   ]),

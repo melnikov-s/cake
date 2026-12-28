@@ -39,6 +39,8 @@ export interface ConversationComposerStoreProps extends Pick<
   toolPruneSession?(entryId: string): Promise<boolean>;
   compact(sessionId: string, instructions?: string): Promise<void>;
   scheduleMessage?(args: string): Promise<boolean>;
+  /** Adds a temporary instruction. Only permanent chats have them. */
+  addInstruction?(text: string): Promise<void>;
   operations: SessionOperationCoordinatorStore;
   operationOwner: string;
   isDeferredSession?(sessionId: string): boolean;
@@ -199,7 +201,8 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
       name === "toolprune" ||
       name === "model" ||
       name === "name" ||
-      (name === "schedule" && Boolean(this.props.scheduleMessage))
+      (name === "schedule" && Boolean(this.props.scheduleMessage)) ||
+      (name === "instruct" && Boolean(this.props.addInstruction))
     );
   }
 
@@ -349,6 +352,26 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
         return { handled: true, result: false };
       }
     }
+    if (builtin?.name === "instruct" && this.props.addInstruction)
+      return { handled: true, result: await this.addInstruction(builtin.args) };
     return { handled: false };
+  }
+
+  private async addInstruction(text: string) {
+    const sessionId = this.props.sessionId();
+    try {
+      if (this.draftStore.submissionAttachments.length)
+        throw new Error("Remove attachments before using /instruct");
+      if (!text) throw new Error("Usage: /instruct <instruction>");
+      if (!sessionId || this.props.isDeferredSession?.(sessionId))
+        throw new Error("Send a message before using /instruct");
+      await this.props.addInstruction?.(text);
+      if (this.signal.aborted) return false;
+      this.draftStore.setText("");
+      return true;
+    } catch (error) {
+      if (!this.signal.aborted) this.reportError(error);
+      return false;
+    }
   }
 }

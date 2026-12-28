@@ -259,6 +259,8 @@ export const makeRemoteRuntime = (
           ...remote.cakeChats,
           observeCatalog: (input) => ready(remote.cakeChats.observeCatalog(input)),
           observeControls: (input) => ready(remote.cakeChats.observeControls(input)),
+          observeEphemeralInstructions: (input) =>
+            ready(remote.cakeChats.observeEphemeralInstructions(input)),
           observeSideChats: (input) => ready(remote.cakeChats.observeSideChats(input)),
         },
         conversations: {

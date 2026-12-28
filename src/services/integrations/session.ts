@@ -598,6 +598,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
               continueElsewhere: runtime.chatSource.continueElsewhere,
               afterTool: runtime.chatSource.afterTool,
               limitShell: runtime.chatSource.limitShell,
+              skillLoaded: runtime.chatSource.skillLoaded,
             }
           : null),
       });

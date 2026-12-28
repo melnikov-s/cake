@@ -194,6 +194,7 @@ async function setup({
           starts.push("catalog");
           return Stream.never;
         },
+        observeEphemeralInstructions: () => Stream.never,
         observeControls: () => Stream.never,
         observeSideChats: () => Stream.never,
         observeSideChatMetadata: () => Stream.fromQueue(metadata),
