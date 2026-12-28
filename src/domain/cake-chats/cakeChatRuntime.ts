@@ -1063,6 +1063,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                 invocation.name.startsWith("sessions.") &&
                 ![
                   "sessions.send",
+                  "sessions.schedule",
                   "sessions.info",
                   "sessions.open",
                   "sessions.review",

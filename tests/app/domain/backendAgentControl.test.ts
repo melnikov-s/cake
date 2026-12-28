@@ -6545,6 +6545,36 @@ it.effect("a permanent chat sees a selected session with attachments as the wind
   }).pipe(Effect.scoped),
 );
 
+it.effect("Project Chat schedules to a session with task inputs, which stay closed to it", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture();
+    yield* scheduledMessages.initialize().pipe(Effect.provide(f.context));
+    f.protectedSessions.add(target);
+    const chat = projectChatSessionId("/project");
+    const call = yield* chatControl(f, chat);
+    const receipt = yield* call("sessions.schedule", {
+      sessionId: target,
+      text: "Continue the task",
+      delaySeconds: 60,
+    });
+    expect(receipt).toMatchObject({
+      ok: true,
+      target: { sessionId: target },
+      targetTitle: "Same title",
+      scheduledMessage: { sendAt: "1970-01-01T00:01:00.000Z" },
+      status: "scheduled",
+    });
+    expect(f.storedSchedules()).toMatchObject([
+      { targetSessionId: target, createdBySessionId: chat, text: "Continue the task" },
+    ]);
+    for (const command of ["sessions.context", "sessions.pending", "sessions.scheduled"])
+      expect(yield* call(command, { sessionId: target })).toMatchObject({
+        ok: false,
+        error: expect.stringContaining("task inputs"),
+      });
+  }).pipe(Effect.scoped),
+);
+
 it.effect("Project Chat resolves a finished session with no desktop bound to the chat", () =>
   Effect.gen(function* () {
     const f = yield* fixture(true);
