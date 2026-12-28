@@ -18,6 +18,7 @@ const foreignData =
 /** What a field holds, or undefined if it holds none of these IDs. */
 export function agentIdKind(command: string, key: string, parent = ""): AgentIdKind | undefined {
   if (foreignData.test(command)) return undefined;
+  if (key === "ids") return command === "todos.read" ? "todo" : undefined;
   if (key === "id")
     // `todo` is the one that Cake filed new work under.
     return command.startsWith("todos.") || parent === "todo"

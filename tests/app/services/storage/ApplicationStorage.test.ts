@@ -1015,7 +1015,7 @@ describe("ApplicationStorage", () => {
               committed.items,
             );
             assert.ok(storage.todoArchive);
-            assert.equal(yield* storage.todoArchive.get(scope, oldest.id), undefined);
+            assert.deepEqual(yield* storage.todoArchive.get(scope, [oldest.id]), []);
             assert.deepEqual(yield* storage.todoArchive.page(scope, undefined, 0, 1000), {
               total: 962,
               items: saved.items.slice(1, 963),
@@ -1270,7 +1270,7 @@ describe("ApplicationStorage", () => {
           assert.equal(repaired?.deliveryToken, null);
           assert.deepEqual(repaired?.items, []);
           assert.ok(storage.todoArchive);
-          assert.deepEqual(yield* storage.todoArchive.get("/project", id), todos.items[0]);
+          assert.deepEqual(yield* storage.todoArchive.get("/project", [id]), [todos.items[0]]);
           assert.deepEqual(repaired?.pending, []);
           assert.deepEqual(
             JSON.parse(controls.files.get(documentPath) ?? "{}").data.projects[0].todos,
@@ -1340,7 +1340,7 @@ describe("ApplicationStorage", () => {
             const recovered = loaded.state.projects[0]?.todos;
             assert.deepEqual(recovered?.items, expected.items.slice(1));
             assert.ok(storage.todoArchive);
-            assert.deepEqual(yield* storage.todoArchive.get("/project", id), expected.items[0]);
+            assert.deepEqual(yield* storage.todoArchive.get("/project", [id]), [expected.items[0]]);
             assert.equal(recovered?.selectedId, null);
             assert.equal(recovered?.sequence, 2);
             assert.equal(recovered?.deliveryToken, null);
@@ -1561,11 +1561,11 @@ describe("ApplicationStorage", () => {
         );
         const fiber = yield* Effect.forkChild(pending);
         yield* Deferred.await(controls.writeStarted);
-        assert.equal(yield* archive.get(CAKE_CHAT_TODO_SCOPE, item.id), undefined);
+        assert.deepEqual(yield* archive.get(CAKE_CHAT_TODO_SCOPE, [item.id]), []);
         yield* Fiber.interrupt(fiber);
         assert.deepEqual(controls.temporaryFiles(), []);
         assert.equal((yield* storage.load()).source, "missing");
-        assert.equal(yield* archive.get(CAKE_CHAT_TODO_SCOPE, item.id), undefined);
+        assert.deepEqual(yield* archive.get(CAKE_CHAT_TODO_SCOPE, [item.id]), []);
       }),
     ),
   );
@@ -1593,7 +1593,7 @@ describe("ApplicationStorage", () => {
           controls.failRename = true;
           assert.equal((yield* Effect.flip(storage.load()))._tag, "ApplicationWriteError");
           assert.equal(controls.files.get(documentPath), before);
-          assert.equal(yield* archive.get(CAKE_CHAT_TODO_SCOPE, item.id), undefined);
+          assert.deepEqual(yield* archive.get(CAKE_CHAT_TODO_SCOPE, [item.id]), []);
           controls.failRename = false;
           const { state } = yield* storage.load();
           const migrated = controls.files.get(documentPath);
@@ -1608,15 +1608,13 @@ describe("ApplicationStorage", () => {
           controls.failRename = true;
           assert.equal((yield* Effect.flip(save("Aborted")))._tag, "ApplicationWriteError");
           assert.equal(controls.files.get(documentPath), migrated);
-          assert.deepEqual(yield* archive.get(CAKE_CHAT_TODO_SCOPE, item.id), item);
+          assert.deepEqual(yield* archive.get(CAKE_CHAT_TODO_SCOPE, [item.id]), [item]);
           assert.deepEqual((yield* storage.load()).state, state);
           controls.failRename = false;
           yield* save("Committed");
-          assert.deepEqual(yield* archive.get(CAKE_CHAT_TODO_SCOPE, item.id), {
-            ...item,
-            title: "Committed",
-            revision: 2,
-          });
+          assert.deepEqual(yield* archive.get(CAKE_CHAT_TODO_SCOPE, [item.id]), [
+            { ...item, title: "Committed", revision: 2 },
+          ]);
         }),
       );
     },

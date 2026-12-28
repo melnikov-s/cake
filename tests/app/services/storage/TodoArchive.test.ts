@@ -138,8 +138,8 @@ it.effect(
       const { storage, archive } = yield* restart();
       yield* storage.load();
       assert.deepEqual(physicalRows(database), once);
-      assert.deepEqual(yield* archive.get(scope, first.id), first);
-      assert.deepEqual(yield* archive.get(CAKE_CHAT_TODO_SCOPE, first.id), globalItem);
+      assert.deepEqual(yield* archive.get(scope, [first.id]), [first]);
+      assert.deepEqual(yield* archive.get(CAKE_CHAT_TODO_SCOPE, [first.id]), [globalItem]);
     }).pipe(Effect.provide(platform)),
 );
 
@@ -167,9 +167,9 @@ it.effect(
         const save = storage.save(next, { scope, items: [second] });
         if (faults.rename) assert.equal((yield* Effect.flip(save))._tag, "ApplicationWriteError");
         else yield* save;
-        assert.deepEqual(yield* archive.get({ scope, revision }, first.id), first);
-        assert.equal(yield* archive.get(scope, first.id), undefined);
-        assert.deepEqual(yield* archive.get(scope, second.id), faults.rename ? undefined : second);
+        assert.deepEqual(yield* archive.get({ scope, revision }, [first.id]), [first]);
+        assert.deepEqual(yield* archive.get(scope, [first.id]), []);
+        assert.deepEqual(yield* archive.get(scope, [second.id]), faults.rename ? [] : [second]);
         return physicalRows(database);
       });
       faults.rename = true;
@@ -206,7 +206,7 @@ it.effect(
       const edited = { ...first, title: "Updated" };
       const changed = next();
       yield* storage.save(changed, { scope, items: [edited] });
-      assert.deepEqual(yield* archive.get(scope, first.id), edited);
+      assert.deepEqual(yield* archive.get(scope, [first.id]), [edited]);
       assert.deepEqual(events, ["document", "directory", "temporary", "rename", "directory"]);
       const rows = physicalRows(database);
       for (const owner of [{ storage, archive }, yield* restart()]) {
@@ -218,8 +218,8 @@ it.effect(
           "ApplicationWriteError",
         );
         assert.deepEqual(physicalRows(database), rows);
-        assert.deepEqual(yield* owner.archive.get({ scope, revision }, first.id), first);
-        assert.deepEqual(yield* owner.archive.get(scope, first.id), edited);
+        assert.deepEqual(yield* owner.archive.get({ scope, revision }, [first.id]), [first]);
+        assert.deepEqual(yield* owner.archive.get(scope, [first.id]), [edited]);
       }
       faults.directory = false;
       faults.failSyncAfterRename = false;
@@ -227,7 +227,7 @@ it.effect(
       yield* storage.sync();
       assert.deepEqual(events.slice(-2), ["document", "directory"]);
       yield* storage.save(next(), { scope, items: [first] });
-      assert.deepEqual(yield* archive.get(scope, first.id), first);
+      assert.deepEqual(yield* archive.get(scope, [first.id]), [first]);
       assert.deepEqual(physicalRows(database), rows);
     }).pipe(Effect.provide(platform)),
 );
@@ -248,8 +248,8 @@ it.effect(
       const { storage, archive } = yield* restart();
       assert.deepEqual(yield* storage.load(), { state: migrated.state, source: "current" });
       assert.equal(yield* fs.readFileString(document), bytes);
-      assert.deepEqual(yield* archive.get(scope, first.id), first);
-      assert.deepEqual(yield* archive.get(CAKE_CHAT_TODO_SCOPE, first.id), globalItem);
+      assert.deepEqual(yield* archive.get(scope, [first.id]), [first]);
+      assert.deepEqual(yield* archive.get(CAKE_CHAT_TODO_SCOPE, [first.id]), [globalItem]);
       for (const key of [session, "ABCDEF12", "0000abcdef12", alternateReference(session)]) {
         assert.deepEqual(yield* archive.bySession(scope, key), [first]);
       }
@@ -286,7 +286,7 @@ it.effect(
       assert.deepEqual(yield* archive.bySession(scope, session), [first]);
       assert.deepEqual(yield* archive.page(scope, undefined, 0, 1), { items: [first], total: 2 });
       assert.equal(
-        (yield* Effect.flip(archive.get(scope, second.id)))._tag,
+        (yield* Effect.flip(archive.get(scope, [second.id])))._tag,
         "ApplicationDecodeError",
       );
     }).pipe(Effect.provide(platform)),
@@ -345,7 +345,7 @@ it.effect(
       assert.deepEqual((yield* committed.storage.load()).state.projects[0]?.todos?.items, [
         reopened,
       ]);
-      assert.equal(yield* committed.archive.get(scope, first.id), undefined);
+      assert.deepEqual(yield* committed.archive.get(scope, [first.id]), []);
       assert.deepEqual(yield* committed.archive.bySession(scope, session), []);
       // The same DB, but the crash occurred before the atomic JSON replacement.
       yield* fs.writeFileString(document, before);
@@ -370,7 +370,7 @@ it.effect(
       });
       yield* updated.storage.save({ ...state, projects: [] });
       yield* updated.storage.save({ ...state, projects: [project] });
-      assert.equal(yield* updated.archive.get(scope, first.id), undefined);
+      assert.deepEqual(yield* updated.archive.get(scope, [first.id]), []);
       yield* updated.storage.save(next([]), { scope, items: [second] });
       const readded = yield* restart();
       yield* readded.storage.load();
@@ -378,7 +378,7 @@ it.effect(
         items: [second],
         total: 1,
       });
-      assert.deepEqual(yield* readded.archive.get(CAKE_CHAT_TODO_SCOPE, first.id), globalItem);
+      assert.deepEqual(yield* readded.archive.get(CAKE_CHAT_TODO_SCOPE, [first.id]), [globalItem]);
     }).pipe(Effect.provide(platform)),
 );
 
@@ -392,7 +392,7 @@ it.effect(
       const bytes = yield* fs.readFileString(document);
       yield* fs.rename(database, `${database}.backup`);
       assert.equal(
-        (yield* Effect.flip(archive.get(scope, first.id)))._tag,
+        (yield* Effect.flip(archive.get(scope, [first.id])))._tag,
         "ApplicationDecodeError",
       );
       assert.equal(
@@ -432,7 +432,7 @@ it.effect(
           undefined,
         );
         assert.equal(yield* fs.readFileString(document), bytes);
-        assert.deepEqual(yield* archive.get(CAKE_CHAT_TODO_SCOPE, first.id), globalItem);
+        assert.deepEqual(yield* archive.get(CAKE_CHAT_TODO_SCOPE, [first.id]), [globalItem]);
       } finally {
         db.close();
       }

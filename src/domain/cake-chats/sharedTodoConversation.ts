@@ -32,36 +32,51 @@ export const allowedTodoProject = Effect.fn("SharedTodo.allowedProject")(functio
   );
 });
 
-/** Resolve the canonical list, never infer project ownership from a message/title/session link. */
-export const findSharedTodo = Effect.fn("SharedTodo.find")(function* (
+/** Resolve the canonical list, never infer project ownership from a message/title/session link.
+ * Leaves out what the caller cannot read. Reads each list once for all of these IDs. */
+export const findSharedTodos = Effect.fn("SharedTodo.findMany")(function* (
   caller: string,
-  id: string,
+  ids: readonly string[],
   scope?: string,
 ) {
+  const matches = new Map<string, { scope: string; todo: ProjectTodo }>();
+  if (!ids.length) return matches;
   const projects = (yield* ApplicationState).snapshot().projects;
   const requested =
     scope ??
     (caller === CAKE_CHAT_SESSION_ID
       ? undefined
       : projects.find((project) => projectChatSessionId(project.path) === caller)?.path);
-  if (requested === undefined && caller !== CAKE_CHAT_SESSION_ID) return;
-  if (requested !== undefined && !(yield* allowedTodoProject(caller, requested))) return;
+  if (requested === undefined && caller !== CAKE_CHAT_SESSION_ID) return matches;
+  if (requested !== undefined && !(yield* allowedTodoProject(caller, requested))) return matches;
   // Attribution receipts predate this feature and carry a UUID, not a list path. An
   // ambiguous legacy UUID (even in a list the caller cannot read) grants nothing.
-  if ((yield* lookup(CAKE_CHAT_TODO_SCOPE, [id])).length) return;
-  let match: { scope: string; todo: ProjectTodo } | undefined;
-  for (const project of projects) {
-    const [todo] = yield* lookup(project.path, [id]);
-    if (!todo) continue;
-    if (match) return;
-    match = { scope: project.path, todo };
+  const ambiguous = new Set((yield* lookup(CAKE_CHAT_TODO_SCOPE, ids)).map((todo) => todo.id));
+  for (const project of projects)
+    for (const todo of yield* lookup(project.path, ids)) {
+      if (matches.has(todo.id)) ambiguous.add(todo.id);
+      matches.set(todo.id, { scope: project.path, todo });
+    }
+  const allowed = new Map<string, boolean>();
+  for (const [id, match] of matches) {
+    if (!allowed.has(match.scope))
+      allowed.set(match.scope, yield* allowedTodoProject(caller, match.scope));
+    if (
+      ambiguous.has(id) ||
+      (requested !== undefined && requested !== match.scope) ||
+      !allowed.get(match.scope)
+    )
+      matches.delete(id);
   }
-  if (
-    match &&
-    (requested === undefined || requested === match.scope) &&
-    (yield* allowedTodoProject(caller, match.scope))
-  )
-    return match;
+  return matches;
+});
+
+export const findSharedTodo = Effect.fn("SharedTodo.find")(function* (
+  caller: string,
+  id: string,
+  scope?: string,
+) {
+  return (yield* findSharedTodos(caller, [id], scope)).get(id);
 });
 
 const wrapSourceError = (cause: { message: string }) =>

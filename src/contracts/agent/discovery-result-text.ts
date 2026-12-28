@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import { describeWaitsFor } from "../../utils/trigger-text";
 import { AutomationSummary } from "../automations/automation-data";
 import { SessionRoster } from "../project-sessions/session-roster";
@@ -157,6 +157,11 @@ const todos = Schema.Struct({
       ),
     }),
   ),
+});
+const readTodos = Schema.Struct({
+  ...page,
+  items: Schema.Array(Schema.Record(Schema.String, Schema.Json)),
+  failed: Schema.Array(Schema.Struct({ id: Schema.String, error: Schema.String })),
 });
 type TodoRow = (typeof todos.Type)["items"][number];
 /** Few to-dos have these, so a column appears only on a page where at least one does. */
@@ -323,6 +328,33 @@ export function discoveryResultText(command: string, value: JsonValue): string |
           ...columns.map(([, read]) => read(item)),
         ]),
       );
+    }
+    // One to-do stays JSON. Of several, each field is a column if at least one of them has it.
+    case "todos.read": {
+      const result = Option.getOrUndefined(Schema.decodeUnknownOption(readTodos)(value));
+      if (!result) return undefined;
+      const filled = (field: JsonValue | undefined) =>
+        field !== undefined && field !== "" && !(Array.isArray(field) && !field.length);
+      const columns = [
+        ...new Set([
+          ...["id", "revision", "state", "title", "description"],
+          ...result.items.flatMap((item) => Object.keys(item)),
+        ]),
+      ].filter((name) => result.items.some((item) => filled(item[name])));
+      return [
+        heading("IDs", result),
+        ...(result.items.length ? [row(columns)] : []),
+        ...result.items.map((item) =>
+          columns
+            .map((name) => {
+              const field = filled(item[name]) ? item[name] : undefined;
+              return Schema.is(Schema.Boolean)(field) ? cell(field) : valueCell(field);
+            })
+            .join("\t"),
+        ),
+        ...(result.failed.length ? ["Not read:", row(["id", "error"])] : []),
+        ...result.failed.map(({ id, error }) => row([id, error])),
+      ].join("\n");
     }
     case "projects.list": {
       const result = Schema.decodeUnknownSync(projects)(value);

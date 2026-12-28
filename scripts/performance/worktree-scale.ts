@@ -393,7 +393,12 @@ try {
           create: refuse,
           updateMany: refuse,
           list: (input) => runtime.runPromise(todoControls.list(project, input)),
-          read: (id) => runtime.runPromise(todoControls.read(project, id)),
+          read: (ids) =>
+            runtime.runPromise(
+              todoControls.read(ids, (found) =>
+                Effect.succeed(new Map(found.map((id) => [id, project]))),
+              ),
+            ),
           update: (input) => runtime.runPromise(todoControls.update(project, input)),
         }),
         ...createMessageBoardOperations({

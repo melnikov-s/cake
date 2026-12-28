@@ -19,16 +19,16 @@ type ArchiveScope = string | { readonly scope: string; readonly revision: string
 export interface TodoArchive {
   readonly get: (
     scope: ArchiveScope,
-    id: string,
-  ) => Effect.Effect<ProjectTodo | undefined, ApplicationDecodeError>;
+    ids: readonly string[],
+  ) => Effect.Effect<readonly ProjectTodo[], ApplicationDecodeError>;
   readonly bySession: (
     scope: ArchiveScope,
     sessionId: string,
   ) => Effect.Effect<readonly ProjectTodo[], ApplicationDecodeError>;
-  /** The IDs that end with these 8 characters. */
+  /** The IDs that end with one of these, each 8 characters. */
   readonly idsEndingWith: (
     scope: ArchiveScope,
-    suffix: string,
+    suffixes: readonly string[],
   ) => Effect.Effect<readonly string[], ApplicationDecodeError>;
   readonly byTargets: (
     scope: ArchiveScope,
@@ -195,6 +195,8 @@ function reconcileInitialLists(db: DatabaseSync, base: Revisions) {
 
 const visible = "i.list = ? AND i.added <= ? AND (i.retired IS NULL OR i.retired > ?)";
 
+const placeholders = (values: readonly string[]) => values.map(() => "?").join(",");
+
 type Revisions = ReadonlyMap<string, string>;
 
 /** The owning ApplicationStorage serializes stage/publish. Reads capture one committed
@@ -246,7 +248,7 @@ export function makeTodoArchive(
       db
         .prepare(`
       SELECT i.body FROM links l CROSS JOIN items i ON i.row = l.item
-      WHERE l.list = ? AND l.target IN (${keys.map(() => "?").join(",")}) AND ${visible}
+      WHERE l.list = ? AND l.target IN (${placeholders(keys)}) AND ${visible}
       GROUP BY i.row ORDER BY i.position LIMIT ?`)
         .all(list, ...keys, list, generation, generation, limit)
         .map(itemOf),
@@ -254,24 +256,27 @@ export function makeTodoArchive(
   }
 
   const reader: TodoArchive = {
-    get: Effect.fn("TodoArchive.get")((scope: ArchiveScope, id: string) =>
-      read(scope, undefined, (db, list, generation) => {
-        const row = db
-          .prepare(`SELECT i.body FROM items i WHERE i.id = ? AND ${visible}`)
-          .get(id, list, generation, generation);
-        return row && itemOf(row);
-      }),
+    get: Effect.fn("TodoArchive.get")((scope: ArchiveScope, ids: readonly string[]) =>
+      read<readonly ProjectTodo[]>(scope, [], (db, list, generation) =>
+        db
+          .prepare(`SELECT i.body FROM items i WHERE i.id IN (${placeholders(ids)}) AND ${visible}`)
+          .all(...ids, list, generation, generation)
+          .map(itemOf),
+      ),
     ),
     bySession: Effect.fn("TodoArchive.bySession")((scope: ArchiveScope, id: string) =>
       linked(scope, sessionKeys(id), -1),
     ),
-    idsEndingWith: Effect.fn("TodoArchive.idsEndingWith")((scope: ArchiveScope, suffix: string) =>
-      read<readonly string[]>(scope, [], (db, list, generation) =>
-        db
-          .prepare(`SELECT i.id FROM items i WHERE substr(i.id, -8) = ? AND ${visible}`)
-          .all(suffix, list, generation, generation)
-          .map(({ id }) => String(id)),
-      ),
+    idsEndingWith: Effect.fn("TodoArchive.idsEndingWith")(
+      (scope: ArchiveScope, suffixes: readonly string[]) =>
+        read<readonly string[]>(scope, [], (db, list, generation) =>
+          db
+            .prepare(
+              `SELECT i.id FROM items i WHERE substr(i.id, -8) IN (${placeholders(suffixes)}) AND ${visible}`,
+            )
+            .all(...suffixes, list, generation, generation)
+            .map(({ id }) => String(id)),
+        ),
     ),
     byTargets: Effect.fn("TodoArchive.byTargets")(
       (scope: ArchiveScope, keys: readonly string[], limit: number) =>

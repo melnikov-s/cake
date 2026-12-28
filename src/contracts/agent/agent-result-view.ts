@@ -155,7 +155,9 @@ export function agentResultView(command: string, value: JsonValue, input: JsonOb
     case "subagents.follow-up":
       return without(result, ["task"]);
     case "todos.read":
-      return todoRead(result, input);
+      return Array.isArray(result.items)
+        ? { ...result, items: objects(result.items).map((item) => todoRead(item, input)) }
+        : todoRead(result, input);
     case "todos.create":
     case "todos.update":
     case "todos.snooze":

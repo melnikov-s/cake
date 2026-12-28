@@ -11,7 +11,7 @@ import * as artifactWorkflows from "../../../src/domain/artifacts/artifactWorkfl
 import { AgentControlTestLive } from "../helpers/agentControlTestLayer";
 import { makeSubagentStorageTestLayer } from "../helpers/subagentStorageFixture";
 import { it } from "@effect/vitest";
-import { Context, Deferred, Effect, Fiber, Layer, Queue, Stream } from "effect";
+import { Context, Deferred, Effect, Fiber, Layer, Queue, Schema, Stream } from "effect";
 import { describe, expect, vi } from "vitest";
 import { VsCodeServer } from "../../../src/services/vscode/VsCodeServer";
 import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
@@ -29,7 +29,11 @@ import {
   CAKE_CHAT_SESSION_ID,
   cakeChatSideChatSessionId,
 } from "../../../src/contracts/cake-chats/cake-chat-identity";
+import { createProjectTodoOperations } from "../../../src/domain/projects/project-todo-operations";
+import type { JsonObject, JsonValue } from "../../../src/contracts/serialization/json-contract";
 import {
+  emptyProjectTodos,
+  ProjectTodoReadPage,
   PROJECT_TODO_CLOSING_RULE,
   PROJECT_TODO_CREATION_RULE,
 } from "../../../src/contracts/projects/project-todos";
@@ -1039,6 +1043,135 @@ describe("permanent Cake Chat", () => {
       }).pipe(Effect.provide(f.layer));
     },
   );
+
+  it.effect("reads several to-dos in one call, each with the access of a single read", () => {
+    const f = fixture();
+    const todoId = (group: string, index: number) =>
+      `00000000-0000-4000-8000-${group}${String(index).padStart(8, "0")}`;
+    const list = (group: string, ids: readonly string[], description = "") => ({
+      ...emptyProjectTodos(),
+      items: ids.map((id, index) => ({
+        id,
+        title: `${group} ${index}`,
+        description,
+        status: "",
+        state: "open" as const,
+        revision: 0,
+        associations: [],
+      })),
+    });
+    const project = (path: string, todos: ReturnType<typeof list>) => ({
+      path,
+      name: path.slice(1),
+      addedAt: "2026-01-01T00:00:00.000Z",
+      lastOpenedAt: "2026-01-01T00:00:00.000Z",
+      todos,
+    });
+    const own = Array.from({ length: 50 }, (_, index) => todoId("0001", index + 100));
+    // Another project's to-do that ends like the first of these.
+    const twin = todoId("0002", 100);
+    const foreign = todoId("0002", 7);
+    const global = todoId("0003", 9);
+    f.setState({
+      ...defaultApplicationState(),
+      projects: [
+        project("/zombies", list("own", own, "x".repeat(1_000))),
+        project("/other", list("other", [twin, foreign])),
+      ],
+      cakeChatTodos: list("global", [global]),
+    });
+    const agentOf = Effect.fn(function* (sessionId: string) {
+      const { runtime } = yield* acquireOptions({
+        configuration: {
+          ...configuration,
+          location: yield* chatLocations.resolve(location, sessionId),
+        },
+        target: { sessionId },
+        newSession: false,
+      });
+      const { projectTodos, sessionReferences } = runtime;
+      if (!projectTodos || !sessionReferences) throw new Error("Expected to-do controls");
+      const registry = new CakeOperationRegistry(
+        createProjectTodoOperations(projectTodos),
+        sessionReferences,
+      );
+      const context = { signal: new AbortController().signal, toolCallId: "read", runtime: {} };
+      return (input: JsonObject) =>
+        Effect.tryPromise(() => registry.invoke({ command: "todos.read", input }, context)).pipe(
+          Effect.map(({ text, json }) => ({ text, page: json })),
+        );
+    });
+    const pageOf = (page: JsonValue) => Schema.decodeUnknownSync(ProjectTodoReadPage)(page);
+    const ids = (page: ProjectTodoReadPage) => page.items.map((item) => item.id);
+    return Effect.gen(function* () {
+      const read = yield* agentOf(chatLocations.projectChatSessionId("/zombies"));
+      const [first = "", second = "", third = ""] = own;
+
+      // Asked order, full and short, and a repeated one only once.
+      const several = yield* read({ ids: [third, second.slice(-8), third.slice(-8)] });
+      expect(ids(pageOf(several.page))).toEqual([third, second]);
+      expect(several.text.split("\n").slice(0, 2)).toEqual([
+        "3 IDs",
+        "id\trevision\tstate\ttitle\tdescription",
+      ]);
+
+      // Each wrong one says why, and the good ones around them stay.
+      const mixed = yield* read({
+        ids: [second, "ffffffff", first.slice(-8), foreign, foreign.slice(-8), global, "?", third],
+      });
+      expect(ids(pageOf(mixed.page))).toEqual([second, third]);
+      const outside = "Unknown to-do in this list";
+      expect(pageOf(mixed.page).failed).toEqual([
+        { id: "ffffffff", error: "Unknown to-do reference: ffffffff" },
+        { id: first.slice(-8), error: expect.stringContaining(`${first}, ${twin}`) },
+        { id: foreign, error: outside },
+        { id: foreign.slice(-8), error: outside },
+        { id: global, error: outside },
+        { id: "?", error: "Unknown to-do reference: ?" },
+      ]);
+      for (const { error } of pageOf(mixed.page).failed) expect(mixed.text).toContain(error);
+      const refusal = (input: JsonObject) =>
+        read(input).pipe(
+          Effect.flip,
+          Effect.map(({ cause }) => String(cause)),
+        );
+      expect(yield* refusal({ id: foreign })).toContain(outside);
+
+      expect(yield* refusal({})).toContain("Pass exactly one of id, ids");
+      expect(yield* refusal({ id: first, ids: [second] })).toContain("Pass exactly one of id, ids");
+      expect(yield* refusal({ id: first, offset: 1 })).toContain("offset only with ids");
+      expect(yield* refusal({ ids: [...own, foreign] })).toContain("50");
+
+      // One to-do keeps its own form.
+      const one = yield* read({ id: second.slice(-8) });
+      expect(JSON.parse(one.text)).toMatchObject({ id: second.slice(-8), title: "own 1" });
+      expect(one.page).toMatchObject({ id: second, sessions: [] });
+
+      // 50 long ones take several answers, which together have all of them in order.
+      const collected: string[] = [];
+      let offset: number | null = 0;
+      let calls = 0;
+      while (offset !== null) {
+        const { text, page } = yield* read({ ids: own, offset });
+        const { nextOffset } = pageOf(page);
+        expect(text.length).toBeLessThanOrEqual(24_000);
+        expect(text.split("\n")[0]).toBe(
+          nextOffset === null ? "50 IDs" : `50 IDs; next=${nextOffset}`,
+        );
+        collected.push(...ids(pageOf(page)));
+        offset = nextOffset;
+        calls++;
+      }
+      expect(collected).toEqual(own);
+      expect(calls).toBe(3);
+
+      // Global Cake Chat reaches its own list and every project's.
+      const readAny = yield* agentOf(CAKE_CHAT_SESSION_ID);
+      const everywhere = yield* readAny({ ids: [foreign, global, second, "ffffffff"] });
+      expect(ids(pageOf(everywhere.page))).toEqual([foreign, global, second]);
+      expect(pageOf(everywhere.page).failed).toHaveLength(1);
+    }).pipe(Effect.provide(f.layer));
+  });
 
   it.effect.each(["project", "global"] as const)(
     "publishes widgets directly with %s permanent-chat authority and staged state",

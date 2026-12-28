@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { ProjectTodo, ProjectTodoCreate } from "../projects/project-todos";
+import { exactlyOne } from "../serialization/exactly-one";
 import { CHAT_TOPIC_TITLE_MAX, ChatSubjectId, ChatTopicId } from "./chat-memory";
 
 /** Agent requests and results for project and permanent chat memory. */
@@ -28,12 +29,6 @@ const roles = Schema.optionalKey(
         "Only messages by these: user, assistant (you), agent (from or to another agent)",
     }),
 );
-const exactlyOne = (...keys: readonly string[]) =>
-  Schema.makeFilter<object>(
-    (input) =>
-      keys.filter((key) => key in input).length === 1 || `Pass exactly one of ${keys.join(", ")}`,
-  );
-
 const project = Schema.optionalKey(
   Schema.NonEmptyString.annotate({
     description:

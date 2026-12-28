@@ -175,7 +175,8 @@ describe("core coordinator calling reference", () => {
   it("exposes complete common to-do editing and generated association shapes", () => {
     expect(line("todos.list")).toContain('state?:"open"|"done"');
     expect(line("todos.list")).toContain("query?");
-    expect(line("todos.read")).toBe("todos.read {id}");
+    expect(line("todos.read")).toBe("todos.read {id?, ids?}");
+    expect(reference).toContain("Read several to-dos with one call: ids takes up to 50.");
     expect(line("todos.create")).toContain('{kind:"session", sessionId, title}');
     for (const key of [
       "id",

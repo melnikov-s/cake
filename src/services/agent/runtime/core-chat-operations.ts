@@ -22,7 +22,8 @@ export function coreChatOperations(operations: CakeOperationRegistry): string {
   if (add("sessions.fork", ["resultDelivery", "todoId"]))
     lines.push("Fork: include unfinished-exchange specifics in initialPrompt.");
   add("todos.list", ["state", "query", "limit", "offset"]);
-  add("todos.read");
+  if (add("todos.read", ["id", "ids"]))
+    lines.push("Read several to-dos with one call: ids takes up to 50.");
   add("todos.create", ["associations"], ["associations"]);
   if (
     add("todos.update", [

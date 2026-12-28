@@ -19,6 +19,7 @@ Read current state and supply expectedRevision; preserve explicit user decisions
 state:done on already-done is a state no-op; other edits may still commit when automatic completion was the only intervening change. The receipt note explains; other changes still conflict.
 For reconciliation make one todos.list {state:"open",view:"reconciliation"}, joining session IDs/effective resolved facts (null with reason when unknown), then atomic update-many batches of at most 50.
 Any batch conflict commits nothing and names identity/current revision. Receipts follow input order, with new revisions, open attention and unexpected changes. detail:true opts into content; read gives exact detail.
+todos.read {ids:[…]} reads up to 50 to-dos with one call, in that order; use it instead of a call for each. An ID it cannot read is listed with the reason and does not affect the others. If the first line ends with next=N, call again with the same ids and offset:N for the rest.
 todos.read shows on each session link whether that session is resolved; you can pass the list back in associations as it is. detail:true adds dates, automatic response refs and completion bookkeeping. A result without needsAttention has no request.
 Lists and title searches default to open, including attention and snoozed. Request state:"done" or category:"done" for the archive, state:"all" for open followed by archived. Read any item by ID. Totals and offsets reflect the selected filters. Pages default to 20 and return up to 1,000 results. Use nextOffset to continue.
 

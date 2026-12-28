@@ -244,7 +244,7 @@ describe("to-do results", () => {
             nextOffset: 2,
           };
         },
-        read: async () => ({ ...item, sessions }),
+        read: async (ids) => ids.map((id) => ({ id, todo: { ...item, sessions } })),
         create: async () => item,
         update: async (input) => {
           updates.push(input);
@@ -300,6 +300,55 @@ describe("to-do results", () => {
       associations: [{ ...link, resolved: null }],
       sessions: [{ sessionId: other, resolved: true }],
     });
+  });
+
+  it("names the fields of several to-dos once, and leaves out the ones that none has", async () => {
+    const plain = { ...base, id: other, title: "Tab\there", description: "", associations: [] };
+    const registry = new CakeOperationRegistry(
+      createProjectTodoOperations({
+        select: async (input) => input,
+        list: async () => ({ items: [], total: 0, offset: 0, nextOffset: null }),
+        read: async () => [
+          { id: other, todo: { ...plain, createdAt: "2026-01-01T00:00:00.000Z", sessions: [] } },
+          { id: "ffffffff", error: "Unknown to-do reference: ffffffff" },
+          {
+            id,
+            todo: {
+              ...base,
+              remainingWork: "Ship it",
+              associations: [link],
+              sessions: [{ sessionId: session, resolved: false }],
+            },
+          },
+        ],
+        create: async () => base,
+        update: async () => base,
+        updateMany: async () => [],
+      }),
+    );
+    const ids = [other, "ffffffff", id];
+    const { text, json } = await invoke(registry, "todos.read", { ids });
+    expect(text).toBe(
+      [
+        "3 IDs",
+        "id\trevision\tstate\ttitle\tdescription\tassociations\tremainingWork",
+        `${other}\t3\topen\t"Tab\\there"\t-\t-\t-`,
+        `${id}\t3\topen\t${base.title}\t${base.description}\t${JSON.stringify([{ ...link, resolved: false }])}\tShip it`,
+        "Not read:",
+        "id\terror",
+        "ffffffff\tUnknown to-do reference: ffffffff",
+      ].join("\n"),
+    );
+    expect(json).toMatchObject({
+      items: [{ id: other }, { id, deepLink: `cake://todo/${id}` }],
+      failed: [{ id: "ffffffff" }],
+      total: 3,
+      offset: 0,
+      nextOffset: null,
+    });
+    const detailed = await invoke(registry, "todos.read", { ids, detail: true });
+    expect(detailed.text).toContain("createdAt");
+    expect(detailed.json).toEqual(json);
   });
 
   const asked = { attentionReason: "Review it", attentionRequestId: "request-1" };
@@ -368,7 +417,7 @@ describe("to-do results", () => {
       createProjectTodoOperations({
         select: async (input) => input,
         list: async () => ({ items: [], total: 0, offset: 0, nextOffset: null }),
-        read: async () => ({ ...base, sessions: [] }),
+        read: async () => [],
         create: async () => base,
         update: async () => {
           throw new Error("Revision conflict: current revision is 5");

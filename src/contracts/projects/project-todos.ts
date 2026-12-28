@@ -4,6 +4,7 @@ import { SubagentReference, parseSubagentLink } from "../subagents/subagent-refe
 import { shortenIds } from "../agent/agent-ids";
 import { toJsonValue } from "../../utils/to-json-value";
 import { AgentListInput } from "../agent/agent-list-data";
+import { exactlyOne } from "../serialization/exactly-one";
 import { MessageReference, parseSessionLink } from "../conversations/message-reference";
 import { parseSourceLocation } from "../../utils/source-location";
 import { CAKE_CHAT_SESSION_ID } from "../cake-chats/cake-chat-identity";
@@ -492,6 +493,33 @@ export const ProjectTodoDetail = Schema.Struct({
   sessions: Schema.Array(ProjectTodoWorkSession),
 });
 export interface ProjectTodoDetail extends Schema.Schema.Type<typeof ProjectTodoDetail> {}
+const TODO_BATCH_LIMIT = 50;
+export const ProjectTodoReadInput = Schema.Struct({
+  id: Schema.optionalKey(identity),
+  // Not `identity`: a wrong ID must fail alone, not the whole call.
+  ids: Schema.optionalKey(
+    Schema.Array(Schema.String).check(Schema.isMinLength(1), Schema.isMaxLength(TODO_BATCH_LIMIT)),
+  ),
+  offset: Schema.optionalKey(revision.annotate({ description: "With ids: nextOffset" })),
+  detail: Schema.optionalKey(Schema.Boolean),
+}).check(
+  exactlyOne("id", "ids"),
+  Schema.makeFilter((input) => input.offset === undefined || Boolean(input.ids), {
+    expected: "offset only with ids",
+  }),
+);
+/** One to-do that was asked for, or why it cannot be read. `id` is the ID as it was asked. */
+export type ProjectTodoReadOutcome =
+  | { readonly id: string; readonly todo: ProjectTodoDetail }
+  | { readonly id: string; readonly error: string };
+export const ProjectTodoReadPage = Schema.Struct({
+  items: Schema.Array(ProjectTodoDetail),
+  failed: Schema.Array(Schema.Struct({ id: Schema.String, error: Schema.String })),
+  total: revision,
+  offset: revision,
+  nextOffset: Schema.NullOr(revision),
+});
+export interface ProjectTodoReadPage extends Schema.Schema.Type<typeof ProjectTodoReadPage> {}
 const uniqueTodos = Schema.makeFilter(
   (items: readonly { readonly id: string }[]) =>
     new Set(items.map((item) => item.id)).size === items.length,
@@ -499,7 +527,7 @@ const uniqueTodos = Schema.makeFilter(
 );
 export const ProjectTodoUpdates = Schema.Array(ProjectTodoUpdate).check(
   Schema.isMinLength(1),
-  Schema.isMaxLength(50),
+  Schema.isMaxLength(TODO_BATCH_LIMIT),
   uniqueTodos,
 );
 const associationsInput = { associations: Schema.optionalKey(ProjectTodoAssociationsInput) };
@@ -514,7 +542,7 @@ export const ProjectTodoUpdateInput = Schema.Struct({
 });
 export const ProjectTodoUpdatesInput = Schema.Array(ProjectTodoUpdateInput).check(
   Schema.isMinLength(1),
-  Schema.isMaxLength(50),
+  Schema.isMaxLength(TODO_BATCH_LIMIT),
   uniqueTodos,
 );
 export const ProjectTodoReceipt = Schema.Struct({
@@ -535,7 +563,7 @@ export const ProjectTodoReceipt = Schema.Struct({
 export interface ProjectTodoControl {
   select(input: ProjectTodoSelection, signal: AbortSignal): Promise<ProjectTodoSelection>;
   list(input: ProjectTodoListInput, signal: AbortSignal): Promise<ProjectTodoList>;
-  read(id: string, signal: AbortSignal): Promise<ProjectTodoDetail>;
+  read(ids: readonly string[], signal: AbortSignal): Promise<readonly ProjectTodoReadOutcome[]>;
   create(input: ProjectTodoCreate, signal: AbortSignal): Promise<ProjectTodo>;
   update(input: ProjectTodoUpdate, signal: AbortSignal): Promise<ProjectTodo>;
   updateMany(
@@ -615,7 +643,7 @@ export function projectTodoGuidance(chat: TodoChat): readonly string[] {
     PROJECT_TODO_DESCRIPTION_GUIDANCE,
     PROJECT_TODO_ATTENTION_GUIDANCE,
     "Open: Needs attention, Ready to Merge, Active, Snoozed. Snooze only hides; never pauses/wakes work. Restore reopens session-linked Done, except Human Done.",
-    "todos.list defaults to open, including searches. Request state=done for the archive or state=all for both. Use todos.read by ID; edit with expectedRevision. Preserve user decisions and required associations (replaced as a whole). Link exact findings originals. No extra guide reads needed.",
+    "todos.list defaults to open, including searches. Request state=done for the archive or state=all for both. Use todos.read by ID, with ids for several in one call; edit with expectedRevision. Preserve user decisions and required associations (replaced as a whole). Link exact findings originals. No extra guide reads needed.",
     ...(chat === "Project Chat"
       ? [
           'My Sessions stay user-controlled. For session links beyond this preview use todos.list with view:"reconciliation"; pass nextOffset as offset.',

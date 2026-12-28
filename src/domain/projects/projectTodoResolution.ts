@@ -30,11 +30,12 @@ import * as todos from "./projectTodos";
  * checkout has been retired. Never acquire a runtime or inspect a transcript/catalog.
  * Children inherit their root's resolution, not their own transcript namespace.
  * A Project list counts only its own Project's families; global Cake Chat's list spans projects.
+ * Items of several lists can share one snapshot, so each names its own list.
  */
 const joinReferences = Effect.fn("ProjectTodos.joinResolution")(
   function* <A>(
-    scope: string,
     items: readonly A[],
+    scopeOf: (item: A) => string,
     workReferences: (item: A) => readonly string[],
   ) {
     if (!items.some((item) => workReferences(item).length))
@@ -76,6 +77,7 @@ const joinReferences = Effect.fn("ProjectTodos.joinResolution")(
           item,
           sessions: workReferences(item)
             .map((reference) => {
+              const scope = scopeOf(item);
               if (sideChats.has(reference)) {
                 const discussion = sideChats.get(reference);
                 return discussion &&
@@ -123,7 +125,33 @@ const joinReferences = Effect.fn("ProjectTodos.joinResolution")(
 );
 
 export const join = (scope: string, items: readonly ProjectTodo[]) =>
-  joinReferences(scope, items, projectTodoSessionIds);
+  joinReferences(items, () => scope, projectTodoSessionIds);
+
+/** `join` for items of several lists. */
+export const joinLists = <A extends { readonly scope: string; readonly item: ProjectTodo }>(
+  items: readonly A[],
+) =>
+  joinReferences(
+    items,
+    ({ scope }) => scope,
+    ({ item }) => projectTodoSessionIds(item),
+  );
+
+type Joined = {
+  readonly item: ProjectTodo;
+  readonly sessions: readonly { readonly resolved: boolean | null }[];
+};
+const closes = ({ item, sessions }: Joined) =>
+  item.state === "open" &&
+  !projectTodoCompletionHeld(item) &&
+  sessions.length > 0 &&
+  sessions.every((session) => session.resolved === true);
+const reopens = ({ item, sessions }: Joined) =>
+  item.state === "done" &&
+  (item.completion?.by === "sessions" || item.completion?.by === "agent") &&
+  sessions.some((session) => session.resolved === false);
+/** Whether `completeLinked` would change this item, apart from a restore that still waits. */
+export const isStale = (joined: Joined) => closes(joined) || reopens(joined);
 
 /** A v11 restore may have committed without either a notification or a recovery ID.
  * Check the old list's compact references once at startup. Only hydrate confirmed
@@ -138,7 +166,11 @@ export const checkUpgradeRestores = Effect.fn("ProjectTodos.checkUpgradeRestores
     const value = yield* todos.list(scope);
     const checks = value.upgradeChecks?.slice(start, start + limit) ?? [];
     const slots = Math.min(50, PROJECT_TODO_OPEN_LIMIT - value.items.length);
-    const joined = yield* joinReferences(scope, checks, (item) => item.sessionIds);
+    const joined = yield* joinReferences(
+      checks,
+      () => scope,
+      (item) => item.sessionIds,
+    );
     return { joined, slots };
   });
   yield* todoLifecycle.reconcile(read, ({ joined, slots }) => {
@@ -203,24 +235,11 @@ export const completeLinked = Effect.fn("ProjectTodos.completeLinked")(function*
     Effect.gen(function* () {
       yield* todos.completeResolved(
         scope,
-        joined
-          .filter(
-            ({ item, sessions }) =>
-              item.state === "open" &&
-              !projectTodoCompletionHeld(item) &&
-              sessions.length > 0 &&
-              sessions.every((session) => session.resolved === true),
-          )
-          .map(({ item }) => item),
+        joined.filter(closes).map(({ item }) => item),
       );
       yield* todos.reopenRestored(
         scope,
-        joined
-          .filter(
-            ({ item, sessions }) =>
-              item.state === "done" && sessions.some((session) => session.resolved === false),
-          )
-          .map(({ item }) => item),
+        joined.filter(reopens).map(({ item }) => item),
         checked,
       );
     }),

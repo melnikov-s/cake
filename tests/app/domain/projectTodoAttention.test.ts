@@ -335,8 +335,16 @@ it.effect(
           list: async () => {
             throw new Error("Registry list is not used here");
           },
-          read: (id) =>
-            run(todos.read(scope, id).pipe(Effect.map((value) => ({ ...value, sessions: [] })))),
+          read: (ids) =>
+            run(
+              todos
+                .lookup(scope, ids)
+                .pipe(
+                  Effect.map((items) =>
+                    items.map((value) => ({ id: value.id, todo: { ...value, sessions: [] } })),
+                  ),
+                ),
+            ),
           create: (input) => run(todos.create(scope, input)),
           update: (input) => run(todos.update(scope, input)),
           updateMany: (input) => run(todos.updateMany(scope, input)),

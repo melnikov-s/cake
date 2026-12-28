@@ -474,11 +474,22 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
       });
     return requested;
   });
-  const listOwningTodo = Effect.fn("CakeChats.listOwningTodo")(function* (id: string) {
-    if (globalPermanent && !(yield* projectTodos.lookup(todoScope, [id])).length)
-      return (yield* sharedTodos.findSharedTodo(target.sessionId, id))?.scope ?? todoScope;
-    return yield* scopedTodoList();
+  /** The list to look in for each ID. Only global Cake Chat can reach another list than its own. */
+  const listsOwningTodos = Effect.fn("CakeChats.listsOwningTodos")(function* (
+    ids: readonly string[],
+  ) {
+    const scope = yield* scopedTodoList();
+    const own = globalPermanent
+      ? new Set((yield* projectTodos.lookup(scope, ids)).map((item) => item.id))
+      : new Set(ids);
+    const shared = yield* sharedTodos.findSharedTodos(
+      target.sessionId,
+      ids.filter((id) => !own.has(id)),
+    );
+    return new Map(ids.map((id) => [id, shared.get(id)?.scope ?? scope]));
   });
+  const listOwningTodo = (id: string) =>
+    Effect.map(listsOwningTodos([id]), (lists) => lists.get(id) ?? todoScope);
   const modelPresets = () => cakeModelCatalog(application.snapshot());
   const getRuntimeOptions = () => runtimeOptions;
   const browserRequest = async (
@@ -861,13 +872,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
             ),
             { signal },
           ),
-        read: (id, signal) =>
-          run(
-            listOwningTodo(id).pipe(
-              Effect.flatMap((scope) => projectTodoAssociations.read(scope, id)),
-            ),
-            { signal },
-          ),
+        read: (ids, signal) => run(projectTodoAssociations.read(ids, listsOwningTodos), { signal }),
         create: (input, signal) =>
           run(
             scopedTodoList(input.projectPath).pipe(
@@ -885,7 +890,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
         updateMany: (input, signal) =>
           run(
             Effect.gen(function* () {
-              const scopes = new Set(yield* Effect.forEach(input, ({ id }) => listOwningTodo(id)));
+              const scopes = new Set((yield* listsOwningTodos(input.map(({ id }) => id))).values());
               if (scopes.size !== 1)
                 return yield* new ProjectError({
                   operation: "todoScope",

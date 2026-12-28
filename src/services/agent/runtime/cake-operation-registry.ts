@@ -457,11 +457,12 @@ export class CakeOperationRegistry {
                 "Narrow the query or use pagination or an exact-item read for complete data.",
             }
           : result;
+      // It compares IDs with each other, so it needs the full ones.
+      const view = shorten(agentResultView(command, result, rawInput));
       const text = formatCakeResult(
-        // It compares IDs with each other, so it needs the full ones.
-        shorten(agentResultView(command, result, rawInput)),
+        view,
         operation.truncateResultText === false ? MAX_CAKE_OPERATION_RESULT_BYTES : undefined,
-        discoveryResultText(command, presented),
+        discoveryResultText(command, view),
       );
       completed = true;
       return {

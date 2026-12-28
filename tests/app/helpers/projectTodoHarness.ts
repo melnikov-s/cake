@@ -10,6 +10,7 @@ import { defaultApplicationState } from "../../../src/contracts/application/appl
 import { upsertProject } from "../../../src/domain/application/application";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import * as todos from "../../../src/domain/projects/projectTodos";
+import * as controls from "../../../src/domain/projects/projectTodoAssociations";
 import { ApplicationStorage } from "../../../src/services/storage/ApplicationStorage";
 
 export const fullProjectTodos = (): ProjectTodos => ({
@@ -24,6 +25,18 @@ export const fullProjectTodos = (): ProjectTodos => ({
     associations: [],
   })),
 });
+
+/** What `todos.read` gives a chat that has this one list. */
+export const readTodos = (scope: string, ids: readonly string[]) =>
+  controls.read(ids, (found) => Effect.succeed(new Map(found.map((id) => [id, scope]))));
+export const readTodo = (scope: string, id: string) =>
+  readTodos(scope, [id]).pipe(
+    Effect.flatMap(([outcome]) =>
+      outcome && "todo" in outcome
+        ? Effect.succeed(outcome.todo)
+        : Effect.die(outcome?.error ?? "No outcome"),
+    ),
+  );
 
 /** Seed a pre-constraint saved association layout; ordinary mutation tests must use create. */
 export const seedHistoricalTodo = Effect.fn("Test.seedHistoricalTodo")(function* (

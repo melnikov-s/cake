@@ -20,6 +20,7 @@ import { ProjectSessionConfiguration } from "../../../src/services/project-sessi
 import { upsertProject } from "../../../src/domain/application/application";
 import * as todos from "../../../src/domain/projects/projectTodos";
 import * as controls from "../../../src/domain/projects/projectTodoAssociations";
+import { readTodos } from "../helpers/projectTodoHarness";
 import * as snoozes from "../../../src/domain/projects/projectTodoSnoozes";
 import { createProjectTodoOperations } from "../../../src/domain/projects/project-todo-operations";
 import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
@@ -420,7 +421,7 @@ it.effect(
         createProjectTodoOperations({
           select: (input) => run(todos.mutateUser(project, { _tag: "Select", ...input })),
           list: (input) => run(controls.list(project, input)),
-          read: (id) => run(controls.read(project, id)),
+          read: (ids) => run(readTodos(project, ids)),
           create: (input) => run(controls.create(project, input)),
           update: (input) => run(controls.update(project, input)),
           updateMany: (input) => run(controls.updateMany(project, input)),

@@ -13,7 +13,7 @@ import type {
 } from "../../../src/services/storage/SubagentStorage";
 import { it } from "@effect/vitest";
 import { NodeFileSystem } from "@effect/platform-node-shared";
-import { seedHistoricalTodo } from "../helpers/projectTodoHarness";
+import { readTodo, readTodos, seedHistoricalTodo } from "../helpers/projectTodoHarness";
 import { TestClock } from "effect/testing";
 import * as snoozes from "../../../src/domain/projects/projectTodoSnoozes";
 import { expect } from "vitest";
@@ -273,7 +273,7 @@ it.effect.each(["running", "complete", "error"] as const)(
         ],
       });
       yield* completeLinked(project);
-      expect((yield* controls.read(project, task.id)).sessions).toEqual([]);
+      expect((yield* readTodo(project, task.id)).sessions).toEqual([]);
       expect((yield* todos.read(project, task.id)).state).toBe("open");
       // The completed investigator is evidence, never an unresolvable required Project Session.
       yield* todos.attachExisting(project, task.id, link(a));
@@ -374,7 +374,7 @@ it.effect.each(["create", "update", "done", "read", "list"] as const)(
             .pipe(Effect.flip);
           expect(denied.message).toContain("remaining work");
           task = yield* todos.read(project, task.id);
-        } else if (access === "read") task = yield* controls.read(project, task.id);
+        } else if (access === "read") task = yield* readTodo(project, task.id);
         else {
           yield* controls.list(project, { state: "done" });
           task = yield* todos.read(project, task.id);
@@ -398,7 +398,7 @@ it.effect.each(["create", "update", "done", "read", "list"] as const)(
       expect(f.reads.writes).toBe(writes);
       const completedRevision = task.revision;
       f.resolved.delete(a);
-      const restored = yield* controls.read(project, task.id);
+      const restored = yield* readTodo(project, task.id);
       expect(restored).toMatchObject({ state: "open", revision: completedRevision + 1 });
       expect(restored.completion).toBeUndefined();
       const restoredWrites = f.reads.writes;
@@ -419,7 +419,7 @@ it.effect(
         associations: [link(a)],
       });
       f.resolved.add(a);
-      expect(yield* controls.read(CAKE_CHAT_TODO_SCOPE, item.id)).toMatchObject({
+      expect(yield* readTodo(CAKE_CHAT_TODO_SCOPE, item.id)).toMatchObject({
         state: "done",
         completion: { by: "sessions" },
       });
@@ -484,7 +484,7 @@ it.effect.each([project, CAKE_CHAT_TODO_SCOPE])(
         remainingWork: null,
       });
       yield* completeLinked(scope);
-      expect(yield* controls.read(scope, task.id)).toMatchObject({
+      expect(yield* readTodo(scope, task.id)).toMatchObject({
         state: "open",
         needsAttention: true,
         sessions: [
@@ -533,7 +533,7 @@ it.effect.each(["agent", "user"] as const)(
       });
       expect(task).toMatchObject({ state: "open", needsAttention: true });
       yield* completeLinked(project);
-      expect(yield* controls.read(project, task.id)).toMatchObject({
+      expect(yield* readTodo(project, task.id)).toMatchObject({
         state: "open",
         needsAttention: true,
         sessions: [{ sessionId: a, resolved: true }],
@@ -605,7 +605,7 @@ it.effect.each(["agent", "user"] as const)(
           sessions: [{ sessionId: a, resolved: true }],
         },
       ]);
-      expect(yield* controls.read(project, task.id)).toMatchObject({ state: "open" });
+      expect(yield* readTodo(project, task.id)).toMatchObject({ state: "open" });
       task = yield* todos.read(project, task.id);
       // The next wave ends the hold; the outcome closes once that work resolves.
       yield* todos.attachExisting(project, task.id, link(root));
@@ -872,7 +872,7 @@ it.effect(
         createProjectTodoOperations({
           select: (input) => run(todos.mutateUser(project, { _tag: "Select", ...input })),
           list: (input) => run(controls.list(project, input)),
-          read: (id) => run(controls.read(project, id)),
+          read: (ids) => run(readTodos(project, ids)),
           create: (input) => run(controls.create(project, input)),
           update: (input) => run(controls.update(project, input)),
           updateMany: (input) => run(controls.updateMany(project, input)),
@@ -963,7 +963,7 @@ it.effect(
         ],
       });
       f.resolved.add(root);
-      const detail = yield* controls.read(project, page.items[0]?.id ?? "");
+      const detail = yield* readTodo(project, page.items[0]?.id ?? "");
       expect(detail).toMatchObject({
         description: "PRIVATE_BRIEF",
         status: "PRIVATE_PROGRESS",
@@ -1379,13 +1379,56 @@ it.effect(
       });
       f.resolved.add(a);
       f.resolved.add(root);
-      expect(yield* controls.read(project, item.id)).toMatchObject({
+      expect(yield* readTodo(project, item.id)).toMatchObject({
         id: item.id,
         state: "done",
         revision: 1,
         sessions: [{ sessionId: a, resolved: true }],
       });
       expect((yield* todos.read(project, other.id)).state).toBe("open");
+    }).pipe(Effect.provide(f.layer));
+  },
+);
+
+it.effect(
+  "reading several items takes one session snapshot, and one more only after a repair",
+  () => {
+    const f = fixture();
+    return Effect.gen(function* () {
+      yield* upsertProject(project, "Project");
+      const create = (scope: string, sessionId: string) =>
+        todos.create(scope, { title: "Work", description: "", associations: [link(sessionId)] });
+      const first = yield* create(project, a);
+      const second = yield* create(project, b);
+      const global = yield* create(CAKE_CHAT_TODO_SCOPE, root);
+      const ids = [global.id, second.id, first.id];
+      const read = controls.read(ids, () =>
+        Effect.succeed(
+          new Map([
+            [first.id, project],
+            [second.id, project],
+            [global.id, CAKE_CHAT_TODO_SCOPE],
+          ]),
+        ),
+      );
+      const states = (outcomes: Effect.Success<typeof read>) =>
+        outcomes.map((outcome) => ("todo" in outcome ? outcome.todo.state : outcome.error));
+
+      const before = { ...f.reads };
+      expect(states(yield* read)).toEqual(["open", "open", "open"]);
+      expect(f.reads).toEqual({
+        index: before.index + 1,
+        family: before.family + 1,
+        identities: before.identities + 1,
+        writes: before.writes,
+      });
+
+      // Resolved while Cake did not look: the read closes this item, and only this one.
+      f.resolved.add(a);
+      expect(states(yield* read)).toEqual(["open", "open", "done"]);
+      const repaired = { ...f.reads };
+      expect(states(yield* read)).toEqual(["open", "open", "done"]);
+      expect(f.reads.index).toBe(repaired.index + 1);
     }).pipe(Effect.provide(f.layer));
   },
 );
@@ -1685,8 +1728,16 @@ it.effect(
               })),
             ),
           ),
-        read: (id) =>
-          run(todos.read(project, id).pipe(Effect.map((item) => ({ ...item, sessions: [] })))),
+        read: (ids) =>
+          run(
+            todos
+              .lookup(project, ids)
+              .pipe(
+                Effect.map((items) =>
+                  items.map((item) => ({ id: item.id, todo: { ...item, sessions: [] } })),
+                ),
+              ),
+          ),
         create: (input) => run(todos.create(project, input)),
         update: (input) => run(todos.update(project, input)),
         updateMany: (input) => run(todos.updateMany(project, input)),

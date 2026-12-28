@@ -122,7 +122,7 @@ it("returns the link that opens a to-do, but not on long reconciliation pages", 
     createProjectTodoOperations({
       select: unused,
       list: async () => page,
-      read: async () => ({ ...item, sessions: [] }),
+      read: async () => [{ id: item.id, todo: { ...item, sessions: [] } }],
       create: async () => item,
       update: async () => item,
       updateMany: async () => [item],

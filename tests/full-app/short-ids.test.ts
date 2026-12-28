@@ -170,6 +170,20 @@ it("finds every kind of item by its short ID, and changes nothing if it could me
   // A done to-do leaves the open list for the archive.
   await run("todos.update", { id: "00112233", expectedRevision: 0, state: "done" });
   expect(await same("todos.read", { id: "00112233" }, { id: third })).toContain('"state":"done"');
+  // Of several, a short ID that could mean two fails alone.
+  const several = (await run("todos.read", { ids: ["dd8f790c", "00112233", twins[1]] })).split(
+    "\n",
+  );
+  expect(several.map((line) => line.split("\t")[0])).toEqual([
+    "3 IDs",
+    "id",
+    "00112233",
+    "dd8f790c",
+    "Not read:",
+    "id",
+    "dd8f790c",
+  ]);
+  expect(several.at(-1)).toContain("Ambiguous to-do reference");
 
   const created = await run("sessions.create", {
     title: "Alpha",

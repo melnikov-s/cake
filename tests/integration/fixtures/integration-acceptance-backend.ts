@@ -20,6 +20,7 @@ import * as todos from "../../../src/domain/projects/projectTodos";
 import {
   CAKE_CHAT_TODO_SCOPE,
   type ProjectTodoDetail,
+  type ProjectTodoReadOutcome,
 } from "../../../src/contracts/projects/project-todos";
 import { acquireOptions as chatOptions } from "../../../src/domain/cake-chats/cakeChatRuntime";
 import {
@@ -227,7 +228,12 @@ const checkMySessions = Effect.fn("fixture.checkMySessions")(function* () {
     [later.items[1], directId],
   ] as const) {
     assert.ok(item);
-    const detail: ProjectTodoDetail = yield* Effect.promise(() => control.read(item.id, signal));
+    const outcomes: readonly ProjectTodoReadOutcome[] = yield* Effect.promise(() =>
+      control.read([item.id], signal),
+    );
+    const [outcome] = outcomes;
+    assert.ok(outcome && "todo" in outcome);
+    const detail: ProjectTodoDetail = outcome.todo;
     assert.deepEqual(detail.associations, [{ kind: "session", sessionId: id, title: item.title }]);
     assert.deepEqual(detail.sessions, [{ sessionId: id, resolved: false }]);
     const handle = yield* (yield* CakeSessionRuntimes).acquire(

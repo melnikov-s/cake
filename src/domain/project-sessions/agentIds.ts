@@ -1,4 +1,4 @@
-import { Effect, Option } from "effect";
+import { Effect, Option, Schema } from "effect";
 import {
   isShortLink,
   shortIdsIn,
@@ -8,6 +8,7 @@ import {
 import { parseCakeLink, todoLink } from "../../contracts/conversations/cake-link";
 import { sessionLink } from "../../contracts/conversations/message-reference";
 import { ProjectSessionError } from "../../contracts/project-sessions/project-session-data";
+import { ProjectTodo } from "../../contracts/projects/project-todos";
 import { isShortId, resolveShortId } from "../../contracts/project-sessions/session-reference";
 import type { JsonObject } from "../../contracts/serialization/json-contract";
 import { subagentLink } from "../../contracts/subagents/subagent-reference";
@@ -45,11 +46,21 @@ const findSubagent = Effect.fn("AgentIds.findSubagent")(function* (
   return yield* only(reference, ids, "subagent");
 });
 
+const isTodoId = Schema.is(ProjectTodo.fields.id);
+const suffixOf = (reference: string) => reference.slice(-8).toLowerCase();
+
 const findTodo = Effect.fn("AgentIds.findTodo")(function* (reference: string) {
-  return yield* only(
-    reference,
-    yield* todoIdsEndingWith(reference.slice(-8).toLowerCase()),
-    "to-do",
+  return yield* only(reference, yield* todoIdsEndingWith([suffixOf(reference)]), "to-do");
+});
+
+/** The to-do that each reference names, or why it names none. Reads each list at most once. */
+export const findTodos = Effect.fn("AgentIds.findTodos")(function* (references: readonly string[]) {
+  const short = references.filter(isShortId);
+  const ids = short.length ? yield* todoIdsEndingWith(short.map(suffixOf)) : [];
+  return references.map((reference) =>
+    isTodoId(reference)
+      ? { ok: true as const, id: reference }
+      : resolveShortId(reference, ids, "to-do"),
   );
 });
 
@@ -101,7 +112,8 @@ const makeLookup = Effect.fn("AgentIds.makeLookup")(function* () {
  * fails if one names nothing, or more than one item. Input without short IDs costs no lookup.
  */
 export const expand = Effect.fn("AgentIds.expand")(function* (command: string, input: JsonObject) {
-  const uses = shortIdsIn(command, input);
+  // `todos.read` looks up its `ids` itself, so that a wrong one does not fail the whole call.
+  const uses = shortIdsIn(command, command === "todos.read" ? { ...input, ids: [] } : input);
   if (!uses.length) return input;
   const { find } = yield* makeLookup();
   const found = yield* Effect.forEach(uses, (use) =>

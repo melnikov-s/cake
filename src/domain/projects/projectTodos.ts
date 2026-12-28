@@ -284,15 +284,10 @@ const archivedItems = Effect.fn("ProjectTodos.archivedItems")(function* (
   ids: readonly string[],
   archive?: TodoArchive,
 ) {
-  const items: ProjectTodo[] = [];
-  if (!archive || !value.archiveRevision || !ids.length) return items;
   const present = new Set(value.items.map((item) => item.id));
-  for (const id of new Set(ids)) {
-    if (present.has(id)) continue;
-    const item = yield* archive.get({ scope, revision: value.archiveRevision }, id).pipe(mapError);
-    if (item) items.push(item);
-  }
-  return items;
+  const missing = [...new Set(ids)].filter((id) => !present.has(id));
+  if (!archive || !value.archiveRevision || !missing.length) return [];
+  return yield* archive.get({ scope, revision: value.archiveRevision }, missing).pipe(mapError);
 });
 
 /** All edits serialize against the existing ApplicationStorage authority; no parallel queue/file.
@@ -493,19 +488,19 @@ export const lookup = Effect.fn("ProjectTodos.lookup")(function* (
   return [...new Set(ids)].flatMap((id) => byId.get(id) ?? []);
 });
 
-/** Open and done to-dos of every list whose ID ends with these 8 characters. */
+/** Open and done to-dos of every list whose ID ends with one of these, each 8 characters. */
 export const todoIdsEndingWith = Effect.fn("ProjectTodos.idsEndingWith")(function* (
-  suffix: string,
+  suffixes: readonly string[],
 ) {
   const { snapshot, todoArchive } = yield* ApplicationState;
   const ids: string[] = [];
   for (const { scope, todos } of todoLists(snapshot())) {
     if (!todos) continue;
-    for (const { id } of todos.items) if (id.endsWith(suffix)) ids.push(id);
+    for (const { id } of todos.items) if (suffixes.includes(id.slice(-8))) ids.push(id);
     if (todoArchive && todos.archiveRevision)
       ids.push(
         ...(yield* todoArchive
-          .idsEndingWith({ scope, revision: todos.archiveRevision }, suffix)
+          .idsEndingWith({ scope, revision: todos.archiveRevision }, suffixes)
           .pipe(mapError)),
       );
   }
@@ -626,9 +621,11 @@ export const prepareRestore = Effect.fn("ProjectTodos.prepareRestore")(function*
   if (durable && application.sync) yield* application.sync().pipe(mapError);
 });
 
+export const UNKNOWN_TODO = "Unknown to-do in this list";
+
 export const read = Effect.fn("ProjectTodos.read")(function* (scope: string, id: string) {
   const [item] = yield* lookup(scope, [id]);
-  if (!item) return yield* error("Unknown to-do in this list");
+  if (!item) return yield* error(UNKNOWN_TODO);
   return item;
 });
 
@@ -672,7 +669,7 @@ export const update = Effect.fn("ProjectTodos.update")(function* (
   user = false,
 ) {
   const [item] = yield* updateMany(scope, [request], user);
-  if (!item) return yield* error("Unknown to-do in this list");
+  if (!item) return yield* error(UNKNOWN_TODO);
   return item;
 });
 
@@ -690,7 +687,7 @@ export const updateMany = Effect.fn("ProjectTodos.updateMany")(function* (
       let result = value;
       for (const input of inputs) {
         const item = result.items.find((item) => item.id === input.id);
-        if (!item) return yield* error("Unknown to-do in this list");
+        if (!item) return yield* error(UNKNOWN_TODO);
         // Only a redundant done is special: a redundant open still commits a revision, so an
         // explicit "keep open" beats a racing automatic completion.
         const alreadyDone = input.state === "done" && item.state === "done";
@@ -1196,7 +1193,7 @@ export const mutateUser = Effect.fn("ProjectTodos.mutateUser")(function* (
     yield* change(scope, [input.id], (value, _state, _archive, stageDeletion) =>
       Effect.gen(function* () {
         const item = value.items.find(({ id }) => id === input.id);
-        if (!item) return yield* error("Unknown to-do in this list");
+        if (!item) return yield* error(UNKNOWN_TODO);
         if (item.revision !== input.expectedRevision) return yield* conflict(item, input);
         stageDeletion({
           scope,
@@ -1257,7 +1254,7 @@ export const mutateUser = Effect.fn("ProjectTodos.mutateUser")(function* (
     yield* change(scope, [input.id], (value, current) =>
       Effect.gen(function* () {
         const item = value.items.find((candidate) => candidate.id === input.id);
-        if (!item) return yield* error("Unknown to-do in this list");
+        if (!item) return yield* error(UNKNOWN_TODO);
         if (item.revision !== input.expectedRevision) return yield* conflict(item, input);
         const projectLabels =
           current.projects.find((project) => project.path === scope)?.workflow?.labels ?? [];

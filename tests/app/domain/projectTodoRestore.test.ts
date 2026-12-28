@@ -236,9 +236,9 @@ const fixture = Effect.fn("Restore.fixture")(function* (
           ...application,
           todoArchive: {
             ...archive,
-            get: (scope, id) => {
-              reads.push(id);
-              return archive.get(scope, id);
+            get: (scope, ids) => {
+              reads.push(...ids);
+              return archive.get(scope, ids);
             },
             page: (...args) => {
               reads.push("page");

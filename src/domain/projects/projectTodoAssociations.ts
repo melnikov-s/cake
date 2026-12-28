@@ -13,6 +13,7 @@ import {
   projectTodoCategory,
   isCakeChatTodoScope,
   type ProjectTodoAssociation,
+  type ProjectTodoReadOutcome,
 } from "../../contracts/projects/project-todos";
 import { ProjectError } from "../../contracts/projects/project-error";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
@@ -27,7 +28,7 @@ import * as agentIds from "../project-sessions/agentIds";
 import * as sessionReferences from "../project-sessions/sessionReferences";
 import * as messageReferences from "../conversations/messageReferences";
 import * as todos from "./projectTodos";
-import { join, completeLinked } from "./projectTodoResolution";
+import { completeLinked, isStale, join, joinLists } from "./projectTodoResolution";
 
 const asError = <A, E, R>(operation: Effect.Effect<A, E, R>) =>
   operation.pipe(
@@ -227,12 +228,41 @@ export const list = Effect.fn("ProjectTodos.listForAgent")(function* (
   };
 });
 
-export const read = Effect.fn("ProjectTodos.readForAgent")(function* (scope: string, id: string) {
-  yield* todos.read(scope, id);
-  yield* completeLinked(scope, new Set([id]));
-  const item = yield* todos.read(scope, id);
-  const [joined] = yield* join(scope, [item]);
-  return { ...item, sessions: joined?.sessions ?? [] };
+/** Each to-do that an agent asked for, in that order, or why it cannot have it. `listsOf` gives
+ * the list to look in for each ID, which is where the caller's access is decided. One session
+ * snapshot serves all of them, unless an item needs repair first. */
+export const read = Effect.fn("ProjectTodos.readForAgent")(function* <E, R>(
+  references: readonly string[],
+  listsOf: (ids: readonly string[]) => Effect.Effect<ReadonlyMap<string, string>, E, R>,
+) {
+  const found = yield* agentIds.findTodos(references).pipe(asError);
+  const lists = new Map<string, string[]>();
+  for (const [id, scope] of yield* listsOf(found.flatMap((item) => (item.ok ? [item.id] : []))))
+    lists.set(scope, [...(lists.get(scope) ?? []), id]);
+  const load = Effect.gen(function* () {
+    const items = yield* Effect.forEach(lists, ([scope, ids]) =>
+      Effect.map(todos.lookup(scope, ids), (list) => list.map((item) => ({ scope, item }))),
+    );
+    return (yield* joinLists(items.flat())).map(({ item, sessions }) => ({ ...item, sessions }));
+  });
+  let joined = yield* load;
+  const stale = new Map<string, Set<string>>();
+  for (const { scope, item, sessions } of joined) {
+    const waits = (yield* todos.list(scope)).pendingReopens?.includes(item.id);
+    if (waits || isStale({ item, sessions }))
+      stale.set(scope, (stale.get(scope) ?? new Set()).add(item.id));
+  }
+  if (stale.size) {
+    for (const [scope, ids] of stale) yield* completeLinked(scope, ids);
+    joined = yield* load;
+  }
+  const byId = new Map(joined.map(({ item, sessions }) => [item.id, { ...item, sessions }]));
+  return references.map((id, index): ProjectTodoReadOutcome => {
+    const match = found[index];
+    if (match && !match.ok) return { id, error: match.error };
+    const todo = match && byId.get(match.id);
+    return todo ? { id, todo } : { id, error: todos.UNKNOWN_TODO };
+  });
 });
 
 export const updateMany = Effect.fn("ProjectTodos.updateManyWithAssociations")(function* (
