@@ -511,7 +511,8 @@ describe("Workspace Sessions navigation workflow", () => {
           sessions.find((session) => session.sessionId === id)!.modifiedAt,
         );
       } else {
-        expect(row(id).querySelector("time")?.textContent).toBe("Working");
+        const status = row(id).querySelector('[data-slot="session-wait"], time');
+        expect(status?.textContent).toBe(id === "waiting" ? "Waiting on you" : "Working");
       }
     }
   });
