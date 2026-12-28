@@ -5,7 +5,6 @@ import {
   ProjectTodo,
   ProjectTodoCreate,
   ProjectTodoListInput,
-  ProjectTodoRecommendation,
   ProjectTodoUserMutation,
   ProjectTodos,
 } from "../../contracts/projects/project-todos";
@@ -104,9 +103,20 @@ export const ProjectTodoRpc = RpcGroup.make(
   Rpc.make("projectTodos.discussRecommendation", {
     payload: Schema.Struct({
       scope: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096)),
-      expected: ProjectTodoRecommendation,
+      id: ProjectTodo.fields.id,
     }),
     success: Schema.NullOr(Schema.Struct({ turnId: Schema.String })),
+    error: ProjectError,
+  }),
+  Rpc.make("projectTodos.answerRecommendation", {
+    payload: Schema.Struct({
+      scope,
+      id: ProjectTodo.fields.id,
+      choice: Schema.Literals(["skip", "keep"]),
+      /** How often the to-do was skipped before, as the window showed it. */
+      skips: pageIndex,
+    }),
+    success: Schema.Void,
     error: ProjectError,
   }),
   Rpc.make("projectTodos.activateAttention", {

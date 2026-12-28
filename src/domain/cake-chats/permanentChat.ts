@@ -825,11 +825,25 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     const pending = main ? yield* memory.pendingNotes(chatId) : [];
     const latest = yield* guidance;
     const changed = current && changedGuidance(current.told, latest);
+    // The agent can do without it, so it never keeps a message from being sent.
+    const recommended = yield* Effect.tryPromise(
+      async (signal) => main && (await runtime.recommendedTodo?.(signal)),
+    ).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not read what the composer recommends", cause).pipe(
+          Effect.as(undefined),
+        ),
+      ),
+    );
     return {
       told: changed ? latest : current?.told,
       texts: [
         ...(changed ? [changed] : []),
-        chatSubjectNote(view, yield* clock),
+        chatSubjectNote(
+          view,
+          yield* clock,
+          recommended ? { ...recommended, title: recommended.item.title } : undefined,
+        ),
         ...(pending.length ? [chatNotesText(pending)] : []),
         ...(brokenLinks.size ? [brokenCakeLinksNote([...brokenLinks])] : []),
       ],

@@ -124,22 +124,6 @@ it.effect("starts a session with every open to-do and the last discussed subject
   ),
 );
 
-it.effect("starts a Project Chat's session with its current pick", () =>
-  withChat(
-    Effect.gen(function* () {
-      const pick = (of = scope) =>
-        chatMemory.baselineSubjects(of).pipe(Effect.map(({ currentPick }) => currentPick));
-      const todo = yield* todos.create(project, { title: "Fix toolbar", description: "" });
-      expect(yield* pick()).toBeNull();
-      yield* todos.recommend(project, { id: todo.id, reason: "It unblocks the release." });
-      expect(yield* pick()).toBe(todo.id);
-      yield* todos.update(project, { id: todo.id, expectedRevision: 0, state: "done" });
-      expect(yield* pick()).toBeNull();
-      expect(yield* pick({ chatId: CAKE_CHAT_SESSION_ID })).toBeUndefined();
-    }),
-  ),
-);
-
 it.effect(
   "finds a project's to-do from Cake Chat, but not another list's from a Project Chat",
   () =>

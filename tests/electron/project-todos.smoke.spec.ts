@@ -8,6 +8,7 @@ import { defaultApplicationState } from "../../src/contracts/application/applica
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { openProjectChat, showTodos } from "./fixtures/workspace-navigation";
+import { isRankingRequest } from "./fixtures/fixture-model";
 
 const repository = resolve(import.meta.dirname, "../..");
 type Request = { messages: Array<{ role: string; content: string | object[] | null }> };
@@ -32,6 +33,7 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
     for await (const chunk of request) body += chunk;
     const input = JSON.parse(body) as Request;
     const utility =
+      isRankingRequest(body) ||
       body.includes("Order these open to-dos") ||
       body.includes("Latest update from the new report");
     if (!utility) requests.push(input);

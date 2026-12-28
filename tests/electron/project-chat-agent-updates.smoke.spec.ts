@@ -8,6 +8,7 @@ import { defaultApplicationState } from "../../src/contracts/application/applica
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
 import { installLocalModelHttpGuard } from "./main-harness";
 import { openAgentActivity } from "./fixtures/agent-activity";
+import { isRankingRequest } from "./fixtures/fixture-model";
 
 function reply(response: ServerResponse, content: string | { name: string; arguments: object }) {
   const tool = typeof content !== "string";
@@ -54,6 +55,10 @@ for (const timing of ["next-user", "timer"] as const)
     const server = createServer(async (request, response) => {
       let body = "";
       for await (const part of request) body += part;
+      if (isRankingRequest(body)) {
+        reply(response, "No ranking.");
+        return;
+      }
       const input = JSON.parse(body);
       const summary = /Compaction: (?:compress message|merge lines)/.test(
         JSON.stringify(

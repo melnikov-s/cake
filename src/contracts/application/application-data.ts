@@ -1,6 +1,7 @@
 import { BrowserFavorites, BrowserHomeAddress } from "../browser/browser-preferences";
 import { Effect, Schema } from "effect";
-import { ProjectTodo, ProjectTodoRecommendation, ProjectTodos } from "../projects/project-todos";
+import { ProjectTodo, ProjectTodos } from "../projects/project-todos";
+import { TodoRecommendations } from "../projects/todo-recommendations";
 import { WidgetAttachment } from "../widgets/widget-attachment";
 import { SessionPluginControls } from "./session-plugin-controls";
 import { ThinkingLevel } from "../models/catalog";
@@ -303,7 +304,7 @@ export const ProjectRecord = Schema.Struct({
   mergeManagerSessionId: Schema.optionalKey(nonEmptyBoundedString(256)),
   workflow: Schema.optionalKey(ProjectWorkflow),
   todos: Schema.optionalKey(ProjectTodos),
-  todoRecommendation: Schema.optionalKey(ProjectTodoRecommendation),
+  todoRecommendations: Schema.optionalKey(TodoRecommendations),
 });
 
 const SessionIds = boundedArray(boundedString(256), 10_000).check(Schema.isUnique());

@@ -3,6 +3,8 @@ import { Effect, Layer, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect } from "vitest";
 import * as todos from "../../../src/domain/projects/projectTodos";
+import { answer, recommend } from "../../../src/domain/projects/projectTodoRecommendation";
+import { workLayer } from "../helpers/workLayer";
 import { mutateProjectWorkflow, upsertProject } from "../../../src/domain/application/application";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import {
@@ -71,7 +73,7 @@ it.effect(
 );
 
 it.effect.each(["snoozed", "done"] as const)(
-  "clears a pick when its to-do is %s and never revives it without a new pick",
+  "forgets why a to-do was recommended once it is %s, also after it opens again",
   (transition) => {
     const f = fixture();
     return Effect.gen(function* () {
@@ -80,13 +82,15 @@ it.effect.each(["snoozed", "done"] as const)(
         title: "Verify build",
         description: "Check it.",
       });
-      const pick = { id: item.id, reason: "It unblocks the release." };
-      const application = yield* ApplicationState;
-      const record = () => application.snapshot().projects[0];
-      const original = record()?.todos;
-      yield* todos.recommend(project, pick);
-      expect(record()?.todoRecommendation).toEqual(pick);
-      expect(record()?.todos).toEqual(original);
+      const pick = { id: item.id, reason: "It unblocks the release.", nextStep: "Test it." };
+      const record = Effect.map(ApplicationState, (state) => state.snapshot().projects[0]);
+      yield* recommend(project, { items: [pick] });
+      yield* answer(project, item.id, "skip", 0);
+      const original = yield* record;
+      expect(original?.todoRecommendations).toMatchObject({
+        ranked: [pick],
+        skips: { [item.id]: 1 },
+      });
       const change =
         transition === "snoozed"
           ? { snoozedUntil: "2030-01-01T00:00:00.000Z" }
@@ -96,19 +100,19 @@ it.effect.each(["snoozed", "done"] as const)(
         expectedRevision: item.revision,
         ...change,
       });
-      expect(record()?.todoRecommendation).toBeUndefined();
-      const after = application.snapshot();
-      expect(yield* todos.recommend(project, pick).pipe(Effect.flip)).toMatchObject({
-        message: "Choose an open, non-snoozed to-do in this project",
-      });
-      expect(application.snapshot()).toBe(after);
+      // Snoozing is not an answer to whether to close it, so the skips stay.
+      const forgotten = {
+        ranked: [],
+        skips: transition === "snoozed" ? { [item.id]: 1 } : {},
+      };
+      expect((yield* record)?.todoRecommendations).toMatchObject(forgotten);
       yield* todos.update(project, {
         id: item.id,
         expectedRevision: updated.revision,
         ...(transition === "snoozed" ? { snoozedUntil: null } : { state: "open" }),
       });
-      expect(record()?.todoRecommendation).toBeUndefined();
-    }).pipe(Effect.provide(f.layer));
+      expect((yield* record)?.todoRecommendations).toMatchObject(forgotten);
+    }).pipe(Effect.provide(Layer.merge(f.layer, workLayer())));
   },
 );
 

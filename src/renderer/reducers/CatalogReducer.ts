@@ -1,6 +1,7 @@
 import { applySnapshot, batch, toSnapshot, type Snapshot } from "r-state-tree";
 import { Project } from "../models/Project";
 import type { ProjectRecord } from "../../contracts/application/application-data";
+import { emptyTodoRecommendations } from "../../contracts/projects/todo-recommendations";
 import { SessionSummary } from "../models/SessionSummary";
 import { CakeChatSummary } from "../models/CakeChatSummary";
 import type {
@@ -41,6 +42,7 @@ export function applyProjectCatalogUpdate(model: ProjectCatalog, update: Project
     batch(() => {
       replaceStrings(model.runningProjectPaths, event.runningProjectPaths);
       replaceStrings(model.workingSessionIds, event.workingSessionIds);
+      replaceStrings(model.workingSubagentIds, event.workingSubagentIds);
     });
     return;
   }
@@ -66,10 +68,10 @@ function replaceStrings(target: string[], next: readonly string[]) {
 }
 
 function projectSnapshot(project: ProjectRecord) {
-  // An absent persisted pick clears it on the existing Project model.
+  // Absent optional fields clear those of the existing Project model.
   return {
     ...project,
-    todoRecommendation: project.todoRecommendation,
+    todoRecommendations: project.todoRecommendations ?? emptyTodoRecommendations(),
     mergeManagerSessionId: project.mergeManagerSessionId,
   };
 }

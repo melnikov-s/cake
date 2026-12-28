@@ -1,5 +1,5 @@
 import { convertTopic } from "../../domain/projects/projectChatTopic";
-import { discussRecommendation } from "../../domain/projects/projectTodoRecommendation";
+import { answer, discuss } from "../../domain/projects/projectTodoRecommendation";
 import { activate } from "../../domain/projects/projectTodoAttention";
 import { archivePage, lookup, related, mutateUser } from "../../domain/projects/projectTodos";
 import { complete } from "../../domain/projects/projectTodoUserCompletion";
@@ -19,8 +19,9 @@ export const projectTodoHandlers = ProjectTodoRpc.of({
   "projectTodos.related": ({ scope, keys }) => related(scope, keys),
   "projectTodos.globalProjectPaths": ({ ids }) => globalProjectPaths(ids ?? []),
   "projectTodos.reconcile": ({ scope }) => completeLinked(scope),
-  "projectTodos.discussRecommendation": ({ scope, expected }) =>
-    discussRecommendation(scope, expected),
+  "projectTodos.discussRecommendation": ({ scope, id }) => discuss(scope, id),
+  "projectTodos.answerRecommendation": ({ scope, id, choice, skips }) =>
+    answer(scope, id, choice, skips),
   "projectTodos.activateAttention": ({ scope, id, expectedRevision }) =>
     activate(scope, id, expectedRevision),
   "projectTodos.mutateUser": ({ scope, mutation }) =>

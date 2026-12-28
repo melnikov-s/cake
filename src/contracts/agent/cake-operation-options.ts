@@ -27,7 +27,8 @@ import type { JsonObject, JsonValue } from "../serialization/json-contract";
 import type { MergeQueueControl } from "../worktrees/merge-manager";
 import type { WorktreeLandingControl } from "../worktrees/worktree-agent-control";
 import type { GlobalControlTool } from "./cake-operation-control";
-import type { ProjectTodoControl, ProjectTodoRecommendation } from "../projects/project-todos";
+import type { ProjectTodoControl } from "../projects/project-todos";
+import type { TodoRecommendation, TodoRecommendInput } from "../projects/todo-recommendations";
 import type { ProjectChatInstructionsControl } from "../projects/project-chat-instructions";
 import type {
   ChatMemoryControl,
@@ -211,9 +212,9 @@ export interface CakeOperationOptions extends Partial<CakeArtifactOperationOptio
   projectChatInstructions?: ProjectChatInstructionsControl;
   projectTodos?: ProjectTodoControl;
   recommendProjectTodo?(
-    input: ProjectTodoRecommendation,
+    input: TodoRecommendInput,
     signal: AbortSignal,
-  ): Promise<ProjectTodoRecommendation>;
+  ): Promise<TodoRecommendation | null>;
   /** Permanent chats on ordinary sessions only. */
   chatMemory?: ChatMemoryControl;
   sessionMemory?: SessionMemoryControl;

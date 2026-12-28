@@ -567,7 +567,9 @@ it.each(["initial load", "snapshot hydration"] as const)(
     );
     expect(screen.queryByRole("complementary", { name: "Workspace" })).toBeNull();
     await openTodos(f.user);
-    expect(screen.getByText("Existing commitment")).toBeTruthy();
+    // The composer recommends it too.
+    const workspace = within(screen.getByRole("complementary", { name: "Workspace" }));
+    expect(workspace.getByText("Existing commitment")).toBeTruthy();
   },
 );
 

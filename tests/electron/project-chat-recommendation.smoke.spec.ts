@@ -6,6 +6,8 @@ import { expect, test } from "@playwright/test";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { emptyProjectTodos, type ProjectTodo } from "../../src/contracts/projects/project-todos";
+import { shortId } from "../../src/contracts/project-sessions/session-reference";
+import { isRankingRequest } from "./fixtures/fixture-model";
 import { installLocalModelHttpGuard } from "./main-harness";
 
 const repository = resolve(import.meta.dirname, "../..");
@@ -27,9 +29,22 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
     revision: 0,
     associations: [],
   };
-  const pick = { id: todo.id, reason: "A clean build unblocks the release." };
+  // Added later, so without a ranking it comes second.
+  const other: ProjectTodo = {
+    ...todo,
+    id: "00000000-0000-4000-8000-000000000012",
+    title: "Write the changelog",
+    description: "",
+    createdAt: "2026-12-01T12:00:00.000Z",
+  };
+  const pick = {
+    id: todo.id,
+    reason: "A clean build unblocks the release.",
+    nextStep: "Test the package.",
+  };
   const prompt = "What should we do next?";
   const requests: string[] = [];
+  let rankings = 0;
   const finishPlanning = Promise.withResolvers<void>();
   const planningNotes = Array.from(
     { length: 22 },
@@ -47,6 +62,11 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
   const server = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
+    if (isRankingRequest(body)) {
+      // Never answered: neither the chat nor the recommendation waits for it.
+      rankings++;
+      return;
+    }
     const summary = /Compaction: (?:compress message|merge lines)/.test(body);
     if (!summary) requests.push(body);
     const index = requests.length;
@@ -60,10 +80,10 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
     }
     const operations =
       index === 1 || index === 5
-        ? [{ command: "todos.recommend", input: index === 1 ? pick : refreshedPick }]
+        ? [{ command: "todos.recommend", input: { items: [index === 1 ? pick : refreshedPick] } }]
         : index === 3
           ? [
-              { command: "todos.recommend", input: pick },
+              { command: "todos.recommend", input: { items: [pick] } },
               {
                 command: "todos.update",
                 input: { id: todo.id, expectedRevision: 0, state: "done" },
@@ -131,7 +151,7 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
     );
     const presetId = "00000000-0000-4000-8000-000000000001";
     const timestamp = new Date(0).toISOString();
-    const todos = { ...emptyProjectTodos(), items: [todo] };
+    const todos = { ...emptyProjectTodos(), items: [todo, other] };
     await writeFile(
       applicationFile,
       JSON.stringify({
@@ -182,23 +202,20 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
     let page = await openChat();
     const composer = page.getByRole("combobox", { name: "Message Project Chat" });
     await expect(composer).toBeVisible();
-    await expect(page.getByText("Recommended next", { exact: true })).toHaveCount(0);
-    await expect(page.locator('.workbench-composer [data-slot="inset-disclosures"]')).toHaveCount(
-      0,
-    );
-    await page
-      .locator(".workbench-composer")
-      .screenshot({ path: testInfo.outputPath("recommended-next-empty.png") });
+    const recommended = page.getByRole("button", { name: pickLabel, exact: true });
+    // By Cake's rule, before any agent has said something.
+    await expect(recommended).toContainText("One of the oldest open to-dos.");
     await composer.fill(prompt);
     await page.getByRole("button", { name: "Send", exact: true }).click();
-    const recommended = page.getByRole("button", { name: pickLabel, exact: true });
-    await expect(recommended).toBeVisible();
     await expect(recommended).toContainText(pick.reason);
     await expect.poll(() => requests.length).toBe(2);
     expect(requests[0]).toContain("todos.recommend");
-    expect(requests[0]).toContain("Current pick: none.");
+    expect(requests[0]).toContain("The composer recommends to-do");
     const saved = async () => JSON.parse(await readFile(applicationFile, "utf8")).data.projects[0];
-    expect(await saved()).toMatchObject({ todoRecommendation: pick, todos });
+    expect(await saved()).toMatchObject({
+      todoRecommendations: { ranked: [{ ...pick, byChat: true }], later: [] },
+      todos,
+    });
     await page
       .locator(".workbench-composer")
       .screenshot({ path: testInfo.outputPath("recommended-next.png") });
@@ -222,6 +239,8 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
     await expect.poll(endGap).toBeGreaterThan(300);
     await recommended.press("Enter");
     await expect(recommended).toHaveCount(0);
+    const nextLabel = `Recommended next: ${other.title}`;
+    await expect(page.getByRole("button", { name: nextLabel, exact: true })).toBeVisible();
     await expect(
       page.getByRole("button", { name: `View queued message: ${pickLabel}`, exact: true }),
     ).toHaveCount(1);
@@ -237,7 +256,7 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
     expect(requests[2]).toContain(todo.description);
     expect(requests[2]).not.toContain("Keep this draft");
     expect(requests[3]?.match(/Recommended next opens a read-only discussion\./g)).toHaveLength(2);
-    expect(await saved()).not.toHaveProperty("todoRecommendation");
+    expect((await saved()).todoRecommendations.later).toEqual([todo.id]);
     expect((await saved()).todos).toEqual(todos);
     const indicator = (scope: typeof page | ReturnType<typeof page.locator>) =>
       scope.locator('[data-slot="task-discussion"]').filter({ hasText: todo.title });
@@ -251,6 +270,7 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
     await app?.close();
     app = undefined;
     page = await openChat();
+    await expect(page.getByRole("button", { name: nextLabel, exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: pickLabel, exact: true })).toHaveCount(0);
     await expect(indicator(page)).toBeVisible();
     await page.getByRole("button", { name: "Browser", exact: true }).click();
@@ -286,7 +306,7 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
       "true",
     );
     await expect(page.getByRole("searchbox", { name: "Search to-dos" })).toHaveCount(0);
-    expect(await saved()).not.toHaveProperty("todoRecommendation");
+    expect((await saved()).todoRecommendations.later).toEqual([todo.id]);
     // The ordinary planning turn can link response evidence. Opening the new pick
     // still does not change the task's fields.
     const taskFields = async () => {
@@ -298,12 +318,14 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
     await page.getByRole("combobox", { name: "Message Project Chat" }).fill("Not yet, thanks.");
     await companion.getByRole("button", { name: "Send", exact: true }).click();
     await expect(companion.getByText("I’ll leave the task open.", { exact: true })).toBeVisible();
-    expect(requests[7]).toContain(`Current subject: to-do ${todo.id}`);
+    expect(requests[7]).toContain(`Current subject: to-do ${shortId(todo.id)}`);
     expect(await taskFields()).toEqual(todo);
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
     await expect(page.getByRole("combobox", { name: "Message Cake Chat" })).toBeVisible();
     await expect(page.getByText("Recommended next", { exact: true })).toHaveCount(0);
     expect(requests).toHaveLength(8);
+    // One for each start of the app: the first was cut off by the restart, so it left no record.
+    expect(rankings).toBeLessThanOrEqual(2);
   } finally {
     finishPlanning.resolve();
     await app?.close();

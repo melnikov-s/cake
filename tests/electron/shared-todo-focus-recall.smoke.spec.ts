@@ -8,6 +8,7 @@ import { defaultApplicationState } from "../../src/contracts/application/applica
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
 import { installLocalModelHttpGuard } from "./main-harness";
 import { openCakeChat, openProjectChat, showTodos } from "./fixtures/workspace-navigation";
+import { isRankingRequest } from "./fixtures/fixture-model";
 
 function reply(
   response: ServerResponse,
@@ -80,6 +81,7 @@ test("shares Focus and remembered dialogue of a to-do between both permanent cha
       reply(response, `fixture-${++requestNumber}`, value);
     const cake = (command: string, input: object) =>
       send({ name: "cake", arguments: { command, input } });
+    if (isRankingRequest(body)) return send("No ranking.");
     const isPrivate = !/eucalyptus|persimmon/.test(result);
     if (human.includes(create)) {
       if (last?.role !== "tool")

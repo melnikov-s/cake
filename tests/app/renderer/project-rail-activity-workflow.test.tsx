@@ -232,6 +232,7 @@ it("shows unselected-project activity from the project catalog without discoveri
         _tag: "ActivityChanged",
         runningProjectPaths: ["/other"],
         workingSessionIds: [],
+        workingSubagentIds: [],
       },
     }),
   );
@@ -247,7 +248,12 @@ it("shows unselected-project activity from the project catalog without discoveri
     applyProjectCatalogUpdate(fixture.models.projects, {
       _tag: "Event",
       revision: 2,
-      event: { _tag: "ActivityChanged", runningProjectPaths: [], workingSessionIds: [] },
+      event: {
+        _tag: "ActivityChanged",
+        runningProjectPaths: [],
+        workingSessionIds: [],
+        workingSubagentIds: [],
+      },
     }),
   );
   expect(screen.queryByRole("img", { name: "Work running in Other" })).toBeNull();
@@ -302,7 +308,12 @@ it("shows a subagent's work on its project and its recent session, until it ends
       applyProjectCatalogUpdate(fixture.models.projects, {
         _tag: "Event",
         revision: 0,
-        event: { _tag: "ActivityChanged", runningProjectPaths, workingSessionIds },
+        event: {
+          _tag: "ActivityChanged",
+          runningProjectPaths,
+          workingSessionIds,
+          workingSubagentIds: [],
+        },
       }),
     );
   expect(all()).toEqual(idle);

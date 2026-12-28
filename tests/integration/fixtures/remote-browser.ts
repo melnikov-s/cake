@@ -17,6 +17,7 @@ import { RendererConnection } from "../../../src/ipc/protocol/RendererConnection
 import { openRecipient } from "../../../src/domain/conversations/messageDelivery";
 import { openNetworkListener } from "../../../src/server/NetworkListener";
 import type { Dictation } from "../../../src/services/dictation/Dictation";
+import { isRankingRequest } from "../../electron/fixtures/fixture-model";
 import { asked, projectChatId, replied, seedPermanentChat } from "../../helpers/permanentChat";
 import { httpsProxy } from "./https-proxy";
 import type { PhoneNetwork } from "./phone-network";
@@ -38,6 +39,10 @@ async function scriptedModel() {
       const chunk = (delta: object, finish: string | null = null) =>
         `data: ${JSON.stringify({ id: "test", object: "chat.completion.chunk", model: "test", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
       response.writeHead(200, { "content-type": "text/event-stream" });
+      if (isRankingRequest(body)) {
+        response.end(`${chunk({ content: "No ranking." }, "stop")}data: [DONE]\n\n`);
+        return;
+      }
       const question = /Question (\w+)(?![\s\S]*Question \w+)/.exec(body)?.[1] ?? "none";
       // Cake also asks the model to title a side chat, at a time of its own.
       if (!body.includes("Title this side chat")) {

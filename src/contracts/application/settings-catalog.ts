@@ -360,7 +360,7 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     category: "Models",
     label: "Memory recall model",
     description:
-      "Model that looks things up in past conversations for memory.recall; null uses the utility model.",
+      "Model that looks things up in past conversations for memory.recall and ranks recommended to-dos; null uses the utility model.",
     value: Schema.NullOr(UtilityModel),
   }),
   setting({

@@ -1,4 +1,5 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { RecommendedTodo } from "../../../contracts/projects/todo-recommendations";
 import type { ChatSourceRuntime } from "../../integrations/chat-source";
 import {
   isRetiredModel,
@@ -206,8 +207,10 @@ export interface CakeSessionRuntimeOptions {
   /** How this Project lands Managed Worktree work; `pull-request` never merges through Cake. */
   worktreeLanding?: "merge" | "pull-request";
   /** Permanent chats reread project-owned guidance at each message; never used by coding runtimes. */
-  /** `fixed` leaves out what changes during a session: the to-do list and the current pick. */
+  /** `fixed` leaves out what changes during a session, which is the to-do list. */
   cakeChatSystemPrompt?(scope?: "side-chat", options?: { readonly fixed: true }): string;
+  /** What the composer of a Project Chat recommends right now. */
+  recommendedTodo?(signal: AbortSignal): Promise<RecommendedTodo | undefined>;
   /** Called only for input a session has read, never for queued rows. */
   onCakeChatInputConsumed?(text: string, signal: AbortSignal): Promise<void>;
   cakeChatPreferences?: () => Pick<CakeChatPreferences, "instructions" | "contextLimitTokens">;

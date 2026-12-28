@@ -6,6 +6,9 @@ import { ClearAttentionButton, ConversationAttention } from "./conversation-atte
 import { AttentionIcon, CloseIcon, TodoIcon } from "./ui/icons";
 import { IconButton } from "./ui/icon-button";
 import { Button } from "./ui/button";
+import { CountBadge } from "./ui/count-badge";
+import { IconSizeProvider } from "./ui/icon-size";
+import { cn } from "../lib/utils";
 import { textPreview } from "../lib/text-preview";
 import { projectTodoAttentionDetail } from "../../contracts/projects/project-todos";
 
@@ -41,9 +44,7 @@ export const CakeChatComposerHeader = observer(function CakeChatComposerHeader({
   session: CakeChatSessionStore;
 }) {
   const { count: attentionCount, arrivals } = useAttentionArrivals(session);
-  // Only a live pick earns a row; no pick or a stale one leaves no placeholder.
-  const recommendation =
-    session.isProjectChat && !attentionCount ? session.composerRecommendation : undefined;
+  const recommendation = session.composerRecommendation;
   const only = attentionCount === 1 ? session.todos.attentionItems[0] : undefined;
   const reason = only && projectTodoAttentionDetail(only);
   return (
@@ -108,41 +109,95 @@ const RecommendedNext = observer(function RecommendedNext({
   session: CakeChatSessionStore;
   recommendation: NonNullable<CakeChatSessionStore["composerRecommendation"]>;
 }) {
-  const { item, reason } = recommendation;
+  const { todos } = session;
+  const { item, reason, nextStep, asksToClose } = recommendation;
   const title = textPreview(item.title);
-  const description = textPreview(reason);
-  return (
-    <div className="flex min-w-0 items-center gap-0.5 pr-1.5">
-      <Button
-        variant="ghost"
-        iconSize="inline"
-        className="h-auto min-h-8 min-w-0 flex-1 justify-start gap-1.5 rounded-sm px-2.5 py-1 text-left"
-        aria-label={`Recommended next: ${title}`}
-        aria-description={description}
-        title={`${title} — ${description}`}
-        disabled={session.openingRecommendation}
-        onClick={() => void session.openRecommendedTodo({ id: item.id, reason })}
-      >
-        <span aria-hidden="true" className="shrink-0">
-          <TodoIcon />
-        </span>
-        <span className="min-w-0">
-          <span className="flex min-w-0 gap-2">
-            <span className="shrink-0">Recommended next</span>
-            <span className="truncate text-foreground">{title}</span>
+  const details = asksToClose ? "You skipped it twice." : textPreview(`${reason} ${nextStep}`, 480);
+  const busy = session.recommendationBusy || todos.busy;
+  const answer = (choice: "skip" | "keep") => {
+    void session.answerRecommendation(recommendation, choice);
+    session.conversationSessionStore.composerStore.draftStore.requestFocus();
+  };
+  const text = (
+    <>
+      <span aria-hidden="true" className="shrink-0 self-start pt-1">
+        <TodoIcon />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className={cn("flex min-w-0 gap-x-2", asksToClose && "flex-wrap")}>
+          <span className={cn("shrink-0", !asksToClose && "@max-[480px]/inset-strip:hidden")}>
+            {asksToClose ? "Close this to-do?" : "Recommended next"}
           </span>
-          <span className="block truncate font-normal text-muted-foreground">{description}</span>
+          <span className="truncate text-foreground">{title}</span>
         </span>
-      </Button>
-      <IconButton
-        tooltip="Dismiss recommendation"
-        onClick={() => {
-          session.dismissComposerRecommendation();
-          session.conversationSessionStore.composerStore.draftStore.requestFocus();
-        }}
-      >
-        <CloseIcon />
-      </IconButton>
+        <span
+          className={cn(
+            "line-clamp-2 font-normal text-muted-foreground",
+            asksToClose
+              ? "@max-[480px]/inset-strip:hidden"
+              : "@max-[480px]/inset-strip:line-clamp-3",
+          )}
+        >
+          {details}
+        </span>
+      </span>
+    </>
+  );
+  const layout = "flex min-h-8 min-w-0 flex-1 items-center gap-1.5 px-2 py-1 text-left text-xs";
+  return (
+    <div
+      role="group"
+      aria-label={asksToClose ? `Close this to-do? ${title}` : "Recommendation"}
+      className="flex min-w-0 items-center gap-0.5"
+    >
+      {asksToClose ? (
+        <>
+          <IconSizeProvider size="inline">
+            <div className={cn(layout, "font-medium text-muted-foreground")}>{text}</div>
+          </IconSizeProvider>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={() => void todos.setDone(item, { notifyOnError: true })}
+          >
+            Close
+          </Button>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => answer("keep")}>
+            Keep
+          </Button>
+        </>
+      ) : (
+        <>
+          <Button
+            variant="ghost"
+            iconSize="inline"
+            className={cn(layout, "h-auto justify-start whitespace-normal rounded-sm")}
+            aria-label={`Recommended next: ${title}`}
+            aria-description={details}
+            title={`${title} — ${details}`}
+            disabled={busy}
+            onClick={() => void session.openRecommendedTodo(item.id)}
+          >
+            {text}
+          </Button>
+          <CountBadge
+            count={todos.paneOpenCount}
+            role="img"
+            aria-label={`${todos.paneOpenCount} open to-dos left`}
+            title={`${todos.paneOpenCount} open to-dos left`}
+          />
+          <IconButton
+            iconSize="inline"
+            tooltip="Skip for now"
+            disabled={busy}
+            className="mr-1 shrink-0 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+            onClick={() => answer("skip")}
+          >
+            <CloseIcon size={12} />
+          </IconButton>
+        </>
+      )}
     </div>
   );
 });

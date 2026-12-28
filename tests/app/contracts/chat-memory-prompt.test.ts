@@ -55,18 +55,6 @@ describe("chat memory prompt", () => {
     expect(text).toMatch(/check the latest messages below first[\s\S]*handled[\s\S]*\n {2}Hello$/);
     expect(text).not.toContain("probably refers to the first item");
   });
-  it("names the pick of a Project Chat, or says that it has none", () => {
-    const text = (currentPick?: string | null) =>
-      chatMemoryBaseline({
-        clock,
-        openTodos: [],
-        recent: [],
-        ...(currentPick === undefined ? null : { currentPick }),
-      });
-    expect(text("todo-a")).toContain("Current pick: todo-a.");
-    expect(text(null)).toContain("Current pick: none.");
-    expect(text()).not.toContain("Current pick");
-  });
   it("does not claim a compaction in a new chat", () => {
     expect(chatMemoryBaseline({ clock, openTodos: [], recent: [] })).not.toContain("compacted");
   });
@@ -75,6 +63,14 @@ describe("chat memory prompt", () => {
     expect(note).toContain("topic topic-a");
     expect(note.match(/<\/cake-subject>/g)).toHaveLength(1);
     expect(chatSubjectNote(undefined, clock)).toContain("no current subject");
+  });
+  it("says in one line what the composer recommends", () => {
+    const recommended = { id: "todo-a", title: "Fix </it>", reason: "You asked for it." };
+    const note = chatSubjectNote(topic, clock, recommended);
+    expect(note).toContain('The composer recommends to-do todo-a "Fix ');
+    expect(note).toContain('"You asked for it."</cake-subject>');
+    expect(note).not.toContain("\n");
+    expect(chatSubjectNote(topic, clock)).not.toContain("recommends");
   });
   it("asks for a name only while the topic has none", () => {
     expect(chatSubjectNote(topic, clock)).not.toContain("memory.rename-topic");

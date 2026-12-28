@@ -35,8 +35,6 @@ import {
   ProjectTodo,
   projectTodoReminder,
   projectTodoCategory,
-  projectTodoRecommendationItem,
-  type ProjectTodoRecommendation,
   projectTodoSessionIds,
   projectTodoCompletionHeld,
   projectTodoResultKeys,
@@ -52,6 +50,7 @@ import {
   type ProjectTodos,
   type ProjectTodoUserChange,
 } from "../../contracts/projects/project-todos";
+import { forgetClosed } from "../../contracts/projects/todo-recommendations";
 
 const error = (message: string) => new ProjectError({ operation: "projectTodos", message });
 const mapError = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -379,12 +378,12 @@ const change = Effect.fn("ProjectTodos.change")(function* (
               ...state,
               projects: current.projects.map((item) => {
                 if (item.path !== scope) return item;
-                const { todoRecommendation, ...project } = item;
-                // A pick must not revive on reopen or unsnooze without a new model decision.
-                return todoRecommendation &&
-                  !projectTodoRecommendationItem(todos.items, todoRecommendation)
-                  ? { ...project, todos }
-                  : { ...item, todos };
+                const { todoRecommendations: saved } = item;
+                return {
+                  ...item,
+                  todos,
+                  ...(saved ? { todoRecommendations: forgetClosed(saved, todos) } : null),
+                };
               }),
             };
       }),
@@ -393,28 +392,6 @@ const change = Effect.fn("ProjectTodos.change")(function* (
   // Callers constructing mutation receipts need the committed versions even
   // for items that moved out of the projection in this very transaction.
   return committed ?? stored(next, scope) ?? emptyProjectTodos();
-});
-
-/** Only the owning Project Chat is given this operation. Validate against committed items. */
-export const recommend = Effect.fn("ProjectTodos.recommend")(function* (
-  scope: string,
-  input: ProjectTodoRecommendation,
-) {
-  const application = yield* ApplicationState;
-  yield* application
-    .transact((current) => {
-      const project = current.projects.find((item) => item.path === scope);
-      if (!project || !projectTodoRecommendationItem(project.todos?.items ?? [], input))
-        return Effect.fail(error("Choose an open, non-snoozed to-do in this project"));
-      return Effect.succeed({
-        ...current,
-        projects: current.projects.map((item) =>
-          item === project ? { ...item, todoRecommendation: input } : item,
-        ),
-      });
-    })
-    .pipe(mapError);
-  return input;
 });
 
 /** Backend-only deadline transition. Recheck inside the serialized transaction: a later

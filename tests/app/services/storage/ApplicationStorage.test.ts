@@ -710,6 +710,61 @@ describe("ApplicationStorage", () => {
     ),
   );
 
+  it.effect(
+    "drops the single saved pick of older versions and keeps the to-dos and their order",
+    () => {
+      const todo = (end: number) => ({
+        id: `00000000-0000-4000-8000-0000000000${end}`,
+        title: `To-do ${end}`,
+        description: "",
+        status: "",
+        state: "open" as const,
+        revision: 0,
+        associations: [],
+      });
+      const [kept, skipped] = [todo(11), todo(12)] as const;
+      const project = {
+        path: "/work/cake",
+        name: "Cake",
+        addedAt: "2026-01-01T00:00:00.000Z",
+        lastOpenedAt: "2026-01-01T00:00:00.000Z",
+        todos: {
+          sequence: 0,
+          selectedId: null,
+          deliveryToken: null,
+          pending: [],
+          items: [kept, skipped],
+        },
+      };
+      const todoRecommendations = {
+        ranked: [{ id: kept.id, reason: "Urgent.", nextStep: "Test it.", byChat: true }],
+        later: [skipped.id],
+        skips: { [skipped.id]: 2 },
+        ranking: { at: "2026-12-01T00:00:00.000Z", left: 1 },
+      };
+      return withStorage(
+        {
+          [documentPath]: JSON.stringify({
+            version: 12,
+            data: {
+              ...current,
+              projects: [{ ...project, todoRecommendation: { id: kept.id, reason: "Old pick" } }],
+            },
+          }),
+        },
+        (storage) =>
+          Effect.gen(function* () {
+            const { state } = yield* storage.load();
+            assert.deepEqual(state.projects, [project]);
+            yield* storage.save({ ...state, projects: [{ ...project, todoRecommendations }] });
+            assert.deepEqual((yield* storage.load()).state.projects, [
+              { ...project, todoRecommendations },
+            ]);
+          }),
+      );
+    },
+  );
+
   it.effect("preserves old session guidance without inferring Project Chat intent", () =>
     withStorage(
       {

@@ -8,11 +8,7 @@ import {
   type ChatSubjectView,
 } from "../../contracts/cake-chats/chat-memory";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
-import {
-  CAKE_CHAT_TODO_SCOPE,
-  projectTodoRecommendationItem,
-  type ProjectTodo,
-} from "../../contracts/projects/project-todos";
+import { CAKE_CHAT_TODO_SCOPE, type ProjectTodo } from "../../contracts/projects/project-todos";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { ChatMemoryStorage, type ChatScope } from "../../services/storage/ChatMemoryStorage";
 import { UNKNOWN_TODO_TITLE, UNTITLED_TOPIC_TITLE } from "../../utils/topic-title";
@@ -118,15 +114,8 @@ export const baselineSubjects = Effect.fn("ChatMemory.baselineSubjects")(functio
       scope.sideChatId,
     )).map((subject) => [subject.id, subject]),
   );
-  const project = (yield* ApplicationState)
-    .snapshot()
-    .projects.find(({ path }) => path === todoScope);
-  const pick = project?.todoRecommendation;
   return {
     openTodos: open.map((todo) => todoView(todo, discussed.get(todo.id))),
-    ...(project
-      ? { currentPick: (pick && projectTodoRecommendationItem(open, pick)?.id) ?? null }
-      : null),
     recent: yield* memory
       .recentSubjects({ ...scope, permanentOnly: true }, RECENT_SUBJECTS)
       .pipe(Effect.flatMap(describeSubjects)),

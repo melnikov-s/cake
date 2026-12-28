@@ -19,7 +19,6 @@ import {
   ProjectTodoSnooze,
   ProjectTodoUnsnooze,
   ProjectTodoSelection,
-  ProjectTodoRecommendation,
   PROJECT_TODO_AUTO_COMPLETION_RULE,
   PROJECT_TODO_CLOSING_RULE,
   PROJECT_TODO_CREATION_RULE,
@@ -30,30 +29,42 @@ import {
   type ProjectTodoReadOutcome,
   type ProjectTodoControl,
 } from "../../contracts/projects/project-todos";
+import {
+  RANKING_LIMIT,
+  TodoRecommendation,
+  TodoRecommendInput,
+} from "../../contracts/projects/todo-recommendations";
 import { todoLink } from "../../contracts/conversations/cake-link";
 
 export function createProjectTodoRecommendationOperation(
-  recommend: (
-    input: ProjectTodoRecommendation,
-    signal: AbortSignal,
-  ) => Promise<ProjectTodoRecommendation>,
+  recommend: (input: TodoRecommendInput, signal: AbortSignal) => Promise<TodoRecommendation | null>,
 ): CakeOperationDefinition {
   return {
     command: "todos.recommend",
     topic: "todos",
-    summary: "Pick the next to-do for the Project Chat composer",
+    summary: "Change which to-dos the composer recommends first",
     guidance: [
-      "Choose one open, non-snoozed to-do in this Project Chat. Give a short reason why it is worth doing next. Keep a valid pick unless priorities change.",
-      "Needs attention takes priority in the composer. A pick never edits a to-do, changes focus, sends a notification or starts work.",
+      `Pass up to ${RANKING_LIMIT} open, non-snoozed to-dos of this Project Chat, best first, each with a short reason and one concrete nextStep. They go before the current order; replace: true drops the rest of it.`,
+      "Cake always recommends one by itself, so call this only to change the order. To-dos in Needs attention or being worked on right now are passed over until that ends. This never edits a to-do, sends a notification or starts work.",
     ],
-    inputSchema: ProjectTodoRecommendation,
-    outputSchema: ProjectTodoRecommendation,
+    inputSchema: TodoRecommendInput,
+    outputSchema: Schema.NullOr(TodoRecommendation),
     examples: [
-      { input: { id: "00000000-0000-4000-8000-000000000001", reason: "It unblocks the release." } },
+      {
+        input: {
+          items: [
+            {
+              id: "00000000-0000-4000-8000-000000000001",
+              reason: "It unblocks the release.",
+              nextStep: "Test the packaged app on a clean Mac.",
+            },
+          ],
+        },
+      },
     ],
-    result: "Persisted to-do ID and reason for this Project Chat.",
+    result: "The to-do the composer recommends now, or null if there is none to act on.",
     async execute(input, { signal }) {
-      return recommend(await Schema.decodeUnknownPromise(ProjectTodoRecommendation)(input), signal);
+      return recommend(await Schema.decodeUnknownPromise(TodoRecommendInput)(input), signal);
     },
   };
 }

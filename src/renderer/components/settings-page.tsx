@@ -374,7 +374,7 @@ export const SettingsPage = observer(function SettingsPage({
               <SettingsUtilityModelSection
                 titleId="memory-recall-model-title"
                 title="Memory recall model"
-                description="Looks things up in past conversations for Cake Chat and Project Chats."
+                description="Looks things up in past conversations and ranks recommended to-dos."
                 placeholder="Same as utility model"
                 store={settings.memoryRecallModel}
                 catalog={providers.catalog}

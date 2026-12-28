@@ -12,6 +12,8 @@ const ProjectCatalogEvent = Schema.TaggedUnion({
     runningProjectPaths: Schema.Array(Schema.String),
     /** Includes sessions that are idle themselves, while their subagents or side chats work. */
     workingSessionIds: Schema.Array(Schema.String),
+    /** Handles of the subagents at work. */
+    workingSubagentIds: Schema.Array(Schema.String),
   },
 });
 

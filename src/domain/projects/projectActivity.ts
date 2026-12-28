@@ -20,6 +20,8 @@ interface RunningWork {
   readonly projectPaths: ReadonlyArray<string>;
   /** Sessions that work, and the sessions whose subagents or side chats do. */
   readonly sessionIds: ReadonlyArray<string>;
+  /** Handles of the subagents that work. A to-do names these, not their sessions. */
+  readonly subagentIds: ReadonlyArray<string>;
   /**
    * The latest event of those sessions, and of sessions whose agent left a command running. A
    * server can run for weeks, so such a command makes neither the session nor its project work.
@@ -73,7 +75,10 @@ export const workingSessions = Effect.fn("Projects.workingSessions")(function* (
         conversations.get(sessionId)?.ownerSessionId ?? cakeChatSideChatParentId(sessionId);
     }
   }
-  return { live, conversations, sessionIds };
+  const subagentIds = [...handles.values()].flatMap(({ handleId, recovery }) =>
+    sessionIds.has(recovery.privateSessionId) ? [handleId] : [],
+  );
+  return { live, conversations, sessionIds, subagentIds };
 });
 
 /**
@@ -83,7 +88,7 @@ export const workingSessions = Effect.fn("Projects.workingSessions")(function* (
 export const runningWork = Effect.fn("Projects.runningWork")(function* () {
   const { projects } = (yield* ApplicationState).snapshot();
   const worktrees = yield* (yield* ManagedWorktrees).records();
-  const { live, conversations, sessionIds } = yield* workingSessions();
+  const { live, conversations, sessionIds, subagentIds } = yield* workingSessions();
 
   const registered = new Set(projects.map(({ path }) => path));
   const projectOfWorktree = new Map(
@@ -109,8 +114,15 @@ export const runningWork = Effect.fn("Projects.runningWork")(function* () {
   return {
     projectPaths: [...projectPaths].sort(),
     sessionIds: [...sessionIds].sort(),
+    subagentIds: subagentIds.sort(),
     ...(events.length ? { lastEventAt: Math.max(...events) } : null),
   } satisfies RunningWork;
+});
+
+/** The sessions and subagents at work right now, as to-dos name them. */
+export const workingIds = Effect.fn("Projects.workingIds")(function* () {
+  const { sessionIds, subagentIds } = yield* workingSessions();
+  return new Set([...sessionIds, ...subagentIds]);
 });
 
 /** Emits once subscribed, then whenever `runningWork` may differ in more than `lastEventAt`. */
@@ -146,7 +158,8 @@ export const observeRunningWork = Effect.fn("Projects.observeRunningWork")(funct
     Stream.changesWith(
       (left, right) =>
         sameStrings(left.projectPaths, right.projectPaths) &&
-        sameStrings(left.sessionIds, right.sessionIds),
+        sameStrings(left.sessionIds, right.sessionIds) &&
+        sameStrings(left.subagentIds, right.subagentIds),
     ),
   );
 });

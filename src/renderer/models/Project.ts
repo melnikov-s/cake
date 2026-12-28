@@ -1,8 +1,8 @@
+import { emptyProjectTodos, type ProjectTodos } from "../../contracts/projects/project-todos";
 import {
-  emptyProjectTodos,
-  type ProjectTodos,
-  type ProjectTodoRecommendation,
-} from "../../contracts/projects/project-todos";
+  emptyTodoRecommendations,
+  type TodoRecommendations,
+} from "../../contracts/projects/todo-recommendations";
 import { Model, id, transient } from "r-state-tree";
 import {
   defaultProjectSettings,
@@ -20,7 +20,7 @@ export class Project extends Model {
   mergeManagerSessionId: string | undefined;
   workflow: ProjectWorkflow = defaultProjectWorkflow();
   todos: ProjectTodos = emptyProjectTodos();
-  todoRecommendation: ProjectTodoRecommendation | undefined;
+  todoRecommendations: TodoRecommendations = emptyTodoRecommendations();
   get selectedTodo() {
     return this.todos.items.find(
       (item) => item.id === this.todos.selectedId && item.state === "open" && !item.snoozedUntil,

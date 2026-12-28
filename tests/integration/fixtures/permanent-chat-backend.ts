@@ -1220,7 +1220,7 @@ const spoken = Effect.gen(function* () {
   script.push({
     reply: fixtureCakeCall("refused", {
       command: "todos.recommend",
-      input: { id: login, reason: "Again" },
+      input: { items: [{ id: login, reason: "Again", nextStep: "Fix it" }] },
     }),
   });
   script.push({

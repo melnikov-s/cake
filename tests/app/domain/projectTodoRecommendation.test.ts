@@ -1,133 +1,171 @@
 import { it } from "@effect/vitest";
 import { Context, Deferred, Effect, Fiber, Layer } from "effect";
 import { expect } from "vitest";
+import { CAKE_CHAT_TODO_SCOPE } from "../../../src/contracts/projects/project-todos";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
-import { discussRecommendation } from "../../../src/domain/projects/projectTodoRecommendation";
+import {
+  answer,
+  discuss,
+  recommend,
+  recommended,
+} from "../../../src/domain/projects/projectTodoRecommendation";
 import * as todos from "../../../src/domain/projects/projectTodos";
 import {
   SessionRuntimeError,
   type CakeSessionHandle,
 } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
-import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
 import { projectTodoLayer } from "../helpers/projectTodoHarness";
+import { workLayer } from "../helpers/workLayer";
 
 const scope = "/project";
 class TestHandle extends Context.Service<TestHandle, CakeSessionHandle>()(
   "test/RecommendationHandle",
 ) {}
 
+/** A Project Chat that opens when `resume` is done, and takes messages with `submit`. */
+const openingChat = (
+  acquired: Deferred.Deferred<string>,
+  resume: Deferred.Deferred<void>,
+  submit: CakeSessionHandle["submit"],
+) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const handle = yield* TestHandle;
+      return workLayer({
+        acquireSession: (sessionId) =>
+          Deferred.succeed(acquired, sessionId).pipe(
+            Effect.andThen(Deferred.await(resume)),
+            Effect.as(handle),
+          ),
+      });
+    }),
+  ).pipe(Layer.provide(Layer.mock(TestHandle, { profile: "CakeChatSession", submit })));
+
+const next = Effect.map(recommended(scope), ([first]) => first);
+
 it.effect.each([
   "latest update",
-  "changed pick",
-  "new attention",
+  "new reason",
+  "unrelated attention",
   "completed task",
-  "newer pick during submit",
+  "snoozed task",
   "rejected admission",
-] as const)("rechecks the Project Chat pick after runtime acquisition: %s", (change) =>
+] as const)("discusses the to-do as it is once Project Chat has opened: %s", (change) =>
   Effect.gen(function* () {
-    const application = yield* ApplicationState;
     const item = yield* todos.create(scope, { title: "Ship", description: "Old status" });
-    const pick = yield* todos.recommend(scope, { id: item.id, reason: "Unblocks release" });
+    const other = yield* todos.create(scope, { title: "Clean up", description: "" });
+    const pick = { id: item.id, reason: "Unblocks release", nextStep: "Test the package" };
     const acquired = yield* Deferred.make<string>();
     const resume = yield* Deferred.make<void>();
     const submits: Parameters<CakeSessionHandle["submit"]>[0][] = [];
-    const sessions = Layer.unwrap(
+    const chat = openingChat(acquired, resume, (input) =>
       Effect.gen(function* () {
-        const handle = yield* TestHandle;
-        return fakeCakeSessionRuntimes({
-          acquireSession: (sessionId) =>
-            Deferred.succeed(acquired, sessionId).pipe(
-              Effect.andThen(Deferred.await(resume)),
-              Effect.as(handle),
-            ),
-        });
+        submits.push(input);
+        if (change === "rejected admission")
+          return yield* new SessionRuntimeError({
+            operation: "submit",
+            message: "Admission rejected",
+          });
+        return input.turnId;
       }),
-    ).pipe(
-      Layer.provide(
-        Layer.mock(TestHandle, {
-          profile: "CakeChatSession",
-          submit: (input) =>
-            Effect.gen(function* () {
-              submits.push(input);
-              if (change === "rejected admission")
-                return yield* new SessionRuntimeError({
-                  operation: "submit",
-                  message: "Admission rejected",
-                });
-              if (change === "newer pick during submit")
-                yield* todos
-                  .recommend(scope, { ...pick, reason: "Newer priority" })
-                  .pipe(Effect.provideService(ApplicationState, application), Effect.orDie);
-              return input.turnId;
-            }),
-        }),
-      ),
     );
-    const click = yield* discussRecommendation(scope, pick).pipe(
-      Effect.provide(sessions),
-      Effect.result,
-      Effect.forkChild,
-    );
-    expect(yield* Deferred.await(acquired)).toBe(projectChatSessionId(scope));
-    if (change === "changed pick") yield* todos.recommend(scope, { ...pick, reason: "New reason" });
-    if (change === "new attention")
-      yield* todos.create(scope, {
-        title: "Unrelated decision",
-        description: "Needs a decision",
-        needsAttention: true,
-        attentionReason: "Choose an option",
-      });
-    if (change === "completed task")
-      yield* todos.mutateUser(scope, {
-        _tag: "SetState",
-        id: item.id,
-        expectedRevision: item.revision,
-        state: "done",
-      });
-    if (change === "latest update")
-      yield* todos.update(scope, {
-        id: item.id,
-        expectedRevision: item.revision,
-        description: "A release candidate is available",
-        status: "Packaged, not verified",
-      });
-    const before = yield* todos.list(scope);
-    yield* Deferred.succeed(resume, undefined);
-    const result = yield* Fiber.join(click);
-    const currentPick = () =>
-      application.snapshot().projects.find((project) => project.path === scope)?.todoRecommendation;
-    if (change === "rejected admission") {
-      expect(result).toMatchObject({ _tag: "Failure", failure: { message: "Admission rejected" } });
-      expect(currentPick()).toEqual(pick);
+    yield* Effect.gen(function* () {
+      yield* recommend(scope, { items: [pick] });
+      const click = yield* discuss(scope, item.id).pipe(Effect.result, Effect.forkChild);
+      expect(yield* Deferred.await(acquired)).toBe(projectChatSessionId(scope));
+      const update = (fields: object) =>
+        todos.update(scope, { id: item.id, expectedRevision: item.revision, ...fields });
+      if (change === "new reason")
+        yield* recommend(scope, { items: [{ ...pick, reason: "New reason" }] });
+      if (change === "unrelated attention")
+        yield* todos.create(scope, {
+          title: "Unrelated decision",
+          description: "Needs a decision",
+          needsAttention: true,
+          attentionReason: "Choose an option",
+        });
+      if (change === "completed task") yield* update({ state: "done" });
+      if (change === "snoozed task") yield* update({ snoozedUntil: "2030-01-01T00:00:00.000Z" });
+      if (change === "latest update")
+        yield* update({
+          description: "A release candidate is available",
+          status: "Packaged, not verified",
+        });
+      const before = yield* todos.list(scope);
+      yield* Deferred.succeed(resume, undefined);
+      const result = yield* Fiber.join(click);
+      // Opening never changes a to-do.
       expect(yield* todos.list(scope)).toEqual(before);
-      return;
-    }
-    if (result._tag === "Failure") return yield* result.failure;
-    const receipt = result.success;
-    if (change === "newer pick during submit") {
-      expect(receipt?.turnId).toBe(submits[0]?.turnId);
-      expect(currentPick()).toEqual({ ...pick, reason: "Newer priority" });
-    } else if (change === "latest update") {
+      if (change === "rejected admission") {
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: { message: "Admission rejected" },
+        });
+        expect((yield* next)?.id).toBe(item.id);
+        return;
+      }
+      if (result._tag === "Failure") return yield* result.failure;
+      const receipt = result.success;
+      expect((yield* next)?.id).toBe(other.id);
+      if (change === "completed task" || change === "snoozed task") {
+        expect(receipt).toBeNull();
+        expect(submits).toEqual([]);
+        return;
+      }
       expect(submits).toHaveLength(1);
-      expect(submits[0]).toMatchObject({
+      const [message] = submits;
+      expect(message).toMatchObject({
         turnId: receipt?.turnId,
         delivery: "follow-up",
         attachments: [],
         internal: { _tag: "RecommendedTodo", todoId: item.id, title: item.title },
       });
-      expect(submits[0]?.text).toContain("Packaged, not verified");
-      expect(submits[0]?.text).toContain("A release candidate is available");
-      expect(submits[0]?.text).not.toContain("Old status");
-      expect(submits[0]?.text).toContain(
-        "recommend one concrete next action, and ask how they want to proceed",
+      expect(message?.text).toContain("Test the package");
+      expect(message?.text).toContain(
+        "Then ask whether to start it, keep the to-do for later or close it.",
       );
-      expect(yield* discussRecommendation(scope, pick).pipe(Effect.provide(sessions))).toBeNull();
-      expect(currentPick()).toBeUndefined();
-    } else {
-      expect(receipt).toBeNull();
-      expect(submits).toEqual([]);
-    }
-    expect(yield* todos.list(scope)).toEqual(before);
+      if (change === "new reason") expect(message?.text).toContain("New reason");
+      if (change === "latest update") {
+        expect(message?.text).toContain("Packaged, not verified");
+        expect(message?.text).toContain("A release candidate is available");
+        expect(message?.text).not.toContain("Old status");
+      }
+      // The opened one comes back after the others.
+      expect((yield* recommended(scope)).map(({ id }) => id)).toEqual([other.id, item.id]);
+    }).pipe(Effect.provide(chat));
   }).pipe(Effect.provide(projectTodoLayer())),
+);
+
+it.effect("counts each skip once, however many windows send it, and starts over after Keep", () =>
+  Effect.gen(function* () {
+    const { id } = yield* todos.create(scope, { title: "Ship", description: "" });
+    const skips = Effect.map(next, (todo) => todo?.skips);
+    yield* Effect.all([answer(scope, id, "skip", 0), answer(scope, id, "skip", 0)], {
+      concurrency: 2,
+    });
+    expect(yield* skips).toBe(1);
+    yield* answer(scope, id, "skip", 1);
+    expect(yield* skips).toBe(2);
+    yield* answer(scope, id, "keep", 1);
+    expect(yield* skips).toBe(2);
+    yield* answer(scope, id, "keep", 2);
+    expect(yield* skips).toBe(0);
+  }).pipe(Effect.provide(Layer.merge(projectTodoLayer(), workLayer()))),
+);
+
+it.effect("takes only open to-dos of its own project from the chat's agent", () =>
+  Effect.gen(function* () {
+    const open = yield* todos.create(scope, { title: "Ship", description: "" });
+    const done = yield* todos.create(scope, { title: "Old", description: "" });
+    yield* todos.update(scope, { id: done.id, expectedRevision: 0, state: "done" });
+    const global = yield* todos.create(CAKE_CHAT_TODO_SCOPE, { title: "Other", description: "" });
+    const entry = (id: string) => ({ id, reason: "Because.", nextStep: "Do it." });
+    const before = (yield* ApplicationState).snapshot();
+    for (const id of [done.id, global.id])
+      expect(
+        yield* recommend(scope, { items: [entry(open.id), entry(id)] }).pipe(Effect.flip),
+      ).toMatchObject({ message: "Choose open to-dos of this project that are not snoozed" });
+    expect((yield* ApplicationState).snapshot()).toBe(before);
+  }).pipe(Effect.provide(Layer.merge(projectTodoLayer(), workLayer()))),
 );

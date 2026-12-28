@@ -177,6 +177,7 @@ const deliveries = {
   "projectSessions.start": "message",
   "projectSessions.toolPrune": "action",
   "projectTodos.activateAttention": "action",
+  "projectTodos.answerRecommendation": "action",
   "projectTodos.archive": "read",
   "projectTodos.convertTopic": "action",
   "projectTodos.discussRecommendation": "action",

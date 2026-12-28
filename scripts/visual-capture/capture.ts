@@ -18,6 +18,7 @@ import {
   preparePhoneDictation,
 } from "./phone-dictation.ts";
 import { browserAgentActivityScenario } from "./agent-activity.ts";
+import { browserTodoRecommendationScenario } from "./todo-recommendation.ts";
 import { browserIncomingMessagesScenario } from "./incoming-messages.ts";
 import { messageTriggersScenario, seedMessageTriggers } from "./message-triggers.ts";
 import { phoneScreensScenario, seedPhoneScreens } from "./phone-screens.ts";
@@ -31,7 +32,9 @@ import {
 
 /** Browser scenarios that show the same chat as a desktop one. */
 const sharedScenario = (name: string) =>
-  name === browserIncomingMessagesScenario.name || name === browserAgentActivityScenario.name
+  [browserIncomingMessagesScenario, browserAgentActivityScenario, browserTodoRecommendationScenario]
+    .map((scenario): string => scenario.name)
+    .includes(name)
     ? findVisualCaptureScenario(name.replace("browser-", ""))
     : undefined;
 

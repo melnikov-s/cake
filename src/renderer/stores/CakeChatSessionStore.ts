@@ -5,19 +5,19 @@ import {
   CAKE_CHAT_SESSION_ID,
   isProjectChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
+import { CAKE_CHAT_TODO_SCOPE, type ProjectTodo } from "../../contracts/projects/project-todos";
 import {
-  CAKE_CHAT_TODO_SCOPE,
-  projectTodoRecommendationItem,
-  type ProjectTodo,
-  type ProjectTodoRecommendation,
-} from "../../contracts/projects/project-todos";
+  recommendTodos,
+  SKIPS_BEFORE_ASKING,
+  type RecommendedTodo,
+} from "../../contracts/projects/todo-recommendations";
 import { ProjectTodosStore } from "./ProjectTodosStore";
 import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
 import { WorkspaceNavigatorContext } from "./context/WorkspaceNavigatorContext";
 import { ToastContext } from "./context/ToastContext";
 import { describeError } from "../lib/error-details";
 import { workspaceAccessoryOverlays } from "../lib/phone-layout";
-import { Store, child, createStore, snapshot } from "r-state-tree";
+import { Store, child, computed, createStore, snapshot } from "r-state-tree";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
 import { EditorSelectionsStore } from "./EditorSelectionsStore";
 import { SessionPresentationContext } from "./context/SessionPresentationContext";
@@ -98,18 +98,18 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
     });
   }
 
-  private dismissedRecommendationKey: string | undefined;
-  openingRecommendation = false;
+  /** Opened, but not yet moved to the back by the backend. The next one shows meanwhile. */
+  private openedTodoId: string | undefined;
+  recommendationBusy = false;
   private pendingSideChatThreadId: string | undefined;
   private sourceNavigation: { chat: ChatStore; entryId: string } | undefined;
 
   constructor(props: CakeChatSessionStore["props"]) {
     super(props);
-    // Catalog refreshes may recreate the pick object. Only a changed or withdrawn pick resets dismissal.
     this.reaction(
-      () => this.recommendationKey,
+      () => this.lastPutOff,
       () => {
-        this.dismissedRecommendationKey = undefined;
+        this.openedTodoId = undefined;
       },
     );
     // A new side chat is listed before its sidecar conversation is live; it
@@ -339,39 +339,50 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
     return true;
   }
 
-  private get recommendationKey() {
-    const recommendation = this.props.project?.()?.todoRecommendation;
-    return recommendation && JSON.stringify([recommendation.id, recommendation.reason]);
+  private get lastPutOff() {
+    return this.props.project?.()?.todoRecommendations.later.at(-1);
   }
 
-  get composerRecommendation() {
+  /** The to-do to finish next. The backend derives the same one from the same saved order. */
+  @computed
+  get composerRecommendation(): (RecommendedTodo & { readonly asksToClose: boolean }) | undefined {
+    const project = this.isProjectChat ? this.props.project?.() : undefined;
+    if (!project) return undefined;
+    const working = ProjectCatalogContext.consume(this)?.workingIds ?? new Set<string>();
+    const next = recommendTodos(project.todos.items, project.todoRecommendations, working).find(
+      ({ id }) => id !== this.openedTodoId,
+    );
+    return next && { ...next, asksToClose: next.skips >= SKIPS_BEFORE_ASKING };
+  }
+
+  async answerRecommendation({ id, skips }: RecommendedTodo, choice: "skip" | "keep") {
     const project = this.props.project?.();
-    const recommendation = project?.todoRecommendation;
-    if (!project || !recommendation || this.recommendationKey === this.dismissedRecommendationKey)
-      return undefined;
-    const item = projectTodoRecommendationItem(project.todos.items, recommendation);
-    return item && { item, reason: recommendation.reason };
+    if (!project || this.recommendationBusy) return;
+    this.recommendationBusy = true;
+    try {
+      await this.client.projectTodos.answerRecommendation(
+        { scope: project.path, id, choice, skips },
+        { signal: this.signal },
+      );
+    } catch (error) {
+      this.showRecommendationError("Could not change the recommendation", error);
+    } finally {
+      if (!this.signal.aborted) this.recommendationBusy = false;
+    }
   }
 
-  dismissComposerRecommendation() {
-    this.dismissedRecommendationKey = this.recommendationKey;
+  private showRecommendationError(title: string, error: unknown) {
+    if (this.signal.aborted) return;
+    ToastContext.consume(this)?.show({
+      title,
+      message: describeError(error).message,
+      tone: "error",
+    });
   }
 
-  async openRecommendedTodo(expected: ProjectTodoRecommendation) {
+  async openRecommendedTodo(id: string) {
     const project = this.props.project?.();
-    const pick = this.composerRecommendation;
-    const key = this.recommendationKey;
-    if (
-      !this.isProjectChat ||
-      !project ||
-      !key ||
-      this.signal.aborted ||
-      this.openingRecommendation ||
-      this.todos.attentionItems.length ||
-      pick?.item.id !== expected.id ||
-      pick.reason !== expected.reason
-    )
-      return;
+    if (!project || this.signal.aborted || this.recommendationBusy) return;
 
     // Reveal the owner where the click happened. Don't navigate after the RPC:
     // the user may have changed tabs or conversations while admission was pending.
@@ -380,33 +391,31 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
     else if (navigator && workspaceAccessoryOverlays()) navigator.close();
 
     const interaction = this.conversationSessionStore.chatStore.transcriptInteraction;
-    this.openingRecommendation = true;
+    this.recommendationBusy = true;
+    this.openedTodoId = id;
     const revision = interaction.beginResultReveal("bottom");
     try {
       const receipt = await this.client.projectTodos.discussRecommendation(
-        { scope: project.path, expected },
+        { scope: project.path, id },
         { signal: this.signal },
       );
       if (this.signal.aborted) return;
+      // Otherwise the catalog brings the new order in a moment.
+      if (!receipt || this.lastPutOff === id) this.openedTodoId = undefined;
       if (!receipt) {
         interaction.cancelResultReveal(revision);
         return;
       }
-      // The catalog update may arrive after the admission receipt.
-      if (this.recommendationKey === key) this.dismissedRecommendationKey = key;
       if (interaction.resultReveal?.revision !== revision) return;
       this.todos.clearFocus();
       interaction.completeResultReveal(revision, [], receipt.turnId);
     } catch (error) {
       if (this.signal.aborted) return;
+      this.openedTodoId = undefined;
       interaction.cancelResultReveal(revision);
-      ToastContext.consume(this)?.show({
-        title: "Could not open recommendation",
-        message: describeError(error).message,
-        tone: "error",
-      });
+      this.showRecommendationError("Could not open recommendation", error);
     } finally {
-      if (!this.signal.aborted) this.openingRecommendation = false;
+      if (!this.signal.aborted) this.recommendationBusy = false;
     }
   }
 

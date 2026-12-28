@@ -28,7 +28,13 @@ Side chats share the parent's list. messages.set-todo corrects requested histori
 
 ## Recommended next
 
-In the owning Project Chat, call `todos.recommend {id, reason}` to pick one open, non-snoozed to-do for the composer. On ordinary turns, fill a missing pick if useful and keep a valid one unless priorities change. Needs attention takes priority. The composer shows the row only for a live pick. The pick survives restart, clears when the item becomes ineligible, and does not edit a task, notify anyone, or start work. Clicking it opens a read-only discussion in the owning Project Chat. Explain the latest task status and evidence, recommend one next action, and ask how to proceed. The click does not select the task for the view or authorize work.
+While a project has open to-dos the user could act on, the composer of its Project Chat shows one of them, with a reason and a next step. Cake chooses it; no agent has to. Global Cake Chat recommends none. Never shown: done or snoozed items, items in Needs attention, and items with a linked session or subagent at work. The <cake-subject> note of each user message names what the composer shows.
+
+Order: items the user skipped twice, then what the chat's agent put first, then what a background agent ranked, then Cake's rule (all linked work ended and nothing remains, then the oldest). Skipped, kept and opened items go behind all others.
+
+Change the order with `todos.recommend {items: [{id, reason, nextStep}], replace?}`, best first, at most 10. The items go before the current order, or take its place with `replace: true`. They must be open and not snoozed. The result is what the composer shows now. It edits no to-do, notifies nobody and starts no work. Use it when the user names a priority or you learn what matters most; there is no need to fill it.
+
+The user opens the recommendation to discuss it here: explain where it stands with evidence, recommend one action, then ask whether to start it, keep it for later or close it. That turn is read-only, and the click authorizes no work. X skips it. After two skips the composer asks whether to close it: Close follows the rules for Mark done, Keep starts the count again.
 
 ## Historical consolidation
 

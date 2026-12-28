@@ -24,7 +24,13 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     const project = state.data.projects[0];
     const item = project.todos.items[0];
     item.title = "Verify the release build";
-    project.todoRecommendation = { id: item.id, reason: "A clean build unblocks shipping." };
+    project.todoRecommendations = {
+      ranked: [
+        { id: item.id, reason: "A clean build unblocks shipping.", nextStep: "Test the package." },
+      ],
+      later: [],
+      skips: {},
+    };
     state.data.widgetAttachments = state.data.widgetAttachments.filter(
       (attachment: { slot: string }) => attachment.slot === "tab",
     );
@@ -77,7 +83,8 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     const todos = workspace.getByRole("button", { name: /^To-dos/ });
     const widgets = workspace.getByRole("button", { name: "Widgets", exact: true });
     const composer = page.getByRole("combobox", { name: "Message Project Chat" });
-    const dismiss = page.getByRole("button", { name: "Dismiss recommendation" });
+    const skip = page.getByRole("button", { name: "Skip for now" });
+    const recommended = page.getByRole("button", { name: `Recommended next: ${item.title}` });
     const companion = page.getByRole("complementary", { name: "Current conversation companion" });
     const main = page.locator('[data-slot="workspace-surface"]');
     const expectGeometry = async (primary = main, pane?: Locator) => {
@@ -148,7 +155,7 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
       }
     };
     await expectGeometry(main, workspace);
-    await expect(dismiss).toBeVisible();
+    await expect(recommended).toBeVisible();
     await expect(todos).toHaveAttribute("aria-pressed", "true");
     await expect(workspace.getByRole("button", { name: item.title, exact: true })).toBeVisible();
     const split = page.getByRole("separator", { name: "Resize Workspace", exact: true });
@@ -328,8 +335,9 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     );
     await modes.getByRole("button", { name: "Main", exact: true }).click();
     await expectGeometry(main, workspace);
-    await dismiss.press("Enter");
-    await expect(dismiss).toHaveCount(0);
+    await skip.press("Enter");
+    await expect(recommended).toHaveCount(0);
+    await expect(skip).toBeVisible();
     await expect(composer).toBeFocused();
     await expect(composer).toHaveValue("Keep this Project Chat draft");
     await todos.click();
@@ -344,7 +352,11 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     await expect(focusBar).toHaveCount(0);
     const stored = JSON.parse(await readFile(applicationFile, "utf8")).data.projects[0];
     expect(stored.todos.items[0]).toMatchObject(item);
-    expect(stored.todoRecommendation).toEqual(project.todoRecommendation);
+    expect(stored.todoRecommendations).toEqual({
+      ...project.todoRecommendations,
+      later: [item.id],
+      skips: { [item.id]: 1 },
+    });
 
     await app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]!.setMinimumSize(480, 600),

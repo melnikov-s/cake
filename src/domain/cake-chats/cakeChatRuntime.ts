@@ -1,4 +1,4 @@
-import { sessionReference, shortId } from "../../contracts/project-sessions/session-reference";
+import { sessionReference } from "../../contracts/project-sessions/session-reference";
 import { requestsCheck } from "../../contracts/triggers/agent-triggers";
 import { commandDirectory, type TriggerServices } from "../triggers/agentConditions";
 import type { AutomationNotes } from "../../services/storage/AutomationNotes";
@@ -39,12 +39,12 @@ import { projectChatAutoMergePrompt } from "../worktrees/autoMergeHandoff";
 import * as projects from "../projects/projects";
 import * as projectTodoAssociations from "../projects/projectTodoAssociations";
 import * as projectTodos from "../projects/projectTodos";
+import { recommend, recommended } from "../projects/projectTodoRecommendation";
 import {
   CAKE_CHAT_TODO_SCOPE,
   emptyProjectTodos,
   projectTodoBaseline,
   projectTodoGuidance,
-  projectTodoRecommendationItem,
 } from "../../contracts/projects/project-todos";
 import { projectTodoReceipt } from "../../contracts/projects/project-todo-context";
 import { splitSessionDigestReminder } from "../../contracts/cake-chats/session-digest-reminder";
@@ -696,10 +696,6 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
             const current = application
               .snapshot()
               .projects.find((item) => item.path === project.path);
-            const recommendation = current?.todoRecommendation;
-            const picked =
-              recommendation &&
-              projectTodoRecommendationItem(current?.todos?.items ?? [], recommendation);
             return [
               "## Project Chat scope",
               `You are the permanent Project Chat for ${JSON.stringify(project.name)} at ${JSON.stringify(project.path)}.`,
@@ -712,11 +708,8 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                 scope !== "side-chat" &&
                 [
                   "## Composer recommendation",
-                  'cake {command:"todos.recommend", input:{id, reason}} — pick one open, non-snoozed to-do with a brief reason why it should be next.',
-                  `On ordinary turns, fill a missing pick when useful; keep a valid pick unless priorities materially change. Use ${prompt?.fixed ? "Open to-dos" : "the open preview"} below or todos.list {category:"active"}. Skip if no eligible to-dos. Needs attention takes priority; a pick does not start work.`,
-                  ...(prompt?.fixed
-                    ? []
-                    : [picked ? `Current pick: ${shortId(picked.id)}.` : "Current pick: none."]),
+                  "Cake always recommends one open to-do above the message box; the <cake-subject> note names it. The user opens, skips or closes it there.",
+                  'Change the order: cake {command:"todos.recommend", input:{items:[{id, reason, nextStep}], replace?}}, best first.',
                 ].join("\n"),
               prompt?.fixed
                 ? projectTodoGuidance("Project Chat").join("\n")
@@ -733,6 +726,15 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                   application.snapshot().cakeChatTodos ?? emptyProjectTodos(),
                   "Cake Chat",
                 ),
+      ...(owningProjectChat
+        ? {
+            recommendedTodo: (signal: AbortSignal) =>
+              run(
+                Effect.map(recommended(owningProjectChat.path), ([first]) => first),
+                { signal },
+              ),
+          }
+        : null),
       sessionReferences: {
         resolve: (reference, signal) =>
           reference === "parent" && sideChatSessionId
@@ -854,7 +856,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
             update: (input, signal) => run(updateCakeChatInstructions(input), { signal }),
           },
       recommendProjectTodo: owningProjectChat
-        ? (input, signal) => run(projectTodos.recommend(owningProjectChat.path, input), { signal })
+        ? (input, signal) => run(recommend(owningProjectChat.path, input), { signal })
         : undefined,
       // Project Chat keeps its Project's list; global Cake Chat keeps its own separate list.
       projectTodos: {

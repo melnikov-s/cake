@@ -588,13 +588,14 @@ export const observeCatalog = Effect.fn("Projects.observeCatalog")(function* () 
     ),
   );
   const activity = (yield* observeRunningWork()).pipe(
-    Stream.map(({ projectPaths, sessionIds }): ProjectCatalogUpdate => ({
+    Stream.map(({ projectPaths, sessionIds, subagentIds }): ProjectCatalogUpdate => ({
       _tag: "Event",
       revision: 0,
       event: {
         _tag: "ActivityChanged",
         runningProjectPaths: projectPaths,
         workingSessionIds: sessionIds,
+        workingSubagentIds: subagentIds,
       },
     })),
   );
@@ -616,7 +617,6 @@ const sameProjects = (left: ReadonlyArray<ProjectRecord>, right: ReadonlyArray<P
       JSON.stringify(project.settings) === JSON.stringify(other.settings) &&
       JSON.stringify(project.workflow) === JSON.stringify(other.workflow) &&
       JSON.stringify(project.todos) === JSON.stringify(other.todos) &&
-      project.todoRecommendation?.id === other.todoRecommendation?.id &&
-      project.todoRecommendation?.reason === other.todoRecommendation?.reason
+      JSON.stringify(project.todoRecommendations) === JSON.stringify(other.todoRecommendations)
     );
   });

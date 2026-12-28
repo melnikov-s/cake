@@ -1,3 +1,4 @@
+import { shortId } from "../../../src/contracts/project-sessions/session-reference";
 import { inMemoryDeliveredMessages } from "../../helpers/deliveredMessages";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -921,22 +922,25 @@ describe("permanent Cake Chat", () => {
             todoSignal,
           ),
         );
-        expect(prompt()).toContain(todo.id);
+        expect(prompt()).toContain(shortId(todo.id));
         expect(prompt()).toContain("Project commitment");
         expect((yield* Effect.promise(() => todoControl.list({}, todoSignal))).items).toHaveLength(
           1,
         );
         expect(f.state().projects[1]?.todos).toBeUndefined();
-        expect(prompt()).toContain('cake {command:"todos.recommend", input:{id, reason}}');
-        expect(prompt()).toContain("Current pick: none.");
+        expect(prompt()).toContain(
+          'cake {command:"todos.recommend", input:{items:[{id, reason, nextStep}], replace?}}',
+        );
         const recommend = options.runtime.recommendProjectTodo;
         if (!recommend) throw new Error("Expected owning chat recommendation authority");
-        const pick = { id: todo.id, reason: "It unblocks the release." };
+        const pick = { id: todo.id, reason: "It unblocks the release.", nextStep: "Test it." };
         const unchangedTodos = f.state().projects[0]?.todos;
-        expect(yield* Effect.promise(() => recommend(pick, todoSignal))).toEqual(pick);
-        expect(prompt()).toContain(`Current pick: ${todo.id}.`);
+        const composer = options.runtime.recommendedTodo;
+        expect(yield* Effect.promise(() => composer!(todoSignal))).toMatchObject({ id: todo.id });
+        expect(yield* Effect.promise(() => recommend({ items: [pick] }, todoSignal))).toEqual(pick);
+        expect(yield* Effect.promise(() => composer!(todoSignal))).toMatchObject(pick);
         expect(f.state().projects[0]?.todos).toEqual(unchangedTodos);
-        expect(f.state().projects[1]?.todoRecommendation).toBeUndefined();
+        expect(f.state().projects[1]?.todoRecommendations).toBeUndefined();
         const sideChat = yield* acquireOptions({
           configuration: {
             ...configuration,
@@ -947,6 +951,7 @@ describe("permanent Cake Chat", () => {
           sideChatSessionId: cakeChatSideChatSessionId(1),
         });
         expect(sideChat.runtime.recommendProjectTodo).toBeUndefined();
+        expect(sideChat.runtime.recommendedTodo).toBeUndefined();
         expect(sideChat.runtime.allowedCakeOperations).not.toContain("todos.recommend");
         expect(sideChat.runtime.cakeChatSystemPrompt?.()).not.toContain("todos.recommend");
         const control = options.runtime.projectChatInstructions;
@@ -992,6 +997,7 @@ describe("permanent Cake Chat", () => {
         expect(globalPrompt()).not.toContain("Project commitment");
         expect(globalPrompt()).not.toContain("todos.recommend");
         expect(global.runtime.recommendProjectTodo).toBeUndefined();
+        expect(global.runtime.recommendedTodo).toBeUndefined();
         expect(global.runtime.allowedCakeOperations).toContain("html.present");
         expect(global.runtime.allowedCakeOperations).toContain("widgets.present");
         expect(global.runtime.persistArtifact).toBeDefined();
@@ -1006,11 +1012,11 @@ describe("permanent Cake Chat", () => {
           ),
         );
         yield* Effect.promise(() =>
-          expect(recommend({ ...pick, id: globalTodo.id }, todoSignal)).rejects.toThrow(
-            "Choose an open, non-snoozed to-do in this project",
-          ),
+          expect(
+            recommend({ items: [{ ...pick, id: globalTodo.id }] }, todoSignal),
+          ).rejects.toThrow("Choose open to-dos of this project that are not snoozed"),
         );
-        expect(f.state().projects[0]?.todoRecommendation).toEqual(pick);
+        expect(f.state().projects[0]?.todoRecommendations?.ranked).toMatchObject([pick]);
         for (const [control, id] of [
           [todoControl, todo.id],
           [globalTodos, globalTodo.id],
@@ -1025,7 +1031,7 @@ describe("permanent Cake Chat", () => {
         // View focus is presentation only; it never enters either chat's baseline.
         expect(prompt()).not.toContain("selectedId");
         expect(globalPrompt()).not.toContain("selectedId");
-        expect(globalPrompt()).toContain(globalTodo.id);
+        expect(globalPrompt()).toContain(shortId(globalTodo.id));
         expect(prompt()).not.toContain("Global commitment");
         expect(f.state().cakeChatTodos?.items.map((item) => item.title)).toEqual([
           "Global commitment",

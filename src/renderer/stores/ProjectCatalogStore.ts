@@ -1,4 +1,4 @@
-import { Store, observable, snapshot } from "r-state-tree";
+import { Store, computed, observable, snapshot } from "r-state-tree";
 import type { ProjectCatalog } from "../models/ProjectCatalog";
 import type { SessionCatalogStore } from "./SessionCatalogStore";
 
@@ -15,6 +15,13 @@ export class ProjectCatalogStore extends Store<{
 
   find(path: string) {
     return this.props.model.find(path);
+  }
+
+  /** The sessions and subagents at work, as to-dos name them. */
+  @computed
+  get workingIds(): ReadonlySet<string> {
+    const { workingSessionIds, workingSubagentIds } = this.props.model;
+    return new Set([...workingSessionIds, ...workingSubagentIds]);
   }
 
   /** The registered Project that owns a directory, such as a managed worktree. */
