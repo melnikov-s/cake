@@ -14,7 +14,8 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { NodeChildProcessSpawner, NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { it } from "@effect/vitest";
-import { Effect, Fiber, Layer, Stream } from "effect";
+import { Context, Effect, Fiber, FileSystem, Layer, PlatformError, Stream } from "effect";
+import { ChildProcessSpawner } from "effect/process";
 import { afterEach, beforeEach, expect, vi } from "vitest";
 import { makeGitLive } from "../../../../src/services/git/GitLive";
 import { SourceBuilds } from "../../../../src/services/source-builds/SourceBuilds";
@@ -192,4 +193,98 @@ it.live("no longer names an update when Cake runs from the checkout's own build"
     yield* withBuilds((service) => service.selectRunning());
     expect(readdirSync(builds)).toEqual([]);
   }),
+);
+
+it.live(
+  "syncs the files of an update once, before it is named, and tries again after a failure",
+  () =>
+    Effect.gen(function* () {
+      const running = join(builds, "new");
+      const installed = join(builds, "installed.json");
+      mkdirSync(running, { recursive: true });
+      const faults = { sync: true, directory: false };
+      const events: string[] = [];
+      const platform = Layer.effectContext(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+          return Context.make(FileSystem.FileSystem, {
+            ...fs,
+            rename: (from, to) =>
+              fs.rename(from, to).pipe(Effect.tap(() => Effect.sync(() => events.push("named")))),
+            open: (path, options) =>
+              path !== builds
+                ? fs.open(path, options)
+                : Effect.suspend(() => {
+                    events.push("directory");
+                    return faults.directory
+                      ? Effect.fail(
+                          PlatformError.systemError({
+                            _tag: "Unknown",
+                            module: "test",
+                            method: "sync",
+                          }),
+                        )
+                      : fs.open(path, options);
+                  }),
+          } satisfies FileSystem.FileSystem).pipe(
+            Context.add(ChildProcessSpawner.ChildProcessSpawner, {
+              ...spawner,
+              exitCode: (command) => {
+                expect(command).toMatchObject({ command: "/bin/sync" });
+                events.push("files");
+                return Effect.succeed(ChildProcessSpawner.ExitCode(faults.sync ? 1 : 0));
+              },
+            }),
+          );
+        }),
+      ).pipe(
+        Layer.provide(
+          NodeChildProcessSpawner.layer.pipe(
+            Layer.provideMerge(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
+          ),
+        ),
+      );
+      const select = () => {
+        events.length = 0;
+        return Effect.flatMap(SourceBuilds, (service) => service.selectRunning()).pipe(
+          Effect.provide(
+            makeSourceBuildsLive({
+              root,
+              builds,
+              directory: running,
+              build: { commit: "abc", mode: "slim" },
+            }).pipe(
+              Layer.provide(makeGitLive()),
+              Layer.provide(platform),
+              Layer.provide(NodePath.layer),
+            ),
+          ),
+        );
+      };
+      expect((yield* Effect.flip(select())).details).toContain("exit code 1");
+      expect(events).toEqual(["files"]);
+      expect(existsSync(installed)).toBe(false);
+
+      // Named, but the name may not survive a power loss.
+      faults.sync = false;
+      faults.directory = true;
+      yield* Effect.flip(select());
+      expect(events).toEqual(["files", "named", "directory"]);
+      yield* Effect.flip(select());
+      expect(events).toEqual(["directory"]);
+
+      faults.directory = false;
+      yield* select();
+      expect(events).toEqual(["directory"]);
+
+      // Another build was named in between, such as one that the launcher returned to.
+      writeFileSync(installed, JSON.stringify({ directory: join(builds, "old"), commit: "def" }));
+      yield* select();
+      expect(events).toEqual(["files", "named", "directory"]);
+      expect(JSON.parse(readFileSync(installed, "utf8"))).toEqual({
+        directory: running,
+        commit: "abc",
+      });
+    }),
 );

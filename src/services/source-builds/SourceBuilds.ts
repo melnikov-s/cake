@@ -23,7 +23,7 @@ export class SourceBuilds extends Context.Service<
     ) => Effect.Effect<string, SourceBuildError>;
     /** The running build works. Once this succeeds, `pnpm start` uses it also after a power loss. */
     readonly selectRunning: () => Effect.Effect<void, SourceBuildError>;
-    /** Only after the running build was selected, so that a next start has one. */
+    /** Only once the launcher can't return to an earlier build and the next start uses this one. */
     readonly deleteOthers: () => Effect.Effect<void, SourceBuildError>;
   }
 >()("cake/services/source-builds/SourceBuilds") {}

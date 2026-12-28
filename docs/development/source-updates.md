@@ -19,7 +19,7 @@ The two sides may be of different versions, so keep these messages and the `CAKE
 
 ## Builds
 
-Each update is an export of one commit in `~/.cake/source-builds/<checkout>/`, with its own `node_modules` from that commit's lockfile. The checkout's `out/` and `node_modules` are never touched, and the build does not enter the validation queue. A build that has started is named in `installed.json`, which is synced to disk, and then the earlier ones are deleted. If it can't be named, they stay. The next `pnpm start` uses it unless `out/` has the same commit, a later one or one from another branch.
+Each update is an export of one commit in `~/.cake/source-builds/<checkout>/`, with its own `node_modules` from that commit's lockfile. The checkout's `out/` and `node_modules` are never touched, and the build does not enter the validation queue. A build that has started is named in `installed.json`, which is synced to disk, and then the earlier ones are deleted. If it can't be named or the launcher didn't accept it, they stay until a later start of it. The next `pnpm start` uses it unless `out/` has the same commit, a later one or one from another branch.
 
 `update.log` in the same directory has the output of the last step.
 

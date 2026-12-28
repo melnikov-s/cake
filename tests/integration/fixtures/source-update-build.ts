@@ -94,6 +94,11 @@ await runtime.runPromise(
       process.kill(process.pid, "SIGKILL");
     }
     yield* settling;
+    if (mode === "unanswered") {
+      yield* work("waiting");
+      yield* report();
+      process.kill(process.pid, "SIGKILL");
+    }
     yield* work("settled");
     yield* report();
   }).pipe(Effect.scoped),

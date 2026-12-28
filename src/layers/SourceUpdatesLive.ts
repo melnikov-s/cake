@@ -86,9 +86,13 @@ export const makeSourceUpdatesLive = (options: SourceUpdatesOptions) =>
         if (options.trial) yield* Deferred.await(windowReady);
         const accepted = yield* Effect.promise(options.started);
         yield* builds.selectRunning().pipe(
-          // Otherwise the next start decides again, with saved data that every build can read.
-          Effect.tap(() => Effect.sync(() => accepted && options.settled())),
-          Effect.andThen(builds.deleteOthers()),
+          // Otherwise an earlier build may still run. It stays, with saved data that it can read,
+          // until a next start settles this.
+          Effect.andThen(
+            accepted
+              ? Effect.sync(options.settled).pipe(Effect.andThen(builds.deleteOthers()))
+              : Effect.void,
+          ),
           Effect.catch((error) => Effect.logWarning(error.message, error.details)),
         );
         yield* Deferred.succeed(settled, sharing);

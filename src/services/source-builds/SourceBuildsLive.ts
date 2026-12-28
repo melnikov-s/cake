@@ -175,17 +175,26 @@ export const makeSourceBuildsLive = (options: SourceBuildsOptions) =>
           if (!(yield* fileSystem.exists(builds))) return;
           const installed = path.join(builds, "installed.json");
           if (path.dirname(running) === builds) {
-            // The build is only minutes old, and naming it is no use if its files get lost.
-            yield* spawner.exitCode(ChildProcess.make("/bin/sync"));
-            yield* atomicWriteFile(
-              fileSystem,
-              path,
-              installed,
-              JSON.stringify({ directory: running, commit: options.build.commit }),
-              (_stage, cause) => cause,
-              { sync: true },
-            );
+            const selection = JSON.stringify({ directory: running, commit: options.build.commit });
+            const saved = yield* fileSystem
+              .readFileString(installed)
+              .pipe(Effect.orElseSucceed(() => undefined));
+            // Only this build names itself, and only after its files were synced.
+            if (saved !== selection) {
+              // It is only minutes old, and naming it is no use if its files get lost.
+              const exitCode = yield* spawner.exitCode(ChildProcess.make("/bin/sync"));
+              if (exitCode !== 0) return yield* Effect.fail(`/bin/sync: exit code ${exitCode}`);
+              yield* atomicWriteFile(
+                fileSystem,
+                path,
+                installed,
+                selection,
+                (_stage, cause) => cause,
+                { sync: true },
+              );
+            }
           } else yield* fileSystem.remove(installed, { force: true });
+          // Every time: an earlier attempt may have failed here.
           yield* Effect.scoped(
             Effect.flatMap(fileSystem.open(builds, { flag: "r" }), (handle) => handle.sync),
           );

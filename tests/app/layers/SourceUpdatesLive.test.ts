@@ -201,7 +201,7 @@ const notSelected = Effect.fail(new SourceBuildError({ message: "Disk full", det
 it.live.each([
   { accepted: true, selection: Effect.void, settled: 1, deleted: 1 },
   // The launcher is gone or does not answer: it may still start the previous build.
-  { accepted: false, selection: Effect.void, settled: 0, deleted: 1 },
+  { accepted: false, selection: Effect.void, settled: 0, deleted: 0 },
   // The next start may choose the previous build, which must also still exist.
   { accepted: true, selection: notSelected, settled: 0, deleted: 0 },
 ])(

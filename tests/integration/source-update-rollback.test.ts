@@ -42,7 +42,15 @@ if (!launch.failure && !process.env.NEXT) process.send({ type: "cake:restart", d
 process.disconnect();
 `;
 
-type Mode = "exit" | "kill" | "accept" | "lost" | "old launcher" | "not installed";
+type Mode =
+  | "exit"
+  | "kill"
+  | "accept"
+  | "lost"
+  | "old launcher"
+  /** An earlier launcher that never got the message and returns to the previous build. */
+  | "unanswered"
+  | "not installed";
 
 /** Updates from the previous build with the real launcher, and real processes on one CAKE_HOME.
  * Then starts Cake again, with the build that `pnpm start` chooses. */
@@ -57,9 +65,12 @@ async function update(mode: Mode) {
   const checkout = join(root, "checkout");
   const builds = join(root, "source-builds");
   const updated = join(builds, "update");
+  // The previous build was an update too, so only `source-builds` has it.
+  const previous = join(builds, "previous");
   const output = join(checkout, "out");
   await mkdir(join(output, "main"), { recursive: true });
   await mkdir(join(updated, "out", "main"), { recursive: true });
+  await mkdir(join(previous, "out", "main"), { recursive: true });
   const git = (...args: string[]) =>
     execFileSync("git", ["-c", "user.name=Cake", "-c", "user.email=cake@test", ...args], {
       cwd: checkout,
@@ -76,6 +87,7 @@ async function update(mode: Mode) {
   // `.js` is a module only where a package says so.
   await writeFile(join(root, "package.json"), JSON.stringify({ type: "module" }));
   await writeFile(join(output, "main", "main.js"), previousBuild);
+  await writeFile(join(previous, "out", "main", "main.js"), previousBuild);
   // Nothing can replace a directory with a file.
   if (mode === "not installed") await mkdir(join(builds, "installed.json"));
   await exec(process.execPath, [
@@ -150,7 +162,7 @@ async function update(mode: Mode) {
       directory: first,
       spawn: (directory, given) => {
         const { acknowledges, ...rest } = given;
-        const launch = mode === "old launcher" && !next ? rest : given;
+        const launch = (mode === "old launcher" || mode === "unanswered") && !next ? rest : given;
         launches.push({ directory, launch });
         const child = spawn(process.execPath, [join(directory, "out", "main", "main.js")], {
           stdio: ["ignore", "ignore", "pipe", "ipc"],
@@ -166,7 +178,7 @@ async function update(mode: Mode) {
             CAKE_SOURCE_LAUNCH: JSON.stringify({ ...launch, root: checkout, builds, directory }),
           },
         });
-        if (mode !== "lost" || next) return child;
+        if ((mode !== "lost" && mode !== "unanswered") || next) return child;
         const { emit } = child;
         child.emit = (event, ...args) =>
           event === "message" && args[0]?.type === "cake:started"
@@ -185,9 +197,10 @@ async function update(mode: Mode) {
       ),
     ),
     journals: (await readdir(state)).filter((file) => file.endsWith(".journal")).length,
+    builds: (await readdir(builds)).filter((name) => name !== "installed.json").sort(),
   });
 
-  const started = await start(checkout);
+  const started = await start(previous);
   const afterUpdate = await saved();
   const chosen = await installedUpdate({ root: checkout, output, builds });
   const [next] = await start(chosen ?? checkout, true);
@@ -205,17 +218,20 @@ async function update(mode: Mode) {
 
 const turns = (...names: string[]) =>
   names.flatMap((name) => [0, 1, 2].map((index) => `${name}-${index}`));
-const whole = { versions: [12, 13], journals: 0 };
-const journaled = { versions: [13, 14], journals: 2 };
+/** The previous build can still run. */
+const whole = { versions: [12, 13], journals: 0, builds: ["previous", "update"] };
+const journaled = { versions: [13, 14], journals: 2, builds: ["update"] };
 
 it.each([
-  ["exit", ["trial"]],
-  ["kill", ["trial"]],
+  ["exit", ["trial"], "previous"],
+  ["kill", ["trial"], "previous"],
   // The build worked, and the launcher never learned about it.
-  ["lost", ["trial", "waiting"]],
+  ["lost", ["trial", "waiting"], "previous"],
+  // It could not know that, and already named itself for the next start.
+  ["unanswered", ["trial", "waiting"], "update"],
 ] as const)(
   "returns to a build without journals after a trial that saved records and to-dos (%s)",
-  async (mode, names) => {
+  async (mode, names, chosen) => {
     const { started, results, afterUpdate, next } = await update(mode);
     expect(started).toEqual(["previous", "update", "previous"]);
     expect(results[0]).toEqual({ mode: "previous", turns: [], open: 55, done: 5 });
@@ -227,7 +243,7 @@ it.each([
       failure: "The new version stopped while it was starting.",
     });
     expect(afterUpdate).toEqual(whole);
-    expect(next).toBe("previous");
+    expect(next).toBe(chosen);
   },
   60_000,
 );
