@@ -156,6 +156,21 @@ function retainEvictedParts(model: Conversation, incoming: readonly UiPart[]) {
   );
 }
 
+/** The library says only that some ID is repeated, not which one or where. */
+function namedDuplicate(snapshot: Snapshot<Conversation>, cause: unknown) {
+  for (const collection of ["parts", "resources", "resourceDiagnostics", "tree"] as const) {
+    const seen = new Set<unknown>();
+    for (const { id } of snapshot[collection] ?? []) {
+      if (id != null && seen.has(id))
+        return new Error(`Conversation snapshot repeats an ID in ${collection}: ${String(id)}`, {
+          cause,
+        });
+      seen.add(id);
+    }
+  }
+  return cause;
+}
+
 export function applyConversationSnapshot(
   model: Conversation,
   conversation: ConversationSnapshot,
@@ -188,7 +203,11 @@ export function applyConversationSnapshot(
         compatibilityDiagnostics,
       },
     };
-    applySnapshot(model, snapshot);
+    try {
+      applySnapshot(model, snapshot);
+    } catch (cause) {
+      throw namedDuplicate(snapshot, cause);
+    }
     model.options = parsed.options;
     model.effectiveOptions = parsed.effectiveOptions;
   });

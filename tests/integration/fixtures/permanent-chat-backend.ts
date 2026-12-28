@@ -2349,9 +2349,35 @@ const opensTodos = Effect.fn("Test.opensTodos")(function* (configuration: typeof
 
   const shown = (yield* chat.snapshot()).parts;
   const badge = shown.findIndex(({ id }) => id === taskDiscussionPartId(responseTurnId));
-  assert.equal(shown[badge - 1]?.id, "agent-update-held-report");
+  assert.equal(shown[badge - 1]?.id, `agent-update-held-report:${responseTurnId}`);
   assert.ok(shown.slice(badge).some((part) => part.kind === "text" && part.role === "assistant"));
   assert.equal(headings(shown).at(-1), login);
+
+  // The same report can still be held when the user opens the to-do again.
+  const again = crypto.randomUUID();
+  yield* chat.submit({
+    turnId: again,
+    text: "The user opened this to-do's attention in its owning chat.",
+    delivery: "prompt",
+    attachments: [],
+    markdown: false,
+    internal: {
+      _tag: "AttentionItem",
+      todoId: login,
+      title: "Fix the login page",
+      reason: attentionReason,
+      turnId: again,
+      updates: [
+        {
+          id: "held-report",
+          text: "Both pages work",
+          source: { title: "Compare the pages", href: "cake://session/worker" },
+        },
+      ],
+    },
+  });
+  yield* idle;
+  assertDistinctRows((yield* chat.snapshot()).parts);
 
   yield* chat.submit({
     turnId: crypto.randomUUID(),
@@ -2383,11 +2409,23 @@ const openedHistory = [
   ["Hello there"],
   ["report: Both pages work"],
   ["You opened Needs attention", "Fix the login page", "attention", attentionReason],
+  ["report: Both pages work"],
+  ["You opened Needs attention", "Fix the login page", "attention", attentionReason],
   ["You opened Recommended next", "Fix the login page", "recommended", undefined],
 ];
+/** The renderer refuses a whole snapshot in which two rows have the same ID. */
+const assertDistinctRows = (parts: readonly UiPart[]) => {
+  const ids = parts.map(({ id }) => id);
+  assert.deepEqual(
+    ids.filter((id, index) => ids.indexOf(id) !== index),
+    [],
+  );
+};
 const opensTodosAfterRestart = Effect.gen(function* () {
   const chat = yield* acquireAvailable(chatId);
-  assert.deepEqual(openedRows((yield* wholeTranscript(chat)).filter(isNotBatch)), openedHistory);
+  const transcript = yield* wholeTranscript(chat);
+  assertDistinctRows(transcript);
+  assert.deepEqual(openedRows(transcript.filter(isNotBatch)), openedHistory);
   step("opened to-dos after a restart");
 });
 /** Claude's own transcript has only the prompt. The chat's memory knows that the user opened it. */
@@ -2396,6 +2434,7 @@ const opensOlderTodos = Effect.gen(function* () {
   const older = ["You opened a to-do", "", undefined, undefined];
   assert.deepEqual(openedRows((yield* wholeTranscript(chat)).filter(isNotBatch)), [
     ["Hello there"],
+    older,
     older,
     older,
   ]);

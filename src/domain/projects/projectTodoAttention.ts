@@ -7,7 +7,7 @@ import {
   samePendingResponse,
 } from "../../contracts/conversations/pending-report";
 import { ReadableMessageReference } from "../../contracts/conversations/message-reference";
-import { passiveNoticePartId } from "../../contracts/conversations/passive-notice";
+import { passiveNoticeParts } from "../../services/pi/runtime/internal-input-projection";
 import { Schema } from "effect";
 import * as messageReferences from "../conversations/messageReferences";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
@@ -349,10 +349,14 @@ export const activate = Effect.fn("ProjectTodoAttention.activate")(
       // New admissions can be consumed before their projection arrives.
       // Only a receipt already consumed when this click began is historical.
       resultSource: receipt === "consumed" ? ("history" as const) : ("incoming" as const),
-      resultPartIds: [
-        ...originals.updates.map((update) => `agent-update-${update.id}`),
-        ...originals.notices.map((notice) => passiveNoticePartId(notice.id)),
-      ],
+      resultPartIds: passiveNoticeParts({
+        _tag: "AttentionItem",
+        todoId: id,
+        title: item.title,
+        turnId,
+        updates: originals.updates,
+        reportNotices: originals.notices,
+      }).map((part) => part.id),
     };
   },
   (effect) =>

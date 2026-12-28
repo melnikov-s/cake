@@ -357,7 +357,7 @@ function withOpenedTodos(
       const last = shown.at(-1);
       if (last?.kind === "context" && last.title === referenceNotificationsTitle) shown.pop();
       shown.push(
-        ...passiveNoticeParts(turn).map((part) =>
+        ...passiveNoticeParts(turn, turnId).map((part) =>
           part.kind === "text" ? { ...part, entryId: row.entryId } : part,
         ),
         openedTodoPart(turn, id),

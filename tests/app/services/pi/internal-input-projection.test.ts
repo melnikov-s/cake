@@ -47,6 +47,38 @@ it("names an opened attention item and counts, never inlines, its held reports",
   expect(passiveNoticeParts({ ...opened, updates: [update("a")] })).toHaveLength(1);
 });
 
+it("gives a report its own row each time the user opens its to-do", () => {
+  const notice = { id: "report", text: "Result" };
+  const opened = (turnId?: string) =>
+    ({
+      _tag: "AttentionItem",
+      todoId: "todo",
+      title: "Review merge fix",
+      ...(turnId ? { turnId } : null),
+      updates: [update("a")],
+      reportNotices: [notice],
+    }) as const;
+  const message = { role: "user", content: "Hidden model prompt", timestamp: 1 };
+  const rows = [opened("first"), opened("second"), opened(), opened()].flatMap((origin, index) =>
+    partsFromMessage(
+      message,
+      `entry-${index}`,
+      false,
+      String(index),
+      false,
+      undefined,
+      undefined,
+      origin,
+    ),
+  );
+  expect(rows).toHaveLength(12);
+  expect(new Set(rows.map((part) => part.id)).size).toBe(12);
+  // Elsewhere the row keeps the ID that its preview had before it was admitted.
+  expect(
+    passiveNoticeParts({ _tag: "UpdateBatch", notices: [notice] }).map((part) => part.id),
+  ).toEqual(["passive-report"]);
+});
+
 it("shows which to-do the user opened, under the ID that the interface scrolls to", () => {
   const message = { role: "user", content: "Hidden model prompt", timestamp: 1 };
   const project = (origin: AutomaticInput) =>

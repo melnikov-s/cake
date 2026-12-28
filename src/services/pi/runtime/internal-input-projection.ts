@@ -43,31 +43,37 @@ export function internalInputOrigins(entries: readonly SessionEntry[]) {
   return origins;
 }
 
-/** Stable sender-authored messages, independent of their user/timer transport and replay IDs. */
-export function passiveNoticeParts(origin?: InternalInput): UiPart[] {
+/**
+ * Stable sender-authored messages, independent of their user/timer transport and replay IDs.
+ * A report can still be held when the user opens its to-do again, so there its rows also name
+ * the turn. `openedTurnId` is for an opening that was saved without one.
+ */
+export function passiveNoticeParts(origin?: InternalInput, openedTurnId?: string): UiPart[] {
   if (
     origin?._tag !== "UserWithReminders" &&
     origin?._tag !== "UpdateBatch" &&
     origin?._tag !== "AttentionItem"
   )
     return [];
+  const turnId = origin._tag === "AttentionItem" ? (origin.turnId ?? openedTurnId) : undefined;
+  const rowId = (id: string) => (turnId === undefined ? id : `${id}:${turnId}`);
   return [
-    ...(origin.updates ?? []).map(agentUpdatePart),
+    ...(origin.updates ?? []).map((update) => agentUpdatePart({ ...update, id: rowId(update.id) })),
     ...[
       ...(origin.reportNotices ?? []),
       ...(origin._tag === "AttentionItem" ? [] : origin.notices),
     ].map(({ id, text, title, crossSession }): UiPart => {
       if (!crossSession)
         return {
-          id: passiveNoticePartId(id),
+          id: passiveNoticePartId(rowId(id)),
           kind: "notice",
           tone: "info",
           title: title ?? "Cake",
           detail: text,
         };
       return {
-        id: passiveNoticePartId(id),
-        renderKey: passiveNoticePartId(id),
+        id: passiveNoticePartId(rowId(id)),
+        renderKey: passiveNoticePartId(rowId(id)),
         kind: "text",
         role: "user",
         text,

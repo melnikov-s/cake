@@ -300,7 +300,7 @@ export function partsFromMessage(
       });
     // A consumed automatic transport still establishes a boundary, even without human prose.
     // Queued FYIs keep no entry identity; UserWithReminders has its own Pi-backed user row.
-    const notices = passiveNoticeParts(internal).map((part) =>
+    const notices = passiveNoticeParts(internal, baseId).map((part) =>
       part.kind === "text" &&
       (internal?._tag === "UpdateBatch" || internal?._tag === "AttentionItem")
         ? { ...part, entryId }

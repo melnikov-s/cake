@@ -175,6 +175,32 @@ describe("Conversation authority isolation", () => {
     },
   );
 
+  it("names the collection and the ID when a snapshot repeats one, and keeps what was shown", () => {
+    using model = Conversation.create({ sessionId: "session" });
+    const part = (id: string) => ({ id, kind: "context" as const, title: "Update", text: id });
+    const entry = { id: "entry", type: "message", preview: "", active: true };
+    applyConversationUpdate(model, {
+      _tag: "Snapshot",
+      revision: 1,
+      snapshot: snapshot([part("shown")]),
+    });
+    const before = toSnapshot(model);
+    const apply = (changed: Partial<ConversationSnapshot>) => () =>
+      applyConversationUpdate(model, {
+        _tag: "Snapshot",
+        revision: 2,
+        snapshot: { ...snapshot([part("shown")]), ...changed },
+      });
+
+    expect(apply({ parts: [part("shown"), part("report"), part("report")] })).toThrow(
+      "Conversation snapshot repeats an ID in parts: session:report",
+    );
+    expect(apply({ tree: [entry, entry] })).toThrow(
+      "Conversation snapshot repeats an ID in tree: session:entry",
+    );
+    expect(toSnapshot(model)).toEqual(before);
+  });
+
   it("rejects an initial Discussion snapshot whose inner Conversation identity disagrees", () => {
     const model = Conversation.create({ sessionId: "session" });
     applyConversationUpdate(model, { _tag: "Snapshot", revision: 1, snapshot: snapshot() });

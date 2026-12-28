@@ -186,7 +186,9 @@ it("matches full hydration, keyed identity and notifications through authoritati
     }
     const before = toSnapshot(model);
     const duplicate = { ...kindChanged, parts: [kindChanged.parts[0]!, kindChanged.parts[0]!] };
-    expect(() => applyConversationSnapshot(model, duplicate)).toThrow(/duplicate ids/);
+    expect(() => applyConversationSnapshot(model, duplicate)).toThrow(
+      `Conversation snapshot repeats an ID in parts: ${before.parts?.[0]?.id}`,
+    );
     expect(toSnapshot(model)).toEqual(before);
     const invalid = structuredClone(initial);
     Object.assign(invalid.parts[0]!, { status: "invalid" });
