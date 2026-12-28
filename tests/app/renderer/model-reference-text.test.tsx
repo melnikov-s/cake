@@ -7,7 +7,7 @@ import {
   splitModelReferences,
 } from "../../../src/contracts/model-presets/model-reference";
 import { Markdown } from "../../../src/renderer/components/ai-elements/markdown";
-import { ModelReferenceText } from "../../../src/renderer/components/model-reference-text";
+import { MessageReferenceText } from "../../../src/renderer/components/message-reference-text";
 import { transcriptTitle } from "../../../src/utils/transcript-title";
 
 const model = {
@@ -97,7 +97,7 @@ describe("model reference message text", () => {
 
   it("renders compact sent references without buttons or editable controls", () => {
     const text = `Use ${serializeModelReference(model)} and ${serializeModelReference({ ...model, presetName: "Preset", preset: { id: "00000000-0000-4000-8000-000000000001" } })}.`;
-    const view = render(<ModelReferenceText text={text} />);
+    const view = render(<MessageReferenceText text={text} />);
     expect(screen.getByText("sol · high · Fast")).toBeTruthy();
     expect(screen.getByText("Preset · high · Fast")).toBeTruthy();
     expect(view.container.textContent).toBe("Use sol · high · Fast and Preset · high · Fast.");

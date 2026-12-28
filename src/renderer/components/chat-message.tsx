@@ -15,8 +15,8 @@ import {
 } from "react";
 import { Block, type BlockProps } from "streamdown";
 import { observer } from "r-state-tree/react";
-import { ModelReferenceText } from "./model-reference-text";
-import { splitModelReferences } from "../../contracts/model-presets/model-reference";
+import { MessageReferenceText } from "./message-reference-text";
+import { splitComposerReferences } from "../../contracts/conversations/composer-references";
 import { isStandaloneDiagram, Markdown } from "@/components/ai-elements/markdown";
 import { cakeHotkeyEventName } from "@/lib/hotkeys";
 import { cn } from "@/lib/utils";
@@ -228,8 +228,8 @@ export const ChatTextMessage = forwardRef<
         !part.crossSession &&
         !agentSource &&
         part.renderAs !== "markdown" &&
-        splitModelReferences(text).some((part) => part.model) ? (
-        <ModelReferenceText text={text} />
+        splitComposerReferences(text).some((part) => part.model || part.sessionId) ? (
+        <MessageReferenceText text={text} />
       ) : assistant ||
         report ||
         part.crossSession ||

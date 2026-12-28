@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { chromium, expect as browserExpect } from "@playwright/test";
 import { Effect } from "effect";
 import { expect, it } from "vitest";
+import { sessionReference } from "../../src/contracts/project-sessions/session-reference";
 import { openNetworkListener } from "../../src/server/NetworkListener";
 import * as cakeChatLocations from "../../src/domain/cake-chats/cakeChatLocations";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
@@ -74,7 +75,18 @@ it("browser menu actions and pasted image bytes reach backend staging without a 
           await browserExpect(page.getByRole("dialog", { name: "Session actions" })).toBeVisible();
           const copyId = page.getByRole("button", { name: "Copy Session ID" });
           await browserExpect(copyId).toBeEnabled();
+          // Without the Clipboard API, the copy command takes the selected text.
+          await page.evaluate(() =>
+            document.addEventListener(
+              "copy",
+              () => Reflect.set(window, "copiedText", String(getSelection())),
+              { once: true },
+            ),
+          );
           await copyId.click();
+          expect(await page.evaluate(() => Reflect.get(window, "copiedText"))).toBe(
+            sessionReference(controlled.existingId),
+          );
           await browserExpect(page.getByRole("dialog", { name: "Session actions" })).toHaveCount(0);
           await row.click({ button: "right" });
           await page.getByRole("button", { name: "Rename", exact: true }).click();
@@ -111,6 +123,12 @@ it("browser menu actions and pasted image bytes reach backend staging without a 
           expect(uploads.join(" ")).toContain(imageData);
           expect(prompts.join(" ")).toContain("cake-upload:");
           expect(prompts.join(" ")).not.toContain("browser-file:");
+          await row.dragTo(input);
+          const composer = page.locator('[data-slot="workspace"] [contenteditable]').first();
+          await browserExpect(composer.locator('[data-slot="session-reference"]')).toBeVisible();
+          await page.getByRole("button", { name: "Send", exact: true }).click();
+          await browserExpect.poll(() => controlled.stats.turns).toBe(2);
+          expect(prompts.at(-1)).toContain(`](cake://session/${controlled.existingId})`);
         } finally {
           await browser.close();
         }

@@ -2,6 +2,7 @@ import { useEffect, useRef, type CSSProperties } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import type { ConversationNavigationNode } from "../lib/conversation-navigation-tree";
 import { cn } from "../lib/utils";
+import { startSessionDrag } from "../lib/session-drag";
 import { sessionActivityWithInheritedWorking } from "../lib/session-activity";
 import { formatRelativeSessionTime } from "../../utils/format-relative-session-time";
 import { RootStore } from "../stores/RootStore";
@@ -191,7 +192,8 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
       ) : (
         <NavItem
           active={selected}
-          activateOnMouseDown
+          draggable={node.target.kind !== "subagent"}
+          onDragStart={(event) => startSessionDrag(event, node.target.sessionId, node.title)}
           className={cn(
             "min-w-0 flex-1 bg-transparent py-1.5 pl-0 text-sm hover:bg-transparent",
             // Let the toggle label truncate before it runs into the project avatar and title.

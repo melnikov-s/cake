@@ -3,6 +3,7 @@ import { SidebarCapabilities } from "../lib/sidebar-capabilities";
 import { observer } from "r-state-tree/react";
 import { SESSION_TITLE_MAX_LENGTH } from "../../contracts/conversations/session-contract";
 import { isActiveSessionActivity } from "../lib/session-activity";
+import { startSessionDrag } from "../lib/session-drag";
 import { useIntegrationIdentity } from "../lib/use-integration-identity";
 import type { SidebarStore } from "../stores/SidebarStore";
 import type { SessionMetadataStore } from "../stores/SessionMetadataStore";
@@ -18,6 +19,7 @@ export interface SidebarSessionItemProps extends Omit<
   | "availableLabels"
   | "renameInput"
   | "onContextMenu"
+  | "onDragStart"
   | "phoneActions"
   | "onResolve"
 > {
@@ -82,7 +84,11 @@ export const SidebarSessionItem = observer(function SidebarSessionItem({
       {...row}
       integration={integration}
       integrationUnavailable={store.integrationUnavailable(session.sessionId)}
-      activateOnMouseDown={management}
+      onDragStart={
+        management
+          ? (event) => startSessionDrag(event, session.sessionId, session.title)
+          : undefined
+      }
       revealWhenSelected={management}
       onResolve={management ? row.onResolve : undefined}
       onSetLabels={management ? row.onSetLabels : undefined}

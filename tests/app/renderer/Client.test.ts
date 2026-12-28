@@ -2,6 +2,7 @@ import { createStore, mount } from "r-state-tree";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BrowserFiles } from "../../../src/renderer/client/BrowserFiles";
 import { BrowserMenuStore } from "../../../src/renderer/stores/BrowserMenuStore";
+import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { browserMenus } from "../../../src/renderer/client/BrowserMenus";
 import { makeClient } from "../../../src/renderer/client/ClientLive";
 import { ClientError } from "../../../src/renderer/client/Client";
@@ -508,6 +509,28 @@ describe("Client transport and device integration", () => {
       expect(await menu).toBeUndefined();
     },
   );
+
+  it.each([
+    ["019b5f00-0000-7000-8000-0000feedbeef", "feedbeef"],
+    [CAKE_CHAT_SESSION_ID, "cake-chat"],
+    [`project-chat:${"a".repeat(56)}0badcafe`, "0badcafe"],
+    ["native-side-chat", "native-side-chat"],
+  ])("copies the ID that agents use for %s", async (sessionId, expected) => {
+    using devices = browserDevices();
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const menu = browserMenus(devices.menus).showSessionContextMenu({
+      sessionId,
+      x: 0,
+      y: 0,
+      resolved: false,
+    });
+    await devices.menus.choose(
+      devices.menus.items.find((item) => item.label === "Copy Session ID")!,
+    );
+    await menu;
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(expected);
+  });
 
   it("offers only branch review in the browser Project Session menu", async () => {
     using devices = browserDevices();

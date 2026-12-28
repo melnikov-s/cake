@@ -1,8 +1,7 @@
-import { useImperativeHandle, useState, useRef, type RefObject } from "react";
+import { useImperativeHandle, useState, useRef, type DragEvent, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { StoreProvider, useOptionalStore } from "r-state-tree/react";
 import { CaptureDestinationPicker } from "./capture-destination-picker";
-import { sessionLink } from "../../contracts/conversations/message-reference";
 import { DictationStore } from "../stores/DictationStore";
 import { RootStore } from "../stores/RootStore";
 import { useChatPickerShortcuts } from "../hooks/use-chat-picker-shortcuts";
@@ -13,7 +12,14 @@ import {
   type ModelReferenceSelection,
 } from "../../contracts/model-presets/cake-model-selection";
 import { serializeModelReference } from "../../contracts/model-presets/model-reference";
+import {
+  placeReference,
+  serializeSessionReference,
+} from "../../contracts/conversations/composer-references";
 import type { ComposerInputElement } from "../lib/composer-input-element";
+import { offsetAtPoint } from "../lib/composer-text-offset";
+import { applyInputEdit } from "../lib/input-edit";
+import { droppedSessionReference } from "../lib/session-drag";
 import { observer } from "r-state-tree/react";
 import {
   SlashCommandCombobox,
@@ -158,6 +164,22 @@ export const ChatComposerInput = observer(function ChatComposerInput({
       setReferenceInteraction(false);
     });
   };
+  const dropSession = (event: DragEvent<HTMLElement>) => {
+    const input = inputRef.current;
+    const token = sessionPicker && droppedSessionReference(event);
+    if (!input || !token) return;
+    const offset = offsetAtPoint(input, event.nativeEvent);
+    // The browser then inserts the same text itself, where it showed the drop caret.
+    if (offset === undefined) return;
+    event.preventDefault();
+    const { value, cursor } = placeReference(input.value, offset, token);
+    // The first reference replaces the textarea with the token editor.
+    flushSync(() =>
+      applyInputEdit(input, { value, start: cursor, end: cursor, direction: "none" }),
+    );
+    inputRef.current?.focus();
+    inputRef.current?.setSelectionRange(cursor, cursor);
+  };
   const openMenu = (x: number, y: number) => {
     const input = inputRef.current;
     if (!input) return;
@@ -212,7 +234,7 @@ export const ChatComposerInput = observer(function ChatComposerInput({
               }
             }}
             onSelect={(destination) =>
-              insertReference(`[Session](${sessionLink(destination.sessionId)})`)
+              insertReference(serializeSessionReference(destination.sessionId))
             }
           />
         </StoreProvider>
@@ -384,6 +406,7 @@ export const ChatComposerInput = observer(function ChatComposerInput({
             store.addPastedText(text);
           }
         }}
+        onDrop={dropSession}
         onSubmit={onSubmit}
         onEscape={store.canStop ? () => void store.abort() : undefined}
       />

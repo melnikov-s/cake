@@ -251,8 +251,8 @@ export class NavigationStore extends Store<{
     // A narrow window's accessory covers the conversation; reveal the chosen one.
     if (workspaceAccessoryOverlays()) navigator.close();
     await this.openConversationTarget(target);
-    // Row activation can run on mousedown. Let its native focus and the revealed
-    // Chat mount settle before requesting the destination input, not the source's.
+    // Let the row's native focus and the revealed Chat mount settle before requesting
+    // the destination input, not the source's.
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     if (this.signal.aborted || this.props.shell.applicationSurface) return;
     const active = this.props.shell.activeConversation;
@@ -1001,8 +1001,7 @@ export class NavigationStore extends Store<{
       const opening = collection.openSession(sessionId);
       this.commitCakeChatSelection(sessionId);
       this.presentation.restore();
-      // Sidebar activation runs on mousedown. Restore input focus after the native
-      // button default, not in the microtask that it can overwrite.
+      // Restore input focus after the row's native focus, which can overwrite a microtask.
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       if (
         this.props.shell.activeConversation?.sessionId === sessionId &&

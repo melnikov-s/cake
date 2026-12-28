@@ -12,6 +12,7 @@ import {
   type Ref,
   type MouseEvent,
   type ClipboardEvent,
+  type DragEvent,
 } from "react";
 import { useOptionalStore } from "r-state-tree/react";
 import { DictationStore } from "../stores/DictationStore";
@@ -26,7 +27,10 @@ import { ComposerInput } from "./ai-elements/composer";
 import { NavItem } from "./ui/nav-item";
 
 import { ComposerReferenceInput } from "./ui/composer-reference-input";
-import { splitComposerReferences, type ComposerReferenceSegment } from "../lib/composer-references";
+import {
+  splitComposerReferences,
+  type ComposerReferenceSegment,
+} from "../../contracts/conversations/composer-references";
 import { isPhoneLayout } from "../lib/phone-layout";
 import type { ComposerInputElement } from "../lib/composer-input-element";
 
@@ -43,7 +47,14 @@ export interface ComposerFocusHandle {
 
 interface SlashCommandComboboxProps extends Omit<
   ComponentProps<typeof ComposerInput>,
-  "onChange" | "onInput" | "onKeyDown" | "onSubmit" | "value" | "onContextMenu" | "onPaste"
+  | "onChange"
+  | "onInput"
+  | "onKeyDown"
+  | "onSubmit"
+  | "value"
+  | "onContextMenu"
+  | "onPaste"
+  | "onDrop"
 > {
   "data-dictation-submission-owner"?: string;
   "data-cake-hint-key"?: string;
@@ -65,6 +76,7 @@ interface SlashCommandComboboxProps extends Omit<
   inputRef?(input: ComposerInputElement | null): void;
   onContextMenu?(event: MouseEvent<HTMLElement>): void;
   onPaste?(event: ClipboardEvent<HTMLElement>): void;
+  onDrop?(event: DragEvent<HTMLElement>): void;
   onEditReference?(segment: ComposerReferenceSegment, anchor: HTMLElement): void;
   sessionReferenceNames?: ReadonlyMap<string, string>;
   sessionReferencePurposes?: ComponentProps<
@@ -177,6 +189,7 @@ export function SlashCommandCombobox({
   inputRef: forwardedInputRef,
   onContextMenu,
   onPaste,
+  onDrop,
   onEditReference,
   sessionReferenceNames,
   sessionReferencePurposes,
@@ -579,6 +592,7 @@ export function SlashCommandCombobox({
             onKeyDown={onKeyDown}
             onContextMenu={onContextMenu}
             onPaste={onPaste}
+            onDrop={onDrop}
             onEditReference={onEditReference}
             sessionReferenceNames={sessionReferenceNames}
             sessionReferencePurposes={sessionReferencePurposes}
@@ -616,6 +630,7 @@ export function SlashCommandCombobox({
           }}
           onContextMenu={onContextMenu}
           onPaste={onPaste}
+          onDrop={onDrop}
           onKeyDown={onKeyDown}
         />
       )}

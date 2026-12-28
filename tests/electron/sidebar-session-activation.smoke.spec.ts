@@ -10,13 +10,14 @@ import { openSession, showSessions } from "./fixtures/workspace-navigation";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
-test("Sessions activation happens before mouseup and keeps row actions independent", async () => {
+test("a Sessions row opens on click, drags into the message and keeps its actions independent", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cake-sidebar-activation-"));
   const userData = join(directory, "user-data");
   const project = join(directory, "project");
   const cakeHome = join(directory, "cake-home");
   const sessionDirectory = cakeWorkspaceSessionDirectory(project, join(cakeHome, "pi", "sessions"));
   const timestamp = new Date(0).toISOString();
+  const token = "[The target session](cake://session/target)";
   await Promise.all([
     mkdir(userData, { recursive: true }),
     mkdir(project, { recursive: true }),
@@ -53,6 +54,21 @@ test("Sessions activation happens before mouseup and keeps row actions independe
             timestamp: 0,
           },
         },
+        ...(sessionId === "selected"
+          ? [
+              {
+                type: "message",
+                id: "selected-reference",
+                parentId: "selected-user",
+                timestamp,
+                message: {
+                  role: "user",
+                  content: [{ type: "text", text: `Compare ${token} with the plan` }],
+                  timestamp: 0,
+                },
+              },
+            ]
+          : []),
       ]
         .map((entry) => JSON.stringify(entry))
         .join("\n") + "\n",
@@ -89,13 +105,77 @@ test("Sessions activation happens before mouseup and keeps row actions independe
           ).length,
       );
 
-    // Hold the primary button: navigation must finish without a release/click.
+    // A sent reference shows its title, and copies as the reference without extra lines.
+    const sent = pane.getByRole("link", { name: "The target session" });
+    await expect(sent).toHaveAttribute("href", "cake://session/target");
+    expect(
+      await sent.evaluate((link) => {
+        getSelection()!.selectAllChildren(link.parentElement!.parentElement!);
+        const clipboardData = new DataTransfer();
+        link.dispatchEvent(new ClipboardEvent("copy", { clipboardData, bubbles: true }));
+        getSelection()!.removeAllRanges();
+        return clipboardData.getData("text/plain");
+      }),
+    ).toBe(`Compare ${token} with the plan`);
+
+    // Only a browser starts a drag from a real pointer and finds the text position under it.
+    const composer = pane.getByRole("combobox", { name: /^Message/ });
+    const composerValue = () =>
+      composer.evaluate((element) => String(Reflect.get(element, "value")));
+    const dropTarget = async (point: { x: number; y: number }) => {
+      await action("target").hover();
+      await page.mouse.down();
+      await page.mouse.move(point.x, point.y, { steps: 8 });
+      await page.mouse.up();
+    };
+    await composer.fill("First line\nCompare with the plan");
+    // The textarea has no ranges to measure, so a copy of its text gives the position.
+    const gap = await composer.evaluate((element) => {
+      const style = getComputedStyle(element);
+      const context = document.createElement("canvas").getContext("2d")!;
+      context.font = style.font;
+      const bounds = element.getBoundingClientRect();
+      return {
+        x: bounds.x + parseFloat(style.paddingLeft) + context.measureText("Compare ").width,
+        y: bounds.y + parseFloat(style.paddingTop) + parseFloat(style.lineHeight) * 1.5,
+      };
+    });
+    await dropTarget(gap);
+    await expect.poll(composerValue).toBe(`First line\nCompare ${token} with the plan`);
+    const pills = composer.getByRole("button", {
+      name: "Edit session reference: The target session",
+    });
+    await expect(pills).toHaveText("The target session");
+    await expect(composer).toBeFocused();
+    // The token editor replaced the textarea. Drop into it too, before "plan".
+    const word = await composer.evaluate((element) => {
+      const text = element.lastChild as Text;
+      const range = document.createRange();
+      range.setStart(text, text.data.indexOf("plan"));
+      range.setEnd(text, text.data.length);
+      const bounds = range.getBoundingClientRect();
+      return { x: bounds.x + 1, y: bounds.y + bounds.height / 2 };
+    });
+    await dropTarget(word);
+    const draft = `First line\nCompare ${token} with the ${token} plan`;
+    await expect.poll(composerValue).toBe(draft);
+    // A drop on a pill goes beside it.
+    const pill = (await pills.first().boundingBox())!;
+    await dropTarget({ x: pill.x + pill.width - 4, y: pill.y + pill.height / 2 });
+    await expect.poll(composerValue).toBe(draft.replace(token, `${token} ${token}`));
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect.poll(composerValue).toBe(draft);
+    await expect(pane).toHaveAttribute("data-session-id", "selected");
+    expect(await openEntries()).toBe(0);
+    await page.screenshot({ path: test.info().outputPath("session-pills.png") });
+
+    // Holding the primary button does nothing until it is released.
     await action("target").hover();
     await page.mouse.down();
-    await expect(row("target")).toHaveAttribute("data-navigation-active", "true");
-    await expect(pane).toHaveAttribute("data-session-id", "target");
-    expect(await openEntries()).toBe(1);
+    await expect(row("target")).toHaveAttribute("data-navigation-active", "false");
+    expect(await openEntries()).toBe(0);
     await page.mouse.up();
+    await expect(row("target")).toHaveAttribute("data-navigation-active", "true");
     await expect(pane).toHaveAttribute("data-session-id", "target");
     expect(await openEntries()).toBe(1);
 

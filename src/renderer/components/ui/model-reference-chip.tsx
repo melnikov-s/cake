@@ -15,7 +15,7 @@ export function ModelReferenceChip({ model }: { model: ModelReferenceSelection }
       className={modelReferenceChipClassName}
       title={modelReferenceDetails(model)}
       data-slot="model-reference"
-      data-model-reference={serializeModelReference(model)}
+      data-message-reference={serializeModelReference(model)}
     >
       {modelReferenceLabel(model)}
     </span>

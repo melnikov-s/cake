@@ -80,13 +80,6 @@ export function modelReferenceLabel(model: ModelReferenceSelection): string {
   ].join(" · ");
 }
 
-/** Message text for a place that cannot show chips, such as a heading. */
-export function labelModelReferences(text: string): string {
-  return splitModelReferences(text)
-    .map((part) => (part.model ? modelReferenceLabel(part.model) : part.text))
-    .join("");
-}
-
 /** Everything a reference holds, for its tooltip. */
 export function modelReferenceDetails(model: ModelReferenceSelection): string {
   const identity = `${model.provider}/${model.modelId}`;

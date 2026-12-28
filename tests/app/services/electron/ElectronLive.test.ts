@@ -193,7 +193,8 @@ describe("ElectronLive client state", () => {
             ? "https://example.com/link"
             : source === "project"
               ? "/project"
-              : "session-id";
+              : "00000000-0000-7000-8000-0000feedbeef";
+        const copied = source === "session" ? "feedbeef" : text;
         native.popup.mockImplementation(({ callback }) => {
           const item = native.template.find((entry) => entry.label === label);
           if (!item?.click) throw new Error(`Missing ${label}`);
@@ -222,7 +223,7 @@ describe("ElectronLive client state", () => {
             }),
           ).toEqual({ action: undefined });
         }
-        expect(native.writeText).toHaveBeenCalledExactlyOnceWith(text);
+        expect(native.writeText).toHaveBeenCalledExactlyOnceWith(copied);
         if (rejected) {
           expect(yield* Queue.take(received)).toEqual({
             type: "notification",

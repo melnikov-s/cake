@@ -65,7 +65,7 @@ import {
 } from "../lib/transcript-task-sections";
 import { SeenMessagesContext } from "./seen-messages";
 import { ScrollNavigator, type ScrollNavigatorMark } from "./scroll-navigator";
-import { copyModelReferences } from "../lib/selected-text";
+import { copyMessageReferences } from "../lib/selected-text";
 import { revealTranscriptSelection } from "../lib/transcript-selection-reveal";
 import {
   transcriptPresentationRows,
@@ -1135,7 +1135,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
       )}
       {selectionOverlays}
       {showsList ? (
-        <div className="relative h-full min-h-0 min-w-0" onCopy={copyModelReferences}>
+        <div className="relative h-full min-h-0 min-w-0" onCopy={copyMessageReferences}>
           {!focused && navigatorStore && (
             <div
               className={cn(

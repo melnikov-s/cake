@@ -121,15 +121,14 @@ it("keeps an inline label action independent from pointer and keyboard row activ
   expect(attach).toHaveBeenCalledTimes(2);
 });
 
-describe("NavItem press activation", () => {
-  it("activates once on primary down, then accepts keyboard and assistive clicks", async () => {
+describe("NavItem activation", () => {
+  it("activates once on release, and from the keyboard and assistive technology", async () => {
     const onClick = vi.fn();
     const user = userEvent.setup();
-    render(<NavItem label="Session" activateOnMouseDown onClick={onClick} />);
+    render(<NavItem label="Session" onClick={onClick} />);
     const action = screen.getByRole("button", { name: "Session" });
     await user.pointer({ target: action, keys: "[MouseLeft>]" });
-    expect(onClick).toHaveBeenCalledTimes(1);
-    expect(onClick.mock.calls[0]![0].type).toBe("mousedown");
+    expect(onClick).not.toHaveBeenCalled();
     await user.pointer({ keys: "[/MouseLeft]" });
     expect(onClick).toHaveBeenCalledTimes(1);
     action.focus();
@@ -147,7 +146,6 @@ describe("NavItem press activation", () => {
     render(
       <NavItem
         label="Session"
-        activateOnMouseDown
         onClick={onClick}
         onContextMenu={onContextMenu}
         trailing={<Button onClick={onResolve}>Resolve</Button>}
@@ -161,63 +159,10 @@ describe("NavItem press activation", () => {
     expect(onClick).not.toHaveBeenCalled();
   });
 
-  it.each(["shiftKey", "altKey", "metaKey"] as const)(
-    "retains primary-button %s activation without a second open",
-    (modifier) => {
-      const onClick = vi.fn();
-      render(<NavItem label="Session" activateOnMouseDown onClick={onClick} />);
-      const action = screen.getByRole("button", { name: "Session" });
-      fireEvent.mouseDown(action, { button: 0, [modifier]: true });
-      expect(onClick).toHaveBeenCalledTimes(1);
-      expect(onClick.mock.calls[0]![0][modifier]).toBe(true);
-      fireEvent.click(action, { detail: 1, [modifier]: true });
-      expect(onClick).toHaveBeenCalledTimes(1);
-    },
-  );
-
-  it("leaves control-click to native context-menu/click semantics", () => {
+  it("honors aria-disabled", () => {
     const onClick = vi.fn();
-    render(<NavItem label="Session" activateOnMouseDown onClick={onClick} />);
-    const action = screen.getByRole("button", { name: "Session" });
-    fireEvent.mouseDown(action, { button: 0, ctrlKey: true });
-    expect(onClick).not.toHaveBeenCalled();
-    // Platforms that emit a primary click for Ctrl still retain that activation.
-    fireEvent.click(action, { detail: 1, ctrlKey: true });
-    expect(onClick).toHaveBeenCalledTimes(1);
-  });
-
-  it("honors action mousedown cancellation and aria-disabled", () => {
-    const onClick = vi.fn();
-    const view = render(
-      <NavItem
-        label="Session"
-        activateOnMouseDown
-        onClick={onClick}
-        actionProps={{ onMouseDown: (event) => event.preventDefault() }}
-      />,
-    );
-    fireEvent.mouseDown(screen.getByRole("button"), { button: 0 });
-    expect(onClick).not.toHaveBeenCalled();
-    view.rerender(
-      <NavItem
-        label="Session"
-        activateOnMouseDown
-        onClick={onClick}
-        actionProps={{ "aria-disabled": true }}
-      />,
-    );
-    fireEvent.mouseDown(screen.getByRole("button"), { button: 0 });
+    render(<NavItem label="Session" onClick={onClick} actionProps={{ "aria-disabled": true }} />);
     fireEvent.click(screen.getByRole("button"));
     expect(onClick).not.toHaveBeenCalled();
-  });
-
-  it("keeps ordinary navigation and destination pickers on click by default", async () => {
-    const onClick = vi.fn();
-    const user = userEvent.setup();
-    render(<NavItem label="Destination" onClick={onClick} />);
-    await user.pointer({ target: screen.getByRole("button"), keys: "[MouseLeft>]" });
-    expect(onClick).not.toHaveBeenCalled();
-    await user.pointer({ keys: "[/MouseLeft]" });
-    expect(onClick).toHaveBeenCalledTimes(1);
   });
 });

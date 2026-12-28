@@ -410,7 +410,7 @@ test("shared model and session reference pickers preserve composer input and foc
     });
     await expect(sessionChip).toHaveText("Draft destination");
     await expect(sessionChip).toHaveAttribute("aria-haspopup", "dialog");
-    await expect(sessionChip.locator("svg")).toHaveCount(2);
+    await expect(sessionChip.locator("svg")).toHaveCount(1);
     await sessionChip.click();
     await expect(sessions).toBeVisible();
     await page.keyboard.press("Escape");

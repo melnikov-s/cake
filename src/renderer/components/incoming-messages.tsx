@@ -1,5 +1,5 @@
 import { observer } from "r-state-tree/react";
-import { labelModelReferences } from "../../contracts/model-presets/model-reference";
+import { labelComposerReferences } from "../../contracts/conversations/composer-references";
 import type { ChatStore } from "../stores/ChatStore";
 import { queuedPromptText } from "../lib/queued-prompts";
 import { textPreview } from "../lib/text-preview";
@@ -18,7 +18,7 @@ function incomingMessagesSection(
   const [next] = store.incomingPrompts;
   if (!next) return undefined;
   const title =
-    textPreview(labelModelReferences(queuedPromptText(next))) ||
+    textPreview(labelComposerReferences(queuedPromptText(next))) ||
     `${next.attachments.length} attachment${next.attachments.length === 1 ? "" : "s"}`;
   const name = `${count} message${count === 1 ? "" : "s"} from other sessions`;
   return {

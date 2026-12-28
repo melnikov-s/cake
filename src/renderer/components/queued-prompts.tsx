@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { QueuedPromptPopover } from "./queued-prompt-popover";
 import { QueuedAttachmentIndicator } from "./queued-attachment-indicator";
-import { labelModelReferences } from "../../contracts/model-presets/model-reference";
+import { labelComposerReferences } from "../../contracts/conversations/composer-references";
 import { observer } from "r-state-tree/react";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
@@ -76,7 +76,7 @@ const QueuedPromptLanes = observer(function QueuedPromptLanes({
               const promptKey = queueRowKey(entry);
               const position = admitted.findIndex((item) => item.id === entry.id) + 1;
               const label =
-                labelModelReferences(queuedPromptText(entry)) ||
+                labelComposerReferences(queuedPromptText(entry)) ||
                 `${entry.attachments.length} attachment${entry.attachments.length === 1 ? "" : "s"}`;
               const scheduled = entry.scheduled
                 ? describeScheduledOrigin(entry.scheduled)

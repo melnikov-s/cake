@@ -8,7 +8,7 @@ import { CaptureDestinationPickerStore } from "./CaptureDestinationPickerStore";
 import { SentMessageContext } from "./context/SentMessageContext";
 import { SessionReferenceContext } from "./context/SessionReferenceContext";
 import type { ComposerInputElement } from "../lib/composer-input-element";
-import { splitComposerReferences } from "../lib/composer-references";
+import { splitComposerReferences } from "../../contracts/conversations/composer-references";
 import { ClientContext } from "./context/ClientContext";
 import type { SubmitProblem } from "./SubmitProblem";
 import type { SessionPurpose } from "../../contracts/project-sessions/session-purpose";
@@ -803,7 +803,7 @@ export class ChatStore extends Store<ChatStoreProps> {
     const names = new Map<string, string>();
     for (const segment of splitComposerReferences(this.draft)) {
       if (!segment.sessionId) continue;
-      const title = catalog?.sessionTitle(segment.sessionId);
+      const title = catalog?.sessionTitle(segment.sessionId) ?? segment.sessionTitle;
       if (title) names.set(segment.sessionId, title);
     }
     return names;

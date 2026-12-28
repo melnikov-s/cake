@@ -12,6 +12,7 @@ import {
 import type { cakeRpcSuccessSchemas } from "../../contracts/application/cake-rpc-contract";
 import { browserMenuGroups } from "../../contracts/browser/browser-menu";
 import { sessionReviewMenuItems } from "../../contracts/application/session-review";
+import { sessionReference } from "../../contracts/project-sessions/session-reference";
 import { ElectronError } from "../../contracts/desktop/electron-errors";
 import type { ElectronService } from "./Electron";
 
@@ -219,7 +220,7 @@ export const makeElectronContextMenus = (options: ElectronContextMenuOptions) =>
               };
               const copyId = {
                 label: "Copy Session ID",
-                click: () => copyText(owner, request.sessionId),
+                click: () => copyText(owner, sessionReference(request.sessionId)),
               };
               const activeItems: MenuItemConstructorOptions[] = [
                 ...(request.unread === false

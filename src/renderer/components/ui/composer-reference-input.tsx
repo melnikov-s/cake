@@ -14,43 +14,20 @@ import {
 import {
   splitComposerReferences,
   type ComposerReferenceSegment,
-} from "../../lib/composer-references";
-import { modelChipClassName } from "../model-picker";
-import { buttonVariants } from "./button";
-import { ChevronDownIcon, LinkIcon } from "./icons";
+} from "../../../contracts/conversations/composer-references";
+import { LinkIcon } from "./icons";
 import { SessionPurposeIndicator } from "./session-purpose-indicator";
 import type { ComposerInputElement } from "../../lib/composer-input-element";
+import { nodeText, offsetAt } from "../../lib/composer-text-offset";
 import { modelReferenceChipClassName } from "./model-reference-chip";
 import { cn } from "../../lib/utils";
 import { useDictationInput } from "../../dictation/use-dictation-input";
 import { applyInputEdit } from "../../lib/input-edit";
+import { isSessionDrag } from "../../lib/session-drag";
 import { DictationIndicatorContext } from "../../dictation/dictation-indicator-context";
 import { DictationIndicator } from "./dictation-indicator";
 import { createPortal } from "react-dom";
 import { observer } from "r-state-tree/react";
-
-function nodeText(node: Node): string {
-  if (node instanceof HTMLElement && node.dataset.composerReference)
-    return node.dataset.composerReference;
-  if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
-  if (node.nodeName === "BR") return "\n";
-  return Array.from(node.childNodes, nodeText).join("");
-}
-
-function offsetAt(root: Node, node: Node, offset: number): number {
-  if (root === node)
-    return node.nodeType === Node.TEXT_NODE
-      ? offset
-      : Array.from(node.childNodes)
-          .slice(0, offset)
-          .reduce((sum, child) => sum + nodeText(child).length, 0);
-  let result = 0;
-  for (const child of root.childNodes) {
-    if (child === node || child.contains(node)) return result + offsetAt(child, node, offset);
-    result += nodeText(child).length;
-  }
-  return result;
-}
 
 function selection(
   root: HTMLElement,
@@ -145,7 +122,7 @@ export const ComposerReferenceInput = observer(function ComposerReferenceInput({
           ? "Delegated Session"
           : undefined;
     const icon =
-      sessionIcons.current?.children[purpose === "user" ? 2 : purpose === "delegated" ? 3 : 0];
+      sessionIcons.current?.children[purpose === "user" ? 1 : purpose === "delegated" ? 2 : 0];
     if (icon) chip.firstElementChild?.replaceWith(icon.cloneNode(true));
     chip.title = [name, label, id].filter(Boolean).join("\n");
     chip.setAttribute("aria-label", `Edit session reference: ${name}`);
@@ -169,17 +146,13 @@ export const ComposerReferenceInput = observer(function ComposerReferenceInput({
         if (segment.sessionId) {
           chip.dataset.slot = "session-reference";
           chip.dataset.sessionId = segment.sessionId;
-          chip.className = cn(
-            buttonVariants({ variant: "ghost", size: "sm" }),
-            modelChipClassName,
-            "align-baseline hover:bg-muted/70 hover:text-foreground transition-colors",
-          );
+          chip.className = cn(modelReferenceChipClassName, "gap-1 align-[-0.125em]");
           // Clone the shared icon catalog, rather than defining editor-local SVGs.
           const icons = sessionIcons.current!;
           const name = document.createElement("span");
           name.dataset.sessionName = "";
-          name.className = "truncate font-semibold";
-          chip.append(icons.children[0]!.cloneNode(true), name, icons.children[1]!.cloneNode(true));
+          name.className = "min-w-0 truncate";
+          chip.append(icons.children[0]!.cloneNode(true), name);
           chip.setAttribute("aria-haspopup", "dialog");
           updateSessionChip(chip);
         } else if (segment.model) {
@@ -261,9 +234,6 @@ export const ComposerReferenceInput = observer(function ComposerReferenceInput({
     <>
       <span ref={sessionIcons} hidden aria-hidden="true">
         <LinkIcon className="size-3 shrink-0 text-muted-foreground" />
-        <span className="shrink-0 text-muted-foreground">
-          <ChevronDownIcon size={12} />
-        </span>
         <SessionPurposeIndicator purpose="user" />
         <SessionPurposeIndicator purpose="delegated" />
       </span>
@@ -322,6 +292,15 @@ export const ComposerReferenceInput = observer(function ComposerReferenceInput({
             event.preventDefault();
             insert("\n");
           }
+        }}
+        onDragOver={(event) => {
+          // The browser takes drops in editable text only, and a chip is not editable.
+          if (
+            isSessionDrag(event) &&
+            event.target instanceof Element &&
+            event.target.closest("[data-composer-reference]")
+          )
+            event.preventDefault();
         }}
         onPaste={(event) => {
           onPaste?.(event);

@@ -1,8 +1,8 @@
-import { labelModelReferences } from "../contracts/model-presets/model-reference";
+import { labelComposerReferences } from "../contracts/conversations/composer-references";
 
 /** Short plain-text labels derived from the first non-blank line, without a model call. */
 export function transcriptTitle(value: string, limit = 80): string {
-  const line = labelModelReferences(value.trim()).split(/\r?\n/, 1)[0] ?? "";
+  const line = labelComposerReferences(value.trim()).split(/\r?\n/, 1)[0] ?? "";
   const label = line
     .replace(/^#{1,6}\s+/, "")
     .replace(/\s+/g, " ")

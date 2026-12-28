@@ -1,4 +1,11 @@
-import { useEffect, useRef, type MouseEvent, type MouseEventHandler, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  type DragEventHandler,
+  type MouseEvent,
+  type MouseEventHandler,
+  type ReactNode,
+} from "react";
 import { observer } from "r-state-tree/react";
 import type { ProjectIcon, SessionLabel } from "../../../contracts/application/application-data";
 import type { IntegrationIdentity } from "../../../contracts/integrations/icons";
@@ -40,8 +47,8 @@ export interface SessionListItemProps {
     "branch" | "baseBranch" | "defaultBranch" | "parentWorktreePath" | "state" | "contributionStats"
   >;
   selected: boolean;
-  /** Sidebar navigation opens on press; destination pickers retain click activation. */
-  activateOnMouseDown?: boolean;
+  /** Makes the row a drag source. Renaming stops it, so that a drag can select the name's text. */
+  onDragStart?: DragEventHandler<HTMLDivElement>;
   /** Scroll the row into view when it becomes (or mounts) selected; navigation lists opt in. */
   revealWhenSelected?: boolean;
   /** What the session runs on. Pi sessions have none, so an icon always means an integration. */
@@ -147,7 +154,6 @@ export const SessionListItem = observer(function SessionListItem({
   session,
   managedWorktree,
   selected,
-  activateOnMouseDown = false,
   revealWhenSelected = false,
   integration,
   integrationUnavailable,
@@ -174,6 +180,7 @@ export const SessionListItem = observer(function SessionListItem({
   onSetLabels,
   onResolve,
   onContextMenu,
+  onDragStart,
   phoneActions,
 }: SessionListItemProps) {
   const phoneMenu = usePhoneLayout() && phoneActions;
@@ -219,6 +226,8 @@ export const SessionListItem = observer(function SessionListItem({
   return (
     <div
       ref={rowRef}
+      draggable={Boolean(onDragStart) && !renameInput}
+      onDragStart={onDragStart}
       data-session-id={session.sessionId}
       data-navigation-item=""
       data-navigation-active={selected}
@@ -327,7 +336,6 @@ export const SessionListItem = observer(function SessionListItem({
         <NavItem
           ref={navigationRef}
           actionProps={actionProps}
-          activateOnMouseDown={activateOnMouseDown}
           className={cn(
             "session-row col-start-2 h-full bg-transparent py-1.5 hover:bg-transparent [&>button]:h-full",
             focusMode && "py-2 text-sm",

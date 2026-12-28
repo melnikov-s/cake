@@ -23,7 +23,7 @@ import {
   splitModelReferences,
 } from "../../../src/contracts/model-presets/model-reference";
 import { Chat } from "../../../src/renderer/components/chat";
-import { ModelReferenceText } from "../../../src/renderer/components/model-reference-text";
+import { MessageReferenceText } from "../../../src/renderer/components/message-reference-text";
 import type { ComposerInputElement } from "../../../src/renderer/lib/composer-input-element";
 import {
   configurationModel,
@@ -357,7 +357,7 @@ describe("references to integration models", () => {
     await restored.user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(prompt).toHaveBeenCalledTimes(1));
     expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ text }), expect.anything());
-    using sent = unmountOnDispose(render(<ModelReferenceText text={text} />));
+    using sent = unmountOnDispose(render(<MessageReferenceText text={text} />));
     expect(sent.container.textContent).toBe("Use Harbor · deep · high for this.");
   });
 

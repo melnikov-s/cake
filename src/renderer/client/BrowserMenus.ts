@@ -1,4 +1,5 @@
 import { sessionReviewMenuItems } from "../../contracts/application/session-review";
+import { sessionReference } from "../../contracts/project-sessions/session-reference";
 import type { Client } from "./Client";
 import { applyInputEdit, inputSelection } from "../lib/input-edit";
 import { selectedText } from "../lib/selected-text";
@@ -119,7 +120,7 @@ export function browserMenus(
         ]);
         return action === "remove-from-recents" ? { action } : undefined;
       }
-      const copyId = copy("Copy Session ID", input.sessionId);
+      const copyId = copy("Copy Session ID", sessionReference(input.sessionId));
       if (input.historical) {
         await store.show("Session actions", [copyId]);
         return undefined;

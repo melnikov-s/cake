@@ -617,7 +617,7 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
     // A retained transcript needs no metadata round trip before it can be read
     // or edited. Keep authoritative lookup and backend validation below.
     if (hydrated && !alreadyActive) {
-      // Native mousedown focus runs after microtasks. Select at the next frame
+      // Native pointer focus can run after microtasks. Select at the next frame
       // so it cannot overwrite the destination composer's mount-time autofocus.
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       if (this.signal.aborted || revision !== this.sessionOpenRevision) return false;

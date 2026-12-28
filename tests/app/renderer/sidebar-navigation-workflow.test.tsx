@@ -55,7 +55,7 @@ function deferred<Value>() {
 }
 
 describe("Workspace Sessions navigation workflow", () => {
-  it("opens on primary down before release and retains keyboard activation in Sessions", async () => {
+  it("opens on click, not on press, and retains keyboard activation in Sessions", async () => {
     const sessions = [sidebarSummary("first"), sidebarSummary("second", 2)];
     using fixture = renderSidebarNavigation({
       projects: [project],
@@ -67,11 +67,16 @@ describe("Workspace Sessions navigation workflow", () => {
     await fixture.showSessions();
     const paneId = () =>
       document.querySelector('[data-slot="session-pane"]')?.getAttribute("data-session-id");
-    await fixture.user.pointer({ target: rowButton("first"), keys: "[MouseLeft>]" });
-    await waitFor(() => expect(paneId()).toBe("first"));
-    expect(row("first").getAttribute("data-navigation-active")).toBe("true");
+    const before = paneId();
+    const open = vi.spyOn(fixture.root.conversationNavigatorStore, "open");
+    await fixture.user.pointer({ target: rowButton("second"), keys: "[MouseLeft>]" });
+    expect(open).not.toHaveBeenCalled();
+    expect(paneId()).toBe(before);
     await fixture.user.pointer({ keys: "[/MouseLeft]" });
-    expect(paneId()).toBe("first");
+    await waitFor(() => expect(paneId()).toBe("second"));
+    expect(row("second").getAttribute("data-navigation-active")).toBe("true");
+    await fixture.user.click(rowButton("first"));
+    await waitFor(() => expect(paneId()).toBe("first"));
     rowButton("second").focus();
     await fixture.user.keyboard("{Enter}");
     await waitFor(() => expect(paneId()).toBe("second"));
