@@ -18,10 +18,10 @@ export function outgoingAttachments(attachments: readonly DraftAttachment[]): At
   return attachments.map(({ replyTodo: _target, ...attachment }) => attachment);
 }
 
-export interface ComposerDraftStoreProps {
+export type ComposerDraftStoreProps = {
   sessionId?: string | undefined;
   projectPath?(): string | undefined;
-}
+};
 
 /** Owns one coherent unsent composer draft, including text, context, and focus requests. */
 export class ComposerDraftStore extends Store<ComposerDraftStoreProps> {
