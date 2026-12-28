@@ -373,6 +373,13 @@ it("starts an explicitly alongside launch while the run's current application st
   await empty();
 }, 20_000);
 
+it("continues a run after a launch that ended before it was identified", async () => {
+  const run = start("next", { mode: "ended-launch" });
+  await started("next");
+  await release("next");
+  expect(await run.exit).toBe(0);
+  expect(rows("requests")).toHaveLength(0);
+});
 it("lets the workers of one run keep their applications open at the same time", async () => {
   const run = start("app", { mode: "workers" });
   const [first, second] = [await started("app-0"), await started("app-1")];

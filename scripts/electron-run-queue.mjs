@@ -540,8 +540,11 @@ async function supervise() {
           const registration = (async () => {
             await previous;
             if (socket.destroyed || cancelled) return;
-            if (!groupIdentity)
+            if (!groupIdentity) {
+              // A test that timed out can end its launch before `ps` sees it. Nothing is left to own.
+              if (!groupAlive(message.pid)) return;
               throw new Error(`Cannot identify application group ${message.pid}.`);
+            }
             db.prepare("INSERT INTO electron_groups(request_id, pid) VALUES (?, ?)").run(
               id,
               message.pid,

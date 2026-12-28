@@ -1,10 +1,11 @@
 import { existsSync, readFileSync, watch, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { dirname, join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath, URL } from "node:url";
 import process from "node:process";
 const [root, name, mode = "wait"] = process.argv.slice(2);
-if (["detached", "parallel", "alongside", "workers"].includes(mode)) {
+if (["detached", "parallel", "alongside", "workers", "ended-launch"].includes(mode)) {
   const executable = fileURLToPath(
     new URL("../../scripts/electron-queue-executable.sh", import.meta.url),
   );
@@ -33,6 +34,13 @@ if (["detached", "parallel", "alongside", "workers"].includes(mode)) {
     while (!existsSync(join(root, `${name}.started`)))
       await new Promise((resolve) => setTimeout(resolve, 20));
     await Promise.all([first, launch(`${name}-second`, { alongside: true })]);
+  } else if (mode === "ended-launch") {
+    // The launch is over before the supervisor looks at it.
+    const { pid } = spawnSync(process.execPath, ["-e", ""]);
+    const socket = connect(process.env.CAKE_ELECTRON_QUEUE_SOCKET);
+    await new Promise((resolve) => socket.write(`${JSON.stringify({ pid })}\n`, resolve));
+    await launch(name);
+    socket.destroy();
   } else if (mode === "workers") {
     // Two workers of one run, each with its own application.
     await Promise.all(["0", "1"].map((worker) => launch(`${name}-${worker}`, { worker })));
