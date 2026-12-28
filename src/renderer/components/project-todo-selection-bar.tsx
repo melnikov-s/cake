@@ -1,8 +1,8 @@
 import { observer } from "r-state-tree/react";
 import type { ProjectTodosStore } from "../stores/ProjectTodosStore";
-import { CheckIcon, CircleIcon } from "./ui/icons";
+import { CheckIcon, CircleIcon, NewSessionIcon } from "./ui/icons";
 import { IconSizeProvider } from "./ui/icon-size";
-import { Button } from "./ui/button";
+import { IconButton } from "./ui/icon-button";
 import { SelectionBar } from "./ui/selection-bar";
 import { cn } from "@/lib/utils";
 import { useChatTitle } from "./conversation-title";
@@ -22,14 +22,9 @@ export const ProjectTodoSelectionBar = observer(function ProjectTodoSelectionBar
       leading={title && <div className="max-w-2/5 min-w-0">{title}</div>}
       action={
         openSubject && (
-          <Button
-            size="sm"
-            variant="outline"
-            className="text-xs"
-            onClick={() => openSubject("continue")}
-          >
-            Continue in My Sessions
-          </Button>
+          <IconButton tooltip="Continue in a new session" onClick={() => openSubject("continue")}>
+            <NewSessionIcon />
+          </IconButton>
         )
       }
       label="To-do:"

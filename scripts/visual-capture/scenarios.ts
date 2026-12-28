@@ -3220,6 +3220,7 @@ const projectChatTodos: VisualCaptureScenario = {
     "empty",
     "unselected",
     "multi-focus",
+    "continue-hover",
     "reply-context",
     "links-hover",
     "links-focus",
@@ -3536,6 +3537,11 @@ const projectChatTodos: VisualCaptureScenario = {
       await expect(disclosure).toHaveAttribute("aria-expanded", "true");
       await expect(report).toBeVisible();
     }
+    if (state === "continue-hover") {
+      const name = "Continue in a new session";
+      await page.getByRole("button", { name, exact: true }).hover();
+      await expect(page.getByRole("tooltip", { name, exact: true })).toBeVisible();
+    }
     if (state === "hover") {
       const row = page.locator('[data-todo-id="00000000-0000-4000-8000-000000000012"]');
       await row.hover();
@@ -3553,7 +3559,9 @@ const projectChatTodos: VisualCaptureScenario = {
             state === "open" ||
             state === "done"
           ? page.getByRole("complementary", { name: "Workspace", exact: true })
-          : page.locator('[data-slot="side-chat-layout"]'),
+          : state === "continue-hover"
+            ? page.locator("body")
+            : page.locator('[data-slot="side-chat-layout"]'),
 };
 
 const projectChatDelegatedCompletion: VisualCaptureScenario = {
@@ -10896,7 +10904,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
       if (state !== "default") {
         await dialog
           .getByRole("button", {
-            name: state === "continue" ? "Continue in My Sessions" : "Focus",
+            name: state === "continue" ? "Continue in a new session" : "Focus",
             exact: true,
           })
           .click();

@@ -332,6 +332,13 @@ export const EditIcon = () => (
     <path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
   </Icon>
 );
+/** Starts a new session from existing content; `PlusIcon` starts an empty one. */
+export const NewSessionIcon = () => (
+  <Icon>
+    <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+    <path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z" />
+  </Icon>
+);
 export const RemoveIcon = () => (
   <Icon size={13} strokeWidth={2}>
     <path d="M18 6 6 18M6 6l12 12" />

@@ -10,7 +10,8 @@ import { isChatTopicId, type ChatSubjectView } from "../../contracts/cake-chats/
 import type { ChatSubjectsStore } from "../stores/ChatSubjectsStore";
 import { Button } from "./ui/button";
 import { Callout } from "./ui/callout";
-import { ArrowLeftIcon, ChatIcon, ChevronIcon, TodoIcon } from "./ui/icons";
+import { ArrowLeftIcon, ChatIcon, ChevronIcon, NewSessionIcon, TodoIcon } from "./ui/icons";
+import { IconButton } from "./ui/icon-button";
 import { LoadingSpinner } from "./ui/loading-state";
 import { MetaList } from "./ui/meta-list";
 import { NavItem } from "./ui/nav-item";
@@ -278,7 +279,7 @@ export const ChatSubjects = observer(function ChatSubjects({
             <Dates subject={selected} />
           </div>
           {root && isProjectChatSessionId(store.sessionId) && (
-            <div className="mt-3 flex flex-wrap gap-2">
+            <div className="mt-3 flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
                 variant="outline"
@@ -286,12 +287,12 @@ export const ChatSubjects = observer(function ChatSubjects({
               >
                 Focus
               </Button>
-              <Button
-                size="sm"
+              <IconButton
+                tooltip="Continue in a new session"
                 onClick={() => root.navigationStore.openSubject(chatId, selected, "continue")}
               >
-                Continue in My Sessions
-              </Button>
+                <NewSessionIcon />
+              </IconButton>
             </div>
           )}
         </div>

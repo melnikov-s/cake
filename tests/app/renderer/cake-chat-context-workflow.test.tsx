@@ -212,7 +212,8 @@ function fixture(sessionId = CAKE_CHAT_SESSION_ID, initial = usage(), parts: UiP
     },
   };
 }
-const continueLabel = "Continue in My Sessions";
+const continueLabel = "Continue in a new session";
+const promoteLabel = "Continue in My Sessions";
 async function openSubject(action: string, title = "Release schedule") {
   fireEvent.click(screen.getByRole("button", { name: "Browse context" }));
   fireEvent.click(await screen.findByText("Topics"));
@@ -337,7 +338,7 @@ it("promotes an unsent Focus in place without exposing private or duplicate dial
   expect(f.root.appShellStore.recentVisits.some((row) => row.sessionId === id)).toBe(false);
   const user = userEvent.setup();
   await user.type(screen.getByRole("combobox"), "Unsent");
-  await user.click(screen.getByRole("button", { name: continueLabel }));
+  await user.click(screen.getByRole("button", { name: promoteLabel }));
   expect(f.root.projectWorkbenchStore.activeSession?.sessionId).toBe(id);
   expect(f.root.sessionCatalogStore.find(id)?.subject?.mode).toBe("continue");
   expect(screen.getByRole("combobox")).toHaveProperty("value", "Unsent");
@@ -456,7 +457,7 @@ it.each(["exit", "promote"])(
     });
     expect(f.root.conversationNavigatorStore.mySessionsTotal).toBe(0);
     await user.click(
-      screen.getByRole("button", { name: action === "exit" ? "Exit Focus" : continueLabel }),
+      screen.getByRole("button", { name: action === "exit" ? "Exit Focus" : promoteLabel }),
     );
     expect(f.finishFocus).not.toHaveBeenCalled();
     await act(async () => f.resolve());
