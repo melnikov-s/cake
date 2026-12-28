@@ -10383,6 +10383,70 @@ const rendererCrash: VisualCaptureScenario = {
   region: (page) => page.getByRole("dialog", { name: "Cake encountered an error", exact: true }),
 };
 
+const assistantMarkdownPlainLines: VisualCaptureScenario = {
+  name: "assistant-markdown-plain-lines",
+  description: "Finished code blocks without line numbers beside a numbered one",
+  states: ["default"],
+  async seed(paths, theme) {
+    await assistantMarkdownCode.seed(paths, theme);
+    const file = join(
+      workspaceSessionDirectory(paths.project, join(paths.cakeHome, "pi", "sessions")),
+      "1970-01-01T00-00-00-000Z_visual-assistant-markdown-code.jsonl",
+    );
+    const transcript = await readFile(file, "utf8");
+    const markdown = [
+      "Highlighted, without line numbers:",
+      `\`\`\`ts noLineNumbers\n${plainLinesCode}\n\`\`\``,
+      "Plain text, without line numbers:",
+      `\`\`\`text noLineNumbers\n${plainLinesCode}\n\`\`\``,
+      "With line numbers:",
+      `\`\`\`ts\n${plainLinesCode}\n\`\`\``,
+    ].join("\n\n");
+    await writeFile(
+      file,
+      transcript.replace(JSON.stringify(assistantMarkdown), JSON.stringify(markdown)),
+    );
+  },
+  async prepare(page) {
+    await openSeededSession(
+      page,
+      "visual-capture-project",
+      "How should agents capture Cake UI changes?",
+    );
+    const blocks = page.locator('[data-streamdown="code-block-body"] code');
+    await expect(blocks).toHaveCount(3);
+    for (const index of [0, 2])
+      await expect(blocks.nth(index).locator('[style*="--shiki-dark"]').first()).toBeVisible();
+    // Selecting and copying by hand must keep the lines too, not only the copy button.
+    const selected = await blocks.evaluateAll((elements) =>
+      elements.map((element) => {
+        const selection = window.getSelection()!;
+        selection.selectAllChildren(element);
+        const text = selection.toString();
+        selection.removeAllRanges();
+        return text.trimEnd();
+      }),
+    );
+    expect(selected).toEqual([plainLinesCode, plainLinesCode, plainLinesCode]);
+    await page.waitForFunction(() => document.fonts.status === "loaded");
+    await page.mouse.move(1, 1);
+  },
+  region: (page) =>
+    page
+      .locator('[data-slot="message"]')
+      .filter({ has: page.locator('[data-streamdown="code-block-body"]') })
+      .locator('[data-slot="message-content"]')
+      .last(),
+};
+
+const plainLinesCode = [
+  'const job = await start("build");',
+  "",
+  "for await (const line of job.output) {",
+  "  console.log(line);",
+  "}",
+].join("\n");
+
 const assistantMarkdownTable: VisualCaptureScenario = {
   name: "assistant-markdown-table",
   description: "Markdown table actions stay visible across scroll-driven hover changes",
@@ -10775,6 +10839,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   assistantMarkdownCode,
   userMessageMarkdown,
   assistantDiagrams,
+  assistantMarkdownPlainLines,
   assistantMarkdownTable,
   contextPillsScenario,
   sessionMessagesScenario,

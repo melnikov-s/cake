@@ -17,12 +17,15 @@ export function trimTrailingNewlines(code: string) {
 /**
  * The bordered box around one code snippet. The scrolling code body stops short of a
  * right gutter that holds the copy button, so code never runs underneath it.
+ *
+ * Without line numbers, Streamdown leaves each line an inline span with no newline between
+ * them, so the frame makes every line a block.
  */
 function CodeSnippetFrame({ code, children }: { code: string; children: ReactNode }) {
   return (
     <div
       data-slot="code-snippet"
-      className="relative my-4 min-w-0 rounded-md border border-border bg-background [&_[data-streamdown=code-block-body]]:mr-9 [&_[data-streamdown=code-block-body]]:rounded-none [&_[data-streamdown=code-block-body]]:border-0 [&_[data-streamdown=code-block-body]]:bg-transparent [&_[data-streamdown=code-block-body]]:pr-2 [&_[data-streamdown=code-block]]:my-0 [&_[data-streamdown=code-block]]:gap-0 [&_[data-streamdown=code-block]]:rounded-none [&_[data-streamdown=code-block]]:border-0 [&_[data-streamdown=code-block]]:bg-transparent [&_[data-streamdown=code-block]]:p-0 [&_[data-streamdown=code-block-header]]:hidden [&_[data-streamdown=code-block-body]_code>span]:before:text-xs"
+      className="relative my-4 min-w-0 rounded-md border border-border bg-background [&_[data-streamdown=code-block-body]]:mr-9 [&_[data-streamdown=code-block-body]]:rounded-none [&_[data-streamdown=code-block-body]]:border-0 [&_[data-streamdown=code-block-body]]:bg-transparent [&_[data-streamdown=code-block-body]]:pr-2 [&_[data-streamdown=code-block]]:my-0 [&_[data-streamdown=code-block]]:gap-0 [&_[data-streamdown=code-block]]:rounded-none [&_[data-streamdown=code-block]]:border-0 [&_[data-streamdown=code-block]]:bg-transparent [&_[data-streamdown=code-block]]:p-0 [&_[data-streamdown=code-block-header]]:hidden [&_[data-streamdown=code-block-body]_code>span]:block [&_[data-streamdown=code-block-body]_code>span]:before:text-xs"
     >
       {children}
       <CopyButton

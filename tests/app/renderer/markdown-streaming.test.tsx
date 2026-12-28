@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
-import { cleanup, waitFor } from "@testing-library/react";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { cleanup, screen, waitFor } from "@testing-library/react";
+import { compile } from "tailwindcss";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { fencedCode } from "../../../src/renderer/components/ai-elements/markdown";
 import {
   codeBodies,
@@ -15,6 +16,16 @@ beforeAll(async () => {
 });
 afterAll(() => worker[Symbol.dispose]());
 afterEach(cleanup);
+
+/** Applies the real Tailwind rules for the rendered classes, which jsdom does not load itself. */
+async function applyTailwind(container: HTMLElement) {
+  const classes = Array.from(container.querySelectorAll("[class]"), (element) =>
+    Array.from(element.classList),
+  ).flat();
+  const style = document.createElement("style");
+  style.textContent = (await compile("@tailwind utilities;")).build(classes);
+  container.append(style);
+}
 
 describe("streaming Markdown with real highlighting", () => {
   it("keeps settled fences highlighted while an identical fence grows and settles", async () => {
@@ -128,6 +139,38 @@ describe("streaming Markdown with real highlighting", () => {
     expect(Array.from(lines, (line) => line.classList.contains("block"))).toEqual([true, true]);
     expect(highlighted(codeBodies(fixture.container)[0]!)).toBe(false);
   });
+
+  it.each([
+    { language: "ts", meta: "noLineNumbers", streaming: false },
+    { language: "text", meta: "noLineNumbers", streaming: false },
+    { language: "ts", meta: "noLineNumbers", streaming: true },
+    { language: "text", meta: "noLineNumbers", streaming: true },
+    { language: "ts", meta: "", streaming: false },
+  ])(
+    "shows and copies every line of a $language fence with meta '$meta' (streaming: $streaming)",
+    async ({ language, meta, streaming }) => {
+      const code = "const first = 1;\n\nconst second = 2;";
+      using fixture = renderMarkdown(
+        `\`\`\`${language} ${meta}\n${code}${streaming ? "" : "\n```"}`,
+        { props: { streaming } },
+      );
+      const body = () => codeBodies(fixture.container)[0]!;
+      const isHighlighted = language === "ts" && !streaming;
+      await waitFor(() => expect(highlighted(body())).toBe(isHighlighted));
+      await applyTailwind(fixture.container);
+      const lines = Array.from(body().querySelectorAll("code > span"));
+      expect(
+        lines.map((line) => [line.textContent, window.getComputedStyle(line).display]),
+      ).toEqual([
+        ["const first = 1;", "block"],
+        ["\n", "block"],
+        ["const second = 2;", "block"],
+      ]);
+      const copy = vi.spyOn(navigator.clipboard, "writeText");
+      await fixture.user.click(screen.getByRole("button", { name: "Copy code" }));
+      expect(copy).toHaveBeenLastCalledWith(code);
+    },
+  );
 
   it("keeps a synthetically closed mutable tool fence plain until it settles", async () => {
     const initial = fencedCode('{"path":', "json");
