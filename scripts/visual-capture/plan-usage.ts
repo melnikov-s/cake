@@ -8,7 +8,7 @@ import { codexAccount, codexUsage, installFakeCodex } from "../../tests/helpers/
 import { seedAutomationVisualFixture } from "../../tests/fixtures/automations";
 import type { VisualCaptureScenario } from "./scenarios";
 
-const states = ["default", "unavailable", "tokens"];
+const states = ["default", "unavailable", "tokens", "project"];
 const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
 
 const fakeCodex = resolve(import.meta.dirname, "../../tests/fixtures/fake-codex.ts");
@@ -42,7 +42,7 @@ const agents = (): { id: string; name: string; limits: PlanLimit[]; failure?: st
   },
 ];
 
-/** Made-up sessions, one for each cost, in projects that Cake knows only by their folder. */
+/** Offline fixture: distribute each session over a week of hourly activity. */
 const tokenUsage = (): TokenUsageRow[] =>
   Object.entries({
     storefront: [212.4, 96.18, 41.07, 22.9],
@@ -50,20 +50,27 @@ const tokenUsage = (): TokenUsageRow[] =>
     "field-notes-for-the-spring-exhibition": [36.72],
     dotfiles: [1.94, undefined],
   }).flatMap(([folder, costs]) =>
-    costs.map((costUsd, index) => {
-      const output = Math.round((costUsd ?? 9) * 9_000);
-      return {
-        sessionId: `${folder}-${index}`,
-        model: costUsd === undefined ? "house-model" : "claude-opus-5-6",
-        workingDirectory: `/Users/you/dev/${folder}`,
-        tokens: {
-          input: output,
-          cacheWrite: output * 5,
-          cacheRead: output * 150,
-          output,
-        },
-        ...(costUsd === undefined ? null : { costUsd }),
-      };
+    costs.flatMap((estimate, index) => {
+      const weights = [5, 12, 7, 17, 9, 4, 8, 11, 13, 4, 6, 4];
+      const total = weights.reduce((a, b) => a + b, 0);
+      return weights.map((weight, i) => {
+        const costUsd = estimate === undefined ? undefined : (estimate * weight) / total;
+        const output = Math.round((costUsd ?? (weight / total) * 9) * 9_000);
+        return {
+          at: Date.now() - (1 + i * 13 + index * 3) * 3_600_000,
+          ...(index % 2 ? { kind: "subagent" as const } : null),
+          sessionId: `${folder}-${index}`,
+          model: costUsd === undefined ? "house-model" : "claude-opus-5-6",
+          workingDirectory: `/Users/you/dev/${folder}`,
+          tokens: {
+            input: output,
+            cacheWrite: output * 5,
+            cacheRead: output * 150,
+            output,
+          },
+          ...(costUsd === undefined ? null : { costUsd }),
+        };
+      });
     }),
   );
 
@@ -86,7 +93,7 @@ export default {
     ${failure ? `if (asked > 1) throw new Error(${JSON.stringify(failure)});` : ""}
     return ${JSON.stringify(limits)};
   },
-  ${id === "visual-claude" ? `async tokenUsage() { return ${JSON.stringify(tokenUsage())}; },` : ""}
+  ${id === "visual-claude" ? `async tokenUsage({since,until}) { return ${JSON.stringify(tokenUsage())}.filter(row=>row.at>=since&&row.at<until); },` : ""}
 };
 `;
     await writeFile(join(state, "integrations", `${id}.ts`), source);
@@ -127,7 +134,7 @@ export default {
 export async function preparePlanUsage(page: Page, state: string) {
   const rail = await browserRail(page);
   await rail.getByRole("button", { name: "Plan usage", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Plan usage", exact: true });
+  const dialog = page.getByRole("region", { name: "Plan usage", exact: true });
   await expect(dialog.getByText("42% used")).toBeVisible();
   await expect(dialog.getByText("91% used")).toBeVisible();
   await expect(dialog.getByText("64% used")).toBeVisible();
@@ -139,10 +146,18 @@ export async function preparePlanUsage(page: Page, state: string) {
     await expect(dialog.getByRole("link", { name: "Manage usage" })).toBeVisible();
     await expect(dialog.getByText(/^Updated/)).toBeVisible();
   }
-  if (state === "tokens") {
-    await dialog.getByRole("button", { name: "Tokens", exact: true }).click();
+  if (state === "tokens" || state === "project") {
+    const menu = dialog.getByRole("combobox", { name: "Usage section" });
+    if (await menu.isVisible()) await menu.selectOption("tokens");
+    else await dialog.getByRole("button", { name: "Tokens", exact: true }).click();
     await expect(dialog.getByRole("list", { name: "By project" })).toBeVisible();
     await expect(dialog.getByText("$531.16")).toBeVisible();
+    if (state === "project") {
+      await dialog.getByRole("button", { name: /^storefront/ }).click();
+      await dialog.getByRole("button", { name: "Total tokens" }).click();
+      await expect(dialog.getByRole("list", { name: "By kind" })).toBeVisible();
+      await dialog.getByRole("slider", { name: "Daily usage" }).press("ArrowLeft");
+    }
   }
   await page.mouse.move(1, 1);
   await page.waitForFunction(() => document.fonts.status === "loaded");

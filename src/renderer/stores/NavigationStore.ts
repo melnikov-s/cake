@@ -982,7 +982,7 @@ export class NavigationStore extends Store<{
       this.props.artifactMenu().close();
       return;
     }
-    if (this.props.shell.surface === "artifact-library") {
+    if (this.props.shell.surface === "artifact-library" || this.props.shell.surface === "usage") {
       this.returnToWorkbench();
       return;
     }
@@ -1081,6 +1081,11 @@ export class NavigationStore extends Store<{
         decodeArtifactLineageId(lineageId),
         revision === undefined ? undefined : decodeArtifactRevisionNumber(revision),
       );
+  }
+
+  showUsage() {
+    this.workbench.dismissSecondarySurfaces();
+    this.props.shell.showUsage();
   }
 
   showSettings() {

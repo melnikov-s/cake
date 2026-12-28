@@ -9,7 +9,6 @@ export class PlanUsageStore extends Store<{
   client: Client["planUsage"];
   tokenUsage: Client["tokenUsage"];
 }> {
-  visible = false;
   view: "limits" | "tokens" = "limits";
   error: string | undefined;
   private sources: readonly PlanUsageSource[] | undefined;
@@ -38,14 +37,12 @@ export class PlanUsageStore extends Store<{
   }
 
   open() {
-    this.visible = true;
     this.view = "limits";
     void this.load(false);
   }
 
   /** Reading limits goes on, so that opening again finds the answer. A scan for tokens stops. */
   close() {
-    this.visible = false;
     this.tokenUsageStore.stop();
   }
 

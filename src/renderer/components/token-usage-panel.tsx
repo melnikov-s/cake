@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { observer } from "r-state-tree/react";
 import type {
   TokenCounts,
@@ -7,9 +8,10 @@ import type {
 } from "../../contracts/models/token-usage";
 import { type TokenUsageBreakdownRow, totalTokens } from "../../utils/token-usage-breakdown";
 import { type TokenUsageStore, tokenUsageDimensions } from "../stores/TokenUsageStore";
+import { TokenUsageCharts } from "./token-usage-charts";
 import { Callout } from "./ui/callout";
 import { Chip } from "./ui/chip";
-import { CloseIcon } from "./ui/icons";
+import { CloseIcon, ForwardIcon } from "./ui/icons";
 import { LoadingState } from "./ui/loading-state";
 import { SegmentedControlButton, SegmentedControlGroup } from "./ui/segmented-control";
 import { Select } from "./ui/select";
@@ -59,52 +61,140 @@ export const TokenUsagePanel = observer(function TokenUsagePanel({
   store: TokenUsageStore;
 }) {
   const { breakdown, error, filter, loading, report } = store;
+  const summary = useRef<HTMLDivElement>(null);
+  const names = store.projectNames;
+  const tokens = breakdown ? totalTokens(breakdown.total.tokens) : 0;
+  const metric = breakdown?.total.costUsd === undefined ? "tokens" : store.metric;
+  const rows =
+    metric === "tokens"
+      ? breakdown?.rows.toSorted((a, b) => totalTokens(b.tokens) - totalTokens(a.tokens))
+      : breakdown?.rows;
   const nameOf = (dimension: TokenUsageDimension, value: string) =>
     dimension === "project"
-      ? store.projectName(value)
+      ? (names.get(value) ?? value)
       : dimension === "kind"
         ? kindName(value)
         : value;
   return (
-    <div className="grid min-h-0 gap-3 overflow-y-auto px-4 pt-3 pb-4 text-xs">
-      <div className="grid gap-0.5">
-        <div className="flex items-center justify-between gap-3">
-          {breakdown && (
-            <p>
-              <span className="text-base font-semibold tabular-nums">
-                {breakdown.total.costUsd === undefined && breakdown.total.unpricedTokens
-                  ? "Cost unknown"
-                  : cost(breakdown.total.costUsd ?? 0)}
-              </span>
-              <span className="ml-2 text-muted-foreground tabular-nums">
-                {sessionCount(breakdown.total.sessions)}
-              </span>
-            </p>
-          )}
-          <Select
-            size="sm"
-            aria-label="Period"
-            className="ml-auto w-auto shrink-0"
-            value={store.period}
-            onChange={({ target }) => {
-              const period = Object.keys(periods).find((id) => id === target.value);
-              if (isPeriod(period)) store.setPeriod(period);
-            }}
+    <div
+      ref={summary}
+      tabIndex={-1}
+      className="grid scroll-mt-20 grid-cols-1 gap-4 text-xs outline-none"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <SegmentedControlGroup aria-label="Chart metric">
+          <SegmentedControlButton
+            active={metric === "cost"}
+            disabled={breakdown?.total.costUsd === undefined}
+            onClick={() => store.setMetric("cost")}
           >
-            {Object.entries(periods).map(([id, label]) => (
-              <option key={id} value={id}>
-                {label}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <p className="text-muted-foreground">Estimate at API prices, not what you paid.</p>
+            API cost
+          </SegmentedControlButton>
+          <SegmentedControlButton
+            active={metric === "tokens"}
+            onClick={() => store.setMetric("tokens")}
+          >
+            Total tokens
+          </SegmentedControlButton>
+        </SegmentedControlGroup>
+        <Select
+          size="sm"
+          aria-label="Period"
+          className="ml-auto w-auto shrink-0"
+          value={store.period}
+          onChange={({ target }) => {
+            const period = Object.keys(periods).find((id) => id === target.value);
+            if (isPeriod(period)) store.setPeriod(period);
+          }}
+        >
+          {Object.entries(periods).map(([id, label]) => (
+            <option key={id} value={id}>
+              {label}
+            </option>
+          ))}
+        </Select>
       </div>
       {loading && <LoadingState label="Reading saved sessions" />}
       {error && <Callout variant="error">{error}</Callout>}
-      {report && breakdown && (
+      {report && breakdown && rows && (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          {tokenUsageDimensions.some((dimension) => filter[dimension] !== undefined) && (
+            <div role="group" aria-label="Narrowed to" className="flex flex-wrap gap-1.5">
+              {tokenUsageDimensions.map((dimension) => {
+                const value = filter[dimension];
+                if (value === undefined) return null;
+                const name = nameOf(dimension, value);
+                return (
+                  <Chip
+                    key={dimension}
+                    className="max-w-full phone:h-10"
+                    aria-label={`Stop narrowing to ${name}`}
+                    aria-pressed={undefined}
+                    trailing={<CloseIcon />}
+                    onClick={() => store.widen(dimension)}
+                  >
+                    <span className="truncate">{name}</span>
+                  </Chip>
+                );
+              })}
+            </div>
+          )}
+
+          {rows.length > 0 && (
+            <>
+              <div className="grid grid-cols-[1fr_auto_1fr] gap-3 tabular-nums sm:grid-cols-3">
+                <div>
+                  <p className="text-muted-foreground">Total tokens</p>
+                  <p
+                    className="text-xl font-semibold tracking-tight sm:text-2xl"
+                    title={tokens.toLocaleString()}
+                  >
+                    {compact.format(tokens)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-muted-foreground">API estimate</p>
+                  <p className="break-words text-xl font-semibold tracking-tight sm:text-2xl">
+                    {breakdown.total.costUsd === undefined
+                      ? "Unknown"
+                      : cost(breakdown.total.costUsd)}
+                  </p>
+                </div>
+                <div className="max-sm:text-right">
+                  <p className="text-muted-foreground">Sessions</p>
+                  <p className="text-xl font-semibold tracking-tight sm:text-2xl">
+                    {breakdown.total.sessions.toLocaleString()}
+                  </p>
+                </div>
+              </div>
+              <div className="text-muted-foreground">
+                <p>Estimate at API prices, not what you paid.</p>
+                {breakdown.total.unpricedTokens > 0 && (
+                  <p>
+                    {compact.format(breakdown.total.unpricedTokens)} tokens excluded from cost
+                    because the price is unknown.
+                  </p>
+                )}
+              </div>
+              <TokenUsageCharts
+                key={JSON.stringify([filter, metric])}
+                cells={breakdown.shown}
+                metric={metric}
+                report={report}
+                today={store.period === "today"}
+              />
+            </>
+          )}
+          {report.missing.map(({ name, reason }) => (
+            <p key={name} className="break-words text-muted-foreground select-text">
+              {name} is not included. {reason}
+            </p>
+          ))}
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+            <h3 className="text-sm font-semibold">
+              {metric === "tokens" ? "Tokens" : "Estimated cost"} by{" "}
+              {dimensions[store.by].toLowerCase()}
+            </h3>
             <SegmentedControlGroup size="sm" aria-label="Break down by">
               {tokenUsageDimensions.map((dimension) => (
                 <SegmentedControlButton
@@ -127,55 +217,43 @@ export const TokenUsagePanel = observer(function TokenUsagePanel({
               />
             </label>
           </div>
-          {tokenUsageDimensions.some((dimension) => filter[dimension] !== undefined) && (
-            <div role="group" aria-label="Narrowed to" className="flex flex-wrap gap-1.5">
-              {tokenUsageDimensions.map((dimension) => {
-                const value = filter[dimension];
-                if (value === undefined) return null;
-                const name = nameOf(dimension, value);
-                return (
-                  <Chip
-                    key={dimension}
-                    className="max-w-full phone:h-10"
-                    aria-label={`Stop narrowing to ${name}`}
-                    aria-pressed={undefined}
-                    trailing={<CloseIcon />}
-                    onClick={() => store.widen(dimension)}
-                  >
-                    <span className="truncate">{name}</span>
-                  </Chip>
-                );
-              })}
-            </div>
-          )}
           {store.showsTokens && (
             <p className="text-muted-foreground tabular-nums">
               All: {tokenList(breakdown.total.tokens)}
             </p>
           )}
-          {breakdown.rows.length ? (
-            <ul aria-label={`By ${dimensions[store.by].toLowerCase()}`} className="-mx-2 grid">
-              {breakdown.rows.map((row) => {
+          {rows.length ? (
+            <ul
+              aria-label={`By ${dimensions[store.by].toLowerCase()}`}
+              className="grid grid-cols-1 divide-y divide-border/60 rounded-xl border border-border bg-card"
+            >
+              {rows.map((row) => {
                 const value = row.values[store.by] ?? "";
                 return (
                   <UsageRow
                     key={value}
                     row={row}
+                    tokenShare={
+                      metric === "tokens" && tokens ? totalTokens(row.tokens) / tokens : undefined
+                    }
                     name={nameOf(store.by, value)}
                     showsTokens={store.showsTokens}
-                    onNarrow={store.canNarrow ? () => store.narrow(value) : undefined}
+                    onNarrow={
+                      store.canNarrow
+                        ? () => {
+                            store.narrow(value);
+                            summary.current?.focus({ preventScroll: true });
+                            summary.current?.scrollIntoView?.({ block: "start" });
+                          }
+                        : undefined
+                    }
                   />
                 );
               })}
             </ul>
           ) : (
-            <p className="text-muted-foreground">No tokens used in this period.</p>
+            <p className="text-muted-foreground">No recorded usage for this selection.</p>
           )}
-          {report.missing.map(({ name, reason }) => (
-            <p key={name} className="break-words text-muted-foreground select-text">
-              {name} is not included. {reason}
-            </p>
-          ))}
         </>
       )}
     </div>
@@ -187,28 +265,44 @@ const isPeriod = (value: string | undefined): value is TokenUsagePeriod =>
 
 function UsageRow({
   row,
+  tokenShare,
   name,
   showsTokens,
   onNarrow,
 }: {
   row: TokenUsageBreakdownRow;
+  tokenShare: number | undefined;
   name: string;
   showsTokens: boolean;
   onNarrow: (() => void) | undefined;
 }) {
   const { costUsd, share, sessions, tokens, unpricedTokens } = row;
+  const fraction = tokenShare ?? share;
   const content = (
     <>
-      <span className="flex items-baseline justify-between gap-3">
-        <span className="min-w-0 break-words">{name}</span>
-        <span className="shrink-0 tabular-nums">
+      <div className="flex items-baseline justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-1">
+          <span className="min-w-0 break-words font-medium">{name}</span>
+          {onNarrow && (
+            <div aria-hidden className="shrink-0 text-muted-foreground">
+              <ForwardIcon />
+            </div>
+          )}
+        </div>
+        <span className="max-w-[60%] shrink-0 text-right tabular-nums">
+          {tokenShare !== undefined && `${compact.format(totalTokens(tokens))} tokens · `}
           {costUsd === undefined ? "Cost unknown" : cost(costUsd)}
         </span>
-      </span>
+      </div>
       <span className="flex justify-between gap-3 text-muted-foreground tabular-nums">
         <span>{sessionCount(sessions)}</span>
-        {share !== undefined && <span>{percent(share)}</span>}
+        {fraction !== undefined && <span>{percent(fraction)}</span>}
       </span>
+      {fraction !== undefined && (
+        <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
+          <div className="h-full rounded-full bg-accent" style={{ width: `${fraction * 100}%` }} />
+        </div>
+      )}
       {unpricedTokens > 0 && (
         <span className="text-muted-foreground tabular-nums">
           {costUsd === undefined
@@ -221,7 +315,7 @@ function UsageRow({
       )}
     </>
   );
-  const layout = "grid w-full gap-0.5 rounded-md px-2 py-1.5 text-left";
+  const layout = "grid w-full grid-cols-1 gap-1 rounded-lg px-4 py-3 text-left";
   return (
     <li>
       {onNarrow ? (

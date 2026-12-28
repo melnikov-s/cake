@@ -18,6 +18,7 @@ export type Place =
   | { readonly page: "automation-run"; readonly sessionId: string }
   | { readonly page: "automations"; readonly automationId?: string }
   | { readonly page: "settings"; readonly section: SettingsPageId }
+  | { readonly page: "usage" }
   | { readonly page: "artifacts" }
   | { readonly page: "start" };
 
@@ -76,7 +77,7 @@ export function parsePageAddress(address: string): Place | undefined {
     return Option.isSome(section) ? { page: "settings", section: section.value } : undefined;
   }
   if (first !== undefined) return undefined;
-  if (page === "artifacts" || page === "start") return { page };
+  if (page === "usage" || page === "artifacts" || page === "start") return { page };
   return undefined;
 }
 

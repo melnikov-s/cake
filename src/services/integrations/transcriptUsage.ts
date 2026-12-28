@@ -5,6 +5,7 @@ import { TokenCounts, TokenUsageRow } from "../../contracts/models/token-usage";
 const Row = Schema.Struct({
   /** Claude: Cake's ID. Pi: its own, which is the same. */
   session: Schema.NonEmptyString,
+  at: Schema.Finite,
   model: Schema.NonEmptyString,
   kind: Schema.optionalKey(TokenUsageRow.fields.kind.schema),
   workingDirectory: Schema.optionalKey(Schema.String),

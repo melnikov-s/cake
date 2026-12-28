@@ -10,6 +10,7 @@ import { SessionMetadataContext } from "./context/SessionMetadataContext";
 export type AppSurface =
   | "workbench"
   | "cake-chat"
+  | "usage"
   | "artifact-library"
   | "settings"
   | "automations"
@@ -31,6 +32,7 @@ export type AppSelection =
   | { kind: "workbench" }
   | { kind: "project-session"; sessionId: string }
   | { kind: "cake-chat"; sessionId?: string }
+  | { kind: "usage" }
   | { kind: "artifact-library" }
   | { kind: "settings" };
 
@@ -143,7 +145,8 @@ export class AppShellStore extends Store<AppShellStoreProps> {
   }
 
   @snapshot readonly navigationVersion = 4;
-  workspace: ConversationWorkspace | "settings" | "artifact-library" | "automations" = "cake-chat";
+  workspace: ConversationWorkspace | "usage" | "settings" | "artifact-library" | "automations" =
+    "cake-chat";
   /** The layout cursor owns the identity. Remember which layout to uncover, even in Settings. */
   @snapshot private returnWorkspace: ConversationWorkspace = "cake-chat";
 
@@ -155,7 +158,8 @@ export class AppShellStore extends Store<AppShellStoreProps> {
 
   get applicationSurface() {
     const workspace = this.workspace;
-    return workspace === "settings" ||
+    return workspace === "usage" ||
+      workspace === "settings" ||
       workspace === "artifact-library" ||
       workspace === "automations"
       ? workspace
@@ -165,6 +169,7 @@ export class AppShellStore extends Store<AppShellStoreProps> {
   get activeConversation(): WindowConversationSelection | undefined {
     if (
       this.workspace === "home" ||
+      this.workspace === "usage" ||
       this.workspace === "settings" ||
       this.workspace === "artifact-library" ||
       this.workspace === "automations"
@@ -287,6 +292,7 @@ export class AppShellStore extends Store<AppShellStoreProps> {
   get surface(): AppSurface {
     if (this.selection.kind === "automations") return "automations";
     if (this.selection.kind === "automation-session") return "automation-session";
+    if (this.selection.kind === "usage") return "usage";
     if (this.selection.kind === "settings") return "settings";
     if (this.selection.kind === "artifact-library") return "artifact-library";
     if (this.selection.kind === "cake-chat") return "cake-chat";
@@ -430,6 +436,10 @@ export class AppShellStore extends Store<AppShellStoreProps> {
 
   showArtifactLibrary() {
     this.workspace = "artifact-library";
+  }
+
+  showUsage() {
+    this.workspace = "usage";
   }
 
   showSettings() {

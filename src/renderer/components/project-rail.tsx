@@ -503,7 +503,7 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
               tooltip="Plan usage"
               label="Plan usage"
               className={railRow.utility}
-              onClick={() => root.planUsageStore.open()}
+              onClick={() => root.navigationStore.showUsage()}
             >
               <GaugeIcon size={18} />
             </IconButton>

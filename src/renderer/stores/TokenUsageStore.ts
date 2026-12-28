@@ -16,6 +16,7 @@ export class TokenUsageStore extends Store<{ client: Client["tokenUsage"] }> {
   by: TokenUsageDimension = "project";
   filter: TokenUsageFilter = {};
   showsTokens = false;
+  metric: "cost" | "tokens" = "cost";
   loading = false;
   error: string | undefined;
   report: TokenUsageReport | undefined;
@@ -30,8 +31,12 @@ export class TokenUsageStore extends Store<{ client: Client["tokenUsage"] }> {
     return this.nextDimension(this.by) !== undefined;
   }
 
-  projectName(id: string) {
-    return this.report?.projects.find((project) => project.id === id)?.name ?? id;
+  get projectNames() {
+    return new Map(this.report?.projects.map(({ id, name }) => [id, name]));
+  }
+
+  setMetric(metric: "cost" | "tokens") {
+    this.metric = metric;
   }
 
   setPeriod(period: TokenUsagePeriod) {

@@ -1,11 +1,12 @@
 /** @vitest-environment jsdom */
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { StoreProvider } from "r-state-tree/react";
+import { observer, StoreProvider } from "r-state-tree/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PlanUsage, PlanUsageSource } from "../../../src/contracts/models/plan-usage";
 import type { Client } from "../../../src/renderer/client/Client";
-import { PlanUsageDialog } from "../../../src/renderer/components/plan-usage-dialog";
+import { AppSurface } from "../../../src/renderer/components/app-surface";
+import { AppSurfaceHeader } from "../../../src/renderer/components/app-surface-header";
 import { ProjectRail } from "../../../src/renderer/components/project-rail";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 
@@ -24,20 +25,32 @@ const limits = (usedPercent: number, age = 0) => ({
   ],
 });
 
-function open(sources: readonly PlanUsageSource[], read: Read) {
+function open(sources: readonly PlanUsageSource[], read: Read, tokenUsage?: Client["tokenUsage"]) {
   const fixture = createRendererStoreFixture({
-    client: { planUsage: { list: async () => sources, read } },
+    client: {
+      planUsage: { list: async () => sources, read },
+      ...(tokenUsage ? { tokenUsage } : null),
+    },
+  });
+  const Shell = observer(function Shell() {
+    return fixture.root.appShellStore.surface === "usage" ? (
+      <>
+        <AppSurfaceHeader />
+        <AppSurface browserMode={false} />
+      </>
+    ) : (
+      <ProjectRail />
+    );
   });
   const view = render(
     <StoreProvider store={fixture.root}>
-      <ProjectRail />
-      <PlanUsageDialog />
+      <Shell />
     </StoreProvider>,
   );
   const user = userEvent.setup();
   const show = async () => {
     await user.click(screen.getByRole("button", { name: "Plan usage" }));
-    return within(await screen.findByRole("dialog", { name: "Plan usage" }));
+    return within(await screen.findByRole("region", { name: "Plan usage" }));
   };
   return {
     user,
@@ -67,8 +80,8 @@ it("reads only when opened, and shows each provider as it answers", async () => 
   expect(first.getByRole("status", { name: "Reading Claude usage" })).toBeTruthy();
 
   // Closing doesn't stop a read, so opening again doesn't start another.
-  await view.user.click(dialog.getByRole("button", { name: "Close" }));
-  expect(screen.queryByRole("dialog")).toBeNull();
+  await view.user.click(screen.getByRole("button", { name: "Back to chat" }));
+  expect(screen.queryByRole("region", { name: "Plan usage" })).toBeNull();
   const again = await view.show();
   answer(limits(60));
   expect(await again.findByText("60% used")).toBeTruthy();
@@ -121,6 +134,38 @@ it("replaces old numbers when a refresh fails, and says why", async () => {
   await view.user.click(refresh);
   expect(await dialog.findByText("Cake is not connected.")).toBeTruthy();
   expect(read.mock.calls.map(([request]) => request.refresh)).toEqual([false, true, true]);
+});
+
+it("keeps period-only counts out of charts and clears the previous range when empty", async () => {
+  const cell = {
+    sessionId: "s",
+    project: "p",
+    kind: "project-chat" as const,
+    model: "unknown",
+    tokens: { input: 123, output: 0, cacheRead: 0, cacheWrite: 0 },
+  };
+  const until = Date.now();
+  using view = open([], async () => limits(0), {
+    read: async ({ period }) => ({
+      projects: [{ id: "p", name: "Garden" }],
+      cells: period === "today" ? [] : [cell, { ...cell, at: until - 1 }],
+      missing: [],
+      since: until - 86400000,
+      until,
+    }),
+  });
+  const page = await view.show();
+  await view.user.selectOptions(page.getByRole("combobox", { name: "Usage section" }), "tokens");
+  expect(await page.findByText(/123 tokens without timestamps excluded/)).toBeTruthy();
+  expect(page.getByText("246")).toBeTruthy();
+  expect(
+    page.getByRole("slider", { name: "Daily usage" }).getAttribute("aria-valuetext"),
+  ).toContain("123 tokens");
+  expect(page.getByText("Unknown")).toBeTruthy();
+  await view.user.selectOptions(page.getByRole("combobox", { name: "Period" }), "today");
+  expect(await page.findByText("No recorded usage for this selection.")).toBeTruthy();
+  expect(page.queryByRole("slider")).toBeNull();
+  expect(page.queryByText("Garden")).toBeNull();
 });
 
 it("leaves out a provider without a plan", async () => {

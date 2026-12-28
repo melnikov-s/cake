@@ -324,7 +324,7 @@ async function seed(folders: Folders) {
 
 const openPlanUsage = async ({ user }: RunningCake) => {
   await user.click(screen.getByRole("button", { name: "Plan usage" }));
-  return within(await screen.findByRole("dialog", { name: "Plan usage" }));
+  return within(await screen.findByRole("region", { name: "Plan usage" }));
 };
 type Dialog = Awaited<ReturnType<typeof openPlanUsage>>;
 const rows = (dialog: Dialog) =>
@@ -345,7 +345,17 @@ it("shows where tokens went, counts each response once, and narrows without a se
   await user.click(dialog.getByRole("button", { name: "Tokens" }));
   await dialog.findByText("$30.00", undefined, { timeout: 10_000 });
   expect(dialog.getByText("Estimate at API prices, not what you paid.")).toBeTruthy();
-  expect(dialog.getByText("11 sessions")).toBeTruthy();
+  expect(dialog.getByText("11")).toBeTruthy();
+  expect(
+    dialog.getByRole("slider", { name: "Daily usage" }).getAttribute("aria-valuetext"),
+  ).toContain("$");
+  const hours = dialog.getByRole("slider", { name: "Time of day" });
+  expect(hours.getAttribute("aria-valuetext")).toContain("$");
+  await user.click(dialog.getByRole("button", { name: "Total tokens" }));
+  expect(
+    dialog.getByRole("slider", { name: "Time of day" }).getAttribute("aria-valuetext"),
+  ).toContain("tokens");
+  await user.click(dialog.getByRole("button", { name: "API cost" }));
   expect(rows(dialog)).toEqual([
     ["shop", "$21.00", "5 sessions", "70.0%"],
     ["garden", "$8.75", "5 sessions", "29.2%", "Without 5K tokens that have no known price"],
@@ -413,7 +423,7 @@ it("stops the scan when the view closes, and gives agents the same numbers", asy
     await dialog.findByRole("status", { name: "Reading saved sessions in progress" }),
   ).toBeTruthy();
   await waitFor(() => expect(existsSync(scans(folders))).toBe(true));
-  await user.click(dialog.getByRole("button", { name: "Close" }));
+  await user.click(screen.getByRole("button", { name: "Back to chat" }));
   await waitFor(() => expect(existsSync(stopped(folders))).toBe(true));
   await rm(holds(folders));
 

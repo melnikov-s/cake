@@ -1109,6 +1109,8 @@ export interface TokenUsageRequest {
 export interface TokenUsageRow {
   /** Cake's ID, from the request. */
   readonly sessionId: string;
+  /** Unix milliseconds of a response. Group within one hour, or omit for period-only totals. */
+  readonly at?: number;
   readonly model: string;
   readonly tokens: TokenCounts;
   /**

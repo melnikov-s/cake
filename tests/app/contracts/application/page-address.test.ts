@@ -48,6 +48,7 @@ const places: readonly (readonly [string, Place])[] = [
   ["/automations", { page: "automations" }],
   [`/automations/${handle}`, { page: "automations", automationId: handle }],
   ["/settings/appearance", { page: "settings", section: "appearance" }],
+  ["/usage", { page: "usage" }],
   ["/artifacts", { page: "artifacts" }],
   ["/start", { page: "start" }],
 ];

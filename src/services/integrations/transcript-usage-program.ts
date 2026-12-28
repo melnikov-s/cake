@@ -148,6 +148,7 @@ const text = (value: string | undefined) => (value ? String(value) : undefined);
 const inPeriod = (at: number) => at >= since && at < until;
 
 interface Response {
+  readonly at: number;
   readonly session: string;
   readonly model: string;
   readonly kind: TranscriptUsageRow["kind"];
@@ -156,11 +157,12 @@ interface Response {
   readonly costUsd: number | undefined;
 }
 const rows = new Map<string, Response>();
-/** Adds a response to the row for its session, model and kind. */
+/** Keep one timestamp per active local hour, never a row per message. */
 function add(response: Response) {
   const { session, model, kind, tokens, costUsd } = response;
   if (tokens.input + tokens.cacheWrite + tokens.cacheRead + tokens.output === 0) return;
-  const key = JSON.stringify([session, model, kind, costUsd === undefined]);
+  const hour = new Date(response.at).setMinutes(0, 0, 0);
+  const key = JSON.stringify([session, model, kind, costUsd === undefined, hour]);
   const row = rows.get(key);
   rows.set(
     key,
@@ -219,6 +221,7 @@ function readPi({ roots }: Extract<TranscriptUsageInput, { format: "pi" }>) {
       seen.add(id);
       const cost = count(usage.cost?.total);
       add({
+        at,
         session,
         // A compaction doesn't say which model wrote it. Pi uses the session's own.
         model: latestModel ?? "unknown",
@@ -272,7 +275,7 @@ function readClaude({
     session: string,
     model: string,
     usage: ClaudeUsage,
-    from: Pick<Response, "kind" | "workingDirectory">,
+    from: Pick<Response, "at" | "kind" | "workingDirectory">,
   ) => {
     const tokens = {
       input: count(usage.input_tokens),
@@ -301,7 +304,7 @@ function readClaude({
     const kind = file.parts.includes("subagents") ? ("subagent" as const) : undefined;
     const responses = new Map<
       string,
-      { model: string; usage: ClaudeUsage; cwd: string | undefined }
+      { at: number; model: string; usage: ClaudeUsage; cwd: string | undefined }
     >();
     for (const line of lines<ClaudeLine>(file.path, '"usage"')) {
       const id = text(line.message?.id);
@@ -311,16 +314,17 @@ function readClaude({
       if (line.requestId) requests.add(line.requestId);
       const owner = owners.get(id);
       if (owner !== undefined && owner !== file.path) continue;
-      if (owner === undefined && !inPeriod(Date.parse(line.timestamp ?? ""))) continue;
+      const at = Date.parse(line.timestamp ?? "");
+      if (owner === undefined && !inPeriod(at)) continue;
       owners.set(id, file.path);
       const known = responses.get(id);
       // The count of the output grows until the response is complete.
       if (!known || count(usage.output_tokens) > count(known.usage.output_tokens))
-        responses.set(id, { model, usage, cwd: text(line.cwd) });
+        responses.set(id, { at: known?.at ?? at, model, usage, cwd: text(line.cwd) });
     }
     if (session !== undefined)
-      for (const { model, usage, cwd } of responses.values())
-        respond(session, model, usage, { kind, workingDirectory: cwd });
+      for (const { at, model, usage, cwd } of responses.values())
+        respond(session, model, usage, { at, kind, workingDirectory: cwd });
   }
 
   // Requests that have no message, such as a compaction, are only in a separate record.
@@ -335,8 +339,10 @@ function readClaude({
       const id = text(came?.requestId);
       if (!model || !id || !came?.usage || requests.has(id)) continue;
       requests.add(id);
-      if (inPeriod(Date.parse(line.timestamp ?? "")))
+      const at = Date.parse(line.timestamp ?? "");
+      if (inPeriod(at))
         respond(session, model, came.usage, {
+          at,
           kind: undefined,
           workingDirectory: text(line.cwd),
         });

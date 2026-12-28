@@ -31,6 +31,7 @@ export interface TokenCounts extends Schema.Schema.Type<typeof TokenCounts> {}
 /** One row of an integration's answer. See `TokenUsageRow` in the integration SDK. */
 export const TokenUsageRow = Schema.Struct({
   sessionId: Schema.NonEmptyString,
+  at: Schema.optionalKey(Schema.Finite),
   model: Schema.NonEmptyString,
   tokens: TokenCounts,
   costUsd: Schema.optionalKey(Amount),
@@ -42,6 +43,7 @@ export interface TokenUsageRow extends Schema.Schema.Type<typeof TokenUsageRow> 
 /** The smallest unit of the view. Every breakdown is a sum of these. */
 export const TokenUsageCell = Schema.Struct({
   sessionId: Schema.String,
+  at: TokenUsageRow.fields.at,
   /** The ID of one of the report's projects. */
   project: Schema.String,
   kind: TokenUsageKind,

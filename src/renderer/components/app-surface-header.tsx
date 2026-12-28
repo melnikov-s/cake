@@ -12,7 +12,8 @@ export const AppSurfaceHeader = observer(function AppSurfaceHeader() {
   const projectOpen = store.projectOpenStore;
   const session = store.activeSession;
   const surface = root.appShellStore.surface;
-  const applicationView = surface === "settings" || surface === "automations";
+  const applicationView =
+    surface === "usage" || surface === "settings" || surface === "automations";
   const extensionUi = root.extensionUiStore;
   const terminal = root.terminalStore;
   const returnToWorkbench = () => root.navigationStore.returnToWorkbench();
@@ -53,17 +54,19 @@ export const AppSurfaceHeader = observer(function AppSurfaceHeader() {
           />
         )}
         <strong className="block min-w-0 max-w-full truncate text-sm font-semibold">
-          {surface === "automations"
-            ? "Automations"
-            : surface === "automation-session"
-              ? (root.automationSessionsStore.selectedSession?.displayTitle ?? "Automation run")
-              : surface === "settings"
-                ? "Settings"
-                : surface === "artifact-library"
-                  ? "All artifacts"
-                  : surface === "cake-chat"
-                    ? "Cake Chat"
-                    : (extensionUi.title ?? (session ? store.sessionTitle : "Cake"))}
+          {surface === "usage"
+            ? "Usage"
+            : surface === "automations"
+              ? "Automations"
+              : surface === "automation-session"
+                ? (root.automationSessionsStore.selectedSession?.displayTitle ?? "Automation run")
+                : surface === "settings"
+                  ? "Settings"
+                  : surface === "artifact-library"
+                    ? "All artifacts"
+                    : surface === "cake-chat"
+                      ? "Cake Chat"
+                      : (extensionUi.title ?? (session ? store.sessionTitle : "Cake"))}
         </strong>
       </div>
       <div className="flex min-w-0 shrink-0 items-center gap-1.5 [app-region:no-drag]">

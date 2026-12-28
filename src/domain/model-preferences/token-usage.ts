@@ -98,38 +98,40 @@ const classifier = Effect.fn("TokenUsage.classifier")(function* (projects: Proje
   for (const { children } of families.families)
     for (const { sessionId } of children) started.add(sessionId);
 
-  return Effect.fnUntraced(function* (row: TokenUsageRow) {
-    const { sessionId } = row;
+  return Effect.fnUntraced(function* (sessionId: string) {
     const source = yield* memory.source(sessionId);
-    const worker = workers.get(sessionId);
-    const relationship = relationships.get(sessionId);
+    return (row: TokenUsageRow) => {
+      const worker = workers.get(sessionId);
+      const relationship = relationships.get(sessionId);
 
-    const kind = (): TokenUsageKind => {
-      if (row.kind === "subagent") return "subagent";
-      if (source?.sideChatId) return "side-chat";
-      if (source) return source.chatId === CAKE_CHAT_SESSION_ID ? "cake-chat" : "project-chat";
-      if (worker) return "subagent";
-      if (sideChats.has(sessionId)) return "side-chat";
-      if (row.kind) return row.kind;
-      if (automations.has(sessionId)) return "automation";
-      if (relationship) return relationship.createdPurpose === "user" ? "my-session" : "delegated";
-      return started.has(sessionId) ? "delegated" : "my-session";
+      const kind = (): TokenUsageKind => {
+        if (row.kind === "subagent") return "subagent";
+        if (source?.sideChatId) return "side-chat";
+        if (source) return source.chatId === CAKE_CHAT_SESSION_ID ? "cake-chat" : "project-chat";
+        if (worker) return "subagent";
+        if (sideChats.has(sessionId)) return "side-chat";
+        if (row.kind) return row.kind;
+        if (automations.has(sessionId)) return "automation";
+        if (relationship)
+          return relationship.createdPurpose === "user" ? "my-session" : "delegated";
+        return started.has(sessionId) ? "delegated" : "my-session";
+      };
+      const project = (): Project => {
+        if (source) return projects.ofChat(source.chatId);
+        if (worker) {
+          // A chat's worker runs in the home directory unless it was given a project.
+          const parent = cakeChatSideChatParentId(worker.parentSessionId) ?? worker.parentSessionId;
+          if (worker.projectPath) return projects.at(worker.projectPath);
+          return isCakeChatSessionId(parent)
+            ? projects.ofChat(parent)
+            : projects.at(worker.parentWorkingDirectory);
+        }
+        const directory =
+          relationship?.projectPath ?? spawned.get(sessionId)?.projectPath ?? row.workingDirectory;
+        return directory ? projects.at(directory) : noProject;
+      };
+      return { kind: kind(), project: project() };
     };
-    const project = (): Project => {
-      if (source) return projects.ofChat(source.chatId);
-      if (worker) {
-        // A chat's worker runs in the home directory unless it was given a project.
-        const parent = cakeChatSideChatParentId(worker.parentSessionId) ?? worker.parentSessionId;
-        if (worker.projectPath) return projects.at(worker.projectPath);
-        return isCakeChatSessionId(parent)
-          ? projects.ofChat(parent)
-          : projects.at(worker.parentWorkingDirectory);
-      }
-      const directory =
-        relationship?.projectPath ?? spawned.get(sessionId)?.projectPath ?? row.workingDirectory;
-      return directory ? projects.at(directory) : noProject;
-    };
-    return { kind: kind(), project: project() };
   });
 });
 
@@ -200,22 +202,30 @@ export const readTokenUsage = Effect.fn("TokenUsage.read")(
     const classify = yield* classifier(directory);
     const answers = yield* readRows(period, directory.directories);
     const projects = new Map<string, Project>();
-    const cells = yield* Effect.forEach(
+    const sessions = Map.groupBy(
       answers.flatMap(({ rows }) => rows),
-      Effect.fnUntraced(function* (row) {
-        const { kind, project } = yield* classify(row);
+      (row) => row.sessionId,
+    );
+    const cells: TokenUsageCell[] = [];
+    for (const [id, rows] of sessions) {
+      const classifyRow = yield* classify(id);
+      for (const row of rows) {
+        const { kind, project } = classifyRow(row);
         projects.set(project.id, project);
         const { sessionId, model, tokens, costUsd } = row;
-        return {
+        cells.push({
           sessionId,
+          ...(row.at !== undefined && row.at >= period.since && row.at < period.until
+            ? { at: row.at }
+            : null),
           project: project.id,
           kind,
           model,
           tokens,
           ...(costUsd === undefined ? null : { costUsd }),
-        } satisfies TokenUsageCell;
-      }),
-    );
+        });
+      }
+    }
     return {
       ...period,
       projects: [...projects.values()],

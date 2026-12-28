@@ -3,6 +3,7 @@ import { RootStore } from "../stores/RootStore";
 import { ArtifactLibrarySurface } from "./artifact-library-surface";
 import { CakeChatSurface } from "./cake-chat-surface";
 import { ProjectConversationSurface } from "./project-conversation-surface";
+import { UsagePage } from "./usage-page";
 import { SettingsPage } from "./settings-page";
 import { WorkbenchLanding } from "./workbench-landing";
 import { AutomationManagementSurface } from "./automations/automation-management-surface";
@@ -15,6 +16,8 @@ export const AppSurface = observer(function AppSurface({ browserMode }: { browse
       return <AutomationManagementSurface />;
     case "automation-session":
       return <AutomationSessionSurface />;
+    case "usage":
+      return <UsagePage />;
     case "settings":
       return (
         <div className="h-full min-h-0 w-full overflow-hidden">

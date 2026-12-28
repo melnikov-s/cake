@@ -72,5 +72,5 @@ export function tokenUsageBreakdown(
       (right.costUsd ?? -1) - (left.costUsd ?? -1) ||
       totalTokens(right.tokens) - totalTokens(left.tokens),
   );
-  return { total, rows };
+  return { total, rows, shown };
 }

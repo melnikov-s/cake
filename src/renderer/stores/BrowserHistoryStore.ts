@@ -113,6 +113,7 @@ export class BrowserHistoryStore extends Store<{
   /** What the Stores show now. */
   get place(): Place {
     const { appShellStore: shell, workspaceNavigatorStore: panel } = this.root;
+    if (shell.workspace === "usage") return { page: "usage" };
     if (shell.workspace === "settings")
       return { page: "settings", section: this.root.settingsStore.activePage };
     if (shell.workspace === "artifact-library") return { page: "artifacts" };
@@ -204,7 +205,8 @@ export class BrowserHistoryStore extends Store<{
     if (place.page === "settings") {
       this.root.settingsStore.selectPage(place.section);
       this.root.appShellStore.showSettings();
-    } else if (place.page === "artifacts") this.root.appShellStore.showArtifactLibrary();
+    } else if (place.page === "usage") this.root.appShellStore.showUsage();
+    else if (place.page === "artifacts") this.root.appShellStore.showArtifactLibrary();
     else if (place.page === "automations" || place.page === "automation-run")
       this.root.appShellStore.showAutomations();
     else if (place.page === "start") navigation.showEmptyWorkbench();
@@ -329,7 +331,8 @@ export class BrowserHistoryStore extends Store<{
     if (place.page === "settings") {
       root.settingsStore.selectPage(place.section);
       navigation.showSettings();
-    } else if (place.page === "artifacts") navigation.showArtifactLibrary();
+    } else if (place.page === "usage") navigation.showUsage();
+    else if (place.page === "artifacts") navigation.showArtifactLibrary();
     else if (place.page === "start") navigation.showEmptyWorkbench();
     else if (place.page === "automations" || place.page === "automation-run") {
       navigation.showAutomations();
