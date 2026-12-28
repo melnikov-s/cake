@@ -84,10 +84,7 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
         : index === 3
           ? [
               { command: "todos.recommend", input: { items: [pick] } },
-              {
-                command: "todos.update",
-                input: { id: todo.id, expectedRevision: 0, state: "done" },
-              },
+              { command: "todos.create", input: { title: "Smoke test", description: "" } },
             ]
           : [];
     const toolCall = !summary && operations.length > 0;
@@ -255,7 +252,7 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
     expect(requests).toHaveLength(4); // one discussion and its blocked tool continuation
     expect(requests[2]).toContain(todo.description);
     expect(requests[2]).not.toContain("Keep this draft");
-    expect(requests[3]?.match(/Recommended next opens a read-only discussion\./g)).toHaveLength(2);
+    expect(requests[3]?.match(/Recommended next starts no work\./g)).toHaveLength(2);
     expect((await saved()).todoRecommendations.later).toEqual([todo.id]);
     expect((await saved()).todos).toEqual(todos);
     const indicator = (scope: typeof page | ReturnType<typeof page.locator>) =>

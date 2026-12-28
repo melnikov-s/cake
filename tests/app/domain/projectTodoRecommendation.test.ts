@@ -123,7 +123,7 @@ it.effect.each([
       });
       expect(message?.text).toContain("Test the package");
       expect(message?.text).toContain(
-        "Then ask whether to start it, keep the to-do for later or close it.",
+        "close it with sessions.resolve or todos.update and say so with the reason; do not ask.",
       );
       if (change === "new reason") expect(message?.text).toContain("New reason");
       if (change === "latest update") {

@@ -25,11 +25,11 @@ A result in Needs attention is communicated. Say in the turn where you put it, a
 
 ## Results of sessions you launched
 
-Use sessions.list projection:workflow for the launch roster, with each latest result and auto-merge status. Read reports directly rather than waking their producer. A finished session is not approval to merge or resolve, and unknown readiness is not merge readiness. Track a result the user wants to return to as a [to-do](chat-todos.md).
+Use sessions.list projection:workflow for the launch roster, with each latest result and auto-merge status. Read reports directly rather than waking their producer. A finished session is not approval to merge, and unknown readiness is not merge readiness. Track a result the user wants to return to as a [to-do](chat-todos.md).
 
 When the task of a session you launched or messaged ends, you always get exactly one of these: the session's own result, or a message from Cake that it stopped without completing, with the reason if known and its last message. Several can arrive together. A merge, Resolve or a restart in between cancels nothing, and "Merged and resolved" comes beside the result, never instead of it. `resultDelivery: "ignore"` and a session you stopped or resolved yourself send none. [What each ending sends](delivery-details.md#how-a-delegated-task-can-end).
 
-Every open delegated session must be working, waiting on a named event that will wake you, or in Needs attention. Before you end a turn that handles a result, put that session in one of these states. If a session has none, Cake tells you once: [sessions without a next step](delivery-details.md#sessions-without-a-next-step).
+Resolve a session when nothing wanted remains in it, without asking; otherwise leave it in one of the states that Inbox zero in your system prompt names. If a session has none, Cake tells you once: [sessions without a next step](delivery-details.md#sessions-without-a-next-step).
 
 ## Auto-merge readiness
 

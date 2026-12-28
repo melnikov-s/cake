@@ -13,7 +13,7 @@ export interface ChatSourceRuntime {
   readonly instructions?: string;
   /** Whether the agent has the file editing tools. */
   readonly editsFiles: boolean;
-  /** Why the agent may only read at the moment, or undefined. Asked before a tool runs. */
+  /** Why the agent may only read, or close to-dos and sessions, at the moment, or undefined. Asked before a tool runs. */
   readonly refusal: () => Promise<string | undefined>;
   /**
    * Asked after each step of a reply that has more to do. If it answers true, the reply ends there

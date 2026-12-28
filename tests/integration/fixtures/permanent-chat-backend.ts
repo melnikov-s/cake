@@ -1345,7 +1345,7 @@ const spoken = Effect.gen(function* () {
   assert.doesNotMatch(lastUser(request()), /Unrelated words|Released\.|The user added/);
   step("limit during a command and a report");
 
-  // Recommended next only opens a discussion, until the user answers.
+  // Recommended next starts no work until the user answers, but its to-do can be closed.
   const shell = (id: string) =>
     fixtureCakeCall(id, { command: `touch ${id}` }).replace('"name":"cake"', '"name":"bash"');
   const results = (from: Request) =>
@@ -1360,7 +1360,24 @@ const spoken = Effect.gen(function* () {
   script.push({
     reply: fixtureCakeCall("read", { command: "memory.read", input: { subjectId: login } }),
   });
-  say("Shall I start?");
+  const loginTodo = Effect.map(ApplicationState, (state) =>
+    state
+      .snapshot()
+      .projects.flatMap((item) => item.todos?.items ?? [])
+      .find(({ id }) => id === login),
+  );
+  script.push({
+    reply: fixtureCakeCall("closed", {
+      command: "todos.update",
+      input: {
+        id: login,
+        expectedRevision: (yield* loginTodo)?.revision ?? 0,
+        state: "done",
+        description: "Closed: the login page works.",
+      },
+    }),
+  });
+  say("I closed it, because the login page works.");
   yield* chat.submit({
     turnId: crypto.randomUUID(),
     text: "The user opened Recommended next to discuss this to-do.",
@@ -1370,11 +1387,14 @@ const spoken = Effect.gen(function* () {
     internal: { _tag: "RecommendedTodo", todoId: login, title: "Fix the login page" },
   });
   yield* idle;
-  const [shellResult, recommendResult, readResult] = results(request()).slice(-3);
-  assert.match(shellResult ?? "", /Recommended next opens a read-only discussion/);
-  assert.match(recommendResult ?? "", /Recommended next opens a read-only discussion/);
-  assert.doesNotMatch(readResult ?? "", /read-only discussion/);
+  const [shellResult, recommendResult, readResult, closedResult] = results(request()).slice(-4);
+  assert.match(shellResult ?? "", /Recommended next starts no work/);
+  assert.match(recommendResult ?? "", /Recommended next starts no work/);
+  assert.doesNotMatch(readResult ?? "", /starts no work/);
   assert.ok(!existsSync(join(project, "refused-shell")));
+  // It is in the archive now.
+  assert.match(closedResult ?? "", /committed/);
+  assert.equal(yield* loginTodo, undefined);
   script.push({ reply: shell("allowed-shell") });
   say("Started.");
   yield* send(chat, "Yes, start");

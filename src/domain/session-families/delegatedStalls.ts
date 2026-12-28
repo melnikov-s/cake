@@ -308,7 +308,7 @@ const wake = Effect.fn("DelegatedStalls.wake")(function* (
     {
       ...result,
       status: outcome,
-      summary: `Idle with no next step: no report, reply, landing or message is pending. Give it one, or put its to-do in Needs attention. ${
+      summary: `Idle with no next step: no report, reply, landing or message is pending. Give it one, resolve it, or put its to-do in Needs attention. ${
         issue ? `Cake could not go on with it: ${issue.slice(0, 200)}. ` : ""
       }${describeLast(last)}`,
       ...(last.text ? { report: { text: last.text } } : null),

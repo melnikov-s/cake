@@ -135,7 +135,7 @@ export const PROJECT_TODO_CREATION_RULE =
 
 /** When to close one; session-linked items still close only through session resolution. */
 export const PROJECT_TODO_CLOSING_RULE =
-  "Close checked-complete work or user-satisfied outcomes. Research stays open awaiting review; link findings.";
+  "When in doubt, close without asking and say so: finished, superseded, duplicate, outdated or without a real next step. A small leftover doesn't keep it open. Put the reason in Latest update. Keep only what the user chose to keep or is deciding on, wanted work, and research they haven't seen; link findings.";
 
 /** User-facing focus shared by agent guidance and automatic report summaries. */
 export const PROJECT_TODO_SUMMARY_GUIDANCE =
@@ -146,11 +146,11 @@ export const PROJECT_TODO_DESCRIPTION_GUIDANCE = `Title names the task (max 80 c
 
 /** Canonical detailed link policy, disclosed by to-do mutation help and chat-todos.md. */
 export const PROJECT_TODO_LINK_GUIDANCE =
-  "Link useful PRs, previews and exact findings originals; never invent refs or use ?message=last. Keep session/subagent associations: updates replace the whole list. Use public worker handles, not private Pi IDs. Sources do not affect closure; subagents are supporting evidence, not required Project Sessions; subagent-only items close explicitly. remainingWork holds the item open, even after all linked sessions resolve; clear it with null when nothing remains. Link every required Project Session before resolving current work. Reports/merge never authorize resolution. No extra report wake-ups.";
+  "Link useful PRs, previews and exact findings originals; never invent refs or use ?message=last. Keep session/subagent associations: updates replace the whole list. Use public worker handles, not private Pi IDs. Sources do not affect closure; subagents are supporting evidence, not required Project Sessions; subagent-only items close explicitly. remainingWork holds the item open, even after all linked sessions resolve; clear it with null when nothing remains. Link every required Project Session before resolving current work. A report or merge alone doesn't mean the work is finished. No extra report wake-ups.";
 
 /** Only explicit human requests own actionable attention; routine reports use the inbox. */
 export const PROJECT_TODO_ATTENTION_GUIDANCE =
-  "Set needsAttention only when the user should see or decide something: a result ready for them, a decision, a blocker only they can clear, or a review they asked for. Give an action-oriented attentionReason that names the subject and a stable attentionRequestId (e.g. its exact result ref); put the answer in Latest update. Reuse the ID for retries/rewording; use a new ID only for a genuinely new request (reasons may repeat). Never revive/reword a dismissed request. Cake surfaces verified delegated completion separately; progress and routine reports do not flag attention, nor does a result you showed in the chat. X clears attention without delivering held reports. Attention never approves merging or changes lifecycle. Completion clears it; reopening starts Active.";
+  "Set needsAttention only when the user should see or decide something: a result ready for them, a decision, a blocker only they can clear, or a review they asked for. Give an action-oriented attentionReason that names the subject and a stable attentionRequestId (e.g. its exact result ref); put the answer in Latest update. Reuse the ID for retries/rewording; use a new ID only for a genuinely new request (reasons may repeat). Never use it to ask whether to close something. Never revive/reword a dismissed request. Cake surfaces verified delegated completion separately; progress and routine reports do not flag attention, nor does a result you showed in the chat. X clears attention without delivering held reports. Attention never approves merging or changes lifecycle. Completion clears it; reopening starts Active.";
 
 const ProjectTodoAttentionReason = Schema.String.check(
   Schema.isTrimmed(),
@@ -456,6 +456,7 @@ const deepLink = Schema.optionalKey(Schema.String);
 const ProjectTodoSummary = Schema.Struct({
   deepLink,
   remainingWork: ProjectTodo.fields.remainingWork,
+  heldOpen: ProjectTodo.fields.heldOpen,
   id: identity,
   title: ProjectTodo.fields.title,
   state: ProjectTodo.fields.state,

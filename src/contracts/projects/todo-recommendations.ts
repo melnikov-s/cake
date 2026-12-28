@@ -113,7 +113,7 @@ function byRule(item: ProjectTodo): TodoRecommendation {
       : "One of the oldest open to-dos.",
     nextStep:
       item.remainingWork?.slice(0, 240).trim() ||
-      "Decide whether to start it, keep it for later or close it.",
+      "Start it, or close it if it is no longer needed.",
   };
 }
 

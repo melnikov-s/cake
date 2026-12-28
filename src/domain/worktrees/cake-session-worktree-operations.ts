@@ -109,7 +109,7 @@ export function createCakeChatWorktreeOperations(
       topic: "worktrees",
       summary: "Land managed worktree and resolve on success",
       guidance: [
-        "Use the owning Project Session's sessionId when the user authorizes landing and resolution. This reuses Cake UI Merge & resolve and the serialized backend landing workflow.",
+        "Use the owning Project Session's sessionId when landing is authorized and nothing remains in the session. This reuses Cake UI Merge & resolve and the serialized backend landing workflow.",
         "The call waits up to about two minutes, returning landed-and-resolved, resolution-failed, awaiting-agent, stalled, failed, in-progress or canceled. Inspect landed and resolved separately: successful Git landing is not proof of resolution.",
         "Resolve-after-success intent is persisted through owner commit/conflict turns and supported restart recovery. Awaiting-agent or in-progress needs no second invocation to resolve after successful landing; report progress rather than polling.",
         "Duplicate requests join the existing landing and retain resolve intent; stalled landings retry. Already-landed unchanged work resolves without relanding. New unlanded work must land first.",
@@ -123,7 +123,7 @@ export function createCakeChatWorktreeOperations(
         "Structured landing and lifecycle receipt with outcome, landed, resolved, operationId, sessionId, workingDirectory, phase, landedCommit, resolutionError, resolvedSessionIds, cleanupFailures and nextStep.",
       limitations: [
         "The target must own a Cake-managed worktree and support native Project Session resolution. Lifecycle policy still requires inactive family members; this command does not override resolution authority.",
-        "Authorization to merge alone does not grant authorization to resolve.",
+        "Resolving a finished delegated session needs no separate approval; a User Session does.",
         "Projects configured to Merge outside Cake reject this command, and so do projects with a merge manager. Resolve remains a separate action.",
       ],
       execute: (input, context) =>

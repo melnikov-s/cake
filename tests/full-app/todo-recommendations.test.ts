@@ -58,7 +58,7 @@ it("leads the user through every open to-do, also after a restart, without the a
   const turn = await cake.model.nextTurn();
   const message = text(turn.messages.at(-1));
   expect(message).toContain("The user opened Recommended next to discuss this to-do.");
-  expect(message).toContain("ask whether to start it, keep the to-do for later or close it");
+  expect(message).toContain("ask whether to start it or keep the to-do for later");
   await recommends("Build");
   turn.say("Search works. I suggest closing it.").end();
   await shows("Search works. I suggest closing it.");

@@ -216,7 +216,7 @@ export function createProjectTodoOperations(
       outputSchema: ProjectTodoList,
       examples: [{ input: {} }, { input: { state: "open", view: "reconciliation", limit: 50 } }],
       result:
-        "id/revision/state/title rows, total, and next=N to pass as offset. needsAttention, attentionReason, attentionRequestId, remainingWork and snoozedUntil are columns only if a row has one; needsAttention 0 beside a reason means it was answered or cleared. reconciliation adds sessions as id=resolved, unresolved or unknown.",
+        "id/revision/state/title rows, total, and next=N to pass as offset. needsAttention, attentionReason, attentionRequestId, remainingWork, heldOpen and snoozedUntil are columns only if a row has one; needsAttention 0 beside a reason means it was answered or cleared. reconciliation adds sessions as id=resolved, unresolved or unknown.",
       async execute(input, context) {
         const request = await Schema.decodeUnknownPromise(ProjectTodoListInput)(input);
         const page = await control.list(request, context.signal);

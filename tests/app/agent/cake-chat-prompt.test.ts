@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import reports from "../../../docs/agent/reports.md?raw";
 import { windowControlDefinitions } from "../../../src/contracts/application/window-control-definitions";
+import { chatMemoryInstructions } from "../../../src/contracts/cake-chats/chat-memory-prompt";
+import { PROJECT_TODO_LINK_GUIDANCE } from "../../../src/contracts/projects/project-todos";
 import { projectChatAutoMergePrompt } from "../../../src/domain/worktrees/autoMergeHandoff";
 import { coordinatorSystemPrompt } from "../../../src/services/agent/runtime/coordinator-system-prompt";
 import { worktreeSystemPrompt } from "../../../src/services/agent/runtime/worktree-system-prompt";
@@ -16,11 +18,29 @@ describe("compact Cake Chat guidance", () => {
     expect(prompt).not.toContain("## Deliver and revise");
   });
 
+  it("states inbox zero once, early, and closes without asking", () => {
+    expect(prompt.match(/zero open to-dos and zero open delegated sessions/g)).toHaveLength(1);
+    expect(prompt.indexOf("zero open to-dos")).toBeLessThan(200);
+    expect(prompt).toContain("Closing is the default. When in doubt, close and say so");
+    expect(prompt).toContain("Never ask or propose to close");
+    for (const limit of [
+      "Ask only before giving up uncommitted or unmerged work",
+      "Never close User Sessions, Side Chats or what the user chose to keep",
+      "Never merge without authorization",
+    ])
+      expect(prompt).toContain(limit);
+    // Texts that reach the same agent must not make it ask first.
+    const memory = chatMemoryInstructions("Project Chat");
+    for (const text of [prompt, memory, reports, PROJECT_TODO_LINK_GUIDANCE])
+      expect(text).not.toMatch(
+        /only when the user agrees|From time to time|resolv\w+ without authorization|merge\/resolve approval|never authorize resol/i,
+      );
+  });
+
   it("requires a next step for every open delegated session", () => {
     expect(prompt).toContain(
-      "Every open delegated session must be working, waiting on a named event that will wake you, or in Needs attention. Before ending a turn that handles a result, put that session in one of these states.",
+      "A delegated session left open must be working, waiting on a named event that will wake you, or in Needs attention before the turn ends.",
     );
-    expect(prompt).toContain("merging/resolving without authorization");
     expect(prompt).toContain("unsolicited polling/wakes");
   });
 

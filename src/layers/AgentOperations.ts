@@ -230,8 +230,10 @@ const interviewOperations = (
       })
     : [];
 
-/** What an agent needs to say where a to-do stands. */
-const evidence = new Set([
+/** What an agent needs to say where a to-do stands, and to close it. Closing can be undone. */
+const allowedInDiscussion = new Set([
+  "sessions.resolve",
+  "todos.update",
   "todos.read",
   "messages.read",
   "memory.read",
@@ -249,7 +251,7 @@ const refusable = (
   operation: CakeOperationDefinition,
   refusal: () => Promise<string | undefined>,
 ): CakeOperationDefinition =>
-  evidence.has(operation.command)
+  allowedInDiscussion.has(operation.command)
     ? operation
     : {
         ...operation,

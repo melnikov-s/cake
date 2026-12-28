@@ -94,7 +94,7 @@ function nextStep(
       if (operation?.resolvedSessionIds?.includes(operation.sessionId))
         return `Landed on ${target}${operation.landedCommit ? ` at ${operation.landedCommit}` : ""}; session resolution completed.`;
       return operation?.landedCommit
-        ? `Landed on ${target} at ${operation.landedCommit}. The worktree is marked landed but its session is not resolved; resolve it only when the user asks.`
+        ? `Landed on ${target} at ${operation.landedCommit}. The worktree is marked landed but its session is not resolved. Its permanent chat resolves a delegated session once nothing wanted remains, a User Session only when the user asks.`
         : `Nothing new to land: ${target} already contains this worktree's commits. The session is not resolved.`;
     case "awaiting-agent": {
       if (operation && operation.sessionId === input.callerSessionId)

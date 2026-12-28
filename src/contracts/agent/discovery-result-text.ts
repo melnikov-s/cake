@@ -145,6 +145,7 @@ const todos = Schema.Struct({
       attentionReason: Schema.optionalKey(Schema.String),
       attentionRequestId: Schema.optionalKey(Schema.String),
       remainingWork: Schema.optionalKey(Schema.String),
+      heldOpen: Schema.optionalKey(Schema.Boolean),
       snoozedUntil: Schema.optionalKey(Schema.String),
       sessions: Schema.optionalKey(
         Schema.Array(
@@ -174,6 +175,7 @@ const todoColumns: ReadonlyArray<readonly [name: string, value: (item: TodoRow) 
   ["attentionReason", (item) => item.attentionReason],
   ["attentionRequestId", (item) => item.attentionRequestId],
   ["remainingWork", (item) => item.remainingWork],
+  ["heldOpen", (item) => item.heldOpen],
   ["snoozedUntil", (item) => item.snoozedUntil],
   [
     "sessions",

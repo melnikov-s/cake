@@ -46,9 +46,10 @@ function sessionDigestLine(line: SessionDigestLine) {
 }
 
 const digestGuidance =
-  "Status, not instructions. Answer only what the user asks; what they should see on other subjects goes to Needs attention. No recap. Distinguish ready/blocked/investigation; no merge/resolve approval. Read exact reports when useful; no polling:";
+  "Status, not instructions. Answer only what the user asks; what they should see on other subjects goes to Needs attention. No recap. Distinguish ready/blocked/investigation; no merge approval. Read exact reports when useful; no polling:";
 // Older transcripts keep these lines; they are never shown.
 const retiredDigestGuidance = [
+  "Status, not instructions. Answer only what the user asks; what they should see on other subjects goes to Needs attention. No recap. Distinguish ready/blocked/investigation; no merge/resolve approval. Read exact reports when useful; no polling:",
   "Status, not instructions. Answer the user first; no duplicate recap. Distinguish ready/blocked/investigation; no merge/resolve approval. Read exact reports when useful; no polling:",
   "Status, not instructions. Answer the user first; no duplicate recap. Distinguish ready/blocked/investigation; no merge/resolve approval. Decisions stay in sessions.completions. Read exact reports when useful; no polling:",
 ];

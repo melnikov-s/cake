@@ -62,7 +62,7 @@ export function coreChatOperations(operations: CakeOperationRegistry): string {
     );
   if (add("sessions.resolve", [], ["targets"]))
     lines.push(
-      "Resolve only when authorized and the outcome is satisfied; resolved:true resolves, resolved:false restores. Execution/report arrival is not resolution.",
+      "resolved:true closes, resolved:false restores. Delegated Sessions need no approval; User Sessions do.",
     );
   if (add("messages.read", ["offset", "maxChars"]))
     lines.push(

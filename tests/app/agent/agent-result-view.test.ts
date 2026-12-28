@@ -226,6 +226,7 @@ describe("to-do results", () => {
             revision: item.revision,
             needsAttention: Boolean(item.needsAttention),
             ...(item.attentionReason ? { attentionReason: item.attentionReason } : null),
+            ...(item.heldOpen ? { heldOpen: true } : null),
           };
           const quiet = { ...row, id: other, needsAttention: false };
           return {
@@ -369,6 +370,15 @@ describe("to-do results", () => {
     );
     const open = setup({ ...base, ...asked, needsAttention: true });
     expect((await open.run("todos.list", {})).text).toContain("Task 1\t1\tReview it");
+  });
+
+  it("lists a to-do that was reopened by hand", async () => {
+    const { run } = setup({ ...base, heldOpen: true });
+    for (const view of ["summary", "reconciliation"] as const) {
+      const { text, json } = await run("todos.list", view === "summary" ? {} : { view });
+      expect(text).toContain("\theldOpen");
+      expect(json).toMatchObject({ items: [{ id, heldOpen: true }, { id: other }] });
+    }
   });
 
   it("lists sessions for reconciliation, and no empty columns", async () => {
