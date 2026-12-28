@@ -367,6 +367,12 @@ it.live.runIf(unix)("tells a helper that ignores its stop from one in use and on
       running: 1,
       abandoned: [{ part: "Dictation", pid: stuck.pid, reason: "did-not-stop" }],
     });
+    // What the next Cake compares with, should this one be killed now.
+    const saved = JSON.parse(readFileSync(join(stateDirectory, "helper-processes.json"), "utf8"));
+    expect(saved.helpers).toEqual([
+      { pid: inUse.pid, part: "VS Code", owner: process.pid, startedAt: expect.any(Number) },
+      { pid: stuck.pid, part: "Dictation", owner: process.pid, startedAt: expect.any(Number) },
+    ]);
     expect(notices).toHaveLength(1);
   }).pipe(Effect.scoped, Effect.provide(platform)),
 );
