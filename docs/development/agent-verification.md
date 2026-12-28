@@ -304,7 +304,9 @@ Tests that drive real external services (git, Vite/esbuild bundling, the Pi runt
 `tests/integration` and run with `pnpm test:integration <files>`. Its global setup builds
 the slim Electron/browser application and standalone server once before test workers
 start. Individual suites must not rebuild shared `out/` assets while other suites
-are serving them.
+are serving them. A command that names a test of another suite, such as
+`pnpm test tests/integration/example.test.ts`, stops before it runs anything and prints
+the right command.
 
 When an assignment [calls for Electron specs](#checks-on-a-task-branch), run only the ones that cover the change.
 

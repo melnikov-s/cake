@@ -21,6 +21,7 @@ import {
   setValidationQueueCapacity,
 } from "../../scripts/validation-queue.mjs";
 import {
+  misplacedTests,
   validationCommands,
   validationLane,
   validationPriority,
@@ -640,6 +641,35 @@ test("only a run that names a few existing test files uses the focused lane", ()
     ["--", ["node", file]],
   ])
     assert.equal(validationLane(name, args), "main", args.join(" "));
+});
+
+test("a named test file that the command does not include stops the run and names the right command", () => {
+  const unit = "tests/app/electron-run-queue.test.ts";
+  const integration = "tests/integration/application-storage.test.ts";
+  const run = (...args) =>
+    spawnSync(process.execPath, [runnerPath, ...args], { encoding: "utf8", timeout: 20_000 });
+  for (const [args, expected] of [
+    [["test", unit, integration], `  pnpm test:integration ${integration}\n`],
+    [["test", `./${integration}:12`, unit], `  pnpm test:integration ${integration}\n`],
+    [["test", unit, "tests/integration"], "  pnpm test:integration tests/integration\n"],
+    [["test:integration", integration, unit], `  pnpm test ${unit}\n`],
+    [["--", "vitest", "run", unit, integration], `  pnpm test:integration ${integration}\n`],
+  ]) {
+    const result = run(...args);
+    assert.equal(result.status, 1, result.stderr);
+    assert.ok(result.stderr.includes(expected), result.stderr);
+    assert.doesNotMatch(result.stderr, /queued|running #/);
+  }
+  for (const [name, args] of [
+    ["test", [unit]],
+    ["test", ["tests"]],
+    ["test", ["queue"]],
+    ["test", ["-t", integration, unit]],
+    ["test:integration", [integration]],
+    ["--", ["vitest", "run", "--config", "vitest.integration.config.ts", integration]],
+    ["--", ["oxfmt", integration]],
+  ])
+    assert.equal(misplacedTests(name, args), undefined, args.join(" "));
 });
 
 test(

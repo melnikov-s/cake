@@ -1,5 +1,6 @@
 /* global process, console */
 import { existsSync } from "node:fs";
+import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isValidationRun, runInherited, runValidationCommand } from "./validation-queue.mjs";
 
@@ -184,32 +185,68 @@ const valueOptions =
 const unfocusedOptions =
   /^(-w|--watch|--ui|--standalone|--changed|--related|--coverage|--typecheck|--browser|--inspect|--inspect-brk|--root|-r|--dir)([.=]|$)/;
 
+/** The names in Vitest arguments that select test files, without a `:line` suffix. */
+function testNames(args) {
+  const names = [];
+  for (let index = 0; index < args.length; index++) {
+    if (valueOptions.test(args[index])) index++;
+    else if (!args[index].startsWith("-")) names.push(args[index].replace(/:\d+$/, ""));
+  }
+  return names;
+}
+
 /** Whether these Vitest arguments name a few existing test files and nothing broader. */
 function namesFewTestFiles(args) {
-  let files = 0;
-  for (let index = 0; index < args.length; index++) {
-    const arg = args[index];
-    if (unfocusedOptions.test(arg)) return false;
-    if (valueOptions.test(arg)) index++;
-    else if (!arg.startsWith("-")) {
-      const file = arg.replace(/:\d+$/, "");
-      // Vitest matches names by substring, so one that is not a file can select many.
-      if (!/\.test\.[cm]?[jt]sx?$/.test(file) || !existsSync(file)) return false;
-      files++;
-    }
+  const files = testNames(args);
+  return (
+    files.length > 0 &&
+    files.length <= maxFocusedFiles &&
+    !args.some((arg) => unfocusedOptions.test(arg)) &&
+    // Vitest matches names by substring, so one that is not a file can select many.
+    files.every((file) => /\.test\.[cm]?[jt]sx?$/.test(file) && existsSync(file))
+  );
+}
+
+function vitestArguments(name, args) {
+  if (name === "test" || name === "test:integration") return args;
+  return name === "--" && args[0] === "vitest" && args[1] === "run" ? args.slice(2) : [];
+}
+
+// Where each command's tests are. The first match counts.
+const testSuites = [
+  ["tests/integration", "pnpm test:integration"],
+  ["tests/electron", "pnpm test:electron:run"],
+  ["tests/tooling", "pnpm validation:run -- node --test"],
+  ["tests", "pnpm test"],
+];
+
+/**
+ * Vitest silently leaves out a named path that its configuration does not include, as long as
+ * another name matches. Says which paths those are and what runs them.
+ */
+export function misplacedTests(name, args) {
+  const vitestArgs = vitestArguments(name, args);
+  // Another configuration has its own files.
+  if (vitestArgs.some((arg) => /^(-c|--config|--root|-r|--dir)([.=]|$)/.test(arg))) return;
+  const command = name === "test:integration" ? "pnpm test:integration" : "pnpm test";
+  const others = new Map();
+  for (const file of testNames(vitestArgs)) {
+    if (!existsSync(file)) continue;
+    const path = relative("", file);
+    const suite = testSuites.find(([root]) => path === root || path.startsWith(`${root}/`));
+    if (!suite || path === "tests" || suite[1] === command) continue;
+    others.set(suite[1], [...(others.get(suite[1]) ?? []), path]);
   }
-  return files > 0 && files <= maxFocusedFiles;
+  if (!others.size) return;
+  return [
+    `\`${command}\` does not include these paths, so nothing was run. Run them separately:`,
+    ...[...others].map(([other, paths]) => `  ${other} ${paths.join(" ")}`),
+  ].join("\n");
 }
 
 // A watcher never finishes, so it must not hold the quick lane's only slot.
 export function validationLane(name, args) {
-  const vitestArgs =
-    name === "test" || name === "test:integration"
-      ? args
-      : name === "--" && args[0] === "vitest" && args[1] === "run"
-        ? args.slice(2)
-        : [];
-  if (namesFewTestFiles(vitestArgs)) return "focused";
+  if (namesFewTestFiles(vitestArguments(name, args))) return "focused";
   const quick =
     name === "--"
       ? quickTools.has(args[0])
@@ -224,6 +261,8 @@ if (process.argv[1] === modulePath) {
   let [name, ...args] = process.argv.slice(2);
   if (args[0] === "--") args = args.slice(1);
   try {
+    const misplaced = misplacedTests(name, args);
+    if (misplaced) throw new Error(misplaced);
     if (name === "--") {
       const [command, ...childArgs] = args;
       if (!command) throw new Error("Usage: pnpm validation:run -- <command> [args...]");
