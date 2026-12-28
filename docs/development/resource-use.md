@@ -207,10 +207,16 @@ the reading, such as `state/session-families.*.journal`.
 on generated files of the same size, through the real stores. Measured on an Apple silicon Mac, with
 the one conversion of each file on the first day included:
 
-RESULTS
+| One day, by macOS's count                     | Before   | After | Counted by Cake after |
+| --------------------------------------------- | -------- | ----- | --------------------- |
+| Session records: 1,987 changes, 7.9 MB file   | 16.24 GB | 39 MB | 8.9 MB                |
+| Application state: 1,114 updates, 3.6 MB file | 3.98 GB  | 20 MB | 3.1 MB                |
+
+Nine days in a row, in which the session records outgrew one journal, came to 59 MB a day for both.
+The generated application updates include 195 that change nothing; the real share is not known.
 
 macOS counts more than Cake does, because each synced append also writes a full block and file system
-metadata: about 15 KB.
+metadata: about 15 KB in all. Limits and warnings are unchanged.
 
 ## Add a resource
 
