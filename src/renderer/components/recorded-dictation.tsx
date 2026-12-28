@@ -1,5 +1,6 @@
-import type { ReactNode } from "react";
-import { observer } from "r-state-tree/react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { observer, useOptionalStore } from "r-state-tree/react";
+import { RootStore } from "../stores/RootStore";
 import type { RecordingTarget } from "../dictation/recording-target";
 import type { RecordedDictationStore } from "../stores/RecordedDictationStore";
 import { cn } from "../lib/utils";
@@ -33,6 +34,7 @@ export const RecordingButton = observer(function RecordingButton({
   onOpenRecording(targetId: string): void;
 }) {
   const elsewhere = dictation.targetId;
+  if (elsewhere !== undefined && !dictation.canSend) return null;
   if (elsewhere !== undefined && elsewhere !== targetId)
     return (
       <IconButton
@@ -140,24 +142,70 @@ export const RecordingBar = observer(function RecordingBar({
       {open && (
         <>
           <IconButton
-            tooltip="Add text to message"
+            tooltip={dictation.canSend ? "Add text to message" : "Insert text"}
             className="text-foreground"
             disabled={!dictation.canFinish}
             onClick={() => dictation.done()}
           >
             <CheckIcon />
           </IconButton>
-          <IconButton
-            tooltip="Transcribe and send"
-            className="rounded-full bg-accent text-accent-foreground hover:bg-accent hover:text-accent-foreground hover:brightness-110"
-            disabled={!dictation.canFinish}
-            onClick={() => dictation.send()}
-          >
-            <SendIcon />
-          </IconButton>
+          {dictation.canSend && (
+            <IconButton
+              tooltip="Transcribe and send"
+              className="rounded-full bg-accent text-accent-foreground hover:bg-accent hover:text-accent-foreground hover:brightness-110"
+              disabled={!dictation.canFinish}
+              onClick={() => dictation.send()}
+            >
+              <SendIcon />
+            </IconButton>
+          )}
         </>
       )}
     </div>
+  );
+});
+
+/** Unlike a chat, a transient field may disappear or opt out while audio is in flight.
+ * Its recording is insert-only: the form still owns Save, Add or Send. */
+export const FieldRecording = observer(function FieldRecording({
+  id,
+  insert,
+}: {
+  id: string;
+  insert(text: string): void;
+}) {
+  const dictation = useOptionalStore(RootStore)?.recordedDictationStore;
+  const controller = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    return () => {
+      if (dictation?.targetId === id) dictation.cancel();
+      controller.current?.abort();
+    };
+  }, [dictation, id]);
+  if (!dictation) return null;
+  const active = dictation.targetId === id;
+  return (
+    <>
+      {dictation.targetId === undefined && (
+        <IconButton
+          tooltip="Dictate"
+          className="self-center"
+          onClick={() => {
+            closeKeyboard();
+            controller.current = new AbortController();
+            dictation.start({ id, signal: controller.current.signal, insert });
+          }}
+        >
+          <MicrophoneIcon />
+        </IconButton>
+      )}
+      {(active || dictation.noticeFor(id)) && (
+        <div className="col-span-full min-w-0">
+          <RecordingNotice dictation={dictation} targetId={id} />
+          {active && <RecordingBar dictation={dictation} />}
+        </div>
+      )}
+    </>
   );
 });
 

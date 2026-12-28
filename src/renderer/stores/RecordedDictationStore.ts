@@ -124,6 +124,9 @@ export class RecordedDictationStore extends Store<{
   get targetId() {
     return this.recording?.target.id;
   }
+  get canSend() {
+    return !!this.recording?.target.send;
+  }
   get connected() {
     return this.props.connection?.connected ?? true;
   }
@@ -208,7 +211,7 @@ export class RecordedDictationStore extends Store<{
     if (this.canFinish) this.complete("insert");
   }
   send() {
-    if (this.canFinish) this.complete("send");
+    if (this.canFinish && this.canSend) this.complete("send");
   }
   retry() {
     if (this.recording && this.phase === "failed") this.complete(this.recording.delivery);
@@ -454,7 +457,7 @@ export class RecordedDictationStore extends Store<{
       return this.end(recording, "not-sent");
     }
     target.insert(text);
-    if (delivery === "insert") return this.end(recording, "inserted");
+    if (delivery === "insert" || !target.send) return this.end(recording, "inserted");
     // The words are safe in the field, so the composer takes over while the message goes out.
     const report = this.release(recording);
     const sent = await target.send().catch(() => false);

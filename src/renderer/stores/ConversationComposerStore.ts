@@ -67,7 +67,10 @@ export class ConversationComposerStore extends Store<ConversationComposerStorePr
 
   @child
   get draftStore(): ComposerDraftStore {
-    return createStore(ComposerDraftStore, { projectPath: this.props.projectPath });
+    return createStore(ComposerDraftStore, {
+      projectPath: this.props.projectPath,
+      sessionId: this.props.sessionId(),
+    });
   }
 
   @child

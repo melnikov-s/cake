@@ -619,7 +619,7 @@ it.effect("rejects delivery to a resolved family without admitting or publishing
     assert.ok(failure instanceof ProjectSessionError);
     assert.equal(
       failure.message,
-      `Session Family ${familyId} is resolved; restore it explicitly before messaging`,
+      "This Session Family is resolved. In Resolved sessions, open the parent session’s menu and choose Unresolve. Then try again.",
     );
     assert.deepEqual((yield* (yield* SessionFamilyStorage).state()).turns, []);
     assert.deepEqual(changes, []);

@@ -13,6 +13,7 @@ import { ParakeetWorker } from "../../src/services/dictation/local-parakeet";
 import { installedDictationState } from "../helpers/dictation";
 import { phoneLayoutProblems } from "./fixtures/browser-navigation";
 import { phoneNetwork } from "./fixtures/phone-network";
+import { select } from "./fixtures/phone-selection";
 import { remoteBrowser } from "./fixtures/remote-browser";
 
 const model = process.env.CAKE_DICTATION_TEST_MODEL;
@@ -143,6 +144,36 @@ const scriptedEngine = () =>
   });
 
 describe("dictation on a phone", () => {
+  it(
+    "inserts dictated words only in the opted-in annotation, without submitting it",
+    () =>
+      onPhone(
+        { microphone: "tone.wav", dictation: scriptedEngine },
+        async ({ page, microphones }) => {
+          await composerOf(page).fill("Question plans");
+          await button(page, "Send").tap();
+          await browserExpect(page.getByText(/Done plans\./).last()).toBeVisible();
+          await select(page, "Done plans", "touch");
+          await button(page, "Add annotation").tap();
+          const dialog = page.getByRole("dialog", { name: "Add annotation" });
+          const field = dialog.getByRole("textbox");
+          await field.fill("Draft");
+          expect(await microphones()).toBe(0);
+          await dialog.getByRole("button", { name: "Dictate" }).tap();
+          const insert = dialog.getByRole("button", { name: "Insert text" });
+          await browserExpect(insert).toBeEnabled();
+          expect(await microphones()).toBe(1);
+          await browserExpect(button(page, "Transcribe and send")).toHaveCount(0);
+          await page.screenshot({ path: `${shots}/annotation-recording.png` });
+          await insert.tap();
+          await browserExpect(field).toHaveValue(/^Draft Question heard\d+$/, { timeout: 20_000 });
+          await browserExpect(composerOf(page)).toHaveValue("");
+          await page.screenshot({ path: `${shots}/annotation-inserted.png` });
+        },
+      ),
+    60_000,
+  );
+
   it(
     "records, survives a lost connection without losing audio, and never opens the keyboard",
     () =>

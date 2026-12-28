@@ -43,7 +43,12 @@ const rootElement = document.getElementById("root");
 if (!rootElement) throw new Error("Browser entry root is missing");
 const root = createRoot(rootElement);
 const projection = RootProjection.create();
-const snapshotKey = "cake.browser.presentation.v1";
+const signInRequired = document.querySelector('meta[name="cake-sign-in"]') !== null;
+/** Whose messages this page may send. Another tab can sign in as somebody else. */
+const signedInAccount = () =>
+  (signInRequired && /(?:^|; )__Host-cake-account=([^;]*)/.exec(document.cookie)?.[1]) || "";
+const account = signedInAccount();
+const snapshotKey = "cake.browser.presentation.v1" + (account ? ":" + account : "");
 const snapshot = (() => {
   try {
     const saved = sessionStorage.getItem(snapshotKey);
@@ -58,12 +63,7 @@ url.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
 const connection = mount(createStore(ConnectionStore));
 connection.setOnline(navigator.onLine);
 const authenticationAbort = new AbortController();
-const signInRequired = document.querySelector('meta[name="cake-sign-in"]') !== null;
 let started = false;
-/** Whose messages this page may send. Another tab can sign in as somebody else. */
-const signedInAccount = () =>
-  (signInRequired && /(?:^|; )__Host-cake-account=([^;]*)/.exec(document.cookie)?.[1]) || "";
-const account = signedInAccount();
 const runtime = makeNetworkRuntime(url.href, (value) => {
   if (value && signedInAccount() !== account) return window.location.reload();
   const reconnected = value && connection.everConnected && !connection.connected;
@@ -99,7 +99,20 @@ const onFullscreenChange = () => {
 };
 document.addEventListener("fullscreenchange", onFullscreenChange);
 const menus = mount(createStore(BrowserMenuStore));
+const draftKey = (sessionId: string) =>
+  "cake.phone.draft.v1:" + JSON.stringify([account, sessionId]);
 const client = makeClient(runtime, {
+  phoneDrafts:
+    isPhoneLayout() && (!signInRequired || account)
+      ? {
+          read: (id) => localStorage.getItem(draftKey(id)),
+          write(id, text) {
+            const key = draftKey(id);
+            if (text) localStorage.setItem(key, text);
+            else localStorage.removeItem(key);
+          },
+        }
+      : undefined,
   kind: "browser",
   files,
   menus,

@@ -38,7 +38,10 @@ import { familyMember } from "../../contracts/session-families/session-family-do
 import { toJsonValue } from "../../utils/to-json-value";
 import { inheritTaskInputProtection } from "../conversations/taskInputs";
 import * as projectSessionLocations from "../project-sessions/projectSessionLocations";
-import { resolutionNamespace } from "../project-sessions/projectSessionResolution";
+import {
+  resolutionNamespace,
+  resolvedFamilyMessage,
+} from "../project-sessions/projectSessionResolution";
 import { acquireOptions } from "../project-sessions/projectSessionRuntime";
 
 /** Receiving contract for the runtime callback adapter. */
@@ -189,10 +192,7 @@ export const route: (
     activeRoot: configuration.sessionDirectory,
     resolvedRoot: configuration.resolvedSessionDirectory,
   });
-  if (namespace === "resolved")
-    return yield* routingError(
-      `Session Family ${family.familyId} is resolved; restore it explicitly before messaging`,
-    );
+  if (namespace === "resolved") return yield* routingError(resolvedFamilyMessage);
   if (!namespace) return yield* routingError(`Family member ${targetSessionId} could not be found`);
   const destination =
     input.delivery === "fyi"

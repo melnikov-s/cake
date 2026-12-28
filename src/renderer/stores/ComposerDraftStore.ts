@@ -1,4 +1,4 @@
-import { Store, child, createStore, observable, snapshot } from "r-state-tree";
+import { Store, child, createStore, observable, snapshot, untracked } from "r-state-tree";
 import type {
   Annotation,
   Attachment,
@@ -19,12 +19,47 @@ export function outgoingAttachments(attachments: readonly DraftAttachment[]): At
 }
 
 export interface ComposerDraftStoreProps {
+  sessionId?: string | undefined;
   projectPath?(): string | undefined;
 }
 
 /** Owns one coherent unsent composer draft, including text, context, and focus requests. */
 export class ComposerDraftStore extends Store<ComposerDraftStoreProps> {
   @snapshot text = "";
+  @snapshot private phoneCheckpoint = false;
+
+  constructor(props: ComposerDraftStoreProps) {
+    super(props);
+    const { sessionId } = props;
+    if (!sessionId) return;
+    this.effect(() => {
+      const storage = this.client.phoneDrafts;
+      if (!storage) return;
+      untracked(() => {
+        try {
+          // Once checkpointed, an absent key means sent or discarded, even if an older
+          // presentation snapshot still contains the words.
+          const saved = storage.read(sessionId);
+          if (saved !== null || this.phoneCheckpoint) this.text = saved ?? "";
+          else if (this.text) storage.write(sessionId, this.text);
+          this.phoneCheckpoint = true;
+        } catch (error) {
+          this.reportError(error);
+        }
+      });
+    });
+    // Only text changes write: navigation or a stale tab closing cannot replay a draft.
+    this.reaction(
+      () => this.text,
+      (text) => {
+        try {
+          this.client.phoneDrafts?.write(sessionId, text);
+        } catch (error) {
+          this.reportError(error);
+        }
+      },
+    );
+  }
   @snapshot readonly attachments: DraftAttachment[] = observable([]);
   @snapshot private readonly annotations: Annotation[] = observable([]);
   @snapshot editorContextAttachment: Extract<Attachment, { kind: "source" }> | undefined;

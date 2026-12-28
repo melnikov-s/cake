@@ -40,7 +40,7 @@ import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStor
 import { prepareTaskInputs } from "../conversations/taskInputs";
 import type { ProjectSessionLocation } from "../../contracts/project-sessions/project-session-data";
 import * as projectSessionLocations from "./projectSessionLocations";
-import { resolutionNamespace } from "./projectSessionResolution";
+import { resolutionNamespace, resolvedFamilyMessage } from "./projectSessionResolution";
 import { acquireOptions } from "./projectSessionRuntime";
 import {
   ProjectSessionError,
@@ -599,7 +599,7 @@ export const restoreIfResolved = Effect.fn("ProjectSessions.restoreIfResolved")(
   if (family)
     return yield* new ProjectSessionError({
       operation: "restore",
-      message: `Session Family ${family.familyId} is resolved; restore it explicitly from parent ${family.parentSessionId} before messaging`,
+      message: resolvedFamilyMessage,
     });
   // Use the same locked checkout-before-transcript transition as explicit Restore.
   yield* projectSessionLifecycle.restore(target).pipe(asError("restore"));

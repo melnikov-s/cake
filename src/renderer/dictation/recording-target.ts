@@ -7,7 +7,7 @@ export interface RecordingTarget {
   readonly signal: AbortSignal;
   insert(text: string): void;
   /** Resolves to whether the message was accepted. */
-  send(): Promise<boolean>;
+  send?(): Promise<boolean>;
 }
 
 const appendDictated = (draft: string, text: string) =>

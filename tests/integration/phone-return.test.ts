@@ -139,6 +139,40 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
   beforeAll(() => mkdir(shots, { recursive: true }));
 
   it(
+    "keeps unsent text by conversation but not sent or erased drafts across cold starts",
+    onPhone(async (setup) => {
+      const { page, openAgain, origin } = setup;
+      const sessionId = await startSession(setup);
+      await composer(page).fill("Keep in Cake Chat");
+      await openBrowserSession(page, sessionId);
+      await browserExpect(answer(page)).toBeVisible();
+      await browserExpect(composer(page)).toHaveValue("");
+      await composer(page).fill("Question restart");
+      // Read only durable storage before pagehide or any teardown can run.
+      const context = page.context();
+      const next = await openAgain(page);
+      await browserExpect(answer(next)).toBeVisible();
+      await browserExpect(composer(next)).toHaveValue("Question restart");
+      await shot(next, "cold-draft");
+      await next.getByRole("button", { name: "Send", exact: true }).tap();
+      await browserExpect(next.getByText(/Done restart\./).last()).toBeVisible();
+      await page.close(); // a stale tab closing must not write the old draft back
+      await next.close();
+      const again = await context.newPage();
+      await again.goto(origin);
+      await browserExpect(answer(again)).toBeVisible();
+      await browserExpect(composer(again)).toHaveValue("");
+      await again.goto(new URL("/cake-chat", origin).href);
+      await browserExpect(composer(again)).toHaveValue("Keep in Cake Chat");
+      await composer(again).fill("");
+      const last = await openAgain(again);
+      await browserExpect.poll(() => path(last)).toBe("/cake-chat");
+      await browserExpect(composer(last)).toHaveValue("");
+    }),
+    90_000,
+  );
+
+  it(
     "opens the same session after a reload, and after everything but the last place is lost",
     onPhone(async (setup) => {
       const { page, openAgain } = setup;
@@ -180,6 +214,25 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
         await browserExpect.poll(async () => (await top(tab)).text).toBe(before.text);
         expect(Math.abs((await top(tab)).y - before.y)).toBeLessThan(8);
       }
+    }),
+    90_000,
+  );
+
+  it(
+    "keeps drafts private when a different account signs in to the same phone",
+    onPhone(async ({ page, origin }) => {
+      await composer(page).fill("Owner draft");
+      const switchAccount = async (name: string) => {
+        await page.context().clearCookies();
+        await page.goto(origin);
+        await page.getByRole("button", { name }).click();
+        await browserExpect(composer(page)).toBeVisible();
+      };
+      await switchAccount("Use another account");
+      await browserExpect(composer(page)).toHaveValue("");
+      await composer(page).fill("Guest draft");
+      await switchAccount("Sign in with Google");
+      await browserExpect(composer(page)).toHaveValue("Owner draft");
     }),
     90_000,
   );
@@ -332,6 +385,7 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
       await browserExpect(workspace(next)).toHaveAttribute("data-session-id", sessionId);
       network.conditions.offline = false;
       await browserExpect(next.getByText("Done waiting.")).toBeVisible();
+      await browserExpect(composer(next)).toHaveValue("");
       expect(path(next)).toBe(`/session/${sessionId}`);
       expect(
         (await transcript(sessionId)).filter((part) => part.text === "Question waiting"),

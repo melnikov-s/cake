@@ -5,6 +5,9 @@ import {
 } from "../../services/storage/SessionArchiveStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 
+export const resolvedFamilyMessage =
+  "This Session Family is resolved. In Resolved sessions, open the parent session’s menu and choose Unresolve. Then try again.";
+
 /** Only standalone sessions and family roots own lifecycle state. A child's
  * transcript namespace is a storage detail, never a resolution authority. */
 export const resolutionNamespace = Effect.fn("ProjectSessions.resolutionNamespace")(function* (

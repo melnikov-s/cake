@@ -6,6 +6,7 @@ import {
   useDictationInput,
   type DictationMode,
 } from "../../dictation/use-dictation-input";
+import { FieldRecording } from "../recorded-dictation";
 import { DictationIndicator } from "./dictation-indicator";
 import { cn } from "@/lib/utils";
 
@@ -56,10 +57,8 @@ export const Input = observer(function Input({
 }: InputProps) {
   const input = useRef<HTMLInputElement>(null);
   useImperativeHandle(ref, () => input.current!);
-  const voice = useDictationInput(
-    type === "text" && !props.disabled && !props.readOnly && dictation,
-    input,
-  );
+  const eligible = type === "text" && !props.disabled && !props.readOnly && dictation;
+  const voice = useDictationInput(eligible, input);
   const active = voice.store?.indicatorVisible(voice.id);
   return (
     <>
@@ -81,6 +80,7 @@ export const Input = observer(function Input({
           onClick,
         })}
       />
+      {eligible && <FieldRecording id={voice.id} insert={voice.insertRecording} />}
       {/* Anchored rather than wrapped, so the input stays its parent's own flex or grid item.
           One name is enough: only one field can dictate at a time. */}
       {voice.store && active && (

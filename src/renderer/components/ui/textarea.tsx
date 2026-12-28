@@ -14,6 +14,7 @@ import {
   useDictationInput,
   type DictationMode,
 } from "../../dictation/use-dictation-input";
+import { FieldRecording } from "../recorded-dictation";
 import { DictationIndicator } from "./dictation-indicator";
 import { TextareaProvisionalText } from "./textarea-provisional-text";
 import type { ProvisionalTextSpan } from "../../dictation/provisional-text";
@@ -44,6 +45,7 @@ export interface TextareaProps
   extends TextareaHTMLAttributes<HTMLTextAreaElement>, VariantProps<typeof textareaVariants> {
   /** Off unless the text goes to a model as a message or prompt. */
   dictation?: DictationMode;
+  recordingInToolbar?: boolean;
   /** Explicit Send capability only; never infer it from Enter handlers (e.g. annotation Save). */
   dictationSubmit?: () => void | Promise<void>;
   recognitionOnly?: boolean;
@@ -60,6 +62,7 @@ export const Textarea = observer(function Textarea({
   size,
   font,
   dictation = false,
+  recordingInToolbar = false,
   dictationSubmit,
   recognitionOnly,
   provisionalText,
@@ -138,10 +141,13 @@ export const Textarea = observer(function Textarea({
       tabIndex={focusAnchorRef ? -1 : undefined}
       role={focusAnchorRef ? "group" : undefined}
       aria-label={focusAnchorRef ? "Press Tab to write" : undefined}
-      className="relative grid w-full min-w-0 outline-none"
+      className="relative grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] outline-none"
       data-slot={dictation ? "dictation-field" : "textarea-field"}
     >
       {field}
+      {dictation && !recordingInToolbar && !props.disabled && !props.readOnly && (
+        <FieldRecording id={voice.id} insert={voice.insertRecording} />
+      )}
       {pending && (
         <TextareaProvisionalText anchor={input} span={pending} className={presentation} />
       )}

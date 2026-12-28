@@ -20,7 +20,10 @@ import {
   type CakeSessionRuntimeAcquireOptions,
 } from "../../services/integrations/CakeSessionRuntimes";
 import type { ProjectSessionLocation } from "../../contracts/project-sessions/project-session-data";
-import { resolutionNamespace } from "../project-sessions/projectSessionResolution";
+import {
+  resolutionNamespace,
+  resolvedFamilyMessage,
+} from "../project-sessions/projectSessionResolution";
 import {
   SessionArchiveStorage,
   type SessionArchiveLocation,
@@ -56,9 +59,7 @@ export const assertAdmission = Effect.fn("SessionFamilies.assertAdmission")(func
   if ((yield* resolutionNamespace(sessionId, location)) !== "resolved") return;
   const family = yield* (yield* SessionFamilyStorage).familyForMember(sessionId);
   return yield* failure(
-    family
-      ? `Restore the family explicitly from parent ${family.parentSessionId} before starting work`
-      : `Restore session ${sessionId} before starting work`,
+    family ? resolvedFamilyMessage : `Restore session ${sessionId} before starting work`,
   );
 });
 

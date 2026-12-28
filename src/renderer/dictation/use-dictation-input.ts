@@ -189,6 +189,11 @@ export function useDictationInput(
   return {
     id,
     store: enabled ? store : null,
+    insertRecording(text: string) {
+      // Use the current selection and value, including edits made during transcription.
+      target.current.begin();
+      target.current.replace(text);
+    },
     onFocus() {
       if (!waitsForClick || store?.activeTargetId === id) start();
     },

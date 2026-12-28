@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createStore, mount, toSnapshot, type StoreSnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
@@ -9,6 +9,7 @@ import { unframePackets } from "../../../src/contracts/dictation/opus-packets";
 import { RecordedDictationError } from "../../../src/contracts/dictation/recorded-dictation";
 import { ClientError, type Client } from "../../../src/renderer/client/Client";
 import { Chat } from "../../../src/renderer/components/chat";
+import { ExtensionRequestDialog } from "../../../src/renderer/components/extension-request-dialog";
 import type {
   OpusRecorder,
   OpusRecorderEvents,
@@ -203,6 +204,48 @@ const message = () => screen.getByRole<HTMLTextAreaElement>("combobox", { name: 
 const DONE = "Add text to message";
 const SEND = "Transcribe and send";
 afterEach(cleanup);
+
+it("offers manual insertion for a model's question but never sign-in or secret fields", async () => {
+  using phone = openPhone();
+  const dialog = render(
+    <StoreProvider store={phone.root}>
+      <ExtensionRequestDialog />
+    </StoreProvider>,
+  );
+  const ask = (kind: "secret" | "text", sessionId = FIRST) =>
+    act(() => {
+      phone.root.extensionUiStore.request = {
+        operationId: "operation",
+        uiRequestId: sessionId + ":" + kind,
+        sessionId,
+        kind,
+        title: "Answer",
+        message: "",
+      };
+    });
+  const microphone = () =>
+    within(screen.getByRole("alertdialog")).queryByRole("button", { name: "Dictate" });
+  ask("secret");
+  expect(microphone()).toBeNull();
+  ask("text", "provider-settings:1:operation");
+  expect(microphone()).toBeNull();
+  ask("text");
+  const field = screen.getByLabelText<HTMLInputElement>("Answer", { selector: "input" });
+  await phone.user.click(field);
+  expect(phone.recorder.start).not.toHaveBeenCalled();
+  await phone.user.click(microphone()!);
+  await phone.recorder.speak(60);
+  expect(screen.queryByRole("button", { name: SEND })).toBeNull();
+  await phone.tap("Insert text");
+  await settle();
+  expect(field.value).toBe(phone.mac.text);
+  expect(phone.prompt).not.toHaveBeenCalled();
+  await phone.user.click(microphone()!);
+  ask("secret");
+  expect(phone.recorder.starts.at(-1)!.stop).toHaveBeenCalled();
+  expect(microphone()).toBeNull();
+  dialog.unmount();
+});
 
 it("records only after the button, uploads while talking, and adds the text to the draft on Done", async () => {
   using phone = openPhone();

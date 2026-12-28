@@ -152,6 +152,7 @@ export function makeClient(
         kind: "browser";
         connection: HostConnection;
         outboxStorage?: OutboxStorage;
+        phoneDrafts?: Client["phoneDrafts"];
         openExternalUrl(url: string): Promise<void>;
         files: BrowserFiles;
         menus: BrowserMenuStore;
@@ -498,6 +499,7 @@ export function makeClient(
   }
   return {
     outbox,
+    phoneDrafts: host?.kind === "browser" ? host.phoneDrafts : undefined,
     speechOutput: {
       ...commands("speechOutput"),
       synthesize: (request, consume, options) =>

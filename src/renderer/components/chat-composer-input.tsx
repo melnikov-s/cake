@@ -315,6 +315,7 @@ export const ChatComposerInput = observer(function ChatComposerInput({
         />
       )}
       <SlashCommandCombobox
+        recordingInToolbar
         dictation={!voiceOwnsInput && !referenceInteraction}
         recognitionOnly
         dictationSubmit={

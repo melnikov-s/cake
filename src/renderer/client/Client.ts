@@ -793,6 +793,13 @@ interface InlineWidgetCommands {
 
 /** Permanent renderer-facing Promise API grouped by semantic Cake capability. */
 export interface Client {
+  /** On phones a relaunch can lose the entire tab, including its presentation snapshot. */
+  readonly phoneDrafts?:
+    | {
+        read(sessionId: string): string | null;
+        write(sessionId: string, text: string): void;
+      }
+    | undefined;
   /** Holds messages until Cake confirms them. Absent in a window on Cake's own computer. */
   readonly outbox?: MessageOutboxStore | undefined;
   readonly dictation: CommandGroup<CakeIpcClientService["dictation"]>;

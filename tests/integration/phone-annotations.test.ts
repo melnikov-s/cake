@@ -27,6 +27,7 @@ import { makeArtifactStorageLive } from "../../src/services/storage/ArtifactStor
 import { browserBackendAdapter, browserTestModel } from "./fixtures/browser-backend";
 import { openBrowserSession } from "./fixtures/browser-navigation";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
+import { select } from "./fixtures/phone-selection";
 import { remoteBrowser } from "./fixtures/remote-browser";
 
 // Playwright's WebKit is the closest engine to iOS Safari, but it runs on the desktop: it draws
@@ -177,34 +178,6 @@ const keyboard = (page: Page, height: number) =>
     (detail) => window.dispatchEvent(new CustomEvent("test-keyboard", { detail })),
     height,
   );
-
-/** Selects `text` in the page. With `press`, a finger starts it, as a long press does on iOS. */
-async function select(page: Page, text: string, press?: "touch") {
-  await page.evaluate(
-    async ({ text, press }) => {
-      for (const content of document.querySelectorAll(
-        '[data-slot="message-content"], [data-artifact-id]',
-      )) {
-        const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
-        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-          const start = node.textContent!.indexOf(text);
-          if (start < 0) continue;
-          const pointer = (type: string) =>
-            node!.parentElement!.dispatchEvent(
-              new PointerEvent(type, { pointerType: press, bubbles: true, cancelable: true }),
-            );
-          if (press) pointer("pointerdown");
-          getSelection()!.setBaseAndExtent(node, start, node, start + text.length);
-          if (press) pointer("pointercancel");
-          await new Promise((done) => setTimeout(done, 50));
-          return;
-        }
-      }
-      throw new Error(`No text: ${text}`);
-    },
-    { text, press },
-  );
-}
 
 /** Where the selected text is in the window. */
 const selected = (page: Page) =>
@@ -441,6 +414,7 @@ describe(`Annotating text on a phone (${engine})`, () => {
         expect(await refocused).toBe("Edit annotation comment");
         await keyboard(page, keyboardHeight);
         const field = page.getByRole("textbox", { name: "Edit annotation comment" });
+        await browserExpect(details.getByRole("button", { name: "Dictate" })).toBeVisible();
         await field.fill("Say which part and why.");
         expect(await fontSize(field)).toBeGreaterThanOrEqual(16);
         await browserExpect.poll(async () => (await box(details)).bottom).toBeLessThanOrEqual(open);

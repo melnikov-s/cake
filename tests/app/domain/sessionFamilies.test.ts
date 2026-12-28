@@ -139,7 +139,10 @@ describe("Session Family lifecycle", () => {
           Effect.die("Must not accept"),
         ),
       );
-      assert.match(error.message, /Restore the family explicitly from parent parent/);
+      assert.equal(
+        error.message,
+        "This Session Family is resolved. In Resolved sessions, open the parent session’s menu and choose Unresolve. Then try again.",
+      );
     }).pipe(Effect.provide(layer(true))),
   );
 });
