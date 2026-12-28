@@ -332,6 +332,27 @@ it.effect("does not ask for a review of work that is about to join a paused merg
   }).pipe(Effect.provide(test.layer));
 });
 
+it.effect("asks for a review of a finished task only if it had a managed worktree", () => {
+  const [checkout = "", worktree = ""] = [sessionId(1), sessionId(2)];
+  const owner = relationship(checkout);
+  const test = fixture(
+    [todo("todo-checkout", checkout), todo("todo-worktree", worktree)],
+    [
+      {
+        ...owner,
+        taskCompletion: { turnId: `turn-${checkout}`, workspacePath: path, settledAt },
+      },
+      relationship(worktree),
+    ],
+  );
+  return Effect.gen(function* () {
+    yield* test.reconcile;
+    const items = test.application().projects[0]?.todos?.items;
+    expect(items?.map(({ needsAttention }) => needsAttention ?? false)).toEqual([false, true]);
+    expect(items?.[0]?.attentionReason).toBeUndefined();
+  }).pipe(Effect.provide(test.layer));
+});
+
 it.effect("a legacy duplicate blocks review until the exact owner changes", () => {
   const id = sessionId(0xabcdefab);
   const legacy = todo("legacy", "ABCDEFAB");

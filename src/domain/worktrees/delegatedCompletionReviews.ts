@@ -62,18 +62,18 @@ function decision(
   const project = application.projects.find((item) => item.path === projectPath);
   if (!project) return;
   if (taskCompletion) {
+    // It never had a worktree, so there is nothing to land. Its owner gets the result as usual.
+    if (taskCompletion.workspacePath === projectPath) return;
     const declaration = requests.find((item) => item.id === taskCompletion.turnId);
     const block =
       projectAutoMergeBlock(project) ??
-      (taskCompletion.workspacePath === projectPath
-        ? "the task did not run in a managed worktree"
-        : !isDirectProjectChatDelegation(
-              document,
-              { sessionId, projectPath, workspacePath: taskCompletion.workspacePath },
-              projectChatSessionId(projectPath),
-            )
-          ? "this task was not directly delegated by the owning Project Chat"
-          : undefined);
+      (!isDirectProjectChatDelegation(
+        document,
+        { sessionId, projectPath, workspacePath: taskCompletion.workspacePath },
+        projectChatSessionId(projectPath),
+      )
+        ? "this task was not directly delegated by the owning Project Chat"
+        : undefined);
     const reason =
       declaration?.message ??
       (block ? `Auto-merge unavailable: ${block}.` : mergeReview.missingReadiness);
