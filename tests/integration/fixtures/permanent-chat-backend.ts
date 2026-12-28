@@ -3245,32 +3245,36 @@ const instructionsAfterRestart = Effect.gen(function* () {
 
 /** Skills and temporary instructions stay active until they are closed, whatever restarts the
  * agent's context, and closing them restarts it once. */
+const activeInstructions = Effect.map(
+  Effect.flatMap(ephemeralInstructions.observe(chatId), Stream.runHead),
+  Option.getOrThrow,
+);
+const activeInstructionId = Effect.fnUntraced(function* (which: string) {
+  const found = (yield* activeInstructions).find(
+    ({ name, text }) => name === which || text === which,
+  );
+  assert.ok(found, `Not active: ${which}`);
+  return found.id;
+});
+const activeInstructionNames = Effect.map(activeInstructions, (items) =>
+  items.map(({ kind, name, text, addedBy }) => `${addedBy} ${kind} ${name ?? text}`),
+);
 const ephemeral = {
-  active: Effect.map(
-    Effect.flatMap(ephemeralInstructions.observe(chatId), Stream.runHead),
-    (items) =>
-      Option.getOrThrow(items).map(
-        ({ kind, name, text, addedBy }) => `${addedBy} ${kind} ${name ?? text}`,
-      ),
-  ),
+  active: activeInstructionNames,
   are: (expected: readonly string[]) =>
     until(
       `active: ${expected.join()}`,
-      ephemeral.active,
+      activeInstructionNames,
       (active) => JSON.stringify(active) === JSON.stringify(expected),
     ),
   change: (change: Parameters<typeof ephemeralInstructions.change>[1]) =>
     ephemeralInstructions.change(chatId, change),
-  id: Effect.fnUntraced(function* (which: string) {
-    const items = yield* Effect.flatMap(ephemeralInstructions.observe(chatId), Stream.runHead);
-    const found = Option.getOrThrow(items).find(
-      ({ name, text }) => name === which || text === which,
-    );
-    assert.ok(found, `Not active: ${which}`);
-    return found.id;
-  }),
+  id: activeInstructionId,
   close: Effect.fnUntraced(function* (which: string) {
-    yield* ephemeral.change({ _tag: "Close", id: yield* ephemeral.id(which) });
+    yield* ephemeralInstructions.change(chatId, {
+      _tag: "Close",
+      id: yield* activeInstructionId(which),
+    });
   }),
 };
 const plainText = "Use very plain language.";

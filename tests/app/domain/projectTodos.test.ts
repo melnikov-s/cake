@@ -4,7 +4,7 @@ import { TestClock } from "effect/testing";
 import { describe, expect } from "vitest";
 import * as todos from "../../../src/domain/projects/projectTodos";
 import { answer, recommend } from "../../../src/domain/projects/projectTodoRecommendation";
-import { workLayer } from "../helpers/workLayer";
+import { linkedSessionLayer, workLayer } from "../helpers/workLayer";
 import { mutateProjectWorkflow, upsertProject } from "../../../src/domain/application/application";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import {
@@ -113,7 +113,7 @@ it.effect.each(["snoozed", "done"] as const)(
         ...(transition === "snoozed" ? { snoozedUntil: null } : { state: "open" }),
       });
       expect((yield* record)?.todoRecommendations).toMatchObject(forgotten);
-    }).pipe(Effect.provide(Layer.merge(f.layer, workLayer())));
+    }).pipe(Effect.provide(Layer.mergeAll(f.layer, workLayer(), linkedSessionLayer())));
   },
 );
 

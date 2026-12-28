@@ -14,7 +14,7 @@ const line = Schema.String.check(
 );
 
 /** A to-do worth finishing next, with why and what to do about it. */
-export const TodoRecommendation = Schema.Struct({
+const TodoRecommendation = Schema.Struct({
   id: ProjectTodo.fields.id,
   reason: line.annotate({
     description: "Why this one is worth doing next, in one short sentence.",
@@ -23,7 +23,7 @@ export const TodoRecommendation = Schema.Struct({
     description: "The one thing the user can do or say next. Not work for an agent.",
   }),
 });
-export interface TodoRecommendation extends Schema.Schema.Type<typeof TodoRecommendation> {}
+interface TodoRecommendation extends Schema.Schema.Type<typeof TodoRecommendation> {}
 
 const uniqueIds = Schema.makeFilter(
   (items: readonly { readonly id: string }[]) =>
@@ -111,7 +111,7 @@ export const emptyTodoRecommendations = (): TodoRecommendations => ({
 export const SKIPS_BEFORE_ASKING = 2;
 
 /** A to-do the user could act on now. `working` has the IDs of sessions and subagents at work. */
-export const canRecommend = (item: ProjectTodo, working: ReadonlySet<string>) =>
+const canRecommend = (item: ProjectTodo, working: ReadonlySet<string>) =>
   projectTodoCategory(item) === "active" &&
   !item.associations.some(
     (link) =>
@@ -186,7 +186,7 @@ export function recommendTodos(
       const entry = ranked.get(item.id)?.entry;
       const current = entry?.revision === item.revision;
       const { reason, nextStep } = entry && current ? entry : byRule(item);
-      const from = !entry ? "rule" : current ? "you" : "outdated";
+      const from: RecommendedTodo["from"] = !entry ? "rule" : current ? "you" : "outdated";
       return { id: item.id, reason, nextStep, item, skips: saved.skips[item.id] ?? 0, from };
     })
     .toSorted((left, right) => {

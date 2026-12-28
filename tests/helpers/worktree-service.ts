@@ -1,6 +1,7 @@
 import { ManagedRuntime } from "effect";
 import { createCheckout } from "../../src/domain/worktrees/worktreeCreation";
 import type { ProjectSettings } from "../../src/contracts/application/application-data";
+import type { ManagedWorktreeError } from "../../src/contracts/worktrees/managed-worktrees-errors";
 import type { WorktreeLandRequest } from "../../src/contracts/worktrees/worktree-contract";
 import { BootstrapLive } from "../../src/main/BootstrapLive";
 import type { GitRunner } from "../../src/services/git/Git";
@@ -71,7 +72,10 @@ export const makeTestWorktreeService = (
       withService((service) => service.discard(worktreePath, keepBranch, lifecycle)),
     cleanupResolved: (
       worktreePath: string,
-      options?: Omit<Parameters<ManagedWorktrees["Service"]["cleanupResolved"]>[1], "lifecycle">,
+      options?: {
+        readonly beforeRemoval?: Effect.Effect<void, ManagedWorktreeError>;
+        readonly admit?: Effect.Effect<void, ManagedWorktreeError>;
+      },
     ) => withService((service) => service.cleanupResolved(worktreePath, { lifecycle, ...options })),
     inspectResolvedCleanup: (worktreePath: string) =>
       withService((service) => service.inspectResolvedCleanup(worktreePath)),

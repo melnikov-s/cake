@@ -2583,6 +2583,7 @@ it.live("refuses file edits in a Project Chat, but offers the same tools as Cake
           continueElsewhere: () => false,
           afterTool: () => undefined,
           limitShell: async (shell) => shell,
+          skillLoaded: () => undefined,
           setModel: async () => undefined,
         },
       });

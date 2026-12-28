@@ -180,6 +180,7 @@ function everyCommand() {
     projectTodos: present(),
     recommendProjectTodo: present(),
     chatMemory: present(),
+    ephemeralInstructions: present(),
     sessionMemory: present(),
     snapshotPromptFiles: present(),
     cakeChatWorktrees: present(),

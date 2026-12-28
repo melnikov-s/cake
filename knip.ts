@@ -14,6 +14,7 @@ export default {
     "scripts/visual-capture/cli.ts",
     "scripts/visual-capture/session-waits-fixture.tsx",
     "scripts/visual-capture/chat-item-errors-fixture.tsx",
+    "scripts/visual-capture/ephemeral-instructions-fixture.tsx",
     "scripts/performance/session-references.ts",
     "scripts/performance/session-list.mjs",
     "scripts/performance/backend-amplification.mjs",

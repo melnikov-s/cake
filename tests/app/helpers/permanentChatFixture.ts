@@ -90,6 +90,7 @@ const sessionOf = ({ chatId, sideChatId }: ChatScope) => {
 interface Said {
   readonly text?: string;
   readonly attached?: string;
+  readonly original?: string;
   readonly subject?: ChatSubjectTarget;
   readonly sourceSessionId?: string;
   readonly messageId?: string;

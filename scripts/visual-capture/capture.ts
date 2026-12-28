@@ -286,7 +286,7 @@ async function captureNativeWindow(application: ElectronApplication, temporaryRo
 
 async function captureBrowserPage(
   repositoryRoot: string,
-  paths: { cakeHome: string; project: string },
+  paths: { cakeHome: string; project: string; userData: string },
   options: VisualCaptureOptions,
   scenario: string,
 ) {

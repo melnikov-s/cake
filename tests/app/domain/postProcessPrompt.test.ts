@@ -23,7 +23,7 @@ import { fakeProjectAccess } from "../../helpers/fakes/projectAccess";
 const utilityModel = { provider: "fixture", modelId: "utility", thinkingLevel: "off" as const };
 const at = "2026-01-01T00:00:00.000Z";
 const project = { path: "/projects/cake", name: "Cake", addedAt: at, lastOpenedAt: at };
-type Complete = PiModels["Service"]["complete"];
+type Complete = (input: UtilityCompletionInput) => ReturnType<PiModels["Service"]["complete"]>;
 
 const layers = (
   complete: Complete,

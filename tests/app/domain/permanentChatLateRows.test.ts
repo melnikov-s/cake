@@ -95,6 +95,7 @@ const counts = (updates: readonly SessionRuntimeUpdate[]) =>
           compose: () => unstubbed("compose"),
           guidance: Effect.succeed({}),
           promptCommands: Effect.succeed([]),
+          readSkill: () => Effect.succeed(undefined),
           limitShell: async (shell) => shell,
           emit: (event) => {
             if (event.type === "streaming")

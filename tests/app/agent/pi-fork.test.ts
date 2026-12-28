@@ -133,6 +133,7 @@ const parentAndFork = async () => {
       continueElsewhere: () => false,
       afterTool: () => undefined,
       limitShell: async (shell) => shell,
+      skillLoaded: () => undefined,
       setModel: async () => undefined,
     },
   });
