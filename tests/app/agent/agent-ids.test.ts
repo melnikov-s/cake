@@ -308,6 +308,8 @@ const otherIds: Readonly<Record<string, string>> = {
 const otherPlainIds: Readonly<Record<string, string>> = {
   "artifacts.create": "artifact",
   "diagnostics.search": "diagnostic record",
+  "ephemeral-instructions.remove": "skill or temporary instruction",
+  "ephemeral-instructions.set-end": "skill or temporary instruction",
   "html.present": "artifact",
   "interview.open": "question card and its fields",
   "sessions.cancel-scheduled": "scheduled message",
