@@ -843,7 +843,7 @@ it(
     });
     const removal = within(await screen.findByRole("alertdialog", { name: "Remove project?" }));
     await user.click(removal.getByRole("button", { name: "Remove only" }));
-    await waitFor(() =>
+    await eventually(() =>
       expect(screen.queryByRole("button", { name: "Open Project Chat for project" })).toBeNull(),
     );
   },
