@@ -2501,7 +2501,7 @@ it.effect.each(["/project", "/other"])(
   },
 );
 
-it.effect.each(["revoked", "previous-run", "different-commit"] as const)(
+it.effect.each(["revoked", "previous-run", "settled"] as const)(
   "explains ineligible %s readiness without replacing the stored declaration",
   (change) => {
     const test = fixture();
@@ -2513,10 +2513,13 @@ it.effect.each(["revoked", "previous-run", "different-commit"] as const)(
           ...state,
           autoMergeRunId: "new-run",
         }));
-      if (change === "different-commit") test.setHead("b".repeat(40));
+      if (change === "settled")
+        yield* (yield* SessionFamilyStorage).updateAutoMerge("turn", "ready");
+      // Not even a later commit gets around it.
+      if (change === "settled") test.setHead("b".repeat(40));
       const result = yield* report(
         target,
-        change === "different-commit"
+        change === "settled"
           ? { readyToMerge: true, taskCompleted: true, validationPassed: true }
           : readiness,
       );
@@ -2530,12 +2533,70 @@ it.effect.each(["revoked", "previous-run", "different-commit"] as const)(
               : `This run already declared readiness for ${commit}, but HEAD is now ${"b".repeat(40)}. A run's declaration is not replaced; landing will reject the earlier commit as stale.`,
       });
       expect((yield* requests)[0]?.commit).toBe(commit);
+      if (change === "settled") return;
       yield* setEnabled("/project", true);
       yield* runPass();
       expect(test.events).toEqual([]);
     }).pipe(Effect.provide(test.layer));
   },
 );
+
+it.effect("replaces a declaration when the same task commits again before it settles", () => {
+  const test = fixture();
+  return Effect.gen(function* () {
+    yield* setEnabled("/project", true);
+    yield* report(target, readiness);
+    const later = "b".repeat(40);
+    test.setHead(later);
+    // The checks of a first declaration apply to this one as well.
+    expect((yield* report(target, readiness).pipe(Effect.result))._tag).toBe("Failure");
+    expect((yield* requests).map((request) => request.commit)).toEqual([commit]);
+    const declaration = { readyToMerge: true, taskCompleted: true, validationPassed: true };
+    expect(yield* report(target, declaration)).toEqual({ eligible: true });
+    expect(yield* requests).toMatchObject([{ id: "turn", commit: later, state: "pending" }]);
+    // Nothing lands before the task has ended, and then only the later commit.
+    yield* runPass();
+    expect(test.events).toEqual([]);
+    yield* (yield* SessionFamilyStorage).updateAutoMerge("turn", "ready");
+    yield* runPass();
+    yield* terminal;
+    expect(test.events).toContain("land");
+    expect((yield* requests)[0]?.commit).toBe(later);
+  }).pipe(Effect.provide(test.layer));
+});
+
+it.effect.each([
+  { change: { sessionId: "other-owner" }, replaced: false },
+  { change: { workspacePath: "/other-tree" }, replaced: false },
+  { change: { projectPath: "/other" }, replaced: false },
+  { change: { runId: "new-run" }, replaced: false },
+  { change: {}, replaced: true },
+])("lets only the same task replace its declaration: %j", ({ change, replaced }) => {
+  const test = fixture();
+  return Effect.gen(function* () {
+    const storage = yield* SessionFamilyStorage;
+    yield* report(target, readiness);
+    const [first] = yield* requests;
+    if (!first) return yield* Effect.die("Nothing was declared");
+    const later = { ...first, commit: "b".repeat(40), ...change };
+    yield* storage.recordAutoMerge(later);
+    expect(yield* requests).toEqual([replaced ? later : first]);
+  }).pipe(Effect.provide(test.layer));
+});
+
+it.effect("keeps a replaced declaration tied to the repair that it was made for", () => {
+  const test = fixture();
+  return Effect.gen(function* () {
+    const storage = yield* SessionFamilyStorage;
+    yield* report(target, readiness);
+    const [first] = yield* requests;
+    if (!first) return yield* Effect.die("Nothing was declared");
+    const repair = { ...first, id: "repair", repairAttempt: 1, repairOfRequestId: "turn" };
+    yield* storage.recordAutoMerge(repair);
+    yield* storage.recordAutoMerge({ ...first, id: "repair", commit: "b".repeat(40) });
+    expect((yield* requests)[1]).toEqual({ ...repair, commit: "b".repeat(40) });
+  }).pipe(Effect.provide(test.layer));
+});
 
 it.effect.each(["landing", "landed", "failed", "canceled"] as const)(
   "explains already %s declarations instead of silently returning false",

@@ -58,6 +58,7 @@ describe("a delegated task whose command goes on after its turn", () => {
       "chained",
       "is accepted as ready after several turns of Claude's own, one with a report in it",
     ],
+    ["fixed", "lands with the commit of its last turn, although an earlier one declared it too"],
     ["failing", "fails, and never lands, if the turn that resumes it fails"],
     ["interrupted", "never lands if the turn that resumes it is interrupted"],
     ["crashed", "fails, and never lands, if Claude Code crashes in the turn that resumes it"],

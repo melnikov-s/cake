@@ -17,7 +17,7 @@ import { startDelegation } from "./claude-delegation";
 // named after what then happens, and reports by itself, so that one failure hides no other.
 const servers = ["served", "silent", "vanished", "cut", "unheard", "lost", "restarted", "doubtful"];
 const latePaces = { quick: "QUICK", settling: "SETTLING", late: "LATE", unsaid: "LATE" };
-const paces: Record<string, string> = { ...latePaces, chained: "CHAINED" };
+const paces: Record<string, string> = { ...latePaces, chained: "CHAINED", fixed: "FIXED" };
 /** Their Claude Code never says whether it is idle. */
 const silent = ["silent", "vanished", "unsaid"];
 /**
@@ -328,6 +328,27 @@ const scenarios = {
     yield* reported(task, passed("chained"));
     yield* assertUnreported("chained");
     assert.equal(told("more of them are running"), 0);
+  }),
+  // Claude declares the work in one turn of its own, and commits a fix in the next.
+  fixed: Effect.gen(function* () {
+    const task = yield* leave("fixed");
+    fake.signal("fixed", "completed");
+    fake.signal("fixed-answer", "now");
+    yield* answerOf(task, "more of them are running");
+    const first = yield* requestOf(task.sessionId);
+    assert.equal(first?.commit, git("-C", task.workingDirectory, "rev-parse", "HEAD"));
+    yield* assertUnfinished(task, "fixed");
+    fake.signal("fixedAgain", "completed");
+    fake.signal("fixedAgain-answer", "now");
+    const answer = yield* answers(task, /Refused: [^"]*|and the change is ready/);
+    assert.equal(answer, "and the change is ready");
+    const commit = git("-C", task.workingDirectory, "rev-parse", "HEAD");
+    assert.notEqual(commit, first?.commit);
+    const declared = yield* requestOf(task.sessionId);
+    assert.deepEqual([declared?.commit, declared?.state], [commit, "pending"]);
+    fake.signal("fixed-end", "now");
+    yield* landed(task);
+    yield* reported(task, passed("fixed"));
   }),
   failing: broken("failing", "fail", "API Error: 500"),
   interrupted: broken("interrupted", "interrupt"),

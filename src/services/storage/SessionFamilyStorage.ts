@@ -914,14 +914,29 @@ export const makeSessionFamilyStorageLive = (documentPath: string) =>
       );
       const recordAutoMerge = Effect.fn("SessionFamilyStorage.recordAutoMerge")(
         (request: AutoMergeRequest) =>
-          update((document) =>
-            (document.autoMergeRequests ?? []).some((item) => item.id === request.id)
-              ? document
-              : {
-                  ...document,
-                  autoMergeRequests: [...(document.autoMergeRequests ?? []), request],
-                },
-          ),
+          update((document) => {
+            const requests = document.autoMergeRequests ?? [];
+            const earlier = requests.find((item) => item.id === request.id);
+            if (!earlier) return { ...document, autoMergeRequests: [...requests, request] };
+            // A task can go on after it declared, for example once its background tests failed.
+            const replaces =
+              earlier.commit !== request.commit &&
+              earlier.state === "pending" &&
+              earlier.readyToMerge &&
+              earlier.sessionId === request.sessionId &&
+              earlier.workspacePath === request.workspacePath &&
+              earlier.projectPath === request.projectPath &&
+              earlier.runId === request.runId;
+            if (!replaces) return document;
+            // It stays part of the repair that it was declared for.
+            const repair = Struct.pick(earlier, ["repairAttempt", "repairOfRequestId"]);
+            return {
+              ...document,
+              autoMergeRequests: requests.map((item) =>
+                item === earlier ? { ...request, ...repair } : item,
+              ),
+            };
+          }),
       );
       const updateAutoMerge = Effect.fn("SessionFamilyStorage.updateAutoMerge")(function* (
         id: string,

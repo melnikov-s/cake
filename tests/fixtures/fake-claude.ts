@@ -930,6 +930,39 @@ const scripts: Record<string, (turn: Turn) => Promise<void>> = {
     void backgroundTask("tests", "local_bash");
     await say(text("I’ll report when the tests finish."));
   },
+  /** They end after Claude's last request has gone out and before it answers, so that it can't
+   * know. The turn that reads their report begins at the signal `tests-begin`. */
+  async "Leave the tests running, and say so too late"() {
+    void backgroundTask("tests", "local_bash", undefined, true);
+    await signal("tests");
+    await pause(50);
+    await say(text("I’ll report when the tests finish."));
+  },
+  /** They end while a tool runs, and Claude reads that with the tool's result. */
+  async "Leave the tests running, and hear from them in this turn"() {
+    backgroundTasks("local_bash");
+    const id = `toolu_${randomUUID().slice(0, 12)}`;
+    const input = { command: "pnpm lint" };
+    assistant(messageId(), { type: "tool_use", id, name: "Bash", input }, {}, "tool_use");
+    reportTask("local_bash", "completed");
+    result(id, "No problems");
+    await say(text("The tests passed."));
+  },
+  /** Both end at the signal `both`, while Claude is idle. Each report gets a turn of its own. */
+  async "Leave two test runs"() {
+    backgroundTasks("unit", "browser");
+    void (async () => {
+      const how = await signal("both");
+      reportTask("unit", "completed", "browser");
+      reportTask("browser", how === "limit" ? "stopped" : how);
+      for (const name of ["unit", "browser"]) {
+        await signal(`${name}-begin`);
+        await takeOwnTurn(name);
+      }
+      rest();
+    })();
+    await say(text("Two test runs are going."));
+  },
   /** Exits as soon as another message arrives, before it saves that one. */
   async "Crash when steered"(current) {
     // It listens from the start, because a message can arrive while it is still speaking.
@@ -1020,7 +1053,7 @@ const rest = (again = false) => {
 async function backgroundTask(
   name: string,
   type: string,
-  answer = async (_: Turn) => say(text(`Read the report of the ${name}.`)),
+  answer?: (own: Turn) => Promise<void>,
   late = false,
 ) {
   agentRuns = type === "local_agent";
@@ -1046,6 +1079,14 @@ async function backgroundTask(
   const next = await Promise.race([begins, dropped]);
   dropReport = undefined;
   if (next === "dropped") return rest(true);
+  await takeOwnTurn(name, answer);
+  rest();
+}
+/** The model answers at the signal `<name>-answer`. */
+async function takeOwnTurn(
+  name: string,
+  answer = async (_: Turn) => say(text(`Read the report of the ${name}.`)),
+) {
   const controller = new AbortController();
   ownTurn = controller;
   const aborted = new Promise((_, reject) =>
@@ -1071,10 +1112,9 @@ async function backgroundTask(
   }
   ownTurn = undefined;
   endTurn({ origin: { kind: "task-notification" }, ...broken });
-  rest();
 }
 /** A task leaves the list right after its report. */
-function reportTask(type: string, status: string) {
+function reportTask(type: string, status: string, ...left: string[]) {
   send({
     type: "system",
     subtype: "task_notification",
@@ -1085,7 +1125,7 @@ function reportTask(type: string, status: string) {
     output_file: "",
     summary: `Task ${status}`,
   });
-  backgroundTasks();
+  backgroundTasks(...left);
 }
 class ApiError extends Error {}
 /** What still happens between a turn's result and the moment that Claude Code is idle. */
@@ -1105,16 +1145,19 @@ async function finishTask(current: Turn) {
     void backgroundTask(agent, "local_agent");
   }
   await tool("Write", { file_path: join(cwd, "feature.txt"), content: "done\n" }, "Written");
-  appendFileSync(join(cwd, "feature.txt"), "done\n");
-  git("add", "feature.txt");
-  git("commit", "-m", "Claude's change");
+  const commit = () => {
+    appendFileSync(join(cwd, "feature.txt"), "done\n");
+    git("add", "feature.txt");
+    git("commit", "-m", "Claude's change");
+  };
+  commit();
   await tool("Bash", { command: "git commit" }, git("log", "-1", "--format=%s"));
   // Where a merge queue runs the final checks, agents don't claim that they did.
   const claim = current.text.includes("CHECKED BY CAKE") ? null : { validationPassed: true };
   const ready = { readyToMerge: true, taskCompleted: true, ...claim };
   const declare = (by: Turn) => cake("worktrees.reportReadiness", ready, by);
   const [, pace, tests] =
-    /LEAVE THE (SLOW|LATE|QUICK|SETTLING|CHAINED) TESTS (\w+)/.exec(current.text) ?? [];
+    /LEAVE THE (SLOW|LATE|QUICK|SETTLING|CHAINED|FIXED) TESTS (\w+)/.exec(current.text) ?? [];
   if (tests) {
     const readReport = async (own: Turn) => {
       try {
@@ -1132,9 +1175,12 @@ async function finishTask(current: Turn) {
       if (end === "interrupt") throw new Error("interrupted");
     };
     // Claude's first turn of its own leaves another command. The second one moves a command to the
-    // background too, reads its report between two steps, and only then declares readiness.
-    const runMore = async () => {
+    // background too, reads its report between two steps, and only then declares readiness. If the
+    // work is `FIXED`, the first one declares it too, and the second one commits a fix after that.
+    const runMore = async (first: Turn) => {
+      if (pace === "FIXED") await declare(first);
       void backgroundTask(`${tests}Again`, "local_bash", async (own) => {
+        if (pace === "FIXED") commit();
         backgroundTasks("local_bash");
         await tool("Bash", { command: "pnpm lint" }, "Moved to the background");
         reportTask("local_bash", "completed");
@@ -1142,8 +1188,9 @@ async function finishTask(current: Turn) {
       });
       await say(text(`The ${tests} tests passed; more of them are running.`));
     };
-    const late = pace !== "SLOW" && pace !== "CHAINED";
-    void backgroundTask(tests, "local_bash", pace === "CHAINED" ? runMore : readReport, late);
+    const more = pace === "CHAINED" || pace === "FIXED";
+    const late = pace !== "SLOW" && !more;
+    void backgroundTask(tests, "local_bash", more ? runMore : readReport, late);
     await say(text(`The ${tests} tests are running; I’ll continue when they finish.`));
     const reported = async () => {
       await signal(tests);

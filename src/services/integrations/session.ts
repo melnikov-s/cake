@@ -157,8 +157,8 @@ interface AcceptedTurn {
 /** A finished turn that waits for the work it left in the background. */
 interface HeldTurn {
   readonly event: Settled;
-  /** Another message was accepted meanwhile. */
-  followed?: true;
+  /** Messages that came meanwhile and were not refused. */
+  readonly followedBy: Set<string>;
 }
 const lostBackground =
   "The agent’s program ended while a command or agent that it left in the background was still running. That work is lost, and nothing will wake this session. Send a message to continue.";
@@ -880,9 +880,9 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       Effect.orElseSucceed(() => undefined),
     );
     const together = [...waited.map(([id]) => id), ...(last ? [last.turnId] : [])];
-    for (const [id, { event, followed }] of waited) {
+    for (const [id, { event, followedBy }] of waited) {
       const { brokenOff, workLost } = turns.get(id) ?? {};
-      yield* publish(
+      const settling = publish(
         brokenOff
           ? { type: "settled", turnId: id, ...brokenOff }
           : said === undefined
@@ -890,17 +890,25 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             : { ...event, type: "settled", result: said },
         {
           together: brokenOff ? [id] : together,
-          ...(followed ? { followed } : null),
+          ...(followedBy.size ? { followed: true } : null),
           ...(workLost ? { workLost } : null),
         },
+      );
+      // Nothing would settle the others later.
+      yield* settling.pipe(
+        Effect.catch((error) =>
+          Effect.logError("Could not finish a task that waited for the background", error),
+        ),
       );
     }
   });
   const publish = Effect.fn("Integrations.publish")(function* (
     event: IntegrationObservation | CardRecorded | BackgroundOver,
     /** Of a turn that was held, with those that settle with it. */
-    released?: { readonly together: readonly string[] } & Pick<HeldTurn, "followed"> &
-      Pick<AcceptedTurn, "workLost">,
+    released?: { readonly together: readonly string[]; readonly followed?: true } & Pick<
+      AcceptedTurn,
+      "workLost"
+    >,
   ): Effect.fn.Return<void, unknown> {
     switch (event.type) {
       case "background-over":
@@ -1044,7 +1052,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         }
         if (outcome === "complete" && !released) {
           if (turn.leftWork && (yield* waitsForBackground)) {
-            held.set(turnId, { event });
+            held.set(turnId, { event, followedBy: new Set() });
             const current = hydrate(yield* run("snapshot", () => session.snapshot()));
             // Windows hear of a turn's end only once it settles, and would show it as running.
             yield* PubSub.publish(lifecycle, runtimeLifecycle(current));
@@ -1218,7 +1226,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           if (waited && turn) {
             turn.leftWork = true;
             turn.workLost = true;
-            held.set(id, { event });
+            held.set(id, { event, followedBy: new Set() });
           } else yield* Queue.offer(events, event);
         }
       }
@@ -1393,7 +1401,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         input = guided.input;
         resolved = false;
         lost = false;
-        for (const turn of held.values()) turn.followed = true;
+        for (const turn of held.values()) turn.followedBy.add(turnId);
         turns.set(turnId, {
           lease,
           internal: input.internal,
@@ -1457,6 +1465,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           ? Effect.gen(function* () {
               if (turns.get(turnId)?.lease === lease) {
                 turns.delete(turnId);
+                for (const turn of held.values()) turn.followedBy.delete(turnId);
                 noteWork();
                 yield* journalSafely(
                   journalSettled(turnId, "rejected"),
