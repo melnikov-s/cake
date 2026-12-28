@@ -223,6 +223,12 @@ it.live.each([{ unsaidStops: false }, { unsaidStops: true }])(
           expect(streamed).toContainEqual(
             expect.objectContaining({ kind: "tool", name: "bash", state: "running" }),
           );
+          // A turn's end is announced before the session list's entry is saved, and a restart can
+          // come in between.
+          const sessions = yield* CakeSessionRuntimes;
+          yield* until(sessions.catalogEntry(directories(root), sessionId), (entry) =>
+            Boolean(entry?.messageCount),
+          );
           return yield* until(session.handle.snapshot(), ({ usage }) => Boolean(usage?.context));
         }),
       );
