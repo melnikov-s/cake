@@ -216,7 +216,7 @@ export const setProjectSettings = Effect.fn("Application.setProjectSettings")(fu
     const home = settings.browserDefaultUrl ?? "";
     // An address saved before addresses were checked must not block other changes.
     const problem =
-      managedSettingsProblem(project, settings) ??
+      managedSettingsProblem(project, settings, "user") ??
       (home === (saved?.browserDefaultUrl ?? "") ? undefined : browserHomeProblem(home));
     if (problem) return Effect.fail(new ApplicationPolicyError({ message: problem }));
     // Project settings has no favorites control, so it leaves them out and keeps the saved list.

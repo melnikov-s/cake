@@ -1008,7 +1008,8 @@ decide any more: resolved, missing, handed off or in another project. Assignment
 and every eligibility check of a manager's batch ask it, and the queue shows the answer.
 
 A managed project has no way around the queue except the user. `joinsMergeQueue` holds finished work
-also without a check command, and settings refuse to clear that command. `requireReviewedMerge`
+also without a check command, and settings refuse to clear that command. `managedSettingsProblem` also refuses every change of it that comes from
+an agent operation; only the renderer RPC saves one. `requireReviewedMerge`
 refuses single landings unless `WorktreeLandingOperation.startedByUser` is set, which only the
 renderer RPC does. It runs before Git starts and again under the lock right before the target moves.
 A landing that is resumed after a restart does not know who started it, so the user has to press

@@ -2014,6 +2014,59 @@ it("keeps the check command while a manager is chosen", async () => {
   );
 }, 60_000);
 
+it.each(["during the check", "before main moves", "while Cake is closed"])(
+  "never merges a manager's batch on the old command when the user changes it %s",
+  async (moment) => {
+    const project = setup();
+    const changed = { mergeCheckCommand: `git rev-parse HEAD >> '${project.at("second")}'` };
+    const second = () =>
+      existsSync(project.at("second"))
+        ? readFileSync(project.at("second"), "utf8").trim().split("\n")
+        : [];
+    if (moment === "while Cake is closed") {
+      const { candidate, index } = await crashBeforeMainMoves(project, "manager");
+      writeFileSync(join(project.root, ".git/index"), readFileSync(index));
+      project.configure(changed);
+      await project.start((cake) =>
+        Effect.gen(function* () {
+          yield* cake.until(() => git(project.root, "status", "--porcelain") === "");
+          for (let round = 0; round < 3; round += 1) yield* cake.pass;
+          expect(second()).toEqual([]);
+          expectUntouched(project);
+          yield* cake.as("manager").start(yield* reviewed(cake, "alpha"));
+          yield* cake.until(settled);
+        }),
+      );
+      expect(second()).toEqual([candidate]);
+      return;
+    }
+    project.manage("manager");
+    const inspecting = gate();
+    if (moment === "during the check") writeFileSync(project.at("hold"), "");
+    else
+      project.during.before = (cwd, args) => {
+        if (cwd === project.root && args[0] === "status") return inspecting.wait();
+      };
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+        yield* cake.as("manager").start(yield* reviewed(cake, "alpha"));
+        yield* cake.until(() => project.checks().length === 1);
+        if (moment === "before main moves") yield* inspecting.reached;
+        expect(second()).toEqual([]);
+        yield* cake.save(changed);
+        rmSync(project.at("hold"), { force: true });
+        inspecting.open();
+        yield* cake.until(settled);
+      }),
+    );
+    expect(project.checks()).toHaveLength(1);
+    expect(second()).toEqual([git(project.root, "rev-parse", "main")]);
+    expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+  },
+  60_000,
+);
+
 it("changes settings and the manager only before or after a merge moves main", async () => {
   for (const change of ["command", "manager", "manager, during a merge of its own"] as const) {
     const direct = change === "manager, during a merge of its own";
@@ -2107,6 +2160,59 @@ it.each(["an agent's merge", "an automatic merge"])(
     );
     expect(merges).toEqual([]);
     expectUntouched(project);
+  },
+  60_000,
+);
+
+it.each([
+  { startedBy: "the user", managed: true },
+  { startedBy: "an agent", managed: true },
+  { startedBy: "an agent", managed: false },
+])(
+  "resumes a merge of $startedBy that waited for a conflict during a restart (managed: $managed)",
+  async ({ startedBy, managed }) => {
+    const project = setup({ mergeCheckCommand: "" });
+    let workspace = "";
+    const reaches = Effect.fn("reaches")(function* (
+      operation: Effect.Effect<{ readonly phase: string; readonly error?: string } | undefined>,
+      phase: string,
+    ) {
+      for (let attempt = 0; attempt < 400; attempt += 1) {
+        const current = yield* operation;
+        if (current?.phase === phase) return current;
+        yield* Effect.sleep("50 millis");
+      }
+      throw new Error(`The merge did not become ${phase}: ${JSON.stringify(yield* operation)}`);
+    });
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        workspace = yield* cake.join("alpha", { "shared.txt": "alpha\n" }, { queued: false });
+        writeFileSync(join(project.root, "shared.txt"), "main\n");
+        git(project.root, "commit", "-qam", "Change main");
+        if (startedBy === "the user") yield* cake.userMerge("alpha", workspace);
+        else yield* cake.agentMerge("alpha", workspace);
+        yield* reaches(cake.operation(workspace), "stalled");
+      }),
+    );
+    writeFileSync(join(workspace, "shared.txt"), "both\n");
+    git(workspace, "add", "shared.txt");
+    git(workspace, "-c", "core.editor=true", "rebase", "--continue");
+    if (managed) project.manage("manager");
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        // Opening the session continues what the restart interrupted.
+        yield* worktreeLandings.inspect({ workspacePath: workspace, sessionId: "alpha" });
+        if (managed) {
+          const refused = yield* reaches(cake.operation(workspace), "failed");
+          expect(refused.error).toContain("decides what merges");
+          expect(project.subjects()).toEqual(["Change main", "Base"]);
+          expect(git(project.root, "status", "--porcelain")).toBe("");
+          yield* cake.userMerge("alpha", workspace);
+        }
+        yield* reaches(cake.operation(workspace), "landed");
+      }),
+    );
+    expect(project.subjects()).toEqual(["Work of alpha", "Change main", "Base"]);
   },
   60_000,
 );

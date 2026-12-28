@@ -768,16 +768,24 @@ it(
         sessions: [{ ...alpha, commit: alpha!.commit.slice(0, 12) }],
       }),
       cakeCall("worktrees.merge"),
-      cakeCall("project.settings.update", { changes: { mergeCheckCommand: "" } }),
+      cakeCall("project.settings.update", { changes: { mergeCheckCommand: "true" } }),
     );
     expect(refusals[0]).toContain("full commit ID");
     expect(refusals[1]).toContain("decides what merges, so agents cannot merge directly");
-    expect(refusals[2]).toContain("Only the user can remove the merge manager");
+    expect(refusals[2]).toContain("only the user can change mergeCheckCommand");
     for (const answer of await project.ask(
       cakeCall("worktrees.merge", { sessionId: alpha!.sessionId }),
       cakeCall("worktrees.merge-and-resolve", { sessionId: alpha!.sessionId }),
     ))
       expect(answer).toContain("decides what merges, so agents cannot merge directly");
+    const [weakened] = await project.ask(
+      cakeCall("projects.settings.update", {
+        projectPath: project.main,
+        changes: { mergeCheckCommand: "true" },
+      }),
+    );
+    expect(weakened).toContain("only the user can change mergeCheckCommand");
+    expect(await project.settings()).toMatchObject(project.batching);
     expect(project.subjects()).toEqual(["Base"]);
 
     const start = cakeCall("worktrees.startMergeBatch", { sessions: [alpha, beta] });

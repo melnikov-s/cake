@@ -35,17 +35,25 @@ export const joinsMergeQueue = (
   needsManagedReview(project, record) ||
   (mergeCheckOf(project) !== undefined && !record.parentWorktreePath);
 
-/** Why these settings cannot replace the saved ones. */
+/**
+ * Why these settings cannot replace the saved ones. In a managed project the check command is what
+ * the user requires of every merge, so an agent, including the merge manager, cannot replace it.
+ */
 export const managedSettingsProblem = (
   project: ProjectRecord | undefined,
   next: Pick<ProjectSettings, "mergeCheckCommand" | "worktreeLanding">,
-) =>
-  project?.mergeManagerSessionId !== undefined &&
-  next.worktreeLanding !== "pull-request" &&
-  project.settings?.mergeCheckCommand.trim() &&
-  !next.mergeCheckCommand.trim()
+  changedBy: "user" | "agent",
+) => {
+  if (project?.mergeManagerSessionId === undefined) return undefined;
+  const saved = project.settings?.mergeCheckCommand ?? "";
+  if (changedBy === "agent")
+    return next.mergeCheckCommand === saved
+      ? undefined
+      : "Nothing was saved. While this project has a merge manager, only the user can change mergeCheckCommand: Project settings, Merge queue, Check command. You can still change other settings; leave this one out.";
+  return next.worktreeLanding !== "pull-request" && saved.trim() && !next.mergeCheckCommand.trim()
     ? "This project has a merge manager, which needs the check command. Only the user can remove the merge manager: Project settings, Merge queue. After that the check command can be cleared."
     : undefined;
+};
 
 /**
  * Whether a batch that this starter chose may merge a project's work. The timer leaves a managed

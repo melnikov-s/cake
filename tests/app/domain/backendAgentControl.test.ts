@@ -2159,6 +2159,63 @@ it.effect("project labels remain scoped to their Project before any assignment m
   }),
 );
 
+it.effect("reserves the check command of a managed project for the user", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture();
+    const chat = {
+      sessionId: projectChatSessionId("/project"),
+      title: "Project Chat",
+      projectPath: "/project",
+      kind: "cake-chat" as const,
+    };
+    const updates = (changes: JsonObject) => ({
+      session: f.call("project.settings.update", { changes }),
+      "Project Chat": f.direct(
+        "projects.settings.update",
+        { projectPath: "/project", changes },
+        chat,
+      ),
+    });
+    const settings = () => f.state().projects[0]?.settings;
+    // Without a manager, every agent may set it.
+    yield* updates({ mergeCheckCommand: "pnpm check" }).session;
+    yield* updates({ mergeCheckCommand: "pnpm test" })["Project Chat"];
+    expect(settings()?.mergeCheckCommand).toBe("pnpm test");
+
+    for (const manager of [source, target]) {
+      yield* Context.get(f.context, ApplicationState).transact((state) =>
+        Effect.succeed({
+          ...state,
+          projects: state.projects.map((project) =>
+            project.path === "/project" ? { ...project, mergeManagerSessionId: manager } : project,
+          ),
+        }),
+      );
+      const before = settings();
+      const refused: JsonObject[] = [
+        { mergeCheckCommand: "true" },
+        { mergeCheckCommand: "" },
+        { mergeCheckCommand: "pnpm test || true", customInstructions: "Together" },
+        { mergeCheckCommand: "true", worktreeLanding: "pull-request" },
+      ];
+      for (const changes of refused)
+        for (const update of Object.values(updates(changes)))
+          expect(yield* update).toMatchObject({
+            ok: false,
+            error: expect.stringContaining("only the user can change mergeCheckCommand"),
+          });
+      expect(settings()).toEqual(before);
+    }
+    yield* updates({ mergeCheckCommand: "pnpm test", mergeBatchMinutes: 5 }).session;
+    yield* updates({ customInstructions: "Still mine" })["Project Chat"];
+    expect(settings()).toMatchObject({
+      mergeCheckCommand: "pnpm test",
+      mergeBatchMinutes: 5,
+      customInstructions: "Still mine",
+    });
+  }),
+);
+
 it.effect(
   "backend mutations preserve selected-Project authorization and resolved-session label policy",
   () =>

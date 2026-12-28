@@ -380,7 +380,7 @@ export const invoke: (
                   ...(latest?.settings ?? defaultProjectSettings()),
                   ...settingsChanges,
                 };
-                const problem = managedSettingsProblem(latest, settings);
+                const problem = managedSettingsProblem(latest, settings, "agent");
                 return problem
                   ? Effect.fail(new AgentControlError({ message: problem }))
                   : Effect.succeed({

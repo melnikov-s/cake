@@ -276,6 +276,7 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
     record: WorktreeRecord,
     message: string | undefined,
     prepareOnly: boolean,
+    whilePermitted: LandingPermission,
   ): Effect.fn.Return<WorktreeLandOutcome | { readonly outcome: "ready" }, unknown, never> {
     const normalized = resolveNormalized(record.worktreePath);
     const targetPath = record.parentWorktreePath ?? record.projectPath;
@@ -309,7 +310,7 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
       yield* Ref.update(awaitingSquashProposals, (items) => new Set(items).add(normalized));
       return { outcome: "proposal" };
     }
-    return { outcome: "landed", commit: yield* squashMerge(record, requested) };
+    return { outcome: "landed", commit: yield* whilePermitted(squashMerge(record, requested)) };
   });
   const resolvingOutcome = Effect.fn("ManagedWorktrees.resolvingOutcome")(function* (
     record: WorktreeRecord,
@@ -491,7 +492,7 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
           return { outcome: "resolving", files: conflicts };
         }
       }
-      const outcome = yield* landSquash(record, request.message, prepareOnly);
+      const outcome = yield* landSquash(record, request.message, prepareOnly, whilePermitted);
       if (outcome.outcome !== "landed" && outcome.outcome !== "ready")
         yield* rememberPendingLanding(record, "squash");
       return outcome;
