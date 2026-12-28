@@ -16,13 +16,14 @@ import {
   sessionNotificationEntries,
 } from "../../contracts/cake-chats/session-digest-reminder";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
+import { passiveNoticePartId } from "../../contracts/conversations/passive-notice";
 import { quietTurnCommand } from "../../contracts/conversations/quiet-turn";
 import { pendingReportBody } from "../../contracts/conversations/reference-notification";
 import { updateBatchTitle } from "../../contracts/conversations/update-batch";
 import { SubagentReportOrigin } from "../../contracts/subagents/subagent-data";
 import { splitContextReminders } from "../pi/runtime/session-context-reminders";
 import type { IntegrationPart, IntegrationSnapshot } from "../../integration-sdk";
-import { internalInputPart } from "../pi/runtime/internal-input-projection";
+import { agentUpdatePart, internalInputPart } from "../pi/runtime/internal-input-projection";
 import type { SessionCardStorage } from "../storage/SessionCardStorage";
 
 type ToolPart = Extract<UiPart, { kind: "tool" }>;
@@ -95,15 +96,16 @@ function batchRows(
   for (const { id, start, end, source, sourceMessageRef } of reports) {
     const body = Option.getOrUndefined(decodeBody(part.text.slice(start, end)));
     if (body === undefined) continue;
-    const row = { ...part, id: `passive-${id}`, renderKey: `passive-${id}` };
     if (source) {
-      rows.push({ ...row, text: body, renderAs: "markdown", agentSource: source });
+      rows.push({ ...agentUpdatePart({ id, text: body, source }), entryId: part.entryId });
       continue;
     }
     const message = parseCrossSessionMessage(body);
     if (message)
       rows.push({
-        ...row,
+        ...part,
+        id: passiveNoticePartId(id),
+        renderKey: passiveNoticePartId(id),
         text: message.text,
         renderAs: "markdown",
         crossSession: {

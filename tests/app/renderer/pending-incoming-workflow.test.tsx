@@ -8,6 +8,7 @@ import {
   formatSessionDigestReminder,
   sessionDigestParts,
 } from "../../../src/contracts/cake-chats/session-digest-reminder";
+import { openAgentActivity } from "./open-agent-activity";
 import {
   renderConversationSession,
   originalUserPart,
@@ -81,6 +82,7 @@ describe.each(["project", "project-chat", "cake-chat"] as const)(
         ]);
         fixture.publish({ streaming: running });
         fixture.incoming(pending);
+        const activity = await openAgentActivity(fixture.user);
         await screen.findByText("Worker found the source");
         await screen.findByText("Progress is available");
         await screen.findByText("Completed task");
@@ -96,8 +98,9 @@ describe.each(["project", "project-chat", "cake-chat"] as const)(
         expect(prompt).not.toHaveBeenCalled();
         expect(inspect).not.toHaveBeenCalled();
         const input = screen.getByRole("combobox", { name: fixture.inputLabel });
-        await fixture.user.type(input, "Next real question");
-        await fixture.user.click(screen.getByRole("button", { name: "Send" }));
+        // A click outside would close the list.
+        input.focus();
+        await fixture.user.keyboard("Next real question{Enter}");
         await waitFor(() => expect(prompt).toHaveBeenCalledOnce());
         for (let i = 0; i < admitted.length; i++) {
           const marker = document.querySelector(`[data-part-id="${admitted[i]!.id}"]`);
@@ -114,12 +117,14 @@ describe.each(["project", "project-chat", "cake-chat"] as const)(
           ],
           streaming: running,
         });
-        // Promotion must not pull incoming content back before the assistant already
-        // visible at arrival. History retains its established reading order.
-        const ids = [...document.querySelectorAll("[data-part-id]")].map((element) =>
-          element.getAttribute("data-part-id"),
-        );
-        expect(ids.indexOf("assistant-part")).toBeLessThan(ids.indexOf(report.id));
+        // Neither arrival nor admission puts the updates in the conversation, and the list
+        // keeps its order, newest first.
+        expect(document.querySelector(`.transcript [data-part-id="${report.id}"]`)).toBeNull();
+        expect(
+          activity
+            .getAllByRole("listitem")
+            .map((row) => row.querySelector("[data-part-id]")?.getAttribute("data-part-id")),
+        ).toEqual(admitted.map((part) => part.id).reverse());
         for (let i = 0; i < admitted.length; i++)
           expect(document.querySelector(`[data-part-id="${admitted[i]!.id}"]`)).toBe(markers[i]);
         expect(screen.getAllByText("Worker found the source")).toHaveLength(1);
@@ -150,8 +155,10 @@ describe.each(["project", "project-chat", "cake-chat"] as const)(
     it("removes a withdrawn inbox preview without manufacturing a normal transcript message", async () => {
       using fixture = renderConversationSession(profile, {}, [originalUserPart]);
       fixture.incoming(pending);
+      await openAgentActivity(fixture.user);
       await screen.findByText("Worker found the source");
       fixture.incoming([]);
+      expect(screen.queryByRole("button", { name: /^Agent activity/ })).toBeNull();
       expect(screen.queryByText("Worker found the source")).toBeNull();
       fixture.publish({ parts: [originalUserPart] });
       expect(screen.queryByText("Worker found the source")).toBeNull();

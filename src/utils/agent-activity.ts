@@ -6,6 +6,7 @@ import {
 import { describeCrossSessionMessage } from "../contracts/conversations/cross-session-message";
 import { workboardDeliveryTitle } from "../contracts/conversations/internal-input";
 import { parseSessionLink } from "../contracts/conversations/message-reference";
+import { isPassiveNoticePartId } from "../contracts/conversations/passive-notice";
 import { quietTurnCommand } from "../contracts/conversations/quiet-turn";
 import type { UiPart } from "../contracts/conversations/session-contract";
 import { parseSubagentLink } from "../contracts/subagents/subagent-reference";
@@ -54,6 +55,7 @@ function isRoutineMessage(part: TextPart, conversationId: string) {
   // A request is what a Project Session works on. A permanent chat only coordinates its workers.
   return (
     relation !== "request" ||
+    isPassiveNoticePartId(part.id) ||
     (isPermanentChatId(conversationId) && part.crossSession.sender.kind === "project-session")
   );
 }

@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { openAgentActivity } from "./open-agent-activity";
 import userEvent from "@testing-library/user-event";
 import { Effect, Layer, ManagedRuntime } from "effect";
 import { applySnapshot } from "r-state-tree";
@@ -285,7 +286,7 @@ async function renderChat(kind: ChatKind) {
     </StoreProvider>,
   );
   await waitFor(() =>
-    expect(view.container.querySelector('[data-part-id="notice"]')).not.toBeNull(),
+    expect(view.container.querySelector('[data-part-id="standalone-original"]')).not.toBeNull(),
   );
   const user = userEvent.setup();
   const groupFor = (partId: string) =>
@@ -353,6 +354,11 @@ async function renderChat(kind: ChatKind) {
   };
 }
 
+async function showActivity(user: ReturnType<typeof userEvent.setup>) {
+  if (screen.getByRole("button", { name: /^Agent activity/ }).ariaExpanded === "false")
+    await openAgentActivity(user);
+}
+
 it("keeps report footers passive for completed, interim, request, notice and exact-source cards", async () => {
   await using f = await renderChat("Project Chat");
   for (const [partId, title] of [
@@ -363,6 +369,8 @@ it("keeps report footers passive for completed, interim, request, notice and exa
     ["notice", "Benchmark startup"],
     ["standalone-original", "Fix the build"],
   ]) {
+    // Routine reports are in the activity pill, which a click in the pane closes.
+    if (partId !== "standalone-original") await showActivity(f.user);
     const part = f.view.container.querySelector<HTMLElement>(`[data-part-id="${partId}"]`)!;
     const collapsed = within(part).queryAllByRole("button", { expanded: false })[0];
     if (collapsed) await f.user.click(collapsed);
@@ -372,11 +380,13 @@ it("keeps report footers passive for completed, interim, request, notice and exa
     await f.user.click(within(group).getByRole("button", { name: `View linked to-do: ${title}` }));
     expect(await f.paneState(title!)).toBe("open");
   }
+  await showActivity(f.user);
   expect(f.groupFor("unlinked-report")).toBeNull();
   expect(f.groupFor("different-source")).toBeNull();
   expect(f.mutateUser).not.toHaveBeenCalled();
   await f.clickPane("Mark done", "Fix the build");
   expect((await f.read(f.items.sessionTodo.id)).state).toBe("done");
+  await showActivity(f.user);
   expect(within(f.groupFor("session-progress")!).getByText("View completed to-do")).toBeDefined();
 });
 
@@ -1010,8 +1020,9 @@ it.each(["Project Session", "Project Chat side chat", "Cake Chat side chat", "Ca
       </StoreProvider>,
     );
     await waitFor(() =>
-      expect(view.container.querySelector('[data-part-id="notice"]')).not.toBeNull(),
+      expect(view.container.querySelector('[data-part-id="standalone-original"]')).not.toBeNull(),
     );
+    await openAgentActivity(f.user);
     expect(
       view.container.querySelectorAll('[data-slot="session-message-card"]').length,
     ).toBeGreaterThan(3);

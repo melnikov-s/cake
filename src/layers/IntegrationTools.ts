@@ -16,6 +16,7 @@ import type {
 } from "../contracts/agent/cake-operation-options";
 import { artifactPointerSchema } from "../contracts/artifacts/artifact-contract";
 import type { ChatConfiguration } from "../contracts/conversations/session-contract";
+import { quietTurnOperation } from "../domain/conversations/cake-message-operations";
 import { quietTurnCommand } from "../contracts/conversations/quiet-turn";
 import { SessionCardCallId, type SessionCard } from "../contracts/conversations/session-card";
 import { InterviewEntry } from "../contracts/interviews/interview";
@@ -301,7 +302,8 @@ export function createIntegrationTools(input: {
           }
         },
       });
-      if (value.command === quietTurnCommand)
+      // An unknown command returns help instead of failing.
+      if (value.command === quietTurnCommand && definitions.includes(quietTurnOperation))
         await save({ kind: "quiet-turn", callId: toolCallId });
       return invocation;
     } finally {

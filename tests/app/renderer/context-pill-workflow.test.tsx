@@ -23,6 +23,7 @@ import { addPresentationModeReminder } from "../../../src/contracts/conversation
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { inMessage } from "./message-queries";
+import { openAgentActivity } from "./open-agent-activity";
 
 const usage = {
   input: 0,
@@ -35,7 +36,7 @@ const usage = {
 afterEach(cleanup);
 
 describe("Context visibility through the authoritative projection and shared Chat", () => {
-  it("renders a typed Workboard wake as application context, then labels only the genuine user quotation You", () => {
+  it("renders a typed Workboard wake as application context, then labels only the genuine user quotation You", async () => {
     const pi = SessionManager.inMemory("/project");
     const text =
       "<system-reminder>\nWorkboard delivery (family-board-private): entries #3. Read boards.read.\n</system-reminder>";
@@ -82,7 +83,8 @@ describe("Context visibility through the authoritative projection and shared Cha
       />,
     );
     try {
-      expect(screen.getByRole("button", { name: "Workboard" })).toBeTruthy();
+      const activity = await openAgentActivity(userEvent.setup());
+      expect(activity.getByRole("button", { name: "Workboard" })).toBeTruthy();
       expect(screen.queryByText("You", { exact: true })).toBeNull();
       expect(view.container.textContent).not.toContain("family-board-private");
       expect(view.container.textContent).not.toContain("<system-reminder>");
@@ -93,12 +95,12 @@ describe("Context visibility through the authoritative projection and shared Cha
       expect(screen.getByText("You", { exact: true })).toBeTruthy();
       expect(screen.getByText(/Workboard delivery \(family-board-private\)/)).toBeTruthy();
       expect(view.container.textContent).toContain("<system-reminder>");
-      expect(screen.getByRole("button", { name: "Workboard" })).toBeTruthy();
+      expect(activity.getByRole("button", { name: "Workboard" })).toBeTruthy();
     } finally {
       view.unmount();
     }
   });
-  it("shows application-owned report disclosures with the next user message without any assistant relay", () => {
+  it("shows application-owned report disclosures with the next user message without any assistant relay", async () => {
     const pi = SessionManager.inMemory("/project");
     const ref = "cake://session/worker?message=application-captured-result";
     pi.appendMessage({
@@ -157,6 +159,8 @@ describe("Context visibility through the authoritative projection and shared Cha
     );
     try {
       expect(screen.getByText("My next question", inMessage)).toBeTruthy();
+      expect(screen.queryByRole("status", { name: "Session results" })).toBeNull();
+      await openAgentActivity(userEvent.setup());
       expect(screen.getByRole("status", { name: "Session results" })).toBeTruthy();
       expect(
         screen.getByRole("button", { name: "Review result" }).getAttribute("aria-expanded"),
@@ -194,13 +198,14 @@ describe("Context visibility through the authoritative projection and shared Cha
           addSessionDigestReminder(
             "My newly sent question",
             formatSessionDigestReminder({
+              // Blocked results stay in the conversation; routine ones go to the activity pill.
               lines: [
                 {
                   reference: "first",
                   sessionId: "worker-one",
                   title: "First result",
                   summary: "First report",
-                  status: "completed",
+                  status: "blocked",
                   resultMessageRef: "cake://session/worker-one?message=result-one",
                 },
                 {
@@ -208,7 +213,7 @@ describe("Context visibility through the authoritative projection and shared Cha
                   sessionId: "worker-two",
                   title: "Second result",
                   summary: "Second report",
-                  status: "completed",
+                  status: "blocked",
                   resultMessageRef: "cake://session/worker-two?message=result-two",
                 },
               ],

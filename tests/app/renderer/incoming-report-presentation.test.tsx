@@ -16,6 +16,7 @@ import { internalInputEntryType } from "../../../src/services/pi/runtime/interna
 import { projectSessionEntries } from "../../../src/services/pi/runtime/session-projection";
 import { readMessageReference } from "../../../src/services/pi/runtime/message-references";
 import { renderChatSurface } from "./chat-surface-workflow-fixture";
+import { openAgentActivity } from "./open-agent-activity";
 import { wrappedWorkerReport } from "../../fixtures/wrapped-worker-report";
 import { researchOrigin } from "../../fixtures/subagent-report";
 import { formatCrossSessionReportText } from "../../../src/contracts/conversations/cross-session-message";
@@ -86,6 +87,7 @@ it.each(["receipt", "digest"] as const)(
       parts: projectSessionEntries(parent.getEntries()),
       client: { sessionChats: { inspect } },
     });
+    await openAgentActivity(fixture.user);
     const card = screen.getByRole("region", { name: "Message from another session" });
     await fixture.user.click(within(card).getByRole("button", { name: title }));
     await within(card).findByText(/Scoped validation surfaced baseline debt/);
@@ -146,6 +148,7 @@ it.each(["receipt", "digest"] as const)(
         parts: projectSessionEntries(parent.getEntries()),
         client: { sessionChats: { inspect } },
       });
+      await openAgentActivity(fixture.user);
       const card = screen.getByRole("region", { name: "Message from another session" });
       const toggle = within(card).getByRole("button", { name: title });
       const action = { name: `View message fullscreen: ${title}` };
@@ -198,6 +201,7 @@ it("retries a complete fullscreen original without changing a collapsed inline r
       electron: { setFullscreenSurfaceOpen: async () => undefined },
     },
   });
+  await openAgentActivity(fixture.user);
   const card = screen.getByRole("region", { name: "Message from another session" });
   const toggle = within(card).getByRole("button", { name: title });
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
@@ -294,6 +298,8 @@ it.each(["receipt", "reply", "request", "digest", "UserWithReminders", "UpdateBa
     const incoming = projectSessionEntries(parent.getEntries());
     const inspect = vi.fn(async () => original);
     using fixture = renderChatSurface({ parts: incoming, client: { sessionChats: { inspect } } });
+    // A Project Session shows its assignment; every other delivery waits in the activity pill.
+    if (delivery !== "request") await openAgentActivity(fixture.user);
     const card = screen.getByRole("region", { name: "Message from another session" });
     const toggle = within(card).getByRole("button", { name: title });
     // The card names its sender once and starts collapsed. A delivered message that has its
@@ -379,6 +385,7 @@ it("deduplicates a replayed delivery ID, not distinct messages with identical se
     });
   }
   using fixture = renderChatSurface({ parts: projectSessionEntries(parent.getEntries()) });
+  await openAgentActivity(fixture.user);
   expect(screen.getAllByRole("region", { name: "Message from another session" })).toHaveLength(2);
   for (const [index, disclosure] of screen.getAllByRole("button", { name: title }).entries()) {
     await fixture.user.click(disclosure);
@@ -416,6 +423,7 @@ it("expands all three originals linked with sentence punctuation in an audit req
     parts: projectSessionEntries(parent.getEntries()),
     client: { sessionChats: { inspect } },
   });
+  await openAgentActivity(fixture.user);
   const card = screen.getByRole("region", { name: "Message from another session" });
   await fixture.user.click(within(card).getByRole("button", { name: title }));
   const disclosures = within(card).getAllByRole("button", { name: "Original response" });
@@ -452,14 +460,17 @@ it("keeps an unrelated exact original in an attributed source card", async () =>
   );
   using fixture = renderChatSurface({ parts: projectSessionEntries(parent.getEntries()) });
   fixture.publish(projectSessionEntries(parent.getEntries()));
-  expect(screen.getAllByRole("region", { name: "Message from another session" })).toHaveLength(2);
-  for (const card of screen.getAllByRole("region", { name: "Message from another session" }))
+  // The answer's own source stays with the answer; the report waits in the activity pill.
+  const opened = async () => {
+    const card = screen.getAllByRole("region", { name: "Message from another session" }).at(-1)!;
     await fixture.user.click(within(card).getAllByRole("button")[0]!);
-  expect(
-    screen
-      .getAllByRole("region", { name: "Message from another session" })
-      .map((card) => within(card).getByRole("link").getAttribute("href")),
-  ).toEqual(["cake://session/producer?message=first", "cake://session/producer?message=second"]);
+    return within(card).getByRole("link").getAttribute("href");
+  };
+  expect(screen.getAllByRole("region", { name: "Message from another session" })).toHaveLength(1);
+  expect(await opened()).toBe("cake://session/producer?message=second");
+  await openAgentActivity(fixture.user);
+  expect(screen.getAllByRole("region", { name: "Message from another session" })).toHaveLength(2);
+  expect(await opened()).toBe("cake://session/producer?message=first");
 });
 
 it("restores session and subagent responses collapsed and keeps what the reader opened", async () => {
@@ -549,7 +560,7 @@ it.each([
   ["failed", undefined, "Failed"],
   ["stopped", undefined, "Stopped"],
   ["interrupted", undefined, "Interrupted"],
-] as const)("shows a %s (%s) batch update as %s while collapsed", (status, kind, label) => {
+] as const)("shows a %s (%s) batch update as %s while collapsed", async (status, kind, label) => {
   const parent = SessionManager.inMemory("/project");
   parent.appendMessage({
     role: "user",
@@ -568,7 +579,9 @@ it.each([
       ],
     })!,
   });
-  using _fixture = renderChatSurface({ parts: projectSessionEntries(parent.getEntries()) });
+  using fixture = renderChatSurface({ parts: projectSessionEntries(parent.getEntries()) });
+  // Only an update the user may have to act on is in the chat itself.
+  if (label !== "Blocked" && label !== "Failed") await openAgentActivity(fixture.user);
   const card = screen.getByRole("region", { name: "Message from another session" });
   expect(within(card).getByRole("button", { name: title }).getAttribute("aria-expanded")).toBe(
     "false",

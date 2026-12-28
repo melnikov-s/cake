@@ -8,6 +8,14 @@ import {
   inputCard,
   withCards,
 } from "../../../../src/services/integrations/cards";
+import { formatSessionDigestReminder } from "../../../../src/contracts/cake-chats/session-digest-reminder";
+import {
+  encodeCrossSessionMessage,
+  formatCrossSessionReportText,
+} from "../../../../src/contracts/conversations/cross-session-message";
+import type { PendingReport } from "../../../../src/contracts/conversations/pending-report";
+import { addReferenceNotifications } from "../../../../src/contracts/conversations/reference-notification";
+import { updateBatchReminder } from "../../../../src/contracts/conversations/update-batch";
 import { researchOrigin } from "../../../fixtures/subagent-report";
 
 type TextPart = Extract<UiPart, { kind: "text" }>;
@@ -172,4 +180,79 @@ it("links the newest inherited revision of each artifact", () => {
   expect(
     cardPointers([artifact("first"), artifact("second", 2)]).map((pointer) => pointer.revision),
   ).toEqual([2]);
+});
+
+it("shows a batch as the reports in it, so a blocked one can be told apart", () => {
+  const sender = { sessionId: "worker", title: "Build fix", kind: "project-session" as const };
+  const crossSession = {
+    version: 1 as const,
+    messageId: "10000000-0000-4000-8000-000000000001",
+    threadId: "20000000-0000-4000-8000-000000000001",
+    replyToMessageId: "30000000-0000-4000-8000-000000000001",
+    sequence: 1,
+    expectsResponse: false,
+    sender,
+  };
+  const blocked = formatCrossSessionReportText("worker", "blocked", "Which key?\nPick one.");
+  const recipientSessionId = "chat";
+  const reports: PendingReport[] = [
+    {
+      id: "session-report",
+      recipientSessionId,
+      text: encodeCrossSessionMessage(blocked, crossSession),
+    },
+    {
+      id: "worker-report",
+      recipientSessionId,
+      text: "Use Godot.",
+      source: {
+        kind: "subagent",
+        handleId: researchOrigin.handleId,
+        sessionId: "private",
+        task: researchOrigin.task,
+        status: "complete",
+      },
+    },
+  ];
+  const digest = formatSessionDigestReminder({
+    lines: [
+      { reference: "a", sessionId: "a", title: "Docs", status: "completed", summary: "Done" },
+    ],
+    receiptIds: ["receipt"],
+  })!;
+  const source = { title: "Compare engines", href: "cake://subagent/chat/worker" };
+  const text = addReferenceNotifications(`${digest}\n\n${updateBatchReminder}`, reports);
+  const card = inputCard({
+    turnId: "batch",
+    text,
+    internal: {
+      _tag: "UpdateBatch",
+      notices: [],
+      reportNotices: [{ id: "session-report", text: blocked, crossSession }],
+      updates: [{ id: "worker-report", text: "Use Godot.", source }],
+    },
+  })!;
+  // The record says where the reports are, not what they say.
+  expect(JSON.stringify(card)).not.toMatch(/Which key|Use Godot/);
+  const rows = withCards(message("batch", text), indexCards([card]), "chat");
+  expect(rows).toEqual([
+    expect.objectContaining({ kind: "context", title: "Cake · session updates" }),
+    expect.objectContaining({
+      id: "agent-update-worker-report",
+      text: "Use Godot.",
+      agentSource: source,
+    }),
+    expect.objectContaining({
+      id: "passive-session-report",
+      text: blocked,
+      crossSession: expect.objectContaining({ sender }),
+    }),
+  ]);
+});
+
+it("marks the row of a quiet turn's call", () => {
+  const cards = indexCards([{ kind: "quiet-turn", callId: "quiet" }]);
+  expect(withCards(row("quiet"), cards, "chat")).toEqual([
+    { ...row("quiet"), command: "messages.quiet" },
+  ]);
 });

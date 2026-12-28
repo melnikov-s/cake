@@ -12,6 +12,10 @@ export const PassiveNotice = Schema.Struct({
 });
 export interface PassiveNotice extends Schema.Schema.Type<typeof PassiveNotice> {}
 
+/** The transcript row of a notice. It came beside other input and asked for nothing. */
+export const passiveNoticePartId = (id: string) => `passive-${id}`;
+export const isPassiveNoticePartId = (partId: string) => partId.startsWith("passive-");
+
 export const StoredPassiveNotice = PassiveNotice.pipe(
   Schema.fieldsAssign({
     recipientSessionId: Schema.String,

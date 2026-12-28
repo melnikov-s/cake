@@ -10,6 +10,7 @@ import {
   workboardDeliveryTitle,
 } from "../../../contracts/conversations/internal-input";
 import type { UiPart } from "../../../contracts/conversations/session-contract";
+import { passiveNoticePartId } from "../../../contracts/conversations/passive-notice";
 import type { AgentUpdate } from "../../../contracts/conversations/agent-update";
 import { SubagentReportOrigin } from "../../../contracts/subagents/subagent-data";
 import { parseCrossSessionMessage } from "../../../contracts/conversations/cross-session-message";
@@ -58,15 +59,15 @@ export function passiveNoticeParts(origin?: InternalInput): UiPart[] {
     ].map(({ id, text, title, crossSession }): UiPart => {
       if (!crossSession)
         return {
-          id: `passive-${id}`,
+          id: passiveNoticePartId(id),
           kind: "notice",
           tone: "info",
           title: title ?? "Cake",
           detail: text,
         };
       return {
-        id: `passive-${id}`,
-        renderKey: `passive-${id}`,
+        id: passiveNoticePartId(id),
+        renderKey: passiveNoticePartId(id),
         kind: "text",
         role: "user",
         text,

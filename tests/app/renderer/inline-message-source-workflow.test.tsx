@@ -5,6 +5,7 @@ import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { emptyProjectTodos, type ProjectTodo } from "../../../src/contracts/projects/project-todos";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { renderTranscriptContent as render } from "./render-transcript-content";
+import { openAgentActivity } from "./open-agent-activity";
 import userEvent from "@testing-library/user-event";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -310,6 +311,8 @@ describe("exact response presentation", () => {
         />
       </MarkdownLinkProvider>,
     );
+    const user = userEvent.setup();
+    await openAgentActivity(user);
     const batch = screen.getByRole("status", { name: "Session results" });
     const titles = [
       "Review and land ready Cake changes",
@@ -335,7 +338,6 @@ describe("exact response presentation", () => {
     expect(screen.getAllByRole("status", { name: "Session results" })).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Cake, session updates" })).toBeNull();
     expect(inspect).not.toHaveBeenCalled();
-    const user = userEvent.setup();
     const prompts = within(batch).getByRole("button", { name: titles[1] });
     await user.click(prompts);
     expect(await within(batch).findByText(/Committed as d58aa9b5/)).toBeTruthy();
@@ -503,6 +505,7 @@ describe("exact response presentation", () => {
         </StoreProvider>,
       );
       const user = userEvent.setup();
+      if (delivery === "receipt") await openAgentActivity(user);
       const disclosure = view.container.querySelector<HTMLButtonElement>(
         '[data-slot="response-disclosure"]',
       )!;
@@ -697,6 +700,7 @@ describe("exact response presentation", () => {
     const user = userEvent.setup();
     let view = show();
     expect(inspect).not.toHaveBeenCalled();
+    await openAgentActivity(user);
     const delivered = screen.getByRole("region", { name: "Message from another session" });
     expect(delivered.textContent).toContain("Worker summary");
     expect(delivered.textContent).not.toContain("Referenced Cake messages");
@@ -777,6 +781,7 @@ describe("exact response presentation", () => {
     // Reprojecting the persisted original tool result reconstructs the same reference.
     expect(projectSessionEntries(parent.getEntries())[0]).toMatchObject({ messageReference: ref });
     view = show();
+    await openAgentActivity(user);
     expect(original()).toBeTruthy();
     view.unmount();
   });
@@ -904,13 +909,15 @@ describe("exact response presentation", () => {
         />,
       );
       expect(inspect).not.toHaveBeenCalled();
+      const user = userEvent.setup();
+      // A source the agent linked in its answer stays with the answer.
+      if (delivery !== "assistant") await openAgentActivity(user);
       const toggle = view.container.querySelector<HTMLButtonElement>(
         '[data-slot="session-message"] [data-slot="response-disclosure"]',
       )!;
       expect(toggle.getAttribute("aria-label")).toBe(
         delivery === "assistant" ? "Source session unavailable" : "Producer session",
       );
-      const user = userEvent.setup();
       expect(toggle.getAttribute("aria-expanded")).toBe("false");
       // A reply has its own text; its exact original sits behind a nested disclosure.
       if (delivery === "reply") await user.click(toggle);
@@ -1087,9 +1094,10 @@ describe("exact response presentation", () => {
             composerFocusEnabled={false}
           />,
         );
+        const user = userEvent.setup();
+        await openAgentActivity(user);
         const card = screen.getByRole("region", { name: "Message from another session" });
         const reads = inspect.mock.calls.length;
-        const user = userEvent.setup();
         if (state === "missing") {
           await user.click(within(card).getByRole("button", { name: title }));
           expect(card.textContent).toContain("no exact source reference was recorded");

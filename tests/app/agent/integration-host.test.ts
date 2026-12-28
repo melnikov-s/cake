@@ -434,7 +434,10 @@ const widget = {
 };
 
 /** A host over in-memory artifacts, with every Pi model path rigged to fail the test. */
-const interactiveHost = Effect.fn("Test.interactiveHost")(function* (acceptsImages = true) {
+const interactiveHost = Effect.fn("Test.interactiveHost")(function* (
+  acceptsImages = true,
+  permanentChat = false,
+) {
   const cwd = yield* directory();
   const saved: SessionCard[] = [];
   const persisted: CakeArtifactV1[] = [];
@@ -460,6 +463,7 @@ const interactiveHost = Effect.fn("Test.interactiveHost")(function* (acceptsImag
         cwd,
         agentDir: cwd,
         sessionId: "caller",
+        ...(permanentChat ? { globalControl: { tools: [], invoke: async () => ({}) } } : null),
         requestInterview: async (_record, signal) => {
           asked();
           return Promise.race([
@@ -574,6 +578,25 @@ it.effect("keeps working for integrations that only use execute, without cards o
       );
       expect(persisted).toHaveLength(1);
       expect(pi).not.toHaveBeenCalled();
+    });
+  }),
+);
+
+it.effect("records a permanent chat's quiet turn on the row of the call", () =>
+  Effect.gen(function* () {
+    const { cake, saved } = yield* interactiveHost(true, true);
+    const ordinary = yield* interactiveHost();
+    yield* Effect.promise(async () => {
+      const quiet = { command: "messages.quiet" };
+      await cake.call({ command: "messages.quiet.help" }, { callId: "help" });
+      expect(saved).toEqual([]);
+      expect((await cake.call(quiet, { callId: "row-1" })).value).toEqual({ quiet: true });
+      expect(saved).toEqual([{ kind: "quiet-turn", callId: "row-1" }]);
+      // Without a row the chat could not tell which turn it is, so the agent must know.
+      await expect(cake.execute(quiet)).rejects.toThrow("the turn stays in it");
+      // A Project Session's turns are its own work.
+      await ordinary.cake.call(quiet, { callId: "row-1" }).catch(() => undefined);
+      expect(ordinary.saved).toEqual([]);
     });
   }),
 );

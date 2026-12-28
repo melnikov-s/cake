@@ -7,6 +7,7 @@ import {
   samePendingResponse,
 } from "../../contracts/conversations/pending-report";
 import { ReadableMessageReference } from "../../contracts/conversations/message-reference";
+import { passiveNoticePartId } from "../../contracts/conversations/passive-notice";
 import { Schema } from "effect";
 import * as messageReferences from "../conversations/messageReferences";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
@@ -350,7 +351,7 @@ export const activate = Effect.fn("ProjectTodoAttention.activate")(
       resultSource: receipt === "consumed" ? ("history" as const) : ("incoming" as const),
       resultPartIds: [
         ...originals.updates.map((update) => `agent-update-${update.id}`),
-        ...originals.notices.map((notice) => `passive-${notice.id}`),
+        ...originals.notices.map((notice) => passiveNoticePartId(notice.id)),
       ],
     };
   },
