@@ -103,7 +103,6 @@ const RenamePasskey = observer(function RenamePasskey({ store }: { store: Passke
             aria-label="Passkey name"
             className="mt-4"
             autoFocus
-            dictation={false}
             maxLength={64}
             value={editing.name}
             onChange={(event) => store.setName(event.target.value)}

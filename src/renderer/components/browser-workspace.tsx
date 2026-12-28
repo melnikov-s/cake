@@ -162,7 +162,6 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
         </div>
         <div className="relative min-w-0 flex-1 [-webkit-app-region:no-drag]">
           <Input
-            dictation={false}
             className="h-7 rounded-md border-border/70 bg-muted/55 pr-8 pl-3 font-mono text-xs transition-colors hover:bg-muted/80 focus-visible:bg-card"
             aria-label="Browser address"
             value={browser.address}

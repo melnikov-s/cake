@@ -58,6 +58,7 @@ const ScheduleMessageForm = observer(function ScheduleMessageForm({
         <DialogTitle id={titleId}>Schedule a message</DialogTitle>
         <fieldset disabled={store.saving} className="mt-4 grid min-w-0 gap-3">
           <Textarea
+            dictation
             autoFocus
             aria-label="Message"
             rows={3}

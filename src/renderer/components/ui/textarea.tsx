@@ -42,7 +42,7 @@ const textareaVariants = cva(
 
 export interface TextareaProps
   extends TextareaHTMLAttributes<HTMLTextAreaElement>, VariantProps<typeof textareaVariants> {
-  /** On unless turned off. Turn it off for commands, code, paths, configuration and secrets. */
+  /** Off unless the text goes to a model as a message or prompt. */
   dictation?: DictationMode;
   /** Explicit Send capability only; never infer it from Enter handlers (e.g. annotation Save). */
   dictationSubmit?: () => void | Promise<void>;
@@ -59,7 +59,7 @@ export const Textarea = observer(function Textarea({
   className,
   size,
   font,
-  dictation = true,
+  dictation = false,
   dictationSubmit,
   recognitionOnly,
   provisionalText,

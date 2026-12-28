@@ -201,7 +201,6 @@ const MergeQueuePopover = observer(function MergeQueuePopover({
               <span className="truncate">{`Collect${scope} for`}</span>
               <Input
                 size="sm"
-                dictation={false}
                 inputMode="numeric"
                 className="w-14 shrink-0 tabular-nums"
                 aria-label="Minutes to collect sessions"

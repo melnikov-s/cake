@@ -50,7 +50,6 @@ export const SettingsDesktopHostSection = observer(function SettingsDesktopHostS
             <>
               <Input
                 {...field}
-                dictation={false}
                 aria-label="Cake server URL"
                 className="font-mono"
                 placeholder="http://127.0.0.1:4317"

@@ -78,7 +78,6 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                   <label className="grid gap-1.5 px-3.5 py-3">
                     <span className="text-xs font-medium text-foreground">Check command</span>
                     <Textarea
-                      dictation={false}
                       font="mono"
                       rows={2}
                       maxLength={16_384}
@@ -111,7 +110,6 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                       </span>
                     </div>
                     <Input
-                      dictation={false}
                       aria-label="Minutes to collect sessions"
                       className="w-28 shrink-0 tabular-nums"
                       inputMode="numeric"
@@ -168,7 +166,6 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                       </span>
                     </div>
                     <Input
-                      dictation={false}
                       aria-label="Check time limit in minutes"
                       className="w-28 shrink-0 tabular-nums"
                       inputMode="decimal"
@@ -187,7 +184,6 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                 <label className="grid gap-1.5 px-3.5 py-3">
                   <span className="text-xs font-medium text-foreground">Home page</span>
                   <Input
-                    dictation={false}
                     aria-label="Home page"
                     maxLength={16_384}
                     spellCheck={false}
@@ -268,7 +264,6 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                     Worktree creation command
                   </span>
                   <Textarea
-                    dictation={false}
                     font="mono"
                     rows={2}
                     maxLength={16_384}
@@ -291,7 +286,6 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                 <label className="grid gap-1.5 px-3.5 py-3">
                   <span className="text-xs font-medium text-foreground">Setup commands</span>
                   <Textarea
-                    dictation={false}
                     font="mono"
                     rows={4}
                     maxLength={65_536}
@@ -317,7 +311,6 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                     Worktree removal command
                   </span>
                   <Textarea
-                    dictation={false}
                     font="mono"
                     rows={2}
                     maxLength={16_384}
@@ -347,7 +340,6 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                     </span>
                   </div>
                   <Input
-                    dictation={false}
                     aria-label="Worktree command timeout in seconds"
                     className="w-28 shrink-0 tabular-nums"
                     inputMode="numeric"

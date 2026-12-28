@@ -33,8 +33,8 @@ const inputVariants = cva(
 
 export interface InputProps
   extends Omit<InputHTMLAttributes<HTMLInputElement>, "size">, VariantProps<typeof inputVariants> {
-  /** On for text and search fields unless turned off; other types, passwords above all, never
-   * have it. Turn it off for addresses, paths, commands, numbers, keys and identifiers. */
+  /** Off unless the text goes to a model as a message or prompt. Only `type="text"` can have it,
+   * so passwords never do. */
   dictation?: DictationMode;
   ref?: Ref<HTMLInputElement>;
 }
@@ -45,7 +45,7 @@ export const Input = observer(function Input({
   type = "text",
   size,
   variant,
-  dictation = true,
+  dictation = false,
   onFocus,
   onBlur,
   onChange,
@@ -56,9 +56,8 @@ export const Input = observer(function Input({
 }: InputProps) {
   const input = useRef<HTMLInputElement>(null);
   useImperativeHandle(ref, () => input.current!);
-  const holdsWords = type === "text" || type === "search";
   const voice = useDictationInput(
-    holdsWords && !props.disabled && !props.readOnly && dictation,
+    type === "text" && !props.disabled && !props.readOnly && dictation,
     input,
   );
   const active = voice.store?.indicatorVisible(voice.id);

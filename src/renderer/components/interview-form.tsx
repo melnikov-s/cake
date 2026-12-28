@@ -228,6 +228,7 @@ export const InterviewForm = observer(function InterviewForm({ store }: { store:
               </label>
               {field.type === "textarea" ? (
                 <Textarea
+                  dictation
                   id={`${group}-${field.id}`}
                   className={cn(inputClassName, "min-h-24 resize-y py-2")}
                   placeholder={field.placeholder}
@@ -266,6 +267,7 @@ export const InterviewForm = observer(function InterviewForm({ store }: { store:
                   })}
                   <div className={cn(radioRowClassName, "border-border/75 bg-card/45")}>
                     <Textarea
+                      dictation
                       rows={1}
                       aria-label={`${field.label} other option`}
                       placeholder="Other…"
@@ -327,6 +329,7 @@ export const InterviewForm = observer(function InterviewForm({ store }: { store:
                       }}
                     />
                     <Textarea
+                      dictation
                       rows={1}
                       aria-label={`${field.label} other option`}
                       placeholder="Other…"
@@ -349,6 +352,7 @@ export const InterviewForm = observer(function InterviewForm({ store }: { store:
                 </div>
               ) : field.type === "text" ? (
                 <Textarea
+                  dictation
                   rows={1}
                   id={`${group}-${field.id}`}
                   className={cn(inputClassName, "min-h-9 resize-none px-2.5")}

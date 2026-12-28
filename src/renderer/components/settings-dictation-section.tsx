@@ -56,7 +56,7 @@ export const SettingsDictationSection = observer(function SettingsDictationSecti
         <SettingsGroup>
           <SettingsToggle
             label="Dictation mode"
-            description="Speak into the focused text field. Enter finishes and submits where supported."
+            description="Speak messages, comments and answers for a model. Enter finishes and submits where supported."
             checked={store.enabled}
             disabled={
               installing ||
@@ -155,7 +155,6 @@ export const SettingsDictationSection = observer(function SettingsDictationSecti
               <>
                 <Input
                   {...field}
-                  dictation={false}
                   className="font-mono"
                   placeholder="/absolute/path/to/model"
                   value={store.modelPathDraft}
@@ -184,6 +183,7 @@ export const SettingsDictationSection = observer(function SettingsDictationSecti
           <SettingsRow controlId="dictation-sample" label="Try dictation" control="stacked">
             {(field) => (
               <Textarea
+                dictation
                 {...field}
                 placeholder="Turn dictation on, click here, wait for the voice bars, then speak…"
                 value={testDraft}

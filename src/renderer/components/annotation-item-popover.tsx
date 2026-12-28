@@ -158,6 +158,7 @@ export const AnnotationItemPopover = observer(function AnnotationItemPopover({
           }}
         >
           <Textarea
+            dictation
             ref={textareaRef}
             data-dictation-submission-owner={dismissal.owner}
             rows={2}

@@ -17,11 +17,13 @@ import type { ProviderAuthNotice } from "../stores/ProviderSettingsStore";
 export function UiDialog({
   request,
   extensionUi,
+  signIn,
   authNotice,
   openAuthUrl,
 }: {
   request: UiRequestState;
   extensionUi: ExtensionUiStore;
+  signIn: boolean;
   authNotice?: ProviderAuthNotice;
   openAuthUrl?: (url: string) => void;
 }) {
@@ -32,9 +34,12 @@ export function UiDialog({
     event.preventDefault();
     void extensionUi.respond(value);
   };
+  // Sign-in asks for addresses, codes and keys; a session's extension asks for an agent.
   // The dialog opens without being asked for, so it must not start listening on its own.
   const dictation =
-    request.kind === "secret" || request.kind === "manual_code" ? false : ("click" as const);
+    signIn || request.kind === "secret" || request.kind === "manual_code"
+      ? false
+      : ("click" as const);
   return (
     <Confirmation role="alertdialog" aria-labelledby="ui-title" aria-describedby="ui-message">
       <form onSubmit={submit}>

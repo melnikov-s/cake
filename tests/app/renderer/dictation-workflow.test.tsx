@@ -29,6 +29,7 @@ import { SettingsDictationSection } from "../../../src/renderer/components/setti
 import { ExtensionRequestDialog } from "../../../src/renderer/components/extension-request-dialog";
 import { SettingsSpeechInputSection } from "../../../src/renderer/components/settings-speech-input-section";
 import { Input } from "../../../src/renderer/components/ui/input";
+import { Textarea } from "../../../src/renderer/components/ui/textarea";
 import { WindowStatePersistence } from "../../../src/renderer/persistence/WindowStatePersistence";
 import type { TestClientOverrides } from "./test-client";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
@@ -1207,56 +1208,58 @@ describe("Dictation writing-field workflow", () => {
     expect(screen.queryByRole("dialog", { name: "Queued message" })).toBeNull();
   });
 
-  it("dictates a single-line field as a phrase within its length, and never a path", async () => {
+  it("dictates a single-line field that asks for it as a phrase within its length", async () => {
     using f = renderDictation();
+    render(
+      <StoreProvider store={f.root.dictationStore}>
+        <Input dictation aria-label="Answer" maxLength={80} />
+      </StoreProvider>,
+    );
     await f.user.click(mode());
-    await f.user.click(await screen.findByRole("button", { name: "Add word" }));
-    const word = screen.getByLabelText<HTMLInputElement>("Preferred spelling");
-    await f.user.click(word);
+    const answer = screen.getByLabelText<HTMLInputElement>("Answer");
+    await f.user.click(answer);
     listening();
     await f.audio.push(new Float32Array(16_384).fill(0.1));
     await f.recognize(0, "Release notes.");
-    expect(word.value).toBe("Release notes");
+    expect(answer.value).toBe("Release notes");
     await f.audio.push(new Float32Array(16_384).fill(0.1));
     await f.recognize(1, "long ".repeat(30));
-    expect(word.value).toHaveLength(word.maxLength);
+    expect(answer.value).toHaveLength(answer.maxLength);
     await f.user.keyboard("{Escape}");
     expect(screen.queryByText("Listening")).toBeNull();
-
-    const path = screen.getByLabelText("Use an existing Core ML Parakeet model folder");
-    await f.user.click(path);
-    expect(screen.queryByText("Listening")).toBeNull();
-    expect(f.root.dictationStore.activeTargetId).toBeUndefined();
   });
 
-  it("listens in a search field after a click, not after automatic focus, and stops on leaving it", async () => {
-    using f = renderDictation({
-      client: {
-        dictation: {
-          listVocabulary: async (input) => ({
-            revision: 1,
-            entries: [{ id: "binks", text: "Binks", aliases: [] }],
-            total: 1,
-            nextOffset: null,
-          }),
-        },
-      },
-      state: { ...installedDictationState, vocabularyCount: 1, vocabularyRevision: 1 },
-    });
+  it("never listens in an ordinary field, and keeps running dictation in its own field meanwhile", async () => {
+    using f = renderDictation();
+    render(
+      <StoreProvider store={f.root.dictationStore}>
+        <Input aria-label="Ordinary input" />
+        <Input aria-label="Ordinary search" type="search" />
+        <Textarea aria-label="Ordinary textarea" />
+      </StoreProvider>,
+    );
     await f.user.click(mode());
-    const search = await screen.findByLabelText<HTMLInputElement>("Search custom vocabulary");
-    act(() => search.focus());
+    const ordinary = ["input", "search", "textarea"].map((kind) =>
+      screen.getByLabelText<HTMLInputElement | HTMLTextAreaElement>(`Ordinary ${kind}`),
+    );
+    for (const field of ordinary) await f.user.click(field);
     expect(f.audio.getUserMedia).not.toHaveBeenCalled();
-    await f.user.click(search);
+    expect(f.root.dictationStore.activeTargetId).toBeUndefined();
+
+    await f.user.click(message());
     listening();
+    const owner = f.root.dictationStore.activeTargetId;
+    for (const field of ordinary) await f.user.type(field, "typed{Enter}");
     await f.audio.push(new Float32Array(16_384).fill(0.1));
-    await f.recognize(0, "Binks.");
-    expect(search.value).toBe("Binks");
-    await f.user.click(screen.getByLabelText("Use an existing Core ML Parakeet model folder"));
-    expect(screen.queryByText("Listening")).toBeNull();
+    await f.recognize(0, "spoken");
+    expect(message().value).toBe("spoken");
+    expect(ordinary.map(({ value }) => value.trim())).toEqual(["typed", "typed", "typed"]);
+    expect(f.root.dictationStore.activeTargetId).toBe(owner);
+    expect(f.audio.getUserMedia).toHaveBeenCalledOnce();
+    listening();
   });
 
-  it("waits for a click in a dialog an extension opened, submits its last words, and ignores secrets", async () => {
+  it("waits for a click in a dialog an extension opened, submits its last words, and ignores secrets and sign-in", async () => {
     const respondToUi = vi.fn<Client["artifacts"]["respondToUi"]>(async () => undefined);
     using f = renderDictation({ client: { artifacts: { respondToUi } } });
     render(
@@ -1267,12 +1270,12 @@ describe("Dictation writing-field workflow", () => {
       </StoreProvider>,
     );
     await f.user.click(mode());
-    const ask = (kind: "secret" | "text") =>
+    const ask = (kind: "secret" | "text", sessionId = "dictation-session") =>
       act(() => {
         f.root.extensionUiStore.request = {
           operationId: "operation",
-          uiRequestId: kind,
-          sessionId: "dictation-session",
+          uiRequestId: `${sessionId}:${kind}`,
+          sessionId,
           kind,
           title: `Enter ${kind}`,
           message: "",
@@ -1282,6 +1285,10 @@ describe("Dictation writing-field workflow", () => {
     const secret = screen.getByLabelText<HTMLInputElement>("Enter secret", { selector: "input" });
     expect(secret.type).toBe("password");
     await f.user.click(secret);
+    expect(f.audio.getUserMedia).not.toHaveBeenCalled();
+
+    ask("text", "provider-settings:1:operation");
+    await f.user.click(screen.getByLabelText("Enter text", { selector: "input" }));
     expect(f.audio.getUserMedia).not.toHaveBeenCalled();
 
     ask("text");
@@ -1307,7 +1314,7 @@ describe("Dictation writing-field workflow", () => {
     using f = renderDictation();
     const field = (type: string) => (
       <StoreProvider store={f.root.dictationStore}>
-        <Input aria-label="Access" type={type} />
+        <Input dictation aria-label="Access" type={type} />
       </StoreProvider>
     );
     const view = render(field("text"));

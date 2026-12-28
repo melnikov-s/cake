@@ -39,8 +39,6 @@ export function SearchInput({
         className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground"
       />
       <Input
-        // A search often has focus only because its picker opened.
-        dictation="click"
         {...inputProps}
         ref={ref}
         type="search"

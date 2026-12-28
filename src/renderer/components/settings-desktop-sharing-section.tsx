@@ -81,7 +81,6 @@ export const SettingsDesktopSharingSection = observer(function SettingsDesktopSh
           {(field) => (
             <Input
               {...field}
-              dictation={false}
               aria-label="Browser sharing bind address"
               className="font-mono"
               value={sharing.bind}
@@ -97,7 +96,6 @@ export const SettingsDesktopSharingSection = observer(function SettingsDesktopSh
           {(field) => (
             <Input
               {...field}
-              dictation={false}
               aria-label="Browser sharing port"
               className="font-mono"
               value={sharing.port}
@@ -113,7 +111,6 @@ export const SettingsDesktopSharingSection = observer(function SettingsDesktopSh
           {(field) => (
             <Input
               {...field}
-              dictation={false}
               aria-label="Internet address"
               className="font-mono"
               placeholder="https://laptop.your-tailnet.ts.net"

@@ -27,7 +27,6 @@ function Editor({
       onSubmit={() => {}}
       inputHistoryRevision={revision}
       aria-label={name}
-      dictation={false}
       focusEnabled={false}
     />
   );

@@ -179,7 +179,7 @@ export function SlashCommandCombobox({
   focusRequestIsExplicit = false,
   focusRef,
   autoFocus = false,
-  dictation: dictationEnabled = true,
+  dictation: dictationEnabled = false,
   value,
   inputHistoryRevision = 0,
   suggestFiles,

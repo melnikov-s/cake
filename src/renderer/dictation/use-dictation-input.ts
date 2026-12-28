@@ -12,12 +12,11 @@ import { DictationStore, type DictationTarget } from "../stores/DictationStore";
 import { applyInputEdit, inputSelection, type TextInputElement } from "../lib/input-edit";
 
 /** `true` listens as soon as the field has focus. `"click"` waits for a click in the field and
- * ends when focus leaves it: for searches and dialogs that take focus without being asked to. */
+ * ends when focus leaves it: for a dialog that takes focus without being asked to. */
 export type DictationMode = boolean | "click";
 
-/** A menu over the field owns Escape and Enter. The list under a search field is always expanded. */
-const menuOpen = (field: HTMLElement) =>
-  !(field instanceof HTMLInputElement) && field.getAttribute("aria-expanded") === "true";
+/** A menu over the field owns Escape and Enter. */
+const menuOpen = (field: HTMLElement) => field.getAttribute("aria-expanded") === "true";
 
 /** DOM-only adapter: the Store owns capture, focus generations, and inference policy. */
 export function useDictationInput(

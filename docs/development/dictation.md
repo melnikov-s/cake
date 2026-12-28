@@ -1,10 +1,14 @@
 # Local dictation
 
-Every Cake text field has dictation unless it opts out with `dictation={false}`:
-commands, code, paths, addresses, configuration, numbers and identifiers do. Password
-and other non-text input types never have it. Search fields and dialogs that open by
-themselves use `dictation="click"`: they listen after a click, not when they are focused
-automatically, and stop when focus leaves them. VS Code, terminals, browser pages, widgets
+A Cake text field has dictation only if it asks for it with `dictation`. Pass it when the
+text goes to a model as a message or prompt: chat composers, annotation and screenshot
+comments, queued and scheduled messages, answers to an agent's questions, automation
+prompts, the focus of a branch summary and a review's output prompt. Everything else has
+none: all of Settings, including instructions, and searches, names, paths, addresses,
+numbers and keys. **Try dictation** in Settings is the exception, because it tests the
+microphone. Password and other non-text input types never have it. A dialog that opens by
+itself uses `dictation="click"`: it listens after a click, not when it is focused
+automatically, and stops when focus leaves it. VS Code, terminals, browser pages, widgets
 and OS-wide typing are not covered. It requires Apple Silicon and macOS 14+.
 
 This page describes dictation in the desktop app. The web app records on the phone and
@@ -17,8 +21,8 @@ works differently: see [Dictation in the web app](#dictation-in-the-web-app).
    `Preprocessor.mlmodelc`, `Encoder.mlmodelc`, `Decoder.mlmodelc`,
    `JointDecision.mlmodelc` and `parakeet_vocab.json`. MLX, ONNX, Whisper and NeMo
    weights are not interchangeable with these bundles.
-2. Enable **Dictation mode**, focus a Cake prose field and wait for the speech
-   control to finish preparing. The first Core ML load can take longer while macOS
+2. Enable **Dictation mode**, focus a chat composer or another field with dictation, and
+   wait for the speech control to finish preparing. The first Core ML load can take longer while macOS
    prepares the model. Installed users need no Python, Swift, Xcode or developer tools.
    Cake starts loading the model in the background when dictation is turned on and
    when the main window opens with dictation enabled. Focusing a field during that
@@ -81,11 +85,12 @@ or when a new insertion starts.
 Focusing a field chooses the destination. Dictation then stays with that field until
 an explicit end: Escape, mute, disabling dictation, sending, focusing another dictation
 field, leaving the chat (the field unmounts), starting voice mode or changing the speech
-model. Except in the click-to-start fields above, losing focus never stops or pauses it,
+model. Except in the click-to-start dialogs above, losing focus never stops or pauses it,
 before or after speech: clicking elsewhere in Cake, another app, the desktop, Browser Mode
-or the VS Code panel keeps writing into the same field. Escape only reaches Cake while Cake has keyboard focus. Typing or moving
-the caret seals the current spoken span; late recognition must not replace manually
-edited text.
+or the VS Code panel keeps writing into the same field. A field without dictation never
+receives the words: typing in it leaves dictation running where it was. Escape only reaches Cake while Cake has keyboard
+focus. Typing or moving the caret in the dictating field seals the current spoken span; late
+recognition must not replace manually edited text.
 The recognition model stays warm while dictation is enabled. The microphone and
 audio worklet are reused across field/chat switches with a gap of up to 500 ms;
 audio during that gap and queued audio from the old field are discarded. Longer

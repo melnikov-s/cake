@@ -306,6 +306,9 @@ describe("the dialog of /schedule", () => {
     using fixture = renderChat();
     const dialog = await open(fixture);
     await fixture.user.type(dialog.getByRole("textbox", { name: "Message" }), "Go on");
+    expect(
+      dialog.getByRole("textbox", { name: "Message" }).closest('[data-slot="dictation-field"]'),
+    ).not.toBeNull();
     choose(dialog, "When", "A group of sessions finishes");
     await fixture.user.type(dialog.getByRole("textbox", { name: "Group name" }), "Release");
     choose(dialog, "Add session", "Fix the parser");

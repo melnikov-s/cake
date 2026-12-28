@@ -148,6 +148,7 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
       </div>
       {editing ? (
         <Textarea
+          dictation
           ref={textarea}
           aria-label="Queued message text"
           data-dictation-submission-owner={dictationOwner}

@@ -135,6 +135,7 @@ export function AnnotationDraftPopover({
         }}
         input={
           <ComposerInput
+            dictation
             ref={textareaRef}
             data-dictation-submission-owner={dismissal.owner}
             autoFocus

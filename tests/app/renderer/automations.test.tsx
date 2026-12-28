@@ -310,6 +310,11 @@ describe("automation product workflows", () => {
     ).toEqual(["Any matching session", "Review implementation"]);
     await fixture.user.selectOptions(source, "source-session");
     await fixture.user.type(screen.getByRole("textbox", { name: "Message contains" }), "ready");
+    expect(
+      screen
+        .getByRole("textbox", { name: "Automation task" })
+        .closest('[data-slot="dictation-field"]'),
+    ).not.toBeNull();
     await fixture.user.type(
       screen.getByRole("textbox", { name: "Automation task" }),
       "Review the response",

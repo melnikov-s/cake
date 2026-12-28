@@ -174,7 +174,6 @@ export const AutomationScheduleFields = observer(function AutomationScheduleFiel
           <label className="grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-3 text-xs">
             <span className="text-muted-foreground">Time zone</span>
             <Input
-              dictation={false}
               aria-label="Calendar time zone"
               value={schedule.timeZone}
               onChange={(event) =>

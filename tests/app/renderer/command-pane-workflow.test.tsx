@@ -36,6 +36,11 @@ describe("Command pane tree navigation workflow", () => {
       screen.getByRole("textbox", { name: "Summary focus" }),
       "  Preserve the API decisions  ",
     );
+    expect(
+      screen
+        .getByRole("textbox", { name: "Summary focus" })
+        .closest('[data-slot="dictation-field"]'),
+    ).not.toBeNull();
     await fixture.user.click(screen.getByRole("button", { name: "Continue here" }));
 
     await waitFor(() => expect(navigate).toHaveBeenCalledOnce());

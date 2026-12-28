@@ -88,7 +88,7 @@ export const ComposerReferenceInput = observer(function ComposerReferenceInput({
   className,
   onKeyDown,
   onPaste,
-  dictation = true,
+  dictation = false,
   dictationSubmit,
   recognitionOnly,
   onFocus,

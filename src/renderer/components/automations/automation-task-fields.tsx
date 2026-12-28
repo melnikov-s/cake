@@ -20,6 +20,7 @@ export const AutomationTaskFields = observer(function AutomationTaskFields() {
         onSubmit={(event) => event.preventDefault()}
         input={
           <ComposerInput
+            dictation
             aria-label="Automation task"
             placeholder="What should this automation do?"
             className="min-h-24"

@@ -46,7 +46,6 @@ export const SettingsLocalMcpSection = observer(function SettingsLocalMcpSection
             <>
               <Input
                 {...field}
-                dictation={false}
                 aria-label="MCP server port"
                 inputMode="numeric"
                 value={settings.port}

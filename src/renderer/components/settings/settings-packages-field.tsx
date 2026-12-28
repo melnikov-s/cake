@@ -48,7 +48,6 @@ export function SettingsPackagesField({
       {(field) => (
         <Textarea
           {...field}
-          dictation={false}
           aria-label="Pi packages"
           className="min-h-20 w-full font-mono text-xs"
           value={draft}

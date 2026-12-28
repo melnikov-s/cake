@@ -36,7 +36,6 @@ export const SettingsWidgetPackagesSection = observer(function SettingsWidgetPac
             <>
               <Input
                 {...field}
-                dictation={false}
                 aria-label="Widget package specifier"
                 placeholder="@scope/package@version"
                 className="font-mono"

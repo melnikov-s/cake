@@ -71,7 +71,6 @@ export const AttachSessionDialog = observer(function AttachSessionDialog({
             <label className="grid gap-1.5">
               <span className="text-xs font-medium text-foreground">Session ID</span>
               <Input
-                dictation={false}
                 aria-label="Session ID"
                 autoFocus
                 spellCheck={false}

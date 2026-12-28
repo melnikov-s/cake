@@ -90,6 +90,10 @@ function setup(client: TestClientOverrides = {}) {
     },
   };
 }
+const expectDictation = (name: string) =>
+  expect(
+    screen.getByRole("textbox", { name }).closest('[data-slot="dictation-field"]'),
+  ).not.toBeNull();
 const responder = () => vi.fn<Client["interviews"]["respond"]>(async () => {});
 afterEach(cleanup);
 
@@ -147,6 +151,7 @@ it("takes several options at once, explains each, and submits them with what was
     screen.getByRole("textbox", { name: "What should run? other option" }),
     "A dry run",
   );
+  expectDictation("What should run? other option");
   await fixture.click("Submit");
   const value = { checks: ["smoke", "lint", "A dry run"] };
   expect(respond).toHaveBeenCalledWith(
@@ -192,8 +197,10 @@ it("restores all answers, blank Other selection, and review step after unmount, 
       screen.getByRole("textbox", { name: "Region other option" }),
       "Pacific",
     );
+    expectDictation("Region other option");
     await fixture.click("Next");
     await fixture.user.type(screen.getByRole("textbox", { name: "Name" }), "Cake");
+    expectDictation("Name");
     remount();
     expect(screen.getByText("Question 2 of 5")).toBeDefined();
     expect((screen.getByRole("textbox", { name: "Name" }) as HTMLTextAreaElement).value).toBe(
@@ -201,6 +208,7 @@ it("restores all answers, blank Other selection, and review step after unmount, 
     );
     await fixture.click("Next");
     await fixture.user.type(screen.getByRole("textbox", { name: "Notes" }), "Keep my notes");
+    expectDictation("Notes");
     await fixture.click("Next");
     await fixture.user.type(screen.getByRole("spinbutton", { name: "Count" }), "7");
     await fixture.click("Next");

@@ -13,6 +13,7 @@ export const ExtensionRequestDialog = observer(function ExtensionRequestDialog()
         key={extensionUi.request.uiRequestId}
         request={extensionUi.request}
         extensionUi={extensionUi}
+        signIn={root.settingsStore.providers.isAuthRequest(extensionUi.request)}
         authNotice={root.settingsStore.providers.authNoticeForRequest(extensionUi.request)}
         openAuthUrl={(url) => void root.settingsStore.providers.openAuthUrl(url)}
       />

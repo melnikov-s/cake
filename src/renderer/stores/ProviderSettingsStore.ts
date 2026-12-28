@@ -151,11 +151,15 @@ export class ProviderSettingsStore extends Store<ProviderSettingsStoreProps> {
   }
 
   /** Auth dialogs use an operation scope, not the currently selected Pi session. */
+  isAuthRequest(request: { sessionId: string }) {
+    return /^provider-settings:\d+:[^:]+$/.test(request.sessionId);
+  }
+
   authNoticeForRequest(request: {
     sessionId: string;
     title: string;
   }): ProviderAuthNotice | undefined {
-    if (!/^provider-settings:\d+:[^:]+$/.test(request.sessionId)) return undefined;
+    if (!this.isAuthRequest(request)) return undefined;
     return Object.entries(this.authNotices).find(
       ([key]) => request.title === (this.authTitles.get(key) ?? `Provider authentication · ${key}`),
     )?.[1];
