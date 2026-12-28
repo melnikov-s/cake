@@ -32,6 +32,7 @@ import {
   Effect,
   Fiber,
   Layer,
+  Option,
   Queue,
   Ref,
   Schema,
@@ -3525,6 +3526,55 @@ describe("Subagents", () => {
           yield* startsWithBoth(restarted, saved.handleId);
         }).pipe(Effect.provide(restarted.layer));
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("settles a nested worker that was stopped with its parent before it started", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture();
+      yield* Effect.gen(function* () {
+        const outer = yield* subagents.start({ task: "Outer" }, parent(fixture));
+        const outerTurn = yield* Queue.take(fixture.childTurns);
+        for (const index of [1, 2, 3])
+          yield* subagents.start({ task: `Other ${index}` }, parent(fixture));
+        const others = yield* Effect.forEach([1, 2, 3], () => Queue.take(fixture.childTurns));
+        // All four slots are taken, so this one waits.
+        const nested = yield* subagents.start(
+          { task: "Nested" },
+          parent(fixture, outerTurn.sessionId),
+        );
+        yield* Effect.yieldNow;
+        yield* subagentLifetime.abort("parent", outer.handleId);
+        for (const { gate } of others) yield* Deferred.succeed(gate, undefined);
+
+        const waited = yield* subagents
+          .wait(outerTurn.sessionId, nested.handleId)
+          .pipe(Effect.timeoutOption("2 seconds"));
+        assert.ok(Option.isSome(waited), "The nested worker never got a result");
+        assert.equal(
+          Schema.decodeUnknownSync(subagentData.SubagentResult)(waited.value).status,
+          "aborted",
+        );
+        assert.equal(yield* Queue.size(fixture.childTurns), 0);
+
+        yield* subagentInputs.prompt(
+          outerTurn.sessionId,
+          nested.handleId,
+          "Go on",
+          "follow-up",
+          true,
+          undefined,
+          undefined,
+          undefined,
+          "assistant",
+        );
+        const turns = yield* Effect.forEach([1, 2], () => Queue.take(fixture.childTurns));
+        assert.deepEqual(
+          turns.map(({ text }) => parseCrossSessionMessage(text)?.text),
+          ["Nested", "Go on"],
+        );
+        for (const { gate } of turns) yield* Deferred.succeed(gate, undefined);
+      }).pipe(Effect.provide(fixture.layer));
+    }).pipe(TestClock.withLive),
   );
 
   it.effect.each(["notified", "notifying"] as const)(

@@ -39,6 +39,17 @@ const stopsAlone = (handle: SubagentHandleState) =>
     Effect.orElseSucceed(() => false),
   ) ?? Effect.succeed(true);
 
+/** Ends a worker that waits for its turn. Its fiber can be interrupted before its supervisor
+ * begins, so the handle is completed independently, without waiting for the parent's
+ * notification turn. */
+const settleUnstarted = Effect.fn("Subagents.settleUnstarted")(function* (
+  handleId: SubagentHandleId,
+) {
+  const { fibers } = yield* SubagentCoordinator;
+  yield* FiberMap.remove(fibers, handleId);
+  yield* FiberMap.run(fibers, handleId, failHandle(handleId, Cause.interrupt()));
+});
+
 const abortDirectChildren = Effect.fn("Subagents.abortDirectChildren")(function* (
   parentSessionId: string,
 ) {
@@ -59,9 +70,9 @@ const abortDirectChildren = Effect.fn("Subagents.abortDirectChildren")(function*
         streaming: false,
       })).pipe(
         Effect.andThen(
-          child.runtimeHandle
-            ? child.runtimeHandle.abort().pipe(asError("abort"), Effect.asVoid)
-            : FiberMap.remove(coordinator.fibers, child.handleId),
+          child.status === "queued" || !child.runtimeHandle
+            ? settleUnstarted(child.handleId)
+            : child.runtimeHandle.abort().pipe(asError("abort"), Effect.asVoid),
         ),
       ),
     { concurrency: "unbounded", discard: true },
@@ -93,7 +104,6 @@ export const abort = Effect.fn("Subagents.abort")(function* (
   // Ask before anything below marks this worker or its children as stopped.
   if (handle.status === "running" && handle.runtimeHandle?.checkStop)
     yield* handle.runtimeHandle.checkStop(confirmSharedRun).pipe(asError("abort"));
-  const coordinator = yield* SubagentCoordinator;
   if (handle.privateSessionId) yield* abortDirectChildren(handle.privateSessionId);
   yield* mutateHandle(handle.handleId, (current) => ({
     ...current,
@@ -104,16 +114,8 @@ export const abort = Effect.fn("Subagents.abort")(function* (
       : null),
   }));
   yield* checkpoint(handle.handleId);
-  if (handle.status === "queued" || !handle.runtimeHandle) {
-    yield* FiberMap.remove(coordinator.fibers, handle.handleId);
-    // A queued fiber can be interrupted before its supervisor begins. Complete
-    // the handle independently, without waiting for the parent's notification turn.
-    yield* FiberMap.run(
-      coordinator.fibers,
-      handle.handleId,
-      failHandle(handle.handleId, Cause.interrupt()),
-    );
-  } else yield* handle.runtimeHandle.abort(undefined, confirmSharedRun).pipe(asError("abort"));
+  if (handle.status === "queued" || !handle.runtimeHandle) yield* settleUnstarted(handle.handleId);
+  else yield* handle.runtimeHandle.abort(undefined, confirmSharedRun).pipe(asError("abort"));
 });
 
 const releaseHandle = Effect.fn("Subagents.releaseHandle")(function* (
