@@ -109,12 +109,13 @@ describe("where exchanges start", () => {
 
   it("is a shown result only if no question of the user leads to it", () => {
     const result = answer("result");
+    const refused = tool("show", { command: "messages.show-result", state: "error" });
     expect(
       starts([report, answer("checking"), show, tool("read"), result, answer("more")]),
     ).toEqual(["result"]);
     const chart = tool("chart", { artifactId: "chart" });
     expect(starts([report, show, chart, result])).toEqual(["chart"]);
-    expect(starts([report, tool("show", { ...show, state: "error" }), result])).toEqual([]);
+    expect(starts([report, refused, result])).toEqual([]);
     expect(starts([text("question"), show, result])).toEqual(["question"]);
     // The report came while the agent worked on the question.
     expect(starts([text("question"), tool("read"), report, show, result])).toEqual([
