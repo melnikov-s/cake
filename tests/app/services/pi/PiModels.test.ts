@@ -18,6 +18,7 @@ import {
   makeSessionlessRuntimeCache,
   projectModelCatalog,
 } from "../../../../src/services/pi/live/PiModelsLive";
+import { piSdkError } from "../../../../src/services/pi/PiSdkError";
 
 const model = (overrides: Partial<PiModel> = {}): PiModel => ({
   provider: "openai-codex",
@@ -575,7 +576,7 @@ describe("PiModels", () => {
 
   it.effect("reports catalog loading failures", () => {
     const layer = makePiModelsLayer({
-      loadCatalog: () => Effect.fail(new Error("catalog unavailable")),
+      loadCatalog: () => Effect.fail(piSdkError("loadCatalog")("catalog unavailable")),
       loadNonChatCatalog: () => Effect.succeed([]),
       refreshCatalog: () => Effect.void,
       login: () => Effect.void,
@@ -794,7 +795,7 @@ describe("PiModels", () => {
       refreshCatalog: () => Effect.void,
       login: () => Effect.void,
       logout: () => Effect.void,
-      complete: () => Effect.fail(new Error("provider failed")),
+      complete: () => Effect.fail(piSdkError("complete")("provider failed")),
     });
     return Effect.gen(function* () {
       const error = yield* Effect.flip(

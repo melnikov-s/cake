@@ -50,10 +50,7 @@ const registryFor = (
   );
 };
 const invoke = (registry: CakeOperationRegistry, command: string, input: JsonObject) =>
-  Effect.tryPromise({
-    try: () => registry.invoke({ command, input }, execution),
-    catch: (error) => error,
-  }).pipe(
+  Effect.tryPromise(() => registry.invoke({ command, input }, execution)).pipe(
     Effect.map((receipt) => ({
       ...receipt,
       details: Schema.decodeUnknownSync(

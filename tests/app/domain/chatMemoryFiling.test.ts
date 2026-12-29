@@ -31,6 +31,7 @@ import {
   topicNamed,
   withPermanentChats,
 } from "../helpers/permanentChatFixture";
+import { SessionRuntimeError } from "../../../src/services/integrations/CakeSessionRuntimes";
 
 const during = (scope: ChatScope, ...turnIds: string[]): filing.FilingContext => ({
   scope,
@@ -50,6 +51,11 @@ const failure = <A, E extends { readonly message: string }, R>(effect: Effect.Ef
     Effect.flip,
     Effect.map((error) => error.message),
   );
+
+const runtimeClosed = new SessionRuntimeError({
+  operation: "executing-turns",
+  message: "Runtime closed",
+});
 
 describe("filing messages", () => {
   it.effect("files the current message under a to-do, an existing topic or a new one", () =>
@@ -204,7 +210,7 @@ describe("filing messages", () => {
         expect(
           yield* failure(
             filing.setSubject(
-              { scope: chat, executingTurnIds: () => Effect.fail(new Error("Runtime closed")) },
+              { scope: chat, executingTurnIds: () => Effect.fail(runtimeClosed) },
               { newTopic: "Report" },
             ),
           ),
@@ -323,7 +329,7 @@ describe("filing the message that started work", () => {
         expect(yield* filing.fileWork(context, unlinked)).toBeNull();
         expect(
           yield* filing.fileWork(
-            { scope: chat, executingTurnIds: () => Effect.fail(new Error("Runtime closed")) },
+            { scope: chat, executingTurnIds: () => Effect.fail(runtimeClosed) },
             { command: "sessions.fork", input, result: {} },
           ),
         ).toEqual({ id: todo.id, title: "Fix toolbar", isNew: false });

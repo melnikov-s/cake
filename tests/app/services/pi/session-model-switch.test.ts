@@ -3,7 +3,10 @@ import { Deferred, Effect, Fiber, Layer, Queue, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect } from "vitest";
 import { makeCakeSessionRuntimesLayer } from "../../../../src/services/pi/CakeSessionRuntimes";
-import { CakeSessionRuntimes } from "../../../../src/services/integrations/CakeSessionRuntimes";
+import {
+  CakeSessionRuntimes,
+  SessionRuntimeError,
+} from "../../../../src/services/integrations/CakeSessionRuntimes";
 import {
   fakeRuntime,
   makeRuntimeRecoveryStorageTestLayer,
@@ -245,7 +248,10 @@ describe("session model handoff", () => {
       yield* Effect.gen(function* () {
         const handle = yield* (yield* CakeSessionRuntimes).acquire({
           ...options(),
-          admitTurn: () => Effect.fail(new Error("Continue admission failed")),
+          admitTurn: () =>
+            Effect.fail(
+              new SessionRuntimeError({ operation: "admit", message: "Continue admission failed" }),
+            ),
         });
         expect(yield* handle.switchModel(configuration)).toMatchObject({
           status: "failed",

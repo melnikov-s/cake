@@ -14,6 +14,7 @@ import { makeRuntimeRecoveryStorageTestLayer, fakeRuntime } from "../helpers/piR
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
 import { fakePiModels } from "../../helpers/fakes/piModels";
 import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveStorage";
+import { piSdkError } from "../../../src/services/pi/PiSdkError";
 
 it.effect.each([
   { open: false, launchFails: false, rendererUnavailable: false },
@@ -42,7 +43,7 @@ it.effect.each([
     makeCakeSessionRuntimesLayer({
       createRuntime: (options) =>
         scenario.launchFails
-          ? Effect.fail(new Error("Cannot acquire child runtime"))
+          ? Effect.fail(piSdkError("createRuntime")("Cannot acquire child runtime"))
           : Effect.succeed({
               ...fakeRuntime(options, () => undefined),
               sessionId: options.sessionId ?? "unexpected-session",

@@ -544,7 +544,11 @@ export const makeSessionArchiveStorageLive = (
       const setResolvedUnlocked = Effect.fn("SessionArchiveStorage.setResolvedUnlocked")(
         function* (sessionId: string, location: SessionArchiveLocation, resolved: boolean) {
           if (!(yield* existsAt(sessionId, location)))
-            return yield* Effect.fail(new Error(`Cake could not find session ${sessionId}`));
+            return yield* archiveError(
+              resolved ? "resolve" : "restore",
+              sessionId,
+              `Cake could not find session ${sessionId}`,
+            );
           return yield* setResolution(sessionId, location, resolved);
         },
         (effect, sessionId, _location, resolved) =>
@@ -567,10 +571,10 @@ export const makeSessionArchiveStorageLive = (
             (binding ? !matchesLocation(binding, location) : !source) ||
             (operation === "deleteResolved" && !(yield* readResolvedIds(location)).has(sessionId))
           )
-            return yield* Effect.fail(
-              new Error(
-                `Cake could not find ${operation === "deleteResolved" ? "resolved " : ""}session ${sessionId}`,
-              ),
+            return yield* archiveError(
+              operation,
+              sessionId,
+              `Cake could not find ${operation === "deleteResolved" ? "resolved " : ""}session ${sessionId}`,
             );
           if (source) yield* fileSystem.remove(source);
           else if (Option.isSome(bindings)) {

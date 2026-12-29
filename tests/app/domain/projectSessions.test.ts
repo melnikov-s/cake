@@ -184,6 +184,7 @@ import { fakePiModels } from "../../helpers/fakes/piModels";
 import { fakeProjectAccess } from "../../helpers/fakes/projectAccess";
 import { fakeRendererRequestCoordinator } from "../../helpers/fakes/rendererRequestCoordinator";
 import { fakeTaskInputStorage } from "../../helpers/fakes/taskInputStorage";
+import { piSdkError, type PiSdkError } from "../../../src/services/pi/PiSdkError";
 
 const snapshot: ConversationSnapshot = {
   workspacePath: "/project",
@@ -329,11 +330,11 @@ const makeLayer = (
     onCatalog?(workingDirectory: string): void;
     onSessionIds?(): void;
     onCatalogChange?(change: SessionCatalogChange): void;
-    sessionIds?(workingDirectory: string): Stream.Stream<string, unknown>;
+    sessionIds?(workingDirectory: string): ReturnType<CakeSessionRuntimesAdapter["sessionIds"]>;
     catalog?(
       workingDirectory: string,
       excludedSessionIds?: ReadonlyArray<string>,
-    ): Stream.Stream<PiSessionSummary, unknown>;
+    ): ReturnType<CakeSessionRuntimesAdapter["catalog"]>;
     catalogEntry?: CakeSessionRuntimesAdapter["catalogEntry"];
     locate?: SessionArchiveStorage["Service"]["locate"];
     resolvedCatalog?(
@@ -1174,31 +1175,32 @@ describe("Project Sessions domain", () => {
                     createdAt: 1,
                   })
                 : Effect.fail(new SessionBindingError({ operation: "get", message: "damaged" })),
-          }),
-        ),
-        Effect.provide(
-          makeLayer(
-            {
-              ...defaultApplicationState(),
-              projects: [
+          }).pipe(
+            Layer.provideMerge(
+              makeLayer(
                 {
-                  path: "/project",
-                  name: "Project",
-                  addedAt: "2026-01-01",
-                  lastOpenedAt: "2026-01-01",
+                  ...defaultApplicationState(),
+                  projects: [
+                    {
+                      path: "/project",
+                      name: "Project",
+                      addedAt: "2026-01-01",
+                      lastOpenedAt: "2026-01-01",
+                    },
+                  ],
+                  unreadSessionIds: ["failed"],
                 },
-              ],
-              unreadSessionIds: ["failed"],
-            },
-            {
-              sessionIds: () => Stream.make("failed", "idle", "archived"),
-              initialResolvedSessionIds: ["archived"],
-              onSessionIds: () => {
-                membershipReads++;
-              },
-              onCatalog: catalogRead,
-              catalogEntry: titleRead,
-            },
+                {
+                  sessionIds: () => Stream.make("failed", "idle", "archived"),
+                  initialResolvedSessionIds: ["archived"],
+                  onSessionIds: () => {
+                    membershipReads++;
+                  },
+                  onCatalog: catalogRead,
+                  catalogEntry: titleRead,
+                },
+              ),
+            ),
           ),
         ),
       );
@@ -6993,14 +6995,15 @@ describe("Project Sessions domain", () => {
                   Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(gate))),
                 );
               },
-            }),
-          ),
-          Effect.provide(
-            Logger.layer([
-              Logger.make((entry) => {
-                logs.push(entry.message);
-              }),
-            ]),
+            }).pipe(
+              Layer.provideMerge(
+                Logger.layer([
+                  Logger.make((entry) => {
+                    logs.push(entry.message);
+                  }),
+                ]),
+              ),
+            ),
           ),
         );
       }),
@@ -7031,14 +7034,15 @@ describe("Project Sessions domain", () => {
             onForkTitle: () => {
               forks += 1;
             },
-          }),
-        ),
-        Effect.provide(
-          Logger.layer([
-            Logger.make((entry) => {
-              logs.push(entry.message);
-            }),
-          ]),
+          }).pipe(
+            Layer.provideMerge(
+              Logger.layer([
+                Logger.make((entry) => {
+                  logs.push(entry.message);
+                }),
+              ]),
+            ),
+          ),
         ),
       );
     });
@@ -7082,14 +7086,15 @@ describe("Project Sessions domain", () => {
                   starts += 1;
                 });
               },
-            }),
-          ),
-          Effect.provide(
-            Logger.layer([
-              Logger.make((entry) => {
-                logs.push(entry.message);
-              }),
-            ]),
+            }).pipe(
+              Layer.provideMerge(
+                Logger.layer([
+                  Logger.make((entry) => {
+                    logs.push(entry.message);
+                  }),
+                ]),
+              ),
+            ),
           ),
         );
       },
@@ -9353,7 +9358,7 @@ describe("Project Sessions domain", () => {
     "reports initialization failure after preview and supports a fresh observation retry",
     () =>
       Effect.gen(function* () {
-        const initialize = yield* Deferred.make<void, Error>();
+        const initialize = yield* Deferred.make<void, PiSdkError>();
         const received = yield* Queue.unbounded<ConversationUpdate>();
         let attempts = 0;
         yield* Effect.gen(function* () {
@@ -9366,7 +9371,10 @@ describe("Project Sessions domain", () => {
             Effect.forkChild,
           );
           assert.equal((yield* Queue.take(received))._tag, "Preview");
-          yield* Deferred.fail(initialize, new Error("Extension initialization failed"));
+          yield* Deferred.fail(
+            initialize,
+            piSdkError("createRuntime")("Extension initialization failed"),
+          );
           const failed = yield* Fiber.join(observation);
           assert.equal(failed._tag, "Failure");
           if (failed._tag === "Failure")
@@ -9594,7 +9602,9 @@ describe("Project Sessions domain", () => {
                       (operation) => operations.push(operation),
                     );
                   })
-                : Effect.fail(new Error("Selected model anthropic/retired is unavailable.")),
+                : Effect.fail(
+                    piSdkError("createRuntime")("Selected model anthropic/retired is unavailable."),
+                  ),
           }),
         ),
       );

@@ -166,7 +166,7 @@ export const makeVsCodeServerLive = (
               return value === undefined ? Effect.fail(undefined) : Effect.succeed(value);
             }).pipe(
               Effect.retry(Schedule.spaced(interval).pipe(Schedule.upTo({ duration: timeout }))),
-              Effect.mapError(() => new Error(failure)),
+              Effect.mapError(() => vscodeError("poll", failure)),
             ),
             signal ? { signal } : undefined,
           ),

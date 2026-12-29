@@ -14,6 +14,7 @@ import {
   discoverPiAgentPromptResources,
   discoverPiAgentResources,
 } from "../../../../src/services/pi/live/PiAgentResourcesLive";
+import { piSdkError } from "../../../../src/services/pi/PiSdkError";
 
 const context = {
   workingDirectory: "/project",
@@ -77,8 +78,9 @@ describe("PiAgentResources", () => {
   it.effect("reports typed adapter and projection failures", () =>
     Effect.gen(function* () {
       const failed = makePiAgentResourcesLayer({
-        load: () => Effect.fail(new Error("resource discovery failed")),
-        loadPromptResources: () => Effect.fail(new Error("prompt discovery failed")),
+        load: () => Effect.fail(piSdkError("load")("resource discovery failed")),
+        loadPromptResources: () =>
+          Effect.fail(piSdkError("loadPromptResources")("prompt discovery failed")),
       });
       const failure = yield* Effect.gen(function* () {
         return yield* Effect.flip((yield* PiAgentResources).reload(context));

@@ -15,6 +15,7 @@ import {
 } from "../helpers/piRuntimeFixture";
 import { fakeClientEvents } from "../../helpers/fakes/clientEvents";
 import { fakeRendererRequestCoordinator } from "../../helpers/fakes/rendererRequestCoordinator";
+import { piSdkError } from "../../../src/services/pi/PiSdkError";
 
 const projectedModel = (authenticated: boolean) => ({
   provider: "example",
@@ -83,7 +84,7 @@ describe("provider auth across acquired Pi sessions", () => {
                     if (!secret) throw new Error("Cancelled");
                     credentials.value = secret;
                   },
-                  catch: (cause) => cause,
+                  catch: piSdkError("login"),
                 }),
               logout: () =>
                 Effect.sync(() => {

@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Schema, SchemaIssue, Stream } from "effect";
+import { type Cause, Context, Effect, Layer, Schema, SchemaIssue, Stream } from "effect";
 import type {
   AuthenticationInteraction as PiProviderAuthInteraction,
   ModelSelection as NativeSelection,
@@ -22,6 +22,7 @@ import {
   type PiModelResolutionError,
 } from "../../contracts/pi/model-data";
 
+import type { PiSdkError } from "./PiSdkError";
 import type {
   ProviderRequestObservation,
   ProviderUsageObservation,
@@ -39,22 +40,25 @@ type ModelDefaults = () => Effect.Effect<NativeSelection | undefined>;
 
 export interface PiModelsAdapter {
   readonly defaults?: ModelDefaults;
-  readonly loadCatalog: () => Effect.Effect<unknown, unknown>;
-  readonly loadNonChatCatalog: () => Effect.Effect<unknown, unknown>;
-  readonly refreshCatalog: () => Effect.Effect<void, unknown>;
-  readonly refreshStaleCatalog?: (providers?: readonly string[]) => Effect.Effect<void, unknown>;
+  readonly loadCatalog: () => Effect.Effect<unknown, PiSdkError>;
+  readonly loadNonChatCatalog: () => Effect.Effect<unknown, PiSdkError>;
+  readonly refreshCatalog: () => Effect.Effect<void, PiSdkError>;
+  readonly refreshStaleCatalog?: (
+    providers?: readonly string[],
+  ) => Effect.Effect<void, PiSdkError | Cause.TimeoutError>;
   readonly catalogChanges?: () => Stream.Stream<void>;
   readonly login: (
     provider: string,
     authType: "api_key" | "oauth",
     interaction: PiProviderAuthInteraction,
-  ) => Effect.Effect<void, unknown>;
-  readonly logout: (provider: string) => Effect.Effect<void, unknown>;
+  ) => Effect.Effect<void, PiSdkError>;
+  /** Refuses with its own error when Cake does not manage the credential. */
+  readonly logout: (provider: string) => Effect.Effect<void, PiSdkError | PiProviderAuthError>;
   readonly complete: (
     input: BoundedCompletionInputValue,
     observeRequest?: ProviderRequestObservation,
     observeUsage?: ProviderUsageObservation,
-  ) => Effect.Effect<string, unknown>;
+  ) => Effect.Effect<string, PiSdkError | PiModelCompletionError>;
 }
 
 export class PiModels extends Context.Service<
@@ -92,16 +96,13 @@ export class PiModels extends Context.Service<
   }
 >()("cake/services/pi/PiModels") {}
 
-const messageOf = (cause: unknown): string =>
-  cause instanceof Error ? cause.message : String(cause);
-
 export const makePiModels = (adapter: PiModelsAdapter): PiModels["Service"] => {
   const list = Effect.fn("PiModels.list")(function* () {
     const catalog = yield* adapter
       .loadCatalog()
       .pipe(
         Effect.mapError(
-          (cause) => new PiModelCatalogError({ operation: "load", message: messageOf(cause) }),
+          (cause) => new PiModelCatalogError({ operation: "load", message: cause.message }),
         ),
       );
     return yield* Schema.decodeUnknownEffect(Schema.Array(PiModel))(catalog).pipe(
@@ -116,7 +117,7 @@ export const makePiModels = (adapter: PiModelsAdapter): PiModels["Service"] => {
       .loadNonChatCatalog()
       .pipe(
         Effect.mapError(
-          (cause) => new PiModelCatalogError({ operation: "load", message: messageOf(cause) }),
+          (cause) => new PiModelCatalogError({ operation: "load", message: cause.message }),
         ),
       );
     return yield* Schema.decodeUnknownEffect(Schema.Array(PiNonChatModel))(catalog).pipe(
@@ -127,8 +128,8 @@ export const makePiModels = (adapter: PiModelsAdapter): PiModels["Service"] => {
   });
 
   const refreshError = Effect.mapError(
-    (cause: unknown) =>
-      new PiModelCatalogError({ operation: "refresh", message: messageOf(cause) }),
+    (cause: PiSdkError | Cause.TimeoutError) =>
+      new PiModelCatalogError({ operation: "refresh", message: cause.message }),
   );
   const refreshCatalog = Effect.fn("PiModels.refreshCatalog")(() =>
     adapter.refreshCatalog().pipe(refreshError),
@@ -146,23 +147,22 @@ export const makePiModels = (adapter: PiModelsAdapter): PiModels["Service"] => {
             new PiProviderAuthError({
               operation: "login",
               provider,
-              message: messageOf(cause),
+              message: cause.message,
             }),
         ),
       ),
   );
 
   const logout = Effect.fn("PiModels.logout")((provider: string) =>
-    adapter.logout(provider).pipe(
-      Effect.mapError(
-        (cause) =>
-          new PiProviderAuthError({
-            operation: "logout",
-            provider,
-            message: messageOf(cause),
-          }),
+    adapter
+      .logout(provider)
+      .pipe(
+        Effect.catchTag(
+          "PiSdkError",
+          (cause) =>
+            new PiProviderAuthError({ operation: "logout", provider, message: cause.message }),
+        ),
       ),
-    ),
   );
 
   const resolve = Effect.fn("PiModels.resolve")(function* (
@@ -241,27 +241,26 @@ export const makePiModels = (adapter: PiModelsAdapter): PiModels["Service"] => {
       ),
     );
     yield* resolve(decoded.selection);
-    const completion = adapter.complete(decoded, observeRequest, observeUsage).pipe(
-      Effect.mapError((cause) =>
-        cause instanceof PiModelCompletionError
-          ? cause
-          : new PiModelCompletionError({
-              message: messageOf(cause),
-              category: "completion-failed",
-            }),
-      ),
-    );
+    const completion = adapter
+      .complete(decoded, observeRequest, observeUsage)
+      .pipe(
+        Effect.catchTag(
+          "PiSdkError",
+          (cause) =>
+            new PiModelCompletionError({ message: cause.message, category: "completion-failed" }),
+        ),
+      );
     const text = yield* decoded.timeoutMs === undefined
       ? completion
       : completion.pipe(
           Effect.timeout(decoded.timeoutMs),
-          Effect.mapError((cause) =>
-            cause instanceof PiModelCompletionError
-              ? cause
-              : new PiModelCompletionError({
-                  message: "Bounded model completion timed out",
-                  category: "transient",
-                }),
+          Effect.catchTag(
+            "TimeoutError",
+            () =>
+              new PiModelCompletionError({
+                message: "Bounded model completion timed out",
+                category: "transient",
+              }),
           ),
         );
     if (decoded.chat && text.length > decoded.maximumOutputCharacters)

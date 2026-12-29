@@ -94,6 +94,7 @@ import { fakeProjectAccess } from "../../helpers/fakes/projectAccess";
 import { fakeRendererRequestCoordinator } from "../../helpers/fakes/rendererRequestCoordinator";
 import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveStorage";
 import { fakeTaskInputStorage } from "../../helpers/fakes/taskInputStorage";
+import { piSdkError } from "../../../src/services/pi/PiSdkError";
 
 const runUpdatePass = Effect.flatMap(updateBatches.makePass(), (pass) => pass());
 
@@ -211,7 +212,7 @@ const fixture = Effect.fn("SpawnedReportingTest.fixture")(function* (
       changelog: () => Effect.succeed(""),
       createRuntime: (options) =>
         failStartup && options.sessionId !== CAKE_CHAT_SESSION_ID && options.sessionId !== parentId
-          ? Effect.fail(new Error("Provider unavailable during session startup"))
+          ? Effect.fail(piSdkError("createRuntime")("Provider unavailable during session startup"))
           : Effect.sync(() => {
               materialized.add(options.sessionId ?? "unexpected");
               runtimeOptionsById.set(options.sessionId ?? "unexpected", options);

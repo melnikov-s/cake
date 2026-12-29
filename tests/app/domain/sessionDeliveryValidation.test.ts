@@ -216,11 +216,10 @@ for (const destination of ["family", "coordinator"] as const) {
           assert.ok(send);
           const filesBefore = new Map(f.files);
           if (ingress === "runtime") {
-            const error = yield* Effect.tryPromise({
-              try: () => send("sessions.reply", input, new AbortController().signal),
-              catch: (cause) => cause,
-            }).pipe(Effect.flip);
-            assert.match(String(error), errorMessage);
+            const error = yield* Effect.tryPromise(() =>
+              send("sessions.reply", input, new AbortController().signal),
+            ).pipe(Effect.flip);
+            assert.match(String(error.cause), errorMessage);
           } else {
             const error =
               destination === "family"

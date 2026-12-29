@@ -29,6 +29,7 @@ import {
   type SessionFileSnapshot,
   streamSessionFileIds,
   streamSessionFiles,
+  type SessionFilesError,
   workingDirectorySessionPath,
 } from "../../storage/session-files";
 
@@ -133,7 +134,7 @@ export function streamWorkspaceSessionIds(
   cwd: string,
   sessionDir: string,
   options: StreamWorkspaceSessionsOptions = {},
-): Stream.Stream<string, unknown> {
+): Stream.Stream<string, SessionFilesError> {
   const excluded = new Set(options.excludedSessionIds);
   return streamSessionFileIds({
     workingDirectory: cwd,
@@ -147,7 +148,7 @@ export function streamWorkspaceSessions(
   cwd: string,
   sessionDir: string,
   options: StreamWorkspaceSessionsOptions = {},
-): Stream.Stream<PiSessionSummary, unknown> {
+): Stream.Stream<PiSessionSummary, SessionFilesError> {
   return streamSessionFiles({
     workingDirectory: cwd,
     root: sessionDir,

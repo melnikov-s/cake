@@ -239,7 +239,7 @@ const atEachStep = Effect.fnUntraced(function* <E>(
         "Only the files that the catalog names are left",
       );
     }).pipe(
-      Effect.mapError((cause) => new Error(where, { cause })),
+      Effect.orDie,
       Effect.catchDefect((cause) => Effect.die(new Error(where, { cause }))),
     );
     if (!failed) return at - 1;

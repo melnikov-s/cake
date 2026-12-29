@@ -1,7 +1,7 @@
 import type { Dirent } from "node:fs";
 import { lstat, opendir, readdir, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { Effect, Stream } from "effect";
+import { Effect, Schema, Stream } from "effect";
 import {
   piProjectSessionDirectory,
   piSessionDirectoryRouter,
@@ -132,18 +132,31 @@ async function* readDirectoryMetadata(
   for (const metadata of await metadataBatch(batch)) if (metadata) yield metadata;
 }
 
+/** Cake could not list a session directory, or tell whose sessions a shared one holds. */
+export class SessionFilesError extends Schema.TaggedError<SessionFilesError>()(
+  "SessionFilesError",
+  { directory: Schema.optionalKey(Schema.String), message: Schema.String, cause: Schema.Defect() },
+) {}
+
+export const sessionFilesError = (directory?: string) => (cause: unknown) =>
+  new SessionFilesError({
+    ...(directory === undefined ? null : { directory }),
+    message: cause instanceof Error ? cause.message : String(cause),
+    cause,
+  });
+
 /** Shared directories need one SDK pass, never one synchronous lookup per filename. */
 function filterWorkingDirectory<A>(
-  source: Stream.Stream<A, unknown>,
+  source: Stream.Stream<A, SessionFilesError>,
   directory: string,
   cwd: string | undefined,
   sessionId: (item: A) => string,
-): Stream.Stream<A, unknown> {
+): Stream.Stream<A, SessionFilesError> {
   if (cwd === undefined) return source;
   return Stream.unwrap(
     Effect.tryPromise({
       try: (signal) => piSessionIdsForWorkingDirectory(cwd, directory, signal),
-      catch: (cause) => cause,
+      catch: sessionFilesError(directory),
     }).pipe(Effect.map((ids) => source.pipe(Stream.filter((item) => ids.has(sessionId(item)))))),
   );
 }
@@ -153,10 +166,10 @@ export function streamSessionFileIds(input: {
   readonly workingDirectory: string;
   readonly root: string;
   readonly direct?: boolean;
-}): Stream.Stream<string, unknown> {
+}): Stream.Stream<string, SessionFilesError> {
   const { directory, shared } = sessionRouting(input);
   return filterWorkingDirectory(
-    Stream.fromAsyncIterable(readDirectorySessionIds(directory), (cause) => cause),
+    Stream.fromAsyncIterable(readDirectorySessionIds(directory), sessionFilesError(directory)),
     directory,
     shared ? input.workingDirectory : undefined,
     (id) => id,
@@ -281,12 +294,12 @@ export function streamSessionFiles(input: {
   readonly root: string;
   readonly direct?: boolean;
   readonly excludedSessionIds?: ReadonlyArray<string>;
-}): Stream.Stream<SessionFileMetadata, unknown> {
+}): Stream.Stream<SessionFileMetadata, SessionFilesError> {
   const { directory, shared } = sessionRouting(input);
   return filterWorkingDirectory(
     Stream.fromAsyncIterable(
       readDirectoryMetadata(directory, new Set(input.excludedSessionIds)),
-      (cause) => cause,
+      sessionFilesError(directory),
     ),
     directory,
     shared ? input.workingDirectory : undefined,

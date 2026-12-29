@@ -323,11 +323,7 @@ async function fixture(
                 refreshStaleCatalog: () => Effect.void,
                 catalogChanges: () => Stream.empty,
                 login: () => Effect.die("Interactive login must stay renderer-owned"),
-                logout: (provider) =>
-                  Effect.tryPromise({
-                    try: (signal) => logout({ provider }, { signal }),
-                    catch: () => new Error("logout failed"),
-                  }).pipe(Effect.orDie),
+                logout: (provider) => Effect.promise((signal) => logout({ provider }, { signal })),
                 resolve: (selection) => Effect.succeed(selection),
                 complete: () => Effect.die("Unexpected completion"),
               }),
@@ -348,15 +344,10 @@ async function fixture(
                 directory: packageSnapshot.directory,
                 list: () => Effect.succeed(packageSnapshot),
                 install: (specifier) =>
-                  Effect.tryPromise({
-                    try: (signal) => widgetInstall({ specifier, userApproved: true }, { signal }),
-                    catch: () => new Error("install failed"),
-                  }).pipe(Effect.orDie),
-                remove: (name) =>
-                  Effect.tryPromise({
-                    try: (signal) => widgetRemove({ name }, { signal }),
-                    catch: () => new Error("remove failed"),
-                  }).pipe(Effect.orDie),
+                  Effect.promise((signal) =>
+                    widgetInstall({ specifier, userApproved: true }, { signal }),
+                  ),
+                remove: (name) => Effect.promise((signal) => widgetRemove({ name }, { signal })),
               }),
             ),
           ),

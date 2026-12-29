@@ -1,7 +1,7 @@
 import { SessionManager, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { dirname, resolve } from "node:path";
 
-import { Effect, type FileSystem, type Path } from "effect";
+import { Effect, type FileSystem, type Path, Schema } from "effect";
 import {
   type ReviewSessionProjection,
   type ReviewThreadRecord,
@@ -323,6 +323,20 @@ export type DiscussionParentContext =
   | { readonly _tag: "PiSession"; readonly context: ReviewParentContext }
   | { readonly _tag: "Projected"; readonly transcript: ProjectedParentTranscript };
 
+/** Why a Discussion Session has no copy of its parent's transcript. */
+class ParentContextError extends Schema.TaggedError<ParentContextError>()("ParentContextError", {
+  reason: Schema.Literals(["no-parent-session", "unreadable", "not-saved"]),
+  message: Schema.String,
+  cause: Schema.optionalKey(Schema.Defect()),
+}) {}
+
+const parentContextError = (reason: ParentContextError["reason"], cause: unknown) =>
+  new ParentContextError({
+    reason,
+    message: cause instanceof Error ? cause.message : String(cause),
+    cause,
+  });
+
 /** Writes one bounded, regenerated parent projection to a Cake-owned derived-context path. */
 export const writeDiscussionParentContext = Effect.fn("PiSidecar.writeDiscussionParentContext")(
   function* (
@@ -358,11 +372,14 @@ export const writeDiscussionParentContext = Effect.fn("PiSidecar.writeDiscussion
                   parent.getBranch(parentContext.leafId),
                 );
               },
-              catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+              catch: (cause) => parentContextError("unreadable", cause),
             })
-          : yield* Effect.fail(new Error("The parent session is unavailable for this discussion"));
+          : yield* new ParentContextError({
+              reason: "no-parent-session",
+              message: "The parent session is unavailable for this discussion",
+            });
     yield* atomicWriteFile(fileSystem, path, options.target, projection, (_stage, cause) =>
-      cause instanceof Error ? cause : new Error(String(cause)),
+      parentContextError("not-saved", cause),
     );
     yield* fileSystem.chmod(options.target, 0o400);
     return options.target;

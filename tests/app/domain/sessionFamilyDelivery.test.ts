@@ -40,6 +40,7 @@ import { fakeApplicationState } from "../../helpers/fakes/applicationState";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
 import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveStorage";
+import { piSdkError } from "../../../src/services/pi/PiSdkError";
 
 const location = {
   projectPath: "/project",
@@ -799,8 +800,9 @@ describe("Session Family outcome delivery", () => {
           inspect: () => Effect.succeed(undefined),
           changelog: () => Effect.succeed(""),
           createRuntime: (runtimeOptions) =>
-            Effect.try(() => {
-              if (unavailable) throw new Error("Parent temporarily unavailable");
+            Effect.gen(function* () {
+              if (unavailable)
+                return yield* piSdkError("createRuntime")("Parent temporarily unavailable");
               return {
                 ...fakeRuntime(runtimeOptions, () => undefined),
                 snapshot: async () => ({

@@ -7,7 +7,7 @@ import { stat } from "node:fs/promises";
 import { type ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai/compat";
 import { isRetryableAssistantError } from "@earendil-works/pi-ai";
-import { PiModelCompletionError } from "../../../contracts/pi/model-data";
+import { PiModelCompletionError, PiProviderAuthError } from "../../../contracts/pi/model-data";
 import type {
   AssistantMessage,
   Context as ModelContext,
@@ -30,6 +30,7 @@ import {
   Stream,
 } from "effect";
 import { makePiModels, PiModels } from "../PiModels";
+import { piSdkError } from "../PiSdkError";
 import type { AuthenticationInteraction as PiProviderAuthInteraction } from "../../../integration-sdk";
 import type {
   ProviderRequestObservation,
@@ -253,7 +254,7 @@ export const makePiModelsLive = (agentDirectory: string) =>
           const revision = yield* readRevision;
           const runtime = yield* Effect.tryPromise({
             try: () => createSessionlessRuntime(agentDirectory),
-            catch: (cause) => cause,
+            catch: piSdkError("createRuntime"),
           });
           loadedRevision = announcedRevision = revision;
           return runtime;
@@ -291,7 +292,7 @@ export const makePiModelsLive = (agentDirectory: string) =>
             if (revision === loadedRevision) return;
             yield* Effect.tryPromise({
               try: (signal) => refreshPiModelRuntime(runtime, { allowNetwork: false, signal }),
-              catch: (cause) => cause,
+              catch: piSdkError("reload"),
             }).pipe(
               Effect.catch((cause) =>
                 Effect.logWarning("Some models could not be reloaded from disk", {
@@ -310,7 +311,7 @@ export const makePiModelsLive = (agentDirectory: string) =>
         yield* loadChangedFiles(runtime);
         return yield* Effect.tryPromise({
           try: (signal) => projectModelCatalog(runtime, getSupportedThinkingLevels, signal),
-          catch: (cause) => cause,
+          catch: piSdkError("loadCatalog"),
         });
       });
       const loadNonChatCatalog = Effect.fn("PiModelsLive.loadNonChatCatalog")(function* () {
@@ -318,7 +319,7 @@ export const makePiModelsLive = (agentDirectory: string) =>
         yield* loadChangedFiles(runtime);
         return yield* Effect.tryPromise({
           try: (signal) => projectNonChatModelCatalog(runtime, signal),
-          catch: (cause) => cause,
+          catch: piSdkError("loadNonChatCatalog"),
         });
       });
       const refreshCatalog = Effect.fn("PiModelsLive.refreshCatalog")(function* () {
@@ -327,7 +328,7 @@ export const makePiModelsLive = (agentDirectory: string) =>
           Effect.tryPromise({
             try: (signal) =>
               refreshPiModelRuntime(runtime, { allowNetwork: true, force: true, signal }),
-            catch: (cause) => cause,
+            catch: piSdkError("refreshCatalog"),
           }),
         ).pipe(
           Effect.onExit((exit) =>
@@ -349,7 +350,7 @@ export const makePiModelsLive = (agentDirectory: string) =>
             // Without `allowNetwork`, Pi decides, so PI_OFFLINE still turns this off.
             try: (signal) =>
               refreshPiModelRuntime(runtime, { signal, ...(providers ? { providers } : null) }),
-            catch: (cause) => cause,
+            catch: piSdkError("refreshStaleCatalog"),
           }).pipe(Effect.timeout(BACKGROUND_REFRESH_TIMEOUT)),
         ).pipe(Effect.ensuring(announceChange()));
       });
@@ -397,7 +398,7 @@ export const makePiModelsLive = (agentDirectory: string) =>
               await authSettings.flush();
             }
           },
-          catch: (cause) => cause,
+          catch: piSdkError("login"),
         });
         // Pi skips providers without credentials, so this one's models may be missing or old.
         yield* refreshStaleCatalog([provider]).pipe(
@@ -419,14 +420,14 @@ export const makePiModelsLive = (agentDirectory: string) =>
           status.source !== "stored" &&
           status.source !== "runtime"
         )
-          return yield* Effect.fail(
-            new Error(
-              `${status.label ?? provider} is managed outside Cake. Remove that credential source and restart Cake to disconnect it.`,
-            ),
-          );
+          return yield* new PiProviderAuthError({
+            operation: "logout",
+            provider,
+            message: `${status.label ?? provider} is managed outside Cake. Remove that credential source and restart Cake to disconnect it.`,
+          });
         return yield* Effect.tryPromise({
           try: (signal) => runtime.logout(provider, { signal }),
-          catch: (cause) => cause,
+          catch: piSdkError("logout"),
         });
       });
       const routeCodex = createCodexFastRouting();
@@ -438,11 +439,10 @@ export const makePiModelsLive = (agentDirectory: string) =>
         const runtime = yield* getRuntime();
         const model = runtime.getModel(input.selection.provider, input.selection.modelId);
         if (!model)
-          return yield* Effect.fail(
-            new Error(
-              `Unknown completion model ${input.selection.provider}/${input.selection.modelId}`,
-            ),
-          );
+          return yield* new PiModelCompletionError({
+            message: `Unknown completion model ${input.selection.provider}/${input.selection.modelId}`,
+            category: "completion-failed",
+          });
         const timestamp = yield* Clock.currentTimeMillis;
         return yield* Effect.tryPromise({
           try: async (signal) => {
@@ -603,7 +603,8 @@ export const makePiModelsLive = (agentDirectory: string) =>
               .flatMap((part) => (part.type === "text" ? [part.text] : []))
               .join("\n");
           },
-          catch: (cause) => cause,
+          catch: (cause) =>
+            cause instanceof PiModelCompletionError ? cause : piSdkError("complete")(cause),
         });
       });
 

@@ -29,6 +29,7 @@ import {
 } from "../app/helpers/piRuntimeFixture";
 import { makeSubagentStorageTestLayer } from "../app/helpers/subagentStorageFixture";
 import { fakeTaskInputStorage } from "../helpers/fakes/taskInputStorage";
+import { piSdkError } from "../../src/services/pi/PiSdkError";
 
 /**
  * A real Pi worker runtime, assembled exactly as `subagents.run` assembles it, against a
@@ -197,7 +198,10 @@ async function setUp(work: (afterTool: boolean) => Reply) {
       changelog: () => Effect.succeed(""),
       createRuntime: (options) =>
         options.auxiliary
-          ? Effect.tryPromise(() => createProjectSessionRuntime(options))
+          ? Effect.tryPromise({
+              try: () => createProjectSessionRuntime(options),
+              catch: piSdkError("createRuntime"),
+            })
           : Effect.succeed({
               ...fakeRuntime(options, () => undefined),
               snapshot: async () => parentSnapshot,

@@ -23,7 +23,10 @@ const register = Effect.fn("LocalMcpServer.register")(function* (endpoint: Local
           const carry = yield* carryOperation;
           const value = yield* Effect.tryPromise({
             try: (signal) => carry(() => endpoint.call(tool.name, input, signal)),
-            catch: (cause) => cause,
+            catch: (cause) =>
+              cause instanceof LocalMcpError
+                ? cause
+                : new LocalMcpError({ code: "operation_failed", message: message(cause) }),
           });
           const content = value.content.map((part) =>
             part.type === "image" ? { ...part, data: Buffer.from(part.data, "base64") } : part,

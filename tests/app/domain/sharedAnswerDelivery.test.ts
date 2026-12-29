@@ -215,7 +215,7 @@ const backend = Effect.fn("SharedAnswerTest.backend")(function* (
       catalogEntry: () => Effect.succeed(undefined),
       inspect: () => Effect.succeed(undefined),
       changelog: () => Effect.succeed(""),
-      createRuntime: () => Effect.fail(new Error("Every session here belongs to an integration")),
+      createRuntime: () => Effect.die("Every session here belongs to an integration"),
     }).pipe(
       Layer.provideMerge(makeRuntimeRecoveryStorageLive(state).pipe(Layer.provide(platform))),
     ),

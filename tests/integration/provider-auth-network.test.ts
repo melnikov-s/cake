@@ -10,6 +10,7 @@ import { ApplicationState } from "../../src/services/storage/ApplicationState";
 import { connectClient } from "./fixtures/network-client";
 import { observeNetworkEvents as observe } from "./fixtures/network-events";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
+import { piSdkError } from "../../src/services/pi/PiSdkError";
 
 const configuration = {
   homeDirectory: "/home/test",
@@ -104,7 +105,7 @@ it.live("disconnecting during device authorization aborts the server's provider 
                 { once: true },
               );
             }),
-          catch: (cause) => cause,
+          catch: piSdkError("login"),
         }).pipe(
           Effect.tap(() =>
             Effect.sync(() => {
@@ -169,7 +170,7 @@ it.live(
               if (!secret) throw new Error("Login cancelled");
               credentials.value = secret;
             },
-            catch: (cause) => cause,
+            catch: piSdkError("login"),
           }),
         logout: () =>
           Effect.sync(() => {

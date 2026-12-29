@@ -1,6 +1,7 @@
 import { DefaultPackageManager } from "@earendil-works/pi-coding-agent";
 import { Effect, Layer } from "effect";
 import { makePiAgentResources, PiAgentResources } from "../PiAgentResources";
+import { piSdkError } from "../PiSdkError";
 import type {
   PiAgentPromptResourcesSnapshot,
   PiAgentResourceContext,
@@ -123,13 +124,13 @@ export const makePiAgentResourcesLive = (agentDirectory: string) =>
       load: Effect.fn("PiAgentResourcesLive.load")((context) =>
         Effect.tryPromise({
           try: (signal) => discoverPiAgentResources(agentDirectory, context, signal),
-          catch: (cause) => cause,
+          catch: piSdkError("load"),
         }),
       ),
       loadPromptResources: Effect.fn("PiAgentResourcesLive.loadPromptResources")((context) =>
         Effect.tryPromise({
           try: (signal) => discoverPiAgentPromptResources(agentDirectory, context, signal),
-          catch: (cause) => cause,
+          catch: piSdkError("loadPromptResources"),
         }),
       ),
     }),

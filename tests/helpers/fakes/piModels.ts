@@ -9,6 +9,7 @@ import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSess
 import { makePiHistory } from "../../../src/services/pi/integration-history";
 import { makePiModels as makeModelApi } from "../../../src/services/pi/integration-models";
 import { makePiModels, PiModels } from "../../../src/services/pi/PiModels";
+import { piSdkError } from "../../../src/services/pi/PiSdkError";
 
 type Service = PiModels["Service"];
 
@@ -18,9 +19,9 @@ const neutralPiModels = (): Service =>
     loadCatalog: () => Effect.succeed([]),
     loadNonChatCatalog: () => Effect.succeed([]),
     refreshCatalog: () => Effect.void,
-    login: (provider) => Effect.fail(new Error(`No fake provider ${provider}`)),
+    login: (provider) => Effect.fail(piSdkError("login")(`No fake provider ${provider}`)),
     logout: () => Effect.void,
-    complete: () => Effect.fail(new Error("No fake provider can complete")),
+    complete: () => Effect.fail(piSdkError("complete")("No fake provider can complete")),
   });
 
 export const piModelRegistry = Layer.effect(

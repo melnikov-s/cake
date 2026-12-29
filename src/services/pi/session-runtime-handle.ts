@@ -48,6 +48,8 @@ import type { SharedRuntime } from "./session-runtime-registry";
 import {
   messageOf,
   sessionError,
+  sessionErrorFrom,
+  sessionErrorValue,
   runtimeOperation,
   cancellableRuntimeOperation,
   stoppedSubagentParent,
@@ -509,7 +511,13 @@ export function createSessionRuntimeHandle(input: {
             );
     };
     const run = Effect.flatMap(carryOperation, (carry) =>
-      Effect.tryPromise({ try: () => carry(startRun), catch: (cause) => cause }),
+      Effect.tryPromise({
+        try: () => carry(startRun),
+        catch: (cause) =>
+          cause instanceof TurnDetachedError || cause instanceof TurnCanceledError
+            ? cause
+            : sessionErrorValue(delivery)(cause),
+      }),
     ).pipe(
       Effect.matchEffect({
         onSuccess: () => settle("complete"),
@@ -518,12 +526,12 @@ export function createSessionRuntimeHandle(input: {
             ? detach(cause.message)
             : (cause instanceof TurnCanceledError
                 ? settle("aborted")
-                : settle("failed", messageOf(cause))
+                : settle("failed", cause.message)
               ).pipe(
                 Effect.andThen(
                   Deferred.fail(
                     finished,
-                    new SessionRuntimeError({ operation: delivery, message: messageOf(cause) }),
+                    new SessionRuntimeError({ operation: delivery, message: cause.message }),
                   ),
                 ),
               ),
@@ -1246,9 +1254,8 @@ export function createSessionRuntimeHandle(input: {
     reviewParentContext: () =>
       Effect.try({
         try: () => shared.runtime.getReviewParentContext?.(),
-        catch: (cause) => cause,
+        catch: sessionErrorFrom("reviewParentContext"),
       }).pipe(
-        sessionError("reviewParentContext"),
         Effect.flatMap((context) =>
           context
             ? Effect.succeed(context)

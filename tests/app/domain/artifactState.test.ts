@@ -394,18 +394,16 @@ describe("artifact mutable state vertical domain/storage slice", () => {
         expect(updated.details).toMatchObject({
           result: { version: 2, value: { title: "Agent edit", kept: true } },
         });
-        const invalid = yield* Effect.tryPromise({
-          try: () =>
-            registry.invoke(
-              {
-                command: "artifacts.state.replace",
-                input: { lineageId: id, expectedVersion: -1, value: null },
-              },
-              context,
-            ),
-          catch: (error) => error,
-        }).pipe(Effect.flip);
-        expect(String(invalid)).toContain("expectedVersion");
+        const invalid = yield* Effect.tryPromise(() =>
+          registry.invoke(
+            {
+              command: "artifacts.state.replace",
+              input: { lineageId: id, expectedVersion: -1, value: null },
+            },
+            context,
+          ),
+        ).pipe(Effect.flip);
+        expect(String(invalid.cause)).toContain("expectedVersion");
         expect(pointers).toEqual([]);
         expect(yield* (yield* ArtifactStorage).listRevisions(id)).toHaveLength(1);
       }).pipe(Effect.provide(f.layer)),

@@ -54,6 +54,7 @@ import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes
 import { fakeTaskInputStorage } from "../../helpers/fakes/taskInputStorage";
 import { familyStorageHarness } from "../helpers/familyStorageHarness";
 import { planLimitsTestLayer } from "../helpers/triggerTestLayer";
+import { ProjectSessionError } from "../../../src/contracts/project-sessions/project-session-data";
 
 const minute = 60;
 const hour = 60 * minute;
@@ -239,7 +240,13 @@ const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk(
       const found = sessions.get(sessionId);
       return found
         ? Effect.succeed({ resolved: false, running: false, ...found })
-        : Effect.fail(new Error("No such session"));
+        : Effect.fail(
+            new ProjectSessionError({
+              operation: "resolve",
+              message: "No such session",
+              missing: true,
+            }),
+          );
     }) as never;
   });
   const registry = makeIntegrationRegistry(integration("pi", "Pi", [gpt, local]));

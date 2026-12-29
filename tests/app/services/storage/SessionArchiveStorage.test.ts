@@ -580,7 +580,9 @@ describe("SessionArchiveStorage", () => {
             Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
           ).pipe(Stream.drain),
         );
-        scans.mockImplementationOnce(() => Stream.fail(new Error("transient scan error")));
+        scans.mockImplementationOnce(() =>
+          Stream.fail(sessionFiles.sessionFilesError()("transient scan error")),
+        );
         yield* runArchive(metadataRoot, (storage) =>
           Effect.gen(function* () {
             const interrupted = yield* storage.resolvedIds(location).pipe(Effect.forkChild);

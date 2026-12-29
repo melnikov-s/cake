@@ -50,6 +50,7 @@ import {
   snapshot,
 } from "../../helpers/piRuntimeFixture";
 import { fakeSessionArchiveStorage } from "../../../helpers/fakes/sessionArchiveStorage";
+import { piSdkError } from "../../../../src/services/pi/PiSdkError";
 
 const archiveLocation = { cwd: "/project", activeRoot: "/sessions", resolvedRoot: "/resolved" };
 /** A reply-mode request from an independent Project Chat, as `sessions.send` encodes it. */
@@ -104,7 +105,7 @@ describe("CakeSessionRuntimes", () => {
               if (modelId) return fakeRuntime(runtimeOptions, () => undefined);
               yield* Deferred.succeed(entered, undefined);
               yield* Deferred.await(release);
-              return yield* Effect.fail(new Error("The saved model is unavailable"));
+              return yield* piSdkError("createRuntime")("The saved model is unavailable");
             }),
         }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer())),
       );
@@ -1477,7 +1478,7 @@ describe("CakeSessionRuntimes", () => {
         const error = yield* sessions
           .acquire({
             ...options(),
-            onInitialize: Effect.fail(new Error("initializer failed")),
+            onInitialize: Effect.fail(piSdkError("initialize")("initializer failed")),
             onRelease: Ref.update(released, (count) => count + 1),
           })
           .pipe(Scope.provide(owner), Effect.flip);
@@ -1501,7 +1502,7 @@ describe("CakeSessionRuntimes", () => {
       const context = yield* Layer.build(
         makeCakeSessionRuntimesLayer({
           ...adapter(acquisitions, finalizations),
-          createRuntime: () => Effect.fail(new Error("constructor failed")),
+          createRuntime: () => Effect.fail(piSdkError("createRuntime")("constructor failed")),
         }).pipe(Layer.provide(makeRuntimeRecoveryStorageTestLayer())),
       );
       const sessions = Context.get(context, CakeSessionRuntimes);

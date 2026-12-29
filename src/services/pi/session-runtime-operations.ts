@@ -13,15 +13,16 @@ export const stoppedSubagentParent = () =>
       "The Project Session is stopped and needs user input before accepting a worker continuation",
   });
 
-export const sessionError = (operation: string) =>
-  Effect.mapError((cause: unknown) => {
-    if (cause instanceof SessionRuntimeError && cause.reason === "stopped-subagent-parent")
-      return cause;
-    return new SessionRuntimeError({ operation, message: messageOf(cause) });
-  });
-
 export const sessionErrorValue = (operation: string) => (cause: unknown) =>
   new SessionRuntimeError({ operation, message: messageOf(cause) });
+
+/** Keeps the one failure that callers must recognize, whatever operation reports it. */
+export const sessionErrorFrom = (operation: string) => (cause: unknown) =>
+  cause instanceof SessionRuntimeError && cause.reason === "stopped-subagent-parent"
+    ? cause
+    : sessionErrorValue(operation)(cause);
+
+export const sessionError = (operation: string) => Effect.mapError(sessionErrorFrom(operation));
 
 export const runtimeOperation = <A>(operation: string, evaluate: () => Promise<A>) =>
   cancellableRuntimeOperation(operation, evaluate);
@@ -31,5 +32,8 @@ export const cancellableRuntimeOperation = <A>(
   evaluate: (signal: AbortSignal) => Promise<A>,
 ) =>
   Effect.flatMap(carryOperation, (carry) =>
-    Effect.tryPromise({ try: (signal) => carry(() => evaluate(signal)), catch: (cause) => cause }),
-  ).pipe(sessionError(operation));
+    Effect.tryPromise({
+      try: (signal) => carry(() => evaluate(signal)),
+      catch: sessionErrorFrom(operation),
+    }),
+  );

@@ -253,7 +253,7 @@ it.live(
                 retain: () => Effect.succeed({ digest: "a".repeat(64) }),
               };
             }),
-          repair: () => Effect.fail(new Error("Unexpected repair")),
+          repair: () => Effect.die("Unexpected repair"),
           capture: (widget) => capture.capture(sessionId, widget, new AbortController().signal),
           review: (_diagnostic, pixels) =>
             Effect.gen(function* () {
@@ -368,7 +368,7 @@ it.live(
       const event = yield* Queue.take(events.events).pipe(
         Effect.timeout("2 seconds"),
         Effect.catch(() =>
-          Effect.fail(new Error(`First browser event missing: ${String(pending.pollUnsafe())}`)),
+          Effect.die(`First browser event missing: ${String(pending.pollUnsafe())}`),
         ),
       );
       if (event.type !== "browser-native-requested") throw new Error("Expected browser CDP event");
@@ -406,7 +406,7 @@ it.live(
       const second = yield* Queue.take(events.events).pipe(
         Effect.timeout("2 seconds"),
         Effect.catch(() =>
-          Effect.fail(new Error(`Second browser event missing: ${String(cancelled.pollUnsafe())}`)),
+          Effect.die(`Second browser event missing: ${String(cancelled.pollUnsafe())}`),
         ),
       );
       if (second.type !== "browser-native-requested") throw new Error("Expected second CDP event");
@@ -474,9 +474,7 @@ it.live("desktop capture responses are targeted, cancel on disconnect, and canno
       .pipe(Effect.forkScoped);
     const event = yield* Queue.take(eventsA.events).pipe(
       Effect.timeout("2 seconds"),
-      Effect.catch(() =>
-        Effect.fail(new Error(`First capture missing: ${String(pending.pollUnsafe())}`)),
-      ),
+      Effect.catch(() => Effect.die(`First capture missing: ${String(pending.pollUnsafe())}`)),
     );
     if (event.type !== "widget-capture-requested") throw new Error("Expected capture request");
     expect(
@@ -499,9 +497,7 @@ it.live("desktop capture responses are targeted, cancel on disconnect, and canno
       .pipe(Effect.forkScoped);
     yield* Queue.take(eventsA.events).pipe(
       Effect.timeout("2 seconds"),
-      Effect.catch(() =>
-        Effect.fail(new Error(`Second capture missing: ${String(cancelled.pollUnsafe())}`)),
-      ),
+      Effect.catch(() => Effect.die(`Second capture missing: ${String(cancelled.pollUnsafe())}`)),
     );
     controller.abort();
     expect((yield* Fiber.join(cancelled).pipe(Effect.exit))._tag).toBe("Failure");
@@ -510,9 +506,7 @@ it.live("desktop capture responses are targeted, cancel on disconnect, and canno
       .pipe(Effect.forkScoped);
     yield* Queue.take(eventsA.events).pipe(
       Effect.timeout("2 seconds"),
-      Effect.catch(() =>
-        Effect.fail(new Error(`Third capture missing: ${String(disconnected.pollUnsafe())}`)),
-      ),
+      Effect.catch(() => Effect.die(`Third capture missing: ${String(disconnected.pollUnsafe())}`)),
     );
     yield* a.close();
     expect((yield* Fiber.join(disconnected).pipe(Effect.exit))._tag).toBe("Failure");
@@ -1060,7 +1054,7 @@ it.live("bind_failure_reports_actual_address_and_preserves_existing_listener", (
 );
 
 const refused = (url: string, options?: NodeWS.ClientOptions) =>
-  Effect.callback<number, Error>((resume) => {
+  Effect.callback<number>((resume) => {
     const socket = new NodeWS.WebSocket(url, options);
     socket.on("unexpected-response", (_request, response) => {
       response.resume();
@@ -1069,7 +1063,7 @@ const refused = (url: string, options?: NodeWS.ClientOptions) =>
     });
     socket.on("open", () => {
       socket.terminate();
-      resume(Effect.fail(new Error("Unexpected accepted socket")));
+      resume(Effect.die("Unexpected accepted socket"));
     });
     socket.on("error", () => undefined);
     return Effect.sync(() => socket.terminate());
@@ -1077,7 +1071,7 @@ const refused = (url: string, options?: NodeWS.ClientOptions) =>
 
 // Use HTTP's raw header array so Node's client cannot normalize casing or collapse duplicates.
 const refusedHeaders = (url: string, headers: ReadonlyArray<string>) =>
-  Effect.callback<number, Error>((resume) => {
+  Effect.callback<number>((resume) => {
     const target = new URL(url);
     target.protocol = "http:";
     const request = httpRequest(
@@ -1102,9 +1096,9 @@ const refusedHeaders = (url: string, headers: ReadonlyArray<string>) =>
     );
     request.once("upgrade", (_response, socket) => {
       socket.destroy();
-      resume(Effect.fail(new Error("Unexpected accepted socket")));
+      resume(Effect.die("Unexpected accepted socket"));
     });
-    request.once("error", (error) => resume(Effect.fail(error)));
+    request.once("error", (error) => resume(Effect.die(error)));
     request.end();
     return Effect.sync(() => request.destroy());
   });

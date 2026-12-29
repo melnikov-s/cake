@@ -196,10 +196,16 @@ export const makeArtifactProjectionLive = (cacheRoot: string) =>
         const relative = path.relative(root, target);
         return relative === "" || (!relative.startsWith(`..${path.sep}`) && relative !== "..");
       };
-      const nodePromise = <A>(evaluate: () => Promise<A>) =>
-        Effect.tryPromise({ try: evaluate, catch: (cause) => cause });
-      const entry = Effect.fn("ArtifactProjection.entry")(function* (target: string) {
-        return yield* nodePromise(async () => {
+      const nodePromise = <A>(operation: string, evaluate: () => Promise<A>) =>
+        Effect.tryPromise({
+          try: evaluate,
+          catch: (cause) => projectionError(operation, cause),
+        });
+      const entry = Effect.fn("ArtifactProjection.entry")(function* (
+        operation: string,
+        target: string,
+      ) {
+        return yield* nodePromise(operation, async () => {
           try {
             const info = await lstat(target);
             const type: EntryType = info.isSymbolicLink()
@@ -217,7 +223,8 @@ export const makeArtifactProjectionLive = (cacheRoot: string) =>
           }
         });
       });
-      const canonicalPath = (target: string) => nodePromise(() => realpath(target));
+      const canonicalPath = (operation: string, target: string) =>
+        nodePromise(operation, () => realpath(target));
       const unsafePath = (operation: string, target: string) =>
         projectionError(operation, `Unsafe projection path ${target}`);
 
@@ -225,9 +232,7 @@ export const makeArtifactProjectionLive = (cacheRoot: string) =>
         operation: string,
       ) {
         for (const [index, target] of infrastructure.entries()) {
-          let current = yield* entry(target).pipe(
-            Effect.mapError((cause) => projectionError(operation, cause)),
-          );
+          let current = yield* entry(operation, target);
           if (current.type === "missing") {
             if (index === 0)
               yield* fileSystem
@@ -237,9 +242,7 @@ export const makeArtifactProjectionLive = (cacheRoot: string) =>
               yield* fileSystem
                 .makeDirectory(target)
                 .pipe(Effect.mapError((cause) => projectionError(operation, cause)));
-            current = yield* entry(target).pipe(
-              Effect.mapError((cause) => projectionError(operation, cause)),
-            );
+            current = yield* entry(operation, target);
             if (current.type !== "directory" || current.identity === undefined)
               return yield* unsafePath(operation, target);
             trustedInfrastructure.set(target, current.identity);
@@ -252,12 +255,8 @@ export const makeArtifactProjectionLive = (cacheRoot: string) =>
             trustedInfrastructure.set(target, current.identity);
           }
 
-          const canonical = yield* canonicalPath(target).pipe(
-            Effect.mapError((cause) => projectionError(operation, cause)),
-          );
-          const canonicalRoot = yield* canonicalPath(configuredCacheRoot).pipe(
-            Effect.mapError((cause) => projectionError(operation, cause)),
-          );
+          const canonical = yield* canonicalPath(operation, target);
+          const canonicalRoot = yield* canonicalPath(operation, configuredCacheRoot);
           const expected = path.join(canonicalRoot, path.relative(configuredCacheRoot, target));
           if (canonical !== expected || !isInside(canonicalRoot, canonical))
             return yield* unsafePath(operation, target);
@@ -285,9 +284,7 @@ export const makeArtifactProjectionLive = (cacheRoot: string) =>
                 .slice(0, index + 1),
             );
             const isLeaf = currentPath === target;
-            const current = yield* entry(currentPath).pipe(
-              Effect.mapError((cause) => projectionError(operation, cause)),
-            );
+            const current = yield* entry(operation, currentPath);
             if (current.type === "missing") {
               if (isLeaf && leaf !== "file") return "missing" as const;
               return yield* unsafePath(operation, currentPath);
@@ -299,12 +296,8 @@ export const makeArtifactProjectionLive = (cacheRoot: string) =>
               if (trusted !== undefined && !sameIdentity(trusted, current.identity))
                 return yield* unsafePath(operation, currentPath);
               trustedDirectories.set(currentPath, current.identity);
-              const canonical = yield* canonicalPath(currentPath).pipe(
-                Effect.mapError((cause) => projectionError(operation, cause)),
-              );
-              const canonicalSessions = yield* canonicalPath(sessionsRoot).pipe(
-                Effect.mapError((cause) => projectionError(operation, cause)),
-              );
+              const canonical = yield* canonicalPath(operation, currentPath);
+              const canonicalSessions = yield* canonicalPath(operation, sessionsRoot);
               const expected = path.join(
                 canonicalSessions,
                 path.relative(sessionsRoot, currentPath),
@@ -337,7 +330,7 @@ export const makeArtifactProjectionLive = (cacheRoot: string) =>
           yield* validate(target, "directory-or-missing");
           const expected = trustedDirectories.get(target);
           if (expected === undefined) return yield* unsafePath(operation, target);
-          yield* nodePromise(async () => {
+          yield* nodePromise(operation, async () => {
             const handle = await open(
               target,
               constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
@@ -353,7 +346,7 @@ export const makeArtifactProjectionLive = (cacheRoot: string) =>
             } finally {
               await handle.close();
             }
-          }).pipe(Effect.mapError((cause) => projectionError(operation, cause)));
+          });
           yield* validate(target, "directory-or-missing");
         });
 
@@ -364,7 +357,7 @@ export const makeArtifactProjectionLive = (cacheRoot: string) =>
           if ((yield* validate(target, "any")) !== "missing")
             return yield* unsafePath(operation, target);
           yield* validate(path.dirname(target), "directory-or-missing");
-          yield* nodePromise(async () => {
+          yield* nodePromise(operation, async () => {
             const handle = await open(
               target,
               constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
@@ -376,7 +369,7 @@ export const makeArtifactProjectionLive = (cacheRoot: string) =>
             } finally {
               await handle.close();
             }
-          }).pipe(Effect.mapError((cause) => projectionError(operation, cause)));
+          });
           yield* validate(target, "file");
         });
 
@@ -386,9 +379,7 @@ export const makeArtifactProjectionLive = (cacheRoot: string) =>
             if (type === "missing") return;
             if (type !== "directory") {
               yield* validate(path.dirname(target), "directory-or-missing");
-              yield* nodePromise(() => unlink(target)).pipe(
-                Effect.mapError((cause) => projectionError(operation, cause)),
-              );
+              yield* nodePromise(operation, () => unlink(target));
               trustedDirectories.delete(target);
               yield* ensureInfrastructure(operation);
               yield* validate(path.dirname(target), "directory-or-missing");
@@ -402,9 +393,7 @@ export const makeArtifactProjectionLive = (cacheRoot: string) =>
             for (const name of names) yield* removeTree(path.join(target, name));
             yield* validate(target, "directory-or-missing");
             yield* validate(path.dirname(target), "directory-or-missing");
-            yield* nodePromise(() => rmdir(target)).pipe(
-              Effect.mapError((cause) => projectionError(operation, cause)),
-            );
+            yield* nodePromise(operation, () => rmdir(target));
             trustedDirectories.delete(target);
             yield* ensureInfrastructure(operation);
             yield* validate(path.dirname(target), "directory-or-missing");

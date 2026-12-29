@@ -613,14 +613,12 @@ try {
             messageAccess.control.read({ ref }, new AbortController().signal),
           );
           const denied = yield* Effect.result(
-            Effect.tryPromise({
-              try: () =>
-                messageAccess.control.read(
-                  { ref: ref + "-not-forwarded" },
-                  new AbortController().signal,
-                ),
-              catch: (cause) => cause,
-            }),
+            Effect.tryPromise(() =>
+              messageAccess.control.read(
+                { ref: ref + "-not-forwarded" },
+                new AbortController().signal,
+              ),
+            ),
           );
           const snapshot = yield* restored.runtimeHandle.snapshot();
           console.log(

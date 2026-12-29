@@ -1,5 +1,9 @@
 import { Cache, Duration, Effect, Exit } from "effect";
-import { readSessionDirectoryIndex, sessionDirectoryVersion } from "./session-files";
+import {
+  readSessionDirectoryIndex,
+  sessionDirectoryVersion,
+  sessionFilesError,
+} from "./session-files";
 
 /** One retained filename index per directory. The caller checks live versions and serializes refreshes. */
 export const makeSessionDirectoryIndexCache = Effect.fn("SessionArchiveStorage.filenameIndexes")(
@@ -12,7 +16,7 @@ export const makeSessionDirectoryIndexCache = Effect.fn("SessionArchiveStorage.f
             if (version === undefined) return undefined;
             return { version, index: await readSessionDirectoryIndex(directory) };
           },
-          catch: (cause) => cause,
+          catch: sessionFilesError(directory),
         }),
       {
         capacity: 2048,

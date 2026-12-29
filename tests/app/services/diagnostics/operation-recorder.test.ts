@@ -12,6 +12,8 @@ import {
   OperationRecorder,
   type TraceRequest,
 } from "../../../../src/services/diagnostics/operation-recorder";
+import { piSdkError } from "../../../../src/services/pi/PiSdkError";
+import { internalError } from "../../../../src/services/worktrees/WorktreeRefused";
 
 class RefusedError extends Schema.TaggedError<RefusedError>()("RefusedError", {
   operation: Schema.String,
@@ -71,6 +73,7 @@ describe("which failures ask for a trace", () => {
     ["success", Effect.void],
     ["cancellation", Effect.interrupt],
     ["a refused request", Effect.fail(refused)],
+    ["a refusal by the merge queue", Effect.fail(internalError("Commit your changes first"))],
     ["a missing file", Effect.fail(missing)],
     [
       "a storage failure that the caller handled",
@@ -100,6 +103,12 @@ describe("which failures ask for a trace", () => {
       "a storage error",
       Effect.fail(new ThingStorageError({ operation: "save", message: "disk" })),
       "ThingStorageError",
+      "entry",
+    ],
+    [
+      "a plain exception that a typed error says it came from",
+      Effect.fail(piSdkError("inspect")(new TypeError("boom"))),
+      "PiSdkError",
       "entry",
     ],
     [

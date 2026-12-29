@@ -5,13 +5,15 @@ import {
   MessageListInput,
   MessageReadInput,
 } from "../../contracts/conversations/message-reference";
+import type { PiSessionSummary } from "../../contracts/conversations/session-contract";
 import type {
   CakeSessionRuntimes,
   SessionIdentityLocation,
+  SessionRuntimeError,
   SessionRuntimeQuery,
   SessionRuntimeTarget,
 } from "../integrations/CakeSessionRuntimes";
-import { sessionFileIdsAt } from "../storage/session-files";
+import { sessionFileIdsAt, type SessionFilesError } from "../storage/session-files";
 import { piAgentDirectory } from "./PiPaths";
 import * as originals from "./PiMessageHistory";
 import { piMessages, piJson, piOptions } from "./integration-projection";
@@ -91,16 +93,17 @@ export function makePiHistory(
         excludedSessionIds: options?.exclude ?? [],
       };
       if (options?.identitiesOnly) {
-        const ids = native
+        const ids: Stream.Stream<string, SessionFilesError | SessionRuntimeError> = native
           ? native.sessionIds(query)
           : streamWorkspaceSessionIds(workingDirectory, sessionDirectory, query);
         for await (const nativeRef of Stream.toAsyncIterableWith(ids, contextOfCall(services)))
           yield { nativeRef };
         return;
       }
-      const sessions = native
-        ? native.catalog(query)
-        : streamWorkspaceSessions(workingDirectory, sessionDirectory, query);
+      const sessions: Stream.Stream<PiSessionSummary, SessionFilesError | SessionRuntimeError> =
+        native
+          ? native.catalog(query)
+          : streamWorkspaceSessions(workingDirectory, sessionDirectory, query);
       for await (const entry of Stream.toAsyncIterableWith(sessions, contextOfCall(services))) {
         yield {
           nativeRef: entry.id,

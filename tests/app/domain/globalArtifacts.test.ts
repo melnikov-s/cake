@@ -539,7 +539,7 @@ describe("global artifact domain workflow", () => {
           ).toMatchObject({ artifact: { id: documentId }, execution: { executable: false } });
           const other = decodeArtifactLineageId("other-runtime");
           const published = yield* (yield* ArtifactStorage).read(lineageId);
-          if (!published) return yield* Effect.fail(new Error("Missing runtime test fixture"));
+          if (!published) return yield* Effect.die("Missing runtime test fixture");
           yield* workflows.create({
             sessionId: "creator",
             lineageId: other,

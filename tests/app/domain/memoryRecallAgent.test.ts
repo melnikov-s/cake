@@ -70,10 +70,9 @@ const askAs = Effect.fnUntraced(function* (
     ...(startLookup ? { startLookup } : null),
     run: Effect.runPromiseWith(services),
   });
-  return yield* Effect.tryPromise({
-    try: () => control.recall({ question: "How large are icons?", ...input }, signal, "call"),
-    catch: (error) => (error instanceof Error ? error : new Error(String(error))),
-  });
+  return yield* Effect.tryPromise(() =>
+    control.recall({ question: "How large are icons?", ...input }, signal, "call"),
+  );
 });
 /** The answer to a question that the chat waited for. */
 const answerAs = (...input: Parameters<typeof askAs>) =>
@@ -86,7 +85,7 @@ const answerAs = (...input: Parameters<typeof askAs>) =>
 const refusal = (...input: Parameters<typeof askAs>) =>
   askAs(...input).pipe(
     Effect.flip,
-    Effect.map(({ message }) => message),
+    Effect.map(({ cause }) => (cause instanceof Error ? cause.message : String(cause))),
   );
 
 const withMemory = <A, E>(use: Effect.Effect<A, E, ApplicationState | ChatMemoryStorage>) =>

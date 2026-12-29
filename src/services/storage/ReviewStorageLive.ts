@@ -117,10 +117,10 @@ export const makeReviewStorageLive = (
           Effect.catch(() =>
             Effect.gen(function* () {
               if (!Predicate.isObject(untrustedValue) || !Predicate.isObject(untrustedValue.anchor))
-                return yield* Effect.fail(new Error("Review thread document is malformed"));
+                return yield* storageError("read", "Review thread document is malformed");
               const view = untrustedValue.anchor.view;
               if (view !== "diff" && view !== "full")
-                return yield* Effect.fail(new Error("Review thread document is malformed"));
+                return yield* storageError("read", "Review thread document is malformed");
               const migrated = yield* Schema.decodeUnknownEffect(reviewThreadRecordSchema)({
                 ...untrustedValue,
                 anchor: { ...untrustedValue.anchor, view: "file" },
@@ -263,7 +263,7 @@ export const makeReviewStorageLive = (
           Effect.gen(function* () {
             const existing = yield* getRecord(workspacePath, sessionId, threadId);
             if (!existing)
-              return yield* Effect.fail(new Error("That review thread no longer exists"));
+              return yield* storageError("update", "That review thread no longer exists");
             const record = yield* Schema.decodeUnknownEffect(reviewThreadRecordSchema)(
               mutate(existing),
             );

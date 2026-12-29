@@ -15,6 +15,7 @@ import {
   RendererRequestCoordinatorLive,
 } from "../../../src/services/renderer-requests/RendererRequestCoordinator";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
+import { piSdkError } from "../../../src/services/pi/PiSdkError";
 
 const testFixture = Effect.fn("ProviderAuthTest.fixture")(function* (
   flow: "device" | "manual" = "device",
@@ -62,7 +63,7 @@ const testFixture = Effect.fn("ProviderAuthTest.fixture")(function* (
             if (!answer) throw new Error("Authentication cancelled");
             credentials.value = answer;
           },
-          catch: (cause) => cause,
+          catch: piSdkError("login"),
         }),
       logout: () =>
         Effect.sync(() => {

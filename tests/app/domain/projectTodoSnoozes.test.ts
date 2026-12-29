@@ -429,10 +429,7 @@ it.effect(
       );
       const execution = { signal: new AbortController().signal, toolCallId: "test", runtime: {} };
       const invoke = (command: string, input: unknown) =>
-        Effect.tryPromise({
-          try: () => registry.invoke({ command, input }, execution),
-          catch: (cause) => cause,
-        });
+        Effect.tryPromise(() => registry.invoke({ command, input }, execution));
       const snoozed = yield* invoke("todos.snooze", { id: item.id, expectedRevision: 0, until });
       expect(snoozed.structuredContent).toMatchObject({
         result: { revision: 1, committed: true, snoozedUntil: until },

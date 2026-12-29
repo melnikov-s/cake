@@ -17,6 +17,7 @@ import {
   type PiModelsAdapter,
 } from "../../../src/services/pi/PiModels";
 import { type BoundedCompletionInput, type PiModel } from "../../../src/contracts/pi/model-data";
+import { piSdkError } from "../../../src/services/pi/PiSdkError";
 
 const selection = {
   provider: "openai",
@@ -105,7 +106,7 @@ describe("utility work", () => {
           Effect.gen(function* () {
             const attempt = yield* Ref.getAndUpdate(attempts, (count) => count + 1);
             if (attempt === 0)
-              return yield* Effect.fail(new Error("Provider temporarily unavailable"));
+              return yield* piSdkError("complete")("Provider temporarily unavailable");
             return "Recovered title";
           }),
       );

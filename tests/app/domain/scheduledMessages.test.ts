@@ -99,7 +99,10 @@ const fixture = Effect.fn("ScheduledMessagesTest.fixture")(function* (
       Effect.gen(function* () {
         if (failAdmission) {
           failAdmission = false;
-          return yield* Effect.fail(new Error("Admission unavailable"));
+          return yield* new SessionRuntimeError({
+            operation: "delivery",
+            message: "Admission unavailable",
+          });
         }
         if (!receipts.has(input.turnId)) {
           admitted.push(input);
@@ -138,7 +141,12 @@ const fixture = Effect.fn("ScheduledMessagesTest.fixture")(function* (
       Effect.suspend(() =>
         failPublication
           ? ((failPublication = false),
-            Effect.fail(new Error("Publication failed after admission")))
+            Effect.fail(
+              new SessionRuntimeError({
+                operation: "publish",
+                message: "Publication failed after admission",
+              }),
+            ))
           : Effect.void,
       ),
   } as unknown as CakeSessionHandle;

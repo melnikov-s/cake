@@ -308,7 +308,14 @@ describe("Live artifact execution projection", () => {
     );
     await act(() =>
       f.backend.runPromise(
-        schedules.runArtifactSchedulePass(() => Effect.fail(new Error("Scheduled refresh failed"))),
+        schedules.runArtifactSchedulePass(() =>
+          Effect.fail(
+            new ArtifactRuntimeError({
+              operation: "call-tool",
+              message: "Scheduled refresh failed",
+            }),
+          ),
+        ),
       ),
     );
     await waitFor(() =>

@@ -29,6 +29,7 @@ import {
 } from "../helpers/piRuntimeFixture";
 import { fakePiModels } from "../../helpers/fakes/piModels";
 import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveStorage";
+import { piSdkError } from "../../../src/services/pi/PiSdkError";
 
 const location = {
   projectPath: "/project",
@@ -98,33 +99,36 @@ describe("Session Family creation", () => {
           1,
         );
       }).pipe(
-        Effect.provide(projectTodoLayer()),
         Effect.provide(
-          Layer.mergeAll(
-            familyStorageHarness().layer,
-            messageBoardHarness().layer,
-            modelLayer,
-            archiveLayer,
-            SessionCatalogChanges.layer,
-            makeCakeSessionRuntimesLayer({
-              sessionIds: () => Stream.empty,
-              catalog: () => Stream.empty,
-              catalogEntry: () => Effect.succeed(undefined),
-              inspect: () => Effect.succeed(undefined),
-              changelog: () => Effect.succeed(""),
-              createRuntime: (runtimeOptions) =>
-                Effect.sync(() => {
-                  assert.deepEqual(runtimeOptions.initialConfiguration, {
-                    ...input.model,
-                    integration: "scripted",
-                    options: { tier: "slow" },
-                  });
-                  return {
-                    ...fakeRuntime(runtimeOptions, () => undefined),
-                    sessionId: runtimeOptions.sessionId ?? "missing",
-                  };
-                }),
-            }).pipe(Layer.provideMerge(makeRuntimeRecoveryStorageTestLayer())),
+          projectTodoLayer().pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(
+                familyStorageHarness().layer,
+                messageBoardHarness().layer,
+                modelLayer,
+                archiveLayer,
+                SessionCatalogChanges.layer,
+                makeCakeSessionRuntimesLayer({
+                  sessionIds: () => Stream.empty,
+                  catalog: () => Stream.empty,
+                  catalogEntry: () => Effect.succeed(undefined),
+                  inspect: () => Effect.succeed(undefined),
+                  changelog: () => Effect.succeed(""),
+                  createRuntime: (runtimeOptions) =>
+                    Effect.sync(() => {
+                      assert.deepEqual(runtimeOptions.initialConfiguration, {
+                        ...input.model,
+                        integration: "scripted",
+                        options: { tier: "slow" },
+                      });
+                      return {
+                        ...fakeRuntime(runtimeOptions, () => undefined),
+                        sessionId: runtimeOptions.sessionId ?? "missing",
+                      };
+                    }),
+                }).pipe(Layer.provideMerge(makeRuntimeRecoveryStorageTestLayer())),
+              ),
+            ),
           ),
         ),
       ),
@@ -208,14 +212,17 @@ describe("Session Family creation", () => {
             assert.equal(launches, 1);
             assert.equal(requests.length, 1, "Only the parent's automatic task queues a brief");
           }).pipe(
-            Effect.provide(projectTodoLayer()),
             Effect.provide(
-              Layer.mock(ProjectTodoReports, {
-                offerInitial: (request) =>
-                  Effect.sync(() => {
-                    requests.push(request);
+              projectTodoLayer().pipe(
+                Layer.provideMerge(
+                  Layer.mock(ProjectTodoReports, {
+                    offerInitial: (request) =>
+                      Effect.sync(() => {
+                        requests.push(request);
+                      }),
                   }),
-              }),
+                ),
+              ),
             ),
           );
         }),
@@ -249,22 +256,26 @@ describe("Session Family creation", () => {
       assert.equal((yield* storage.familyForMember("parent"))?.children.length, 1);
       assert.ok(yield* storage.familyForMember(result.childSessionId));
     }).pipe(
-      Effect.provide(messageBoardHarness().layer),
-      Effect.provide(projectTodoLayer()),
       Effect.provide(
-        Layer.mergeAll(
-          familyStorageHarness().layer,
-          modelLayer,
-          archiveLayer,
-          SessionCatalogChanges.layer,
-          makeCakeSessionRuntimesLayer({
-            sessionIds: () => Stream.empty,
-            catalog: () => Stream.empty,
-            catalogEntry: () => Effect.succeed(undefined),
-            inspect: () => Effect.succeed(undefined),
-            changelog: () => Effect.succeed(""),
-            createRuntime: () => Effect.fail(new Error("Could not load resources")),
-          }).pipe(Layer.provideMerge(makeRuntimeRecoveryStorageTestLayer())),
+        messageBoardHarness().layer.pipe(
+          Layer.provideMerge(projectTodoLayer()),
+          Layer.provideMerge(
+            Layer.mergeAll(
+              familyStorageHarness().layer,
+              modelLayer,
+              archiveLayer,
+              SessionCatalogChanges.layer,
+              makeCakeSessionRuntimesLayer({
+                sessionIds: () => Stream.empty,
+                catalog: () => Stream.empty,
+                catalogEntry: () => Effect.succeed(undefined),
+                inspect: () => Effect.succeed(undefined),
+                changelog: () => Effect.succeed(""),
+                createRuntime: () =>
+                  Effect.fail(piSdkError("createRuntime")("Could not load resources")),
+              }).pipe(Layer.provideMerge(makeRuntimeRecoveryStorageTestLayer())),
+            ),
+          ),
         ),
       ),
     ),
@@ -282,29 +293,32 @@ describe("Session Family creation", () => {
       assert.equal(result.launch.status, "failed");
       assert.equal((yield* (yield* SessionFamilyStorage).list())[0]?.children.length, 1);
     }).pipe(
-      Effect.provide(messageBoardHarness().layer),
-      Effect.provide(projectTodoLayer()),
       Effect.provide(
-        Layer.mergeAll(
-          familyStorageHarness().layer,
-          modelLayer,
-          archiveLayer,
-          SessionCatalogChanges.layer,
-          makeCakeSessionRuntimesLayer({
-            sessionIds: () => Stream.empty,
-            catalog: () => Stream.empty,
-            catalogEntry: () => Effect.succeed(undefined),
-            inspect: () => Effect.succeed(undefined),
-            changelog: () => Effect.succeed(""),
-            createRuntime: (runtimeOptions) =>
-              Effect.succeed({
-                ...fakeRuntime(runtimeOptions, () => undefined),
-                sessionId: runtimeOptions.sessionId ?? "missing",
-                applyConfiguration: async () => {
-                  throw new Error("Configuration failed");
-                },
-              }),
-          }).pipe(Layer.provideMerge(makeRuntimeRecoveryStorageTestLayer())),
+        messageBoardHarness().layer.pipe(
+          Layer.provideMerge(projectTodoLayer()),
+          Layer.provideMerge(
+            Layer.mergeAll(
+              familyStorageHarness().layer,
+              modelLayer,
+              archiveLayer,
+              SessionCatalogChanges.layer,
+              makeCakeSessionRuntimesLayer({
+                sessionIds: () => Stream.empty,
+                catalog: () => Stream.empty,
+                catalogEntry: () => Effect.succeed(undefined),
+                inspect: () => Effect.succeed(undefined),
+                changelog: () => Effect.succeed(""),
+                createRuntime: (runtimeOptions) =>
+                  Effect.succeed({
+                    ...fakeRuntime(runtimeOptions, () => undefined),
+                    sessionId: runtimeOptions.sessionId ?? "missing",
+                    applyConfiguration: async () => {
+                      throw new Error("Configuration failed");
+                    },
+                  }),
+              }).pipe(Layer.provideMerge(makeRuntimeRecoveryStorageTestLayer())),
+            ),
+          ),
         ),
       ),
     ),
@@ -364,37 +378,40 @@ describe("Session Family creation", () => {
       assert.ok(lineage);
       assert.equal((yield* artifacts.read(lineage.id))?.snapshot.title, "Editor isolation");
     }).pipe(
-      Effect.provide(messageBoardHarness().layer),
-      Effect.provide(projectTodoLayer()),
       Effect.provide(
-        Layer.mergeAll(
-          familyStorageHarness().layer,
-          modelLayer,
-          archiveLayer,
-          SessionCatalogChanges.layer,
-          makeCakeSessionRuntimesLayer({
-            sessionIds: () => Stream.empty,
-            catalog: () => Stream.empty,
-            catalogEntry: (query, sessionId) => {
-              assert.equal(query.workingDirectory, "/worktree");
-              assert.equal(sessionId, "parent");
-              return Effect.succeed({
-                id: sessionId,
-                title: "Editor isolation",
-                created: "2026-01-01T00:00:00.000Z",
-                modified: "2026-01-01T00:00:00.000Z",
-                messageCount: 1,
-                resolved: false,
-              });
-            },
-            inspect: () => Effect.succeed(undefined),
-            changelog: () => Effect.succeed(""),
-            createRuntime: (runtimeOptions) =>
-              Effect.succeed({
-                ...fakeRuntime(runtimeOptions, () => undefined),
-                sessionId: runtimeOptions.sessionId ?? "missing",
-              }),
-          }).pipe(Layer.provideMerge(makeRuntimeRecoveryStorageTestLayer())),
+        messageBoardHarness().layer.pipe(
+          Layer.provideMerge(projectTodoLayer()),
+          Layer.provideMerge(
+            Layer.mergeAll(
+              familyStorageHarness().layer,
+              modelLayer,
+              archiveLayer,
+              SessionCatalogChanges.layer,
+              makeCakeSessionRuntimesLayer({
+                sessionIds: () => Stream.empty,
+                catalog: () => Stream.empty,
+                catalogEntry: (query, sessionId) => {
+                  assert.equal(query.workingDirectory, "/worktree");
+                  assert.equal(sessionId, "parent");
+                  return Effect.succeed({
+                    id: sessionId,
+                    title: "Editor isolation",
+                    created: "2026-01-01T00:00:00.000Z",
+                    modified: "2026-01-01T00:00:00.000Z",
+                    messageCount: 1,
+                    resolved: false,
+                  });
+                },
+                inspect: () => Effect.succeed(undefined),
+                changelog: () => Effect.succeed(""),
+                createRuntime: (runtimeOptions) =>
+                  Effect.succeed({
+                    ...fakeRuntime(runtimeOptions, () => undefined),
+                    sessionId: runtimeOptions.sessionId ?? "missing",
+                  }),
+              }).pipe(Layer.provideMerge(makeRuntimeRecoveryStorageTestLayer())),
+            ),
+          ),
         ),
       ),
     ),
@@ -474,17 +491,18 @@ describe("Session Family creation", () => {
               Effect.sync(() => {
                 requests.push(request);
               }),
-          }),
-        ),
-        Effect.provide(messageBoardHarness().layer),
-        Effect.provide(projectTodoLayer()),
-        Effect.provide(
-          Layer.mergeAll(
-            familyStorageHarness().layer,
-            modelLayer,
-            archiveLayer,
-            SessionCatalogChanges.layer,
-            pi,
+          }).pipe(
+            Layer.provideMerge(messageBoardHarness().layer),
+            Layer.provideMerge(projectTodoLayer()),
+            Layer.provideMerge(
+              Layer.mergeAll(
+                familyStorageHarness().layer,
+                modelLayer,
+                archiveLayer,
+                SessionCatalogChanges.layer,
+                pi,
+              ),
+            ),
           ),
         ),
       );

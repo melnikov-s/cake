@@ -64,8 +64,10 @@ function isFault(error: SafeError, thrown: unknown): boolean {
   if (error.type === "PlatformError") return !ordinaryPlatformReasons.has(error.code ?? "");
   if (error.cause?.type === "PlatformError") return isFault(error.cause, undefined);
   if (faultType.test(error.type)) return true;
-  // A plain exception that nobody turned into one of Cake's typed errors.
-  return thrown instanceof Error && !("_tag" in thrown) && error.type !== "AbortError";
+  // A plain exception: thrown as is, or what one of Cake's typed errors says it came from.
+  const wraps = error.cause && Predicate.hasProperty(thrown, "cause");
+  const [source, type] = wraps ? [thrown.cause, error.cause.type] : [thrown, error.type];
+  return source instanceof Error && !("_tag" in source) && type !== "AbortError";
 }
 
 /** Cancellation is never a failure, even when stopping also reported one. */

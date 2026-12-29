@@ -25,6 +25,24 @@ import { historyBinding, historyForTarget, type HistoryTarget } from "./history"
 import { integrationMessages } from "./projection";
 import { IntegrationRegistry } from "./IntegrationRegistry";
 
+/** Why an integration's saved history gave no answer. */
+export class IntegrationHistoryError extends Schema.TaggedError<IntegrationHistoryError>()(
+  "IntegrationHistoryError",
+  {
+    integrationId: Schema.String,
+    reason: Schema.Literals([
+      /** The integration is not installed, or keeps no history. */
+      "unavailable",
+      /** The integration itself failed, or does not have what was asked for. */
+      "failed",
+      /** It answered with messages of another session. */
+      "wrong-source",
+    ]),
+    message: Schema.String,
+    cause: Schema.optionalKey(Schema.Defect()),
+  },
+) {}
+
 /** Exact originals and cold forks do not need a live runtime lease. */
 const withHistory = Effect.fn("IntegrationHistory.withHistory")(function* <A>(
   target: HistoryTarget,
@@ -32,7 +50,8 @@ const withHistory = Effect.fn("IntegrationHistory.withHistory")(function* <A>(
 ) {
   const storage = yield* Effect.serviceOption(SessionBindingStorage);
   const binding = yield* historyBinding(Option.getOrUndefined(storage), target);
-  return yield* withBinding(target, binding, use);
+  const value = yield* withBinding(target, binding, use);
+  return { integrationId: binding.integrationId, value };
 });
 
 const withBinding = Effect.fn("IntegrationHistory.withBinding")(function* <A>(
@@ -45,12 +64,20 @@ const withBinding = Effect.fn("IntegrationHistory.withBinding")(function* <A>(
     ? (yield* registry.value.reader(binding.integrationId)).history
     : undefined;
   if (!history)
-    return yield* Effect.fail(
-      new Error(`History unavailable for integration ${binding.integrationId}`),
-    );
+    return yield* new IntegrationHistoryError({
+      integrationId: binding.integrationId,
+      reason: "unavailable",
+      message: `History unavailable for integration ${binding.integrationId}`,
+    });
   return yield* Effect.tryPromise({
     try: (signal) => use(historyForTarget(history, target, signal), binding),
-    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+    catch: (cause) =>
+      new IntegrationHistoryError({
+        integrationId: binding.integrationId,
+        reason: "failed",
+        message: cause instanceof Error ? cause.message : String(cause),
+        cause,
+      }),
   });
 });
 
@@ -144,7 +171,7 @@ export const listOriginals = Effect.fn("IntegrationHistory.listOriginals")(funct
   target: HistoryTarget,
   input: ListQuery,
 ) {
-  const value = yield* withHistory(target, async (history, binding) => {
+  const { integrationId, value } = yield* withHistory(target, async (history, binding) => {
     if (history.listMessages) {
       const page = asObject(
         await history.listMessages(binding, target.workingDirectory, queryOptions(input)),
@@ -168,9 +195,11 @@ export const listOriginals = Effect.fn("IntegrationHistory.listOriginals")(funct
         item.link !== item.ref,
     )
   )
-    return yield* Effect.fail(
-      new Error("The integration returned messages for a different source"),
-    );
+    return yield* new IntegrationHistoryError({
+      integrationId,
+      reason: "wrong-source",
+      message: "The integration returned messages for a different source",
+    });
   return page;
 });
 
@@ -178,7 +207,7 @@ export const readOriginal = Effect.fn("IntegrationHistory.readOriginal")(functio
   target: HistoryTarget,
   input: ReadQuery,
 ) {
-  const value = yield* withHistory(target, async (history, binding) => {
+  const { integrationId, value } = yield* withHistory(target, async (history, binding) => {
     if (history.readMessage) {
       const page = asObject(
         await history.readMessage(binding, target.workingDirectory, queryOptions(input)),
@@ -198,7 +227,11 @@ export const readOriginal = Effect.fn("IntegrationHistory.readOriginal")(functio
     page.message.ref !== ref ||
     page.message.link !== ref
   )
-    return yield* Effect.fail(new Error("The integration returned a different message source"));
+    return yield* new IntegrationHistoryError({
+      integrationId,
+      reason: "wrong-source",
+      message: "The integration returned a different message source",
+    });
   return page;
 });
 
@@ -221,7 +254,10 @@ export const forkOriginal = Effect.fn("IntegrationHistory.forkOriginal")(functio
   const sessionDirectory = request.destinationSessionDirectory ?? target.sessionDirectory;
   // Only the built-in Pi integration keeps its transcripts in Cake's session directory.
   const copy = { messageId, title, destinationWorkingDirectory, sessionDirectory };
-  const { fork, integration, inherited } = yield* withHistory(target, async (history, binding) => {
+  const {
+    integrationId: integration,
+    value: { fork, inherited },
+  } = yield* withHistory(target, async (history, binding) => {
     if (!history.fork)
       throw new Error(`Integration ${binding.integrationId} does not support cold workspace forks`);
     return {
@@ -234,7 +270,6 @@ export const forkOriginal = Effect.fn("IntegrationHistory.forkOriginal")(functio
           )
         : [],
       fork: await history.fork(binding, target.workingDirectory, copy),
-      integration: binding.integrationId,
     };
   });
   const nativeRef = yield* Schema.decodeUnknownEffect(Schema.NonEmptyString)(fork.nativeRef);

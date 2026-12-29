@@ -8,12 +8,13 @@ import {
   type PiAgentResourceContext as PiAgentResourceContextValue,
   type PiAgentResourcesSnapshot as PiAgentResourcesSnapshotValue,
 } from "./agent-resource-data";
+import type { PiSdkError } from "./PiSdkError";
 
 export interface PiAgentResourcesAdapter {
-  readonly load: (context: PiAgentResourceContextValue) => Effect.Effect<unknown, unknown>;
+  readonly load: (context: PiAgentResourceContextValue) => Effect.Effect<unknown, PiSdkError>;
   readonly loadPromptResources: (
     context: PiAgentResourceContextValue,
-  ) => Effect.Effect<unknown, unknown>;
+  ) => Effect.Effect<unknown, PiSdkError>;
 }
 
 export class PiAgentResources extends Context.Service<
@@ -31,9 +32,6 @@ export class PiAgentResources extends Context.Service<
   }
 >()("cake/services/pi/PiAgentResources") {}
 
-const messageOf = (cause: unknown): string =>
-  cause instanceof Error ? cause.message : String(cause);
-
 export const makePiAgentResources = (
   adapter: PiAgentResourcesAdapter,
 ): PiAgentResources["Service"] => {
@@ -48,7 +46,7 @@ export const makePiAgentResources = (
       .load(decodedContext)
       .pipe(
         Effect.mapError(
-          (cause) => new PiAgentResourcesError({ operation, message: messageOf(cause) }),
+          (cause) => new PiAgentResourcesError({ operation, message: cause.message }),
         ),
       );
     return yield* Schema.decodeUnknownEffect(PiAgentResourcesSnapshot)(snapshot).pipe(
@@ -72,7 +70,7 @@ export const makePiAgentResources = (
         .loadPromptResources(decodedContext)
         .pipe(
           Effect.mapError(
-            (cause) => new PiAgentResourcesError({ operation, message: messageOf(cause) }),
+            (cause) => new PiAgentResourcesError({ operation, message: cause.message }),
           ),
         );
       return yield* Schema.decodeUnknownEffect(PiAgentPromptResourcesSnapshot)(snapshot).pipe(

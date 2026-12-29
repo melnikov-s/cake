@@ -348,15 +348,12 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
             ),
           ),
           (shared) =>
-            Effect.tryPromise({
-              try: async () => {
-                activeRuntimes.delete(shared);
-                workChanged();
-                await shared.runtime.dispose();
-              },
-              catch: (cause) => cause,
+            // Closing a scope has no caller that could handle a failed dispose, so it is a defect.
+            Effect.promise(async () => {
+              activeRuntimes.delete(shared);
+              workChanged();
+              await shared.runtime.dispose();
             }).pipe(
-              Effect.orDie,
               Effect.ensuring(
                 shutdownDiagnostics.effect(
                   "runtime.onRelease",

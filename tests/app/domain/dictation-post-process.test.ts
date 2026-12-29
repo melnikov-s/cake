@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Schema } from "effect";
+import { Deferred, Effect, Fiber, Layer, Schema } from "effect";
 import { describe, expect } from "vitest";
 import { postProcessDictation } from "../../../src/domain/dictation/post-process";
 import {
@@ -7,7 +7,11 @@ import {
   ApplicationState as ApplicationStateSchema,
 } from "../../../src/contracts/application/application-data";
 import { cakeRpcPayloadSchemas } from "../../../src/contracts/application/cake-rpc-contract";
-import { makePiModelsLayer, type PiModels } from "../../../src/services/pi/PiModels";
+import {
+  makePiModelsLayer,
+  type PiModels,
+  type PiModelsAdapter,
+} from "../../../src/services/pi/PiModels";
 import { TestClock } from "effect/testing";
 import {
   PiModelCompletionError,
@@ -21,7 +25,7 @@ const responseInstructions =
 const utilityModel = { provider: "fixture", modelId: "utility", thinkingLevel: "off" as const };
 const run = <A, E>(
   effect: Effect.Effect<A, E, ApplicationState | PiModels>,
-  complete: PiModels["Service"]["complete"],
+  complete: PiModelsAdapter["complete"],
   configured = true,
   prompt?: string,
   minimumCharacters = 0,
@@ -35,32 +39,33 @@ const run = <A, E>(
           ...(configured ? { utilityModel } : {}),
           ...(prompt ? { cakePrompts: { dictationCleanup: prompt } } : {}),
         }),
-      }),
-    ),
-    Effect.provide(
-      makePiModelsLayer({
-        loadCatalog: () =>
-          Effect.succeed([
-            {
-              provider: "fixture",
-              providerName: "Fixture",
-              id: "utility",
-              name: "Utility",
-              reasoning: false,
-              supportedThinkingLevels: ["off"],
-              fastMode: false,
-              input: ["text"],
-              authenticated: true,
-              available: true,
-              authTypes: ["api_key"],
-            },
-          ]),
-        loadNonChatCatalog: () => Effect.succeed([]),
-        refreshCatalog: () => Effect.void,
-        login: () => Effect.void,
-        logout: () => Effect.void,
-        complete,
-      }),
+      }).pipe(
+        Layer.provideMerge(
+          makePiModelsLayer({
+            loadCatalog: () =>
+              Effect.succeed([
+                {
+                  provider: "fixture",
+                  providerName: "Fixture",
+                  id: "utility",
+                  name: "Utility",
+                  reasoning: false,
+                  supportedThinkingLevels: ["off"],
+                  fastMode: false,
+                  input: ["text"],
+                  authenticated: true,
+                  available: true,
+                  authTypes: ["api_key"],
+                },
+              ]),
+            loadNonChatCatalog: () => Effect.succeed([]),
+            refreshCatalog: () => Effect.void,
+            login: () => Effect.void,
+            logout: () => Effect.void,
+            complete,
+          }),
+        ),
+      ),
     ),
   );
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Schema } from "effect";
+import { type Cause, Effect, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import type { CakeOperationOptions } from "../../../src/contracts/agent/cake-operation-options";
 import { cakeChatControlTools } from "../../../src/contracts/application/window-control-definitions";
@@ -111,7 +111,7 @@ const track = Effect.fnUntraced(function* (given: JsonObject) {
 const withAgent = <A, E>(
   agent: (options: CakeOperationOptions) => Invoke,
   use: (
-    invoke: (command: string, input: JsonObject) => Effect.Effect<JsonValue, Error>,
+    invoke: (command: string, input: JsonObject) => Effect.Effect<JsonValue, Cause.UnknownError>,
     created: JsonObject[],
   ) => Effect.Effect<A, E, ApplicationState | ChatMemoryStorage>,
   { spoken = false, scope = chat }: { spoken?: boolean; scope?: ChatScope } = {},
@@ -166,13 +166,10 @@ const withAgent = <A, E>(
       });
       return yield* use(
         (command, input) =>
-          Effect.tryPromise({
-            try: async () => {
-              const json = await invoke(command, input);
-              const wrapped = Schema.is(RegistryResult)(json);
-              return wrapped ? json.result : json;
-            },
-            catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+          Effect.tryPromise(async () => {
+            const json = await invoke(command, input);
+            const wrapped = Schema.is(RegistryResult)(json);
+            return wrapped ? json.result : json;
           }),
         created,
       );
@@ -312,13 +309,13 @@ describe.each(Object.entries(agents))("memory operations for %s", (name, agent) 
       withAgent(agent, (invoke, created) =>
         Effect.gen(function* () {
           const current = yield* passkeys();
-          const { message } = yield* Effect.flip(invoke("sessions.create", work));
+          const message = String((yield* Effect.flip(invoke("sessions.create", work))).cause);
           expect(message).toContain(
             `todoId: "${shortId(current)}" for the current one, "Passkeys"`,
           );
           expect(message).toContain("newTodo: true");
           const both = { ...work, todoId: current, newTodo: true };
-          expect((yield* Effect.flip(invoke("sessions.create", both))).message).toContain(
+          expect(String((yield* Effect.flip(invoke("sessions.create", both))).cause)).toContain(
             "not both",
           );
           expect(created).toEqual([]);

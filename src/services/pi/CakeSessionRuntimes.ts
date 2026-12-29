@@ -10,6 +10,8 @@ import {
   hasSessionFileById,
   sessionFileIdsAt,
   snapshotSessionFiles,
+  sessionFilesError,
+  type SessionFilesError,
   type SessionFileSnapshot,
 } from "../storage/session-files";
 import { prepareSessionResolution } from "./session-runtime-resolution";
@@ -32,6 +34,7 @@ import {
   runtimeOperation,
   stoppedSubagentParent,
 } from "./session-runtime-operations";
+import { piSdkError, type PiSdkError } from "./PiSdkError";
 import {
   loadPiChangelog,
   loadWorkspacePiSessionSummary,
@@ -51,25 +54,28 @@ import {
   CakeSessionRuntimes,
 } from "../integrations/CakeSessionRuntimes";
 import { SessionHistoryHandoff } from "./runtime/session-history";
+/** An adapter that knows the session-level answer may give it directly. */
+type AdapterError = PiSdkError | SessionFilesError | SessionRuntimeError;
+
 export interface CakeSessionRuntimesAdapter {
-  readonly sessionIds: (query: SessionRuntimeQuery) => Stream.Stream<string, unknown>;
+  readonly sessionIds: (query: SessionRuntimeQuery) => Stream.Stream<string, AdapterError>;
   /** Without it, each location is asked separately. */
   readonly sessionIdsAt?: (
     locations: ReadonlyArray<SessionIdentityLocation>,
-  ) => Effect.Effect<ReadonlyArray<ReadonlyArray<string>>, unknown>;
-  readonly catalog: (query: SessionRuntimeQuery) => Stream.Stream<PiSessionSummary, unknown>;
+  ) => Effect.Effect<ReadonlyArray<ReadonlyArray<string>>, AdapterError>;
+  readonly catalog: (query: SessionRuntimeQuery) => Stream.Stream<PiSessionSummary, AdapterError>;
   readonly catalogEntry: (
     query: SessionRuntimeQuery,
     sessionId: string,
     fileSnapshot?: SessionFileSnapshot,
-  ) => Effect.Effect<PiSessionSummary | undefined, unknown>;
+  ) => Effect.Effect<PiSessionSummary | undefined, AdapterError>;
   readonly inspect: (
     target: SessionRuntimeTarget,
     options?: WorkspacePiSessionPreviewOptions,
-  ) => Effect.Effect<PiSessionPreview | undefined, unknown>;
+  ) => Effect.Effect<PiSessionPreview | undefined, AdapterError>;
   readonly createRuntime: (
     options: CakeSessionRuntimeSetup,
-  ) => Effect.Effect<CakeSessionRuntime, unknown>;
+  ) => Effect.Effect<CakeSessionRuntime, AdapterError>;
   readonly changelog: () => Effect.Effect<string, unknown>;
   readonly durableArtifactReferences?: (
     sessionRoots: ReadonlyArray<string>,
@@ -706,7 +712,7 @@ export const makeCakeSessionRuntimesLive = (
                 })),
                 signal,
               ),
-            catch: (cause) => cause,
+            catch: sessionFilesError(),
           }),
         catalog: (query) =>
           streamWorkspaceSessions(query.workingDirectory, query.sessionDirectory, {
@@ -725,7 +731,7 @@ export const makeCakeSessionRuntimesLive = (
                   fileSnapshot,
                 },
               ),
-            catch: (cause) => cause,
+            catch: piSdkError("catalogEntry"),
           }),
         inspect: (target, options) =>
           Effect.tryPromise({
@@ -737,12 +743,12 @@ export const makeCakeSessionRuntimesLive = (
                 target.direct,
                 options,
               ),
-            catch: (cause) => cause,
+            catch: piSdkError("inspect"),
           }),
         createRuntime: (options) =>
           Effect.tryPromise({
             try: () => createRuntime(options),
-            catch: (cause) => cause,
+            catch: piSdkError("createRuntime"),
           }),
         changelog: () => Effect.sync(loadPiChangelog),
         durableArtifactReferences: loadDurableArtifactReferences,
