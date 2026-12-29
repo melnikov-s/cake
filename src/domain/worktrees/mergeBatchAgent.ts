@@ -1,6 +1,6 @@
-import { Clock, Effect, FiberMap, Option, SubscriptionRef } from "effect";
+import { Clock, Effect, Exit, FiberMap, Option, Scope, Struct, SubscriptionRef } from "effect";
 import type { TurnStop } from "../../contracts/conversations/turn-stop";
-import type { MergeQueueProblem } from "../../contracts/worktrees/merge-queue-history";
+import { agentsOf, type MergeQueueProblem } from "../../contracts/worktrees/merge-queue-history";
 import { WorktreeLandingError } from "../../contracts/worktrees/worktree-landing-data";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { MergeQueueStorage } from "../../services/storage/MergeQueueStorage";
@@ -26,7 +26,13 @@ type NextDecision = Exclude<BatchAgentDecision, { kind: "stop" }>;
 export type Handover = Pick<
   BatchAgent,
   "projectPath" | "task" | "checkId" | "target" | "combined" | "requestIds" | "checked"
-> & { readonly title: string; readonly text: string };
+> & {
+  readonly title: string;
+  readonly text: string;
+  /** In a few words, for the history of a new session. */
+  readonly failure?: string;
+};
+type AgentSession = Pick<BatchAgent, "sessionId" | "workingDirectory" | "projectPath" | "since">;
 
 /** Looks without a turn, a background job or a decision before Cake stops waiting. */
 const QUIET_LOOKS = 2;
@@ -45,13 +51,16 @@ const resolveSession = Effect.fn("MergeBatchAgent.resolveSession")(function* (
 });
 
 /**
- * Resolves the agents of batches that are over, however they ended. It goes by the history, so it
- * also finds a batch that an earlier run of Cake began and none goes on with. A last turn may end.
+ * Resolves the agents that have nothing to decide any more: of batches that are over, however they
+ * ended, and those that a new one replaced. It goes by the history, so it also finds a batch that
+ * an earlier run of Cake began and none goes on with. A last turn may end.
  */
 export const closeEndedAgents = Effect.fn("MergeBatchAgent.closeEndedAgents")(function* () {
   const { batches } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
-  const open = batches.flatMap(({ id, endedAt, agent }) =>
-    agent && !agent.closed && endedAt !== undefined ? [{ batchId: id, agent }] : [],
+  const open = batches.flatMap((batch) =>
+    (batch.endedAt === undefined ? (batch.earlierAgents ?? []) : agentsOf(batch))
+      .filter(({ closed }) => !closed)
+      .map((agent) => ({ batchId: batch.id, agent })),
   );
   if (!open.length) return;
   const { fibers } = yield* WorktreeLandingCoordinator;
@@ -72,7 +81,7 @@ export const closeEndedAgents = Effect.fn("MergeBatchAgent.closeEndedAgents")(fu
       fibers,
       key,
       resolveSession(worktreePath).pipe(
-        Effect.andThen(history.recordAgent(batchId, { ...agent, closed: true })),
+        Effect.andThen(history.markClosed(batchId, sessionId)),
         Effect.catch(({ message }) =>
           Effect.logWarning("Merge batch agent was not resolved", { sessionId, message }).pipe(
             // The next pass tries again.
@@ -85,9 +94,10 @@ export const closeEndedAgents = Effect.fn("MergeBatchAgent.closeEndedAgents")(fu
 });
 
 /**
- * The one session that decides about a batch whose check failed. It only decides: the batch keeps
+ * The session that decides about a batch whose check failed. It only decides: the batch keeps
  * combining, checking and publishing. Once a turn of it fails or is stopped, `problem` stays set,
- * and the batch merges nothing any more.
+ * and the batch merges nothing any more. `replace` lets the next handover start a new session, and
+ * from then on nothing of the old one counts.
  */
 export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
   repository: string,
@@ -96,9 +106,9 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
   const sessions = yield* WorktreeLandingAgent;
   const coordinator = yield* WorktreeLandingCoordinator;
   const { state } = coordinator;
-  let session:
-    | Pick<BatchAgent, "sessionId" | "workingDirectory" | "projectPath" | "since">
-    | undefined;
+  let session: AgentSession | undefined;
+  /** Keeps `session` loaded. */
+  let loaded: Scope.Closeable | undefined;
   /** `beforeTurn` sets it where TypeScript does not see that. */
   const begunSession = () => session;
   let openTurns = 0;
@@ -110,12 +120,16 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
   const follow = Effect.fn("MergeBatchAgent.follow")(function* <R>(
     outcome: Effect.Effect<TurnOutcome, WorktreeLandingAgentError, R>,
   ) {
+    const of = session;
     openTurns += 1;
     yield* outcome.pipe(
       Effect.match({
-        onFailure: ({ message }) =>
-          endWith("The agent failed", `Cake could not reach the agent of this batch: ${message}`),
+        onFailure: ({ message }) => {
+          if (session === of)
+            endWith("The agent failed", `Cake could not reach the agent of this batch: ${message}`);
+        },
         onSuccess: (outcome) => {
+          if (session !== of) return;
           if (outcome === "failed")
             endWith("The agent failed", "The turn of this batch's agent ended with an error.");
           else if (outcome === "aborted")
@@ -124,7 +138,11 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
             endWith("The agent failed", "Cake cannot tell how the agent's turn ended.");
         },
       }),
-      Effect.ensuring(Effect.sync(() => void (openTurns -= 1))),
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (session === of) openTurns -= 1;
+        }),
+      ),
       Effect.forkChild,
     );
   });
@@ -150,7 +168,12 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
   });
 
   /** Gives it the batch, and from the second time on what happened since. */
-  const ask = Effect.fn("MergeBatchAgent.ask")(function* ({ title, text, ...about }: Handover) {
+  const ask = Effect.fn("MergeBatchAgent.ask")(function* ({
+    title,
+    text,
+    failure,
+    ...about
+  }: Handover) {
     if (session) {
       yield* publish({ ...about, ...session, deciding: true });
       yield* follow(sessions.promptAndWait({ sessionId: session.sessionId, text }));
@@ -161,6 +184,8 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
     );
     const services =
       yield* Effect.context<Effect.Services<ReturnType<typeof history.recordAgent>>>();
+    const scope = yield* Scope.fork(yield* Effect.scope);
+    loaded = scope;
     const started = yield* sessions
       .startSession({
         projectPath: about.projectPath,
@@ -174,6 +199,7 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
               sessionId,
               worktreePath: workingDirectory,
               startedAt: since,
+              ...(failure === undefined ? null : { failure }),
             });
             yield* publish({ ...about, ...session, deciding: true });
           }).pipe(
@@ -181,7 +207,7 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
             Effect.provideService(WorktreeLandingCoordinator, coordinator),
           ),
       })
-      .pipe(Effect.result);
+      .pipe(Effect.provideService(Scope.Scope, scope), Effect.result);
     if (started._tag === "Failure") {
       // It can exist already, and the history forgets it.
       const begun = begunSession();
@@ -265,17 +291,47 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
     return (yield* problem) === undefined;
   });
 
+  const stopTurn = (sessionId: string, stop: TurnStop) =>
+    sessions
+      .stopSession(sessionId, stop)
+      .pipe(Effect.ignore({ log: "Warn", message: "Merge batch agent was not stopped" }));
+
+  /** Takes the batch from its session, unless that just gave up or failed. `closeEndedAgents` then
+   * resolves it. */
+  const replace = Effect.gen(function* () {
+    // First, so that it cannot decide anything between the two.
+    yield* updateBatch(repository, (batch) =>
+      batch.running?.batchId === batchId && batch.running.agent?.decision?.kind !== "stop"
+        ? { ...batch, running: { ...Struct.omit(batch.running, ["agent"]), activity: "repairing" } }
+        : batch,
+    );
+    const previous = session;
+    if (!previous || (yield* problem)) return;
+    const stop = openTurns ? stopTurn(previous.sessionId, { by: "unattributed" }) : Effect.void;
+    const unload = loaded ? Scope.close(loaded, Exit.void) : Effect.void;
+    session = undefined;
+    loaded = undefined;
+    openTurns = 0;
+    yield* history.replaceAgent(batchId);
+    // The next session does not wait for this.
+    yield* stop.pipe(Effect.andThen(unload), Effect.forkChild);
+    yield* Effect.logInfo("Merge batch agent replaced", {
+      repository,
+      batchId,
+      sessionId: previous.sessionId,
+    });
+  });
+
   /** A turn that outlives its batch has nothing to decide any more. */
   const close = Effect.gen(function* () {
     if (!session || openTurns === 0) return;
     const running = (yield* batchOf(repository))?.running;
     if (running?.agent?.decision?.kind === "stop") return;
     const reason = "Its merge batch ended.";
-    const stop: TurnStop =
-      running?.stoppedBy === "user" ? { by: "user", reason } : { by: "unattributed" };
-    yield* sessions
-      .stopSession(session.sessionId, stop)
-      .pipe(Effect.ignore({ log: "Warn", message: "Merge batch agent was not stopped" }));
+    yield* stopTurn(
+      session.sessionId,
+      running?.stoppedBy === "user" ? { by: "user", reason } : { by: "unattributed" },
+    );
   });
 
   return {
@@ -286,6 +342,7 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
     answer,
     decision,
     settled,
+    replace,
     close,
   };
 });

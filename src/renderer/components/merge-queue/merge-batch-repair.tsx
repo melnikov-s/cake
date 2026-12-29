@@ -2,25 +2,47 @@ import type { MergeBatchRecord } from "../../../contracts/worktrees/merge-queue-
 import { MergeCheckFailure } from "./merge-check-failure";
 import { MergeQueueSession } from "./merge-queue-session";
 
-/** What happened to a batch after its check failed: who took it over, and what changed. */
-export function MergeBatchRepair({ batch, task }: { batch: MergeBatchRecord; task?: string }) {
-  const { agent, repair, unreliable } = batch;
+function Repaired({ commit, reason }: { commit: string; reason: string }) {
   return (
     <>
-      {agent && (
-        <ul aria-label="Agent of this batch">
-          <MergeQueueSession
-            sessionId={agent.sessionId}
-            title="Agent of this batch"
-            facts={[task ?? "Decided how this batch goes on"]}
-            live={task !== undefined}
-          />
+      <span className="font-medium">Repaired in </span>
+      <code className="font-mono">{commit.slice(0, 9)}</code>: {reason}
+    </>
+  );
+}
+
+/** What happened to a batch after its check failed: who took it over, and what changed. */
+export function MergeBatchRepair({ batch, task }: { batch: MergeBatchRecord; task?: string }) {
+  const { agent, earlierAgents = [], repair, unreliable } = batch;
+  const tookOver = (failure: string | undefined) =>
+    failure ? `Took over: ${failure}` : "Decided how this batch goes on";
+  return (
+    <>
+      {(agent || earlierAgents.length > 0) && (
+        <ul aria-label="Agents of this batch">
+          {earlierAgents.map(({ sessionId, failure, repair }) => (
+            <MergeQueueSession
+              key={sessionId}
+              sessionId={sessionId}
+              title="Earlier agent of this batch"
+              facts={[tookOver(failure)]}
+              note={repair && <Repaired {...repair} />}
+            />
+          ))}
+          {agent && (
+            <MergeQueueSession
+              sessionId={agent.sessionId}
+              title="Agent of this batch"
+              facts={[task ?? tookOver(agent.failure)]}
+              note={repair && <Repaired {...repair} />}
+              live={task !== undefined}
+            />
+          )}
         </ul>
       )}
-      {repair && (
+      {repair && !agent && (
         <p className="text-xs leading-relaxed wrap-anywhere">
-          <span className="font-medium">Repaired in </span>
-          <code className="font-mono">{repair.commit.slice(0, 9)}</code>: {repair.reason}
+          <Repaired {...repair} />
         </p>
       )}
       {unreliable && (

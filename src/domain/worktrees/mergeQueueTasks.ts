@@ -24,11 +24,11 @@ export const conflictTask = (files: ReadonlyArray<string>) => {
 export const noteTask = (note: string) => cut(note.trim().split("\n", 1)[0] ?? "");
 export const mergeCommitTask = "Moving changes out of a merge commit";
 /** `otherwise` says what is known if the output names no test and the command has no steps. */
+export const failureLabel = (failure: CheckFailure, otherwise: string) =>
+  failure.failedTests
+    ? testCount(failure.failedTests)
+    : failure.command
+      ? `${cut(failure.command)} fails`
+      : otherwise;
 export const repairTask = (what: string, failure: CheckFailure, otherwise: string) =>
-  `Repairing ${what}: ${
-    failure.failedTests
-      ? testCount(failure.failedTests)
-      : failure.command
-        ? `${cut(failure.command)} fails`
-        : otherwise
-  }`;
+  `Repairing ${what}: ${failureLabel(failure, otherwise)}`;

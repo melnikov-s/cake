@@ -999,18 +999,23 @@ the exact commit it ran on. [`mergeBatchChecks`](../../src/domain/worktrees/merg
 those results: it runs a failed step once more for only the tests that the command named, and then
 only what is still missing for that commit.
 
-[`mergeBatchAgent`](../../src/domain/worktrees/mergeBatchAgent.ts) starts one session for a batch
-whose check failed, except in a merge manager's batch. It only decides, through
+[`mergeBatchAgent`](../../src/domain/worktrees/mergeBatchAgent.ts) starts a session for a batch
+whose check failed, except in a merge manager's batch, and a new one for each new failure
+(`isSameFailure`). It only decides, through
 `mergeQueueDecisions`; the batch keeps combining, checking and publishing. A decision is data in the
 coordinator state: which sessions go on, a repair commit, and for each step what runs or which earlier
 result counts. It is bound to the combined commit and target that the agent was told of. `decided`
 marks a step that counts only by such a decision, so no later decision can build on it. Once a turn of
 the agent fails or is stopped, `problem` stays set and `publishBatch` is refused, also after a check
 that passed. The batch waits for the end of the turn that decided. `mergeQueueDecisions.rejectWork`
-ends a declaration, so nothing but new readiness brings the work back. The history record names the
+ends a declaration, so nothing but new readiness brings the work back. `replace` takes the batch from
+its session under the lock that decisions about work take, so an earlier session changes nothing after
+it. The repairs of earlier sessions are `earlierRepairs` in `mergeQueue`: each round puts them on the
+combined commit again before the repair of the current one. The history record names every
 agent, which is how `mergeManager.deciderOf` and `sessionCompaction` know its session, and why its
 worktree cannot merge in another way. `closeEndedAgents` runs in every pass and resolves the agent of
-each batch that has `endedAt` in the history, then marks it `closed`. So a batch that a restart cut off
+each batch that has `endedAt` in the history, and those in `earlierAgents` also while the batch runs,
+then marks them `closed`. So a batch that a restart cut off
 needs no case of its own, and a session that the user reopens stays open.
 
 A failure or

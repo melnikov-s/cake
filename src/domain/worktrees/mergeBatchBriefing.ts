@@ -1,4 +1,4 @@
-import type { FailedTests } from "../../contracts/worktrees/merge-queue-history";
+import type { FailedTests, MergeBatchRecord } from "../../contracts/worktrees/merge-queue-history";
 import type { PromptContext } from "../../services/worktrees/WorktreeLandingAgent";
 import type { CheckedCommit } from "../../services/worktrees/WorktreeLandingCoordinator";
 import { stepsOf, type FailedCheck } from "./mergeBatchChecks";
@@ -21,6 +21,10 @@ export interface BriefedBatch {
   readonly combined: string;
   readonly sessions: ReadonlyArray<BriefedSession>;
   readonly checked: ReadonlyArray<CheckedCommit>;
+  /** Agents that had the batch before the one that reads this. */
+  readonly earlier: NonNullable<MergeBatchRecord["earlierAgents"]>;
+  /** Work that is not in the batch any more. */
+  readonly left: ReadonlyArray<Pick<MergeBatchRecord["sessions"][number], "title" | "reason">>;
 }
 
 const TEST_LIMIT = 50;
@@ -68,6 +72,23 @@ const contextOf = (context: BriefedSession["context"]) => {
   ].join(", ");
 };
 
+const earlierOf = ({ earlier, left }: BriefedBatch) =>
+  [
+    "This failure is new. Earlier sessions repaired other failures of this batch and decide nothing any more. The combined commit has their repairs, and Cake keeps them under what you decide:",
+    ...earlier.map(
+      ({ sessionId, failure, repair }) =>
+        `- Session ${sessionId}${failure ? ` got: ${quoted(failure)}` : ""}. ${repair ? `Its repair ${repair.commit}: ${quoted(repair.reason)}` : "No repair of it is in the batch."}`,
+    ),
+    ...(left.length
+      ? [
+          "Work that left the batch:",
+          ...left.map(({ title, reason }) => `- ${title}${reason ? `: ${quoted(reason)}` : ""}`),
+        ]
+      : []),
+  ]
+    .join("\n")
+    .slice(0, CHANGES_LIMIT);
+
 /** `situation` says why the agent has to decide, `first` whether it hears of the batch only now. */
 export const handoverOf = (situation: string, batch: BriefedBatch, first: boolean) =>
   [
@@ -77,7 +98,8 @@ export const handoverOf = (situation: string, batch: BriefedBatch, first: boolea
         ]
       : []),
     situation,
-    `## The batch\n\nBatch ${batch.batchId}. Target: ${batch.targetBranch} at ${batch.target}.\nCombined commit, without any repair: ${batch.combined}. It is in this repository.`,
+    ...(first && batch.earlier.length ? [earlierOf(batch)] : []),
+    `## The batch\n\nBatch ${batch.batchId}. Target: ${batch.targetBranch} at ${batch.target}.\nCombined commit, ${batch.earlier.length ? `with the repairs of earlier sessions${first ? "" : ", without yours"}` : "without any repair"}: ${batch.combined}. It is in this repository.`,
     `Sessions in it, in merge order. Each is idle now:\n\n${batch.sessions
       .map(
         ({ sessionId, title, commit, worktreePath, changes, context }) =>
@@ -113,7 +135,7 @@ For each piece of work that causes a failure, you choose:
 
 To weigh between fixing and sending back: the original session knows its work, and a warm prompt cache makes its next turn cheap. With an expired cache it has to read its whole context again, which costs more the larger it is. You can then make it smaller with sessions.tool-prune before you send the work back, or fix it yourself. sessions.tool-prune otherwise needs a user's request; you may use it without one, but only on the sessions of this batch and only while the batch runs. It removes tool calls and results, and keeps the dialogue. sessions.list has the current status, tokens and cache of each session.
 
-worktrees.startMergeBatch needs recheck: every step of the check with what has to run now. \`all\` runs the step, \`part\` runs your command in its place, \`keep\` runs nothing and relies on the result for the commit that you name. Run what failed, what never ran, and what your fix or the missing work of a session that left can affect. Keep the rest, with a reason that the user can read. If you are not sure, run it. Omit recheck only if nothing was checked on the current target yet; then the complete check runs.
+worktrees.startMergeBatch needs recheck: every step of the check with what has to run now. \`all\` runs the step, \`part\` runs your command in its place, \`keep\` runs nothing and relies on the result for the commit that you name. After a repair, run all tests again with \`all\`, not only the ones that failed: the user wants that for safety. Also run what failed, what never ran, and what your repair or the missing work of a session that left can affect. You may keep only a check that your repair cannot affect, with a reason that the user can read. If you are not sure, run it. Omit recheck only if nothing was checked on the current target yet; then the complete check runs.
 
 ## Limits
 

@@ -22,7 +22,7 @@ export const MergeQueueSession = observer(function MergeQueueSession({
   leading?: ReactNode;
   facts?: readonly ReactNode[];
   /** What the user or an agent wrote about it. */
-  note?: string;
+  note?: ReactNode;
   /** Also what the session does now. */
   live?: boolean;
   actions?: ReactNode;

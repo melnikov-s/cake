@@ -78,21 +78,32 @@ export const MergeQueueProblem = Schema.Struct({
 });
 export interface MergeQueueProblem extends Schema.Schema.Type<typeof MergeQueueProblem> {}
 
+const MergeBatchAgent = Schema.Struct({
+  sessionId: Schema.String,
+  worktreePath: Schema.String,
+  startedAt: Milliseconds,
+  /** The failure that it got the batch with, in a few words. */
+  failure: Schema.optionalKey(Schema.String),
+  /** Cake resolved it once it had nothing to decide. If it is open again, the user wanted that. */
+  closed: Schema.optionalKey(Schema.Literal(true)),
+});
+
 export const MergeBatchRecord = Schema.Struct({
   id: Schema.String,
   repository: Schema.String,
   projectPaths: Schema.Array(Schema.String),
   targetBranch: Schema.String,
   startedBy: Schema.Literals(["timer", "user", "project-chat", "manager"]),
-  /** The session that Cake gave the batch after its check failed. */
-  agent: Schema.optionalKey(
-    Schema.Struct({
-      sessionId: Schema.String,
-      worktreePath: Schema.String,
-      startedAt: Milliseconds,
-      /** Cake resolved it after the batch. If it is open again, the user wanted that. */
-      closed: Schema.optionalKey(Schema.Literal(true)),
-    }),
+  /** The session that Cake gave the batch after its check failed. Only this one decides about it. */
+  agent: Schema.optionalKey(MergeBatchAgent),
+  /** The sessions that had the batch before `agent`, oldest first, with their part of what merges. */
+  earlierAgents: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        ...MergeBatchAgent.fields,
+        repair: Schema.optionalKey(Schema.Struct({ reason: Schema.String, commit: Schema.String })),
+      }),
+    ),
   ),
   /** What failed and then passed on the same commit: tests by their names, or else a command. */
   unreliable: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -126,6 +137,10 @@ export const MergeBatchRecord = Schema.Struct({
   problem: Schema.optionalKey(MergeQueueProblem),
 });
 export interface MergeBatchRecord extends Schema.Schema.Type<typeof MergeBatchRecord> {}
+
+/** Every session that Cake gave this batch, oldest first. */
+export const agentsOf = ({ agent, earlierAgents = [] }: MergeBatchRecord) =>
+  agent ? [...earlierAgents, agent] : earlierAgents;
 
 export const MergeCheckOutput = Schema.Struct({
   text: Schema.String,

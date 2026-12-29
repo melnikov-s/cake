@@ -95,10 +95,14 @@ export const authorize = Effect.fn("MergeQueue.authorize")(function* (decider: M
     return project;
   }
   if (decider.by === "batch-agent") {
-    if (!project || !(yield* batchOfAgent(decider)))
+    if (!project || !(yield* batchOfAgent(decider))) {
+      const given = yield* history.batchOfAgent(decider.sessionId);
       return yield* refuse(
-        "The merge batch that Cake gave this session has ended, so there is nothing left to decide. Say what you found and end your turn. Do not merge by hand.",
+        given && given.endedAt === undefined && given.agent?.sessionId !== decider.sessionId
+          ? "Nothing changed. The check of your merge batch then failed with another failure, and Cake gave the batch to a new session, which decides alone. Your repair stays in the batch. End your turn. Do not merge by hand."
+          : "The merge batch that Cake gave this session has ended, so there is nothing left to decide. Say what you found and end your turn. Do not merge by hand.",
       );
+    }
     return project;
   }
   if (!project || project.mergeManagerSessionId !== decider.sessionId)

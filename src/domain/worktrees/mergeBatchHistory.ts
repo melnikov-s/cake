@@ -2,6 +2,7 @@ import { stripVTControlCharacters } from "node:util";
 import { Clock, Effect, FileSystem, Option, Schedule, Stream, SubscriptionRef } from "effect";
 import {
   MERGE_BATCH_CHECK_LIMIT,
+  agentsOf,
   type MergeBatchRecord,
   type MergeCheckOutput,
   type MergeCheckRun,
@@ -28,12 +29,12 @@ export const observeBatches = Effect.fn("MergeBatchHistory.observeBatches")(func
   );
 });
 
-/** The batch that Cake gave this session, running or ended. */
+/** The batch that Cake gave this session, running or ended, also if another session has it now. */
 export const batchOfAgent = Effect.fn("MergeBatchHistory.batchOfAgent")(function* (
   sessionId: string,
 ) {
   const { batches } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
-  return batches.find((batch) => batch.agent?.sessionId === sessionId);
+  return batches.find((batch) => agentsOf(batch).some((agent) => agent.sessionId === sessionId));
 });
 
 /** Read from the check's own log, whose path only the history knows. */
@@ -85,8 +86,48 @@ const change = (id: string, next: (batch: MergeBatchRecord) => MergeBatchRecord)
 
 export const begin = (record: MergeBatchRecord) => save((batches) => [record, ...batches]);
 
-export const recordRepair = (id: string, repair: NonNullable<MergeBatchRecord["repair"]>) =>
-  change(id, (batch) => ({ ...batch, repair }));
+/** Undefined if the batch goes on without the one before. */
+export const recordRepair = (id: string, repair: MergeBatchRecord["repair"] | undefined) =>
+  change(id, ({ repair: _previous, ...batch }) => ({ ...batch, ...(repair ? { repair } : null) }));
+
+type EarlierAgent = NonNullable<MergeBatchRecord["earlierAgents"]>[number];
+/** The agent gives the batch up to a new one. Its repair stays its own. */
+export const replaceAgent = (id: string) =>
+  change(id, ({ agent, repair, ...batch }) => ({
+    ...batch,
+    earlierAgents: [
+      ...(batch.earlierAgents ?? []),
+      ...(agent
+        ? [
+            {
+              ...agent,
+              ...(repair ? { repair: { reason: repair.reason, commit: repair.commit } } : null),
+            },
+          ]
+        : []),
+    ],
+  }));
+/** Cake resolved this agent of the batch. */
+export const markClosed = (id: string, sessionId: string) =>
+  change(id, ({ agent, earlierAgents, ...batch }) => {
+    const mark = <A extends { readonly sessionId: string }>(item: A) =>
+      item.sessionId === sessionId ? { ...item, closed: true as const } : item;
+    return {
+      ...batch,
+      ...(earlierAgents ? { earlierAgents: earlierAgents.map(mark) } : null),
+      ...(agent ? { agent: mark(agent) } : null),
+    };
+  });
+/** Where the repair of an earlier agent is now. Undefined if the batch lost it. */
+export const moveRepair = (id: string, sessionId: string, repair: EarlierAgent["repair"]) =>
+  change(id, (batch) => ({
+    ...batch,
+    earlierAgents: (batch.earlierAgents ?? []).map((agent) => {
+      if (agent.sessionId !== sessionId) return agent;
+      const { repair: _previous, ...rest } = agent;
+      return { ...rest, ...(repair ? { repair } : null) };
+    }),
+  }));
 
 /** Undefined takes back one that could not start. */
 export const recordAgent = (id: string, agent: MergeBatchRecord["agent"] | undefined) =>

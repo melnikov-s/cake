@@ -185,9 +185,13 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
     act?: (text: string) => Effect.Effect<TurnOutcome, unknown, QueueServices>;
     asked: string[];
     worktree: string;
+    /** Whom Cake asked each time. The first session is "agent", the next one "agent-2". */
+    asks: string[];
+    /** The worktree of each session, in the order in which they started. */
+    worktrees: Map<string, string>;
     stopped: string[];
     refuses?: true;
-  } = { asked: [], worktree: "", stopped: [] };
+  } = { asked: [], worktree: "", asks: [], worktrees: new Map(), stopped: [] };
 
   const start = <A, E>(
     use: (cake: Effect.Success<typeof operations>) => Effect.Effect<A, E, QueueServices>,
@@ -204,9 +208,12 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
               ? Effect.provideContext(effect, queueServices)
               : Effect.die("not started"),
           ).pipe(Effect.orDie);
-        const takeTurn = (text: string) =>
+        const agentIn = (worktree: string) =>
+          [...agent.worktrees].find(([, path]) => path === worktree)?.[0];
+        const takeTurn = (sessionId: string, text: string) =>
           Effect.suspend(() => {
             agent.asked.push(text);
+            agent.asks.push(sessionId);
             return agent.act ? inQueue(agent.act(text)) : Effect.succeed("complete" as const);
           });
         const services = Layer.mergeAll(
@@ -270,7 +277,8 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
           Layer.mock(WorktreeLandingAgent, {
             promptAndWait: (prompt) =>
               Effect.suspend(() => {
-                if (prompt.sessionId === "agent") return takeTurn(prompt.text);
+                if (agent.worktrees.has(prompt.sessionId))
+                  return takeTurn(prompt.sessionId, prompt.text);
                 return Effect.promise(async () => {
                   prompts.push(prompt);
                   await during.prompted?.(prompt.sessionId);
@@ -287,18 +295,21 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
             startSession: ({ projectPath, text, beforeTurn }) =>
               Effect.gen(function* () {
                 const { worktreePath } = yield* inQueue(createCheckout(projectPath));
+                const count = agent.worktrees.size + 1;
+                const sessionId = count === 1 ? "agent" : `agent-${count}`;
                 agent.worktree = worktreePath;
-                closed.delete("agent");
-                yield* beforeTurn({ sessionId: "agent", workingDirectory: worktreePath });
+                closed.delete(sessionId);
+                agent.worktrees.set(sessionId, worktreePath);
+                yield* beforeTurn({ sessionId, workingDirectory: worktreePath });
                 if (agent.refuses)
                   return yield* new WorktreeLandingAgentError({
                     operation: "startSession",
                     message: "No model is signed in",
                   });
                 return {
-                  sessionId: "agent",
+                  sessionId,
                   workingDirectory: worktreePath,
-                  outcome: takeTurn(text),
+                  outcome: takeTurn(sessionId, text),
                 };
               }),
             stopSession: (sessionId) => Effect.sync(() => void agent.stopped.push(sessionId)),
@@ -307,11 +318,11 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
             resolveWorkingDirectory: (workingDirectory) =>
               worktrees.cleanupResolved(workingDirectory, { lifecycle: {} }).pipe(
                 (cleanup) =>
-                  workingDirectory === agent.worktree
+                  agentIn(workingDirectory) !== undefined
                     ? // It is resolved also if its folder has to stay.
-                      Effect.sync(() => closed.set("agent", "resolved")).pipe(
-                        Effect.andThen(Effect.ignore(cleanup)),
-                      )
+                      Effect.sync(() =>
+                        closed.set(agentIn(workingDirectory) ?? "", "resolved"),
+                      ).pipe(Effect.andThen(Effect.ignore(cleanup)))
                     : Effect.orDie(cleanup),
                 Effect.as({
                   projectPath: root,
@@ -4462,6 +4473,265 @@ it("keeps no result that is for another commit, or that nobody has", async () =>
     }),
   );
   expect(project.agent.asked).toHaveLength(2);
+}, 60_000);
+
+/** What the agent that Cake asked last commits on the combined commit that it was told of. */
+function commitOnBatch({ agent }: StepsProject, files: Readonly<Record<string, string>>) {
+  const combined = /Combined commit, [^:]*: (\w+)/.exec(agent.asked.at(-1) ?? "")?.[1] ?? "";
+  git(agent.worktree, "reset", "-q", "--hard", combined);
+  for (const [name, content] of Object.entries(files))
+    writeFileSync(join(agent.worktree, name), content);
+  git(agent.worktree, "commit", "-qam", "Repair");
+  return { combined, commit: git(agent.worktree, "rev-parse", "HEAD") };
+}
+const runAll = (project: StepsProject, commit: string) => ({
+  commit,
+  steps: Object.values(project.steps).map((step) => ({ step, run: "all" as const })),
+});
+
+it.each([
+  { moves: false, title: "" },
+  { moves: true, title: ", also when main moves after the second one" },
+])(
+  "gives a new failure to a new session, and merges both repairs$title",
+  async ({ moves }) => {
+    const project = setupSteps();
+    const { agent } = project;
+    const late = gate();
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        yield* cake.join("alpha", { "alpha.txt": "FAILING\n" });
+        yield* cake.join("beta", { "beta.txt": "BROKEN\n" }, { minutesAgo: 50 });
+        const sessions = [yield* cake.reviewed("alpha"), yield* cake.reviewed("beta")];
+        const repair = (files: Record<string, string>, reason: string) =>
+          Effect.gen(function* () {
+            const { combined, commit } = commitOnBatch(project, files);
+            const checked = (yield* cake.batches)[0]?.checks.some(
+              (check) => check.commit === combined,
+            );
+            yield* cake.as(agent.asks.at(-1) ?? "").goOn({
+              sessions,
+              repair: { target: mainOf(project), commit, reason },
+              ...(checked ? { recheck: runAll(project, combined) } : null),
+            });
+          });
+        const refusals: string[] = [];
+        let closedDuringBatch = false;
+        agent.act = () =>
+          Effect.gen(function* () {
+            if (agent.asked.length === 1) {
+              yield* repair({ "beta.txt": "typed\n" }, "Use a known word");
+              // Its turn is still open when the next check fails.
+              yield* Effect.promise(late.wait);
+              return "failed" as const;
+            }
+            if (agent.asked.length === 2) {
+              const first = cake.as("agent");
+              const alpha = sessions[0]!;
+              for (const call of [
+                first.giveUp("I do not like it."),
+                first.reject(alpha, "It fails."),
+                first.correct(alpha, "Change it."),
+                first.diagnose("true"),
+                first.goOn({ sessions }),
+              ])
+                refusals.push(yield* why(call));
+              late.open();
+              // The queue goes on with its passes while the new session works.
+              while (!closedDuringBatch) {
+                yield* Effect.sleep("50 millis");
+                const [batch] = yield* cake.batches;
+                closedDuringBatch =
+                  batch?.endedAt === undefined && batch?.earlierAgents?.[0]?.closed === true;
+              }
+              expect(project.closed.get("agent")).toBe("resolved");
+              expect(project.closed.has("agent-2")).toBe(false);
+            }
+            yield* repair({ "alpha.txt": "fixed\n" }, "Use a word that passes");
+            if (moves && agent.asked.length === 2) {
+              writeFileSync(join(project.root, "shared.txt"), "moved\n");
+              git(project.root, "commit", "-qam", "Moved");
+            }
+            return "complete" as const;
+          });
+        yield* cake.until((queue) => queue === undefined || queue.stopped !== undefined);
+        expect(agent.asks).toEqual(["agent", "agent-2", ...(moves ? ["agent-2"] : [])]);
+        expect(refusals).toHaveLength(5);
+        for (const refusal of refusals)
+          expect(refusal).toContain("gave the batch to a new session");
+        const [batch] = yield* cake.batches;
+        expect(batch?.problem).toBeUndefined();
+        expect(batch).toMatchObject({
+          earlierAgents: [
+            {
+              sessionId: "agent",
+              failure: expect.stringMatching(/ fails$/),
+              repair: {
+                reason: "Use a known word",
+                commit: git(project.root, "rev-parse", "main~1"),
+              },
+            },
+          ],
+          agent: { sessionId: "agent-2", failure: "1 failing test" },
+          repair: { reason: "Use a word that passes", commit: mainOf(project) },
+          sessions: [{ outcome: "merged" }, { outcome: "merged" }],
+        });
+        for (const part of [
+          "a.test.ts > adds",
+          "Session agent got:",
+          "Use a known word",
+          "with the repairs of earlier sessions:",
+          "run all tests again",
+        ])
+          expect(agent.asked[1]).toContain(part);
+        expect(agent.stopped).toEqual(["agent"]);
+        expect(closedDuringBatch).toBe(true);
+        yield* cake.until(() =>
+          Effect.sync(() => [...agent.worktrees.values()].every((path) => !existsSync(path))),
+        );
+      }),
+    );
+    expect(project.subjects()).toEqual([
+      "Merge queue repair: Use a word that passes",
+      "Merge queue repair: Use a known word",
+      "Work of beta",
+      "Work of alpha",
+      ...(moves ? ["Moved"] : []),
+      "Base",
+    ]);
+    expect(readFileSync(join(project.root, "alpha.txt"), "utf8")).toBe("fixed\n");
+    expect(readFileSync(join(project.root, "beta.txt"), "utf8")).toBe("typed\n");
+    // What merged passed every step.
+    for (const step of ["types", "tests", "build"] as const)
+      expect(project.ran(step).at(-1)).toBe(mainOf(project));
+  },
+  60_000,
+);
+
+it("loads a batch that an earlier version stored with its one agent", async () => {
+  const project = setupSteps();
+  const stored = {
+    id: "stored",
+    repository: join(project.root, ".git"),
+    projectPaths: [project.root],
+    targetBranch: "main",
+    startedBy: "timer",
+    agent: { sessionId: "old-agent", worktreePath: "/worktrees/old", startedAt: 1 },
+    repair: { managerSessionId: "old-agent", reason: "Fix", commit: "a".repeat(40) },
+    startedAt: 1,
+    endedAt: 2,
+    sessions: [],
+    checks: [],
+  };
+  mkdirSync(project.at("state"), { recursive: true });
+  writeFileSync(
+    project.at("state/merge-queue.json"),
+    JSON.stringify({ version: 1, data: { batches: [stored], holds: [], repairs: [] } }),
+  );
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      expect(yield* cake.batches).toEqual([stored]);
+      expect(yield* why(cake.as("old-agent").diagnose("true"))).toContain("has ended");
+    }),
+  );
+});
+
+it("tells the new session which earlier repair does not fit any more", async () => {
+  const project = setupSteps();
+  const { agent } = project;
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "FAILING\n" });
+      yield* cake.join("beta", { "beta.txt": "BROKEN\n" }, { minutesAgo: 50 });
+      agent.act = () =>
+        Effect.gen(function* () {
+          const as = cake.as(agent.asks.at(-1) ?? "");
+          const alpha = yield* cake.reviewed("alpha");
+          const beta = yield* cake.reviewed("beta");
+          const target = mainOf(project);
+          const { commit: checked } = yield* lastCheck(cake);
+          const recheck = runAll(project, checked);
+          const [files, reason] =
+            agent.asked.length === 1
+              ? [{ "beta.txt": "typed\n" }, "Use a known word"]
+              : [{ "alpha.txt": "fixed\n" }, "Use a word that passes"];
+          if (agent.asked.length === 2) {
+            // The first repair changed only this work.
+            yield* as.reject(beta, "Nobody needs it.");
+            yield* as.goOn({ sessions: [alpha], recheck });
+            return "complete" as const;
+          }
+          const { commit } = commitOnBatch(project, files);
+          yield* as.goOn({
+            sessions: agent.asked.length === 1 ? [alpha, beta] : [alpha],
+            repair: { target, commit, reason },
+            recheck,
+          });
+          return "complete" as const;
+        });
+      yield* cake.until((queue) => queue === undefined || queue.stopped !== undefined);
+      expect(agent.asks).toEqual(["agent", "agent-2", "agent-2"]);
+      expect(agent.asked[2]).toMatch(
+        /not in the combined commit below any more[^]*Use a known word/,
+      );
+      const [batch] = yield* cake.batches;
+      expect(batch?.problem).toBeUndefined();
+      expect(batch?.earlierAgents?.[0]?.repair).toBeUndefined();
+    }),
+  );
+  expect(project.subjects()).toEqual([
+    "Merge queue repair: Use a word that passes",
+    "Work of alpha",
+    "Base",
+  ]);
+}, 60_000);
+
+it("keeps the session while its failure comes back, and an earlier repair without a new one", async () => {
+  const project = setupSteps();
+  const { agent } = project;
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "FAILING\n" });
+      yield* cake.join("beta", { "beta.txt": "BROKEN\n" }, { minutesAgo: 50 });
+      agent.act = () =>
+        Effect.gen(function* () {
+          const as = cake.as(agent.asks.at(-1) ?? "");
+          const alpha = yield* cake.reviewed("alpha");
+          const beta = yield* cake.reviewed("beta");
+          const { commit: checked } = yield* lastCheck(cake);
+          const recheck = runAll(project, checked);
+          const target = mainOf(project);
+          if (agent.asked.length < 3) {
+            const word = agent.asked.length === 1 ? "still BROKEN\n" : "typed\n";
+            const { commit } = commitOnBatch(project, { "beta.txt": word });
+            yield* as.goOn({
+              sessions: [alpha, beta],
+              repair: { target, commit, reason: `Write ${word.trim()}` },
+              recheck,
+            });
+          } else {
+            yield* as.reject(alpha, "Its test never passes.");
+            yield* as.goOn({ sessions: [beta], recheck });
+          }
+          return "complete" as const;
+        });
+      yield* cake.until((queue) => queue === undefined || queue.stopped !== undefined);
+      expect(agent.asks).toEqual(["agent", "agent", "agent-2"]);
+      expect(agent.asked[1]).toContain("without any repair");
+      expect(agent.asked[2]).not.toContain("still BROKEN");
+      const [batch] = yield* cake.batches;
+      expect(batch).toMatchObject({
+        earlierAgents: [
+          { sessionId: "agent", repair: { reason: "Write typed", commit: mainOf(project) } },
+        ],
+        agent: { sessionId: "agent-2" },
+      });
+      expect(batch?.repair).toBeUndefined();
+      expect(batch?.problem).toBeUndefined();
+    }),
+  );
+  expect(project.subjects()).toEqual(["Merge queue repair: Write typed", "Work of beta", "Base"]);
+  expect(readFileSync(join(project.root, "beta.txt"), "utf8")).toBe("typed\n");
 }, 60_000);
 
 it.each([

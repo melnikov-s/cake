@@ -1,6 +1,6 @@
 # Explicit session compaction
 
-Only on user request. One exception: the agent of a running [merge batch](auto-merge.md#when-a-check-fails) may tool-prune the sessions of that batch before it sends work back. Cake refuses it every other session, and every session once the batch has ended.
+Only on user request. One exception: the agent of a running [merge batch](auto-merge.md#when-a-check-fails) may tool-prune the sessions of that batch before it sends work back. Cake refuses it every other session, and every session once the batch has ended or a newer agent has it.
 
 sessions.compact generates a model summary for one target, sessions.compact-batch for up to 100; instructions is optional. For tool prune use sessions.tool-prune instead; never substitute model compaction.
 Project Chat/Project Sessions stay in their project; authorized global Cake Chat may span projects. context.compact still applies to the invoking conversation.

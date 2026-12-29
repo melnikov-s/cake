@@ -29,6 +29,7 @@ const sessions = [
   ...["first", "second", "third", "fixer"].map((sessionId) =>
     sessionSummary({ sessionId, projectPath: cake, purpose: "delegated" }),
   ),
+  sessionSummary({ sessionId: "linter", projectPath: cake, purpose: "delegated", resolved: true }),
 ];
 const waiting = (...ids: string[]) => ids.map((sessionId) => ({ sessionId, inBatch: false }));
 const batch = (...ids: string[]) => ids.map((sessionId) => ({ sessionId, inBatch: true }));
@@ -626,7 +627,21 @@ it("shows the agent of a batch whose check failed, opens it, stops it and keeps 
   const batchRecord = record({
     sessions: [{ sessionId: "first", projectPath: cake, title: "first", commit: commits.first }],
     checks: [failed],
-    agent: { sessionId: "fixer", worktreePath: "/worktrees/fixer", startedAt: now },
+    earlierAgents: [
+      {
+        sessionId: "linter",
+        worktreePath: "/worktrees/linter",
+        startedAt: now - 120_000,
+        failure: "pnpm lint fails",
+        repair: { reason: "Remove an unused import", commit: "c".repeat(40) },
+      },
+    ],
+    agent: {
+      sessionId: "fixer",
+      worktreePath: "/worktrees/fixer",
+      startedAt: now,
+      failure: "1 failing test",
+    },
   });
   fixture.show(
     { sessions: batch("first"), activity: "repairing", agentSessionId: "fixer" },
@@ -650,8 +665,22 @@ it("shows the agent of a batch whose check failed, opens it, stops it and keeps 
   expect(running.getByText("row.test.ts > names the row")).toBeTruthy();
   await fixture.user.click(running.getByRole("button", { name: "Stop" }));
   expect(fixture.stopMergeBatch.mock.calls).toEqual([[cake]]);
-  const agent = within(running.getByRole("list", { name: "Agent of this batch" }));
-  await fixture.user.click(agent.getByRole("button", { name: "fixer" }));
+  const agent = within(running.getByRole("list", { name: "Agents of this batch" }));
+  expect(agent.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+    expect.stringContaining("Took over: pnpm lint fails Repaired in ccccccccc: Remove an unused"),
+    expect.stringContaining("Repairing the merge check: 1 failing test"),
+  ]);
+  await fixture.user.click(agent.getByRole("button", { name: "linter" }));
+  await waitFor(() =>
+    expect(fixture.root.appShellStore.activeConversation?.sessionId).toBe("linter"),
+  );
+  await fixture.user.click(queueRow());
+  await fixture.user.click(
+    within(part("Repairing now").getByRole("list", { name: "Agents of this batch" })).getByRole(
+      "button",
+      { name: "fixer" },
+    ),
+  );
   await waitFor(() =>
     expect(fixture.root.appShellStore.activeConversation?.sessionId).toBe("fixer"),
   );
@@ -679,6 +708,11 @@ it("shows the agent of a batch whose check failed, opens it, stops it and keeps 
   await fixture.user.click(queueRow());
   const history = part("History");
   await fixture.user.click(history.getAllByRole("button")[0]!);
+  const agents = within(history.getByRole("list", { name: "Agents of this batch" }));
+  expect(agents.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+    expect.stringContaining("Took over: pnpm lint fails Repaired in ccccccccc: Remove an unused"),
+    expect.stringContaining("Took over: 1 failing test Repaired in bbbbbbbbb: Name the row"),
+  ]);
   expect(history.getByText("Rejected: It has to be split.")).toBeTruthy();
   expect(history.getByText("sidebar.test.ts > counts rows")).toBeTruthy();
   expect(history.getByRole("list", { name: "Not repeated completely" }).textContent).toBe(

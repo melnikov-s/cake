@@ -30,6 +30,20 @@ export type FailedCheck = Extract<MergeCheckResult, { passed: false }> & {
   /** What failed before Cake ran only these tests again. */
   readonly first?: { readonly failedTests: FailedTests; readonly logPath: string };
 };
+/**
+ * Whether a repair of the first failure did not help. Another step is another failure, and so are
+ * other tests in the same step. If the output does not name all of them, nobody can tell, and the
+ * session that already knows this step goes on.
+ */
+export const isSameFailure = (before: FailedCheck, now: FailedCheck) => {
+  if (before.step !== now.step || before.run?.projectPath !== now.run?.projectPath) return false;
+  const [earlier, later] = [before.failedTests, now.failedTests];
+  if (!earlier?.names.length || !later?.names.length) return true;
+  return (
+    Boolean(earlier.partial || later.partial) ||
+    later.names.some((name) => earlier.names.includes(name))
+  );
+};
 /** What the agent of the batch decided for this commit, by the project that leaves it out. */
 export interface CheckPlan extends MergeRecheck {
   readonly projectPath: string;

@@ -1377,11 +1377,15 @@ it.effect("the agent of a merge batch prunes the sessions of that batch only, wh
       results: [{ status: "unauthorized" }],
     });
 
-    yield* f.mergeQueue.update((document) => ({
-      ...document,
-      batches: [{ ...batch, endedAt: 1 }],
-    }));
-    expect(yield* prune(target)).toMatchObject({ results: [{ status: "unauthorized" }] });
+    const { agent, ...unowned } = batch;
+    for (const over of [
+      { ...batch, endedAt: 1 },
+      // Another failure came up, and a new session has the batch or gets it soon.
+      { ...unowned, earlierAgents: [agent!] },
+    ]) {
+      yield* f.mergeQueue.update((document) => ({ ...document, batches: [over] }));
+      expect(yield* prune(target)).toMatchObject({ results: [{ status: "unauthorized" }] });
+    }
     expect(f.toolPrunings).toEqual([target, target]);
   }),
 );

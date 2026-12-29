@@ -20,6 +20,7 @@ import { isDirectProjectChatDelegation } from "../../contracts/worktrees/auto-me
 import { WorktreeLandingError } from "../../contracts/worktrees/worktree-landing-data";
 import { squashOntoMergeBase } from "../../contracts/worktrees/worktree-merge-data";
 import {
+  agentsOf,
   failedCommand,
   type MergeQueueProblem,
 } from "../../contracts/worktrees/merge-queue-history";
@@ -64,6 +65,7 @@ import { workIn } from "./workingDirectoryWork";
 import { closeEndedAgents, makeBatchAgent, type Handover } from "./mergeBatchAgent";
 import { failureOf, handoverOf } from "./mergeBatchBriefing";
 import {
+  isSameFailure,
   makeBatchChecks,
   RUNS_WITH_SLEEP,
   type CheckPlan,
@@ -83,7 +85,7 @@ import {
   mergeCheckOf,
   type BatchRules,
 } from "./mergeQueuePolicy";
-import { conflictTask, mergeCommitTask, repairTask } from "./mergeQueueTasks";
+import { conflictTask, failureLabel, mergeCommitTask, repairTask } from "./mergeQueueTasks";
 import { repositoryOf } from "./mergeQueueRepository";
 import { inspectWork } from "./mergeQueueWork";
 import { dropFinishedRebase } from "./worktreeLandings";
@@ -513,6 +515,13 @@ interface Plan extends CheckPlan {
   readonly combined: string;
   readonly repair?: MergeRepair;
 }
+/** A repair as a commit of its own on top of a combined commit. */
+interface Repaired {
+  readonly sessionId: string;
+  readonly reason: string;
+  readonly onto: string;
+  readonly commit: string;
+}
 interface BatchEnd {
   readonly problem?: MergeQueueProblem;
   /** Where the target was. */
@@ -522,8 +531,9 @@ interface BatchEnd {
 /**
  * Merges the sessions of one batch, and returns why it stopped if it did. Sessions can leave at
  * any moment and the target can move, so every round starts from what is there now. Only a commit
- * for which every step of the check counts reaches the target. If the check fails, one agent decides
- * how the batch goes on; in a merge manager's batch, the manager does after it ended.
+ * for which every step of the check counts reaches the target. If the check fails, an agent decides
+ * how the batch goes on, and a new one for each new failure; in a merge manager's batch, the manager
+ * does after it ended.
  */
 const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
   repository: string,
@@ -542,10 +552,12 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
   const repairedCount = starter.by === "manager" ? starter.requestIds.size : 0;
   let plan: Plan | undefined;
   /** The same line and repair have to give the same commit, because results belong to a commit. */
-  let repaired:
-    | { readonly repair: MergeRepair; readonly onto: string; readonly commit: string }
-    | undefined;
+  let repaired: (Repaired & { readonly repair: MergeRepair }) | undefined;
+  /** What earlier agents repaired. It stays under everything that the current one decides. */
+  let earlierRepairs: ReadonlyArray<Repaired> = [];
   let lastFailure: FailedCheck | undefined;
+  /** The last failure that the current agent got. */
+  let handedOver: FailedCheck | undefined;
   const agent = yield* makeBatchAgent(repository, batchId);
   const running = (activity: NonNullable<MergeQueue["activity"]>, blocked?: MergeQueueProblem) =>
     updateBatch(repository, (state) => ({
@@ -714,23 +726,69 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
     return { ...problem, detail };
   });
 
+  const putRepair = (
+    checkout: string,
+    onto: string,
+    change: Parameters<typeof worktrees.repairBatch>[2],
+    { sessionId, reason }: Pick<Repaired, "sessionId" | "reason">,
+  ) =>
+    worktrees.repairBatch(
+      checkout,
+      onto,
+      change,
+      `Merge queue repair: ${reason}\n\nBatch: ${batchId}\n${starter.by === "manager" ? "Manager" : "Agent"}: ${sessionId}`,
+    );
+  /** Puts the repairs of earlier agents on what is combined now, and returns those that do not fit. */
+  const putEarlierRepairs = Effect.fn("MergeQueue.putEarlierRepairs")(function* (
+    checkout: string,
+    tip: string,
+  ) {
+    let base = tip;
+    const misfits: string[] = [];
+    const kept: Repaired[] = [];
+    for (const item of earlierRepairs) {
+      const { sessionId, reason, onto, commit } = item;
+      if (onto !== base) {
+        const moved = yield* putRepair(checkout, base, { from: onto, commit }, item).pipe(
+          Effect.result,
+        );
+        if (moved._tag === "Failure") {
+          misfits.push(
+            `- ${commit} of session ${sessionId}: ${reason}\n  ${moved.failure.message}`,
+          );
+          yield* history.moveRepair(batchId, sessionId, undefined);
+          continue;
+        }
+        kept.push({ ...item, onto: base, commit: moved.success });
+        yield* history.moveRepair(batchId, sessionId, { reason, commit: moved.success });
+      } else kept.push(item);
+      base = kept.at(-1)?.commit ?? base;
+    }
+    earlierRepairs = kept;
+    return { base, misfits };
+  });
+
   /**
    * Asks the agent of the batch how it goes on, and runs what it wants to know. The next round has
    * its plan, or finds out why there is none.
    */
   const consult = Effect.fn("MergeQueue.consult")(function* (
     situation: string,
-    about: Pick<Handover, "projectPath" | "task" | "checkId">,
+    about: Pick<Handover, "projectPath" | "task" | "failure" | "checkId">,
     line: ReadonlyArray<LineItem>,
     target: string,
+    /** Has the repairs of earlier agents, but none of the one that is asked. */
+    combined: string,
   ) {
     const first = line[0];
-    const combined = line.at(-1)?.tip;
-    if (!first || combined === undefined) return;
+    if (!first) return;
     plan = undefined;
     const { spawnedSessions } = yield* (yield* SessionFamilyStorage).state();
     const checked = checks.checked();
     const { promptContext } = yield* WorktreeLandingAgent;
+    const isNew = Option.isNone(agent.session());
+    const { batches } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
+    const record = batches.find((batch) => batch.id === batchId);
     const told = new Set(line.map(({ member }) => operationIdOf(member.request)));
     const sessions = yield* Effect.forEach(
       yield* changesOf(line, target),
@@ -763,8 +821,17 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
           combined,
           sessions,
           checked,
+          earlier: record
+            ? agentsOf(record).filter(
+                ({ sessionId }) => sessionId !== Option.getOrUndefined(agent.session())?.sessionId,
+              )
+            : [],
+          left:
+            record?.sessions.filter(
+              ({ outcome }) => outcome === "returned" || outcome === "left",
+            ) ?? [],
         },
-        Option.isNone(agent.session()),
+        isNew,
       ),
       target,
       combined,
@@ -941,6 +1008,18 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
         projectPath: first.projectPath,
         task: repairTask("the merge check", {}, "the batch changed"),
       };
+      const tip = onto;
+      const { base, misfits } = yield* putEarlierRepairs(checkout, tip);
+      if (misfits.length) {
+        yield* consult(
+          `The target moved or a session left the batch, and Cake could not put these repairs of earlier sessions on what is combined now. They are not in the combined commit below any more. Repair again what is still needed of them. Nothing ran for your last decision.\n\n${misfits.join("\n")}`,
+          about,
+          line,
+          target.commit,
+          base,
+        );
+        continue;
+      }
       if (plan && (plan.target !== target.commit || plan.requestIds.size !== line.length)) {
         // The agent compared other code than what would merge now.
         const { repair } = plan;
@@ -951,32 +1030,32 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
             about,
             line,
             target.commit,
+            base,
           );
           continue;
         }
       }
-      const tip = onto;
       const repair = plan?.repair ?? managerRepair;
-      let commit = tip;
+      let commit = base;
+      // What an earlier decision repaired is not in what merges now.
+      if (plan && !repair && !mergedCount) yield* history.recordRepair(batchId, undefined);
       if (repair) {
-        if (repaired?.repair !== repair || repaired.onto !== tip) {
-          const by =
-            starter.by === "manager"
-              ? { label: "Manager", sessionId: starter.managerSessionId }
-              : {
-                  label: "Agent",
-                  sessionId: Option.getOrUndefined(agent.session())?.sessionId ?? "unknown",
-                };
-          const applied = yield* worktrees
-            .repairBatch(
-              checkout,
-              tip,
-              "patch" in repair
-                ? { patch: repair.patch }
-                : { from: plan?.combined ?? tip, commit: repair.commit },
-              `Merge queue repair: ${repair.reason}\n\nBatch: ${batchId}\n${by.label}: ${by.sessionId}`,
-            )
-            .pipe(Effect.result);
+        if (repaired?.repair !== repair || repaired.onto !== base) {
+          const by = {
+            sessionId:
+              starter.by === "manager"
+                ? starter.managerSessionId
+                : (Option.getOrUndefined(agent.session())?.sessionId ?? "unknown"),
+            reason: repair.reason,
+          };
+          const applied = yield* putRepair(
+            checkout,
+            base,
+            "patch" in repair
+              ? { patch: repair.patch }
+              : { from: plan?.combined ?? base, commit: repair.commit },
+            by,
+          ).pipe(Effect.result);
           if (applied._tag === "Failure") {
             if (starter.by === "manager") return yield* applied.failure;
             yield* consult(
@@ -984,10 +1063,11 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
               about,
               line,
               target.commit,
+              base,
             );
             continue;
           }
-          repaired = { repair, onto: tip, commit: applied.success };
+          repaired = { ...by, repair, onto: base, commit: applied.success };
           yield* history.recordRepair(batchId, {
             managerSessionId: by.sessionId,
             reason: repair.reason,
@@ -1006,27 +1086,41 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
             problem: yield* managerProblemOf(failure, checkedBy, line, target.commit, commit),
             target: target.commit,
           };
-        if (!(yield* conclude(checked, Effect.void))) continue;
+        // Without a result, nobody can tell whether it is another failure.
+        const isNew =
+          failure.reason === "exit" &&
+          handedOver !== undefined &&
+          !isSameFailure(handedOver, failure);
+        if (!(yield* conclude(checked, isNew ? agent.replace : Effect.void))) continue;
         lastFailure = failure;
+        const replaced = isNew && Option.isNone(agent.session());
+        if (isNew && !replaced) continue;
+        if (failure.reason === "exit") handedOver = failure;
+        if (replaced && repair && repaired) {
+          earlierRepairs = [...earlierRepairs, repaired];
+          repaired = undefined;
+        }
         // Without a result there is nothing to repair, unless an agent already is at it.
         if (
           failure.reason === "sleep" ||
           (failure.reason !== "exit" && Option.isNone(agent.session()))
         )
           return { problem: unfinished(failure), target: target.commit };
+        const what = [
+          { command: failedCommand(failure.run), failedTests: failure.failedTests },
+          unfinished(failure).summary.toLowerCase(),
+        ] as const;
         yield* consult(
           failureOf(failure, checkedBy.check.script, commit),
           {
             projectPath: checkedBy.projectPath,
-            task: repairTask(
-              "the merge check",
-              { command: failedCommand(failure.run), failedTests: failure.failedTests },
-              unfinished(failure).summary.toLowerCase(),
-            ),
+            task: repairTask("the merge check", ...what),
+            failure: failureLabel(...what),
             ...checkIdOf(failure),
           },
           line,
           target.commit,
+          replaced ? commit : base,
         );
         continue;
       }
@@ -1083,6 +1177,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
           yield* announceMerged(member.request, member.projectPath);
         }
         plan = undefined;
+        earlierRepairs = [];
         if (managerRepair) return undefined;
       }
     }
@@ -1365,9 +1460,10 @@ const runBatch = Effect.fn("MergeQueue.runBatch")(function* (
         requestIds: ids,
         problem: failed,
         target: end.target,
-        agentSessionId: (yield* SubscriptionRef.get((yield* MergeQueueStorage).state)).batches.find(
-          (batch) => batch.id === batchId,
-        )?.agent?.sessionId,
+        // The last one, also if no new session could start after it.
+        agentSessionId: (yield* SubscriptionRef.get((yield* MergeQueueStorage).state)).batches
+          .flatMap((batch) => (batch.id === batchId ? agentsOf(batch) : []))
+          .at(-1)?.sessionId,
         ...(starter.by === "manager" ? { managerSessionId: starter.managerSessionId } : null),
       }
     : stoppedBy && {

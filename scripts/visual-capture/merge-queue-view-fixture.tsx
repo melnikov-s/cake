@@ -265,6 +265,16 @@ const scenes: Record<string, Scene> = {
               "Rejected: It counts sessions that the sidebar hides. The rule has to be agreed.",
           },
         ],
+        earlierAgents: [
+          {
+            sessionId: "repair-lint",
+            worktreePath: "/worktrees/repair-lint",
+            startedAt: ago(14),
+            failure: "pnpm lint fails",
+            repair: { reason: "Remove an import that nothing uses", commit: commit(11) },
+          },
+        ],
+        agent: { ...failedBatch.agent!, failure: "2 failing tests" },
         repair: {
           managerSessionId: "repair",
           reason: "Count a resolved session only once",

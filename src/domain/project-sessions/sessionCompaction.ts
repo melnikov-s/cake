@@ -35,7 +35,7 @@ const compactOne = Effect.fn("SessionCompaction.compactOne")(function* (
     return {
       status: "unauthorized" as const,
       message:
-        "Cake gave this session a merge batch, so it can only prune the sessions of that batch, and only while the batch runs.",
+        "Cake gave this session a merge batch, so it can only prune the sessions of that batch, and only while it has the batch.",
     };
   if (!global && !batchSessionIds && !scope)
     return {
@@ -174,7 +174,9 @@ export const compact = Effect.fn("SessionCompaction.compact")(function* (
       ...(batch
         ? {
             batchSessionIds: new Set(
-              batch.endedAt === undefined ? batch.sessions.map((item) => item.sessionId) : [],
+              batch.endedAt === undefined && batch.agent?.sessionId === caller.sessionId
+                ? batch.sessions.map((item) => item.sessionId)
+                : [],
             ),
           }
         : null),

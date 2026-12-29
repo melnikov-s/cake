@@ -5,6 +5,7 @@ import {
 } from "../../contracts/application/application-data";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { MergeQueueStorage } from "../../services/storage/MergeQueueStorage";
+import { agentsOf } from "../../contracts/worktrees/merge-queue-history";
 import { WorktreeLandingError } from "../../contracts/worktrees/worktree-landing-data";
 import type { WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
 import { needsManagedReview } from "./mergeQueuePolicy";
@@ -56,8 +57,8 @@ export const requireReviewedMerge = Effect.fn("WorktreeLifecycle.requireReviewed
   const queue = yield* Effect.serviceOption(MergeQueueStorage);
   if (
     Option.isSome(queue) &&
-    (yield* SubscriptionRef.get(queue.value.state)).batches.some(
-      ({ agent }) => agent?.worktreePath === record.worktreePath,
+    (yield* SubscriptionRef.get(queue.value.state)).batches.some((batch) =>
+      agentsOf(batch).some((agent) => agent.worktreePath === record.worktreePath),
     )
   )
     return yield* new WorktreeLandingError({
