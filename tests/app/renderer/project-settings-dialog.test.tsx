@@ -270,6 +270,14 @@ describe("Project settings workflow", () => {
     await fixture.user.click(screen.getByRole("radio", { name: "Automatically" }));
     await fixture.user.clear(field("Minutes to collect sessions"));
     await fixture.user.type(field("Minutes to collect sessions"), "10");
+    await fixture.user.clear(field("Fewest sessions in a batch"));
+    await fixture.user.type(field("Fewest sessions in a batch"), "3");
+    await fixture.user.type(field("Sessions that start a batch right away"), "2");
+    expect(screen.getByText("Has to be 3 or more, or empty for off")).toBeTruthy();
+    expect(submit).toHaveProperty("disabled", true);
+    await fixture.user.clear(field("Sessions that start a batch right away"));
+    await fixture.user.type(field("Sessions that start a batch right away"), "5");
+    expect(submit).toHaveProperty("disabled", false);
     for (const invalid of ["0", "x"]) {
       await fixture.user.clear(field("Check time limit in minutes"));
       expect(submit).toHaveProperty("disabled", true);
@@ -287,6 +295,8 @@ describe("Project settings workflow", () => {
     expect(save.mock.calls[0]?.[1]).toMatchObject({
       mergeCheckCommand: "pnpm test",
       mergeBatchMinutes: 10,
+      mergeBatchTriggerSessions: 5,
+      mergeBatchMinimumSessions: 3,
       mergeCheckTimeoutSeconds: 900,
     });
     expect(setAutoMerge).toHaveBeenCalledExactlyOnceWith(projectPath, true, expect.anything());

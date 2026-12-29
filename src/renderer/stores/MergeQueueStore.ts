@@ -1,15 +1,22 @@
 import { computed, observable, Store } from "r-state-tree";
+import { defaultProjectSettings } from "../../contracts/application/application-data";
 import type { MergeBatchStart, MergeQueue } from "../../contracts/worktrees/auto-merge";
 import type { MergeBatchCatalog } from "../models/MergeBatchCatalog";
 import type { MergeCheckLog } from "../models/MergeCheckLog";
 import type { WorktreeOperationCatalog } from "../models/WorktreeOperationCatalog";
+import {
+  mergeBatchFields,
+  mergeBatchTexts,
+  readMergeBatchTexts,
+  type MergeBatchField,
+  type MergeBatchTexts,
+} from "../lib/merge-batch-settings";
 import { hasMergeQueue, mergeQueueState } from "../lib/merge-queue-status";
 import type { AutoMergeStore } from "./AutoMergeStore";
 import type { Client } from "../client/Client";
 import { ClientContext } from "./context/ClientContext";
 import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
 import { ToastContext } from "./context/ToastContext";
-import { parseBatchMinutes } from "./ProjectSettingsStore";
 
 const emptyQueue: MergeQueue = { projectPaths: [], sessions: [] };
 
@@ -35,8 +42,8 @@ export class MergeQueueStore extends Store<{
 }> {
   private readonly selected = observable(new Set<string>());
   private readonly pending = observable(new Set<Decision>());
-  /** Text of a queue's time field, from the first change until it is saved or dropped. */
-  private readonly batchMinutesDrafts = observable(new Map<string, string>());
+  /** Text of a project's fields for batches, from the first change until it is saved or dropped. */
+  private readonly batchDrafts = observable(new Map<string, Partial<MergeBatchTexts>>());
   /** Work that the user is about to send back, with the note for it. */
   returning: { readonly sessionIds: readonly string[]; readonly note: string } | undefined;
   private checkId: string | undefined;
@@ -318,45 +325,51 @@ export class MergeQueueStore extends Store<{
     return this.project(projectPath)?.mergeManagerSessionId;
   }
 
-  batchMinutes(projectPath: string) {
-    return this.project(projectPath)?.settings.mergeBatchMinutes;
+  batchSettings(projectPath: string) {
+    return this.project(projectPath)?.settings;
   }
 
-  batchMinutesText(projectPath: string) {
-    return this.batchMinutesDrafts.get(projectPath) ?? String(this.batchMinutes(projectPath) ?? "");
+  batchTexts(projectPath: string): MergeBatchTexts {
+    return {
+      ...mergeBatchTexts(this.batchSettings(projectPath) ?? defaultProjectSettings()),
+      ...this.batchDrafts.get(projectPath),
+    };
   }
 
-  batchMinutesValid(projectPath: string) {
-    return parseBatchMinutes(this.batchMinutesText(projectPath)) !== undefined;
+  batchProblems(projectPath: string) {
+    return readMergeBatchTexts(this.batchTexts(projectPath)).problems;
   }
 
-  editBatchMinutes(projectPath: string, text: string) {
-    this.batchMinutesDrafts.set(projectPath, text);
+  editBatchText(projectPath: string, field: MergeBatchField, text: string) {
+    this.batchDrafts.set(projectPath, { ...this.batchDrafts.get(projectPath), [field]: text });
   }
 
-  dropBatchMinutes(projectPath: string) {
-    this.batchMinutesDrafts.delete(projectPath);
+  dropBatchText(projectPath: string, field: MergeBatchField) {
+    const { [field]: _dropped, ...others } = this.batchDrafts.get(projectPath) ?? {};
+    this.batchDrafts.set(projectPath, others);
   }
 
-  /** Saves an edited time. An invalid one stays in the field and is not saved. */
-  async saveBatchMinutes(projectPath: string) {
-    const draft = this.batchMinutesDrafts.get(projectPath);
-    const minutes = draft === undefined ? undefined : parseBatchMinutes(draft);
-    const settings = this.project(projectPath)?.settings;
-    if (minutes === undefined || !settings || this.signal.aborted) return;
+  /** Saves every edited field that can be saved. The others keep their text. */
+  async saveBatchTexts(projectPath: string) {
+    const drafts = this.batchDrafts.get(projectPath);
+    const settings = this.batchSettings(projectPath);
+    if (!drafts || !settings || this.signal.aborted) return;
+    const { values } = readMergeBatchTexts(this.batchTexts(projectPath));
+    const saved = mergeBatchFields.filter((field) => values[field] !== undefined);
     try {
-      if (minutes !== settings.mergeBatchMinutes)
+      if (saved.some((field) => values[field] !== settings[field]))
         await ClientContext.consume(this)!.workspaces.setProjectSettings(projectPath, {
           ...settings,
-          mergeBatchMinutes: minutes,
+          ...values,
         });
     } catch (error) {
-      if (!this.signal.aborted)
-        this.fail("Could not change how long the merge queue collects work", error);
+      if (!this.signal.aborted) this.fail("Could not change when batches start", error);
     } finally {
       // The user may have typed on meanwhile.
-      if (!this.signal.aborted && this.batchMinutesDrafts.get(projectPath) === draft)
-        this.batchMinutesDrafts.delete(projectPath);
+      if (!this.signal.aborted)
+        for (const field of saved)
+          if (this.batchDrafts.get(projectPath)?.[field] === drafts[field])
+            this.dropBatchText(projectPath, field);
     }
   }
 }

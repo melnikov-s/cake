@@ -10,6 +10,7 @@ import {
   Struct,
   SubscriptionRef,
 } from "effect";
+import { defaultProjectSettings } from "../../contracts/application/application-data";
 import {
   autoMergeOutcomeLabel,
   type AutoMergeRequest,
@@ -73,6 +74,7 @@ import * as history from "./mergeBatchHistory";
 import * as mergeBatchResults from "./mergeBatchResults";
 import { batchOf, updateBatch } from "./mergeBatchState";
 import { managerProblem } from "./mergeManagerStatus";
+import { nextBatchStart, type WaitingWork } from "./mergeBatchTiming";
 import {
   batchRulesOf,
   batchStartOf,
@@ -96,8 +98,8 @@ export interface Member {
   readonly record: WorktreeRecord;
   readonly projectPath: string;
   readonly check: NonNullable<ReturnType<typeof mergeCheckOf>>;
-  /** When its own project's timer would start a batch. */
-  readonly dueAt: number;
+  /** What its own project's settings say about when a batch starts. */
+  readonly start: WaitingWork["rules"];
   readonly rules: BatchRules;
 }
 type Standing =
@@ -195,7 +197,7 @@ export const standingOf = Effect.fn("MergeQueue.standingOf")(function* (
   if ((yield* workIn(request.workspacePath)) !== undefined)
     return { status: "held", reason: "Waiting for session to become idle" };
   if (direct || !check) return { status: "direct", reason: "Merges directly, without the queue" };
-  const minutes = project.settings?.mergeBatchMinutes ?? 0;
+  const settings = project.settings ?? defaultProjectSettings();
   return {
     status: "eligible",
     member: {
@@ -203,7 +205,11 @@ export const standingOf = Effect.fn("MergeQueue.standingOf")(function* (
       record,
       projectPath: project.path,
       check,
-      dueAt: (request.queuedAt ?? 0) + minutes * 60_000,
+      start: {
+        minutes: settings.mergeBatchMinutes,
+        trigger: settings.mergeBatchTriggerSessions,
+        minimum: settings.mergeBatchMinimumSessions,
+      },
       rules: batchRulesOf(project),
     },
   };
@@ -1537,10 +1543,16 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
       );
     }
     const unmanaged = waiting.filter((member) => mayStartWith({ by: "timer" }, member.rules));
-    const timers = unmanaged
-      .filter((member) => !batch?.stopped?.requestIds.has(operationIdOf(member.request)))
-      .map((member) => member.dueAt);
-    const startsAt = timers.length ? Math.min(...timers) : undefined;
+    const next = nextBatchStart(
+      unmanaged.map(({ request, projectPath, start }) => ({
+        projectPath,
+        queuedAt: request.queuedAt ?? 0,
+        rules: start,
+        stopped: batch?.stopped?.requestIds.has(operationIdOf(request)) === true,
+        restarted: batch?.restarted?.has(operationIdOf(request)) === true,
+      })),
+    );
+    const { startsAt } = next;
     let working = active;
     if (!active) {
       const work = (yield* batchRecordsOf(repository)).length
@@ -1712,7 +1724,7 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
         };
       }),
       // Nothing starts before an unfinished merge is settled.
-      ...(startsAt === undefined || unfinished ? null : { startsAt }),
+      ...(unfinished ? null : batch?.startNow ? Struct.omit(next, ["missingSessions"]) : next),
       ...(managers.length ? { managers } : null),
       ...(active && batch?.running
         ? {
@@ -1752,8 +1764,8 @@ export const startNow = Effect.fn("MergeQueue.startNow")(function* (projectPath:
 const refuseRestart = (message: string) =>
   new WorktreeLandingError({ operation: "restartMergeQueue", message });
 /**
- * Project Chat's answer to a stop: the timer may take the stopped work again, by the same rules as
- * the first time. Unlike that it decides nothing for the user or for a merge manager.
+ * Project Chat's answer to a stop: the stopped work starts again, without the timer or a minimum.
+ * Unlike the user's start, it decides nothing for the user or for a merge manager.
  */
 export const restart = Effect.fn("MergeQueue.restart")(function* (projectPath: string) {
   const project = (yield* ApplicationState)
@@ -1785,10 +1797,10 @@ export const restart = Effect.fn("MergeQueue.restart")(function* (projectPath: s
         requests.length
           ? {
               ...state,
-              mergeBatches: new Map(state.mergeBatches).set(
-                repository,
-                Struct.omit(batch ?? {}, ["stopped"]),
-              ),
+              mergeBatches: new Map(state.mergeBatches).set(repository, {
+                ...Struct.omit(batch ?? {}, ["stopped"]),
+                restarted: new Set(requests.map(operationIdOf)),
+              }),
             }
           : state,
       ];
@@ -1796,7 +1808,7 @@ export const restart = Effect.fn("MergeQueue.restart")(function* (projectPath: s
   );
   if (!restarted.length)
     return yield* refuseRestart(
-      "Nothing started: the merge queue has not stopped after a check. Work in it waits for its timer or its running batch, or for the cause that Cake named, and goes on by itself once that is gone.",
+      "Nothing started: the merge queue has not stopped after a check. Work in it waits for its timer, for more sessions or for its running batch, or for the cause that Cake named, and goes on by itself once that is gone.",
     );
   // Whoever starts it again wants to hear how that ends, also if it is the same problem.
   const told = new Set(restarted.flatMap((item) => item.stopNoticeId ?? []));

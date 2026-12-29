@@ -416,6 +416,44 @@ it("replaces Auto-merge with one setting for when batches start", async () => {
     { mergeBatchMinutes: 10, mergeCheckCommand: "pnpm test" },
   ]);
 
+  // The trigger cannot be saved below the minimum, whichever field the user changes first.
+  const trigger = () =>
+    view().getByRole("textbox", { name: "Sessions that start a batch right away" });
+  const fewest = () => view().getByRole("textbox", { name: "Fewest sessions in a batch" });
+  expect([trigger(), fewest()]).toMatchObject([{ value: "" }, { value: "1" }]);
+  await fixture.user.type(trigger(), "2{Enter}");
+  await waitFor(() => expect(fixture.setProjectSettings).toHaveBeenCalledTimes(2));
+  await fixture.user.clear(fewest());
+  await fixture.user.type(fewest(), "3{Enter}");
+  expect(trigger().getAttribute("aria-invalid")).toBe("true");
+  expect(view().getByRole("alert").textContent).toBe("Has to be 3 or more, or empty for off");
+  expect(fixture.setProjectSettings).toHaveBeenCalledTimes(2);
+  await fixture.user.clear(trigger());
+  await fixture.user.type(trigger(), "5{Enter}");
+  await waitFor(() => expect(fixture.setProjectSettings).toHaveBeenCalledTimes(3));
+  expect(fixture.setProjectSettings.mock.calls[2]).toMatchObject([
+    cake,
+    { mergeBatchMinutes: 10, mergeBatchTriggerSessions: 5, mergeBatchMinimumSessions: 3 },
+  ]);
+  expect(view().queryByRole("alert")).toBeNull();
+
+  fixture.show({
+    sessions: waiting("first", "second", "third"),
+    startsAt: Date.now() + 90_000,
+    triggerSessions: 5,
+  });
+  expect(headline()).toBe("Next batch starts at 5 sessions or in 2 min");
+  fixture.show({ sessions: waiting("first", "second"), missingSessions: 1 });
+  expect(headline()).toBe("Waiting for 1 more session");
+  expect(facts()).toContain("2 sessions waiting");
+  expect(rowText()).toBe("Merge queue2 waitingWaiting for 1 more session");
+  fixture.show({
+    sessions: [...batch("first"), ...waiting("second")],
+    activity: "checking",
+    missingSessions: 2,
+  });
+  expect(part("Next batch").getByText("Waiting for 2 more sessions")).toBeTruthy();
+
   fixture.saveProject({}, "planner");
   expect(minutes()).toBeNull();
   expect(view().getByText("planner decides what merges and when.")).toBeTruthy();

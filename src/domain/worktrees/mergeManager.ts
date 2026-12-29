@@ -1,7 +1,8 @@
-import { DateTime, Effect, SubscriptionRef } from "effect";
+import { Clock, DateTime, Effect, SubscriptionRef } from "effect";
 import { mergesDirectly } from "../../contracts/session-families/session-family-document";
-import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
+import type { AutoMergeRequest, MergeQueue } from "../../contracts/worktrees/auto-merge";
 import type { ManagedMergeQueue, MergeQueueControl } from "../../contracts/worktrees/merge-manager";
+import { batchStartLabel, missingSessionsLabel } from "../../utils/next-merge-batch";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { MergeQueueStorage } from "../../services/storage/MergeQueueStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
@@ -89,6 +90,15 @@ export const deciderOf = Effect.fn("MergeManager.deciderOf")(function* (
   };
 });
 
+/** What the next batch waits for, unless something else than its timer or numbers decides. */
+const nextBatchOf = (queue: MergeQueue, now: number) => {
+  if (queue.missingSessions !== undefined) return missingSessionsLabel(queue.missingSessions);
+  if (queue.startsAt === undefined) return undefined;
+  const minutes = Math.ceil((queue.startsAt - now) / 60_000);
+  if (minutes > 0) return `Starts ${batchStartLabel(queue, `${minutes} min`)}`;
+  return queue.activity ? "Starts after the running batch" : "Starting";
+};
+
 /** Everything somebody needs to decide, except the changes themselves, which are in Git. */
 export const inspect = Effect.fn("MergeManager.inspect")(function* (caller: MergeManagerCaller) {
   const decider = yield* deciderOf(caller);
@@ -160,11 +170,17 @@ export const inspect = Effect.fn("MergeManager.inspect")(function* (caller: Merg
   const problem = batch?.unfinished?.problem ?? batch?.running?.blocked ?? batch?.stopped?.problem;
   const lastBatch = batch?.results?.get(project.path);
   const work = state.mergeQueueWork?.find((item) => item.projectPath === project.path);
+  const shown = state.mergeQueues?.find((item) => item.projectPaths.includes(project.path));
+  const nextBatch =
+    shown && batchStartOf(project) === "automatic" && project.mergeManagerSessionId === undefined
+      ? nextBatchOf(shown, yield* Clock.currentTimeMillis)
+      : undefined;
   const queue: ManagedMergeQueue = {
     projectPath: project.path,
     batchStart: batchStartOf(project),
     checkCommand: mergeCheckOf(project)?.script ?? "",
     sessions,
+    ...(nextBatch ? { nextBatch } : null),
     ...(batch?.running ? { activity: batch.running.activity } : null),
     ...(problem ? { problem } : null),
     ...(lastBatch ? { lastBatch } : null),

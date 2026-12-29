@@ -518,7 +518,12 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
           ...(needsQueueCheck ? { needsQueueCheck: true as const } : null),
         };
         yield* storage.recordAutoMerge(
-          queued ? { ...declaration, queuedAt: Date.now() - minutesAgo * minute } : declaration,
+          queued
+            ? {
+                ...declaration,
+                queuedAt: (yield* Clock.currentTimeMillis) - minutesAgo * minute,
+              }
+            : declaration,
         );
         return worktreePath;
       }),
@@ -706,6 +711,28 @@ it("stops without blame when the check runs out of time, and answers each restar
   expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
 }, 60_000);
 
+/** Runs something with a clock that is so many minutes ahead. */
+const clockAhead =
+  (minutes: () => number) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Clock.clockWith((live) => {
+      const millis = () => live.currentTimeMillisUnsafe() + minutes() * minute;
+      const nanosAhead = () => BigInt(minutes() * minute) * 1_000_000n;
+      const wall = () => live.currentTimeNanosUnsafe() + nanosAhead();
+      const monotonic = () => live.monotonicTimeNanosUnsafe() + nanosAhead();
+      return effect.pipe(
+        Effect.provideService(Clock.Clock, {
+          currentTimeMillisUnsafe: millis,
+          currentTimeMillis: Effect.sync(millis),
+          currentTimeNanosUnsafe: wall,
+          currentTimeNanos: Effect.sync(wall),
+          monotonicTimeNanosUnsafe: monotonic,
+          monotonicTimeNanos: Effect.sync(monotonic),
+          sleep: (duration) => live.sleep(duration),
+        }),
+      );
+    });
+
 /**
  * A check whose runs with these numbers fail because the Mac sleeps during them. The clock jumps
  * at that moment, as it does for a process that wakes up. Every other run only looks for BROKEN.
@@ -726,25 +753,7 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
   );
   const asleep = () =>
     existsSync(naptimes) ? readFileSync(naptimes, "utf8").trim().split("\n").length * 20 : 0;
-  const withNaps = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    Clock.clockWith((live) => {
-      const millis = () => live.currentTimeMillisUnsafe() + asleep() * minute;
-      const nanosAsleep = () => BigInt(asleep() * minute) * 1_000_000n;
-      const wall = () => live.currentTimeNanosUnsafe() + nanosAsleep();
-      const monotonic = () => live.monotonicTimeNanosUnsafe() + nanosAsleep();
-      return effect.pipe(
-        Effect.provideService(Clock.Clock, {
-          currentTimeMillisUnsafe: millis,
-          currentTimeMillis: Effect.sync(millis),
-          currentTimeNanosUnsafe: wall,
-          currentTimeNanos: Effect.sync(wall),
-          monotonicTimeNanosUnsafe: monotonic,
-          monotonicTimeNanos: Effect.sync(monotonic),
-          sleep: (duration) => live.sleep(duration),
-        }),
-      );
-    });
-  return { ...project, withNaps };
+  return { ...project, withNaps: clockAhead(asleep) };
 }
 
 it("repeats a check that failed while the Mac slept, and then merges everything", async () => {
@@ -1043,6 +1052,200 @@ it("applies a new time to the batch that is collecting", async () => {
     }),
   );
   expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+}, 60_000);
+
+/** A project whose batches collect for 20 minutes, and a clock that only the test moves on. */
+function setupBatches(settings: Partial<ProjectSettings>) {
+  const project = setup({ mergeBatchMinutes: 20, ...settings });
+  let minutes = 0;
+  type Cake = Parameters<Parameters<typeof project.start>[0]>[0];
+  const joins = (cake: Cake, ...sessionIds: string[]) =>
+    Effect.forEach(
+      sessionIds,
+      (sessionId) =>
+        cake.join(sessionId, { [`${sessionId}.txt`]: `${sessionId}\n` }, { minutesAgo: 0 }),
+      { discard: true },
+    );
+  return {
+    ...project,
+    joins,
+    advance: (by: number) => {
+      minutes += by;
+    },
+    /** With the clock of the test, also after a restart. */
+    run: <A, E>(use: (cake: Cake) => Effect.Effect<A, E, QueueServices>) =>
+      project.start((cake) => use(cake).pipe(clockAhead(() => minutes))),
+    /** What each batch took, oldest first. */
+    batchesOf: (cake: Cake) =>
+      cake.batches.pipe(
+        Effect.map((batches) =>
+          batches
+            .toReversed()
+            .map(({ sessions }) => sessions.map(({ sessionId }) => sessionId).sort()),
+        ),
+      ),
+    nextBatch: (cake: Cake) =>
+      cake.pass.pipe(
+        Effect.andThen(cake.as(projectChatSessionId(project.root)).inspect),
+        Effect.map(({ nextBatch }) => nextBatch),
+      ),
+  };
+}
+
+it("starts a batch right away once enough sessions wait that can start", async () => {
+  const project = setupBatches({ mergeBatchTriggerSessions: 3 });
+  await project.run((cake) =>
+    Effect.gen(function* () {
+      yield* project.joins(cake, "alpha", "beta");
+      expect(yield* project.nextBatch(cake)).toBe("Starts at 3 sessions or in 20 min");
+      project.advance(8);
+      yield* project.joins(cake, "gamma");
+      yield* cake.user.hold(["gamma"], true);
+      // Held work does not count.
+      expect(yield* cake.pass).toMatchObject({ triggerSessions: 3 });
+      expect(yield* project.nextBatch(cake)).toBe("Starts at 3 sessions or in 12 min");
+      expect(project.checks()).toEqual([]);
+      yield* cake.user.hold(["gamma"], false);
+      yield* cake.until(settled);
+      expect(yield* project.batchesOf(cake)).toEqual([["alpha", "beta", "gamma"]]);
+
+      // With fewer, the timer still starts it.
+      yield* project.joins(cake, "delta");
+      yield* cake.pass;
+      expect(project.checks()).toHaveLength(1);
+      project.advance(20);
+      yield* cake.until(settled);
+    }),
+  );
+  expect(project.checks()).toHaveLength(2);
+}, 60_000);
+
+it("waits for the minimum after the timer, also after a restart, and for the timer after the minimum", async () => {
+  const project = setupBatches({ mergeBatchMinimumSessions: 3 });
+  await project.run((cake) =>
+    Effect.gen(function* () {
+      yield* project.joins(cake, "alpha", "beta");
+      expect(yield* project.nextBatch(cake)).toBe("Waiting for 1 more session");
+      project.advance(45);
+      const queue = yield* cake.pass;
+      expect(queue).toMatchObject({ missingSessions: 1 });
+      expect(queue?.startsAt).toBeUndefined();
+      expect(yield* cake.stuck).toEqual([]);
+    }),
+  );
+  await project.run((cake) =>
+    Effect.gen(function* () {
+      expect(yield* project.nextBatch(cake)).toBe("Waiting for 1 more session");
+      expect(project.checks()).toEqual([]);
+      yield* project.joins(cake, "gamma");
+      yield* cake.until(settled);
+      expect(yield* project.batchesOf(cake)).toEqual([["alpha", "beta", "gamma"]]);
+
+      yield* project.joins(cake, "delta", "epsilon", "zeta");
+      expect(yield* project.nextBatch(cake)).toBe("Starts in 20 min");
+      project.advance(19);
+      yield* cake.pass;
+      expect(project.checks()).toHaveLength(1);
+      project.advance(1);
+      yield* cake.until(settled);
+    }),
+  );
+  expect(project.checks()).toHaveLength(2);
+}, 60_000);
+
+it("follows a trigger and a minimum together, also when they change while work waits", async () => {
+  const project = setupBatches({ mergeBatchTriggerSessions: 4, mergeBatchMinimumSessions: 2 });
+  await project.run((cake) =>
+    Effect.gen(function* () {
+      yield* project.joins(cake, "alpha");
+      expect(yield* project.nextBatch(cake)).toBe("Waiting for 1 more session");
+      yield* project.joins(cake, "beta");
+      expect(yield* project.nextBatch(cake)).toBe("Starts at 4 sessions or in 20 min");
+
+      const refused = yield* cake.save({ mergeBatchMinimumSessions: 5 }).pipe(Effect.flip);
+      expect(refused.message).toContain("cannot start right away at 4");
+      yield* cake.save({ mergeBatchMinimumSessions: 4 });
+      project.advance(30);
+      expect(yield* project.nextBatch(cake)).toBe("Waiting for 2 more sessions");
+      expect(project.checks()).toEqual([]);
+      yield* cake.save({ mergeBatchMinimumSessions: 2 });
+      yield* cake.until(settled);
+
+      yield* project.joins(cake, "gamma", "delta", "epsilon");
+      expect(yield* project.nextBatch(cake)).toBe("Starts at 4 sessions or in 20 min");
+      expect(project.checks()).toHaveLength(1);
+      yield* cake.save({ mergeBatchTriggerSessions: 3 });
+      yield* cake.until(settled);
+      expect(yield* project.batchesOf(cake)).toEqual([
+        ["alpha", "beta"],
+        ["delta", "epsilon", "gamma"],
+      ]);
+    }),
+  );
+}, 60_000);
+
+it("collects more than the trigger during a batch, and starts all of it when that ends", async () => {
+  const project = setupBatches({ mergeBatchTriggerSessions: 2 });
+  writeFileSync(project.at("hold"), "");
+  await project.run((cake) =>
+    Effect.gen(function* () {
+      yield* project.joins(cake, "alpha", "beta");
+      yield* cake.until(() => project.checks().length === 1);
+      yield* project.joins(cake, "gamma", "delta", "epsilon");
+      expect(yield* project.nextBatch(cake)).toBe("Starts after the running batch");
+      expect(project.checks()).toHaveLength(1);
+      rmSync(project.at("hold"));
+      yield* cake.until(settled);
+      expect(yield* project.batchesOf(cake)).toEqual([
+        ["alpha", "beta"],
+        ["delta", "epsilon", "gamma"],
+      ]);
+    }),
+  );
+}, 60_000);
+
+it("ignores both numbers when the user starts a batch, and when a stopped queue starts again", async () => {
+  const project = setupBatches({ mergeBatchTriggerSessions: 5, mergeBatchMinimumSessions: 3 });
+  await project.run((cake) =>
+    Effect.gen(function* () {
+      yield* project.joins(cake, "alpha");
+      yield* cake.pass;
+      yield* cake.startNow;
+      yield* cake.until(settled);
+
+      writeFileSync(join(project.root, "shared.txt"), "BROKEN\n");
+      git(project.root, "commit", "-qam", "Break main");
+      yield* project.joins(cake, "beta");
+      yield* cake.startNow;
+      yield* cake.until((item) => item?.problem !== undefined);
+      const before = project.checks().length;
+      // Stopped work counts for the minimum, because the next batch takes it, and starts nothing.
+      yield* project.joins(cake, "gamma");
+      expect(yield* cake.pass).toMatchObject({ missingSessions: 1, stopped: "problem" });
+      expect(yield* cake.stuck).toEqual(["beta"]);
+      writeFileSync(join(project.root, "shared.txt"), "base\n");
+      git(project.root, "commit", "-qam", "Repair main");
+      yield* cake.pass;
+      expect(project.checks()).toHaveLength(before);
+      yield* cake.restart;
+      yield* cake.until(settled);
+      expect((yield* project.batchesOf(cake)).at(-1)).toEqual(["beta", "gamma"]);
+    }),
+  );
+}, 60_000);
+
+it("counts the sessions of all projects that share a queue", async () => {
+  const project = setup({ mergeBatchMinutes: 0, mergeBatchMinimumSessions: 2 }, ["web", "api"]);
+  const [web = "", api = ""] = project.projects;
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" }, { project: web });
+      expect(yield* cake.pass).toMatchObject({ missingSessions: 1 });
+      yield* cake.join("beta", { "beta.txt": "beta\n" }, { project: api });
+      yield* cake.until(settled);
+      expect(yield* cake.batches).toHaveLength(1);
+    }),
+  );
 }, 60_000);
 
 it("starts the next batch right after the current one when asked during it", async () => {

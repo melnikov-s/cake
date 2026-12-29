@@ -161,6 +161,8 @@ export const ManagedMergeQueue = Schema.Struct({
       finding: Schema.optionalKey(MergeFinding),
     }),
   ),
+  /** When the next batch starts by itself, or what it waits for. Absent if none does. */
+  nextBatch: Schema.optionalKey(Schema.String),
   /** What the queue of this repository does now, also for other projects on it. */
   activity: MergeQueue.fields.activity,
   problem: MergeQueue.fields.problem,

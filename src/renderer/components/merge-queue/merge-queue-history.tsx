@@ -12,7 +12,7 @@ import { MergeQueueSection } from "./merge-queue-section";
 import { MergeQueueSession } from "./merge-queue-session";
 
 const starters = {
-  timer: "Started by the timer",
+  timer: "Started automatically",
   user: "Started by you",
   "project-chat": "Started by Project Chat",
   manager: "Started by the merge manager",

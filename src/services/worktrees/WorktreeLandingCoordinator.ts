@@ -120,6 +120,8 @@ export interface MergeBatchState {
     /** On purpose, so there is nothing to repair. */
     readonly by?: "user" | "agent";
   };
+  /** Stopped work that Project Chat started again. The next batch does not wait for anything. */
+  readonly restarted?: ReadonlySet<string>;
   /** An interrupted merge that Cake can neither finish nor undo. It tries again on every pass, and
    * nothing else merges before. */
   readonly unfinished?: {

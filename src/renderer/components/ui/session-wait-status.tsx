@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { missingSessionsLabel } from "../../../utils/next-merge-batch";
 import { mergeQueueActivityLabels, useTimeLeft } from "../../lib/merge-queue-status";
 import { sessionWaitLabel, type MergeQueueWait, type SessionWait } from "../../lib/session-wait";
 import { cn } from "../../lib/utils";
@@ -26,8 +27,15 @@ export function SessionWaitStatus({
     ? mergeQueueActivityLabels[queued.activity].toLowerCase()
     : left === ""
       ? "starting"
-      : left;
-  const fullProgress = left && !queued?.activity ? `starts in ${left}` : progress;
+      : queued?.missingSessions === undefined
+        ? left
+        : `needs ${queued.missingSessions} more`;
+  const fullProgress =
+    queued?.missingSessions !== undefined && !queued.activity
+      ? missingSessionsLabel(queued.missingSessions).toLowerCase()
+      : left && !queued?.activity
+        ? `starts in ${left}`
+        : progress;
   return (
     <span className="flex h-[1lh] max-w-full shrink-0 flex-wrap gap-x-2 overflow-hidden text-xs tabular-nums">
       <span

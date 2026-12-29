@@ -985,6 +985,11 @@ the current app run and epoch, because it may have waited since an earlier run. 
 publication names it, until that is settled. From there it is an ordinary landing. A running batch sees
 the moved target like after any other merge.
 
+[`nextBatchStart`](../../src/domain/worktrees/mergeBatchTiming.ts) derives when a batch may start, or
+how many sessions are missing, from when the waiting work joined and the projects' current settings.
+Every pass asks it again and nothing stores the answer, so a changed setting and a restart need no
+code of their own.
+
 `mergeQueue.runPass` starts at most one worker per repository identity in the landing coordinator's
 fibers. A worker does one thing: it clears what an earlier app run left, resolves merged sessions, or
 runs a batch. A batch recomputes its line of branches in every round from what is still eligible and
@@ -1028,8 +1033,9 @@ the queue's notice for their wake, so its next step is Needs attention. `reportS
 item per project and stop, which the ordinary update batch delivers. Its ID comes from the project,
 the problem and the target commit, and the declarations keep it as `stopNoticeId`, so the same stop
 wakes nobody twice, also after a restart. A pass takes back a notice whose stop ended before delivery.
-`mergeQueue.restart` only forgets the stopped batch and its notice. The timer then starts the work
-again, so a pause, a merge manager and every check still apply.
+`mergeQueue.restart` forgets the stopped batch and its notice, and marks its work as `restarted`, so
+that the next pass starts it without the timer or the minimum. It still starts as a timer's batch, so
+a merge manager, batches that only the user starts and every check still apply.
 
 A landing hold is `landingHold` of the launch in `SessionFamilyStorage`, and nothing else stores it.
 `autoMerge.runPass` leaves a held declaration `ready`, or lets it join the merge queue, where

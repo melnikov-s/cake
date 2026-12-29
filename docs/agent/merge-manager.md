@@ -15,7 +15,7 @@ To stop, choose "None" and cancel the check-in. The timer then starts batches ag
 
 ## What changes in the queue
 
-- The timer starts nothing in this project, and "Collect sessions for" is not used. Other projects on the same repository keep theirs. The user can still start a batch in the merge queue.
+- The timer starts nothing in this project, and the time and numbers of sessions for a batch are not used. Other projects on the same repository keep theirs. The user can still start a batch in the merge queue.
 - If a batch of the timer or of the merge manager is running when the user chooses, changes or removes the merge manager, that project's work leaves the batch and waits for whoever decides now. A merge that is already moving the target finishes first.
 - Only the user can change the check command, in Project settings. `project.settings.update` and `projects.settings.update` refuse it for every agent, including the merge manager, and save nothing from that call. Other settings are not affected. A new command makes Cake check again whatever it had not merged yet.
 - Only the user can remove the project, with Remove Project… in the sidebar. `projects.remove` refuses every agent and removes nothing, because removal also ends the merge manager's role.

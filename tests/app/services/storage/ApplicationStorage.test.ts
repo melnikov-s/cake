@@ -436,6 +436,8 @@ describe("ApplicationStorage", () => {
               worktreeLanding: "pull-request",
               mergeCheckCommand: "pnpm test",
               mergeBatchMinutes: 45,
+              mergeBatchTriggerSessions: 6,
+              mergeBatchMinimumSessions: 2,
               mergeCheckTimeoutSeconds: 900,
               customInstructions: "Coding session guidance.",
               projectChatInstructions: "Project Chat guidance.",

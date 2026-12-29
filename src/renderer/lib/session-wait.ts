@@ -15,6 +15,8 @@ export type SessionWait =
       readonly activity?: MergeQueueActivity;
       /** When its batch may start, in epoch milliseconds. */
       readonly startsAt?: number;
+      /** So many more sessions have to join before a batch starts by itself. */
+      readonly missingSessions?: number;
       /** It keeps its place, and no batch takes it until somebody releases it. */
       readonly held?: true;
       readonly holdReason?: string;

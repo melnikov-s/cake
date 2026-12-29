@@ -125,9 +125,17 @@ export const MergeQueueSettings = {
   mergeCheckCommand: boundedString(16_384),
   /** How long a batch collects finished work after the first session joined. */
   mergeBatchMinutes: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1_440 })),
+  /** So many waiting sessions start a batch before its time is up. 0 is off. Not a maximum. */
+  mergeBatchTriggerSessions: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+  /** A batch waits for so many sessions, also after its time is up. */
+  mergeBatchMinimumSessions: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 })),
   /** Always finite: a check that hangs would hold up every merge. */
   mergeCheckTimeoutSeconds: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 86_400 })),
 };
+
+/** Whether the number that starts a batch right away is lower than the number it has to wait for. */
+export const mergeBatchSizesConflict = (trigger: number, minimum: number) =>
+  trigger !== 0 && trigger < minimum;
 
 export const ProjectSettings = Schema.Struct({
   /** This project's home page. Empty or absent uses the one for all projects. Older saved values
@@ -154,6 +162,12 @@ export const ProjectSettings = Schema.Struct({
   ),
   mergeBatchMinutes: MergeQueueSettings.mergeBatchMinutes.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(30)),
+  ),
+  mergeBatchTriggerSessions: MergeQueueSettings.mergeBatchTriggerSessions.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(0)),
+  ),
+  mergeBatchMinimumSessions: MergeQueueSettings.mergeBatchMinimumSessions.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(1)),
   ),
   mergeCheckTimeoutSeconds: MergeQueueSettings.mergeCheckTimeoutSeconds.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(3_600)),
@@ -278,6 +292,8 @@ export const defaultProjectSettings = (): ProjectSettings => ({
   worktreeLanding: "merge",
   mergeCheckCommand: "",
   mergeBatchMinutes: 30,
+  mergeBatchTriggerSessions: 0,
+  mergeBatchMinimumSessions: 1,
   mergeCheckTimeoutSeconds: 3_600,
   worktreeSetupInstructions: "",
   customInstructions: "",

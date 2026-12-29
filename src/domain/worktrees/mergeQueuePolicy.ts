@@ -1,4 +1,8 @@
-import type { ProjectRecord, ProjectSettings } from "../../contracts/application/application-data";
+import {
+  mergeBatchSizesConflict,
+  type ProjectRecord,
+  type ProjectSettings,
+} from "../../contracts/application/application-data";
 import type { MergeBatchStart } from "../../contracts/worktrees/auto-merge";
 import type { MergeStarter, WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
 
@@ -58,6 +62,15 @@ export const managedSettingsProblem = (
     ? "This project has a merge manager, which needs the check command. Only the user can remove the merge manager: Project settings, Merge queue. After that the check command can be cleared."
     : undefined;
 };
+
+/** Why these numbers cannot decide together when a batch starts. */
+export const batchSizesProblem = ({
+  mergeBatchTriggerSessions: trigger,
+  mergeBatchMinimumSessions: minimum,
+}: Pick<ProjectSettings, "mergeBatchTriggerSessions" | "mergeBatchMinimumSessions">) =>
+  mergeBatchSizesConflict(trigger, minimum)
+    ? `Nothing was saved. A batch cannot start right away at ${trigger} (mergeBatchTriggerSessions) while it waits for at least ${minimum} (mergeBatchMinimumSessions). Raise the first to ${minimum} or more, set it to 0 to turn it off, or lower the second.`
+    : undefined;
 
 /**
  * Why this project cannot be removed. Removal forgets the merge manager, so an agent that removes

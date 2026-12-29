@@ -199,6 +199,10 @@ const scenes: Record<string, Scene> = {
     queue: { sessions: collecting.queue!.sessions },
   },
   settings: collecting,
+  minimum: {
+    ...collecting,
+    queue: { sessions: [...waiting("passkey", "usage"), held], missingSessions: 1 },
+  },
   "landing-hold": { ...collecting, landingHold: "Waiting for the full check of main" },
   "all-held": {
     ...collecting,
@@ -329,7 +333,13 @@ const fixture = createRendererStoreFixture({
   projects: [
     {
       ...projectRecord({ path, name: "Cake" }),
-      settings: { ...defaultProjectSettings(), mergeCheckCommand: command },
+      settings: {
+        ...defaultProjectSettings(),
+        mergeCheckCommand: command,
+        ...(state === "minimum" || state === "settings"
+          ? { mergeBatchTriggerSessions: 5, mergeBatchMinimumSessions: 3 }
+          : null),
+      },
     },
     projectRecord({ path: "/docs", name: "Docs" }),
   ],

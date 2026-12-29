@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { observer, useStore } from "r-state-tree/react";
+import { missingSessionsLabel } from "../../../utils/next-merge-batch";
 import { mergeQueueProblem } from "../../lib/merge-queue-status";
 import { landingHoldLabel } from "../../lib/session-wait";
 import { shortDateTime } from "../../lib/short-date-time";
@@ -40,7 +41,13 @@ export const MergeQueueNextBatch = observer(function MergeQueueNextBatch({
   return (
     <MergeQueueSection
       title="Next batch"
-      detail={running && waiting.length > 0 ? "After this check" : undefined}
+      detail={
+        !running || waiting.length === 0
+          ? undefined
+          : store.batchStart(projectPath) === "automatic" && queue.missingSessions !== undefined
+            ? missingSessionsLabel(queue.missingSessions)
+            : "After this check"
+      }
       actions={
         waiting.length > 1 && (
           <label className="flex min-h-7 cursor-pointer items-center gap-2 text-xs text-muted-foreground phone:min-h-11">

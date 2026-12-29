@@ -11,6 +11,7 @@ const headlines: Record<string, string | RegExp> = {
   stopped: "Stopped",
   empty: "Nothing is waiting",
   settings: /^Next batch starts in/,
+  minimum: "Waiting for 1 more session",
   "landing-hold": /^Next batch starts in/,
   "all-held": "3 sessions held",
 };

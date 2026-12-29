@@ -225,7 +225,9 @@ export class SessionMetadataStore extends Store<{
       // whose batches only the user starts.
       return {
         for: "merge-queue",
-        startsAt: project?.enabled && !manager ? queue.startsAt : undefined,
+        ...(project?.enabled && !manager
+          ? { startsAt: queue.startsAt, missingSessions: queue.missingSessions }
+          : null),
       };
     }
     return undefined;

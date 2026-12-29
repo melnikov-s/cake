@@ -10,21 +10,17 @@ import { ProjectIdentityStore } from "./ProjectIdentityStore";
 import { validateSessionLabelName } from "../../utils/session-label-name";
 import { ClientContext } from "./context/ClientContext";
 import { describeError } from "../lib/error-details";
+import {
+  mergeBatchTexts,
+  readMergeBatchTexts,
+  wholeNumber,
+  type MergeBatchField,
+  type MergeBatchTexts,
+} from "../lib/merge-batch-settings";
 import { browserHomeProblem, browserHomeUrl } from "../../contracts/browser/browser-address";
 import { BrowserPreferencesContext } from "./context/BrowserPreferencesContext";
 import { SessionMetadataContext } from "./context/SessionMetadataContext";
 import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
-
-const wholeNumber = (draft: string, minimum: number, maximum: number) => {
-  const text = draft.trim();
-  const value = Number(text);
-  return text && Number.isInteger(value) && value >= minimum && value <= maximum
-    ? value
-    : undefined;
-};
-
-/** How long a merge batch may collect work, if a text field holds a valid number of minutes. */
-export const parseBatchMinutes = (draft: string) => wholeNumber(draft, 0, 1_440);
 
 /** Owns the project-settings dialog draft and its serialized save workflow. */
 export class ProjectSettingsStore extends Store<{
@@ -40,8 +36,8 @@ export class ProjectSettingsStore extends Store<{
   worktreeCommandTimeout = "";
   worktreeLanding: ProjectSettings["worktreeLanding"] = "merge";
   mergeCheckCommand = "";
-  /** Text-field drafts in minutes. */
-  mergeBatchMinutesDraft = "";
+  mergeBatchTexts: MergeBatchTexts = mergeBatchTexts(defaultProjectSettings());
+  /** Text-field draft in minutes. */
   mergeCheckTimeoutDraft = "";
   mergeBatchStart: MergeBatchStart = "automatic";
   /** Empty lets the queue's timer decide. */
@@ -73,8 +69,9 @@ export class ProjectSettingsStore extends Store<{
     return wholeNumber(this.worktreeCommandTimeout.trim() || "0", 0, 86_400);
   }
 
-  get mergeBatchMinutes() {
-    return parseBatchMinutes(this.mergeBatchMinutesDraft);
+  /** Only while they decide anything. */
+  get mergeBatchProblems() {
+    return this.collectsForMinutes ? readMergeBatchTexts(this.mergeBatchTexts).problems : undefined;
   }
 
   get mergeCheckTimeoutSeconds() {
@@ -86,7 +83,7 @@ export class ProjectSettingsStore extends Store<{
   private get mergeQueueValid() {
     return (
       this.worktreeLanding !== "merge" ||
-      ((!this.collectsForMinutes || this.mergeBatchMinutes !== undefined) &&
+      (!Object.values(this.mergeBatchProblems ?? {}).some(Boolean) &&
         this.mergeCheckTimeoutSeconds !== undefined &&
         !this.mergeManagerNeedsCheck)
     );
@@ -189,7 +186,7 @@ export class ProjectSettingsStore extends Store<{
     this.worktreeSetupInstructions = settings.worktreeSetupInstructions;
     this.applyWorktreeLifecycle(settings);
     this.mergeCheckCommand = settings.mergeCheckCommand;
-    this.mergeBatchMinutesDraft = String(settings.mergeBatchMinutes);
+    this.mergeBatchTexts = mergeBatchTexts(settings);
     this.mergeBatchStart = this.savedBatchStart;
     this.mergeCheckTimeoutDraft = String(
       // Two decimals are enough to get back any whole number of seconds that an agent set.
@@ -238,8 +235,8 @@ export class ProjectSettingsStore extends Store<{
     this.mergeCheckCommand = command;
   }
 
-  setMergeBatchMinutes(minutes: string) {
-    this.mergeBatchMinutesDraft = minutes;
+  setMergeBatchText(field: MergeBatchField, text: string) {
+    this.mergeBatchTexts = { ...this.mergeBatchTexts, [field]: text };
   }
 
   setMergeBatchStart(start: MergeBatchStart) {
@@ -362,7 +359,10 @@ export class ProjectSettingsStore extends Store<{
       worktreeCommandTimeoutSeconds: timeout,
       worktreeLanding: this.worktreeLanding,
       mergeCheckCommand: this.mergeCheckCommand.trim(),
-      mergeBatchMinutes: this.mergeBatchMinutes ?? saved.mergeBatchMinutes,
+      mergeBatchMinutes: saved.mergeBatchMinutes,
+      mergeBatchTriggerSessions: saved.mergeBatchTriggerSessions,
+      mergeBatchMinimumSessions: saved.mergeBatchMinimumSessions,
+      ...readMergeBatchTexts(this.mergeBatchTexts).values,
       mergeCheckTimeoutSeconds: this.mergeCheckTimeoutSeconds ?? saved.mergeCheckTimeoutSeconds,
       customInstructions: this.customInstructions,
       projectChatInstructions: this.projectChatInstructions,
