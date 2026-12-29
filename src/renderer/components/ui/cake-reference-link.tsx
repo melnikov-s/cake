@@ -128,9 +128,9 @@ export function CakeReferenceLink({
     >
       {named ? (
         // The icon sits in the first line's padding. As an inline box of its own it could end up
-        // alone at the end of a line.
+        // alone at the end of a line. In a flex box it would put a line break into copied text.
         <span className="relative ps-4">
-          <span className="absolute start-0 top-[0.22em] inline-flex text-muted-foreground">
+          <span className="absolute start-0 top-[0.22em] block leading-[0] text-muted-foreground *:inline-flex *:align-top">
             {icon}
           </span>
           {title ?? fallback ?? kind}
