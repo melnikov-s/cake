@@ -1,9 +1,10 @@
 import { observable, Store, createContext, untracked } from "r-state-tree";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import type { TextProcessingMode } from "../../contracts/dictation/dictation-data";
-import type {
-  SpeechOutputAudio,
-  SpeechOutputSettings,
+import {
+  chosenVoiceProblem,
+  type SpeechOutputAudio,
+  type SpeechOutputSettings,
 } from "../../contracts/speech/speech-output-data";
 import { localSpeechEngines, speakingEngine } from "../../contracts/speech/local-speech-data";
 import type { SpeechOutputCommands, Client } from "../client/Client";
@@ -504,15 +505,20 @@ export class ConversationModeStore extends Store<ConversationModeStoreProps> {
         },
       });
       if (!settings) throw new Error("Speech settings are still loading. Try again.");
-      const { models, engineAvailable } = settings.localModel;
-      const preferred = models[0];
-      if (!preferred) throw new Error("Local speech requires Apple Silicon and macOS 14 or later.");
-      if (!engineAvailable)
-        throw new Error("Cake's bundled speech engine is missing. Reinstall or update Cake.");
-      if (!speakingEngine(settings.localModel))
-        throw new Error(
-          `Download ${localSpeechEngines[preferred.engine].name} in Settings → Voice & Dictation before entering voice mode.`,
-        );
+      const problem = chosenVoiceProblem(settings.voices);
+      if (problem) throw new Error(problem);
+      if (settings.voices.selected === null) {
+        const { models, engineAvailable } = settings.localModel;
+        const preferred = models[0];
+        if (!preferred)
+          throw new Error("Local speech requires Apple Silicon and macOS 14 or later.");
+        if (!engineAvailable)
+          throw new Error("Cake's bundled speech engine is missing. Reinstall or update Cake.");
+        if (!speakingEngine(settings.localModel))
+          throw new Error(
+            `Download ${localSpeechEngines[preferred.engine].name} in Settings → Voice & Dictation before entering voice mode.`,
+          );
+      }
       await this.props.suspendDictation();
       signal.throwIfAborted();
       await this.cleanup;

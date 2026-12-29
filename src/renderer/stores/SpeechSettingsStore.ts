@@ -42,8 +42,19 @@ export class SpeechSettingsStore extends Store<{
   get olderModels() {
     return this.localModel?.models.slice(1).filter((model) => model.installed) ?? [];
   }
+  get voices() {
+    return this.settings?.voices;
+  }
+  /** The chosen voice, unless it is Cake's default or no longer available. */
+  get chosenVoice() {
+    return this.voices?.voices.find(({ id }) => id === this.voices?.selected);
+  }
   get installing(): boolean {
-    return this.downloading || this.localModel?.installing === true;
+    return (
+      this.downloading ||
+      this.localModel?.installing === true ||
+      this.voices?.downloading !== undefined
+    );
   }
   get canCancelDownload(): boolean {
     return this.download !== undefined;
@@ -74,16 +85,27 @@ export class SpeechSettingsStore extends Store<{
       this.busy = false;
     }
   }
-  async downloadLocalModel(): Promise<void> {
+  async selectVoice(voice: string | null): Promise<void> {
+    if (this.installing) return;
+    await this.mutate(() => this.props.client.selectVoice(voice, { signal: this.signal }));
+  }
+  async removeVoice(voice: string): Promise<void> {
+    if (this.installing) return;
+    await this.mutate(() => this.props.client.removeVoice(voice, { signal: this.signal }));
+  }
+  /** Downloads the chosen voice, or this Mac's best model for Cake's default one. */
+  async downloadVoice(): Promise<void> {
+    const voice = this.voices?.selected ?? null;
     if (this.installing || this.signal.aborted) return;
     const controller = new AbortController();
     this.download = controller;
     this.downloading = true;
     this.error = undefined;
     try {
-      await this.props.client.installLocal({
-        signal: AbortSignal.any([this.signal, controller.signal]),
-      });
+      const options = { signal: AbortSignal.any([this.signal, controller.signal]) };
+      await (voice === null
+        ? this.props.client.installLocal(options)
+        : this.props.client.downloadVoice(voice, options));
     } catch (error) {
       if (!this.signal.aborted && !controller.signal.aborted)
         this.error = error instanceof Error ? error.message : "Could not download the voice";

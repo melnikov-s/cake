@@ -6,6 +6,8 @@ import { speechOutputHandlers } from "../ipc/server/SpeechOutputHandlers";
 import { dirname, join } from "node:path";
 import { makeLocalSpeechLive } from "../services/speech/LocalSpeechLive";
 import { supportedLocalSpeech } from "../services/speech/local-speech-model";
+import { makeSpeechVoicesLive } from "../services/speech/SpeechVoicesLive";
+import { zonos3Voice } from "../services/speech/zonos3/zonos3-voice";
 import { DictationRpc } from "../ipc/protocol/DictationRpc";
 import { dictationHandlers } from "../ipc/server/DictationHandlers";
 import { makeDictationLive } from "../services/dictation/DictationLive";
@@ -24,7 +26,7 @@ import { NativeWidgetCaptureRpc } from "../ipc/protocol/WidgetCaptureRpc";
 import { nativeWidgetCaptureHandlers } from "../ipc/server/WidgetCaptureHandlers";
 import { vscodeViewHandlers } from "../ipc/server/VsCodeHandlers";
 import { VsCodeViewsLive } from "../services/vscode/VsCodeViewsLive";
-import { Layer } from "effect";
+import { Layer, Stream } from "effect";
 import { RpcServer } from "effect/rpc";
 import { ElectronRpc } from "../ipc/protocol/ElectronRpc";
 import { WindowStateRpc } from "../ipc/protocol/WindowStateRpc";
@@ -78,6 +80,12 @@ export const makeRemoteMainLive = (
       join(options.userData, "speech-output"),
       supportedLocalSpeech(process.platform, process.arch, release()),
       join(dirname(options.dictationHelperPath), "cake-speech"),
+    ),
+    // Integrations run on the remote host, and speech on this desktop.
+    makeSpeechVoicesLive(
+      join(options.userData, "speech-output"),
+      [zonos3Voice(join(dirname(options.dictationHelperPath), "zonos3"))],
+      Stream.empty,
     ),
     makeDictationLive(
       join(options.userData, "dictation"),

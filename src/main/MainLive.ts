@@ -2,6 +2,9 @@ import { homedir, release } from "node:os";
 import { dirname, join } from "node:path";
 import { makeLocalSpeechLive } from "../services/speech/LocalSpeechLive";
 import { supportedLocalSpeech } from "../services/speech/local-speech-model";
+import { makeSpeechVoicesLive } from "../services/speech/SpeechVoicesLive";
+import { zonos3Voice } from "../services/speech/zonos3/zonos3-voice";
+import { IntegrationRegistry } from "../services/integrations/IntegrationRegistry";
 import { safeStorage, type App } from "electron";
 import { voiceProfileEncryption } from "./voice-profile-encryption";
 import { BootstrapLive } from "./BootstrapLive";
@@ -125,9 +128,19 @@ export const makeMainLive = (options: MainLiveOptions) => {
         );
     }),
   ).pipe(Layer.provide(Layer.merge(SharingLive, UpdatesLive)));
+  const VoicesLive = Layer.unwrap(
+    Effect.map(IntegrationRegistry, (registry) =>
+      makeSpeechVoicesLive(
+        join(options.userData, "speech-output"),
+        [zonos3Voice(join(dirname(options.dictationHelperPath), "zonos3"))],
+        registry.voiceSources(),
+      ),
+    ),
+  ).pipe(Layer.provide(BackendLive));
   const HostLive = Layer.suspend(() =>
     Layer.mergeAll(
       BackendLive,
+      VoicesLive,
       SharingLive,
       UpdatesLive,
       makeDesktopHostLive(options.application, options.userData, { kind: "local" }),

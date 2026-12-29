@@ -18,6 +18,12 @@ export const cakeIpcAdapters = {
       rpc: Generated["speechOutput"],
       engine: Payload<"speechOutput.removeLocal">["engine"],
     ) => rpc.removeLocal({ engine }),
+    selectVoice: (
+      rpc: Generated["speechOutput"],
+      voice: Payload<"speechOutput.selectVoice">["voice"],
+    ) => rpc.selectVoice({ voice }),
+    downloadVoice: (rpc: Generated["speechOutput"], voice: string) => rpc.downloadVoice({ voice }),
+    removeVoice: (rpc: Generated["speechOutput"], voice: string) => rpc.removeVoice({ voice }),
     setSpeed: (rpc: Generated["speechOutput"], speed: Payload<"speechOutput.setSpeed">["speed"]) =>
       rpc.setSpeed({ speed }),
   },

@@ -256,7 +256,7 @@ a minute misses nearly everything.
 Within the last 24 hours. Older hours are kept as a whole, so the day includes up to one hour more:
 
 - **Background: 5 GB** in idle minutes. An idle Cake received 83 KB when it started and nothing in
-  the minutes after that. All speech models together are 1.1 GB. One megabyte every 15 seconds passes the limit in
+  the minutes after that. All speech models together are 2.2 GB. One megabyte every 15 seconds passes the limit in
   21 hours, one every second in 84 minutes.
 - **Total: 100 GB.** Agents send their whole conversation with each request, so heavy days use many
   gigabytes. This catches an agent or a client that repeats itself without end.

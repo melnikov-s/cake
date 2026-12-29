@@ -46,6 +46,7 @@ import { ApplicationStorage } from "../../../src/services/storage/ApplicationSto
 import { modelPresetPromptsTestLayer } from "../helpers/modelPresetPrompts";
 import { unusedEndpointServices } from "./rpc-endpoint-test-backend";
 import { LocalSpeech } from "../../../src/services/speech/LocalSpeech";
+import { defaultVoiceOnly } from "../../helpers/speech-voices";
 import { localSpeechState } from "../../helpers/speech-output";
 import { WidgetPackages } from "../../../src/services/widgets/WidgetPackages";
 import { fakeProjectAccess } from "../../helpers/fakes/projectAccess";
@@ -109,6 +110,7 @@ const makeBackend = Effect.fn("RpcEndpoint.test.makeBackend")(function* (
       observedClientEvents,
       ClientWorkspacesLive,
       unusedEndpointServices,
+      defaultVoiceOnly,
       Layer.succeed(
         LocalSpeech,
         LocalSpeech.of({

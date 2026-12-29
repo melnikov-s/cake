@@ -19,6 +19,7 @@ import queue from "../skills/create-integration/queue.md?raw";
 import recovery from "../skills/create-integration/recovery.md?raw";
 import shared from "../skills/create-integration/shared.md?raw";
 import tools from "../skills/create-integration/tools.md?raw";
+import voices from "../skills/create-integration/voices.md?raw";
 import check from "../skills/create-integration/check.mjs?raw";
 import minimal from "../skills/create-integration/minimal.ts?raw";
 
@@ -42,6 +43,7 @@ const bundles = {
     "recovery.md": recovery,
     "shared.md": shared,
     "tools.md": tools,
+    "voices.md": voices,
     "check.mjs": check,
     "minimal.ts": standalone(minimal),
   },

@@ -74,7 +74,7 @@ export const SettingsLocalSpeechSection = observer(function SettingsLocalSpeechS
           <Button
             size="sm"
             disabled={speech.busy || !state.engineAvailable}
-            onClick={() => void speech.downloadLocalModel()}
+            onClick={() => void speech.downloadVoice()}
           >
             Download {name} ({megabytes(preferred.totalBytes)})
           </Button>

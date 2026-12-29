@@ -3,6 +3,7 @@ import type {
   CakeIntegration,
   IntegrationDescriptor,
   IntegrationHistory,
+  IntegrationVoices,
 } from "../../integration-sdk";
 import type { CakeSessionRuntimeAcquireOptions } from "../integrations/CakeSessionRuntimes";
 
@@ -19,6 +20,13 @@ type SessionFactory = (
   scope: Scope.Scope,
 ) => CakeIntegration;
 export type IntegrationReader = Pick<CakeIntegration, "id" | "capabilities" | "history">;
+/** An integration that only adds voices has no agent, so nothing may offer or open its sessions. */
+type RegisteredIntegration = CakeIntegration & { readonly voicesOnly?: boolean };
+export interface VoiceSource {
+  readonly id: string;
+  readonly name: string;
+  readonly voices: IntegrationVoices;
+}
 interface LiveSessions {
   readonly count: (id: string) => number;
   readonly close: (id: string) => Effect.Effect<void>;
@@ -34,13 +42,17 @@ export class IntegrationRegistry extends Context.Service<
       scope: Scope.Scope,
     ) => Effect.Effect<CakeIntegration, IntegrationUnavailable>;
     readonly has: (id: string) => Effect.Effect<boolean>;
+    /** Integrations that offer voices, now and after every change. */
+    readonly voiceSources: () => Stream.Stream<readonly VoiceSource[]>;
     readonly register: (
-      integration: CakeIntegration,
+      integration: RegisteredIntegration,
     ) => Effect.Effect<void, IntegrationUnavailable>;
     /** Swap in a new instance (or register one), then close the old instance's live
      * sessions and dispose it. `has(id)` stays true throughout, so bound sessions never
      * appear unavailable; their observers end cleanly and reopen on the new instance. */
-    readonly replace: (integration: CakeIntegration) => Effect.Effect<void, IntegrationUnavailable>;
+    readonly replace: (
+      integration: RegisteredIntegration,
+    ) => Effect.Effect<void, IntegrationUnavailable>;
     readonly remove: (id: string) => Effect.Effect<void, IntegrationUnavailable>;
     /** Say why a known ID is not registered, instead of asking the user to reinstall it. */
     readonly explainMissing: (id: string, message: string) => Effect.Effect<void>;
@@ -64,7 +76,7 @@ export class IntegrationRegistry extends Context.Service<
 export function makeIntegrationRegistry(
   builtin: CakeIntegration & { readonly forSession?: SessionFactory },
 ) {
-  const installed = new Map<string, CakeIntegration>([[builtin.id, builtin]]);
+  const installed = new Map<string, RegisteredIntegration>([[builtin.id, builtin]]);
   const missing = new Map<string, string>();
   const readers = new Map<string, () => Promise<IntegrationHistory>>();
   const watchers = new Set<() => void>();
@@ -81,8 +93,29 @@ export function makeIntegrationRegistry(
           missing.get(id) ??
           `Integration unavailable: ${id}. Install it in Settings → Integrations to use it.`,
       });
+    if (integration.voicesOnly)
+      return yield* new IntegrationUnavailable({
+        integration: id,
+        message: `${integration.name} only offers voices, not sessions.`,
+      });
     return integration;
   });
+  /** `read` now and after every change of what is installed. */
+  const watch = <A>(read: () => A) =>
+    Stream.callback<A>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const notify = () => Queue.offerUnsafe(queue, read());
+          watchers.add(notify);
+          notify();
+          return notify;
+        }),
+        (notify) =>
+          Effect.sync(() => {
+            watchers.delete(notify);
+          }),
+      ),
+    );
   const builtinUnchanged = (id: string) =>
     new IntegrationUnavailable({
       integration: id,
@@ -110,11 +143,13 @@ export function makeIntegrationRegistry(
   return IntegrationRegistry.of({
     list: () =>
       Effect.sync(() =>
-        Array.from(installed.values(), ({ id, name, capabilities }) => ({
-          id,
-          name,
-          ...(capabilities ? { capabilities } : null),
-        })),
+        [...installed.values()]
+          .filter(({ voicesOnly }) => !voicesOnly)
+          .map(({ id, name, capabilities }) => ({
+            id,
+            name,
+            ...(capabilities ? { capabilities } : null),
+          })),
       ),
     get,
     has: (id) => Effect.sync(() => installed.has(id)),
@@ -134,21 +169,13 @@ export function makeIntegrationRegistry(
       installed.set(id, integration);
       changed();
     }),
-    availability: (id) =>
-      Stream.callback<boolean>((queue) =>
-        Effect.acquireRelease(
-          Effect.sync(() => {
-            const notify = () => Queue.offerUnsafe(queue, installed.has(id));
-            watchers.add(notify);
-            notify();
-            return notify;
-          }),
-          (notify) =>
-            Effect.sync(() => {
-              watchers.delete(notify);
-            }),
+    availability: (id) => watch(() => installed.has(id)).pipe(Stream.changes),
+    voiceSources: () =>
+      watch(() =>
+        [...installed.values()].flatMap(({ id, name, voices }) =>
+          voices ? [{ id, name, voices }] : [],
         ),
-      ).pipe(Stream.changes),
+      ),
     keepReadable: (id, history) =>
       Effect.sync(() => {
         readers.set(id, history);
@@ -191,7 +218,7 @@ export function makeIntegrationRegistry(
     }),
     remove: Effect.fn("IntegrationRegistry.remove")(function* (id) {
       if (id === builtin.id) return yield* builtinUnchanged(id);
-      const integration = yield* get(id);
+      const integration = installed.get(id) ?? (yield* get(id));
       installed.delete(id);
       changed();
       yield* retire(integration, `Removed ${id};`);

@@ -75,17 +75,17 @@ export async function localSpeechInstalled(
   }
 }
 
-async function downloadFile(
-  engine: LocalSpeechEngine,
+/** Downloads one file of a pinned Hugging Face revision and checks its size and SHA-256. */
+export async function downloadPinnedFile(
+  name: string,
+  source: { readonly repository: string; readonly revision: string; readonly directory: string },
   file: Manifest["files"][number],
   destination: string,
   signal: AbortSignal,
   progress: (bytes: number) => void,
-  fetchFile: typeof fetch,
+  fetchFile: typeof fetch = fetch,
 ) {
-  const manifest = manifests[engine];
-  const { name } = localSpeechEngines[engine];
-  const url = `https://huggingface.co/${manifest.repository}/resolve/${manifest.revision}/${manifest.remoteDirectory}/${file.path}`;
+  const url = `https://huggingface.co/${source.repository}/resolve/${source.revision}/${source.directory}/${file.path}`;
   const response = await fetchFile(url, { signal });
   if (!response.ok || !response.body)
     throw new Error(`${name} download failed: HTTP ${response.status}`);
@@ -137,8 +137,9 @@ export async function installLocalSpeech(
   let downloadedBytes = 0;
   try {
     for (const file of manifest.files) {
-      await downloadFile(
-        engine,
+      await downloadPinnedFile(
+        localSpeechEngines[engine].name,
+        { ...manifest, directory: manifest.remoteDirectory },
         file,
         join(staging, manifest.modelDirectory, file.path),
         signal,

@@ -6,7 +6,7 @@ import {
   IntegrationPluginError,
 } from "../../../contracts/integrations/plugins";
 import { SessionActivityKind } from "../../../contracts/conversations/session-read";
-import type { CakeIntegration } from "../../../integration-sdk";
+import type { CakeIntegration, CakeVoiceIntegration } from "../../../integration-sdk";
 import type { BuiltinIntegration } from "../builtin/builtinIntegrations";
 import { withRemoteWorkspaceDefault } from "../remoteWorkspace";
 import { unusableIcon, usableIcon } from "./integrationIcons";
@@ -18,7 +18,15 @@ const contract = Schema.Struct({
   id: pluginId,
   name: Schema.NonEmptyString,
   capabilities: Schema.optionalKey(IntegrationCapabilities),
-  open: method,
+  open: optionalMethod,
+  voices: Schema.optionalKey(
+    Schema.Struct({
+      list: method,
+      speak: method,
+      download: optionalMethod,
+      remove: optionalMethod,
+    }),
+  ),
   create: optionalMethod,
   initialize: optionalMethod,
   dispose: optionalMethod,
@@ -52,14 +60,26 @@ const contract = Schema.Struct({
 // Only the static surface is knowable before calling the trusted implementation.
 // Read each declared field once inside the module's error boundary. Bind methods
 // to their original receiver so classes with private state also work.
-const integration = Schema.declare<CakeIntegration>(
-  (value): value is CakeIntegration => Schema.is(contract)(value),
+const integration = Schema.declare<CakeIntegration | CakeVoiceIntegration>(
+  (value): value is CakeIntegration | CakeVoiceIntegration =>
+    Schema.is(contract)(value) && (value.open !== undefined || value.voices !== undefined),
   { title: "a CakeIntegration default export (id, name, open)" },
 );
+
+/** Voices without an agent. The registry offers no sessions for it, so nothing calls `open`. */
+const asIntegration = (loaded: CakeIntegration | CakeVoiceIntegration): LoadedIntegration =>
+  "open" in loaded
+    ? loaded
+    : {
+        ...loaded,
+        voicesOnly: true,
+        open: () => Promise.reject(new Error(`${loaded.name} only offers voices.`)),
+      };
 
 /** `icon` is one Cake can show. An unusable one is dropped and explained, never an error. */
 export interface LoadedIntegration extends CakeIntegration {
   readonly iconError?: string;
+  readonly voicesOnly?: boolean;
 }
 const declaredIcon = (exported: {
   readonly icon?: unknown;
@@ -98,10 +118,10 @@ const evaluate = (load: () => Promise<{ readonly default?: unknown }>) =>
       );
       if (!Schema.is(integration)(candidate))
         throw new Error(
-          "Expected a CakeIntegration default export with a valid id, name, open and optional capabilities.",
+          "Expected a CakeIntegration default export with a valid id, name, open or voices, and optional capabilities.",
         );
       return {
-        ...withRemoteWorkspaceDefault(candidate),
+        ...withRemoteWorkspaceDefault(asIntegration(candidate)),
         ...declaredIcon(exported),
       };
     },

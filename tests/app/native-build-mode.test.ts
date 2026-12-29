@@ -15,12 +15,13 @@ describe("native build modes", () => {
     expect(nativeBuildMode({ CAKE_BUILD_MODE: "slim" })).toBe("slim");
     expect(() => nativeBuildMode({ CAKE_BUILD_MODE: "typo" })).toThrow("Choose full or slim");
   });
-  it("full builds request both native helpers in the requested output directory", async () => {
+  it("full builds request every native helper in the requested output directory", async () => {
     const run = vi.fn(async () => undefined);
     await buildNativeAssets("/output/native", run, { CAKE_BUILD_MODE: "full" });
-    expect(run).toHaveBeenCalledTimes(2);
+    expect(run).toHaveBeenCalledTimes(3);
     expect(run).toHaveBeenCalledWith("build-dictation.mjs", "/output/native");
     expect(run).toHaveBeenCalledWith("build-speech.mjs", "/output/native");
+    expect(run).toHaveBeenCalledWith("build-zonos3.mjs", "/output/native");
   });
   it.each([false, true])(
     "slim skips every native builder even with existing native output: %s",

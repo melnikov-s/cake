@@ -27,6 +27,21 @@ export const SpeechOutputRpc = RpcGroup.make(
     success: Schema.Void,
     error: SpeechOutputError,
   }),
+  Rpc.make("speechOutput.selectVoice", {
+    payload: { voice: Schema.NullOr(Schema.String) },
+    success: Schema.Void,
+    error: SpeechOutputError,
+  }),
+  Rpc.make("speechOutput.downloadVoice", {
+    payload: { voice: Schema.String },
+    success: Schema.Void,
+    error: SpeechOutputError,
+  }),
+  Rpc.make("speechOutput.removeVoice", {
+    payload: { voice: Schema.String },
+    success: Schema.Void,
+    error: SpeechOutputError,
+  }),
   Rpc.make("speechOutput.setSpeed", {
     payload: { speed: SpeechOutputSpeed },
     success: Schema.Void,

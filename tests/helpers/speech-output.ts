@@ -33,4 +33,5 @@ export const speechOutputSettings = (
   voice: { id: "en_us_Everly", name: "Everly" },
   speed: localModel.speed,
   localModel,
+  voices: { selected: null, voices: [] },
 });

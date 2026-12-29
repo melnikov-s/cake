@@ -322,7 +322,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
             label: "Speaking voice",
             targetId: "speech-output-title",
             keywords:
-              "conversation hands-free speech audio microphone Phonon Everly Pocket TTS Alba local offline download remove model speed",
+              "conversation hands-free speech audio microphone Phonon Everly Pocket TTS Alba ZONOS3 Savannah integration local offline download remove model speed",
           },
           {
             label: "Speech detection sensitivity",

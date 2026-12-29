@@ -10,8 +10,37 @@ Swift or Xcode.
 | Pocket TTS | macOS 14 | Alba, English   | [370 MB](../../src/services/speech/pocket-tts-manifest.json) |
 
 Phonon keeps its state in Core ML, which macOS 14 cannot do. `supportedLocalSpeech` lists the
-engines a Mac can run, best first. The first installed one speaks, and downloads get the first
-one. There is no setting for the engine.
+engines a Mac can run, best first. The first installed one is the default voice, and its downloads
+get the first one.
+
+## Other voices
+
+**Settings → Speech output → Voice** also offers voices from integrations. They use `IntegrationVoices`
+in [`integration-sdk.ts`](../../src/integration-sdk.ts); the
+[guide for authors](../../src/services/agent/skills/create-integration/voices.md) has an example.
+`SpeechVoicesLive` keeps the list, the choice and downloads. The choice is in
+`speech-output/voice.json`, which older versions of Cake ignore. A chosen voice that fails or is not
+installed says so, and the default voice never replaces it. Cake changes the speed of these voices
+itself, in `speech-tempo.ts`. Speech runs on the desktop, so a desktop that is connected to a remote
+Cake offers only the voices that ship with Cake.
+
+**ZONOS3-Mini** by Zyphra, with the Savannah voice, ships with Cake and uses the same interface
+(`src/services/speech/zonos3/`). Its model is a 1.1 GB download under
+`speech-output/cake.zonos3/model/`. It takes about 1.6 GB of memory, so the bundled server starts at
+the first phrase and stops after 5 minutes without one. The very first start on a Mac can take about
+20 seconds. The server's code and the voice are under the MIT license and the model is under Apache 2.0;
+the licenses are in `out/main/native/zonos3/licenses`.
+
+`pnpm build:zonos3 [directory]` builds the server from a pinned commit. It needs CMake and Rust, takes
+several minutes and is cached like the other helpers. A full build without these tools warns and leaves
+ZONOS3 out. Zyphra publishes no binaries. To download the model and save real speech to a file:
+
+```sh
+helper_dir="$(mktemp -d)"
+pnpm build:zonos3 "$helper_dir"
+CAKE_ZONOS3_TEST_SERVER="$helper_dir/zonos3" CAKE_ZONOS3_TEST_OUTPUT=/tmp/zonos3.wav \
+  pnpm test:integration tests/integration/zonos3-native.test.ts
+```
 
 ## Installation and privacy
 

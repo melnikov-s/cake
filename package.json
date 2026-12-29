@@ -18,6 +18,7 @@
     "test:packaged": "node scripts/validation-run.mjs test:packaged",
     "build:dictation": "node scripts/validation-run.mjs build:dictation",
     "build:speech": "node scripts/validation-run.mjs build:speech",
+    "build:zonos3": "node scripts/validation-run.mjs build:zonos3",
     "build:server": "node scripts/validation-run.mjs build:server",
     "build:browser": "node scripts/validation-run.mjs build:browser",
     "start:server": "node out/server/main.mjs",

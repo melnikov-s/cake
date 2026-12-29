@@ -72,8 +72,10 @@ function fixture({
       localModel: { ...authority.localModel, models: withInstalled(authority, engine, false) },
     }),
   );
+  const selectVoice = vi.fn(async () => {});
+  const downloadVoice = vi.fn(async () => {});
   const rootFixture = createRendererStoreFixture({
-    client: { speechOutput: { setSpeed, installLocal, removeLocal } },
+    client: { speechOutput: { setSpeed, installLocal, removeLocal, selectVoice, downloadVoice } },
   });
   const { root } = rootFixture;
   root.speechSettingsStore.applySettings(authority);
@@ -85,6 +87,8 @@ function fixture({
     setSpeed,
     installLocal,
     removeLocal,
+    selectVoice,
+    downloadVoice,
     cancelled,
     finishDownload() {
       if (!download) throw new Error("No active download");
@@ -111,6 +115,37 @@ describe("local speech settings", () => {
     await f.user.click(await screen.findByRole("button", { name: "Remove Phonon" }));
     await screen.findByRole("button", { name: "Download Phonon (134 MB)" });
     expect(f.removeLocal).toHaveBeenCalledTimes(1);
+  });
+
+  it("chooses another voice, downloads it and goes back to the default one", async () => {
+    using f = fixture({ installed: ["phonon"] });
+    const store = f.root.speechSettingsStore;
+    const zonos = {
+      id: "cake.zonos3/savannah",
+      name: "Savannah",
+      integration: "ZONOS3-Mini",
+      language: "English",
+      installed: false,
+      totalBytes: 1_115_817_280,
+    };
+    const publish = (voices: SpeechOutputSettings["voices"]) => {
+      if (store.settings) store.applySettings({ ...store.settings, voices });
+    };
+    act(() => publish({ selected: null, voices: [zonos] }));
+    const choice = screen.getByRole("combobox", { name: "Voice" });
+    await f.user.selectOptions(choice, "ZONOS3-Mini, Savannah");
+    expect(f.selectVoice).toHaveBeenCalledWith(zonos.id, expect.any(Object));
+    act(() => publish({ selected: zonos.id, voices: [zonos] }));
+    expect(screen.queryByText(/Phonon, English/)).toBeNull();
+    await f.user.click(screen.getByRole("button", { name: "Download ZONOS3-Mini (1,116 MB)" }));
+    expect(f.downloadVoice).toHaveBeenCalledWith(zonos.id, expect.any(Object));
+    act(() => publish({ selected: zonos.id, voices: [{ ...zonos, installed: true }] }));
+    expect(screen.getByRole("button", { name: "Remove ZONOS3-Mini" })).toBeDefined();
+    await f.user.selectOptions(choice, "Phonon, Everly (default)");
+    expect(f.selectVoice).toHaveBeenLastCalledWith(null, expect.any(Object));
+    // Its integration is gone. The choice stays visible instead of another voice speaking.
+    act(() => publish({ selected: zonos.id, voices: [] }));
+    expect(screen.getByText(/The chosen voice is not available/)).toBeDefined();
   });
 
   it("saves the speed and keeps an uncommitted draft through download progress", async () => {

@@ -2,7 +2,7 @@ import { SettingsGroup, SettingsSection } from "./settings/settings-section";
 import { SettingsRow } from "./settings/settings-row";
 import { observer } from "r-state-tree/react";
 import type { SpeechSettingsStore } from "../stores/SpeechSettingsStore";
-import { SettingsLocalSpeechSection } from "./settings-local-speech-section";
+import { SettingsVoiceChoiceSection } from "./settings-voice-choice-section";
 import { Button } from "./ui/button";
 import { Callout } from "./ui/callout";
 import { SettingsToggle } from "./settings/settings-toggle";
@@ -22,7 +22,7 @@ export const SettingsSpeechSection = observer(function SettingsSpeechSection({
           checked={speech.enabled}
           onChange={(enabled) => speech.setEnabled(enabled)}
         />
-        <SettingsLocalSpeechSection speech={speech} />
+        <SettingsVoiceChoiceSection speech={speech} />
         <SettingsRow controlId="speech-speed" label="Speaking speed">
           {(field) => (
             <div className="flex w-full items-center gap-3">

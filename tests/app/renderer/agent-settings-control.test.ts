@@ -1158,9 +1158,19 @@ describe("Agent Settings through the real application-control/Client/domain boun
     const setSpeed = vi.fn<Client["speechOutput"]["setSpeed"]>(completed);
     const removeLocal = vi.fn<Client["speechOutput"]["removeLocal"]>(completed);
     const installLocal = vi.fn<Client["speechOutput"]["installLocal"]>(completed);
+    const selectVoice = vi.fn<Client["speechOutput"]["selectVoice"]>(completed);
+    const downloadVoice = vi.fn<Client["speechOutput"]["downloadVoice"]>(completed);
+    const removeVoice = vi.fn<Client["speechOutput"]["removeVoice"]>(completed);
     const boundary = {
       desktopHost: { current: async () => ({ kind: "local" as const }) },
-      speechOutput: { setSpeed, removeLocal, installLocal },
+      speechOutput: {
+        setSpeed,
+        removeLocal,
+        installLocal,
+        selectVoice,
+        downloadVoice,
+        removeVoice,
+      },
     };
     const client = createTestClient(boundary);
     const connection = mount(
@@ -1191,6 +1201,19 @@ describe("Agent Settings through the real application-control/Client/domain boun
     expect(installLocal).toHaveBeenCalledTimes(1);
     await call({ action: "remove", engine: "pocket-tts" });
     expect(removeLocal).toHaveBeenCalledWith("pocket-tts", expect.any(Object));
+
+    const zonos = "cake.zonos3/savannah";
+    await call({ action: "voice", voice: zonos });
+    expect(selectVoice).toHaveBeenCalledWith(zonos, expect.any(Object));
+    const byDefault = speechOutputSettings();
+    store.applySettings({ ...byDefault, voices: { selected: zonos, voices: [] } });
+    await call({ action: "install" });
+    expect(downloadVoice).toHaveBeenCalledWith(zonos, expect.any(Object));
+    await call({ action: "remove-voice", voice: zonos });
+    expect(removeVoice).toHaveBeenCalledWith(zonos, expect.any(Object));
+    await call({ action: "voice", voice: null });
+    expect(selectVoice).toHaveBeenLastCalledWith(null, expect.any(Object));
+    store.applySettings(byDefault);
 
     installLocal.mockRejectedValueOnce(new Error("Phonon checksum did not match"));
     await expect(call({ action: "install" })).rejects.toThrow("Phonon checksum did not match");

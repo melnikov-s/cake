@@ -3,12 +3,13 @@ import { afterEach, beforeEach, describe, expect, vi } from "vitest";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Fiber, Queue, Schema, Stream } from "effect";
+import { Effect, Fiber, Layer, Queue, Schema, Stream } from "effect";
 import { LocalSpeechState } from "../../../src/contracts/speech/local-speech-data";
 import type { SpeechOutputAudio } from "../../../src/contracts/speech/speech-output-data";
 import * as speechOutput from "../../../src/domain/speech/speech-output";
 import { LocalSpeech } from "../../../src/services/speech/LocalSpeech";
 import { makeLocalSpeechLive } from "../../../src/services/speech/LocalSpeechLive";
+import { defaultVoiceOnly } from "../../helpers/speech-voices";
 import { localSpeechInstalled } from "../../../src/services/speech/local-speech-model";
 
 const fixture = vi.hoisted(() => {
@@ -116,7 +117,7 @@ afterEach(async () => {
 });
 const both = ["phonon", "pocket-tts"] as const;
 const layer = (engines: readonly (typeof both)[number][] = both) =>
-  makeLocalSpeechLive(join(root, "speech"), engines, helper);
+  Layer.merge(makeLocalSpeechLive(join(root, "speech"), engines, helper), defaultVoiceOnly);
 const stateOf = (local: LocalSpeech["Service"]) =>
   local.observeState().pipe(
     Stream.take(1),

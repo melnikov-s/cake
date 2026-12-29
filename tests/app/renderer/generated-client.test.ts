@@ -500,7 +500,7 @@ describe("generated renderer command adaptation", () => {
   });
 
   it("does not retry failed synthesis after delivering an audio chunk", async () => {
-    const audio = { encoding: "pcm_s16le" as const, sampleRate: 24_000 as const, pcm: "AAAA" };
+    const audio = { encoding: "pcm_s16le" as const, sampleRate: 24_000, pcm: "AAAA" };
     const consumed: (typeof audio)[] = [];
     const test = harness((message, respond) => {
       respond({ _tag: "Chunk", requestId: message.id, values: [audio] });
@@ -536,7 +536,7 @@ describe("generated renderer command adaptation", () => {
   });
 
   it("keeps one-shot synthesis on the ordered, non-retrying Stream consumer", async () => {
-    const audio = { encoding: "pcm_s16le" as const, sampleRate: 24_000 as const, pcm: "AAAA" };
+    const audio = { encoding: "pcm_s16le" as const, sampleRate: 24_000, pcm: "AAAA" };
     const consumed: (typeof audio)[] = [];
     const test = harness((message, respond) => {
       respond({ _tag: "Chunk", requestId: message.id, values: [audio, audio] });

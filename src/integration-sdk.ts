@@ -1,4 +1,4 @@
-/** Public, standalone TypeScript contract. A trusted integration module default-exports a CakeIntegration. */
+/** Public, standalone TypeScript contract. A trusted integration module default-exports a CakeIntegration or a CakeVoiceIntegration. */
 export type Json =
   | null
   | boolean
@@ -1133,6 +1133,53 @@ export interface TokenUsageRow {
   /** For work inside a session that Cake didn't start itself, such as your agent's own subagents. */
   readonly kind?: "subagent" | "side-chat" | "other";
 }
+/** A voice that Cake can speak replies with. The user chooses it in Settings → Speech output. */
+export interface IntegrationVoice {
+  /** Permanent: the user's choice refers to it. */
+  readonly id: string;
+  readonly name: string;
+  /** What it speaks, in words for the user, such as "English". */
+  readonly language?: string;
+  /** Why it can't speak now, in a short sentence for the user. */
+  readonly unavailable?: string;
+  /** For a voice that the user downloads first. Implement `download` and `remove` with it. */
+  readonly download?: { readonly bytes: number; readonly installed: boolean };
+}
+export interface IntegrationSpeechAudio {
+  /** Mono. Floats are from -1 to 1. */
+  readonly samples: Float32Array | Int16Array;
+  /** From 8000 to 96000, and the same for a whole request. */
+  readonly sampleRate: number;
+}
+export interface IntegrationVoices {
+  /** Cake asks at start and after a download or removal. Must not load a model. */
+  list(): Promise<readonly IntegrationVoice[]>;
+  /**
+   * Speaks one phrase, at most 2,000 characters of plain text. Yield audio as soon as there is
+   * some: Cake plays it at once and applies the user's speaking speed itself. `signal` aborts when
+   * the user interrupts; stop the actual work then. Throw a short, plain reason on failure, which
+   * Cake shows. Load a model on the first request, and release it after some time without any.
+   */
+  speak(request: {
+    readonly voice: string;
+    readonly text: string;
+    readonly signal: AbortSignal;
+  }): AsyncIterable<IntegrationSpeechAudio>;
+  /** Only starts when the user asks for it. Leave nothing behind when `signal` aborts. */
+  download?(request: {
+    readonly voice: string;
+    readonly signal: AbortSignal;
+    readonly progress: (downloadedBytes: number) => void;
+  }): Promise<void>;
+  remove?(request: { readonly voice: string }): Promise<void>;
+}
+/** Default-export this instead of a CakeIntegration to add voices without an agent. */
+export interface CakeVoiceIntegration extends IntegrationDescriptor {
+  readonly voices: IntegrationVoices;
+  /** See `CakeIntegration.initialize`. */
+  initialize?(host: { readonly dataDir: string }): void | Promise<void>;
+  dispose?(): Promise<void>;
+}
 export interface CakeIntegration extends IntegrationDescriptor {
   /** Creation is explicit; omitted means the integration accepts Cake's new ID as nativeRef. */
   create?(request: {
@@ -1152,6 +1199,8 @@ export interface CakeIntegration extends IntegrationDescriptor {
   open(request: OpenSessionRequest): Promise<IntegrationSession>;
   readonly models?: IntegrationModels;
   readonly history?: IntegrationHistory;
+  /** Voices that Cake can speak with, in any session and not only this integration's. */
+  readonly voices?: IntegrationVoices;
   /** An alternate (remote) workspace service. Implies `capabilities.remoteWorkspace`. */
   workspace?(workingDirectory: string): Promise<IntegrationWorkspace>;
   /**

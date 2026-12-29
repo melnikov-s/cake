@@ -75,6 +75,22 @@ describe("streaming speech playback", () => {
     expect(contexts[0]!.nodes[1]!.startAt).toBe(3 / 24000);
     playback.stop();
   });
+  it("lets one voice finish before another one with its own sample rate", async () => {
+    const contexts = webAudio(),
+      playback = createSpeechPlayback(),
+      signal = new AbortController().signal;
+    await playback.start(signal);
+    await playback.enqueue(audio([1, 2]), signal);
+    const next = playback.enqueue({ ...audio([3, 4]), sampleRate: 44_100 }, signal);
+    expect(contexts).toHaveLength(1);
+    contexts[0]!.nodes[0]!.end();
+    await next;
+    await playback.enqueue({ ...audio([5]), sampleRate: 44_100 }, signal);
+    expect(contexts).toHaveLength(2);
+    expect(contexts[0]!.close).toHaveBeenCalledOnce();
+    expect(contexts[1]!.nodes[1]!.startAt).toBe(2 / 44_100);
+    playback.stop();
+  });
   it("confirms only ended buffers, measures rendered duration and audio-clock gaps, and discards late stop callbacks", async () => {
     const contexts = webAudio(),
       playback = createSpeechPlayback(),

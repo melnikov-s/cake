@@ -5,18 +5,22 @@ import * as speechOutput from "../../../src/domain/speech/speech-output";
 import type { SpeechOutputSettings } from "../../../src/contracts/speech/speech-output-data";
 import { LocalSpeech } from "../../../src/services/speech/LocalSpeech";
 import { localSpeechState } from "../../helpers/speech-output";
+import { defaultVoiceOnly } from "../../helpers/speech-voices";
 
 const fixture = Effect.fn("SpeechOutputTest.fixture")(function* () {
   const local = yield* SubscriptionRef.make(localSpeechState({ installed: ["phonon"] }));
-  const layer = Layer.succeed(
-    LocalSpeech,
-    LocalSpeech.of({
-      observeState: () => SubscriptionRef.changes(local),
-      install: () => Effect.void,
-      remove: () => Effect.void,
-      setSpeed: (speed) => SubscriptionRef.update(local, (state) => ({ ...state, speed })),
-      synthesize: () => Stream.empty,
-    }),
+  const layer = Layer.merge(
+    defaultVoiceOnly,
+    Layer.succeed(
+      LocalSpeech,
+      LocalSpeech.of({
+        observeState: () => SubscriptionRef.changes(local),
+        install: () => Effect.void,
+        remove: () => Effect.void,
+        setSpeed: (speed) => SubscriptionRef.update(local, (state) => ({ ...state, speed })),
+        synthesize: () => Stream.empty,
+      }),
+    ),
   );
   return { local, layer };
 });
@@ -46,7 +50,11 @@ describe("speech output settings", () => {
         // A computer without local speech must not name a voice that it cannot use.
         const none = localSpeechState({ engines: [] });
         yield* SubscriptionRef.set(f.local, none);
-        expect(yield* current()).toEqual({ speed: 1, localModel: none });
+        expect(yield* current()).toEqual({
+          speed: 1,
+          localModel: none,
+          voices: { selected: null, voices: [] },
+        });
       }).pipe(Effect.provide(f.layer));
     }),
   );

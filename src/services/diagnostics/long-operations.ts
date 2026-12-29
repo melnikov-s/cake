@@ -37,6 +37,7 @@ export const longOperations: ReadonlySet<string> = new Set([
   "managedWorktrees.retry-worktree-landing",
   "managedWorktrees.start-worktree-landing",
   "managedWorktrees.start-worktree-rebase",
+  "speechOutput.downloadVoice",
   "speechOutput.installLocal",
   "vscode.install-embedded-editor",
   "widgetPackages.install",

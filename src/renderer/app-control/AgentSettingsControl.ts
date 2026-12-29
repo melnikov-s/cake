@@ -211,14 +211,20 @@ async function executeAgentSettings(
           store.speedDraft = input.speed;
           await store.saveSpeed();
           break;
+        case "voice":
+          await store.selectVoice(input.voice);
+          break;
         case "install":
-          await store.downloadLocalModel();
+          await store.downloadVoice();
           break;
         case "cancel-install":
           store.cancelDownload();
           return speechView();
         case "remove":
           await store.removeLocalModel(input.engine);
+          break;
+        case "remove-voice":
+          await store.removeVoice(input.voice);
           break;
       }
       if (store.error) throw new Error(store.error);

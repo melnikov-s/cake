@@ -27,6 +27,7 @@ Read only the relevant guides:
 - [Queue and steering](queue.md): owner operations and edits, with [queued.ts](queued.ts).
 - [Sessions several people use](shared.md): who wrote what, and asking before a stop ends someone else's work.
 - [Tools and resources](tools.md): inject instructions, scoped operations and workspace access.
+- [Voices](voices.md): voices that Cake speaks with, also without an agent.
 - [Recovery](recovery.md): idempotency, receipts and restart, with [scripted.ts](scripted.ts).
 
 ## Test outside Cake

@@ -1261,8 +1261,9 @@ const conversationCountdownScenario: VisualCaptureScenario = {
 
 const speechOutputSettingsScenario: VisualCaptureScenario = {
   name: "speech-output-settings",
-  description: "Actual Speech output Settings before the voice download, at normal or full speed",
-  states: ["default", "faster"],
+  description:
+    "Actual Speech output Settings before the voice download, at normal or full speed, or with ZONOS3 chosen",
+  states: ["default", "faster", "zonos3"],
   // Slim builds have no speech engine, and Settings offers the download only with one.
   environment: (paths) => ({
     CAKE_SMOKE_DICTATION_HELPER: join(paths.userData, "native", "cake-dictation"),
@@ -1274,6 +1275,9 @@ const speechOutputSettingsScenario: VisualCaptureScenario = {
       userData: paths.userData,
       installed: false,
     });
+    const zonos3 = join(paths.userData, "native", "zonos3");
+    await mkdir(zonos3, { recursive: true });
+    await writeFile(join(zonos3, "zonos3-server"), "", { mode: 0o755 });
   },
   async prepare(page, state, application) {
     await conversationEntryScenario.prepare(page, "default", application);
@@ -1294,6 +1298,10 @@ const speechOutputSettingsScenario: VisualCaptureScenario = {
       await slider.focus();
       await slider.press("End");
       await expect(slider).toHaveValue("2");
+    }
+    if (state === "zonos3") {
+      await page.getByRole("combobox", { name: "Voice" }).selectOption("cake.zonos3/savannah");
+      await expect(page.getByRole("button", { name: /^Download ZONOS3-Mini/ })).toBeEnabled();
     }
     await slider.scrollIntoViewIfNeeded();
     await page.waitForFunction(() => document.fonts.status === "loaded");

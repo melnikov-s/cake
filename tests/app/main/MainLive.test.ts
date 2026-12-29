@@ -49,6 +49,7 @@ vi.mock("../../../src/services/electron/DesktopHostLive", () => ({
 }));
 for (const path of [
   "../../../src/services/speech/LocalSpeechLive",
+  "../../../src/services/speech/SpeechVoicesLive",
   "../../../src/services/browser/BrowserLive",
   "../../../src/services/electron/ElectronLive",
   "../../../src/services/filesystem/NativeAttachmentsLive",

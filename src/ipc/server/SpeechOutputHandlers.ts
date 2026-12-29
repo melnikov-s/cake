@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import * as speechOutput from "../../domain/speech/speech-output";
 import { LocalSpeech } from "../../services/speech/LocalSpeech";
+import { SpeechVoices } from "../../services/speech/SpeechVoices";
 import { SpeechOutputRpc } from "../protocol/SpeechOutputRpc";
 
 export const speechOutputHandlers = SpeechOutputRpc.of({
@@ -8,6 +9,12 @@ export const speechOutputHandlers = SpeechOutputRpc.of({
   "speechOutput.installLocal": () => Effect.flatMap(LocalSpeech, (service) => service.install()),
   "speechOutput.removeLocal": ({ engine }) =>
     Effect.flatMap(LocalSpeech, (service) => service.remove(engine)),
+  "speechOutput.selectVoice": ({ voice }) =>
+    Effect.flatMap(SpeechVoices, (service) => service.select(voice)),
+  "speechOutput.downloadVoice": ({ voice }) =>
+    Effect.flatMap(SpeechVoices, (service) => service.download(voice)),
+  "speechOutput.removeVoice": ({ voice }) =>
+    Effect.flatMap(SpeechVoices, (service) => service.remove(voice)),
   "speechOutput.setSpeed": ({ speed }) => speechOutput.setSpeed(speed),
   "speechOutput.synthesize": (request) => speechOutput.synthesize(request),
   // Voice mode's own account of what it said, beside the dictation steps in the desktop log.

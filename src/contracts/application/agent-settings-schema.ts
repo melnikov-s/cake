@@ -572,7 +572,8 @@ export const agentSettingsOperations = [
     {},
     speechView,
     [
-      "localModel.models lists the local engines this Mac can run, best first: phonon (macOS 15 or later), then pocket-tts. The first installed one speaks, and modelId and voice name it, or the one to download. Without any, this computer cannot speak.",
+      "localModel.models lists the local engines this Mac can run, best first: phonon (macOS 15 or later), then pocket-tts. The first installed one is Cake's default voice. Without any, this computer has no default voice.",
+      "voices.voices lists the other voices: ZONOS3-Mini, which ships with Cake, and those of installed integrations. voices.selected is the user's choice, or null for the default voice. modelId and voice name what speaks now, or what to download. A chosen voice that is not installed or available does not speak, and no other voice replaces it.",
     ],
   ),
   setting(
@@ -582,12 +583,15 @@ export const agentSettingsOperations = [
       Schema.Struct({ action: Schema.Literal("speed"), speed: SpeechOutputSpeed }),
       Schema.Struct({ action: Schema.Literals(["install", "cancel-install"]) }),
       Schema.Struct({ action: Schema.Literal("remove"), engine: LocalSpeechEngine }),
+      Schema.Struct({ action: Schema.Literal("voice"), voice: Schema.NullOr(Schema.String) }),
+      Schema.Struct({ action: Schema.Literal("remove-voice"), voice: Schema.String }),
     ]),
-    "Change the originating desktop's speech output with the same controls as Settings → Voice & Dictation: speech on or off, speaking speed, and the voice's model.",
+    "Change the originating desktop's speech output with the same controls as Settings → Voice & Dictation: speech on or off, speaking speed, the voice, and its model.",
     { action: "speed", speed: 1.2 },
     speechView,
     [
-      "Speed is 1 to 2. install downloads the first engine in localModel.models (134 MB for phonon) and returns when it can speak; an older installed engine speaks until then. remove deletes one engine's model from this Mac: do it only when the user asks. Without another installed engine, Cake cannot speak until the next install.",
+      "voice takes an id from voices.voices, or null for the default voice. remove-voice deletes that voice's download.",
+      "Speed is 1 to 2. install downloads the chosen voice (1.1 GB for ZONOS3-Mini). With the default voice it downloads the first engine in localModel.models (134 MB for phonon) and returns when it can speak; an older installed engine speaks until then. remove deletes one engine's model from this Mac: do it only when the user asks. Without another installed engine, Cake cannot speak until the next install.",
     ],
   ),
   setting(
