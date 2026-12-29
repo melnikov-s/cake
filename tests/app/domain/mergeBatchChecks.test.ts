@@ -1,6 +1,11 @@
 import { expect, it } from "vitest";
 import type { FailedTests } from "../../../src/contracts/worktrees/merge-queue-history";
-import { isSameFailure, type FailedCheck } from "../../../src/domain/worktrees/mergeBatchChecks";
+import {
+  isAnotherFailure,
+  isSameFailure,
+  type FailedCheck,
+  type FailedChecks,
+} from "../../../src/domain/worktrees/mergeBatchChecks";
 
 const failed = (step: number | undefined, failedTests?: FailedTests): FailedCheck => ({
   passed: false,
@@ -37,4 +42,33 @@ it.each([
   },
 ])("tells whether a failure came back: $what", ({ before, now, same }) => {
   expect(isSameFailure(before, now)).toBe(same);
+});
+
+it.each<{ what: string; before: FailedChecks; now: FailedChecks; another: boolean }>([
+  {
+    what: "one of two failures is left",
+    before: [failed(1), failed(3, tests("a"))],
+    now: [failed(3, tests("a"))],
+    another: false,
+  },
+  {
+    what: "a new failure comes beside an old one",
+    before: [failed(1)],
+    now: [failed(1), failed(2)],
+    another: false,
+  },
+  {
+    what: "only other steps fail",
+    before: [failed(1), failed(2)],
+    now: [failed(3, tests("a"))],
+    another: true,
+  },
+  {
+    what: "a step that had no result before fails",
+    before: [failed(1), { ...failed(3), reason: "timeout" }],
+    now: [failed(3)],
+    another: true,
+  },
+])("tells whether steps that ran at the same time failed anew: $what", (item) => {
+  expect(isAnotherFailure(item.before, item.now)).toBe(item.another);
 });

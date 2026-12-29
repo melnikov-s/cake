@@ -206,6 +206,10 @@ wait until there is room. A waiting job then says `3/3 running, one for a merge 
 `running` includes the slot of the check. With a capacity of 1, sessions wait in the main lane
 until the check is over.
 
+Steps that run [at the same time](#checks-that-overlap-in-the-merge-queue) are processes of their
+own, and each holds a slot until it ends. Format and lint end within seconds, so sessions then have
+one of the three slots, and two again once the typecheck is over.
+
 The slot belongs to the process of the whole check command. When that process is gone, whether
 it passed, failed, was stopped or crashed, the next waiting job or `status` frees the slot,
 within about five seconds. Older scripts count and free it like any other job.
