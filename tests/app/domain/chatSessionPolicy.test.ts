@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { stripChatContext, withChatContext } from "../../../src/contracts/cake-chats/chat-context";
 import type { ChatNote } from "../../../src/contracts/cake-chats/chat-memory";
-import { activeContextLimit, sessionEnd } from "../../../src/utils/chat-session-end";
+import {
+  activeContextLimit,
+  modelContextLimit,
+  sessionEnd,
+} from "../../../src/utils/chat-session-end";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import {
   carriedWork,
@@ -86,6 +90,11 @@ describe("when a permanent chat starts a new session", () => {
     expect(end({ usage: { context: context(149_999, 200_000) } })).toBeUndefined();
     expect(end({ usage: { context: context(150_000, 200_000) } })).toBe("context-limit");
   });
+  it("knows what the model holds, whatever is configured", () => {
+    expect(modelContextLimit(1_000_000)).toBe(950_000);
+    expect(modelContextLimit(128_000)).toBe(96_000);
+    expect(modelContextLimit(undefined)).toBe(Infinity);
+  });
 });
 
 describe("what an interrupted reply hands over", () => {
@@ -103,6 +112,14 @@ describe("what an interrupted reply hands over", () => {
     expect(work).toContain("Input: last");
     expect(work).not.toContain("Input: first");
     expect(work).toContain("1 earlier steps are left out");
+  });
+  it("keeps what the agent wrote when tool output fills the space, in order", () => {
+    const work = carriedWork(
+      [text("The answer is 42.", "assistant"), tool("old", "a".repeat(300)), tool("new", "b")],
+      400,
+    );
+    expect(work).toMatch(/You wrote: The answer is 42\.\n\nTool call read[^]*Input: new/);
+    expect(work).not.toContain("Input: old");
   });
   it("keeps what the user commented on meanwhile", () => {
     const work = carriedWork(
@@ -154,6 +171,15 @@ describe("the rows of a chat's session", () => {
     const rows = [text("again", "user"), text("answer", "assistant")];
     expect(sourceRows(rows, true).map(({ id }) => id)).toEqual(["answer"]);
     expect(sourceRows(rows, false).map(({ id }) => id)).toEqual(["again", "answer"]);
+  });
+  it("also hides what was attached to that request, with or without text", () => {
+    const attached: UiPart = { kind: "annotation", id: "a", annotations: [orderingAnnotation] };
+    const rest = [text("answer", "assistant"), text("steer", "user")];
+    for (const request of [[text("again", "user"), attached], [attached]])
+      expect(sourceRows([...request, ...rest], true).map(({ id }) => id)).toEqual([
+        "answer",
+        "steer",
+      ]);
   });
   it("puts a note between the messages around it, on the page that covers its time", () => {
     const note = (key: string, createdAt: number): ChatNote => ({

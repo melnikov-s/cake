@@ -416,9 +416,9 @@ const pause = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
 const messageId = () => `msg_${randomUUID().replaceAll("-", "").slice(0, 24)}`;
 
 /** Streams blocks of one message, then sends each finished block, as Claude Code does. */
-async function say(...blocks: Fields[]) {
+const say = (...blocks: Fields[]) => sayIn(messageId(), "end_turn", ...blocks);
+async function sayIn(id: string, stop: string, ...blocks: Fields[]) {
   const own = ownTurn;
-  const id = messageId();
   event({ type: "message_start", message: { id, type: "message", role: "assistant", model } });
   for (const [index, block] of blocks.entries()) {
     const thinking = block.type === "thinking";
@@ -437,7 +437,7 @@ async function say(...blocks: Fields[]) {
       await pause();
       own?.signal.throwIfAborted();
     }
-    assistant(id, block, {}, state.unsaidStops ? null : "end_turn");
+    assistant(id, block, {}, state.unsaidStops ? null : stop);
     event({ type: "content_block_stop", index });
   }
   event({ type: "message_stop" });
@@ -608,9 +608,10 @@ function compact(trigger: "auto" | "manual", preTokens: number) {
 }
 /**
  * "Work in 4 steps of 50000 tokens": one tool call per step, whose result fills the context. It
- * goes on after the last step that the message says is done, as a model would.
+ * goes on after the last step that the message says is done, as a model would. "Work aloud" says
+ * something before each call, in the same message.
  */
-async function longTask(current: Turn, steps: number, tokens: number) {
+async function longTask(current: Turn, steps: number, tokens: number, aloud: boolean) {
   current.unread = [];
   used ??= 5_000;
   const done = [...current.given.matchAll(/Step (\d+) is done/g)].map(([, step]) => Number(step));
@@ -628,7 +629,16 @@ async function longTask(current: Turn, steps: number, tokens: number) {
     }
     log({ event: "step", step, session: sessionId });
     used += tokens;
-    await tool("Bash", { command: `step ${step}` }, `Step ${step} is done`);
+    const id = messageId();
+    if (aloud) await sayIn(id, "tool_use", text(`Now I do step ${step}.`));
+    await tool(
+      "Bash",
+      { command: `step ${step}` },
+      `Step ${step} is done`,
+      undefined,
+      undefined,
+      id,
+    );
   }
   await say(text("All steps are done."));
 }
@@ -655,9 +665,10 @@ async function tool(
   output: Json,
   report?: Fields,
   started?: (call: string) => void,
+  message = messageId(),
 ) {
   const id = `toolu_${randomUUID().slice(0, 12)}`;
-  assistant(messageId(), { type: "tool_use", id, name, input }, {}, "tool_use");
+  assistant(message, { type: "tool_use", id, name, input }, {}, "tool_use");
   const refused = await refusal(name, input, id);
   if (refused) {
     result(id, refused, {}, true);
@@ -1564,7 +1575,8 @@ async function run(message: Fields) {
   lifecycle(message.uuid, "started");
   startTurn();
   const script = scripts[current.text];
-  const [, steps, stepTokens] = /^Work in (\d+) steps of (\d+) tokens$/.exec(current.text) ?? [];
+  const [, aloud, steps, stepTokens] =
+    /^Work( aloud)? in (\d+) steps of (\d+) tokens$/.exec(current.text) ?? [];
   const [, characters, times] = /^Read (\d+) characters (\d+) times$/.exec(current.text) ?? [];
   const [, held] = /^Fill up to (\d+) tokens$/.exec(current.text) ?? [];
   const images = Array.isArray(message.message.content)
@@ -1579,7 +1591,7 @@ async function run(message: Fields) {
     if (limits.planLimit) refuseForPlan(limits.planLimit);
     beforeRequest();
     if (script) await script(current);
-    else if (steps) await longTask(current, Number(steps), Number(stepTokens));
+    else if (steps) await longTask(current, Number(steps), Number(stepTokens), Boolean(aloud));
     else if (characters) {
       for (let time = 0; time < Number(times); time += 1)
         await tool("Bash", { command: "cat log.txt" }, "x".repeat(Number(characters)));

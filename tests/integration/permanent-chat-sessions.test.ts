@@ -22,6 +22,7 @@ it.concurrent.each([
   ["answers", "answers sessions in the thread of their question, also after a restart"],
   ["fresh subagents", "answers from a subagent's report, and remembers both, on Pi and Claude"],
   ["memory recall", "has a cheap model look in memory, now or in the background"],
+  ["pi-limit", "ends a reply in its session, unless the model holds no more"],
   ["claude-limit", "goes on in a new Claude session at its limit, and never lets Claude compact"],
   ["plan-limit", "goes on with GPT at Claude's plan limit, and back after the reset"],
   ["chatgpt-limit", "repeats what ChatGPT refused, and says what it gave up on, once"],

@@ -127,15 +127,19 @@ export function reportMessage(part: UiPart): UiPart {
   };
 }
 
+/** What the user attached to a message. A message with nothing else has no row of its own. */
+export const isAttachedRow = ({ kind }: UiPart) => kind === "attachment" || kind === "annotation";
+
 /** Queued rows belong to the chat's own queue. A request that only continues is shown once. */
 export function sourceRows(parts: readonly UiPart[], continues: boolean) {
   const rows = parts
     .filter((part) => !(part.kind === "text" && part.queuedInput))
     .map(reportMessage);
-  const request = continues
-    ? rows.findIndex((part) => part.kind === "text" && part.role === "user")
-    : -1;
-  return rows.slice(request + 1);
+  const request = continues ? rows.findIndex((row) => isUserRow(row) || isAttachedRow(row)) : -1;
+  if (request < 0) return rows;
+  const rest = rows.slice(request + 1);
+  const next = rest.findIndex((row) => !isAttachedRow(row));
+  return next < 0 ? [] : rest.slice(next);
 }
 
 /** The subject of a row, as the transcript shows it. A to-do's title comes from its list. */

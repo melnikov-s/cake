@@ -17,7 +17,7 @@ const SettingResult = Schema.Struct({
 
 /**
  * A permanent chat knows its own model window, so its settings.get/update results for the
- * context limit also report this chat's actual limit, which its model window can lower.
+ * context limit also report where this chat's next message starts fresh. A small window lowers it.
  */
 export function withChatContextLimit(
   operations: readonly CakeOperationDefinition[],

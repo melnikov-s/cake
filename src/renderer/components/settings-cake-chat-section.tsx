@@ -20,7 +20,7 @@ export const SettingsCakeChatSection = observer(function SettingsCakeChatSection
       <SettingsGroup>
         <SettingsRow
           label="Active context limit"
-          description="Start a new context at this limit, or 50,000 tokens below the model window if that is less. Windows under 200,000 tokens keep a quarter free."
+          description="The next message starts a new context at this limit, or 50,000 tokens below the model window if that is less. Windows under 200,000 tokens keep a quarter free."
         >
           {(field) => (
             <Select

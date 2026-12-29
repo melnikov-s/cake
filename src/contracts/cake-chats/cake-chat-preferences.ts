@@ -1,7 +1,8 @@
 import type { CakeChatPreferences } from "../application/application-data";
 import type { CakeModelChoice } from "../model-presets/cake-model-selection";
 
-/** Absent contextLimitTokens uses this limit, or less if the model window is too small for it. */
+/** Absent contextLimitTokens uses this limit, or less if the model window is too small for it. It
+ * applies between turns: only the model's own limit ends a reply that still works. */
 export const DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS = 300_000;
 
 /** The active-context limits offered by Settings and accepted from agents. */

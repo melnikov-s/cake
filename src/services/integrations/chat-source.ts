@@ -21,8 +21,9 @@ export interface ChatSourceRuntime {
   /** Why the agent may only read, or close to-dos and sessions, at the moment, or undefined. Asked before a tool runs. */
   readonly refusal: () => Promise<string | undefined>;
   /**
-   * Asked after each step of a reply that has more to do. If it answers true, the reply ends there
-   * and the chat finishes it in a new session. Pi and Claude ask, and never compact by themselves.
+   * Asked after each step of a reply that has more to do. It answers true once the model could not
+   * hold another step, not at the configured limit. The reply then ends there and the chat finishes
+   * it in a new session. Pi and Claude ask, and never compact by themselves.
    * Claude also asks when a request was refused as too long. Other integrations do not ask.
    */
   readonly continueElsewhere: (context: ReplyContext | "exceeded") => boolean;

@@ -96,6 +96,7 @@ import {
   historyCursor,
   page,
   reportMessage,
+  isAttachedRow,
   isGone,
   sourceRows,
   withMemory,
@@ -114,6 +115,7 @@ import { makeLookupReminder } from "./lookupReminder";
 import { attachmentSummary } from "../../utils/attachment-summary";
 import {
   activeContextLimit,
+  modelContextLimit,
   sameModel,
   sessionEnd,
   type SessionModel,
@@ -136,6 +138,8 @@ interface Current {
   readonly settledIds: Set<string>;
   /** Rows in which a skill was run. A row is reported again whenever it changes. */
   readonly skillRows: Set<string>;
+  /** How the IDs of the repeated request's live rows start, once the session has reported it. */
+  requestRows?: string;
 }
 interface Earlier {
   readonly parts: readonly UiPart[];
@@ -160,7 +164,7 @@ interface RunningTurn {
   /** What the reply did in older sessions. */
   readonly work?: readonly UiPart[];
 }
-/** A reply that ended at the context limit, until a new session has taken it over. */
+/** A reply that ended at the model's limit, until a new session has taken it over. */
 interface Continuation {
   readonly turnIds: readonly string[];
   /** Turns the old session has not settled yet. */
@@ -237,6 +241,9 @@ const messageKey = (part: UiPart) =>
   (part.kind === "text" || part.kind === "skill") && part.renderKey
     ? { key: `${part.kind}:${part.renderKey}`, saved: part.entryId !== undefined }
     : undefined;
+/** The start of a message's ID, which the rows of what was attached to it share. */
+const messageStart = ({ id }: UiPart) =>
+  /^(.+?-)(?:text|skill|(?:browser-|source-)?(?:input|attachment|annotation)-\d+)$/.exec(id)?.[1];
 /**
  * Names rows in their order, so that what was attached to a message is named by that message and its
  * place in it. It has no key of its own, only the start of the message's ID.
@@ -246,7 +253,7 @@ const messageKeys = () => {
   return (part: UiPart) => {
     const own = messageKey(part);
     if (own) {
-      const start = /^(.+-)(?:text|skill)$/.exec(part.id)?.[1];
+      const start = messageStart(part);
       message = start === undefined ? undefined : { ...own, start };
       return own;
     }
@@ -595,13 +602,22 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       ),
     ),
   );
+  /** What memory knows about a session's rows and the ones before it. */
+  const labels = Effect.fn("PermanentChat.labels")(function* ({ source, earlier }: Current) {
+    const own = yield* timeline(chat, source.sessionId);
+    const { sessionId, parts } = earlier;
+    return {
+      times: own,
+      earlierRows:
+        sessionId === undefined ? [] : withSubjects(parts, yield* timeline(chat, sessionId)),
+    };
+  });
   const snapshot = Effect.fn("PermanentChat.snapshot")(function* () {
     instructions = yield* memory.ephemeralInstructions(memoryScope);
     if (current) {
-      times = yield* timeline(chat, current.source.sessionId);
-      const { sessionId, parts } = current.earlier;
-      if (sessionId !== undefined)
-        earlierRows = withSubjects(parts, yield* timeline(chat, sessionId));
+      const owner = current;
+      const known = yield* labels(owner);
+      if (current === owner) ({ times, earlierRows } = known);
     } else {
       idle = yield* page(chat);
       idleCommands = yield* readIdleCommands;
@@ -695,6 +711,18 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     spawn(activate(owner, { path, by: "agent" }));
   };
 
+  /** The transcript shows a request once, although the session that finishes its reply got it too. */
+  const repeatsRequest = (owner: Current, part: UiPart) => {
+    const turnId = owner.setup?.continues;
+    if (turnId === undefined || !running.has(turnId)) return false;
+    if (owner.requestRows !== undefined) return part.id.startsWith(owner.requestRows);
+    if (!isUser(reportMessage(part)) && !isAttachedRow(part)) return false;
+    // Reports and attachments do not name their turn, but the request is the first message there.
+    if (part.kind === "text" && part.turnId !== turnId) return false;
+    owner.requestRows = messageStart(part) ?? part.id;
+    return true;
+  };
+
   /** Forwards what the session shows. The chat reports turns, queue and streaming by itself. */
   const forward = (owner: Current, update: SessionRuntimeUpdate) => {
     if (closed || current !== owner) return;
@@ -716,6 +744,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       case "part-updated": {
         noteSkill(owner, event.part);
         if (event.part.kind === "text" && event.part.queuedInput) return;
+        if (repeatsRequest(owner, event.part)) return;
         unsaved = finished(event.part) ?? unsaved;
         if (unsaved !== undefined) spawn(saveSteps(owner));
         // A snapshot overtakes the session's events, so a live row can come after its saved one.
@@ -750,7 +779,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     if (used !== "exceeded") {
       // The first reply of a session has reported no window yet.
       contextWindow = used.contextWindow || contextWindow;
-      if (used.tokens < activeContextLimit(configuredLimit(), contextWindow)) return false;
+      // The configured limit waits for the next turn, so that it never cuts a reply in two.
+      if (used.tokens < modelContextLimit(contextWindow)) return false;
     }
     // A steering message that was not read in time can still get a turn of its own there.
     if (continuing?.open.size) return true;
@@ -795,7 +825,10 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   });
 
   const attach = Effect.fn("PermanentChat.attach")(function* (next: Current) {
+    // Together with the session: what it reports while it starts must not blank the transcript.
+    const known = yield* labels(next);
     current = next;
+    ({ times, earlierRows } = known);
     sourceIds.add(next.source.sessionId);
     yield* next.handle.updates.pipe(
       Stream.runForEach((update) => Effect.sync(() => forward(next, update))),

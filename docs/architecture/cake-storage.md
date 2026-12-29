@@ -258,6 +258,8 @@ the chat's ID, never the source's.
 - Compaction is a new session with a fresh baseline and the user's message as it is, without a model
   call. `sessionEnd` decides it when a message is about to run: another model or integration, an
   expired prompt cache, or the Active context limit. Another reasoning level keeps the session.
+  This is the only place where the configured limit counts. A reply that crosses it ends in its
+  session, and the next turn starts a new one, whoever starts that turn.
 - The baseline ends with the latest messages of the chat, about 2,000 tokens at four characters each.
   `latestMessages.ts` takes whole messages from chat memory, newest first, and shortens the one that
   no longer fits: its start, its end and its ID for `memory.read`. The user's last message always
@@ -270,14 +272,17 @@ the chat's ID, never the source's.
   `sessionChats.applyConfiguration` and `setModel`, which only the user's own choice calls, return
   that and change nothing until they are repeated with `stopWork`. `switchModel`, for triggers and
   agents, never asks.
-- If a reply reaches the limit between two steps, the source stops there. A new session gets the same
-  request with the latest tool calls and results, and finishes the same turn. On Claude the same
-  happens when a request is refused as too long. A source never compacts by itself: Cake turns that off in
-  Pi and in Claude Code.
-- The limit that applies is the Active context limit, or the model's window minus 50,000 tokens if
-  that is less. The free part holds one more step: Claude Code refuses a request within 23,000 tokens
-  of the window, and one large tool result adds up to 25,000. A window under 200,000 tokens gives up a
-  quarter instead. `activeContextLimit` computes it for the chat, the Context dialog and the settings.
+- Only what the model holds ends a reply early. If that limit is reached between two steps, the source
+  stops there. A new session gets the same request with what the agent wrote and its latest tool calls
+  and results, and finishes the same turn. On Claude the same happens when a request is refused as too
+  long. A source never compacts by itself: Cake turns that off in Pi and in Claude Code.
+- While the new session starts, the transcript keeps the rows of the old one, and it never shows the
+  repeated request.
+- `modelContextLimit` is the model's window minus 50,000 tokens. The free part holds one more step:
+  Claude Code refuses a request within 23,000 tokens of the window, and one large tool result adds up
+  to 25,000. A window under 200,000 tokens gives up a quarter instead. `activeContextLimit` is the
+  configured limit, or this one if it is less. The chat, the Context dialog and the settings use it
+  for the next message.
 - The transcript is read from the sources, newest first, page by page. If a source's file is gone,
   its saved dialogue is shown.
 

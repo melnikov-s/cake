@@ -25,12 +25,16 @@ export type SessionModel = Pick<
  */
 const roomForOneStep = (contextWindow: number) => Math.min(50_000, Math.ceil(contextWindow / 4));
 
-/** The configured limit, or less if the model holds less. */
+/** What the model holds. Only this ends a reply that still works. */
+export const modelContextLimit = (contextWindow: number | undefined) =>
+  contextWindow ? contextWindow - roomForOneStep(contextWindow) : Infinity;
+
+/**
+ * The configured limit, or less if the model holds less. It decides only between turns, so a reply
+ * that crosses the configured limit still ends in its session.
+ */
 export const activeContextLimit = (configured: number | undefined, contextWindow?: number) =>
-  Math.min(
-    configured ?? DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS,
-    contextWindow ? contextWindow - roomForOneStep(contextWindow) : Infinity,
-  );
+  Math.min(configured ?? DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS, modelContextLimit(contextWindow));
 
 /** Reasoning and speed do not matter here: they change neither the prompt nor its cache. */
 export const sameModel = (left: SessionModel, right: SessionModel) =>

@@ -483,9 +483,9 @@ const firstRun = Effect.gen(function* () {
   assert.match(lastUser(request()), /After the limit$/);
   step("limit between replies");
 
-  // The limit is reached in the middle of a reply. Another session finishes it.
+  // The model's limit is reached in the middle of a reply. Another session finishes it.
   const before = server.assistantRequests.length;
-  script.push({ reply: fixtureCakeCall("look", { command: "todos.list" }), tokens: 320_000 });
+  script.push({ reply: fixtureCakeCall("look", { command: "todos.list" }), tokens: 960_000 });
   say("Finished anyway.");
   const longTurn = yield* send(chat, "Do the big task");
   assert.equal(server.assistantRequests.length, before + 2);
@@ -1335,9 +1335,9 @@ const spoken = Effect.gen(function* () {
   assert.match(lastUser(request()), /Current subject: topic topic-\w+ "Holidays"/);
   step("answers to reports");
 
-  // The limit is reached while the agent runs a command. The next session cannot expand it.
+  // The model's limit is reached while the agent runs a command. The next session cannot expand it.
   const fills = (id: string) =>
-    script.push({ reply: fixtureCakeCall(id, { command: "todos.list" }), tokens: 320_000 });
+    script.push({ reply: fixtureCakeCall(id, { command: "todos.list" }), tokens: 960_000 });
   fills("released");
   say("Released.");
   yield* send(chat, "/skill:release today");
@@ -2377,13 +2377,13 @@ const carriesMessages = Effect.gen(function* () {
     }),
   );
 
-  // The limit is reached during a reply. That reply goes on, so it is not one of the earlier ones.
+  // The model's limit is reached during a reply. That reply goes on, so it is not one of the earlier ones.
   yield* check(
     "the limit during a reply",
     Effect.gen(function* () {
       script.push({
         reply: sayAndCall("I start with the first step.", "limit", { command: "todos.list" }),
-        tokens: 320_000,
+        tokens: 960_000,
       });
       say("Built.");
       yield* send(chat, "Do the big task");
@@ -3872,6 +3872,158 @@ const waitsBehindReports = Effect.fn("Test.waitsBehindReports")(function* (
   step("a background turn that fails");
 });
 
+/**
+ * Applies what the chat reports, as a window does. Notes every text matching `watched` that was on
+ * screen and then disappeared or got shorter, or that was there twice.
+ */
+const watchText = Effect.fn("Test.watchText")(function* (chat: CakeSessionHandle, watched: RegExp) {
+  let rows = new Map((yield* chat.snapshot()).parts.map((part) => [part.id, part]));
+  const problems: string[] = [];
+  const texts = () =>
+    words([...rows.values()].filter((part) => part.kind !== "text" || !part.queuedInput)).filter(
+      (text) => watched.test(text),
+    );
+  let before = texts();
+  const watching = yield* chat.updates.pipe(
+    Stream.runForEach((update) =>
+      Effect.sync(() => {
+        const event = update._tag === "Event" ? update.event : undefined;
+        const snapshot = update._tag === "Snapshot" ? update.snapshot : undefined;
+        const shown = event?.type === "snapshot-updated" ? event.snapshot : snapshot;
+        if (shown) rows = new Map(shown.parts.map((part) => [part.id, part]));
+        else if (event?.type === "part-updated") rows.set(event.part.id, event.part);
+        else if (event?.type === "part-removed") rows.delete(event.partId);
+        else return;
+        const now = texts();
+        for (const text of before)
+          if (!now.some((next) => next.startsWith(text))) problems.push(`gone: ${text}`);
+        if (new Set(now).size < now.length) problems.push(`twice: ${now.join(" | ")}`);
+        before = now;
+      }),
+    ),
+    Effect.forkChild({ startImmediately: true }),
+  );
+  return Effect.gen(function* () {
+    // The last updates can still be on their way.
+    yield* Effect.sleep("200 millis");
+    yield* Fiber.interrupt(watching);
+    assert.deepEqual(problems, []);
+    return texts();
+  });
+});
+
+/** The report of a subagent, which starts a turn that the user did not ask for. */
+const deliverReport = Effect.fn("Test.deliverReport")(function* (chat: CakeSessionHandle) {
+  yield* chat.submit({
+    turnId: crypto.randomUUID(),
+    text: "Worker report: all checks pass",
+    delivery: "prompt",
+    attachments: [],
+    markdown: false,
+    internal: { _tag: "SubagentCompletion", details: researchOrigin },
+  });
+  yield* idle;
+});
+
+/** On Pi the configured limit waits for the end of the reply, and the model's limit does not. */
+const piLimit = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const sessions = yield* CakeSessionRuntimes;
+  const sourceCount = Effect.map(sources, ({ length }) => length);
+  const look = (text: string, id: string, tokens: number) =>
+    script.push({ reply: sayAndCall(text, id, { command: "todos.list" }), tokens });
+  yield* send(chat, "Hello");
+
+  // The user's next message starts a new session, and so does a worker's report.
+  for (const [name, nextTurn] of [
+    ["message", send(chat, "After the limit")],
+    ["report", deliverReport(chat)],
+  ] as const) {
+    const before = yield* sourceCount;
+    const requests = server.assistantRequests.length;
+    look(`First look, then a ${name}.`, `${name}-1`, 310_000);
+    look(`Second look, then a ${name}.`, `${name}-2`, 500_000);
+    say(`Seen, then a ${name}.`, 600_000);
+    const ended = yield* watchText(chat, new RegExp(`(then|before) a ${name}`));
+    const turnId = yield* send(chat, `Look twice before a ${name}`);
+    assert.equal(server.assistantRequests.length, requests + 3);
+    assert.equal(yield* sourceCount, before);
+    assert.equal(yield* sessions.turnSettlement(target, turnId), "complete");
+    yield* nextTurn;
+    assert.equal(yield* sourceCount, before + 1);
+    assert.equal((yield* sources).at(-1)?.reason, "context-limit");
+    assert.doesNotMatch(JSON.stringify(request().messages.slice(1)), /Second look/);
+    // The new session shows the reply before it all the time, also while it starts.
+    assert.deepEqual(yield* ended, [
+      `user: Look twice before a ${name}`,
+      `assistant: First look, then a ${name}.`,
+      `assistant: Second look, then a ${name}.`,
+      `assistant: Seen, then a ${name}.`,
+    ]);
+  }
+  step("pi: a reply crosses the configured limit");
+
+  // Steering joins that reply once, and does not end it either.
+  const steeredIn = yield* sourceCount;
+  const go = join(project, "go");
+  script.push({
+    reply: fixtureToolCall("wait", "bash", {
+      command: `while [ ! -e ${go} ]; do sleep 0.05; done; echo waited`,
+    }),
+    tokens: 400_000,
+  });
+  look("I mind the tests.", "steered", 420_000);
+  say("Done with the tests.", 430_000);
+  const working = yield* chat.prompt("Do it slowly");
+  yield* until("the command", chat.snapshot(), ({ parts }) =>
+    parts.some((part) => part.kind === "tool" && part.state === "running"),
+  );
+  const steer = yield* chat.steer("Mind the tests");
+  yield* Effect.promise(() => writeFile(go, ""));
+  yield* idle;
+  assert.equal(yield* sourceCount, steeredIn);
+  for (const turnId of [working, steer])
+    assert.equal(yield* sessions.turnSettlement(target, turnId), "complete");
+  const steering = request().messages.filter(
+    ({ role, content }) => role === "user" && textOf(content).includes("Mind the tests"),
+  );
+  assert.equal(steering.length, 1);
+  assert.equal((yield* saved).filter(({ text }) => text === "Mind the tests").length, 1);
+  step("pi: steering over the configured limit");
+
+  // The model's limit moves the reply. What it said stays, and nothing is there twice.
+  yield* send(chat, "A new session");
+  const moving = yield* sourceCount;
+  const seen = yield* watchText(chat, /big task|big look|All of it|Too wide/);
+  look("A big look.", "big-1", 500_000);
+  look("Another big look.", "big-2", 960_000);
+  say("All of it is fine.");
+  const moved = crypto.randomUUID();
+  yield* chat.submit({
+    turnId: moved,
+    text: "Do the big task",
+    delivery: "prompt",
+    attachments: [{ kind: "annotation", annotations: [commentOn("the sidebar", "Too wide")] }],
+    markdown: false,
+  });
+  yield* idle;
+  assert.equal(yield* sourceCount, moving + 1);
+  assert.equal(yield* sessions.turnSettlement(target, moved), "complete");
+  assert.match(
+    lastUser(request()),
+    /You wrote: A big look\.[\s\S]*You wrote: Another big look\.[\s\S]*Do the big task/,
+  );
+  assert.deepEqual(yield* seen, [
+    "user: Do the big task",
+    "assistant: A big look.",
+    "assistant: Another big look.",
+    "assistant: All of it is fine.",
+  ]);
+  const comments = (yield* chat.snapshot()).parts.filter(({ kind }) => kind === "annotation");
+  assert.equal(comments.length, 1);
+  step("pi: a reply reaches the model's limit");
+});
+
 /** Only Cake starts the context over on Claude, between replies and during one. */
 const claudeLimit = Effect.gen(function* () {
   const chat = yield* acquireAvailable(chatId);
@@ -3921,14 +4073,76 @@ const claudeLimit = Effect.gen(function* () {
   /** Fills the session, so that the next message starts another. */
   const fill = (tokens: number) => send(chat, `Fill up to ${tokens} tokens`);
 
-  // The configured limit is reached during a reply. The session after it does what is left.
+  // A reply that crosses the configured limit ends in its session. The next turn starts another,
+  // whether the user or a worker's report starts it.
   fake.set({ window: million });
   yield* chat.applyConfiguration(choose(claude));
   yield* send(chat, "Hello");
-  assert.deepEqual(yield* work(4, 100_000), [0, 0, 0, 1]);
-  assert.match(given(), /Step 3 is done[\s\S]*Work in 4 steps of 100000 tokens/);
   assert.equal(yield* limit, 300_000);
-  step("claude: limit during a reply");
+  for (const [steps, next] of [
+    [5, send(chat, "After a long reply")],
+    [6, deliverReport(chat)],
+  ] as const) {
+    const before = (yield* sources).length;
+    assert.deepEqual(yield* work(steps, 100_000), Array(steps).fill(0));
+    assert.equal((yield* sources).length, before);
+    yield* next;
+    assert.equal((yield* sources).length, before + 1);
+    assert.equal((yield* sources).at(-1)?.reason, "context-limit");
+  }
+  step("claude: a reply crosses the configured limit");
+
+  // Steering joins that reply once, and does not end it either.
+  const steeredIn = (yield* sources).length;
+  fake.set({ window: million, waitsAt: 4 });
+  const crossing = yield* chat.prompt("Work in 7 steps of 100000 tokens");
+  yield* heard("the fourth step", "waiting", 1);
+  const joining = yield* chat.steer("Mind the limit");
+  fake.set({ window: million });
+  fake.signal("step", "go");
+  yield* idle;
+  fake.signal("step", "");
+  assert.equal((yield* sources).length, steeredIn);
+  for (const turnId of [crossing, joining]) assert.equal(yield* settlement(turnId), "complete");
+  const steerings = events("user").filter((event) =>
+    JSON.stringify(event).includes("Mind the limit"),
+  );
+  assert.equal(steerings.length, 1);
+  assert.equal((yield* saved).filter(({ text }) => text === "Mind the limit").length, 1);
+  yield* send(chat, "After the steering");
+  assert.equal((yield* sources).length, steeredIn + 1);
+  step("claude: steering over the configured limit");
+
+  // The model's limit is reached during a reply. The session after it does what is left.
+  assert.deepEqual(yield* work(4, 320_000), [0, 0, 0, 1]);
+  assert.match(given(), /Step 3 is done[\s\S]*Work in 4 steps of 320000 tokens/);
+  yield* fill(300_000);
+  step("claude: the model's limit during a reply");
+
+  // What the reply said stays on screen while the next session starts, and nothing is there twice.
+  // The same holds when Claude refuses a request as too long.
+  for (const [name, state, tokens] of [
+    ["between steps", { window: million }, 330_000],
+    ["refused", { window: million, uncounted: 300_000 }, 340_000],
+  ] as const) {
+    fake.set({ ...state, startsAfter: 700 });
+    yield* send(chat, `A new session, ${name}`);
+    const before = (yield* sources).length;
+    const task = `Work aloud in 4 steps of ${tokens} tokens`;
+    const seen = yield* watchText(chat, new RegExp(`^user: ${task}|Now I do step`));
+    const turnId = yield* chat.prompt(task);
+    yield* idleWithin(10);
+    assert.equal(yield* settlement(turnId), "complete");
+    assert.equal((yield* sources).length, before + 1);
+    assert.match(given(), /You wrote: Now I do step 1\.[\s\S]*You wrote: Now I do step 3\./);
+    assert.deepEqual(yield* seen, [
+      `user: ${task}`,
+      ...[1, 2, 3, 4].map((number) => `assistant: Now I do step ${number}.`),
+    ]);
+    yield* fill(300_000);
+  }
+  fake.set({ window: million });
+  step("claude: what a moving reply said");
 
   // An answer without another step ends the reply where it is. The next message moves on.
   yield* fill(300_000);
@@ -3974,7 +4188,7 @@ const claudeLimit = Effect.gen(function* () {
   yield* fill(160_000);
   fake.set({ window: 200_000, waitsAt: 3 });
   const steeredTurn = yield* chat.prompt("Work in 5 steps of 50000 tokens");
-  yield* heard("the third step", "waiting", 1);
+  yield* heard("the third step", "waiting", 2);
   const steeredSteps = events("step").length;
   const steer = yield* chat.steer("Mind the tests");
   fake.set({ window: 200_000 });
@@ -5304,6 +5518,8 @@ try {
     server.release();
     await backend(recallsAfterRestart);
     await backend(recallsNothingTwice);
+  } else if (process.env.CAKE_TEST_PART === "pi-limit") {
+    await backend(piLimit);
   } else if (process.env.CAKE_TEST_PART === "claude-limit") {
     await backend(claudeLimit);
     await backend(claudeLimitRestarted);

@@ -317,7 +317,7 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     category: "Cake Chat",
     label: "Active context limit",
     description:
-      "Global Cake Chat and Project Chat start a new context at this limit, or 50,000 tokens below the model window if that is less (a quarter below it for windows under 200,000). This also applies during a reply, which then continues in the new context.",
+      "Global Cake Chat and Project Chat start a new context for the next message once they reach this limit, or 50,000 tokens below the model window if that is less (a quarter below it for windows under 200,000). A reply that passes this limit still finishes in its context. Only the model's limit moves a running reply to a new one.",
     value: Schema.Literals(CAKE_CHAT_CONTEXT_LIMIT_CHOICES),
   }),
   setting({

@@ -2,7 +2,7 @@ import { Schema } from "effect";
 
 /** What the meter of a permanent chat needs besides the usage of its current session. */
 export const ChatContextStatus = Schema.Struct({
-  /** The Active context limit, or less if the model holds less. */
+  /** The Active context limit, or less if the model holds less. A running reply can pass it. */
   limitTokens: Schema.Int.check(Schema.isGreaterThan(0)),
   /** Absent before the first message, which starts a session. */
   current: Schema.optionalKey(

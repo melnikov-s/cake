@@ -7,6 +7,8 @@ import { join, resolve } from "node:path";
 import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
 
 const repository = resolve(import.meta.dirname, "../..");
+/** What the model holds, less the room that Cake keeps for one more step. */
+const contextWindow = 42_667;
 const limit = 32_000;
 const rounds = 10;
 /** One Cake Chat shell result keeps at most 16 KB. */
@@ -92,7 +94,7 @@ test("Cake Chat compacts partway through a reply, finishes it, and shortens resu
                 name: "Fixture",
                 reasoning: false,
                 input: ["text"],
-                contextWindow: 200_000,
+                contextWindow,
                 maxTokens: 4096,
                 cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
               },
@@ -115,7 +117,6 @@ test("Cake Chat compacts partway through a reply, finishes it, and shortens resu
       },
     ];
     state.data.defaultModelPresetId = presetId;
-    state.data.cakeChatPreferences = { instructions: "", contextLimitTokens: limit };
     await writeFile(applicationPath, JSON.stringify(state));
     app = await electron.launch({
       args: [repository],
