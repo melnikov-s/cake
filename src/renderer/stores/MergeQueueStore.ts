@@ -3,7 +3,7 @@ import type { MergeBatchStart, MergeQueue } from "../../contracts/worktrees/auto
 import type { MergeBatchCatalog } from "../models/MergeBatchCatalog";
 import type { MergeCheckLog } from "../models/MergeCheckLog";
 import type { WorktreeOperationCatalog } from "../models/WorktreeOperationCatalog";
-import { hasMergeQueue } from "../lib/merge-queue-status";
+import { hasMergeQueue, mergeQueueState } from "../lib/merge-queue-status";
 import type { AutoMergeStore } from "./AutoMergeStore";
 import type { Client } from "../client/Client";
 import { ClientContext } from "./context/ClientContext";
@@ -82,6 +82,38 @@ export class MergeQueueStore extends Store<{
 
   queue(projectPath: string): MergeQueue {
     return this.queueOf(projectPath) ?? emptyQueue;
+  }
+
+  /** What the queue does or waits for, with the time left until its next batch. */
+  state(projectPath: string, left: string | undefined) {
+    const queue = this.queue(projectPath);
+    return mergeQueueState(queue, {
+      start: this.batchStart(projectPath),
+      manager:
+        this.managerOf(projectPath) === undefined
+          ? undefined
+          : (queue.managers?.find((manager) => manager.projectPath === projectPath) ?? {}),
+      holdReasons: this.holdReasons(projectPath),
+      left,
+    });
+  }
+
+  holdReasons(projectPath: string) {
+    return [
+      ...new Set(
+        this.queue(projectPath).sessions.flatMap(
+          ({ sessionId }) => this.holdReason(projectPath, sessionId) ?? [],
+        ),
+      ),
+    ];
+  }
+
+  /** Why a session is held, by whoever decides for the queue or by its Project Chat. */
+  holdReason(projectPath: string, sessionId: string) {
+    const session = this.queue(projectPath).sessions.find((item) => item.sessionId === sessionId);
+    if (!session?.held) return undefined;
+    const { landingHolds } = this.props.operations;
+    return session.holdReason ?? landingHolds.find((hold) => hold.sessionId === sessionId)?.reason;
   }
 
   /** Projects on one repository share a queue. */

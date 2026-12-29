@@ -21,7 +21,11 @@ const MergeQueueDocument = Schema.Struct({
   batches: Schema.Array(MergeBatchRecord),
   /** Sessions whose finished work somebody keeps out of batches. */
   holds: Schema.Array(
-    Schema.Struct({ sessionId: Schema.String, by: Schema.Literals(["user", "agent"]) }),
+    Schema.Struct({
+      sessionId: Schema.String,
+      by: Schema.Literals(["user", "agent"]),
+      reason: Schema.optionalKey(Schema.String),
+    }),
   ),
   /** Sessions that were told to repair what stopped a queue. */
   repairs: Schema.Array(MergeQueueWorker),

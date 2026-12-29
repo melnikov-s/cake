@@ -103,6 +103,8 @@ export const MergeQueue = Schema.Struct({
       inBatch: Schema.Boolean,
       /** It keeps its place, and no batch takes it until it is released. */
       held: Schema.optionalKey(Schema.Literal(true)),
+      /** What whoever holds it in the queue wrote about that. A landing hold has its own reason. */
+      holdReason: Schema.optionalKey(Schema.String),
       /** Chosen for the batch that starts next. */
       chosen: Schema.optionalKey(Schema.Literal(true)),
     }),

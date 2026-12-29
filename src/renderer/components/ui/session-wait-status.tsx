@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { mergeQueueActivityLabels, useMinutesUntil } from "../../lib/merge-queue-status";
+import { mergeQueueActivityLabels, useTimeLeft } from "../../lib/merge-queue-status";
 import { sessionWaitLabel, type SessionWait } from "../../lib/session-wait";
 import { IconSizeProvider } from "./icon-size";
 import { MergeIcon } from "./icons";
@@ -19,14 +19,14 @@ export function SessionWaitStatus({
   children?: ReactNode;
 }) {
   const queued = wait.for === "merge-queue" ? wait : undefined;
-  const minutes = useMinutesUntil(queued?.startsAt);
+  const left = useTimeLeft(queued?.startsAt);
   const label = sessionWaitLabel(wait);
   const progress = queued?.activity
     ? mergeQueueActivityLabels[queued.activity].toLowerCase()
-    : minutes === undefined
-      ? undefined
-      : `${minutes} min`;
-  const fullProgress = minutes === undefined ? progress : `starts in ${minutes} min`;
+    : left === ""
+      ? "starting"
+      : left;
+  const fullProgress = left && !queued?.activity ? `starts in ${left}` : progress;
   return (
     <span className="flex h-[1lh] max-w-full shrink-0 flex-wrap gap-x-2 overflow-hidden text-xs tabular-nums">
       <span

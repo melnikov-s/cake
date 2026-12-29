@@ -1,12 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { useTranscriptScrollbar } from "../../hooks/use-transcript-scrollbar";
-import {
-  countOf,
-  mergeQueueProblem,
-  mergeQueueState,
-  useMinutesUntil,
-} from "../../lib/merge-queue-status";
+import { useTimeLeft } from "../../lib/merge-queue-status";
 import { cn } from "../../lib/utils";
 import { RootStore } from "../../stores/RootStore";
 import { ChatHeader, chatHeaderSpaceClassName, chatHeaderSurfaceClassName } from "../chat-header";
@@ -30,24 +25,12 @@ export const MergeQueueView = observer(function MergeQueueView({
   header?: ReactNode;
 }) {
   const store = useStore(RootStore).mergeQueueStore;
-  const queue = store.queue(projectPath);
-  const minutes = useMinutesUntil(queue.startsAt);
-  const start = store.batchStart(projectPath);
-  const { title } = mergeQueueState(queue, {
-    start,
-    managed: store.managerOf(projectPath) !== undefined,
-    minutes,
-  });
+  const left = useTimeLeft(store.queue(projectPath).startsAt);
+  const { title, facts, countsDown } = store.state(projectPath, left);
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   useTranscriptScrollbar(scroller);
-  const waiting = store.waiting(projectPath);
   const workers = store.workers(projectPath);
   const unfinished = store.unfinished(projectPath);
-  // Work goes on collecting behind a check, a stop or a problem.
-  const collected =
-    (queue.activity || mergeQueueProblem(queue)) && waiting.length > 0
-      ? `${countOf(waiting.length, "session")} waiting`
-      : undefined;
   return (
     // In a narrow pane the header keeps the insets of the content.
     <div className="relative h-full min-h-0 @max-[40rem]/session-pane:[&>[data-slot=chat-header]>div]:px-4 phone:[&>[data-slot=chat-header]>div]:px-3">
@@ -67,19 +50,22 @@ export const MergeQueueView = observer(function MergeQueueView({
             className="mx-auto grid w-full max-w-3xl gap-7 pt-4 pb-10"
           >
             <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-              <div className="min-w-0">
-                <h1 className="text-base font-semibold tracking-tight">
-                  <span role="status">{title}</span>
+              <div className="min-w-0 flex-1 basis-56">
+                <h1 className="text-base font-semibold tracking-tight tabular-nums">
+                  {/* Read out every second, a countdown would talk over everything else. */}
+                  <span role="status" aria-live={countsDown ? "off" : undefined}>
+                    {title}
+                  </span>
                 </h1>
-                {collected && (
-                  <MetaList className="text-xs text-muted-foreground" items={[collected]} />
+                {facts.length > 0 && (
+                  <MetaList className="text-xs text-muted-foreground" items={facts} />
                 )}
               </div>
               {store.hasQueue(projectPath) && <MergeBatchStartControl projectPath={projectPath} />}
             </header>
             <MergeQueueProblems projectPath={projectPath} />
             <MergeQueueRunningBatch projectPath={projectPath} />
-            <MergeQueueNextBatch projectPath={projectPath} minutes={minutes} />
+            <MergeQueueNextBatch projectPath={projectPath} />
             {workers.length > 0 && (
               <MergeQueueSection title="Working for the queue">
                 <ul>

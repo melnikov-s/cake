@@ -212,7 +212,12 @@ export class SessionMetadataStore extends Store<{
           stopped: `Merge queue stopped: ${problem}`,
         };
       if (member.inBatch) return { for: "merge-queue", activity: queue.activity };
-      if (member.held) return { for: "merge-queue", held: true };
+      if (member.held)
+        return {
+          for: "merge-queue",
+          held: true,
+          ...(member.holdReason === undefined ? null : { holdReason: member.holdReason }),
+        };
       const project = operations?.autoMergeProjects.find(
         (project) => project.projectPath === projectPath,
       );

@@ -1,5 +1,5 @@
 import { observer, useStore } from "r-state-tree/react";
-import { mergeQueueState, useMinutesUntil } from "../../lib/merge-queue-status";
+import { holdReasonsLabel, useTimeLeft } from "../../lib/merge-queue-status";
 import type { ConversationProjectGroup } from "../../stores/ConversationNavigatorStore";
 import { RootStore } from "../../stores/RootStore";
 import { ConversationNavigatorRow } from "../conversation-navigator-row";
@@ -18,26 +18,39 @@ export const MergeQueueNavigatorSection = observer(function MergeQueueNavigatorS
   containingProjectPath: string | undefined;
 }) {
   const { mergeQueueStore, navigationStore } = useStore(RootStore);
-  const queue = mergeQueueStore.queue(projectPath);
-  const minutes = useMinutesUntil(queue.startsAt);
-  const { title, short } = mergeQueueState(queue, {
-    start: mergeQueueStore.batchStart(projectPath),
-    managed: mergeQueueStore.managerOf(projectPath) !== undefined,
-    minutes,
-  });
+  const left = useTimeLeft(mergeQueueStore.queue(projectPath).startsAt);
+  const { title, short, facts, why } = mergeQueueStore.state(projectPath, left);
+  const hold = holdReasonsLabel(mergeQueueStore.holdReasons(projectPath));
   return (
     <section aria-label="Merge queue" className="mt-2">
       <NavItem
-        className="min-h-8 py-0 pr-2.5 pl-6.5 font-medium"
+        className="min-h-8 pr-2.5 pl-6.5 font-medium"
         active={mergeQueueStore.shownProject === projectPath}
-        actionProps={{ "aria-label": `Merge queue: ${title}` }}
+        actionProps={{
+          "aria-label": `Merge queue: ${title}`,
+          "aria-description":
+            [...new Set([...facts, why, hold])].filter(Boolean).join(", ") || undefined,
+        }}
         icon={
           <IconSizeProvider size="inline">
             <MergeIcon />
           </IconSizeProvider>
         }
         label="Merge queue"
-        trailing={short && <span className="font-normal tabular-nums">{short}</span>}
+        badge={
+          short && (
+            <span className="font-normal tabular-nums" title={hold}>
+              {short}
+            </span>
+          )
+        }
+        description={
+          why && (
+            <span className="block truncate tabular-nums" title={why}>
+              {why}
+            </span>
+          )
+        }
         onClick={() => void navigationStore.openMergeQueue(projectPath)}
       />
       {rows.map(({ node, depth, task }) => (

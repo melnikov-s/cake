@@ -323,8 +323,8 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
       user: {
         start: (...sessions: ReviewedSession[]) => decisions.startBatch(user, { sessions }),
         stop: decisions.stopBatch(user),
-        hold: (sessionIds: string[], held: boolean) =>
-          decisions.holdWork(user, { sessionIds, held }),
+        hold: (sessionIds: string[], held: boolean, reason?: string) =>
+          decisions.holdWork(user, { sessionIds, held, ...(reason ? { reason } : null) }),
         sendBack: (note: string, ...sessions: ReviewedSession[]) =>
           decisions.returnWork(user, { sessions, note }),
       },
@@ -348,8 +348,8 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
           start: (...sessions: ReviewedSession[]) => decisions.startBatch(decider, { sessions }),
           correct: (reviewed: ReviewedSession, note: string) =>
             decisions.returnWork(decider, { sessions: [reviewed], note }),
-          hold: (sessionIds: string[], held: boolean) =>
-            decisions.holdWork(decider, { sessionIds, held }),
+          hold: (sessionIds: string[], held: boolean, reason?: string) =>
+            decisions.holdWork(decider, { sessionIds, held, ...(reason ? { reason } : null) }),
           stop: decisions.stopBatch(decider),
           setBatchStart: (start: MergeBatchStart) => decisions.setBatchStart(decider, start),
           assignRepair: (repairing: string) => decisions.assignRepair(decider, repairing),
@@ -1591,6 +1591,8 @@ it("keeps the record of a merge that it could not take back, says so, and finish
       yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
       const queue = yield* cake.until((item) => item?.problem?.summary === "Unfinished merge");
       expect(queue?.problem?.detail).toContain("index.lock");
+      // The timer of the work ran out, but nothing starts before this is settled.
+      expect(queue?.startsAt).toBeUndefined();
       expect(project.subjects()).toEqual(["Base"]);
       project.during.before = undefined;
       rmSync(lock);
@@ -3016,6 +3018,51 @@ it("lets the user release what Project Chat holds and tells that chat, but refus
   );
   expect(project.prompts).toEqual([]);
   expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+}, 60_000);
+
+it("keeps the reason of a hold with it, also after a restart, until it is released", async () => {
+  const project = setup();
+  const chatId = projectChatSessionId(project.root);
+  const reason = "Waiting for the full check of main";
+  const session = { sessionId: "alpha", inBatch: false, held: true };
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const chat = cake.as(chatId);
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" }, { minutesAgo: 0 });
+      yield* chat.hold(["alpha"], true, "Waiting for a decision");
+      yield* chat.hold(["alpha"], true, reason);
+      // Holding it again without a reason does not take the reason away.
+      yield* chat.hold(["alpha"], true);
+      const queue = yield* cake.until((item) => item?.sessions[0]?.held === true);
+      expect(queue?.sessions).toEqual([{ ...session, holdReason: reason }]);
+      expect(queue?.startsAt).toBeUndefined();
+      expect((yield* chat.inspect).sessions[0]).toMatchObject({
+        status: "held",
+        reason: `Held in the merge queue: ${reason}`,
+      });
+    }),
+  );
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const chat = cake.as(chatId);
+      const held =
+        (value: boolean) => (item: { sessions: readonly { held?: true }[] } | undefined) =>
+          item?.sessions.length === 1 && (item.sessions[0]?.held === true) === value;
+      expect((yield* cake.until(held(true)))?.sessions).toEqual([
+        { ...session, holdReason: reason },
+      ]);
+      yield* chat.hold(["alpha"], false);
+      expect((yield* cake.until(held(false)))?.sessions).toEqual([
+        { sessionId: "alpha", inBatch: false },
+      ]);
+      yield* cake.user.hold(["alpha"], true);
+      expect(yield* why(chat.hold(["alpha"], true, reason))).toContain(
+        "only the user can give the reason",
+      );
+      expect((yield* cake.until(held(true)))?.sessions).toEqual([session]);
+    }),
+  );
+  expect(project.checks()).toEqual([]);
 }, 60_000);
 
 it("stops a batch on request, blames nobody, and merges the work in the next one", async () => {

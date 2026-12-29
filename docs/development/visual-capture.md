@@ -34,7 +34,7 @@ Needs attention and Recommended next, each with a short and a long title.
 where a session group with more than 40 sessions ends, with "Show more" above the resolved sessions.
 
 `merge-queue-view` shows the merge queue in the main pane and its row in the sidebar: `waiting`, `selected` (only
-the user starts batches), `checking`, `stopped`, `empty`, `landing-hold` with a session that Project Chat holds, and `settings` for its part of Project settings. It renders the
+the user starts batches), `checking`, `stopped`, `empty`, `landing-hold` with a session that Project Chat holds, `all-held` where all of them are held for a reason, and `settings` for its part of Project settings. It renders the
 real app over made-up backend updates, because no seeded backend holds a check or a repair still. At 620 px or less it is
 the phone layout.
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { MergeBatchStart, MergeQueue } from "../../contracts/worktrees/auto-merge";
 import type { MergeBatchRecord } from "../../contracts/worktrees/merge-queue-history";
 import type { Project } from "../models/Project";
+import { landingHoldLabel } from "./session-wait";
 
 export type MergeQueueActivity = NonNullable<MergeQueue["activity"]>;
 
@@ -37,19 +38,47 @@ export const mergeManagerProblem = (problem: string) =>
 export const mergeQueueProblem = (queue: MergeQueue) =>
   queue.stopped === "user" || queue.stopped === "agent" ? undefined : queue.problem;
 
-/** The state of a queue in a few words: `short` fits the sidebar beside its name. */
+export interface MergeQueueState {
+  readonly title: string;
+  /** Fits the sidebar beside the queue's name. */
+  readonly short: string;
+  /** What the title leaves out. */
+  readonly facts: readonly string[];
+  /** Why no batch starts by itself, or what a batch waits for. */
+  readonly why?: string;
+  /** The title changes with the time that is left. */
+  readonly countsDown?: true;
+}
+
+/** Work can be held for different reasons. */
+export const holdReasonsLabel = (reasons: readonly string[]) =>
+  reasons.length ? landingHoldLabel(reasons.join("; ")) : undefined;
+
+/** What a queue does, or what its next batch waits for. */
 export function mergeQueueState(
   queue: MergeQueue,
   {
     start,
-    managed,
-    minutes,
-  }: { start: MergeBatchStart; managed: boolean; minutes: number | undefined },
-) {
+    manager,
+    holdReasons,
+    left,
+  }: {
+    start: MergeBatchStart;
+    /** Who decides instead of the timer, and why that is not possible any more. */
+    manager: { readonly problem?: string } | undefined;
+    holdReasons: readonly string[];
+    /** From `useTimeLeft`. */
+    left: string | undefined;
+  },
+): MergeQueueState {
   const inBatch = queue.sessions.filter((session) => session.inBatch).length;
   const waiting = queue.sessions.filter((session) => !session.inBatch && !session.held).length;
   const held = queue.sessions.length - inBatch - waiting;
-  if (queue.stopping) return { title: "Stopping the check", short: "Stopping" };
+  const problem = mergeQueueProblem(queue);
+  const heldFacts = held ? [`${held} held`] : [];
+  const facts = [...(waiting ? [`${countOf(waiting, "session")} waiting`] : []), ...heldFacts];
+  const withHeld = (text: string) => [text, ...heldFacts].join(" · ");
+  if (queue.stopping) return { title: "Stopping the check", short: "Stopping", facts };
   if (queue.activity) {
     const activity = mergeQueueActivityLabels[queue.activity];
     return {
@@ -58,26 +87,60 @@ export function mergeQueueState(
           ? `Finding what fails in ${countOf(inBatch, "session")}`
           : `${activity} ${countOf(inBatch, "session")}`,
       short: `${activity} ${inBatch}`,
+      facts,
+      why: problem?.summary,
     };
   }
-  if (mergeQueueProblem(queue)) return { title: "Stopped", short: "Stopped" };
-  if (!waiting)
-    return held
-      ? { title: `${countOf(held, "session")} held`, short: `${held} held` }
-      : { title: "Nothing is waiting", short: "" };
-  if (minutes !== undefined)
+  // Work that joined after the stop has a timer, and its batch takes the stopped work along.
+  if (problem) {
+    const again =
+      left === undefined ? undefined : left ? `starts again in ${left}` : "starting again";
     return {
-      title: minutes ? `Next batch starts in ${minutes} min` : "Next batch is starting",
-      short: `${waiting} in ${minutes} min`,
+      title: again ? `Stopped, ${again}` : "Stopped",
+      short: withHeld("Stopped"),
+      facts,
+      why: again ? `${again[0]!.toUpperCase()}${again.slice(1)}` : problem.summary,
+      ...(left ? { countsDown: true } : null),
     };
-  const short = `${waiting} waiting`;
-  if (queue.stopped)
-    return { title: `Stopped by ${queue.stopped === "user" ? "you" : "an agent"}`, short };
+  }
+  if (!waiting) {
+    if (!held) return { title: "Nothing is waiting", short: "", facts };
+    const why = holdReasonsLabel(holdReasons) ?? "Waits for release";
+    return {
+      title: `${countOf(held, "session")} held`,
+      short: `${held} held`,
+      facts: [why],
+      why,
+    };
+  }
+  if (left !== undefined)
+    return {
+      title: left ? `Next batch starts in ${left}` : "Next batch is starting",
+      short: withHeld(left ? `${waiting} in ${left}` : `${waiting} starting`),
+      facts,
+      ...(left ? { countsDown: true } : null),
+    };
+  const short = withHeld(`${waiting} waiting`);
+  if (queue.stopped) {
+    const title = `Stopped by ${queue.stopped === "user" ? "you" : "an agent"}`;
+    return { title, short, facts, why: title };
+  }
   const sessions = countOf(waiting, "session waits", "sessions wait");
-  if (managed) return { title: `${sessions} for the merge manager`, short };
+  if (manager)
+    return {
+      title: `${sessions} for ${manager.problem ? "a new" : "the"} merge manager`,
+      short,
+      facts: heldFacts,
+      why: manager.problem ? "Merge manager is gone" : "Merge manager decides",
+    };
   return start === "manual"
-    ? { title: `${sessions} for you to start`, short }
-    : { title: sessions, short };
+    ? {
+        title: `${sessions} for you to start`,
+        short,
+        facts: heldFacts,
+        why: "Waits for you to start",
+      }
+    : { title: sessions, short, facts: heldFacts };
 }
 
 /** What came of a finished batch, for a list of them. */
@@ -103,16 +166,20 @@ export function mergeBatchOutcome({ sessions, problem }: MergeBatchRecord) {
   };
 }
 
-/** Minutes left, rounded up. It renders again only when that number changes. */
-export function useMinutesUntil(time: number | undefined) {
+/**
+ * The time left in minutes, and during the last one in seconds, so that it never looks frozen.
+ * Empty once it is over. It renders again only when the text changes.
+ */
+export function useTimeLeft(time: number | undefined) {
   const [, setTick] = useState(0);
   const left = time === undefined ? undefined : Math.max(0, time - Date.now());
+  const [step, unit] = left !== undefined && left <= 60_000 ? [1_000, "s"] : [60_000, "min"];
   useEffect(() => {
     if (!left) return;
-    const timer = window.setTimeout(() => setTick((tick) => tick + 1), left % 60_000 || 60_000);
+    const timer = window.setTimeout(() => setTick((tick) => tick + 1), left % step || step);
     return () => window.clearTimeout(timer);
   });
-  return left === undefined ? undefined : Math.ceil(left / 60_000);
+  return left === undefined ? undefined : left === 0 ? "" : `${Math.ceil(left / step)} ${unit}`;
 }
 
 /** The current time, once a second while something runs. */

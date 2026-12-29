@@ -141,11 +141,21 @@ export function createCakeMergeQueueOperations(
       guidance: [
         deciderOnly,
         "Held work keeps its place, and no batch takes it. A running batch goes on without it. Its session is not asked for anything; to have it changed, use worktrees.requestCorrection.",
+        "Give a short reason, one line of up to 200 characters. The user sees it as On hold: <reason> on the session and in the merge queue, also in the sidebar while everything is held. Nothing starts held work by itself, so release it as soon as the reason is over. Call again with held: true to change the reason; without one, the earlier reason stays. A release ignores it.",
         "A hold stays when the session declares newer readiness, until it is released. Only the user can release what the user holds. Only the user and Project Chat, with sessions.set-landing-hold, can release a landing hold of Project Chat.",
       ],
       inputSchema: HoldMergeWorkInput,
       outputSchema: Accepted,
-      examples: [{ input: { sessionIds: ["queued-session-id"], held: true } }],
+      examples: [
+        {
+          input: {
+            sessionIds: ["queued-session-id"],
+            held: true,
+            reason: "Waiting for the full check of main",
+          },
+        },
+        { input: { sessionIds: ["queued-session-id"], held: false } },
+      ],
       result: "Confirmation that all of them changed. If one cannot, none does.",
       execute: async (input) => {
         // SAFETY: CakeOperationRegistry parsed this input with HoldMergeWorkInput.

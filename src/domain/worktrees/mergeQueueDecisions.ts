@@ -352,7 +352,7 @@ const releaseLandingHold = Effect.fn("MergeQueue.releaseLandingHold")(function* 
  */
 export const holdWork = Effect.fn("MergeQueue.holdWork")(function* (
   decider: MergeQueueDecider,
-  { sessionIds, held }: HoldMergeWorkInput,
+  { sessionIds, held, reason }: HoldMergeWorkInput,
 ) {
   yield* authorize(decider);
   const storage = yield* MergeQueueStorage;
@@ -364,11 +364,13 @@ export const holdWork = Effect.fn("MergeQueue.holdWork")(function* (
     const request = yield* requestOf(decider, sessionId);
     if (!request || (held && !isQueued(request))) problems.push(`${sessionId}: not in the queue`);
     else if (
-      !held &&
+      (!held || reason !== undefined) &&
       decider.by !== "user" &&
       holds.some((hold) => hold.sessionId === sessionId && hold.by === "user")
     )
-      problems.push(`${sessionId}: the user holds it, so only the user can release it`);
+      problems.push(
+        `${sessionId}: the user holds it, so only the user can ${held ? "give the reason" : "release it"}`,
+      );
     else if (
       !held &&
       decider.by !== "user" &&
@@ -393,12 +395,13 @@ export const holdWork = Effect.fn("MergeQueue.holdWork")(function* (
           return !sessionIds.includes(sessionId) && state !== "landed" && state !== undefined;
         });
         const kept = held
-          ? sessionIds.map(
-              (sessionId) =>
-                document.holds.find(
-                  (hold) => hold.sessionId === sessionId && hold.by === "user",
-                ) ?? { sessionId, by: originOf(decider) },
-            )
+          ? sessionIds.map((sessionId) => {
+              const before = document.holds.find((hold) => hold.sessionId === sessionId);
+              const by = originOf(decider);
+              if (before && (before.by === "user" || before.by === by))
+                return reason === undefined ? before : { ...before, reason };
+              return { sessionId, by, ...(reason === undefined ? null : { reason }) };
+            })
           : [];
         return { ...document, holds: [...others, ...kept] };
       })
@@ -409,7 +412,10 @@ export const holdWork = Effect.fn("MergeQueue.holdWork")(function* (
   if (held) {
     const repository = yield* repositoryOf(decider.projectPath);
     for (const sessionId of sessionIds)
-      yield* history.leave(repository, sessionId, { outcome: "left", reason: "Held" });
+      yield* history.leave(repository, sessionId, {
+        outcome: "left",
+        reason: reason === undefined ? "Held" : `On hold: ${reason}`,
+      });
   }
 });
 

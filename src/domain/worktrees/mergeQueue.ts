@@ -143,8 +143,13 @@ export const standingOf = Effect.fn("MergeQueue.standingOf")(function* (
     };
   const state = yield* SubscriptionRef.get((yield* WorktreeLandingCoordinator).state);
   const { holds } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
-  if (holds.some((hold) => hold.sessionId === request.sessionId))
-    return { status: "held", reason: "Held in the merge queue", onPurpose: true };
+  const hold = holds.find((item) => item.sessionId === request.sessionId);
+  if (hold)
+    return {
+      status: "held",
+      reason: `Held in the merge queue${hold.reason ? `: ${hold.reason}` : ""}`,
+      onPurpose: true,
+    };
   const landingHold = landingHoldReason(document, request.sessionId);
   if (landingHold !== undefined)
     return { status: "held", reason: landingHeld(landingHold), onPurpose: true };
@@ -1519,19 +1524,21 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
       ],
       sessions: shown.map((item) => {
         const inBatch = active && batch?.running?.requestIds.has(operationIdOf(item)) === true;
+        const hold = holds.find((held) => held.sessionId === item.sessionId);
         return {
           sessionId: item.sessionId,
           inBatch,
-          ...(holds.some((hold) => hold.sessionId === item.sessionId) ||
-          landingHoldReason(document, item.sessionId) !== undefined
+          ...(hold || landingHoldReason(document, item.sessionId) !== undefined
             ? { held: true as const }
             : null),
+          ...(hold?.reason ? { holdReason: hold.reason } : null),
           ...(!inBatch && batch?.selected?.requestIds.has(operationIdOf(item))
             ? { chosen: true as const }
             : null),
         };
       }),
-      ...(startsAt === undefined ? null : { startsAt }),
+      // Nothing starts before an unfinished merge is settled.
+      ...(startsAt === undefined || unfinished ? null : { startsAt }),
       ...(managers.length ? { managers } : null),
       ...(active && batch?.running ? { activity: batch.running.activity } : null),
       ...(problem ? { problem } : null),

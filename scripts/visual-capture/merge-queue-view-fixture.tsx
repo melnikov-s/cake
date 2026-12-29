@@ -153,6 +153,16 @@ const scenes: Record<string, Scene> = {
   },
   settings: collecting,
   "landing-hold": { ...collecting, landingHold: "Waiting for the full check of main" },
+  "all-held": {
+    ...collecting,
+    queue: {
+      sessions: [...waiting("passkey", "usage", "scroll")].map((session) => ({
+        ...session,
+        held: true as const,
+        holdReason: "Waiting for the full check of main",
+      })),
+    },
+  },
   checking: {
     automatic: true,
     queue: {

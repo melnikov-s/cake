@@ -12,10 +12,8 @@ import { MergeQueueSession } from "./merge-queue-session";
 /** Finished work in the order it joined, and what the user can decide about it. */
 export const MergeQueueNextBatch = observer(function MergeQueueNextBatch({
   projectPath,
-  minutes,
 }: {
   projectPath: string;
-  minutes: number | undefined;
 }) {
   const root = useStore(RootStore);
   const store = root.mergeQueueStore;
@@ -42,13 +40,7 @@ export const MergeQueueNextBatch = observer(function MergeQueueNextBatch({
   return (
     <MergeQueueSection
       title="Next batch"
-      detail={
-        running && waiting.length > 0
-          ? "After this check"
-          : minutes !== undefined && mergeQueueProblem(queue)
-            ? `Starts in ${minutes} min`
-            : undefined
-      }
+      detail={running && waiting.length > 0 ? "After this check" : undefined}
       actions={
         waiting.length > 1 && (
           <label className="flex min-h-7 cursor-pointer items-center gap-2 text-xs text-muted-foreground phone:min-h-11">
@@ -73,7 +65,7 @@ export const MergeQueueNextBatch = observer(function MergeQueueNextBatch({
             {waiting.map(({ sessionId, held, chosen }) => {
               const title = root.sessionMetadataStore.sessionTitle(sessionId) ?? "Session";
               const request = store.request(sessionId);
-              const hold = root.sessionMetadataStore.landingHold(sessionId);
+              const hold = store.holdReason(projectPath, sessionId);
               return (
                 <MergeQueueSession
                   key={sessionId}

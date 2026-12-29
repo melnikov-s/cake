@@ -10,6 +10,7 @@ const headlines: Record<string, string | RegExp> = {
   empty: "Nothing is waiting",
   settings: /^Next batch starts in/,
   "landing-hold": /^Next batch starts in/,
+  "all-held": "3 sessions held",
 };
 
 /**

@@ -17,6 +17,7 @@ export type SessionWait =
       readonly startsAt?: number;
       /** It keeps its place, and no batch takes it until somebody releases it. */
       readonly held?: true;
+      readonly holdReason?: string;
       /** Why nothing merges now. It names the merge queue in full. */
       readonly stopped?: string;
     }
@@ -37,5 +38,6 @@ export function sessionWaitLabel(wait: SessionWait) {
   if (wait.for === "user") return "Waiting on you";
   if (wait.for === "project-chat") return landingHoldLabel(wait.reason);
   if (wait.stopped) return "Queue stopped";
+  if (wait.holdReason !== undefined) return landingHoldLabel(wait.holdReason);
   return wait.held ? "Held in queue" : "In merge queue";
 }

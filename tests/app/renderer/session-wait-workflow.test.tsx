@@ -233,9 +233,9 @@ it("follows the merge queue from its countdown to the merge", () => {
   view.showQueue({ sessions: waiting, startsAt: Date.now() + 90_000 });
   expect(view.status("worker")).toBe("In merge queue · 2 min");
   act(() => vi.advanceTimersByTime(30_000));
-  expect(view.status("worker")).toBe("In merge queue · 1 min");
+  expect(view.status("worker")).toBe("In merge queue · 60 s");
   act(() => vi.advanceTimersByTime(60_000));
-  expect(view.status("worker")).toBe("In merge queue · 0 min");
+  expect(view.status("worker")).toBe("In merge queue · starting");
 
   for (const [activity, label] of [
     ["combining", "combining"],
@@ -300,6 +300,10 @@ it("says that the merge queue stopped, and why", () => {
   expect(view.status("worker")).toBe("In merge queue");
   view.showQueue({ sessions: [{ sessionId: "worker", inBatch: false, held: true }], startsAt });
   expect(view.status("worker")).toBe("Held in queue");
+  const holdReason = "Waiting for the full check of main";
+  view.showQueue({ sessions: [{ sessionId: "worker", inBatch: false, held: true, holdReason }] });
+  expect(view.status("worker")).toBe(`On hold: ${holdReason}`);
+  expect(view.tooltip("worker")).toBe(`On hold: ${holdReason}`);
 });
 
 it("keeps rows in My Sessions, except when one asked the user", () => {

@@ -172,6 +172,8 @@ const queueRow = () => list().getByRole("button", { name: /^Merge queue: / });
 const main = () => within(screen.getByRole("main"));
 const view = () => within(main().getByRole("region", { name: "Merge queue" }));
 const part = (name: string) => within(view().getByRole("region", { name }));
+const facts = () => view().getByRole("banner").textContent;
+const rowText = () => queueRow().textContent;
 const headline = () => view().getByRole("heading", { level: 1 }).textContent;
 const record = (value: Partial<MergeBatchRecord>): MergeBatchRecord => ({
   id: "batch",
@@ -185,7 +187,10 @@ const record = (value: Partial<MergeBatchRecord>): MergeBatchRecord => ({
   ...value,
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 it("opens the queue in place of Project Chat, and leaves it for the chat or a session", async () => {
   using fixture = setup();
@@ -305,6 +310,84 @@ it("holds, releases and sends back what the user selected", async () => {
       note: "Keep the old name",
     },
   ]);
+});
+
+it("counts down to the next batch, in seconds at the end, beside what is held", async () => {
+  using fixture = setup();
+  await fixture.user.click(queueRow());
+  await fixture.user.click(view().getByRole("button", { name: "Automatically" }));
+  vi.useFakeTimers({ now: Date.now() });
+  const sessions = waiting("first", "second");
+  const startsAt = Date.now() + 12.5 * 60_000;
+  const pass = (seconds: number) => act(() => vi.advanceTimersByTime(seconds * 1_000));
+  fixture.show({ sessions, startsAt });
+  expect(headline()).toBe("Next batch starts in 13 min");
+  expect(rowText()).toBe("Merge queue2 in 13 min");
+
+  const held = { ...waiting("third")[0]!, held: true as const, holdReason: "Waiting for main" };
+  fixture.show({ sessions: [...sessions, held], startsAt });
+  expect(headline()).toBe("Next batch starts in 13 min");
+  expect(facts()).toContain("2 sessions waiting 1 held");
+  expect(rowText()).toBe("Merge queue2 in 13 min · 1 held");
+  expect(within(queueRow()).getByText(/1 held/).title).toBe("On hold: Waiting for main");
+  pass(30);
+  expect(rowText()).toBe("Merge queue2 in 12 min · 1 held");
+  pass(11 * 60);
+  expect(rowText()).toBe("Merge queue2 in 60 s · 1 held");
+  pass(1);
+  expect(rowText()).toBe("Merge queue2 in 59 s · 1 held");
+  expect(headline()).toBe("Next batch starts in 59 s");
+  // A screen reader does not read every second.
+  expect(view().getByRole("status").getAttribute("aria-live")).toBe("off");
+  pass(59);
+  expect(rowText()).toBe("Merge queue2 starting · 1 held");
+  expect(headline()).toBe("Next batch is starting");
+  expect(view().getByRole("status").getAttribute("aria-live")).toBeNull();
+});
+
+it("says what the queue waits for while no timer runs", async () => {
+  using fixture = setup();
+  await fixture.open();
+  const held = { ...waiting("third")[0]!, held: true as const };
+  fixture.show({ sessions: [held] });
+  expect(headline()).toBe("1 session held");
+  expect(facts()).toContain("Waits for release");
+  expect(rowText()).toBe("Merge queue1 heldWaits for release");
+
+  const reason = "Waiting for the full check of main";
+  const label = `On hold: ${reason}`;
+  fixture.show({ sessions: [{ ...held, holdReason: reason }] });
+  expect(rowText()).toBe(`Merge queue1 held${label}`);
+  expect(facts()).toContain(label);
+  expect(part("Next batch").getByText(label)).toBeTruthy();
+  expect(queueRow().getAttribute("aria-description")).toBe(label);
+  // Two sessions that wait for the same thing say it once, whoever holds them.
+  fixture.show({
+    sessions: [
+      { ...held, holdReason: reason },
+      { ...waiting("second")[0]!, held: true },
+    ],
+  });
+  fixture.holdLanding({ sessionId: "second", reason });
+  expect(rowText()).toBe(`Merge queue2 held${label}`);
+  fixture.holdLanding({ sessionId: "second", reason: "Waiting for a decision" });
+  expect(rowText()).toBe(`Merge queue2 held${label}; Waiting for a decision`);
+  fixture.holdLanding();
+
+  fixture.show({ sessions: [...waiting("first"), held] });
+  expect(headline()).toBe("1 session waits for you to start");
+  expect(facts()).toContain("1 held");
+  expect(rowText()).toBe("Merge queue1 waiting · 1 heldWaits for you to start");
+
+  fixture.saveProject({}, "planner");
+  expect(headline()).toBe("1 session waits for the merge manager");
+  expect(rowText()).toBe("Merge queue1 waiting · 1 heldMerge manager decides");
+  const problem = "it was resolved";
+  fixture.show({
+    sessions: waiting("first"),
+    managers: [{ projectPath: cake, sessionId: "planner", problem }],
+  });
+  expect(rowText()).toBe("Merge queue1 waitingMerge manager is gone");
 });
 
 it("replaces Auto-merge with one setting for when batches start", async () => {
@@ -437,6 +520,16 @@ it("says that the queue stopped, what failed, who repairs it, and starts again",
   await fixture.open();
   expect(headline()).toBe("Stopped");
   expect(queueRow().getAttribute("aria-label")).toBe("Merge queue: Stopped");
+  expect(rowText()).toBe("Merge queueStoppedCheck fails on main");
+  // The timer of work that joined later also starts the stopped work again.
+  fixture.show({
+    sessions: waiting("first", "second"),
+    problem,
+    stopped: "problem",
+    startsAt: Date.now() + 90_000,
+  });
+  expect(headline()).toBe("Stopped, starts again in 2 min");
+  expect(rowText()).toBe("Merge queueStoppedStarts again in 2 min");
   const problems = part("Problems");
   expect(problems.getByText("sidebar.test.ts > counts rows")).toBeTruthy();
   expect(problems.queryByText(/12 lines of output/)).toBeNull();
@@ -472,6 +565,7 @@ it("says that the queue stopped, what failed, who repairs it, and starts again",
     stopped: "user",
   });
   expect(headline()).toBe("Stopped by you");
+  expect(rowText()).toBe("Merge queue1 waitingStopped by you");
   expect(view().queryByRole("region", { name: "Problems" })).toBeNull();
 });
 

@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { LandingHoldReason } from "../project-sessions/session-reporting";
 import { MergeBatchStart, MergeQueue } from "./auto-merge";
 import { MergeBatchRecord } from "./merge-queue-history";
 import { MergeQueueWork } from "./merge-queue-work";
@@ -53,6 +54,8 @@ export const HoldMergeWorkInput = Schema.Struct({
   sessionIds: Schema.Array(SessionId).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
   /** False lets batches take the work again. */
   held: Schema.Boolean,
+  /** Why it is held. The user sees it wherever the hold is shown. */
+  reason: Schema.optionalKey(LandingHoldReason),
 });
 export interface HoldMergeWorkInput extends Schema.Schema.Type<typeof HoldMergeWorkInput> {}
 
