@@ -1,12 +1,14 @@
 import { Clock, DateTime, Duration, Effect, FileSystem, Layer, Option, Path } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { readLogTail, withoutSqliteWarning } from "./log-tail";
 import {
   WorktreeCommandError,
   WorktreeCommands,
   type WorktreeCommandRequest,
 } from "./WorktreeCommands";
 
-const TAIL_BYTES = 4_096;
+/** Far more than the message shows, because warnings that it leaves out can fill the end. */
+const TAIL_BYTES = 64 * 1_024;
 const MESSAGE_TAIL_CHARACTERS = 2_000;
 /** A shell reports a program that signal N ended as 128 + N. */
 const endedBySignal = (exitCode: number) => exitCode > 128 && exitCode <= 128 + 64;
@@ -61,27 +63,16 @@ export const makeWorktreeCommandsLive = (
       const path = yield* Path.Path;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
-      const tail = Effect.fn("WorktreeCommands.tail")(function* (logPath: string) {
-        return yield* Effect.scoped(
-          Effect.gen(function* () {
-            const file = yield* fileSystem.open(logPath, { flag: "r" });
-            const size = (yield* file.stat).size;
-            const limit = BigInt(TAIL_BYTES);
-            yield* file.seek(size > limit ? size - limit : 0n, "start");
-            const bytes = yield* file.readAlloc(TAIL_BYTES);
-            return Option.match(bytes, {
-              onNone: () => "",
-              onSome: (value) => new TextDecoder().decode(value),
-            });
-          }),
-        ).pipe(Effect.orElseSucceed(() => ""));
-      });
-
       const run = Effect.fn("WorktreeCommands.run")(function* (request: WorktreeCommandRequest) {
         const logPath = path.join(logDirectory, logFileName(request.logName));
         const fail = (reason: WorktreeCommandError["reason"], summary: string) =>
           Effect.gen(function* () {
-            const output = (yield* tail(logPath)).trim().slice(-MESSAGE_TAIL_CHARACTERS);
+            const output = yield* readLogTail(fileSystem, logPath, TAIL_BYTES).pipe(
+              Effect.map(({ text }) =>
+                withoutSqliteWarning(text).trim().slice(-MESSAGE_TAIL_CHARACTERS),
+              ),
+              Effect.orElseSucceed(() => ""),
+            );
             return yield* new WorktreeCommandError({
               label: request.label,
               reason,

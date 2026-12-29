@@ -20,3 +20,13 @@ export const readLogTail = Effect.fn("WorktreeLogs.tail")(function* (
     }),
   );
 });
+
+/**
+ * Node 24 prints this harmless warning in each process that loads node:sqlite. Only its exact two
+ * lines go, so that every other warning and error stays.
+ */
+export const withoutSqliteWarning = (output: string) =>
+  output.replace(
+    /\(node:\d+\) ExperimentalWarning: SQLite is an experimental feature and might change at any time\r?\n\(Use `node --trace-warnings \.\.\.` to show where the warning was created\)\r?\n/g,
+    "",
+  );

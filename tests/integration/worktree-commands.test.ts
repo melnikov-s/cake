@@ -112,6 +112,36 @@ describe("WorktreeCommands", { timeout: 20_000 }, () => {
     expect(await readFile(logPath, "utf8")).not.toContain("never");
   });
 
+  it.each([
+    { how: "fails", end: "exit 1", timeout: undefined, reason: "exit" },
+    { how: "times out", end: "sleep 30", timeout: "2 seconds", reason: "timeout" },
+  ] as const)(
+    "shows the useful last lines without Node's SQLite warnings when a check $how",
+    async ({ end, timeout, reason }) => {
+      const { run, directory, logPath } = await harness();
+      const sqliteWarnings = Array.from(
+        { length: 50 },
+        (_, index) =>
+          `(node:${index}) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n` +
+          "(Use `node --trace-warnings ...` to show where the warning was created)\n",
+      ).join("");
+      const useful = [
+        "Error: the real cause",
+        "(node:7) ExperimentalWarning: Another feature is an experimental feature and might change at any time",
+        "(Use `node --trace-warnings ...` to show where the warning was created)",
+        "(node:8) Warning: SQLite is slow",
+        "",
+      ].join("\n");
+      await writeFile(join(directory, "output"), useful + sqliteWarnings);
+      const result = await run({ label: "check", script: `cat output; ${end}`, timeout });
+      expect(result).toMatchObject({ _tag: "Failure", failure: { reason } });
+      if (result._tag !== "Failure") return;
+      expect(result.failure.message).toContain(useful);
+      expect(result.failure.message).not.toContain("ExperimentalWarning: SQLite");
+      expect(await readFile(logPath, "utf8")).toContain(useful + sqliteWarnings);
+    },
+  );
+
   it("drains large output into the log instead of stalling on a full pipe", async () => {
     const { run, logPath } = await harness();
     const result = await run({
