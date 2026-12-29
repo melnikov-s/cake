@@ -25,7 +25,18 @@ const page = `
 const styles = (root: Document, compute: typeof getComputedStyle) =>
   [...root.querySelectorAll("*")].map((element) => {
     const style = compute(element);
-    return [element.tagName, style.cssText, style.display, style.visibility, style.pointerEvents];
+    return {
+      tag: element.tagName,
+      display: style.display,
+      visibility: style.getPropertyValue("visibility"),
+      pointerEvents: style.pointerEvents,
+      color: style.color,
+      background: style.getPropertyValue("background-color"),
+      gap: style.gap,
+      unknown: style.getPropertyValue("--none"),
+      properties: Array.from(style),
+      text: style.cssText,
+    };
   });
 
 it("computes the same styles as jsdom, also after the page changed", () => {
@@ -44,6 +55,15 @@ it("computes the same styles as jsdom, also after the page changed", () => {
   change((root) => root.querySelector("ul")!.append(root.querySelector("b")!));
   change((root) => root.querySelector("style")!.remove());
   change((root) => root.querySelector("ul")!.setAttribute("style", "visibility: hidden"));
+});
+
+it("shows later changes in a style that was read before, as a browser does", () => {
+  document.body.innerHTML = `<div><span>text</span></div>`;
+  const style = getComputedStyle(document.querySelector("span")!);
+  expect([style.display, style.visibility]).toEqual(["", "visible"]);
+  document.querySelector("div")!.style.visibility = "hidden";
+  document.querySelector("span")!.style.display = "block";
+  expect([style.display, style.visibility]).toEqual(["block", "hidden"]);
 });
 
 it("follows a part of the page that is taken out, changed and put back", () => {

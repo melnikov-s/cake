@@ -1,6 +1,13 @@
-/** What jsdom keeps behind a document: its style cache and the matcher of its style rules. */
+import { createRequire } from "node:module";
+
+/** jsdom's own style rules. They keep what they find for an element until the page changes. */
+interface StyleRules {
+  propertiesWithResolvedValueImplemented: Record<string, unknown>;
+  getDeclarationForElement(element: object): CSSStyleDeclaration;
+  getResolvedValue(element: object, property: string): string;
+}
+/** The matcher that a document gets with its first computed style. */
 interface DocumentInternals {
-  _styleCache: object | null;
   _nwsapiDontThrow?: { match(selector: string, element: Element): boolean };
 }
 
@@ -31,32 +38,33 @@ export function quickTest(selector: string | undefined): Test {
 }
 
 /**
- * Makes `getComputedStyle` of jsdom fast with the same results. jsdom runs over a hundred
- * selectors on an element, and again after every change of the page, and builds a new style for
- * every call. Queries by role ask for the style of each element, which took a quarter of all time
- * in window tests. Here most selectors are answered from the tag, and an unchanged page keeps its
- * styles.
+ * Makes `getComputedStyle` of jsdom fast with the same values. For every call jsdom runs over a
+ * hundred selectors on the element and its parents, if the page has changed, and works out every
+ * color. Queries by role ask for the style of each element, which took a quarter of all time in
+ * window tests. Here most selectors are answered from the tag, and a value is worked out when it
+ * is read. As in a browser, a style shows later changes of the page too.
  */
 export function installFastComputedStyle() {
   // Testing Library asks jsdom's own window, Cake asks the global one. A worker keeps both for
   // all of its files.
   const view = document.defaultView as (Window & { cakeFastComputedStyle?: boolean }) | null;
-  if (!view || view.cakeFastComputedStyle) return;
-  view.cakeFastComputedStyle = true;
   const internals = Object.getOwnPropertySymbols(document).find(
     ({ description }) => description === "impl",
   );
-  if (!internals) return;
+  if (!view || !internals || view.cakeFastComputedStyle) return;
+  view.cakeFastComputedStyle = true;
   // SAFETY: jsdom keeps its implementation of a node under this symbol.
-  const implementation = Reflect.get(document, internals) as DocumentInternals;
+  const page = Reflect.get(document, internals) as DocumentInternals;
+  // SAFETY: the interface has what jsdom's `getComputedStyle` itself uses of this module.
+  const rules = createRequire(import.meta.url)(
+    "jsdom/lib/jsdom/living/helpers/style-rules.js",
+  ) as StyleRules;
   const { getComputedStyle } = view;
-  const tests = new Map<string, Test>();
-  /** Per state of the page, because jsdom replaces its own cache when the page changes. */
-  const styles = new WeakMap<object, WeakMap<Element, CSSStyleDeclaration>>();
-  let matcher: DocumentInternals["_nwsapiDontThrow"];
 
+  const tests = new Map<string, Test>();
+  let matcher: DocumentInternals["_nwsapiDontThrow"];
   const answerQuickly = () => {
-    matcher = implementation._nwsapiDontThrow;
+    matcher = page._nwsapiDontThrow;
     if (!matcher) return;
     const { match } = matcher;
     matcher.match = (selector, element) => {
@@ -66,20 +74,47 @@ export function installFastComputedStyle() {
     };
   };
 
+  /** Colors take jsdom's whole way, as does anything about the style as a whole. */
+  const colors = new Set(
+    Object.keys(rules.propertiesWithResolvedValueImplemented).filter((name) => /color/.test(name)),
+  );
+  const inherited = new Map([
+    ["visibility", "visibility"],
+    ["pointer-events", "pointer-events"],
+    ["pointerEvents", "pointer-events"],
+  ]);
+  const styleOf = (element: Element) => {
+    // SAFETY: as for the document above.
+    const implementation = Reflect.get(element, internals) as object;
+    const own = () => rules.getDeclarationForElement(implementation);
+    const whole = () => getComputedStyle.call(view, element);
+    const valueOf = (name: string) =>
+      inherited.has(name)
+        ? rules.getResolvedValue(implementation, name)
+        : (colors.has(name) ? whole() : own()).getPropertyValue(name);
+    return new Proxy(own(), {
+      get(_, key) {
+        if (key === "getPropertyValue") return valueOf;
+        const name = typeof key === "string" && inherited.get(key);
+        if (name) return valueOf(name);
+        const style =
+          typeof key === "symbol" || /^\d+$|^cssText$|^length$|^item$|color/i.test(key)
+            ? whole()
+            : own();
+        const value: unknown = Reflect.get(style, key);
+        return typeof value === "function" ? value.bind(style) : value;
+      },
+    });
+  };
+  const styles = new WeakMap<Element, CSSStyleDeclaration>();
+
   const fastComputedStyle: typeof getComputedStyle = (element, pseudo) => {
     // jsdom notices no changes outside the page.
     if (pseudo || element.ownerDocument !== document || !element.isConnected)
       return getComputedStyle.call(view, element, pseudo);
-    if (matcher !== implementation._nwsapiDontThrow) answerQuickly();
-    const known = implementation._styleCache && styles.get(implementation._styleCache);
-    const saved = known?.get(element);
-    if (saved) return saved;
-    const style = getComputedStyle.call(view, element);
-    const cache = implementation._styleCache;
-    if (cache) {
-      if (!styles.has(cache)) styles.set(cache, new WeakMap());
-      styles.get(cache)!.set(element, style);
-    }
+    if (!matcher || matcher !== page._nwsapiDontThrow) answerQuickly();
+    let style = styles.get(element);
+    if (!style) styles.set(element, (style = styleOf(element)));
     return style;
   };
   view.getComputedStyle = fastComputedStyle;
