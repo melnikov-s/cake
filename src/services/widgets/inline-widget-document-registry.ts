@@ -1,6 +1,7 @@
 import type { CompiledInlineWidgetDocument } from "./inline-widget-service";
 import { inlineWidgetErrorScript } from "./inline-widget-errors";
 import { widgetFrameDocument } from "./inline-widget-frame-document";
+import { withInlineWidgetLayout } from "./inline-widget-layout";
 import { withInlineWidgetLinks } from "./inline-widget-links";
 import { withInlineWidgetScrollInput } from "./inline-widget-scroll-input";
 
@@ -11,7 +12,9 @@ export const inlineWidgetScheme = "cake-widget";
 const documents = new Map<string, CompiledInlineWidgetDocument>();
 
 const withHostScripts = (document: string, token: string) =>
-  withInlineWidgetScrollInput(withInlineWidgetLinks(document, token), token);
+  withInlineWidgetLayout(
+    withInlineWidgetScrollInput(withInlineWidgetLinks(document, token), token),
+  );
 
 export function publishInlineWidget(compiled: CompiledInlineWidgetDocument) {
   documents.set(compiled.token, {

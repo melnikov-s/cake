@@ -30,6 +30,12 @@ A build that takes longer than 4 minutes returns `status:"building"` with a hand
 
 Refused choices start nothing and say why: the integration is off, doesn't offer the model, or the model can't see images. Antigravity can't build, because its agent keeps its own tools; an installed integration can if it declares `onlyHostTools`. Report it; never choose another model yourself. The artifact shows "Built with <model> (<integration>)", and `models.token-usage` counts the work as a subagent's.
 
+## Space at the edges
+
+In its own window, in full screen and in a Workspace tab, Cake pads a widget's page by 16px. In a chat there is no padding. Keep it for text and forms.
+A drawing board, map or editor that fills its space sets `body { padding: 0 }` in its own CSS and gives its outermost element `height:100%`. In React, render `<style>{"body { padding: 0 }"}</style>`. Text and controls beside the board then need their own space.
+Cake keeps the frame clear of rounded corners and system bars. Boards from the Excalidraw skill already reach the edges, including older saved ones. An older Excalidraw board with its own headings, text or fields beside the drawing keeps the padding until its source sets the rule.
+
 ## Saved JSON state
 
 HTML uses `globalThis.cakeArtifact.read()`, `getSnapshot()`, `subscribe(listener)`, `replace(value,expectedVersion)`. Await hydration/read before mounting an editor or saving. Version zero uses seed; saved null is real data. Save against the observed version, reread conflicts, never blindly retry.

@@ -674,7 +674,7 @@ function ExcalidrawEditor({ library }: { library: ExcalidrawLibrary }) {
   return (
     <main style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 360 }}>
       {/* The host pads widget pages; a canvas should reach the edges of its frame. */}
-      <style>{"html[data-sizing] body { padding: 0 }"}</style>
+      <style>{"body { padding: 0 }"}</style>
       <div style={{ flex: 1, minHeight: 0, width: "100%" }}>
         <Excalidraw
           initialData={{

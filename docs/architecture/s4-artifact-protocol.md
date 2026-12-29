@@ -665,7 +665,11 @@ creation-time colors, override host tokens or independently follow OS media quer
 Cake prototypes use those live variables inside their frames too; another app's
 intentional palette is not automatically recolored. See [agent guidance](../agent/artifacts.md#live-widget-theme).
 Changing themes does not change `src` or reset interaction state. Inline presentation
-removes outer padding/background; the artifact library retains its framing. Content
+removes outer padding/background; the artifact library retains its framing. Elsewhere the
+page has 16px of padding, which a widget that fills its space removes with
+`body { padding: 0 }`. Saved Excalidraw boards from before Cake's template did that get
+the same from `inline-widget-layout.ts` when their document is published, if the widget
+has no text or fields of its own beside the board. Content
 height reports track both expansion and shrinkage (not the iframe viewport minimum),
 including responsive reflow, and the host bounds them to 120–1200 CSS pixels. Generated
 pages must not use viewport-dependent root heights. Review hosts without app tokens
