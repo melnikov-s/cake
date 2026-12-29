@@ -886,6 +886,8 @@ export type IntegrationEvent =
       readonly type: "own-turn-ended";
       readonly outcome: "failed" | "aborted";
       readonly message?: string;
+      /** As on `settled`: a used-up limit of the plan ended the turn. */
+      readonly refusedByPlan?: true;
     }
   /**
    * The provider said whether a limit of the user's plan is used up, in its answer to one of the

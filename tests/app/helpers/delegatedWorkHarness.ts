@@ -1,6 +1,6 @@
 import type { LandingHold } from "../../../src/contracts/project-sessions/session-reporting";
 import type { WorktreeRecord } from "../../../src/contracts/worktrees/managed-worktree-data";
-import { Context, Effect, Layer, Stream } from "effect";
+import { Clock, Context, Effect, Layer, Stream } from "effect";
 import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vitest";
 import { isCakeChatSessionId } from "../../../src/contracts/cake-chats/cake-chat-identity";
@@ -11,6 +11,11 @@ import type {
   ProjectTodoUpdate,
 } from "../../../src/contracts/projects/project-todos";
 import type { ScheduledMessage } from "../../../src/contracts/scheduled-messages/scheduled-message-data";
+import {
+  codexPlan,
+  codexReport,
+  codexTurnReport,
+} from "../../../src/contracts/triggers/plan-limits";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import * as sessionChats from "../../../src/domain/conversations/sessionChats";
 import { createPrompted } from "../../../src/domain/project-sessions/projectSessionCreation";
@@ -26,6 +31,7 @@ import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChat
 import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { IntegrationRegistry } from "../../../src/services/integrations/IntegrationRegistry";
 import { makeCakeSessionRuntimesLayer } from "../../../src/services/pi/CakeSessionRuntimes";
+import { PlanLimits } from "../../../src/services/plan-limits/PlanLimits";
 import { ScheduledMessages } from "../../../src/services/scheduled-messages/ScheduledMessages";
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
 import {
@@ -81,8 +87,10 @@ export const makeDisk = (): Disk => ({
  * and the workers that drive them. Only the agents behind the sessions are faked.
  */
 export const start = Effect.fn("DelegatedWork.start")(function* (disk: Disk) {
-  /** Ends the running turn of a session with its answer. */
-  const running = new Map<string, (text: string) => void>();
+  /** Ends the running turn of a session with its answer, or with the provider's error. */
+  const running = new Map<string, (end: string | { readonly error: string }) => void>();
+  const clock = yield* Clock.Clock;
+  const now = () => clock.currentTimeMillisUnsafe();
   const background = new Set<string>();
   const questions = new Set<string>();
   const inputs: { sessionId: string; text: string; internal: InternalInput | undefined }[] = [];
@@ -103,7 +111,7 @@ export const start = Effect.fn("DelegatedWork.start")(function* (disk: Disk) {
     const history = disk.histories.get(sessionId) ?? [];
     disk.histories.set(sessionId, history);
     const id = `${role}-${history.length}`;
-    history.push({ id, role, text });
+    history.push({ id, role, text, timestamp: now() });
     return id;
   };
   const sessions = makeCakeSessionRuntimesLayer({
@@ -140,10 +148,23 @@ export const start = Effect.fn("DelegatedWork.start")(function* (disk: Disk) {
           if (turnId) disk.read.add(turnId);
           say(sessionId, "user", text);
           setup.onInitialTranscriptPersisted?.();
-          const turn = Promise.withResolvers<string>();
+          const turn = Promise.withResolvers<string | { readonly error: string }>();
           running.set(sessionId, turn.resolve);
           stream(true);
           const answer = await turn.promise;
+          if (typeof answer !== "string") {
+            const result = { stopReason: "error", text: "", errorMessage: answer.error } as const;
+            const reports = [
+              codexReport({ ...result, provider: codexPlan.id, model: "gpt" }, now()),
+              turnId && codexTurnReport(turnId, result, now(), sessionId),
+            ];
+            for (const report of reports)
+              if (report) Context.get(context, PlanLimits).report(report);
+            if (turnId) setup.onTurnResult?.(turnId, result);
+            running.delete(sessionId);
+            stream(false);
+            return;
+          }
           const entryId = say(sessionId, "assistant", answer);
           const requester = isCakeChatSessionId(sessionId) ? undefined : chatId;
           if (turnId)
@@ -307,6 +328,13 @@ export const start = Effect.fn("DelegatedWork.start")(function* (disk: Disk) {
     end(text);
     yield* pass(3);
   });
+  /** The provider refuses to go on with the running turn. */
+  const fail = Effect.fn("DelegatedWork.fail")(function* (sessionId: string, error: string) {
+    const end = running.get(sessionId);
+    if (!end) throw new Error(`${sessionId} has no running turn`);
+    end({ error });
+    yield* pass(3);
+  });
   const launch = Effect.fn("DelegatedWork.launch")(function* (
     settings: {
       readonly by?: string;
@@ -411,6 +439,7 @@ export const start = Effect.fn("DelegatedWork.start")(function* (disk: Disk) {
     say,
     pass,
     answer,
+    fail,
     ask,
     launch,
     handled,

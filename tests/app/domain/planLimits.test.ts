@@ -3,6 +3,7 @@ import {
   applyPlanReport,
   codexReport,
   planAvailability,
+  sessionRefusal,
   codexTurnReport,
   turnRefused,
   type PlanOutage,
@@ -110,6 +111,29 @@ it("remembers which turns were refused, also past the next limit", () => {
   );
   expect(turnRefused(outage, "a")).toBe(true);
   expect(turnRefused(outage, "b")).toBe(false);
+});
+
+it("remembers the last refusal of each session, with the reset that applied to it", () => {
+  const ended = (sessionId: string, modelId?: string): PlanReport => ({
+    planId: "claude",
+    refusedSession: { sessionId, ...(modelId ? { modelId } : null) },
+  });
+  const outage = after(
+    [0, refusal("five_hour", hour)],
+    [0, refusal("seven_day_opus", 50 * hour, "opus")],
+    [1, ended("a", "claude-sonnet-5")],
+    [2, ended("b", "claude-opus-5-6")],
+    [2 * hour, answer("claude-sonnet-5")],
+    [60 * hour, answer()],
+    [61 * hour, refusal("five_hour", 63 * hour)],
+    [61 * hour, ended("b")],
+  );
+  const refused = (sessionId: string) => sessionRefusal(outage ? [outage] : [], sessionId);
+  expect(refused("a")).toMatchObject({ planId: "claude", at: at(1), resetsAt: at(hour) });
+  expect(refused("b")).toMatchObject({ at: at(61 * hour), resetsAt: at(63 * hour) });
+  expect(outage?.refusedSessions).toHaveLength(2);
+  expect(outage?.refusedTurnIds).toBeUndefined();
+  expect(refused("c")).toBeUndefined();
 });
 
 it("tells a refused ChatGPT turn from one that another error ended or a retry saved", () => {

@@ -31,7 +31,7 @@ export const findPlan = (all: readonly Plan[], name: string) => {
   );
 };
 
-const planNamed = Effect.fn("Triggers.planNamed")(function* (id: string) {
+export const planNamed = Effect.fn("Triggers.planNamed")(function* (id: string) {
   if (id === codexPlan.id) return codexPlan;
   const integration = yield* (yield* IntegrationRegistry).get(id).pipe(Effect.option);
   return { id, name: Option.isSome(integration) ? integration.value.name : id } satisfies Plan;

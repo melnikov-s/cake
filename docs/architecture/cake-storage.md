@@ -768,7 +768,9 @@ was sent before: its end was planned, so it leaves no notice. Canceling leaves n
 
 `state/plan-limits.json` has one entry for each plan that ran out: the limits reached and
 their reset times, as the provider gave them, and the IDs of the last 200 turns that the limit
-ended, so that only a refused message goes out again. It has no usage history. A plan is back when
+ended, so that only a refused message goes out again. `refusedSessions` has the last refusal of
+each of the last 200 sessions, with its time, model and reset, so that the owner of a delegated
+session hears why it stopped. It has no usage history. A plan is back when
 all its limits have reset, or when it answers.
 
 A human Side Chat merge waits for both chats to finish their accepted work. After

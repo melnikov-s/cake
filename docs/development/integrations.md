@@ -342,7 +342,7 @@ Messages and automations can wait until a plan runs out or is back. Cake learns 
 
 The reset time comes with the limit. `PlanLimits` in `src/services/plan-limits/PlanLimits.ts` keeps it across restarts. Several limits can be used up at once, and the plan is back when all of them have reset. If the provider still refuses after that, Cake sends the due message again after 2, 5 and 15 minutes, and the list says so. After that it waits until the plan answers any request.
 
-An integration takes part by setting `reportsPlanLimits` and sending a `plan-limit` event from its session. When the limit ends a turn, its `settled` event also has `refusedByPlan: true`, because other chats can be refused at the same time. Cake sends a scheduled message again only if its own turn was refused. Antigravity doesn't, so its plan can't be chosen.
+An integration takes part by setting `reportsPlanLimits` and sending a `plan-limit` event from its session. When the limit ends a turn, its `settled` event also has `refusedByPlan: true`, because other chats can be refused at the same time. `own-turn-ended` has it too, for a turn that the agent took by itself. The chat that delegated the session is then told that the limit stopped it. Cake sends a scheduled message again only if its own turn was refused. Antigravity doesn't, so its plan can't be chosen.
 
 ### Codex
 

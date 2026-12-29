@@ -6,9 +6,15 @@ import { afterEach, expect, vi } from "vitest";
 import type { CakeIntegration } from "../../../../src/integration-sdk";
 import claude from "../../../../src/services/integrations/builtin/claude/adapter";
 import { SessionRuntimeError } from "../../../../src/services/integrations/CakeSessionRuntimes";
+import { PlanLimits } from "../../../../src/services/plan-limits/PlanLimits";
 import type { FakeClaudeState } from "../../../fixtures/fake-claude";
 import { installFakeClaude } from "../../../helpers/fakeClaude";
-import { inBackend, openIntegrationSession, temporaryRoot } from "../../helpers/integrationSession";
+import {
+  inBackend,
+  openIntegrationSession,
+  sessionId,
+  temporaryRoot,
+} from "../../helpers/integrationSession";
 
 // A delegated task whose turn is over, but not the work that it left in the background.
 
@@ -116,6 +122,25 @@ it.live(
         yield* shows("Echo: Hello");
       }),
     ),
+);
+
+it.live("tells that the plan's limit ended the turn that Claude took by itself", () =>
+  delegated(({ fake, leave, settled }) =>
+    Effect.gen(function* () {
+      const limits = yield* PlanLimits;
+      const turnId = yield* leave(...leaving);
+      const reset = Math.floor(Date.now() / 1_000) + 3_600;
+      fake.set({ planLimit: { resetsAt: reset } });
+      fake.signal("tests", "completed");
+      fake.signal("tests-answer", "now");
+      yield* ends(settled, 1);
+      expect(settled).toMatchObject([{ turnId, outcome: "failed" }]);
+      expect(limits.sessionRefusal(sessionId)).toMatchObject({
+        planId: "cake.claude",
+        resetsAt: new Date(reset * 1_000).toISOString(),
+      });
+    }),
+  ),
 );
 
 it.live("ends every task that waited, also if the end of one can't be saved", () =>

@@ -32,6 +32,7 @@ import {
   CakeSessionRuntimes,
   type LiveSession,
 } from "../../services/integrations/CakeSessionRuntimes";
+import { PlanLimits } from "../../services/plan-limits/PlanLimits";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { ScheduledMessages } from "../../services/scheduled-messages/ScheduledMessages";
 import { ApplicationState } from "../../services/storage/ApplicationState";
@@ -50,6 +51,7 @@ import { archiveLocation, findLocation } from "../project-sessions/projectSessio
 import { resolutionNamespace } from "../project-sessions/projectSessionResolution";
 import { runningWorkChanges, workerActive, workingSessions } from "../projects/projectActivity";
 import * as todos from "../projects/projectTodos";
+import { planNamed } from "../triggers/plans";
 import { watchedSessions } from "../triggers/sessionFacts";
 import { landingPending } from "../worktrees/sessionLandings";
 
@@ -276,6 +278,35 @@ function nextStep(delegation: Delegation, facts: Facts): string | undefined {
 const describeLast = ({ text }: LastMessage) =>
   text === undefined ? "It has not answered yet." : `Its last message: ${excerpt(text)}`;
 
+/**
+ * Set if the plan's usage limit ended the session's last turn. The owner can read this minutes
+ * later, so it gets a time and not a trigger: a trigger set after the reset waits for the next one.
+ */
+const planLimitStop = Effect.fn("DelegatedStalls.planLimitStop")(function* (
+  sessionId: string,
+  { newestAt }: LastMessage,
+) {
+  const limits = yield* PlanLimits;
+  const refusal = limits.sessionRefusal(sessionId);
+  // A later message means that the session went on, and stopped for another reason.
+  if (!refusal || !newestAt || Date.parse(newestAt) > Date.parse(refusal.at)) return undefined;
+  const { planId, modelId, resetsAt } = refusal;
+  const now = yield* Clock.currentTimeMillis;
+  const availability = limits.availability(planId, now, modelId);
+  const { name } = yield* planNamed(planId);
+  const reason = `the usage limit of its plan (${name}) was reached and ended its turn.`;
+  if (!availability.out) {
+    const reset = resetsAt && Date.parse(resetsAt) <= now ? ` since ${resetsAt}` : "";
+    return `${reason} The plan is available again${reset}. Continue the session now with sessions.send.`;
+  }
+  const { until, refused } = availability;
+  const schedule = (time: string) =>
+    `sessions.schedule {sessionId: "${sessionId}", text: "Continue.", ${time}}`;
+  return until === undefined || refused
+    ? `${reason} The plan is still used up, and its reset time is unknown. Schedule a message to the session with ${schedule("delaySeconds: 60")}. Cake holds it until the plan is back.`
+    : `${reason} The limit resets by ${until}. Schedule a message to the session for then with ${schedule(`sendAt: "${until}"`)}. If that time has passed, continue it now with sessions.send.`;
+});
+
 /** One line of the owner's next batch. The inbox entry with the same ID makes it the only one. */
 const wake = Effect.fn("DelegatedStalls.wake")(function* (
   { sessionId, chatId, spawn, todo }: Delegation,
@@ -297,6 +328,7 @@ const wake = Effect.fn("DelegatedStalls.wake")(function* (
     : undefined;
   const issue = status?.recoveryIssue ?? saved?.issue;
   const hold = landingHoldReason(document, sessionId);
+  const limit = yield* planLimitStop(sessionId, last);
   const outcome = issue
     ? "blocked"
     : (currentSessionOutcome(
@@ -330,9 +362,11 @@ const wake = Effect.fn("DelegatedStalls.wake")(function* (
       ...result,
       status: outcome,
       summary: `${
-        hold === undefined
-          ? "Idle with no next step: no report, reply, landing or message is pending. Give it one, resolve it, or put its to-do in Needs attention."
-          : `You still hold its landing (${hold}), and nothing is pending that brings you back to it. If that is over, release it with sessions.set-landing-hold {sessionId, reason: null}. Otherwise schedule a message to yourself for when to look again.`
+        hold !== undefined
+          ? `${limit ? `Idle: ${limit} ` : ""}You still hold its landing (${hold}), and nothing is pending that brings you back to it. If that is over, release it with sessions.set-landing-hold {sessionId, reason: null}. Otherwise schedule a message to yourself for when to look again.`
+          : limit
+            ? `Idle with no next step: ${limit}`
+            : "Idle with no next step: no report, reply, landing or message is pending. Give it one, resolve it, or put its to-do in Needs attention."
       } ${
         issue ? `Cake could not go on with it: ${issue.slice(0, 200)}. ` : ""
       }${describeLast(last)}`,

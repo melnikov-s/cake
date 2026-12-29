@@ -20,6 +20,16 @@ const UsedUpLimit = Schema.Struct({
 });
 interface UsedUpLimit extends Schema.Schema.Type<typeof UsedUpLimit> {}
 
+/** The last time that a limit ended a session's turn. */
+const RefusedSession = Schema.Struct({
+  sessionId: Schema.String,
+  at: timestamp,
+  modelId: Schema.optionalKey(Schema.String),
+  /** Kept here because the plan forgets its limits once it answers again. */
+  resetsAt: Schema.optionalKey(timestamp),
+});
+interface RefusedSession extends Schema.Schema.Type<typeof RefusedSession> {}
+
 /** The last time a plan ran out. It stays after the reset, which is an event of its own. */
 export const PlanOutage = Schema.Struct({
   planId: Schema.NonEmptyString,
@@ -30,6 +40,7 @@ export const PlanOutage = Schema.Struct({
   answeredAt: Schema.optionalKey(timestamp),
   /** The latest turns that the limit ended, whatever other chats got meanwhile. */
   refusedTurnIds: Schema.optionalKey(Schema.Array(Schema.String)),
+  refusedSessions: Schema.optionalKey(Schema.Array(RefusedSession)),
 });
 export interface PlanOutage extends Schema.Schema.Type<typeof PlanOutage> {}
 
@@ -43,8 +54,13 @@ export type PlanReport =
       readonly resetsAt?: string;
     }
   | { readonly planId: string; readonly refused: false; readonly modelId?: string }
-  /** This turn ended without a reply because of the refusal that was reported before. */
-  | { readonly planId: string; readonly refusedTurnId: string };
+  /** A turn ended without a reply because of the refusal that was reported before. */
+  | {
+      readonly planId: string;
+      /** Absent for a turn that the agent took by itself. */
+      readonly refusedTurnId?: string;
+      readonly refusedSession?: { readonly sessionId: string; readonly modelId?: string };
+    };
 
 export type PlanAvailability =
   | { readonly out: false }
@@ -65,6 +81,7 @@ const sameReset = 5 * 60_000;
 const lateAnswer = 60_000;
 const scopes = ["opus", "sonnet", "haiku"];
 const keptTurns = 200;
+const keptSessions = 200;
 
 const iso = (at: number) => new Date(at).toISOString();
 const covers = ({ scope }: UsedUpLimit, modelId: string | undefined) =>
@@ -99,19 +116,48 @@ export function planAvailability(
   };
 }
 
+function refusedSession(
+  { limits }: PlanOutage,
+  { sessionId, modelId }: { readonly sessionId: string; readonly modelId?: string },
+  now: number,
+): RefusedSession {
+  const resets = limits.flatMap((limit) =>
+    covers(limit, modelId) && limit.resetsAt !== undefined ? [Date.parse(limit.resetsAt)] : [],
+  );
+  return {
+    sessionId,
+    at: iso(now),
+    ...(modelId === undefined ? null : { modelId }),
+    ...(resets.length ? { resetsAt: iso(Math.max(...resets)) } : null),
+  };
+}
+
 export function applyPlanReport(
   outage: PlanOutage | undefined,
   report: PlanReport,
   now: number,
   newId: () => string,
 ): PlanOutage | undefined {
-  if ("refusedTurnId" in report)
-    return (
-      outage && {
-        ...outage,
-        refusedTurnIds: [...(outage.refusedTurnIds ?? []), report.refusedTurnId].slice(-keptTurns),
-      }
-    );
+  if (!("refused" in report)) {
+    if (!outage) return undefined;
+    const { refusedTurnId, refusedSession: session } = report;
+    return {
+      ...outage,
+      ...(refusedTurnId === undefined
+        ? null
+        : { refusedTurnIds: [...(outage.refusedTurnIds ?? []), refusedTurnId].slice(-keptTurns) }),
+      ...(session === undefined
+        ? null
+        : {
+            refusedSessions: [
+              ...(outage.refusedSessions ?? []).filter(
+                ({ sessionId }) => sessionId !== session.sessionId,
+              ),
+              refusedSession(outage, session, now),
+            ].slice(-keptSessions),
+          }),
+    };
+  }
   if (!report.refused) {
     if (!outage) return undefined;
     const limits = outage.limits.filter(
@@ -162,12 +208,24 @@ export function applyPlanReport(
     limits: [...(same ? outage.limits.filter(({ id }) => id !== limitId) : []), limit],
     refusedAt: iso(now),
     ...(outage?.refusedTurnIds ? { refusedTurnIds: outage.refusedTurnIds } : null),
+    ...(outage?.refusedSessions ? { refusedSessions: outage.refusedSessions } : null),
   };
 }
 
 /** Whether a turn got a refusal instead of an answer. */
 export const turnRefused = (outage: PlanOutage | undefined, turnId: string) =>
   outage?.refusedTurnIds?.includes(turnId) === true;
+
+/** The last refusal that ended a turn of this session, on whichever plan. */
+export const sessionRefusal = (outages: Iterable<PlanOutage>, sessionId: string) =>
+  [...outages]
+    .flatMap(({ planId, refusedSessions = [] }) =>
+      refusedSessions.flatMap((item) =>
+        item.sessionId === sessionId ? [{ ...item, planId }] : [],
+      ),
+    )
+    .toSorted((left, right) => left.at.localeCompare(right.at))
+    .at(-1);
 
 export const codexPlan = { id: "openai-codex", name: "ChatGPT" };
 
@@ -218,7 +276,12 @@ export const codexTurnReport = (
   turnId: string,
   result: { readonly stopReason: string; readonly errorMessage?: string },
   now: number,
+  sessionId?: string,
 ): PlanReport | undefined =>
   result.stopReason === "error" && codexRefusal(result.errorMessage ?? "", now)
-    ? { planId: codexPlan.id, refusedTurnId: turnId }
+    ? {
+        planId: codexPlan.id,
+        refusedTurnId: turnId,
+        ...(sessionId === undefined ? null : { refusedSession: { sessionId } }),
+      }
     : undefined;

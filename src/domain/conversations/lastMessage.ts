@@ -11,6 +11,8 @@ const LOOK_BACK = 20;
 export interface LastMessage {
   /** Of any message, so that a prompt without an answer counts as new activity too. */
   readonly newest: string;
+  /** Absent if the integration does not tell. */
+  readonly newestAt?: string;
   readonly text?: string;
   readonly ref?: string;
 }
@@ -33,12 +35,14 @@ export const lastMessage = Effect.fn("Conversations.lastMessage")(function* (
     const offset = Math.max(0, total - count);
     return (yield* listOriginals(target, { sessionId, roles, offset, limit: count })).messages;
   });
-  const newest = (yield* last(["user", "assistant"], 1)).at(-1)?.entryId ?? "none";
+  const { entryId: newest = "none", timestamp } =
+    (yield* last(["user", "assistant"], 1)).at(-1) ?? {};
+  const latest: LastMessage = { newest, ...(timestamp ? { newestAt: timestamp } : null) };
   for (const { entryId, ref } of (yield* last(["assistant"], LOOK_BACK)).toReversed()) {
     const text = (yield* readOriginal(target, { entryId, maxChars: 20_000 })).text.trim();
-    if (text) return { newest, text, ref } satisfies LastMessage;
+    if (text) return { ...latest, text, ref };
   }
-  return { newest } satisfies LastMessage;
+  return latest;
 });
 
 /** Whether a session has read a request, as far as its last user messages tell. */

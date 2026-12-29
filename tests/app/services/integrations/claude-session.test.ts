@@ -752,8 +752,11 @@ it.live("tells which turn the plan's limit ended, and not one that failed for an
         expect(refused()).toEqual([next, again]);
         yield* until(session.handle.currentTurnIds(), (ids) => ids.length === 0);
         fake.set({});
+        const before = limits.sessionRefusal(sessionId);
+        expect(before).toMatchObject({ planId: "cake.claude" });
         expect((yield* session.ask("Lose the sign-in")).outcome).toBe("failed");
         expect(refused()).toEqual([next, again]);
+        expect(limits.sessionRefusal(sessionId)).toEqual(before);
       }),
     );
   }),

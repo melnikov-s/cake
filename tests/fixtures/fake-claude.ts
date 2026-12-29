@@ -512,7 +512,7 @@ function refuseForPlan({ type = "five_hour", resetsAt, silent }: Fields) {
     error: "rate_limit",
     saved: { isApiErrorMessage: true, error: "rate_limit" },
   });
-  throw new Error(reason);
+  throw new ApiError(reason);
 }
 /** All tools of a step have finished. A hook can end the turn before the next request. */
 async function afterStep(call: Fields) {
@@ -1177,6 +1177,8 @@ async function takeOwnTurn(
   try {
     const current = { uuid: "", given: "", text: "", consumed: [], controller };
     await Promise.race([signal(`${name}-answer`), aborted]);
+    const { planLimit } = read(process.env.FAKE_CLAUDE_STATE);
+    if (planLimit) refuseForPlan(planLimit);
     await Promise.race([answer(current), aborted]);
   } catch (error) {
     broken =

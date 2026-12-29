@@ -110,6 +110,111 @@ describe("delegated sessions without a next step", () => {
     }),
   );
 
+  const working = "The parser is split in two files. Next I run its checks.";
+  const usageLimit = (minutes: number) =>
+    `You have hit your ChatGPT usage limit (plus plan). Try again in ~${minutes} min.`;
+  /** Its turn fails in the middle of the work, and the owner leaves the report at that. */
+  const failed = Effect.fn("failed")(function* (
+    cake: Effect.Success<ReturnType<typeof start>>,
+    error: string,
+    settings?: Parameters<typeof cake.launch>[0],
+  ) {
+    const worker = yield* cake.launch(settings);
+    cake.say(worker, "assistant", working);
+    yield* cake.pass(3);
+    yield* cake.fail(worker, error);
+    yield* cake.pass(310);
+    yield* cake.answer(chatId, "I leave it.");
+    yield* cake.pass(WAKE);
+    return worker;
+  });
+
+  it.effect("names a usage limit that is still reached, and how to continue after its reset", () =>
+    Effect.gen(function* () {
+      const cake = yield* start(makeDisk());
+      const worker = yield* failed(cake, usageLimit(42));
+      expect(cake.wakes()).toHaveLength(1);
+      const text = cake.wakes()[0]?.text ?? "";
+      expect(text).toContain("the usage limit of its plan (ChatGPT) was reached");
+      expect(text).not.toContain("no report, reply, landing or message is pending");
+      expect(text).toContain(working);
+      const [, resetsAt = ""] = /resets by (\S+Z)\./.exec(text) ?? [];
+      // Refused some seconds after the start. Cake adds a minute, and half of one for the provider.
+      expect(Date.parse(resetsAt)).toBeGreaterThan(43.5 * 60_000);
+      expect(Date.parse(resetsAt)).toBeLessThan(44 * 60_000);
+      expect(text).toContain(
+        `sessions.schedule {sessionId: "${worker}", text: "Continue.", sendAt: "${resetsAt}"}`,
+      );
+      // Cake only tells. The owner decides.
+      expect(cake.turnsOf(worker)).toHaveLength(1);
+    }),
+  );
+
+  it.effect("says that a usage limit has reset, so that the owner continues the session now", () =>
+    Effect.gen(function* () {
+      const cake = yield* start(makeDisk());
+      const worker = yield* failed(cake, usageLimit(1));
+      expect(cake.wakes()).toHaveLength(1);
+      const text = cake.wakes()[0]?.text ?? "";
+      expect(text).toContain("the usage limit of its plan (ChatGPT) was reached");
+      expect(text).toMatch(
+        /available again since 1970-01-01T00:02:\S+Z\. Continue the session now/,
+      );
+      expect(text).not.toContain("sessions.schedule");
+      expect(cake.turnsOf(worker)).toHaveLength(1);
+
+      // It goes on, and later stops for no such reason.
+      yield* cake.answer(chatId, "I continue it.");
+      yield* cake.ask(worker, "Continue.");
+      yield* cake.answer(worker, last);
+      yield* cake.pass(WAKE);
+      expect(cake.wakes()).toHaveLength(2);
+      expect(cake.wakes()[1]?.text).toContain("no report, reply, landing or message is pending");
+      expect(cake.wakes()[1]?.text).not.toContain("usage limit");
+    }),
+  );
+
+  it.effect("lets Cake hold the message when nobody knows the reset of a usage limit", () =>
+    Effect.gen(function* () {
+      const cake = yield* start(makeDisk());
+      const worker = yield* cake.launch();
+      cake.say(worker, "assistant", working);
+      yield* cake.fail(worker, "You have hit your ChatGPT usage limit.");
+      yield* cake.pass(310);
+      // Another chat is refused too, so the plan is still used up.
+      yield* cake.fail(chatId, "You have hit your ChatGPT usage limit.");
+      yield* cake.pass(WAKE);
+      expect(cake.wakes()).toHaveLength(1);
+      expect(cake.wakes()[0]?.text).toContain("its reset time is unknown");
+      expect(cake.wakes()[0]?.text).toContain(
+        `{sessionId: "${worker}", text: "Continue.", delaySeconds: 60}`,
+      );
+    }),
+  );
+
+  it.effect("names the usage limit of a session whose landing the owner holds", () =>
+    Effect.gen(function* () {
+      const cake = yield* start(makeDisk());
+      const reason = "Waiting for the full check of main";
+      yield* failed(cake, usageLimit(42), { landingHold: { reason } });
+      const told = cake.turnsOf(chatId).at(-1)?.text;
+      expect(told).toContain("the usage limit of its plan (ChatGPT) was reached");
+      expect(told).toContain(`You still hold its landing (${reason})`);
+    }),
+  );
+
+  it.effect("blames no usage limit for a turn that another error ended", () =>
+    Effect.gen(function* () {
+      const cake = yield* start(makeDisk());
+      yield* failed(cake, "Connection lost");
+      expect(cake.wakes()).toHaveLength(1);
+      expect(cake.wakes()[0]?.text).toContain(
+        "Idle with no next step: no report, reply, landing or message is pending. Give it one, resolve it, or put its to-do in Needs attention.",
+      );
+      expect(cake.wakes()[0]?.text).not.toContain("usage limit");
+    }),
+  );
+
   it.effect("does not repeat a wake after a restart, before or after its delivery", () =>
     Effect.gen(function* () {
       const disk = makeDisk();

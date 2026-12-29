@@ -290,7 +290,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
             if (said) report(said);
           },
           onTurnResult: (turnId, result) => {
-            const refused = codexTurnReport(turnId, result, Date.now());
+            const refused = codexTurnReport(turnId, result, Date.now(), setup.sessionId);
             if (refused) report(refused);
             setup.onTurnResult?.(turnId, result);
           },

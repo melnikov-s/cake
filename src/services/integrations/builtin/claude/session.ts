@@ -1256,6 +1256,7 @@ export class ClaudeSession implements IntegrationSession {
         type: "own-turn-ended",
         outcome: aborted ? "aborted" : "failed",
         message: failure(message),
+        ...(refusedByPlan ? { refusedByPlan: true } : null),
       });
     this.#autonomous = false;
     this.#received(finished);

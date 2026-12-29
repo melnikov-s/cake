@@ -2,6 +2,7 @@ import { Clock, Context, Effect, Layer, Queue } from "effect";
 import {
   applyPlanReport,
   planAvailability,
+  sessionRefusal,
   type PlanAvailability,
   type PlanOutage,
   type PlanReport,
@@ -18,6 +19,7 @@ export class PlanLimits extends Context.Service<
     /** Counts at once, so that it is known before the refused turn ends. */
     readonly report: (report: PlanReport) => void;
     readonly outage: (planId: string) => PlanOutage | undefined;
+    readonly sessionRefusal: (sessionId: string) => ReturnType<typeof sessionRefusal>;
     readonly availability: (planId: string, now: number, modelId?: string) => PlanAvailability;
   }
 >()("cake/services/plan-limits/PlanLimits") {
@@ -62,6 +64,7 @@ export class PlanLimits extends Context.Service<
           Queue.offerUnsafe(changes, next);
         },
         outage: (planId) => outages.get(planId),
+        sessionRefusal: (sessionId) => sessionRefusal(outages.values(), sessionId),
         availability: (planId, now, modelId) => planAvailability(outages.get(planId), now, modelId),
       });
     }),
