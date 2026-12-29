@@ -490,17 +490,23 @@ it.live(
   () =>
     Effect.gen(function* () {
       const { stateDirectory, notices, logs, provide } = yield* profile();
-      const { report, evidence } = yield* Effect.gen(function* () {
+      const { report, evidence, ranFreely } = yield* Effect.gen(function* () {
         yield* Effect.sleep("1500 millis");
-        const written = yield* Effect.sync(() => {
+        const { written, ranFreely } = yield* Effect.sync(() => {
+          const before = process.cpuUsage();
           userCode(plantedLoop, 4_500);
-          return readFileSync(join(stateDirectory, "unfinished-freeze.json"), "utf8");
+          const { user, system } = process.cpuUsage(before);
+          return {
+            written: readFileSync(join(stateDirectory, "unfinished-freeze.json"), "utf8"),
+            // Other programs can leave the loop too little of the processor to count as busy.
+            ranFreely: (user + system) / 1_000 >= 4_500 * 0.8,
+          };
         });
         // Everything that is on the disk while Cake is blocked.
         expect(JSON.parse(written)).toEqual({
           startedAt: expect.any(Number),
           seconds: expect.any(Number),
-          busy: true,
+          busy: ranFreely || expect.any(Boolean),
           ended: false,
           code: expect.any(Array),
         });
@@ -518,6 +524,7 @@ it.live(
         return {
           report: yield* readResourceIncident(summary!.id),
           evidence: (yield* incidents.get(summary!.id))!.evidence,
+          ranFreely,
         };
       }).pipe(
         Effect.provide(
@@ -540,7 +547,7 @@ it.live(
       // A test file is not part of Cake, so it is left out below this one.
       expect(code[0]).toMatch(/^(?:JSON\.stringify |plantedLoop )out\/main\/planted\.js:1:\d+$/);
       expect(seconds).toBeGreaterThanOrEqual(3);
-      expect(busy).toBe(true);
+      if (ranFreely) expect(busy).toBe(true);
       expect(notices).toHaveLength(1);
       expect(JSON.stringify(logs)).toContain("Cake did not respond");
       expect(JSON.stringify([evidence, logs])).not.toContain(process.cwd());
