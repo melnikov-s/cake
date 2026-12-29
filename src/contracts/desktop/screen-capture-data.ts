@@ -14,7 +14,7 @@ import { CAPTURE_ANNOTATION_COLORS } from "../../utils/capture-annotation-colors
 export const CaptureAnnotationColor = Schema.Literals(CAPTURE_ANNOTATION_COLORS);
 export type CaptureAnnotationColor = Schema.Schema.Type<typeof CaptureAnnotationColor>;
 
-export const DEFAULT_CAPTURE_SHORTCUT = "Mod+Shift+6";
+export const DEFAULT_CAPTURE_SHORTCUT = "Mod+Shift+8";
 export const DEFAULT_CAPTURE_MAX_DIMENSION = 2048;
 
 export const ScreenCaptureSettings = Schema.Struct({

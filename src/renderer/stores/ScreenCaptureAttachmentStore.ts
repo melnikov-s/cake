@@ -67,6 +67,8 @@ export class ScreenCaptureAttachmentStore extends Store<{
   private batch: CapturePreferences["batch"];
   private active: ActiveCapture | undefined;
   @snapshot shortcut = DEFAULT_CAPTURE_SHORTCUT;
+  /** Marks `shortcut` as saved after Mod+Shift+6 stopped being the default. */
+  @snapshot readonly shortcutVersion = 2;
   @snapshot maxDimension = DEFAULT_CAPTURE_MAX_DIMENSION;
   busy = false;
   /** The drop-down Cake Chat attaches captures only to the Cake Chat it shows. */

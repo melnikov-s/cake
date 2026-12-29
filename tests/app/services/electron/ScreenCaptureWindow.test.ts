@@ -536,7 +536,7 @@ describe("Native screen capture lifetime", () => {
         requestCapture: vi.fn(),
       });
       capture.activate(owner);
-      native.registered.get("CommandOrControl+Shift+6")?.();
+      native.registered.get("CommandOrControl+Shift+8")?.();
       capture.stop();
     }
     expect(dialog.showErrorBox).toHaveBeenCalledTimes(1);

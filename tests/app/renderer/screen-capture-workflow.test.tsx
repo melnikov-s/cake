@@ -32,6 +32,7 @@ import { SubagentHandleId } from "../../../src/contracts/subagents/subagent-data
 import { CakeChatSummary } from "../../../src/renderer/models/CakeChatSummary";
 import { applyAutomationCatalogUpdate } from "../../../src/renderer/reducers/AutomationReducer";
 import { automationSession, automationSummary } from "./fixtures/automation-fixtures";
+import { formatHotkey } from "../../../src/renderer/lib/hotkeys";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 
@@ -1147,7 +1148,7 @@ describe("Screen capture attachment destinations", () => {
     await fixture.user.selectOptions(screen.getByLabelText("Maximum image dimension"), "1024");
     await waitFor(() =>
       expect(fixture.configureScreenCapture).toHaveBeenLastCalledWith(
-        { shortcut: "Mod+Shift+6", maxDimension: 1024 },
+        { shortcut: "Mod+Shift+8", maxDimension: 1024 },
         expect.anything(),
       ),
     );
@@ -1157,6 +1158,16 @@ describe("Screen capture attachment destinations", () => {
         { shortcut: "", maxDimension: 1024 },
         expect.anything(),
       ),
+    );
+    await fixture.user.click(screen.getByRole("button", { name: "Reset" }));
+    await waitFor(() =>
+      expect(fixture.configureScreenCapture).toHaveBeenLastCalledWith(
+        { shortcut: "Mod+Shift+8", maxDimension: 1024 },
+        expect.anything(),
+      ),
+    );
+    expect(screen.getByRole("button", { name: "Screen capture shortcut" }).textContent).toBe(
+      formatHotkey("Mod+Shift+8"),
     );
   });
 });
