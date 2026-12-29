@@ -73,6 +73,8 @@ export type MergeCheckResult =
       readonly message: string;
       readonly logPath: string;
       readonly failedTests?: FailedTests | undefined;
+      /** The index of the step that it ended in, if Cake can tell. */
+      readonly failedStep?: number | undefined;
     };
 
 /** What a running check reports about itself. */
@@ -134,7 +136,12 @@ interface MergeBatchesService {
   readonly checkBatch: (
     batchPath: string,
     commit: string,
-    command: { readonly script: string; readonly timeoutSeconds: number },
+    command: {
+      readonly script: string;
+      readonly timeoutSeconds: number;
+      /** Leaves out the steps after this one. */
+      readonly through?: number;
+    },
     observer?: MergeCheckObserver,
     captureOutput?: boolean,
   ) => Effect.Effect<MergeCheckResult, ManagedWorktreeError>;

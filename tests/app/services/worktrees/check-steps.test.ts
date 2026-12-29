@@ -14,6 +14,11 @@ const sh = (script: string) => {
   return { status, stdout };
 };
 
+const marked = (script: string, file: string) => {
+  const steps = checkStepsOf(script)!;
+  return steps.marked(file, steps.commands.length - 1);
+};
+
 describe("the steps of a check command", () => {
   it.each([
     ["pnpm lint && pnpm test", ["pnpm lint", "pnpm test"]],
@@ -21,6 +26,11 @@ describe("the steps of a check command", () => {
     ["pnpm lint\npnpm test;", ["pnpm lint", "pnpm test"]],
     ['echo "a && b" && (cd app && make) 2>&1', ['echo "a && b"', "(cd app && make) 2>&1"]],
     ["make | tee log; A=1 make test", ["make | tee log", "A=1 make test"]],
+    [
+      "{ [ ! -L deps ] || rm deps; } && pnpm lint && { a && b; } 2>&1",
+      ["{ [ ! -L deps ] || rm deps; }", "pnpm lint", "{ a && b; } 2>&1"],
+    ],
+    ["{\n  a\n  b\n}\npnpm test", ["{ a b }", "pnpm test"]],
   ])("are those of %j", (script, commands) => {
     expect(checkStepsOf(script)?.commands).toEqual(commands);
   });
@@ -36,6 +46,12 @@ describe("the steps of a check command", () => {
     "a; echo $?",
     "set +e; a; b",
     "f() { a; }; f",
+    "{ a; b; }",
+    "{ a; { b; }; } && c",
+    "{ a & } && b",
+    "{ a & b; } && c",
+    "{ a; && b",
+    "{ case x in y) a;; esac; } && b",
     "a <<END\nb && c\nEND",
     "a && # b\nc",
     'a "$(b; c)" && d',
@@ -54,16 +70,30 @@ describe("the steps of a check command", () => {
     ["echo one\nfalse\necho three", "1\n"],
     ["cd / && pwd && cd tmp", "1\n2\n"],
     ["VALUE=kept; echo $VALUE", "1\n"],
+    ["{ false || VALUE=kept; } && echo $VALUE && false", "1\n2\n"],
+    ["{ echo one; false; } && echo two", undefined],
+    ["{ false; echo one; }\necho two", undefined],
   ])("mark %j without changing its output or exit code", (script, marks) => {
     const file = join(mkdtempSync(join(directory, "it's ")), "marks");
-    expect(sh(checkStepsOf(script)!.marked(file))).toEqual(sh(script));
+    expect(sh(marked(script, file))).toEqual(sh(script));
     expect(existsSync(file) ? readFileSync(file, "utf8") : undefined).toBe(marks);
   });
 
+  it.each(["echo one && { echo two; } && echo three ;", "echo one\n{ echo two; }\necho three\n"])(
+    "of %j can run without the later ones",
+    (script) => {
+      const steps = checkStepsOf(script)!;
+      const file = join(mkdtempSync(join(directory, "part-")), "marks");
+      expect(sh(steps.upTo(0))).toEqual({ status: 0, stdout: "one\n" });
+      expect(sh(steps.upTo(1))).toEqual({ status: 0, stdout: "one\ntwo\n" });
+      expect(sh(steps.marked(file, 1))).toEqual(sh(steps.upTo(1)));
+      expect(readFileSync(file, "utf8")).toBe("1\n");
+      expect(steps.upTo(2)).toBe(script);
+    },
+  );
+
   it("run also when the marks cannot be written", () => {
     const script = "echo one && echo two";
-    expect(sh(checkStepsOf(script)!.marked(join(directory, "missing", "file")))).toEqual(
-      sh(script),
-    );
+    expect(sh(marked(script, join(directory, "missing", "file")))).toEqual(sh(script));
   });
 });

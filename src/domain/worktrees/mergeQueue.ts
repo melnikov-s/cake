@@ -38,10 +38,12 @@ import { recordActivity } from "../../services/storage/ActivityHistory";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { MergeQueueStorage } from "../../services/storage/MergeQueueStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
+import { checkStepsOf } from "../../services/worktrees/check-steps";
 import {
   ManagedWorktrees,
   type BranchReplay,
   type MergeAuthorization,
+  type MergeCheckResult,
 } from "../../services/worktrees/ManagedWorktrees";
 import { WorktreeLandingAgent } from "../../services/worktrees/WorktreeLandingAgent";
 import {
@@ -214,8 +216,8 @@ const checkedOf = ({ request, check }: Member, landed: string): Checked => ({
   check: check.script,
   landed,
 });
-/** Whether a batch may still take all of these, with the command they are checked with. */
-const stillEligible = (
+/** How many of these a batch may still take, with the command they are checked with. */
+const eligibleOf = (
   checked: ReadonlyArray<Checked>,
   starter: MergeStarter | undefined,
   permits: typeof mayStartWith,
@@ -226,10 +228,13 @@ const stillEligible = (
       (members) =>
         members.filter(
           ({ request, check }) => commands.get(operationIdOf(request)) === check.script,
-        ).length === commands.size,
+        ).length,
     ),
   );
 };
+/** Whether a batch may still take all of these. */
+const stillEligible = (...input: Parameters<typeof eligibleOf>) =>
+  eligibleOf(...input).pipe(Effect.map((count) => count === input[0].length));
 /**
  * Whether a result still counts for all of these. Someone can also commit or edit in a worktree by
  * hand, which no message announces. Eligibility comes last, because it is read from memory.
@@ -466,10 +471,26 @@ const reportStops = Effect.fn("MergeQueue.reportStops")(function* (stops: Readon
   }
 });
 
+type FailedCheck = Extract<MergeCheckResult, { passed: false }> & {
+  readonly run: MergeCheckRun | undefined;
+  /** It fails in this step or, if Cake cannot tell, in one before. */
+  readonly step: number;
+};
+/** Steps are counted from 0. A command that Cake cannot take apart has one. */
+interface Known {
+  /** The last step that passed, or -1. */
+  readonly passes: number;
+  readonly failure?: FailedCheck;
+}
+const lastStepOf = ({ check }: Member) => (checkStepsOf(check.script)?.commands.length ?? 1) - 1;
+const scriptThrough = ({ check }: Member, step: number) =>
+  checkStepsOf(check.script)?.upTo(step) ?? check.script;
+
 /**
  * Merges the sessions of one batch, and returns why it stopped if it did. Sessions can leave at
- * any moment and the target can move, so every round starts from what is there now. Only a round
- * whose exact last commit passed the check reaches the target.
+ * any moment and the target can move, so every round starts from what is there now. Only a commit
+ * that passed the complete check as it is reaches the target. If part of the batch does, it merges
+ * at once and the rest goes on: replayed onto it, that has the same commits as before.
  */
 const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
   repository: string,
@@ -482,7 +503,11 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
   let ids = requestIds;
   const checkouts = new Map<string, string>();
   const replays = new Map<string, BranchReplay>();
-  const passed = new Set<string>();
+  /** What the checks of this batch showed about each commit. */
+  const known = new Map<string, Known>();
+  /** Parts that passed, but that something in the target checkout keeps from merging. */
+  const blockedParts = new Set<string>();
+  let mergedCount = 0;
   const repair = starter.by === "manager" ? starter.repair : undefined;
   let repairedTip: string | undefined;
   const running = (activity: NonNullable<MergeQueue["activity"]>, blocked?: MergeQueueProblem) =>
@@ -559,39 +584,69 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
     replays.set(key, result);
     return result;
   });
+  const knownOf = (member: Member, commit: string) =>
+    known.get(`${member.projectPath}\0${member.check.script}\0${commit}`);
+  /**
+   * Checks a commit up to and including step `through`, unless an earlier check already tells the
+   * result. Only a run of the whole command makes a commit pass its last step. Once `wanted` is
+   * false, a running check ends without a result.
+   */
   const check = Effect.fn("MergeQueue.check")(function* (
     member: Member,
     commit: string,
     of: MergeCheckRun["of"],
     sessionIds: ReadonlyArray<string>,
+    through: number,
+    wanted: ReturnType<typeof stillEligible>,
   ) {
-    const key = `${member.projectPath}\0${member.check.script}\0${commit}`;
-    if (passed.has(key)) return { passed: true as const };
-    yield* running(of === "batch" ? "checking" : "searching");
-    const checkout = yield* checkoutFor(member);
-    const watched = yield* history.watchCheck(batchId, {
-      projectPath: member.projectPath,
-      command: member.check.script,
-      of,
-      sessionIds,
+    const before = knownOf(member, commit);
+    if (before && before.passes >= through) return { passed: true as const };
+    if (before?.failure && before.failure.step <= through) return before.failure;
+    const run = Effect.gen(function* () {
+      yield* running(of === "batch" ? "checking" : "searching");
+      const checkout = yield* checkoutFor(member);
+      const watched = yield* history.watchCheck(batchId, {
+        projectPath: member.projectPath,
+        command: scriptThrough(member, through),
+        of,
+        sessionIds,
+      });
+      const result = yield* worktrees
+        .checkBatch(checkout, commit, { ...member.check, through }, watched.observer)
+        .pipe(Effect.onError(() => watched.finish("stopped")));
+      const run = yield* watched.finish(
+        result.passed ? "passed" : result.reason,
+        result.passed ? undefined : result.failedTests,
+      );
+      yield* Effect.logInfo("Merge queue check", {
+        projectPath: member.projectPath,
+        commit,
+        of,
+        through,
+        result: result.passed ? "passed" : result.reason,
+        ...(result.passed ? null : { failedStep: result.failedStep }),
+      });
+      const key = `${member.projectPath}\0${member.check.script}\0${commit}`;
+      if (result.passed) {
+        known.set(key, { passes: through });
+        return { passed: true as const };
+      }
+      const failure: FailedCheck = { ...result, run, step: result.failedStep ?? through };
+      if (result.reason === "exit")
+        known.set(key, { passes: (result.failedStep ?? 0) - 1, failure });
+      return failure;
     });
-    const result = yield* worktrees
-      .checkBatch(checkout, commit, member.check, watched.observer)
-      .pipe(Effect.onError(() => watched.finish("stopped")));
-    const run = yield* watched.finish(
-      result.passed ? "passed" : result.reason,
-      result.passed ? undefined : result.failedTests,
+    const unwanted = wanted.pipe(
+      Effect.repeat({ schedule: Schedule.spaced("1 second"), while: (still) => still }),
+      Effect.as(undefined),
     );
-    if (result.passed) passed.add(key);
-    yield* Effect.logInfo("Merge queue check", {
-      projectPath: member.projectPath,
-      commit,
-      result: result.passed ? "passed" : result.reason,
-    });
-    return result.passed ? result : { ...result, run };
+    return yield* Effect.raceFirst(run, unwanted);
   });
-  type FailedCheck = Extract<Effect.Success<ReturnType<typeof check>>, { passed: false }>;
   const checkIdOf = ({ run }: FailedCheck) => (run ? { checkId: run.id } : {});
+  const notMerged = () =>
+    mergedCount
+      ? `${mergedCount} ${mergedCount === 1 ? "session" : "sessions"} of this batch had already merged. Nothing else was merged.`
+      : "Nothing was merged.";
   const unfinished = (result: FailedCheck): MergeQueueProblem => ({
     summary: {
       exit: "Check failed",
@@ -599,14 +654,19 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
       timeout: "Check ran out of time",
       start: "Check could not start",
     }[result.reason],
-    detail: `${result.message}\n\nNothing was merged.`,
+    detail: `${result.message}\n\n${notMerged()}`,
     cause: "batch",
     ...checkIdOf(result),
   });
 
-  /** Checks a combined line of branches. Returns whose branch is to blame, or why nobody is. */
+  /**
+   * Checks a combined line of branches. Returns how many of them can merge now, counted from the
+   * first, or whose branch is to blame, or why nobody is.
+   * Undefined if sessions left, so that the round has to start over. What was checked stays known.
+   */
   const verdict = Effect.fn("MergeQueue.verdict")(function* (
     line: ReadonlyArray<{ readonly member: Member; readonly tip: string }>,
+    checked: ReadonlyArray<Checked>,
     target: string,
   ) {
     const tip = line.at(-1)?.tip ?? target;
@@ -625,75 +685,126 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
       });
     }
     const candidate = repairedTip ?? tip;
-    if (candidate === target) return { passed: true } as const;
+    if (candidate === target) return { passed: true, count: line.length } as const;
+    /**
+     * The longest part that passed the complete check of each of its projects. It does not wait
+     * for the rest, except in a merge manager's batch, which merges as a whole.
+     */
+    const mergeable = () => {
+      if (starter.by === "manager") return 0;
+      const count =
+        line.findLastIndex(({ tip }, index) =>
+          line
+            .slice(0, index + 1)
+            .every(({ member }) => (knownOf(member, tip)?.passes ?? -1) >= lastStepOf(member)),
+        ) + 1;
+      const tip = line[count - 1]?.tip;
+      return count < line.length && tip !== undefined && blockedParts.has(tip) ? 0 : count;
+    };
+    const ready = mergeable();
+    if (ready) return { passed: true, count: ready } as const;
     const perProject = new Map(line.map(({ member }) => [member.projectPath, member]));
     const sessionIds = line.map(({ member }) => member.request.sessionId);
     for (const member of perProject.values()) {
-      const combined = yield* check(member, candidate, "batch", sessionIds);
-      if (combined.passed) continue;
-      if (starter.by === "manager") {
-        const problem = unfinished(combined);
-        const checkout = yield* checkoutFor(member);
-        const changes = yield* Effect.forEach(line, ({ member, tip }, index) =>
-          worktrees.batchChanges(checkout, line[index - 1]?.tip ?? target, tip).pipe(
-            Effect.orElseSucceed(() => "Diff unavailable"),
-            Effect.map((stat) => `${member.request.sessionId}: ${stat || "no changes"}`),
-          ),
+      const failureOf = ({ tip }: { readonly tip: string }) => knownOf(member, tip)?.failure;
+      // After a session left, an earlier check may already show that some of the others fail.
+      if (starter.by === "manager" || !line.some(failureOf)) {
+        const combined = yield* check(
+          member,
+          candidate,
+          "batch",
+          sessionIds,
+          lastStepOf(member),
+          stillEligible(checked, starter, mayGoOnWith),
         );
-        const run = combined.run;
-        const duration = run?.endedAt === undefined ? "" : ` in ${run.endedAt - run.startedAt} ms`;
-        const detail = [
-          `${problem.summary}${duration}: ${failedCommand(run) ?? member.check.script}`,
-          `Target: ${member.record.baseBranch} at ${target}. Checked: ${candidate}.`,
-          ...(repair ? [`Batch repair: ${repair.reason}`] : []),
-          ...(combined.failedTests?.names.slice(0, 20) ?? []),
-          problem.detail,
-          "Session changes:\n" + changes.join("\n").slice(0, 12000),
-        ].join("\n");
-        return { passed: false, problem: { ...problem, detail } } as const;
+        if (!combined) return undefined;
+        if (combined.passed) continue;
+        if (starter.by === "manager") {
+          const problem = unfinished(combined);
+          const checkout = yield* checkoutFor(member);
+          const changes = yield* Effect.forEach(line, ({ member, tip }, index) =>
+            worktrees.batchChanges(checkout, line[index - 1]?.tip ?? target, tip).pipe(
+              Effect.orElseSucceed(() => "Diff unavailable"),
+              Effect.map((stat) => `${member.request.sessionId}: ${stat || "no changes"}`),
+            ),
+          );
+          const run = combined.run;
+          const duration =
+            run?.endedAt === undefined ? "" : ` in ${run.endedAt - run.startedAt} ms`;
+          const detail = [
+            `${problem.summary}${duration}: ${failedCommand(run) ?? member.check.script}`,
+            `Target: ${member.record.baseBranch} at ${target}. Checked: ${candidate}.`,
+            ...(repair ? [`Batch repair: ${repair.reason}`] : []),
+            ...(combined.failedTests?.names.slice(0, 20) ?? []),
+            problem.detail,
+            "Session changes:\n" + changes.join("\n").slice(0, 12000),
+          ].join("\n");
+          return { passed: false, problem: { ...problem, detail } } as const;
+        }
+        if (combined.reason !== "exit")
+          return { passed: false, problem: unfinished(combined) } as const;
       }
-      if (combined.reason !== "exit")
-        return { passed: false, problem: unfinished(combined) } as const;
-      const alone = yield* check(member, target, "target", []);
-      if (!alone.passed) {
-        if (alone.reason !== "exit") return { passed: false, problem: unfinished(alone) } as const;
-        const branch = member.record.baseBranch;
-        // Both logs come before any output, because the history cuts a long detail at its end.
-        const detail = `The check fails with this batch, and also on ${branch} alone at ${target.slice(0, 12)}. Nothing was merged. The causes can differ, so a session can be to blame as well as ${branch}. Compare both logs and get every cause fixed, then start the merge queue again.\n\nLog with the batch: ${combined.logPath}\nLog of ${branch} alone: ${alone.logPath}\n\nWith the batch:\n${combined.message}\n\nOn ${branch} alone:\n${alone.message}`;
-        return {
-          passed: false,
-          problem: {
-            summary: `Check fails on ${branch} and the batch`,
-            detail,
-            cause: "target",
-            ...checkIdOf(alone),
-            ...(combined.run ? { batchCheckId: combined.run.id } : null),
-          },
-        } as const;
-      }
-      // Everything up to `good` passes, everything up to `bad` fails.
-      let good = -1;
-      let bad = line.length - 1;
-      let failure = combined;
-      while (bad - good > 1) {
+      const ownChecked = checked.filter(
+        (_, index) => line[index]?.member.projectPath === member.projectPath,
+      );
+      // Everything up to `good` passes, everything up to `bad` fails. The steps after the one that
+      // fails say nothing about this failure, so the search leaves them out.
+      while (true) {
+        const bad = line.findIndex((item) => failureOf(item) !== undefined);
+        const failure = line[bad] && failureOf(line[bad]);
+        if (!failure) return undefined;
+        const through = failure.step;
+        const alone = yield* check(
+          member,
+          target,
+          "target",
+          [],
+          through,
+          eligibleOf(ownChecked, starter, mayGoOnWith).pipe(Effect.map((count) => count > 0)),
+        );
+        if (!alone) return undefined;
+        if (!alone.passed) {
+          if (alone.reason !== "exit")
+            return { passed: false, problem: unfinished(alone) } as const;
+          const branch = member.record.baseBranch;
+          // Both logs come before any output, because the history cuts a long detail at its end.
+          const detail = `The check fails with this batch, and also on ${branch} alone at ${target.slice(0, 12)}. ${notMerged()} The causes can differ, so a session can be to blame as well as ${branch}. Compare both logs and get every cause fixed, then start the merge queue again.\n\nLog with the batch: ${failure.logPath}\nLog of ${branch} alone: ${alone.logPath}\n\nWith the batch:\n${failure.message}\n\nOn ${branch} alone:\n${alone.message}`;
+          return {
+            passed: false,
+            problem: {
+              summary: `Check fails on ${branch} and the batch`,
+              detail,
+              cause: "target",
+              ...checkIdOf(alone),
+              ...(failure.run ? { batchCheckId: failure.run.id } : null),
+            },
+          } as const;
+        }
+        // Without one of these sessions, the failure may be gone too.
+        if (!(yield* stillEligible(checked.slice(0, bad + 1), starter, mayGoOnWith)))
+          return undefined;
+        const good = line
+          .slice(0, bad)
+          .findLastIndex(({ tip }) => (knownOf(member, tip)?.passes ?? -1) >= through);
+        if (bad - good === 1)
+          return { passed: false, blamed: bad, failure, checkedBy: member } as const;
         const middle = Math.floor((good + bad) / 2);
-        const result = yield* check(
+        const part = yield* check(
           member,
           line[middle]?.tip ?? target,
           "part",
           sessionIds.slice(0, middle + 1),
+          through,
+          stillEligible(checked.slice(0, middle + 1), starter, mayGoOnWith),
         );
-        if (result.passed) good = middle;
-        else if (result.reason !== "exit")
-          return { passed: false, problem: unfinished(result) } as const;
-        else {
-          bad = middle;
-          failure = result;
-        }
+        if (!part) return undefined;
+        if (!part.passed && part.reason !== "exit")
+          return { passed: false, problem: unfinished(part) } as const;
+        const ready = mergeable();
+        if (ready) return { passed: true, count: ready } as const;
       }
-      return { passed: false, blamed: bad, failure } as const;
     }
-    return { passed: true } as const;
+    return { passed: true, count: line.length } as const;
   });
 
   while (true) {
@@ -800,13 +911,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
       };
     if (!line.length) continue;
     const checked = line.map(({ member, tip }) => checkedOf(member, tip));
-    // A batch that lost a session or its command must not finish its check. Stopping it ends its
-    // processes.
-    const left = stillEligible(checked, starter, mayGoOnWith).pipe(
-      Effect.repeat({ schedule: Schedule.spaced("1 second"), while: (unchanged) => unchanged }),
-      Effect.as(undefined),
-    );
-    const result = yield* Effect.raceFirst(verdict(line, target.commit), left);
+    const result = yield* verdict(line, checked, target.commit);
     if (!result) continue;
     if (!result.passed) {
       if (result.problem) {
@@ -817,47 +922,59 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
       const blamed = line[result.blamed];
       if (!blamed) continue;
       const earlier = line.slice(0, result.blamed).map((item) => item.member);
+      const { failure, checkedBy } = result;
+      const command = scriptThrough(checkedBy, failure.step);
+      const step = command === checkedBy.check.script ? undefined : failedCommand(failure.run);
       const sendBack = blame(
         blamed.member,
         "The merge check fails with this work.",
-        `The check passes on ${baseBranch} at ${target.commit.slice(0, 12)}${
+        `The check ${step ? `gets past \`${step}\`` : "passes"} on ${baseBranch} at ${target.commit.slice(0, 12)}${
           earlier.length
             ? ` with the sessions that joined earlier (${yield* titlesOf(earlier)}), which merge first`
             : ""
-        }. It fails when ${blamed.member.request.commit.slice(0, 12)} is added.\nCommand: ${blamed.member.check.script}\n\n${result.failure.message}`,
+        }. It fails when ${blamed.member.request.commit.slice(0, 12)} is added.\nCommand: ${command}\n\n${failure.message}`,
         {
           task: failureTask({
-            command: failedCommand(result.failure.run),
-            failedTests: result.failure.failedTests,
+            command: failedCommand(failure.run),
+            failedTests: failure.failedTests,
           }),
-          ...checkIdOf(result.failure),
+          ...checkIdOf(failure),
         },
       );
       yield* conclude(checked, sendBack);
       continue;
     }
     if (!blocked) yield* running("merging");
+    const merging = line.slice(0, result.count);
+    const commit = repairedTip ?? merging.at(-1)?.tip ?? target.commit;
+    const mergingChecked = checked.slice(0, result.count);
     const published = yield* worktrees.publishBatch(
       checkout,
       {
         from: target.commit,
-        commit: repairedTip ?? onto,
+        commit,
         startedBy:
           starter.by === "manager"
             ? { by: "manager", managerSessionId: starter.managerSessionId }
             : { by: starter.by },
-        members: checked,
+        members: mergingChecked,
       },
-      yield* authorizationOf(checked, starter, mayGoOnWith),
+      yield* authorizationOf(mergingChecked, starter, mayGoOnWith),
     );
     yield* Effect.logInfo("Merge queue publication", {
       repository,
       from: target.commit,
-      commit: repairedTip ?? onto,
-      sessionIds: line.map(({ member }) => member.request.sessionId),
+      commit,
+      sessionIds: merging.map(({ member }) => member.request.sessionId),
+      remaining: line.length - merging.length,
       ...published,
     });
     if (published.outcome === "blocked") {
+      if (merging.length < line.length) {
+        // The rest does not wait for that: the search goes on, and this merges with more of it.
+        blockedParts.add(commit);
+        continue;
+      }
       yield* running("merging", { summary: published.summary, detail: published.detail });
       yield* Effect.sleep("5 seconds");
       continue;
@@ -868,7 +985,8 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
     if (published.outcome === "landed") {
       // The target passed the check together with this work, so no repair of it goes on.
       yield* endRepairs(repository);
-      for (const { member, tip } of line) {
+      mergedCount += merging.length;
+      for (const { member, tip } of merging) {
         yield* history.settle(batchId, member.request.sessionId, {
           outcome: "merged",
           landedCommit: tip,

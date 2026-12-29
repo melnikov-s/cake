@@ -19,6 +19,7 @@ export interface FailedTests extends Schema.Schema.Type<typeof FailedTests> {}
 export const MergeCheckRun = Schema.Struct({
   id: Schema.String,
   projectPath: Schema.String,
+  /** What ran. To find a failure, only the project's command up to the step that failed. */
   command: Schema.String,
   /** `batch`: everything together. `target`: the target branch alone. `part`: some of the sessions,
    * to find the one that fails. */

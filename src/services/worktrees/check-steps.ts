@@ -1,4 +1,5 @@
-/** Words that start or belong to a compound command. What runs inside one cannot be told apart. */
+/** Words that start or belong to a compound command. What runs inside one cannot be told apart. A
+ * whole `{ …; }` group is one step. */
 const compoundWords = new Set(
   "! { } [[ if then else elif fi for while until do done case esac select function".split(" "),
 );
@@ -8,10 +9,15 @@ const readsPreviousStatus = /\$\{?\?|PIPESTATUS|\bset\s+\+|\btrap\b|\$'/;
 
 export interface CheckSteps {
   readonly commands: ReadonlyArray<string>;
-  /** The same script, which also adds the index of each later step to a file when it starts. */
-  readonly marked: (file: string) => string;
+  /** The script up to the end of this step. After the last one it is the whole script. */
+  readonly upTo: (index: number) => string;
+  /** The same, which also adds the index of each later step to a file when it starts. */
+  readonly marked: (file: string, through: number) => string;
 }
 
+/** `2>&1` and `&>file` redirect. Any other single `&` runs in the background. */
+const startsBackground = (script: string, index: number) =>
+  script[index - 1] !== ">" && script[index - 1] !== "<" && script[index + 1] !== ">";
 const shellQuote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
 /**
@@ -26,6 +32,8 @@ export function checkStepsOf(script: string): CheckSteps | undefined {
   let kind: "and" | "sequence" | undefined;
   let start = 0;
   let depth = 0;
+  /** Inside `{ …; }`. */
+  let group = false;
   let quote: string | undefined;
   /** After `&&` a line break continues the chain. */
   let open = false;
@@ -61,15 +69,26 @@ export function checkStepsOf(script: string): CheckSteps | undefined {
       return undefined;
     else if (script.startsWith("<<", index)) return undefined;
     else if (depth > 0) continue;
+    else if (group) {
+      const before = script.slice(start, index);
+      const after = script[index + 1] ?? "\n";
+      if (character === "}" && /[;\n]\s*$/.test(before) && /[\s;&|<>]/.test(after)) group = false;
+      else if (character === "{" && /\s$/.test(before) && /\s/.test(after)) return undefined;
+      else if (script.startsWith("&&", index)) index += 1;
+      else if (character === "&" && startsBackground(script, index)) return undefined;
+    } else if (
+      character === "{" &&
+      script.slice(start, index).trim() === "" &&
+      /\s/.test(script[index + 1] ?? "")
+    )
+      group = true;
     else if (script.startsWith("&&", index)) {
       if (!close(index, "and")) return undefined;
       index += 1;
       start = index + 1;
     } else if (script.startsWith("||", index)) return undefined;
     else if (character === "&") {
-      // `2>&1` and `&>file` redirect. Anything else runs in the background.
-      if (script[index - 1] !== ">" && script[index - 1] !== "<" && script[index + 1] !== ">")
-        return undefined;
+      if (startsBackground(script, index)) return undefined;
     } else if (character === ";" || character === "\n") {
       if (script[index + 1] === ";") return undefined;
       if (character === ";" && script.slice(start, index).trim() === "") return undefined;
@@ -78,18 +97,24 @@ export function checkStepsOf(script: string): CheckSteps | undefined {
       start = index + 1;
     }
   }
-  if (quote || depth > 0 || !close(script.length) || open || steps.length < 2) return undefined;
+  if (quote || depth > 0 || group) return undefined;
+  if (!close(script.length) || open || steps.length < 2) return undefined;
   const commands = steps.map(({ start, end }) =>
     script.slice(start, end).replaceAll("\\\n", " ").replace(/\s+/g, " ").trim(),
   );
   for (const command of commands) {
     const word = command.split(/[\s(;]/, 1)[0] ?? "";
-    if (compoundWords.has(word) || /^[\w-]+\s*\(\s*\)/.test(command)) return undefined;
+    const isGroup = command.startsWith("{ ");
+    if ((!isGroup && compoundWords.has(word)) || /^[\w-]+\s*\(\s*\)/.test(command))
+      return undefined;
   }
+  const isLast = (index: number) => index >= steps.length - 1;
   return {
     commands,
-    marked: (file) =>
+    upTo: (index) => (isLast(index) ? script : script.slice(0, steps[index]!.end)),
+    marked: (file, through) =>
       steps
+        .slice(0, through + 1)
         .map(({ start, end }, index) => {
           const command = script.slice(start, end);
           if (index === 0) return script.slice(0, end);
@@ -98,6 +123,6 @@ export function checkStepsOf(script: string): CheckSteps | undefined {
           const mark = `{ echo ${index} >>${shellQuote(file)} || :; } 2>/dev/null`;
           return `${between} ${mark}${kind === "and" ? " &&" : "\n"} ${command}`;
         })
-        .join("") + script.slice(steps.at(-1)!.end),
+        .join("") + (isLast(through) ? script.slice(steps.at(-1)!.end) : ""),
   };
 }

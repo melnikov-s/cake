@@ -43,7 +43,7 @@ Use these terms in the UI, conversation, docs and new code. Keep exact labels an
 - **Review** — Inspecting changes. A **review thread** keeps feedback tied to its subject. **Review Chat** is a Side Chat with review context. Feedback or a report is not approval to merge or resolve.
 - **Readiness** — A declaration that the assigned work is complete and scoped checks passed at a specific commit. It is neither repository-wide validation nor merge authorization.
 - **Merge** — Integrate committed changes into the target branch. **Auto-merge** is the project’s opt-in for eligible delegated work, subject to safety checks. **Resolve** closes a Session’s active work; **Restore** reopens it. Merge alone does not resolve, and resolution does not merge. Importing Side Chat dialogue into a parent is a separate history operation. [Landing policy](../agent/auto-merge.md)
-- **Merge queue** — Finished delegated work of one repository that waits to be checked together. A **batch** is what one check covers. The **check command** is the project’s own; Cake only reads its exit code. A **merge manager** is the session that the user chose to decide what merges and when, instead of the queue’s timer. [Merge manager](../agent/merge-manager.md)
+- **Merge queue** — Finished delegated work of one repository that waits to be checked together. A **batch** is what one check covers. The **check command** is the project’s own; Cake only reads its exit code and, if it can tell the steps apart, which one failed. A **merge manager** is the session that the user chose to decide what merges and when, instead of the queue’s timer. [Merge manager](../agent/merge-manager.md)
 
 ## Widgets and artifacts
 

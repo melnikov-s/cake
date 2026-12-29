@@ -977,9 +977,14 @@ are read again at every step. A declaration without
 `mergeQueue.runPass` starts at most one worker per repository identity in the landing coordinator's
 fibers. A worker does one thing: it clears what an earlier app run left, resolves merged sessions, or
 runs a batch. A batch recomputes its line of branches in every round from what is still eligible and
-where the target is, and ends a running check as soon as a member leaves. Replays and passed commits
-are remembered within a batch, so another round only repeats what changed. After a failure it checks
-the target alone, then searches the prefixes of the line for the first one that fails. A failure or
+where the target is. A running check ends only when a session that it includes leaves, or, for the
+target alone, when the project has none left. Replays and what each check showed about its commit are
+remembered within a batch, so another round only repeats what changed. After a failure it checks the
+target alone, then searches the prefixes of the line for the first one that fails. These checks leave
+out the steps after the one that failed, if `checkStepsOf` can take the command apart. For each commit
+the batch keeps the last step that passed, and only a run of the whole command counts for the last
+one. The first prefix that passed it for all its projects merges at once, except in a merge manager's
+batch. The rest then replays to the same commits, so what is known about them still counts. A failure or
 conflict only counts if the target has not moved since the round started and every session, its
 source worktree and its command are still the ones that were checked. Otherwise the round starts
 over. The same is asked right before the target moves, because a commit or edit made by hand in a

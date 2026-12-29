@@ -7,6 +7,7 @@ import { Git } from "../git/Git";
 import type { WorktreeStorageError } from "../storage/WorktreeStorage";
 import type {
   BranchReplay,
+  ManagedWorktreesService,
   MergeAuthorization,
   MergeCheckObserver,
   MergeCheckResult,
@@ -217,13 +218,16 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
   const check = Effect.fn("MergeBatches.check")(function* (
     batchPath: string,
     commit: string,
-    command: { readonly script: string; readonly timeoutSeconds: number },
+    command: Parameters<ManagedWorktreesService["checkBatch"]>[2],
     observer?: MergeCheckObserver,
     captureOutput = false,
   ): Effect.fn.Return<MergeCheckResult, unknown> {
     const record = yield* find(batchPath);
     yield* checkOut(cwdOf(record), commit);
-    const steps = observer && checkStepsOf(command.script);
+    const steps = checkStepsOf(command.script);
+    const through = command.through ?? (steps?.commands.length ?? 1) - 1;
+    const script = steps?.upTo(through) ?? command.script;
+    let failedStep: number | undefined;
     const run = (script: string, watch?: Effect.Effect<void>) =>
       commands.run({
         label: "check",
@@ -233,18 +237,18 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
         timeout: `${command.timeoutSeconds} seconds`,
         onStart: (logPath) =>
           Effect.gen(function* () {
-            yield* observer?.started(logPath, steps?.commands) ?? Effect.void;
+            yield* observer?.started(logPath, steps?.commands.slice(0, through + 1)) ?? Effect.void;
             yield* watch ?? Effect.void;
           }),
       });
     const result = yield* Effect.scoped(
       Effect.gen(function* () {
-        if (!observer || !steps) return yield* run(command.script).pipe(Effect.result);
+        if (!observer || !steps) return yield* run(script).pipe(Effect.result);
         // Without a place for its marks, the check runs as it is and shows no steps.
         const marks = yield* fileSystem
           .makeTempFileScoped({ prefix: "cake-merge-check-" })
           .pipe(Effect.option);
-        if (Option.isNone(marks)) return yield* run(command.script).pipe(Effect.result);
+        if (Option.isNone(marks)) return yield* run(script).pipe(Effect.result);
         let seen = 0;
         const look = fileSystem.readFileString(marks.value).pipe(
           Effect.orElseSucceed(() => ""),
@@ -260,10 +264,19 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
           Effect.forkScoped,
         );
         const result = yield* run(
-          steps.marked(marks.value),
+          steps.marked(marks.value, through),
           Deferred.succeed(watching, undefined).pipe(Effect.asVoid),
         ).pipe(Effect.result);
         yield* look;
+        // A mark can be missing, for example because the check cleaned up temporary files. Naming a
+        // step that passed would search for the wrong failure, so then no step is named.
+        failedStep = yield* fileSystem.readFileString(marks.value).pipe(
+          Effect.map((text) => {
+            const started = text.split("\n").filter(Boolean).map(Number);
+            return started.every((step, index) => step === index + 1) ? started.length : undefined;
+          }),
+          Effect.orElseSucceed(() => undefined),
+        );
         return result;
       }),
     );
@@ -279,6 +292,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
         message,
         logPath,
         ...(failedTests ? { failedTests } : null),
+        ...(failedStep === undefined ? null : { failedStep }),
       };
     }
     if (captureOutput) {

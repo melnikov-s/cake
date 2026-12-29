@@ -30,6 +30,7 @@ import {
   ManagedMergeQueue,
   type ReviewedSession,
 } from "../../src/contracts/worktrees/merge-manager";
+import type { MergeBatchRecord } from "../../src/contracts/worktrees/merge-queue-history";
 import { projectChatSessionId } from "../../src/domain/cake-chats/cakeChatLocations";
 import * as autoMerge from "../../src/domain/worktrees/autoMerge";
 import { initialize, report, setEnabled } from "../../src/domain/worktrees/autoMergeReadiness";
@@ -3294,4 +3295,354 @@ it("starts nothing after an update in a project whose Auto-merge was off, until 
     }),
   );
   expect(project.subjects()).toEqual(["Work of beta", "Work of alpha", "Base"]);
+}, 60_000);
+
+/**
+ * A check with a fast and a slow step. Both note each commit that they run on. The fast one waits
+ * during its run number N while `hold-types-N` exists, the slow one while `hold-tests` exists.
+ */
+function setupSteps() {
+  const project = setup();
+  const { at } = project;
+  const note = (step: string) => `echo "$(git rev-parse HEAD)" >> '${at(step)}'`;
+  writeFileSync(
+    at("types.sh"),
+    `${note("types")}
+run=$(($(wc -l < '${at("types")}')))
+while [ -e '${at("hold-types-")}'$run ]; do sleep 0.05; done
+if [ -e left.txt ] && [ -e right.txt ]; then echo "left and right do not fit"; exit 1; fi
+if git grep -l BROKEN; then exit 1; fi
+`,
+  );
+  writeFileSync(
+    at("tests.sh"),
+    `${note("tests")}
+while [ -e '${at("hold-tests")}' ]; do sleep 0.05; done
+if git grep -l FAILING; then exit 1; fi
+`,
+  );
+  const command = `{ [ ! -L absent ] || rm absent; } && sh '${at("types.sh")}' && sh '${at("tests.sh")}'`;
+  project.configure({ mergeCheckCommand: command });
+  const ran = (step: "types" | "tests") =>
+    existsSync(at(step)) ? readFileSync(at(step), "utf8").trim().split("\n") : [];
+  return { ...project, command, ran };
+}
+/** What each check of the last batch ran on, and how it ended. */
+const checksOf = (batches: ReadonlyArray<MergeBatchRecord>) =>
+  batches[0]?.checks.map(({ of, sessionIds, result }) => [of, sessionIds.join(" "), result]);
+
+it("gives every session that breaks an early step its own finding before the slow step runs once", async () => {
+  const project = setupSteps();
+  writeFileSync(project.at("hold-tests"), "");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("a", { "a.txt": "a\n" }, { minutesAgo: 90 });
+      yield* cake.join("b", { "b.txt": "BROKEN\n" }, { minutesAgo: 89 });
+      yield* cake.join("c", { "left.txt": "left\n" }, { minutesAgo: 88 });
+      yield* cake.join("d", { "d.txt": "d\n" }, { minutesAgo: 87 });
+      yield* cake.join("e", { "e.txt": "BROKEN\n" }, { minutesAgo: 86 });
+      yield* cake.join("f", { "right.txt": "right\n" }, { minutesAgo: 85 });
+      yield* cake.until(() => project.ran("tests").length === 1);
+      // The slow step only starts now, and everybody already knows.
+      expect(project.prompts.map(({ sessionId }) => sessionId)).toEqual(["b", "e", "f"]);
+      const [b, e, f] = project.prompts.map(({ text }) => text);
+      expect(b).toContain("b.txt");
+      expect(b).not.toContain("e.txt");
+      expect(e).toContain("e.txt");
+      expect(e).not.toContain("b.txt");
+      expect(f).toContain("left and right do not fit");
+      expect(f).toContain("c work");
+      for (const text of [b, e, f]) {
+        expect(text).toContain("types.sh");
+        expect(text).not.toContain("tests.sh");
+      }
+      rmSync(project.at("hold-tests"));
+      yield* cake.until(settled);
+      const batches = yield* cake.batches;
+      expect(checksOf(batches)).toEqual([
+        ["batch", "a b c d e f", "exit"],
+        ["target", "", "passed"],
+        ["part", "a b c", "exit"],
+        ["part", "a", "passed"],
+        ["part", "a b", "exit"],
+        // `a` is known to pass from here on, then `a c d`.
+        ["batch", "a c d e f", "exit"],
+        ["part", "a c d", "passed"],
+        ["part", "a c d e", "exit"],
+        ["batch", "a c d f", "exit"],
+        ["batch", "a c d", "passed"],
+      ]);
+      const checks = batches[0]?.checks ?? [];
+      expect(checks[1]?.steps).toHaveLength(2);
+      expect(checks[1]?.command).not.toContain("tests.sh");
+      expect(checks.at(-1)?.command).toBe(project.command);
+    }),
+  );
+  const main = git(project.root, "rev-parse", "main");
+  expect(project.ran("tests")).toEqual([main]);
+  // Only the commit that merges runs the early step again, as part of its complete check.
+  expect(project.ran("types")).toHaveLength(10);
+  expect(new Set(project.ran("types").slice(0, -1)).size).toBe(9);
+  expect(project.ran("types").at(-1)).toBe(main);
+  expect(project.subjects()).toEqual(["Work of d", "Work of c", "Work of a", "Base"]);
+}, 60_000);
+
+/** `c` and `e` fail, and the check has no steps, so each part gets the complete check. */
+const joinFive = Effect.fn("joinFive")(function* (cake: {
+  join(
+    sessionId: string,
+    files: Record<string, string>,
+    options: { minutesAgo: number },
+  ): Effect.Effect<string, unknown, QueueServices>;
+}) {
+  const workspaces = new Map<string, string>();
+  for (const [index, id] of ["a", "b", "c", "d", "e"].entries()) {
+    const content = id === "c" || id === "e" ? "BROKEN\n" : `${id}\n`;
+    workspaces.set(
+      id,
+      yield* cake.join(id, { [`${id}.txt`]: content }, { minutesAgo: 90 - index }),
+    );
+  }
+  return workspaces;
+});
+
+it("merges a part at once that passed the complete check, and checks nothing twice", async () => {
+  const project = setup();
+  const merges: Array<{ readonly commit: string | undefined; readonly checks: number }> = [];
+  project.during.before = (_cwd, args) => {
+    if (args[0] === "merge") merges.push({ commit: args.at(-1), checks: project.checks().length });
+  };
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* joinFive(cake);
+      yield* cake.until(settled);
+      const batches = yield* cake.batches;
+      expect(checksOf(batches)).toEqual([
+        ["batch", "a b c d e", "exit"],
+        ["target", "", "passed"],
+        ["part", "a b", "passed"],
+        // On top of main with `a b` from here on.
+        ["part", "c", "exit"],
+        ["batch", "d e", "exit"],
+        ["part", "d", "passed"],
+      ]);
+      expect(batches).toMatchObject([
+        {
+          sessions: [
+            { sessionId: "a", outcome: "merged" },
+            { sessionId: "b", outcome: "merged" },
+            { sessionId: "c", outcome: "returned" },
+            { sessionId: "d", outcome: "merged" },
+            { sessionId: "e", outcome: "returned" },
+          ],
+        },
+      ]);
+    }),
+  );
+  expect(merges).toEqual([
+    { commit: project.checks()[2], checks: 3 },
+    { commit: project.checks()[5], checks: 6 },
+  ]);
+  expect(new Set(project.checks()).size).toBe(6);
+  expect(project.prompts.map(({ sessionId }) => sessionId)).toEqual(["c", "e"]);
+  expect(project.subjects()).toEqual(["Work of d", "Work of b", "Work of a", "Base"]);
+}, 60_000);
+
+it.each(["held", "changed"])(
+  "does not merge a part when one of its sessions is %s after the check",
+  async (how) => {
+    const project = setup();
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        const run = yield* actDuring;
+        const workspaces = yield* joinFive(cake);
+        // The last look at the main checkout, after `a b` passed.
+        project.during.after = async (cwd, args) => {
+          if (cwd !== project.root || args[0] !== "status") return;
+          project.during.after = undefined;
+          expect(project.checks()).toHaveLength(3);
+          if (how === "held") await run(cake.user.hold(["b"], true));
+          else {
+            const workspace = workspaces.get("b") ?? "";
+            writeFileSync(join(workspace, "b.txt"), "unchecked\n");
+            git(workspace, "commit", "-qam", "Unchecked");
+          }
+        };
+        yield* cake.until((queue) =>
+          how === "held"
+            ? queue?.sessions.length === 1 && queue.activity === undefined
+            : settled(queue),
+        );
+        expect(project.during.after).toBeUndefined();
+        expect(yield* cake.request("b")).toMatchObject({
+          state: how === "held" ? "ready" : "failed",
+        });
+      }),
+    );
+    expect(existsSync(join(project.root, "b.txt"))).toBe(false);
+    expect(project.subjects()).toEqual(["Work of d", "Work of a", "Base"]);
+    expect(project.checks()).toContain(git(project.root, "rev-parse", "main"));
+    expect(project.checks()).toContain(git(project.root, "rev-parse", "main~1"));
+    expect(project.prompts.map(({ sessionId }) => sessionId)).toEqual(["c", "e"]);
+  },
+  60_000,
+);
+
+it("merges a part although a session outside it is held after the check", async () => {
+  const project = setup();
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const run = yield* actDuring;
+      yield* joinFive(cake);
+      project.during.after = async (cwd, args) => {
+        if (cwd !== project.root || args[0] !== "status") return;
+        project.during.after = undefined;
+        await run(cake.user.hold(["d"], true));
+      };
+      yield* cake.until((queue) => queue?.sessions.length === 1 && queue.activity === undefined);
+      expect(checksOf(yield* cake.batches)?.slice(0, 4)).toEqual([
+        ["batch", "a b c d e", "exit"],
+        ["target", "", "passed"],
+        ["part", "a b", "passed"],
+        ["batch", "c e", "exit"],
+      ]);
+    }),
+  );
+  expect(project.subjects()).toEqual(["Work of b", "Work of a", "Base"]);
+  expect(project.prompts.map(({ sessionId }) => sessionId)).toEqual(["c", "e"]);
+}, 60_000);
+
+it("keeps looking for what fails while uncommitted files keep a part from merging", async () => {
+  const project = setup();
+  writeFileSync(join(project.root, "a.txt"), "mine\n");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* joinFive(cake);
+      const queue = yield* cake.until((item) => item?.problem !== undefined);
+      expect(queue?.problem?.summary).toBe("Waiting for a.txt");
+      expect(project.prompts.map(({ sessionId }) => sessionId)).toEqual(["c", "e"]);
+      expect(project.subjects()).toEqual(["Base"]);
+      rmSync(join(project.root, "a.txt"));
+      yield* cake.until(settled);
+    }),
+  );
+  expect(project.subjects()).toEqual(["Work of d", "Work of b", "Work of a", "Base"]);
+}, 60_000);
+
+it("says what of a batch had merged when the check of the rest gives no verdict", async () => {
+  const project = setup({
+    mergeCheckCommand:
+      "sh -c '[ ! -e d.txt ] || [ ! -e c.txt ] || exit 1; [ ! -e c.txt ] || kill -SEGV $$'",
+  });
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* joinFive(cake);
+      const queue = yield* cake.until((item) => item?.problem !== undefined);
+      expect(queue?.problem).toMatchObject({
+        summary: "Check crashed",
+        detail: expect.stringContaining(
+          "2 sessions of this batch had already merged. Nothing else was merged.",
+        ),
+      });
+    }),
+  );
+  expect(project.prompts).toEqual([]);
+  expect(project.subjects()).toEqual(["Work of b", "Work of a", "Base"]);
+}, 60_000);
+
+it.each([
+  {
+    during: "main alone",
+    run: 2,
+    checks: [
+      ["batch", "a b c d e", "exit"],
+      ["target", "", "passed"],
+      ["batch", "a b c d", "exit"],
+      ["part", "a b", "passed"],
+      ["part", "a b c", "exit"],
+      ["batch", "a b d", "passed"],
+    ],
+  },
+  {
+    during: "other sessions",
+    run: 3,
+    checks: [
+      ["batch", "a b c d e", "exit"],
+      ["target", "", "passed"],
+      ["part", "a b", "passed"],
+      // The failure could have been the one of `e`.
+      ["batch", "a b c d", "exit"],
+      ["part", "a b c", "exit"],
+      ["batch", "a b d", "passed"],
+    ],
+  },
+])(
+  "lets a session leave during a check of $during without restarting it",
+  async ({ run, checks }) => {
+    const project = setupSteps();
+    writeFileSync(project.at(`hold-types-${run}`), "");
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        yield* cake.join("a", { "a.txt": "a\n" }, { minutesAgo: 90 });
+        yield* cake.join("b", { "b.txt": "b\n" }, { minutesAgo: 89 });
+        yield* cake.join("c", { "c.txt": "BROKEN\n" }, { minutesAgo: 88 });
+        yield* cake.join("d", { "d.txt": "d\n" }, { minutesAgo: 87 });
+        yield* cake.join("e", { "e.txt": "e\n" }, { minutesAgo: 86 });
+        yield* cake.until(() => project.ran("types").length === run);
+        yield* cake.user.sendBack("Rename it.", yield* cake.reviewed("e"));
+        // Longer than Cake takes to notice who left.
+        yield* Effect.sleep("2500 millis");
+        expect(project.ran("types")).toHaveLength(run);
+        rmSync(project.at(`hold-types-${run}`));
+        yield* cake.until(settled);
+        expect(checksOf(yield* cake.batches)).toEqual(checks);
+      }),
+    );
+    expect(project.prompts.map(({ sessionId }) => sessionId)).toEqual(["e", "c"]);
+    expect(project.ran("tests")).toEqual([git(project.root, "rev-parse", "main")]);
+    expect(project.subjects()).toEqual(["Work of d", "Work of b", "Work of a", "Base"]);
+  },
+  60_000,
+);
+
+it("stops the check of main alone when the user stops the batch", async () => {
+  const project = setupSteps();
+  writeFileSync(project.at("hold-types-2"), "");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("a", { "a.txt": "BROKEN\n" });
+      yield* cake.until(() => project.ran("types").length === 2);
+      yield* cake.user.stop;
+      yield* cake.until(isStopped);
+      expect(checksOf(yield* cake.batches)).toEqual([
+        ["batch", "a", "exit"],
+        ["target", "", "stopped"],
+      ]);
+    }),
+  );
+  expect(project.prompts).toEqual([]);
+}, 60_000);
+
+it("blames a session for an early step only, when main itself fails a later one", async () => {
+  const project = setupSteps();
+  writeFileSync(join(project.root, "shared.txt"), "FAILING\n");
+  git(project.root, "commit", "-qam", "Break the tests of main");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("a", { "a.txt": "a\n" }, { minutesAgo: 90 });
+      yield* cake.join("b", { "b.txt": "BROKEN\n" }, { minutesAgo: 89 });
+      const queue = yield* cake.until((item) => item?.problem !== undefined);
+      expect(queue?.problem).toMatchObject({ cause: "target" });
+      expect(checksOf(yield* cake.batches)).toEqual([
+        ["batch", "a b", "exit"],
+        ["target", "", "passed"],
+        ["part", "a", "passed"],
+        ["batch", "a", "exit"],
+        ["target", "", "exit"],
+      ]);
+      expect(yield* cake.request("a")).toMatchObject({ state: "ready", readyToMerge: true });
+    }),
+  );
+  expect(project.prompts.map(({ sessionId }) => sessionId)).toEqual(["b"]);
+  expect(project.subjects()).toEqual(["Break the tests of main", "Base"]);
 }, 60_000);
