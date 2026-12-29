@@ -65,7 +65,9 @@ The agent decides what is best for the batch. It can combine:
 
 **Authority:** the start of the batch covers the agent's fix and the merge of that batch, also if the timer or only the user starts batches. The agent decides about nothing else, and its worktree merges only with that batch. Cake still checks, merges and resolves.
 
-**If it fails:** when the agent gives up, ends with an error, is stopped or closed, or ends its turn without a decision, nothing more merges. The queue [stops](#when-the-queue-stops) with that reason. The user can stop the batch at any time, which also stops the agent. After a batch that ended well, its session resolves; otherwise it stays open.
+**If it fails:** when the agent gives up, ends with an error, is stopped or closed, or ends its turn without a decision, nothing more merges. The queue [stops](#when-the-queue-stops) with that reason. The user can stop the batch at any time, which also stops the agent.
+
+**Its session closes with the batch:** Cake resolves it once the batch has ended, whether it merged, failed, was stopped or was cut off by a restart, and after the agent's last turn. While the batch runs, also while Cake checks the fix, the session stays open. An unmerged branch and a folder with uncommitted work [are kept](family-lifecycle.md#folders-of-resolved-sessions). The history and the notice of the stop still link the closed session. If the user reopens it, it stays open.
 
 **What the check command can do:** Cake sets `CAKE_MERGE_CHECK_FAILURE` to the path of a file. A command that fails in tests writes to it what it needs to find them again, in any form. If it did, Cake runs the failed step again with `CAKE_MERGE_CHECK_RETRY=1` and the same file, and the step then has to run only those tests. If they pass, the next step follows, so tests of the step that had not run yet never do: a step has to run all its tests before it fails, or each suite is a step of its own. A command that writes no file gets no such retry, and every failure goes to the agent.
 
@@ -94,7 +96,7 @@ It is the project’s saved Auto-merge preference: on means Automatically. So a 
 
 ### When the queue stops
 
-Cake wakes Project Chat once for each stop that needs somebody: a batch whose agent failed or gave up, a check without a verdict, a batch that waits for files or a branch in the target checkout, an unfinished merge, a missing check command, or a merge manager that is gone. The notice gives the reason and the waiting sessions, and comes with Project Chat's next batch of updates. If the stop ends before that, the notice is dropped. A check that the user or an agent stopped is no such stop.
+Cake wakes Project Chat once for each stop that needs somebody: a batch whose agent failed or gave up, a check without a verdict, a batch that waits for files or a branch in the target checkout, an unfinished merge, a missing check command, or a merge manager that is gone. The notice gives the reason, the waiting sessions and the closed session of the batch's agent, and comes with Project Chat's next batch of updates. If the stop ends before that, the notice is dropped. A check that the user or an agent stopped is no such stop.
 
 After a stop, the waiting sessions have no next step. If Project Chat does not get the queue going or link a working repair session to their to-dos, those move to Needs attention.
 

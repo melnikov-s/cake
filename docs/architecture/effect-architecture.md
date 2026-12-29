@@ -1009,7 +1009,9 @@ the agent fails or is stopped, `problem` stays set and `publishBatch` is refused
 that passed. The batch waits for the end of the turn that decided. `mergeQueueDecisions.rejectWork`
 ends a declaration, so nothing but new readiness brings the work back. The history record names the
 agent, which is how `mergeManager.deciderOf` and `sessionCompaction` know its session, and why its
-worktree cannot merge in another way.
+worktree cannot merge in another way. `closeEndedAgents` runs in every pass and resolves the agent of
+each batch that has `endedAt` in the history, then marks it `closed`. So a batch that a restart cut off
+needs no case of its own, and a session that the user reopens stays open.
 
 A failure or
 conflict only counts if the target has not moved since the round started and every session, its

@@ -254,13 +254,14 @@ echo "pass $(git rev-parse HEAD) $PWD" >> '${at("checks")}'
       for (const name of names) expect(text).toContain(`${name} work`);
     });
 
-  const resolved = (...names: string[]) =>
+  const resolved = (...names: string[]) => resolvedAs(...names.map((name) => `${name} work`));
+  const resolvedAs = (...titles: string[]) =>
     eventually(async () => {
       await showSessions(cake);
       const header = screen.getByRole("button", { name: /^Resolved sessions/ });
       if (header.getAttribute("aria-expanded") !== "true") await user.click(header);
       const list = within(screen.getByRole("region", { name: "Resolved sessions" }));
-      for (const name of names) list.getByRole("button", { name: new RegExp(`^${name} work`) });
+      for (const title of titles) list.getByRole("button", { name: new RegExp(`^${title}`) });
     });
 
   const checkLog = (kind: "start" | "pass") =>
@@ -298,6 +299,7 @@ echo "pass $(git rev-parse HEAD) $PWD" >> '${at("checks")}'
     queued,
     openQueue,
     resolved,
+    resolvedAs,
     at,
     configure: async () => {
       const [saved] = await ask(
@@ -593,6 +595,8 @@ it(
     expect(text).toContain("The merge queue stopped: The agent stopped the batch");
     expect(text).toContain("Main itself is BROKEN.");
     for (const name of ["Alpha", "Beta"]) expect(text).toContain(`${name} work`);
+    expect(text).toContain("Cake gave this batch to session");
+    await project.resolvedAs("Repair the merge batch of 2 sessions");
 
     await project.commitToMain("shared.txt", "repaired");
     const [restarted, again] = await project.ask(

@@ -261,6 +261,20 @@ it("keeps an interrupted report explanation visible without system details", () 
   expect(screen.queryByRole("button", { name: "System details" })).toBeNull();
 });
 
+it("links the notice of a stopped merge queue to the session that had the batch", async () => {
+  using fixture = show(
+    reminder(
+      { ...base, merged: false, resolutionSucceeded: false, agentSessionId: "batch-agent" },
+      "The merge queue stopped",
+      "blocked",
+    ),
+  );
+  const batch = await results(fixture, false);
+  expect(within(batch).getByRole("link", { name: "Open session" }).getAttribute("href")).toBe(
+    "cake://session/batch-agent",
+  );
+});
+
 it("falls back safely on malformed typed metadata", () => {
   const text = reminder(
     undefined,

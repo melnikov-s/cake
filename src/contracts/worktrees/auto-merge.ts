@@ -34,6 +34,8 @@ export const AutoMergeOutcome = Schema.Struct({
   merged: Schema.Boolean,
   resolutionSucceeded: Schema.Boolean,
   message: Schema.String,
+  /** The session that Cake gave the merge batch that this is about. */
+  agentSessionId: Schema.optionalKey(Schema.String),
 });
 export interface AutoMergeOutcome extends Schema.Schema.Type<typeof AutoMergeOutcome> {}
 

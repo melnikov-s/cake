@@ -117,6 +117,8 @@ export interface MergeBatchState {
     /** Where the target was. The same problem at another commit is another stop. */
     readonly target?: string | undefined;
     readonly managerSessionId?: string;
+    /** The session that Cake gave the batch. */
+    readonly agentSessionId?: string | undefined;
     /** On purpose, so there is nothing to repair. */
     readonly by?: "user" | "agent";
   };

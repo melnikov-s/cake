@@ -45,7 +45,6 @@ import {
   type MergeAuthorization,
 } from "../../services/worktrees/ManagedWorktrees";
 import { WorktreeLandingAgent } from "../../services/worktrees/WorktreeLandingAgent";
-import { WorktreeLandingCompletion } from "../../services/worktrees/WorktreeLandingCompletion";
 import {
   WorktreeLandingCoordinator,
   type BatchStarter,
@@ -62,7 +61,7 @@ import {
   settleMerged,
 } from "./autoMergeSettlement";
 import { workIn } from "./workingDirectoryWork";
-import { makeBatchAgent, type Handover } from "./mergeBatchAgent";
+import { closeEndedAgents, makeBatchAgent, type Handover } from "./mergeBatchAgent";
 import { failureOf, handoverOf } from "./mergeBatchBriefing";
 import {
   makeBatchChecks,
@@ -428,6 +427,8 @@ interface Stop {
   readonly managed: boolean;
   /** Only the user starts batches there. */
   readonly manual: boolean;
+  /** Who had the batch that stopped. */
+  readonly agentSessionId?: string | undefined;
 }
 const STOP_NOTICE_PREFIX = "merge-queue:";
 /** The same for the same stop, also after a restart. */
@@ -462,11 +463,16 @@ const reportStops = Effect.fn("MergeQueue.reportStops")(function* (stops: Readon
       : stop.managed
         ? "This project has a merge manager: once the cause is gone, it starts the next batch, or the user does."
         : "Once the cause is gone, or if the failure was a fluke, call worktrees.restartMergeQueue {}.";
+    const { agentSessionId } = stop;
+    const agent = agentSessionId
+      ? `\n\nCake gave this batch to session ${agentSessionId}. It closes with the batch, and its conversation can still be opened and read.`
+      : "";
     const autoMergeOutcome = {
+      ...(agentSessionId ? { agentSessionId } : null),
       targetBranch: stop.targetBranch,
       merged: false,
       resolutionSucceeded: false,
-      message: `The merge queue stopped: ${stop.problem.summary}. This finished work waits, and nobody else acts on it: ${sessions.join(", ")}.\n\n${stop.problem.detail}\n\n${next} If a session repairs it, link that session to the to-dos of the waiting work. Without a next step they go to Needs attention.`,
+      message: `The merge queue stopped: ${stop.problem.summary}. This finished work waits, and nobody else acts on it: ${sessions.join(", ")}.\n\n${stop.problem.detail}${agent}\n\n${next} If a session repairs it, link that session to the to-dos of the waiting work. Without a next step they go to Needs attention.`,
     };
     yield* storage.recordMergeQueueStop(
       stop.requests.map((request) => request.id),
@@ -506,7 +512,6 @@ interface BatchEnd {
   readonly problem?: MergeQueueProblem;
   /** Where the target was. */
   readonly target?: string;
-  readonly agent?: { readonly sessionId: string; readonly workingDirectory: string };
 }
 
 /**
@@ -1078,11 +1083,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
     }
   });
   const end: BatchEnd | undefined = yield* rounds().pipe(Effect.ensuring(agent.close));
-  const session = Option.getOrUndefined(agent.session());
-  return {
-    ...end,
-    ...(session ? { agent: session } : null),
-  } satisfies BatchEnd;
+  return end ?? {};
 }, Effect.scoped);
 
 const endRepairs = Effect.fn("MergeQueue.endRepairs")(function* (repository: string) {
@@ -1284,21 +1285,6 @@ const diagnose = Effect.fn("MergeQueue.diagnose")(function* (
   );
 });
 
-/** Its work is done with the batch. After a failure it stays open for whoever looks into that. */
-const closeAgentSession = Effect.fn("MergeQueue.closeAgentSession")(function* ({
-  sessionId,
-  workingDirectory,
-}: NonNullable<BatchEnd["agent"]>) {
-  const completion = yield* WorktreeLandingCompletion;
-  yield* FiberMap.run(
-    (yield* WorktreeLandingCoordinator).fibers,
-    `merge-agent:${sessionId}`,
-    completion
-      .resolveWorkingDirectory(workingDirectory)
-      .pipe(Effect.ignore({ log: "Warn", message: "Merge batch agent was not resolved" })),
-  );
-});
-
 const runBatch = Effect.fn("MergeQueue.runBatch")(function* (
   repository: string,
   chosen: ReadonlyArray<Member>,
@@ -1374,6 +1360,9 @@ const runBatch = Effect.fn("MergeQueue.runBatch")(function* (
         requestIds: ids,
         problem: failed,
         target: end.target,
+        agentSessionId: (yield* SubscriptionRef.get((yield* MergeQueueStorage).state)).batches.find(
+          (batch) => batch.id === batchId,
+        )?.agent?.sessionId,
         ...(starter.by === "manager" ? { managerSessionId: starter.managerSessionId } : null),
       }
     : stoppedBy && {
@@ -1419,7 +1408,6 @@ const runBatch = Effect.fn("MergeQueue.runBatch")(function* (
       ? { results: new Map(state.results).set(starter.projectPath, result) }
       : null),
   }));
-  if (end.agent && !stopped) yield* closeAgentSession(end.agent);
   // Last, so that the manager can start the next batch as soon as it reads this.
   if (result && starter.by === "manager") yield* mergeBatchResults.report(starter, result);
 });
@@ -1469,6 +1457,7 @@ const leaveToMerge = Effect.fn("MergeQueue.leaveToMerge")(function* (
 
 /** One look at every queue: does the next thing in each repository, and shows how it stands. */
 export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
+  yield* closeEndedAgents();
   const storage = yield* SessionFamilyStorage;
   const coordinator = yield* WorktreeLandingCoordinator;
   const application = yield* ApplicationState;

@@ -90,6 +90,8 @@ export const MergeBatchRecord = Schema.Struct({
       sessionId: Schema.String,
       worktreePath: Schema.String,
       startedAt: Milliseconds,
+      /** Cake resolved it after the batch. If it is open again, the user wanted that. */
+      closed: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
   /** What failed and then passed on the same commit: tests by their names, or else a command. */

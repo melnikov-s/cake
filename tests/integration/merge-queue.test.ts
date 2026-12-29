@@ -279,6 +279,7 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
               Effect.gen(function* () {
                 const { worktreePath } = yield* inQueue(createCheckout(projectPath));
                 agent.worktree = worktreePath;
+                closed.delete("agent");
                 yield* beforeTurn({ sessionId: "agent", workingDirectory: worktreePath });
                 if (agent.refuses)
                   return yield* new WorktreeLandingAgentError({
@@ -296,7 +297,13 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
           Layer.succeed(WorktreeLandingCompletion, {
             resolveWorkingDirectory: (workingDirectory) =>
               worktrees.cleanupResolved(workingDirectory, { lifecycle: {} }).pipe(
-                Effect.orDie,
+                (cleanup) =>
+                  workingDirectory === agent.worktree
+                    ? // It is resolved also if its folder has to stay.
+                      Effect.sync(() => closed.set("agent", "resolved")).pipe(
+                        Effect.andThen(Effect.ignore(cleanup)),
+                      )
+                    : Effect.orDie(cleanup),
                 Effect.as({
                   projectPath: root,
                   workingDirectory,
@@ -4121,11 +4128,99 @@ it.each<{
           expect(yield* cake.notices).toHaveLength(1);
         }
         expect(yield* cake.request("alpha")).toMatchObject({ state: "ready" });
-        if (refuses) expect((yield* cake.batches)[0]?.agent).toBeUndefined();
-        else expect(yield* why(cake.as("agent").diagnose("true"))).toContain("has ended");
+        if (refuses) {
+          expect((yield* cake.batches)[0]?.agent).toBeUndefined();
+          expect(project.closed.get("agent")).toBe("resolved");
+        } else expect(yield* why(cake.as("agent").diagnose("true"))).toContain("has ended");
       }),
     );
     expect(project.subjects()).toEqual(["Base"]);
+  },
+  60_000,
+);
+
+it.each(["merges", "fails", "is stopped by the user", "is cut off by a restart"])(
+  "keeps the agent's session open while its fix is checked, and closes it when the batch %s",
+  async (end) => {
+    const project = setupSteps();
+    const { agent, closed, busy } = project;
+    writeFileSync(project.at("hold-build"), "");
+    const isClosed = () => Effect.sync(() => closed.get("agent") === "resolved");
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        // So nothing starts again by itself.
+        yield* setEnabled(project.root, false);
+        yield* cake.join("alpha", { "alpha.txt": "FAILING\n" });
+        const alpha = yield* cake.reviewed("alpha");
+        agent.act = () =>
+          Effect.gen(function* () {
+            const decision = yield* wayOut(cake, project);
+            yield* cake.as("agent").goOn({ sessions: [alpha], ...decision });
+            return "complete" as const;
+          });
+        yield* cake.user.start(alpha);
+        yield* cake.until(() => project.ran("build").length === 1);
+        for (let look = 0; look < 5; look += 1) {
+          yield* cake.pass;
+          yield* Effect.sleep("50 millis");
+        }
+        expect(closed.has("agent")).toBe(false);
+        expect(existsSync(agent.worktree)).toBe(true);
+        if (end === "is cut off by a restart") return;
+
+        if (end === "is stopped by the user") {
+          // Its last turn takes a moment to end.
+          busy.add(agent.worktree);
+          yield* cake.user.stop;
+          yield* cake.until(isStopped);
+          yield* cake.pass;
+          expect(closed.has("agent")).toBe(false);
+          busy.delete(agent.worktree);
+        } else if (end === "fails") {
+          writeFileSync(join(agent.worktree, "notes.txt"), "not committed\n");
+          agent.act = () => Effect.succeed("failed" as const);
+          writeFileSync(join(project.root, "shared.txt"), "moved\n");
+          git(project.root, "commit", "-qam", "Moved");
+        }
+        rmSync(project.at("hold-build"));
+        yield* cake.until(isClosed);
+        const [batch] = yield* cake.batches;
+        expect(batch?.problem?.summary).toBe(
+          { fails: "The agent failed", "is stopped by the user": "Stopped" }[end],
+        );
+        if (end !== "fails") return;
+        const [notice] = yield* cake.notices;
+        expect(notice?.autoMergeOutcome).toMatchObject({
+          agentSessionId: "agent",
+          message: expect.stringContaining("Cake gave this batch to session agent."),
+        });
+      }),
+    );
+    rmSync(project.at("hold-build"), { force: true });
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        yield* cake.until(isClosed);
+        yield* cake.until(() =>
+          Effect.map(cake.batches, ([batch]) => batch?.agent?.closed === true),
+        );
+        const [batch, ...others] = yield* cake.batches;
+        expect(others).toEqual([]);
+        expect(batch?.agent).toMatchObject({ sessionId: "agent", closed: true });
+        if (end === "is cut off by a restart") expect(batch?.problem?.summary).toBe("Interrupted");
+        if (end !== "merges")
+          expect(yield* cake.request("alpha")).toMatchObject({ state: "ready" });
+        // Whoever opens it again wants it open.
+        closed.delete("agent");
+        for (let look = 0; look < 3; look += 1) {
+          yield* cake.pass;
+          yield* Effect.sleep("50 millis");
+        }
+        expect(closed.has("agent")).toBe(false);
+      }),
+    );
+    expect(existsSync(join(agent.worktree, "notes.txt"))).toBe(end === "fails");
+    expect(existsSync(agent.worktree)).toBe(end === "fails");
+    expect(git(project.root, "log", "--branches", "--format=%s")).toContain("Fix the tests");
   },
   60_000,
 );

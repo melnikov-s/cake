@@ -57,9 +57,9 @@ export const SessionUpdateEntry = observer(function SessionUpdateEntry({
           ? "Auto-merge needs review"
           : undefined;
     const item = linkedTodos[0];
-    const sessionHref = entry.sessionId
-      ? `cake://session/${encodeURIComponent(entry.sessionId)}`
-      : undefined;
+    // The notice of a stopped merge queue comes from the chat that shows it.
+    const sessionId = outcome?.agentSessionId ?? entry.sessionId;
+    const sessionHref = sessionId ? `cake://session/${encodeURIComponent(sessionId)}` : undefined;
     return (
       <div
         data-slot="session-system-update"
