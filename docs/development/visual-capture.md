@@ -25,6 +25,9 @@ The command starts at once and builds Cake before launching it. Only its build c
 
 `background-turn` shows Cake Chat while the agent works on a subagent's report and the user's message waits.
 
+`opened-todos`, and `browser-opened-todos` for the browser app and phones, show the rows for to-dos opened from
+Needs attention and Recommended next, each with a short and a long title.
+
 `integration-icons` puts sessions on a declared icon, a built-in icon and no icon beside Pi sessions. `my-sessions` checks that a row's project and integration icons line up with their text; `sessions`, `local-session` and `worktree-session` cover the session list and composer bar; `settings`, `picker` and `chosen` cover the setting.
 
 `sidebar-session-groups-long`, and `browser-sidebar-session-groups-long` for the browser app and phones, show

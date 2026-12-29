@@ -29,7 +29,7 @@ import {
   ChatTextMessage,
   type CanonicalTranscriptBehavior,
 } from "./chat-message";
-import { OpenedTodoBadge } from "./opened-todo-badge";
+import { OpenedTodoRow } from "./opened-todo-row";
 import { OriginalMessage } from "./original-message";
 import { ReviewRunMessage } from "./chat-transcript-elements";
 import { RetryNotice } from "./retry-notice";
@@ -418,7 +418,7 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
   if (part.kind === "context") {
     if (part.taskTodoId)
       return (
-        <OpenedTodoBadge
+        <OpenedTodoRow
           part={part}
           title={part.text || behavior.todos?.transcriptTodos.get(part.taskTodoId)?.title}
         />
