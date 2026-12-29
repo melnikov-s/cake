@@ -37,6 +37,8 @@ export class TerminalStore extends Store<{
   private connectionEpoch = 0;
   private readonly dataListeners = observable(new Map<string, Set<(data: string) => void>>());
   private readonly bufferedData = observable(new Map<string, string>());
+  /** Typed while the shell was still opening. */
+  private readonly pendingInput = observable(new Map<string, string>());
   private readonly orphanEvents = observable(
     new Map<
       string,
@@ -135,6 +137,7 @@ export class TerminalStore extends Store<{
     this.eventsReady = false;
     this.connectionEpoch++;
     this.bufferedData.clear();
+    this.pendingInput.clear();
     this.entries = this.entries.map((entry) => ({
       ...entry,
       terminalId: undefined,
@@ -177,6 +180,7 @@ export class TerminalStore extends Store<{
     this.entries = this.entries.filter((candidate) => candidate.key !== key);
     this.dataListeners.delete(key);
     this.bufferedData.delete(key);
+    this.pendingInput.delete(key);
     const next = remaining.at(-1);
     if (next) this.setActiveEntry(next.target, next.key);
     else {
@@ -258,6 +262,9 @@ export class TerminalStore extends Store<{
       const orphaned = this.orphanEvents.get(opened.terminalId);
       this.orphanEvents.delete(opened.terminalId);
       for (const event of orphaned ?? []) this.receive(event);
+      const typed = this.pendingInput.get(key);
+      this.pendingInput.delete(key);
+      if (typed) this.write(key, typed);
     } catch (error) {
       if (
         this.signal.aborted ||
@@ -265,6 +272,7 @@ export class TerminalStore extends Store<{
         !this.entries.some((entry) => entry.key === key && entry.opening)
       )
         return;
+      this.pendingInput.delete(key);
       this.setEntry({
         key,
         target,
@@ -275,8 +283,13 @@ export class TerminalStore extends Store<{
   }
 
   write(key: string, data: string) {
-    const terminalId = this.entries.find((entry) => entry.key === key)?.terminalId;
-    if (!terminalId || !data) return;
+    const entry = this.entries.find((candidate) => candidate.key === key);
+    const terminalId = entry?.terminalId;
+    if (!terminalId) {
+      if (entry?.opening) this.pendingInput.set(key, (this.pendingInput.get(key) ?? "") + data);
+      return;
+    }
+    if (!data) return;
     void this.terminals.write(terminalId, data).catch((error) => {
       this.updateEntry(key, { error: error instanceof Error ? error.message : String(error) });
     });
@@ -350,6 +363,7 @@ export class TerminalStore extends Store<{
     for (const key of keySet) {
       this.dataListeners.delete(key);
       this.bufferedData.delete(key);
+      this.pendingInput.delete(key);
     }
   }
 

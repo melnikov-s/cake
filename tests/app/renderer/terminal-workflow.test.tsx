@@ -449,6 +449,31 @@ describe("Terminal workflow", () => {
     );
   });
 
+  it("sends what was typed while the shell opened, and nothing typed for a shell that failed", async () => {
+    const failing = deferred<OpenedTerminal>();
+    const opening = deferred<OpenedTerminal>();
+    const open = vi
+      .fn<Client["terminals"]["open"]>()
+      .mockImplementationOnce(() => failing.promise)
+      .mockImplementationOnce(() => opening.promise);
+    const write = vi.fn<Client["terminals"]["write"]>(async () => undefined);
+    using fixture = renderTerminal({ terminals: { open, write } });
+    const type = (text: string) =>
+      fixture.user.type(screen.getByRole("textbox", { name: "Terminal input" }), text);
+    await fixture.user.click(screen.getByRole("button", { name: "Terminal" }));
+    await type("lost");
+    await act(async () => failing.reject(new Error("No shell")));
+    await fixture.user.click(screen.getByRole("button", { name: "Restart shell" }));
+    await type("pwd");
+    expect(write).not.toHaveBeenCalled();
+    await act(async () => opening.resolve({ terminalId: "shell", shell: "zsh" }));
+    await type("!");
+    expect(write.mock.calls.map(([id, data]) => [id, data])).toEqual([
+      ["shell", "pwd"],
+      ["shell", "!"],
+    ]);
+  });
+
   it("discards a disconnected socket's late open and requires reconnection plus an explicit restart", async () => {
     const opening = deferred<OpenedTerminal>();
     const open = vi
