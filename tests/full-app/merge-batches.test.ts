@@ -27,8 +27,11 @@ const ready = (claims: object = finished) => cakeCall("worktrees.reportReadiness
 /** Looks twice a second. `waitFor` looks at every change of the screen, also those it causes. */
 const eventually = <T>(look: () => T | Promise<T>) =>
   vi.waitFor(look, { timeout: 45_000, interval: 500 });
-/** For hangs only. */
-const limit = 180_000;
+/**
+ * For hangs only, and each wait ends sooner by itself. The longest test is steady work
+ * for one minute, and for more than three on a busy computer.
+ */
+const limit = 600_000;
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
