@@ -7,6 +7,7 @@ import { Effect } from "effect";
 import { beforeAll, describe, expect, it } from "vitest";
 import { discussionHandlers } from "../../src/ipc/server/DiscussionHandlers";
 import { projectSessionHandlers } from "../../src/ipc/server/ProjectSessionHandlers";
+import type { Visit } from "../../src/renderer/persistence/place-memory";
 import { openBrowserSession } from "./fixtures/browser-navigation";
 import { phoneNetwork } from "./fixtures/phone-network";
 import { remoteBrowser } from "./fixtures/remote-browser";
@@ -61,7 +62,7 @@ const sessionAnchor = {
 /** Notes in every frame what a person sees in the middle of the page. */
 const watch = (page: Page) =>
   page.addInitScript(() => {
-    const seen: { at: number; what: string }[] = [];
+    const seen: { at: number; what: string; frames: number }[] = [];
     const sent: [number, string][] = [];
     const got: [number, number][] = [];
     Object.assign(window, { seen, sent, got });
@@ -95,11 +96,15 @@ const watch = (page: Page) =>
           : document.querySelector("#root main")
             ? "blank chat"
             : "blank page";
-      if (seen.at(-1)?.what !== what) seen.push({ at: Math.round(performance.now()), what });
+      const last = seen.at(-1);
+      if (last?.what === what) last.frames++;
+      else seen.push({ at: Math.round(performance.now()), what, frames: 1 });
       requestAnimationFrame(look);
     };
     look();
   });
+const seenOn = (page: Page) =>
+  page.evaluate((): { at: number; what: string; frames: number }[] => Reflect.get(window, "seen"));
 const timeline = (page: Page) =>
   page.evaluate(() => ({
     seen: Reflect.get(window, "seen"),
@@ -126,12 +131,91 @@ const timeline = (page: Page) =>
     }),
   }));
 
+/** How long Cake waits before it says that it loads. */
+const quietMs = 300;
+/**
+ * Stops the page's age and the animations of its loading text, which together decide when the text
+ * appears. Only `passTime` moves them, so the speed of this machine does not matter. Everything
+ * else runs as usual: timers, frames, the connection and other animations.
+ */
+const stopLoadingTime = (page: Page) =>
+  page.addInitScript(() => {
+    let now = 0;
+    const startedAt = new Map<Animation, number>();
+    performance.now = () => now;
+    const hold = () => {
+      for (const animation of document.getAnimations()) {
+        const target = animation.effect instanceof KeyframeEffect && animation.effect.target;
+        if (!target || !target.closest('[data-slot="page-loading"], [data-slot="place-loading"]'))
+          continue;
+        if (!startedAt.has(animation)) {
+          animation.pause();
+          startedAt.set(animation, now);
+        }
+        animation.currentTime = now - startedAt.get(animation)!;
+      }
+    };
+    // Before the frame that would start a new animation. WebKit does not list those of the first
+    // paint yet, so also in each frame.
+    new MutationObserver(hold).observe(document, { childList: true, subtree: true });
+    const holdFrame = () => {
+      hold();
+      requestAnimationFrame(holdFrame);
+    };
+    holdFrame();
+    Object.assign(window, {
+      passTime: (until: number) => {
+        hold();
+        now = until;
+        hold();
+      },
+    });
+  });
+/** Returns when the page has shown the new time. */
+const passTime = (page: Page, until: number) =>
+  page.evaluate(async (time) => {
+    Reflect.get(window, "passTime")(time);
+    for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+  }, until);
+/**
+ * Opens a session one millisecond before the loading text is due: first with only the page itself,
+ * then with Cake's code. The connection carries nothing until `silentDown` ends.
+ */
+const openWithoutAnswer = async (setup: Setup) => {
+  const sessionId = await startSession(setup);
+  const page = await setup.page.context().newPage();
+  await stopLoadingTime(page); // before `watch`, which looks at each frame after it
+  await watch(page);
+  setup.network.conditions.silentDown = true;
+  const code = Promise.withResolvers<void>();
+  await page.route("**/*.js", async (route) => {
+    await code.promise;
+    await route.continue();
+  });
+  await page.goto(new URL(`/session/${sessionId}`, setup.origin).href, { waitUntil: "commit" });
+  await browserExpect(page.locator('[data-slot="page-loading"]')).toBeAttached();
+  await passTime(page, quietMs - 1);
+  code.resolve();
+  await browserExpect(page.locator('[data-slot="place-loading"]')).toBeAttached();
+  await passTime(page, quietMs - 1);
+  expect((await seenOn(page)).map(({ what }) => what)).toEqual(["blank page", "blank chat"]);
+  return page;
+};
+
 const shot = (page: Page, name: string) => page.screenshot({ path: `${shots}/${name}.png` });
 const slow = { downBytesPerSecond: 200_000, upBytesPerSecond: 90_000, delayMs: 75 };
 const composer = (page: Page) => page.locator('[data-slot="composer-dock"] textarea').first();
 const answer = (page: Page) => page.locator(".transcript").getByText("Done opening.");
 const path = (page: Page) => new URL(page.url()).pathname;
 const projectChatPath = (projectChatId: string) => `/project-chat/${projectChatId.split(":")[1]}`;
+/** What this tab saved to open again. Cake writes it to localStorage at the same time. */
+const savedPlace = async (page: Page): Promise<Visit | undefined> => {
+  const saved = await page.evaluate(() => sessionStorage.getItem("cake.browser.place.v1"));
+  return saved === null ? undefined : JSON.parse(saved).visit;
+};
+/** Waits until a new tab has opened its place. Until then, a panel or side chat makes no history. */
+const arrived = (page: Page, address: string) =>
+  browserExpect.poll(async () => (await savedPlace(page))?.address).toBe(address);
 /** Playwright turns the browser's cache off while it intercepts requests. */
 const withCache = (page: Page) => page.context().unrouteAll();
 
@@ -208,12 +292,15 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
           );
           return { text: first?.textContent, y: first?.getBoundingClientRect().top ?? NaN };
         });
-      await page.waitForTimeout(1500);
+      // Cake saves the position when it has not changed for a while.
+      await browserExpect.poll(async () => (await savedPlace(page))?.reading?.kind).toBe("message");
       const before = await top(page);
-      for (const tab of [await openAgain(page), (await page.reload(), page)]) {
-        await browserExpect.poll(async () => (await top(tab)).text).toBe(before.text);
-        expect(Math.abs((await top(tab)).y - before.y)).toBeLessThan(8);
-      }
+      for (const tab of [await openAgain(page), (await page.reload(), page)])
+        await browserExpect(async () => {
+          const { text, y } = await top(tab);
+          expect(text).toBe(before.text);
+          expect(Math.abs(y - before.y)).toBeLessThan(8);
+        }).toPass({ timeout: 20_000 });
     }),
     90_000,
   );
@@ -268,6 +355,7 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
       const sessionId = await startSession(setup);
       await browserExpect(composer(page)).toBeVisible();
       await browserExpect.poll(() => path(page)).toBe("/cake-chat");
+      await arrived(page, "/cake-chat");
       const panel = page.getByRole("complementary", { name: "Workspace", exact: true });
       await page.locator('[data-slot="shell-workspace-toggle"]').tap();
       await browserExpect(panel).toBeVisible();
@@ -312,6 +400,7 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
       const next = await openAgain(page);
       await browserExpect(aside(next)).toBeVisible();
       expect(path(next)).toBe(address);
+      await arrived(next, address);
       await shot(next, "phone-side-chat");
       await next.getByRole("button", { name: "Close side chat" }).tap();
       await browserExpect(answer(next)).toBeVisible();
@@ -333,7 +422,10 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
         const sessionId = await startSession(setup);
         await page.goto(new URL(`/session/${sessionId}`, page.url()).href);
         await browserExpect(answer(page)).toBeVisible();
-        await page.waitForTimeout(200);
+        // Only a session that was live when last seen can have been resolved since.
+        await browserExpect
+          .poll(() => savedPlace(page))
+          .toMatchObject({ address: `/session/${sessionId}`, live: true });
         await page.goto("about:blank");
         if (end === "resolved")
           await request(
@@ -379,7 +471,16 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
       network.cut();
       await composer(page).fill("Question waiting");
       await page.getByRole("button", { name: "Send", exact: true }).click();
-      await page.waitForTimeout(500);
+      await browserExpect
+        .poll(() =>
+          page.evaluate(() =>
+            Object.entries(localStorage).some(
+              ([key, value]) =>
+                key.startsWith("cake.browser.message.") && value.includes("Question waiting"),
+            ),
+          ),
+        )
+        .toBe(true);
       const next = await openAgain(page);
       await page.close();
       await browserExpect(workspace(next)).toHaveAttribute("data-session-id", sessionId);
@@ -461,10 +562,10 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
         await shot(next, `${name}-loading`);
         await browserExpect(answer(next)).toBeVisible();
         await shot(next, `${name}-restored`);
-        const { seen } = await timeline(next);
-        const states = (seen as { at: number; what: string }[]).filter(
-          // Less than two frames is not something a person sees.
-          ({ at }, index) => (seen[index + 1]?.at ?? Infinity) - at > 34,
+        // Up to two frames between other states is not something a person sees. Counted in frames,
+        // because a busy machine draws each of them for longer.
+        const states = (await seenOn(next)).filter(
+          ({ frames }, index, all) => index === 0 || index === all.length - 1 || frames > 2,
         );
         expect(states.map(({ what }) => what)).toEqual(["blank page", "loading", "messages"]);
         network.conditions.offline = true;
@@ -476,20 +577,51 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
   );
 
   it(
-    "shows no loading text on a fast connection",
+    "never shows loading text when the messages arrive before it is due",
     onPhone(async (setup) => {
-      const { page } = setup;
-      const sessionId = await startSession(setup);
-      await openBrowserSession(page, sessionId);
+      const page = await openWithoutAnswer(setup);
+      // The text becomes due while the messages are already there but still being placed.
+      await page.evaluate((time) => {
+        const placing = new MutationObserver(() => {
+          if (!document.querySelector('.transcript [data-slot="message"]')) return;
+          placing.disconnect();
+          Object.assign(window, {
+            dueWhilePlacing: document.querySelector('[data-slot="place-loading"]') !== null,
+          });
+          Reflect.get(window, "passTime")(time);
+        });
+        placing.observe(document, { childList: true, subtree: true });
+      }, quietMs * 2);
+      setup.network.conditions.silentDown = false;
       await browserExpect(answer(page)).toBeVisible();
-      await withCache(page);
-      await page.reload();
+      await browserExpect(page.locator('[data-slot="place-loading"]')).not.toBeAttached();
+      expect(await page.evaluate(() => Reflect.get(window, "dueWhilePlacing"))).toBe(true);
+      await passTime(page, quietMs * 10);
+      expect((await seenOn(page)).map(({ what }) => what)).toEqual([
+        "blank page",
+        "blank chat",
+        "messages",
+      ]);
+    }),
+    90_000,
+  );
+
+  it(
+    "shows loading text once it is due, until the messages arrive",
+    onPhone(async (setup) => {
+      const page = await openWithoutAnswer(setup);
+      await passTime(page, quietMs + 1);
+      expect((await seenOn(page)).at(-1)?.what).toBe("loading");
+      setup.network.conditions.silentDown = false;
       await browserExpect(answer(page)).toBeVisible();
-      await watch(page);
-      await page.reload();
-      await browserExpect(answer(page)).toBeVisible();
-      const { seen } = await timeline(page);
-      expect((seen as { what: string }[]).map(({ what }) => what)).not.toContain("loading");
+      await browserExpect(page.locator('[data-slot="place-loading"]')).not.toBeAttached();
+      await passTime(page, quietMs * 10);
+      expect((await seenOn(page)).map(({ what }) => what)).toEqual([
+        "blank page",
+        "blank chat",
+        "loading",
+        "messages",
+      ]);
     }),
     90_000,
   );
