@@ -252,6 +252,8 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
       whenUncertain,
     };
     const command = {
+      batchId,
+      runId: check.runId,
       script,
       timeoutSeconds,
       parts,
@@ -288,8 +290,9 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
     }
     const run = yield* watched.finish(
       result.passed ? "passed" : result.reason,
-      result.passed ? undefined : Struct.pick(result, ["failedTests", "error", "slept"]),
-      result.endedAt,
+      result.passed
+        ? Struct.pick(result, ["endedAt"])
+        : Struct.pick(result, ["endedAt", "exitCode", "failedTests", "error", "slept"]),
     );
     const outcome = result.passed ? { passed: true as const } : { ...result, run, step };
     yield* learn(check, outcome);

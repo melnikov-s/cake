@@ -15,7 +15,7 @@ await Effect.runPromise(
       script,
       workingDirectory: directory,
       directory,
-      logName: "check",
+      logs: [`${directory}/logs/check.log`],
       timeoutSeconds: 60,
       environment: {},
       save: (check) =>

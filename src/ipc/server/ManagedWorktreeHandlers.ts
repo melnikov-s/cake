@@ -49,10 +49,10 @@ export const managedWorktreeHandlers = ManagedWorktreeRpc.of({
     Stream.unwrap(
       Effect.flatMap(RendererConnection, () => mergeBatchHistory.observeBatches(projectPath)),
     ),
-  "managedWorktrees.observeMergeCheckOutput": ({ checkId }) =>
-    Stream.unwrap(
-      Effect.flatMap(RendererConnection, () => mergeBatchHistory.observeOutput(checkId)),
-    ),
+  "managedWorktrees.observeMergeCheckOutput": (target) =>
+    Stream.unwrap(Effect.map(RendererConnection, () => mergeBatchHistory.observeOutput(target))),
+  "managedWorktrees.readMergeCheckOutput": ({ before, ...target }) =>
+    Effect.flatMap(RendererConnection, () => mergeBatchHistory.readOutput(target, before)),
   "managedWorktrees.setMergeManager": ({ projectPath, sessionId }) =>
     Effect.flatMap(RendererConnection, () => mergeManager.assign(projectPath, sessionId)),
   "managedWorktrees.confirmAgentPrompt": (request) =>

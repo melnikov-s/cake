@@ -12,6 +12,7 @@ import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-cha
 import type { AutoMergeRequest, MergeQueue } from "../../../src/contracts/worktrees/auto-merge";
 import type {
   MergeBatchRecord,
+  MergeCheckOutput,
   MergeCheckRun,
 } from "../../../src/contracts/worktrees/merge-queue-history";
 import type { MergeQueueWork } from "../../../src/contracts/worktrees/merge-queue-work";
@@ -19,7 +20,9 @@ import type { Client } from "../../../src/renderer/client/Client";
 import { AppSurface } from "../../../src/renderer/components/app-surface";
 import { WorkspaceNavigatorContent } from "../../../src/renderer/components/workspace-navigator-content";
 import { applyWorktreeOperationCatalogUpdate } from "../../../src/renderer/reducers/WorktreeOperationReducer";
+import { applyMergeCheckOutput } from "../../../src/renderer/reducers/MergeCheckLogReducer";
 import { fixtureTimestamp, projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
+import { installHistoryEdges } from "./history-edges";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 
 const cake = "/cake";
@@ -51,6 +54,7 @@ function setup(settings: Partial<ProjectSettings> = {}) {
   const stopMergeBatch = vi.fn<Commands["stopMergeBatch"]>(async () => undefined);
   const holdMergeWork = vi.fn<Commands["holdMergeWork"]>(async () => undefined);
   const returnMergeWork = vi.fn<Commands["returnMergeWork"]>(async () => undefined);
+  const readMergeCheckOutput = vi.fn<Commands["readMergeCheckOutput"]>();
   const saveProject = (next: Partial<ProjectSettings>, manager?: string) =>
     act(() =>
       applySnapshot(fixture.models.projects, {
@@ -80,6 +84,7 @@ function setup(settings: Partial<ProjectSettings> = {}) {
         stopMergeBatch,
         holdMergeWork,
         returnMergeWork,
+        readMergeCheckOutput,
       },
       workspaces: { setProjectSettings },
       projectSessions: { open: async () => undefined },
@@ -146,6 +151,7 @@ function setup(settings: Partial<ProjectSettings> = {}) {
     stopMergeBatch,
     holdMergeWork,
     returnMergeWork,
+    readMergeCheckOutput,
     setProjectSettings,
     saveProject,
     show: (queue?: Omit<MergeQueue, "projectPaths">, work?: Partial<MergeQueueWork>) => {
@@ -163,6 +169,19 @@ function setup(settings: Partial<ProjectSettings> = {}) {
     },
     showBatches: (...batches: MergeBatchRecord[]) =>
       act(() => applySnapshot(fixture.models.mergeBatches, { projectPath: cake, batches })),
+    /** What the backend sends for the open log. */
+    print: (part: Partial<MergeCheckOutput> & { text: string }) => {
+      const target = fixture.root.mergeQueueStore.openLog;
+      if (!target) throw new Error("No log is open");
+      act(() =>
+        applyMergeCheckOutput(fixture.models.mergeCheckLog, target, {
+          from: 0,
+          to: (part.from ?? 0) + part.text.length,
+          ...part,
+        }),
+      );
+      return target;
+    },
     open: () => user.click(queueRow()),
     [Symbol.dispose]() {
       cleanup();
@@ -468,7 +487,7 @@ it("replaces Auto-merge with one setting for when batches start", async () => {
   expect(list().queryByRole("button", { name: /^Merge queue/ })).toBeNull();
 });
 
-it("follows a running check, shows its output on demand and stops it", async () => {
+it("follows a running check, shows the log of a step on demand and stops it", async () => {
   using fixture = setup();
   fixture.show({ sessions: [...batch("first"), ...waiting("second")], activity: "checking" });
   const now = Date.now();
@@ -504,16 +523,19 @@ it("follows a running check, shows its output on demand and stops it", async () 
   expect(running.getByRole("progressbar", { name: "Estimated progress" })).toBeTruthy();
   expect(part("Next batch").getByRole("button", { name: "Check and merge all next" })).toBeTruthy();
 
-  await fixture.user.click(running.getByRole("button", { name: "Show live output" }));
-  expect(fixture.root.mergeQueueStore.openCheckId).toBe("check");
-  act(() =>
-    applySnapshot(fixture.models.mergeCheckLog, {
-      checkId: "check",
-      text: "3 tests passed",
-      truncated: true,
-    }),
+  // With the keyboard, as every other button.
+  running.getByRole("button", { name: /^pnpm test Running/ }).focus();
+  await fixture.user.keyboard("{Enter}");
+  expect(fixture.print({ text: "3 tests passed" })).toEqual({ checkId: "check", step: 1 });
+  expect(running.getByRole("region", { name: "Output of pnpm test" }).textContent).toBe(
+    "3 tests passed",
   );
-  expect(running.getByLabelText("Check output").textContent).toBe("3 tests passed");
+  expect(running.getByText(/^Running for 1m/)).toBeTruthy();
+  await fixture.user.click(running.getByRole("button", { name: /^pnpm lint Passed/ }));
+  expect(running.queryByRole("region", { name: "Log of pnpm test" })).toBeNull();
+  expect(fixture.print({ text: "" })).toEqual({ checkId: "check", step: 0 });
+  expect(running.getByText("Passed after 30s")).toBeTruthy();
+  expect(running.getByText("This step printed nothing.")).toBeTruthy();
   await fixture.user.click(running.getByRole("button", { name: "Stop" }));
   expect(fixture.stopMergeBatch.mock.calls).toEqual([[cake]]);
   fixture.show({ sessions: batch("first"), activity: "checking", stopping: true });
@@ -538,7 +560,9 @@ it("shows steps that run beside each other, each with its own time, output and r
       id: command,
       command,
       startedAt: now - 90_000,
-      steps: [{ command, startedAt: now - 90_000 }],
+      steps: [
+        { command, startedAt: value.startedAt ?? now - 90_000, logPath: `/logs/${command}.log` },
+      ],
       ...value,
     });
   const install = run({
@@ -563,12 +587,15 @@ it("shows steps that run beside each other, each with its own time, output and r
     expect.stringMatching(/^pnpm types.*Waiting$/),
     expect.stringMatching(/^pnpm test.*Waiting$/),
   ]);
+  const button = (name: RegExp) => running.getByRole("button", { name });
+  await fixture.user.click(button(/^pnpm test Waiting/));
+  expect(running.getByText("Has not started yet.")).toBeTruthy();
 
   const installed = { ...install, endedAt: now - 90_000, result: "passed" as const };
   const lint = beside("pnpm lint", {
     endedAt: now - 82_000,
     result: "exit",
-    logPath: "/logs/lint.log",
+    exitCode: 2,
   });
   const types = beside("pnpm types", { estimate: { duration: 100_000, runs: 2 } });
   const test = beside("pnpm test", {
@@ -579,31 +606,27 @@ it("shows steps that run beside each other, each with its own time, output and r
   expect(running.getAllByRole("region", { name: /^Check of/ })).toHaveLength(1);
   expect(steps()).toEqual([
     expect.stringMatching(/^pnpm install.*Passed.*10s$/),
-    expect.stringMatching(/^pnpm lint.*Failed.*8s.*Show log/),
-    expect.stringMatching(/^pnpm types.*Running.*1m 30s.*Show live output/),
-    expect.stringMatching(/^pnpm test.*Running.*1m 0?0s.*Show live output/),
+    expect.stringMatching(/^pnpm lint.*Failed.*8s$/),
+    expect.stringMatching(/^pnpm types.*Running.*1m 30s$/),
+    expect.stringMatching(/^pnpm test.*Running.*1m 0?0s$/),
   ]);
   // The slowest one decides when all are done.
   expect(running.getByText("About 4 min left").title).toBe("Estimated from 3 earlier checks");
-  await fixture.user.click(running.getByRole("button", { name: "Show live output of pnpm test" }));
-  expect(fixture.root.mergeQueueStore.openCheckId).toBe("pnpm test");
-  act(() =>
-    applySnapshot(fixture.models.mergeCheckLog, {
-      checkId: "pnpm test",
-      text: "3 tests passed",
-      truncated: false,
-    }),
-  );
+  // The log that was open before its step started now shows what the step prints.
+  expect(fixture.print({ text: "3 tests " })).toEqual({ checkId: "pnpm test", step: 0 });
+  fixture.print({ from: 8, text: "passed" });
   expect(running.getByLabelText("Output of pnpm test").textContent).toBe("3 tests passed");
-  await fixture.user.click(running.getByRole("button", { name: "Show log of pnpm lint" }));
+  await fixture.user.click(button(/^pnpm lint Failed/));
   expect(running.queryByLabelText("Output of pnpm test")).toBeNull();
+  expect(fixture.print({ text: "row.ts: unused name" })).toEqual({ checkId: "pnpm lint", step: 0 });
+  expect(running.getByText("Failed with exit code 2 after 8s")).toBeTruthy();
+  expect(running.getByLabelText("Output of pnpm lint").textContent).toBe("row.ts: unused name");
 
   // What failed beside each other is one problem with two failures.
   const failedTest = {
     ...test,
     endedAt: now,
     result: "exit" as const,
-    logPath: "/logs/test.log",
     failedTests: { names: ["row.test.ts > counts rows"] },
   };
   const problem = {
@@ -623,9 +646,102 @@ it("shows steps that run beside each other, each with its own time, output and r
   fixture.showBatches(record({ sessions, checks, problem, endedAt: now }));
   const problems = part("Problems");
   expect(problems.getByText("row.test.ts > counts rows")).toBeTruthy();
-  expect(problems.getByText("pnpm lint", { selector: "code" })).toBeTruthy();
-  expect(problems.getByRole("button", { name: "Show log of pnpm test" })).toBeTruthy();
-  expect(problems.getByRole("button", { name: "Hide log of pnpm lint" })).toBeTruthy();
+  expect(
+    within(problems.getByRole("list", { name: "Failed steps" }))
+      .getAllByRole("listitem")
+      .map((step) => step.textContent),
+  ).toEqual(["pnpm lint Failed 8s", "pnpm test Failed 1m 0s"]);
+  // The log that the user reads stays open where the problem is.
+  expect(problems.getByLabelText("Output of pnpm lint").textContent).toBe("row.ts: unused name");
+  await fixture.user.click(problems.getByRole("button", { name: /^pnpm test Failed/ }));
+  expect(problems.getByText("Failed after 1m 0s")).toBeTruthy();
+});
+
+it("opens each step of a past batch, and says why a step has no log", async () => {
+  using fixture = setup();
+  const edges = installHistoryEdges();
+  const from = "a".repeat(40);
+  const run = {
+    projectPath: cake,
+    of: "batch" as const,
+    sessionIds: ["first"],
+    startedAt: 1_000,
+    endedAt: 61_000,
+  };
+  fixture.show({ sessions: waiting("first") });
+  fixture.showBatches(
+    record({
+      endedAt: 70_000,
+      sessions: [
+        {
+          sessionId: "gone",
+          projectPath: cake,
+          title: "Rename the row",
+          commit: commits.first,
+          outcome: "merged",
+        },
+      ],
+      checks: [
+        {
+          ...run,
+          id: "failed",
+          command: "pnpm lint && pnpm test && pnpm build",
+          result: "exit",
+          steps: [
+            { command: "pnpm lint", startedAt: 1_000, logPath: "/logs/1.log" },
+            { command: "pnpm test", startedAt: 31_000, logPath: "/logs/2.log" },
+            { command: "pnpm build", logPath: "/logs/3.log" },
+          ],
+        },
+        {
+          ...run,
+          id: "passed",
+          command: "pnpm test",
+          result: "passed",
+          steps: [{ command: "pnpm test", startedAt: 1_000, logPath: "/logs/4.log" }],
+          decisions: [{ step: "pnpm lint", from, reason: "Only a text file changed" }],
+        },
+        { ...run, id: "old", command: "make check", result: "passed" },
+      ],
+    }),
+  );
+  await fixture.open();
+  const history = part("History");
+  await fixture.user.click(history.getByRole("button", { name: /^Merged/ }));
+  const [failed, passed, old] = history
+    .getAllByRole("region", { name: "Check of All sessions together" })
+    .map((region) => within(region));
+  if (!failed || !passed || !old) throw new Error("Not every check is shown");
+
+  await fixture.user.click(failed.getByRole("button", { name: /^pnpm build Not run/ }));
+  expect(failed.getByText("Did not run, because the check ended before this step.")).toBeTruthy();
+  expect(fixture.root.mergeQueueStore.openLog).toBeUndefined();
+  await fixture.user.click(passed.getByRole("button", { name: /^pnpm lint Kept/ }));
+  expect(
+    passed.getByText(
+      "Did not run again. The result for aaaaaaaaa still counts: Only a text file changed",
+    ),
+  ).toBeTruthy();
+  await fixture.user.click(old.getByRole("button", { name: /^make check Passed/ }));
+  expect(old.getByText("Cake kept no log of this step.")).toBeTruthy();
+
+  // A long log starts at its end. The rest loads as the user scrolls up.
+  await fixture.user.click(passed.getByRole("button", { name: /^pnpm test Passed 1m 0s/ }));
+  expect(fixture.print({ from: 6, text: "third\n" })).toEqual({ checkId: "passed", step: 0 });
+  const output = () => passed.getByLabelText("Output of pnpm test").textContent;
+  fixture.readMergeCheckOutput.mockRejectedValueOnce(new Error("Cake is busy"));
+  await edges.reach("earlier");
+  expect(output()).toContain("Cake is busy");
+  fixture.readMergeCheckOutput.mockResolvedValueOnce({ from: 0, to: 6, text: "first\n" });
+  await fixture.user.click(passed.getByRole("button", { name: "Retry loading earlier output" }));
+  await waitFor(() => expect(output()).toBe("first\nthird\n"));
+  expect(fixture.readMergeCheckOutput.mock.lastCall?.[0]).toEqual({
+    checkId: "passed",
+    step: 0,
+    before: 6,
+  });
+  await fixture.user.click(passed.getByRole("button", { name: /^pnpm test Passed 1m 0s/ }));
+  expect(passed.queryByRole("region", { name: "Log of pnpm test" })).toBeNull();
 });
 
 it("shows merged sessions that Cake still closes apart from the queue and its next batch", async () => {
@@ -723,7 +839,9 @@ it("says that the queue stopped, what failed, who repairs it, and starts again",
     "The failure on main has to be repaired first. The queue starts again by itself, together with work that joined later.",
   ])
     expect(problems.getByText(text)).toBeTruthy();
+  await fixture.user.click(problems.getByRole("button", { name: /^pnpm test Failed/ }));
   expect(problems.getByText("/logs/check.log")).toBeTruthy();
+  await fixture.user.click(problems.getByRole("button", { name: /^pnpm test Failed/ }));
   fixture.show(
     { sessions: waiting("first"), problem, stopped: "problem" },
     {
@@ -750,7 +868,9 @@ it("says that the queue stopped, what failed, who repairs it, and starts again",
   await fixture.user.click(history.getByRole("button", { name: /Check fails on main/ }));
   expect(history.getByRole("button", { name: "Rename the row" })).toBeTruthy();
   expect(history.getByText("sidebar.test.ts fails with this change")).toBeTruthy();
-  expect(history.getByRole("button", { name: "Show log" })).toBeTruthy();
+  await fixture.user.click(history.getByRole("button", { name: /^pnpm test Failed/ }));
+  expect(fixture.print({ text: "1 failed" })).toEqual({ checkId: "check", step: 0 });
+  expect(history.getByLabelText("Output of pnpm test").textContent).toBe("1 failed");
 
   // A stop that the user wanted is explained, but it is not a problem.
   fixture.show({

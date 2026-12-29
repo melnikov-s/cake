@@ -44,11 +44,18 @@ import {
   type ReviewedSession,
   type StartMergeBatchInput,
 } from "../../src/contracts/worktrees/merge-manager";
-import type { MergeBatchRecord } from "../../src/contracts/worktrees/merge-queue-history";
+import {
+  logPathOf,
+  MERGE_HISTORY_LIMIT,
+  type MergeBatchRecord,
+  type MergeCheckOutput,
+  type MergeCheckRun,
+} from "../../src/contracts/worktrees/merge-queue-history";
 import { projectChatSessionId } from "../../src/domain/cake-chats/cakeChatLocations";
 import * as autoMerge from "../../src/domain/worktrees/autoMerge";
 import { initialize, report, setEnabled } from "../../src/domain/worktrees/autoMergeReadiness";
 import { createCakeMergeQueueOperations } from "../../src/domain/worktrees/cake-merge-queue-operations";
+import * as mergeBatchHistory from "../../src/domain/worktrees/mergeBatchHistory";
 import * as mergeManager from "../../src/domain/worktrees/mergeManager";
 import * as decisions from "../../src/domain/worktrees/mergeQueueDecisions";
 import * as mergeQueue from "../../src/domain/worktrees/mergeQueue";
@@ -508,6 +515,18 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
         request(sessionId).pipe(Effect.map((item) => ({ sessionId, commit: item?.commit ?? "" }))),
       /** Newest first. */
       batches: SubscriptionRef.get(queueStorage.state).pipe(Effect.map(({ batches }) => batches)),
+      /** What the view gets for one step while it is open. It ends with the step. */
+      output: (run: MergeCheckRun, step = 0) =>
+        mergeBatchHistory
+          .observeOutput({ checkId: run.id, step })
+          .pipe(
+            Stream.provideService(MergeQueueStorage, queueStorage),
+            Stream.provide(NodeFileSystem.layer),
+          ),
+      earlierOutput: (run: MergeCheckRun, step: number, before: number) =>
+        mergeBatchHistory
+          .readOutput({ checkId: run.id, step }, before)
+          .pipe(Effect.provide(NodeFileSystem.layer)),
       work: state.pipe(Effect.map(({ mergeQueueWork }) => mergeQueueWork?.[0])),
       as: (sessionId: string, projectPath = projects[0] ?? root) => {
         const caller = { sessionId, projectPath };
@@ -4083,7 +4102,7 @@ it("goes on after a restart with the check that still runs, and leaves nothing o
   );
   expect(project.checks()).toEqual([check.commit]);
   expect(project.subjects()).toEqual(["Work of beta", "Work of alpha", "Base"]);
-  expect(existsSync(check.process.logPath)).toBe(false);
+  expect(readFileSync(check.process.logPath, "utf8")).toBe("");
 }, 60_000);
 
 it("merges what passed while Cake was closed, with the time at which it did", async () => {
@@ -4862,7 +4881,7 @@ it("gives the batch to an agent when the failed tests fail again, and runs nothi
       const work = yield* cake.join("alpha", { "alpha.txt": "FAILING\n" });
       yield* cake.join("beta", { "beta.txt": "beta\n" }, { minutesAgo: 50 });
       const queue = yield* cake.until((item) => item?.stopped !== undefined);
-      const { commit, logPath, id } = yield* lastCheck(cake);
+      const { commit, id, ...check } = yield* lastCheck(cake);
       expect(project.ran("types")).toEqual([commit]);
       expect(project.ran("tests")).toEqual([commit, `${commit} again`]);
       expect(project.ran("build")).toEqual([]);
@@ -4871,7 +4890,7 @@ it("gives the batch to an agent when the failed tests fail again, and runs nothi
       for (const part of [
         project.steps.tests,
         "a.test.ts > adds",
-        logPath ?? "no log",
+        check.steps?.[0]?.logPath ?? "no log",
         mainOf(project),
         commit,
         "alpha work",
@@ -6333,6 +6352,8 @@ if git grep -l FAILING; then ${fail}; fi`,
   };
 }
 type BesideProject = ReturnType<typeof setupBeside>;
+const logOf = (run: MergeCheckRun | undefined, step = 0) =>
+  readFileSync((run && logPathOf(run, step)) ?? "no log", "utf8");
 /** The results of the last batch's runs, by the step that each of them ran. */
 const resultsOf = (project: BesideProject, batch: MergeBatchRecord | undefined) =>
   batch?.checks.map(({ command, retry, result }) => [
@@ -6370,8 +6391,7 @@ it("starts the steps after the mark together, once the ones before it passed", a
       expect(new Set(running.map(({ round }) => round)).size).toBe(1);
       expect(new Set(running.map(({ commit }) => commit)).size).toBe(1);
       for (const [index, name] of besideNames.entries()) {
-        const log = readFileSync(running[index + 1]?.logPath ?? "", "utf8");
-        expect(log.match(/output of \w+/g)).toEqual([`output of ${name}`]);
+        expect(logOf(running[index + 1])).toBe(`output of ${name}\n`);
       }
 
       // Each ends by itself, and keeps its own time.
@@ -6488,9 +6508,11 @@ it("lets every step finish when two fail at once, and gives the agent both failu
         [undefined, "passed"],
       ]);
       const checks = (yield* cake.batches)[0]?.checks ?? [];
-      expect(checks[1]?.logPath).not.toBe(checks[3]?.logPath);
-      expect(readFileSync(checks[1]?.logPath ?? "", "utf8")).not.toContain("a.test.ts");
-      expect(readFileSync(checks[3]?.logPath ?? "", "utf8")).not.toContain("this is BROKEN");
+      expect(logOf(checks[1])).toMatch(/^output of lint\n[^]*this is BROKEN\n$/);
+      expect(logOf(checks[2])).toBe("output of types\nend of types\n");
+      expect(logOf(checks[3])).toMatch(/^output of tests\n[^]* FAIL {2}a.test.ts > adds\n$/);
+      expect(project.agent.asked[0]).toContain(`Log: ${checks[1]?.steps?.[0]?.logPath}\n`);
+      expect(project.agent.asked[0]).toContain(`Log: ${checks[4]?.steps?.[0]?.logPath}\n`);
       expect(checks[1]).not.toHaveProperty("failedTests");
       expect(checks[5]?.decisions).toMatchObject([{ step: project.steps.types, from: combined }]);
       expect(checks[7]?.decisions).toMatchObject([
@@ -6728,4 +6750,138 @@ it("repeats only the step that failed while the Mac slept", async () => {
   );
   expect(readFileSync(other, "utf8")).toBe("ran\n");
   expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+}, 60_000);
+
+const textOf = (parts: Iterable<MergeCheckOutput>) => [...parts].map(({ text }) => text).join("");
+
+it("gives each step of a chain its own log, live and after a restart, and the agent that of the failed one", async () => {
+  const project = setupBeside("&&");
+  project.hold("lint");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "BROKEN\n" });
+      yield* cake.until(() => project.ran("lint").length === 1);
+      const isLintShown = cake.batches.pipe(
+        Effect.map(([batch]) => batch?.checks[0]?.steps?.[1]?.startedAt !== undefined),
+      );
+      yield* cake.until(() => isLintShown);
+      const run = yield* lastCheck(cake);
+      expect(textOf(yield* Stream.runCollect(cake.output(run, 0)))).toBe(
+        "output of install\nend of install\n",
+      );
+
+      // The reader sees the first lines while the step runs, and then only what is new.
+      const seen: MergeCheckOutput[] = [];
+      const reading = yield* cake.output(run, 1).pipe(
+        Stream.runForEach((part) => Effect.sync(() => void seen.push(part))),
+        Effect.forkChild,
+      );
+      yield* cake.until(() => seen.length > 0);
+      expect(textOf(seen)).toBe("output of lint\n");
+      project.release("lint");
+      yield* cake.until((queue) => queue?.stopped !== undefined);
+      yield* Fiber.join(reading);
+      expect(textOf(seen)).toMatch(/^output of lint\n.*alpha.txt\nthis is BROKEN\n$/);
+      expect(seen[1]?.from).toBe(seen[0]?.to);
+      const { steps, exitCode } = yield* lastCheck(cake);
+      expect(exitCode).toBe(1);
+      const [asked = ""] = project.agent.asked;
+      expect(asked).toContain(`Log: ${steps?.[1]?.logPath}\n`);
+      expect(asked).toContain("this is BROKEN");
+      expect(asked).not.toContain("output of install");
+    }),
+  );
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const run = yield* lastCheck(cake);
+      const read = (step: number) =>
+        Stream.runCollect(cake.output(run, step)).pipe(Effect.map(textOf));
+      expect(yield* read(0)).toBe("output of install\nend of install\n");
+      expect(yield* read(1)).toContain("this is BROKEN");
+      expect(yield* read(2)).toBe("");
+    }),
+  );
+}, 60_000);
+
+it("keeps the logs of a check that passed and of its second run, also across a restart during it", async () => {
+  const project = setupBeside("&&");
+  project.failTests(1);
+  project.hold("types");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.until(() => project.ran("types").length === 1);
+    }),
+  );
+  project.release("types");
+  await project.start((cake) => cake.until(settled));
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const [first, again] = (yield* cake.batches)[0]?.checks ?? [];
+      expect([first?.result, again?.result]).toEqual(["exit", "passed"]);
+      expect(["install", "lint", "types"].map((_, step) => logOf(first, step))).toEqual(
+        ["install", "lint", "types"].map((name) => `output of ${name}\nend of ${name}\n`),
+      );
+      expect(logOf(first, 3)).toBe("output of tests\n FAIL  a.test.ts > adds\n");
+      expect(logOf(again)).toBe("output of tests\nend of tests\n");
+    }),
+  );
+  expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+}, 60_000);
+
+it("lets the user read all of a long log, in parts from its end", async () => {
+  const project = setup();
+  const lines = Array.from({ length: 40_000 }, (_, line) => `line ${line} ✓`);
+  writeFileSync(project.at("long.txt"), `${lines.join("\n")}\n`);
+  project.configure({ mergeCheckCommand: `cat '${project.at("long.txt")}' && echo short` });
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.until(settled);
+      const run = yield* lastCheck(cake);
+      const parts: MergeCheckOutput[] = [...(yield* Stream.runCollect(cake.output(run)))];
+      expect(parts).toHaveLength(1);
+      while (parts[0]?.from) parts.unshift(yield* cake.earlierOutput(run, 0, parts[0].from));
+      expect(parts.length).toBeGreaterThan(3);
+      expect(textOf(parts)).toBe(readFileSync(project.at("long.txt"), "utf8"));
+      expect(textOf(yield* Stream.runCollect(cake.output(run, 1)))).toBe("short\n");
+    }),
+  );
+}, 60_000);
+
+it("deletes the logs of a batch that leaves the history, and no others", async () => {
+  const project = setup();
+  const logs = project.at("catalog/worktree-logs/merge-batches");
+  const old = Array.from({ length: MERGE_HISTORY_LIMIT }, (_, index) => `old-${index}`);
+  for (const id of [...old, "forgotten"]) {
+    mkdirSync(join(logs, id), { recursive: true });
+    writeFileSync(join(logs, id, "run-1.log"), "output\n");
+  }
+  mkdirSync(project.at("state"));
+  const batches = old.map((id) => ({
+    id,
+    repository: join(project.root, ".git"),
+    projectPaths: [project.root],
+    targetBranch: "main",
+    startedBy: "timer",
+    startedAt: 1,
+    endedAt: 2,
+    sessions: [],
+    checks: [],
+  }));
+  writeFileSync(
+    queueFile(project.at),
+    JSON.stringify({ version: 1, data: { batches, holds: [], repairs: [], running: [] } }),
+  );
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.until(settled);
+      yield* cleanedUp(project);
+      const [batch, ...others] = yield* cake.batches;
+      expect(others.map(({ id }) => id)).toEqual(old.slice(0, -1));
+      expect(readdirSync(logs).sort()).toEqual([batch?.id, ...old.slice(0, -1)].sort());
+      expect(logOf(batch?.checks[0])).toBe("");
+    }),
+  );
 }, 60_000);

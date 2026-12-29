@@ -48,7 +48,7 @@ export function MergeBatchRepair({ batch, task }: { batch: MergeBatchRecord; tas
       {unreliable && (
         <section aria-label="Unreliable" className="grid gap-1 text-xs">
           <h3 className="font-medium">Unreliable: failed, then passed on the same commit</h3>
-          <MergeCheckFailure tests={{ names: unreliable }} command={undefined} />
+          <MergeCheckFailure tests={{ names: unreliable }} />
         </section>
       )}
     </>

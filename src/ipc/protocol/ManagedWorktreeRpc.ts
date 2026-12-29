@@ -19,7 +19,11 @@ import {
   ReturnMergeWorkInput,
   StartMergeBatchInput,
 } from "../../contracts/worktrees/merge-manager";
-import { MergeBatchRecord, MergeCheckOutput } from "../../contracts/worktrees/merge-queue-history";
+import {
+  MergeBatchRecord,
+  MergeCheckLogTarget,
+  MergeCheckOutput,
+} from "../../contracts/worktrees/merge-queue-history";
 import { ManagedWorktreeCatalogUpdate } from "../../contracts/worktrees/managed-worktree-data";
 import { WorktreeOperationCatalogUpdate } from "../../contracts/worktrees/worktree-operation-data";
 import { ManagedWorktreeError } from "../../contracts/worktrees/managed-worktrees-errors";
@@ -87,11 +91,16 @@ export const ManagedWorktreeRpc = RpcGroup.make(
     success: Schema.Array(MergeBatchRecord),
     stream: true,
   }),
-  /** The end of a check's output, until the check ends. */
+  /** The end of a step's output, then what the step adds until it ends. */
   Rpc.make("managedWorktrees.observeMergeCheckOutput", {
-    payload: { checkId: Schema.NonEmptyString },
+    payload: MergeCheckLogTarget,
     success: MergeCheckOutput,
     stream: true,
+  }),
+  /** What comes right before the byte `before` of a step's output. */
+  Rpc.make("managedWorktrees.readMergeCheckOutput", {
+    payload: { ...MergeCheckLogTarget.fields, before: Schema.Int },
+    success: MergeCheckOutput,
   }),
   Rpc.make("managedWorktrees.startMergeBatch", {
     payload: {

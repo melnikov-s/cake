@@ -273,7 +273,7 @@ it.effect.each(["failed", "acknowledged"])(
               Layer.provide(
                 Layer.mergeAll(
                   makeGitLive(),
-                  Layer.mock(MergeCheckProcesses, {}),
+                  Layer.mock(MergeCheckProcesses, { logPaths: () => ["/logs/check.log"] }),
                   Layer.succeed(WorktreeCommands, { run: () => Effect.die("unexpected command") }),
                 ),
               ),

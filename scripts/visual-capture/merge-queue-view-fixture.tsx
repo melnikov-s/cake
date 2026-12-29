@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { applySnapshot } from "r-state-tree";
+import { applySnapshot, effect, untracked } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
 import { defaultProjectSettings } from "../../src/contracts/application/application-data";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
@@ -12,6 +12,7 @@ import type { MergeQueueWork } from "../../src/contracts/worktrees/merge-queue-w
 import { agentProblem, checkProblem } from "../../src/domain/worktrees/mergeQueueProblems";
 import { App } from "../../src/renderer/components/app";
 import { applyDocumentTheme } from "../../src/renderer/lib/resolved-color-theme";
+import { applyMergeCheckOutput } from "../../src/renderer/reducers/MergeCheckLogReducer";
 import { applyWorktreeOperationCatalogUpdate } from "../../src/renderer/reducers/WorktreeOperationReducer";
 import { projectRecord, sessionSummary } from "../../tests/app/renderer/fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "../../tests/app/renderer/renderer-store-fixture";
@@ -148,7 +149,7 @@ const beside = (
     sessionIds: ["passkey", "usage"],
     startedAt: ago(started),
     estimate: { duration: usual * 60_000, runs: 6 },
-    steps: [{ command: step, startedAt: ago(started) }],
+    steps: [{ command: step, startedAt: ago(started), logPath: `/logs/${step}.log` }],
     ...value,
   });
 const install = beside("pnpm install --frozen-lockfile", 1.2, 0.2, {
@@ -157,7 +158,7 @@ const install = beside("pnpm install --frozen-lockfile", 1.2, 0.2, {
   result: "passed",
   next: ["pnpm format:check", "pnpm lint", "pnpm typecheck", "pnpm test"],
 });
-const besideFailed = { result: "exit", logPath: "/logs/check.log" } as const;
+const besideFailed = { result: "exit", exitCode: 1 } as const;
 /** The check failed, and so did its failed tests alone. Then an agent got the batch. */
 const failedBatch = batch({
   startedBy: "timer",
@@ -335,8 +336,7 @@ const scenes: Record<string, Scene> = {
           beside("pnpm format:check", 1, 0.05, { endedAt: ago(0.95), result: "passed" }),
           beside("pnpm lint", 1, 0.2, { ...besideFailed, endedAt: ago(0.8) }),
           beside("pnpm typecheck", 1, 1.2),
-          // The fixture has made-up output for the run with this ID.
-          beside("pnpm test", 1, 14, { id: "check" }),
+          beside("pnpm test", 1, 14),
         ],
       }),
       ...earlier,
@@ -553,15 +553,23 @@ applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
     : [],
 });
 applySnapshot(fixture.models.mergeBatches, { projectPath: path, batches: scene.batches });
-applySnapshot(fixture.models.mergeCheckLog, {
-  checkId: "check",
-  text: [
-    " ✓ tests/app/domain/mergeQueue.test.ts (41 tests) 812ms",
-    " ✓ tests/app/domain/worktreeLifecycle.test.ts (18 tests) 390ms",
-    " ✓ tests/app/renderer/drafts.test.tsx (12 tests) 1240ms",
-    " ✓ tests/app/renderer/sidebar.test.tsx (27 tests) 2011ms",
-  ].join("\n"),
-  truncated: true,
+/** Made-up output, whichever step is open. */
+const output = [
+  " ✓ tests/app/domain/mergeQueue.test.ts (41 tests) 812ms",
+  " ✓ tests/app/domain/worktreeLifecycle.test.ts (18 tests) 390ms",
+  " ✓ tests/app/renderer/drafts.test.tsx (12 tests) 1240ms",
+  " ✓ tests/app/renderer/sidebar.test.tsx (27 tests) 2011ms",
+].join("\n");
+effect(() => {
+  const target = fixture.root.mergeQueueStore.openLog;
+  if (target)
+    untracked(() =>
+      applyMergeCheckOutput(fixture.models.mergeCheckLog, target, {
+        from: 0,
+        to: output.length,
+        text: output,
+      }),
+    );
 });
 
 if (query.has("browser")) document.documentElement.dataset.host = "browser";

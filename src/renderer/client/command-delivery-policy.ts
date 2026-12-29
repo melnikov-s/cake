@@ -124,6 +124,7 @@ const deliveries = {
   "managedWorktrees.get-worktree-landing": "read",
   "managedWorktrees.inspectChanges": "read",
   "managedWorktrees.inspectResolvedForProject": "read",
+  "managedWorktrees.readMergeCheckOutput": "read",
   "managedWorktrees.resolveBranchReview": "read",
   "managedWorktrees.retry-worktree-landing": "action",
   "managedWorktrees.semanticReview": "read",

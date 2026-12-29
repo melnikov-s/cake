@@ -1,14 +1,25 @@
 import { stripVTControlCharacters } from "node:util";
-import { Clock, Effect, FileSystem, Option, Schedule, Stream, SubscriptionRef } from "effect";
+import {
+  Clock,
+  Effect,
+  FileSystem,
+  type PlatformError,
+  Schedule,
+  Stream,
+  SubscriptionRef,
+} from "effect";
 import {
   MERGE_BATCH_CHECK_LIMIT,
   agentsOf,
   groupRuns,
   type MergeBatchRecord,
+  checkSteps,
+  logPathOf,
+  type MergeCheckLogTarget,
   type MergeCheckOutput,
   type MergeCheckRun,
 } from "../../contracts/worktrees/merge-queue-history";
-import { readLogTail, withoutSqliteWarning } from "../../services/worktrees/log-tail";
+import { readLogPart, withoutSqliteWarning } from "../../services/worktrees/log-tail";
 import {
   interruptedBatch,
   MergeQueueStorage,
@@ -19,7 +30,8 @@ import { repositoryOf } from "./mergeQueueRepository";
 
 /** Keeps what each batch did. A failed save never changes what the queue merges. */
 
-const OUTPUT_BYTES = 64 * 1_024;
+/** The view reads a long log in parts of this size, from its end. */
+const OUTPUT_BYTES = 128 * 1_024;
 
 /** The batches of a project's repository, which other projects can share. */
 export const observeBatches = Effect.fn("MergeBatchHistory.observeBatches")(function* (
@@ -43,33 +55,69 @@ export const batchOfAgent = Effect.fn("MergeBatchHistory.batchOfAgent")(function
   return batches.find((batch) => agentsOf(batch).some((agent) => agent.sessionId === sessionId));
 });
 
-/** Read from the check's own log, whose path only the history knows. */
-export const observeOutput = Effect.fn("MergeBatchHistory.observeOutput")(function* (
-  checkId: string,
-) {
-  const { state } = yield* MergeQueueStorage;
-  const files = yield* FileSystem.FileSystem;
-  const look = Effect.gen(function* () {
-    const run = (yield* SubscriptionRef.get(state)).batches
-      .flatMap((batch) => batch.checks)
-      .find((item) => item.id === checkId);
-    // A log that goes away in between is the one of a check that just passed.
-    const output = run?.logPath
-      ? yield* readLogTail(files, run.logPath, OUTPUT_BYTES).pipe(
-          Effect.map(({ text, truncated }) => ({
-            text: withoutSqliteWarning(stripVTControlCharacters(text)),
-            truncated,
-          })),
-          Effect.option,
-        )
-      : Option.none<MergeCheckOutput>();
-    return { output, ended: run === undefined || run.endedAt !== undefined };
-  });
-  return Stream.fromEffectSchedule(look, Schedule.spaced("1 second")).pipe(
-    Stream.takeUntil(({ ended }) => ended),
-    Stream.flatMap(({ output }) => Stream.fromIterable(Option.toArray(output))),
-    Stream.changesWith((before, after) => before.text === after.text),
+/** Only the history knows the path of a log. `over`: the step writes nothing more. */
+const logOf = Effect.fn("MergeBatchHistory.logOf")(function* ({
+  checkId,
+  step,
+}: MergeCheckLogTarget) {
+  const run = (yield* SubscriptionRef.get((yield* MergeQueueStorage).state)).batches
+    .flatMap((batch) => batch.checks)
+    .find((item) => item.id === checkId);
+  const status = run && checkSteps(run)[step]?.status;
+  return {
+    path: run && logPathOf(run, step),
+    over:
+      run === undefined ||
+      run.endedAt !== undefined ||
+      (status !== undefined && status !== "waiting" && status !== "running"),
+  };
+});
+
+const missing: MergeCheckOutput = { from: 0, to: 0, text: "", missing: true };
+const readPart = Effect.fn("MergeBatchHistory.readPart")(function* (
+  path: string,
+  range: Parameters<typeof readLogPart>[2],
+): Effect.fn.Return<MergeCheckOutput, PlatformError.PlatformError, FileSystem.FileSystem> {
+  const { text, ...place } = yield* readLogPart(
+    yield* FileSystem.FileSystem,
+    path,
+    range,
+    OUTPUT_BYTES,
   );
+  return { ...place, text: withoutSqliteWarning(stripVTControlCharacters(text)) };
+});
+
+/** The end of a step's output, and then what the step adds to it until it ends. */
+export const observeOutput = (target: MergeCheckLogTarget) =>
+  Stream.suspend(() => {
+    let after: number | undefined;
+    const look = Effect.gen(function* () {
+      const { path, over } = yield* logOf(target);
+      const part = path
+        ? yield* readPart(path, after === undefined ? {} : { after }).pipe(
+            Effect.orElseSucceed(() => missing),
+          )
+        : over
+          ? missing
+          : undefined;
+      const isNew = part !== undefined && (after === undefined || part.missing || part.to > after);
+      if (part) after = part.to;
+      return { parts: isNew ? [part] : [], over };
+    });
+    return Stream.fromEffectSchedule(look, Schedule.spaced("1 second")).pipe(
+      Stream.takeUntil(({ over }) => over),
+      Stream.flatMap(({ parts }) => Stream.fromIterable(parts)),
+    );
+  });
+
+/** What comes right before a part of a step's output. */
+export const readOutput = Effect.fn("MergeBatchHistory.readOutput")(function* (
+  target: MergeCheckLogTarget,
+  before: number,
+) {
+  const { path } = yield* logOf(target);
+  if (!path) return missing;
+  return yield* readPart(path, { before }).pipe(Effect.orElseSucceed(() => missing));
 });
 
 type Session = MergeBatchRecord["sessions"][number];
@@ -372,20 +420,24 @@ export const followCheck = Effect.fn("MergeBatchHistory.followCheck")(function* 
   const services = yield* Effect.context<MergeQueueStorage>();
   return {
     observer: {
-      started: (logPath: string, commands: ReadonlyArray<string> | undefined) =>
+      started: (
+        logs: readonly [string, ...string[]],
+        commands: ReadonlyArray<string> | undefined,
+      ) =>
         Effect.gen(function* () {
           const startedAt = yield* Clock.currentTimeMillis;
           yield* changeRun(batchId, runId, (current) => ({
             ...current,
             startedAt,
-            logPath,
             ...(commands
               ? {
-                  steps: commands.map((command, index) =>
-                    index === 0 ? { command, startedAt } : { command },
-                  ),
+                  steps: commands.map((command, index) => ({
+                    command,
+                    ...(index === 0 ? { startedAt } : null),
+                    ...(logs[index] === undefined ? null : { logPath: logs[index] }),
+                  })),
                 }
-              : null),
+              : { logPath: logs[0] }),
           }));
         }).pipe(Effect.provideContext(services)),
       stepStarted: (index: number, startedAt: number) =>
@@ -402,18 +454,21 @@ export const followCheck = Effect.fn("MergeBatchHistory.followCheck")(function* 
     },
     finish: Effect.fn("MergeBatchHistory.finishCheck")(function* (
       result: NonNullable<MergeCheckRun["result"]>,
-      found: Pick<MergeCheckRun, "failedTests" | "error" | "slept"> = {},
-      /** It can have ended while Cake was closed. */
-      ended?: number,
+      {
+        endedAt: ended,
+        ...found
+      }: Pick<MergeCheckRun, "failedTests" | "error" | "slept" | "exitCode"> & {
+        /** It can have ended while Cake was closed. */
+        readonly endedAt?: number | undefined;
+      } = {},
     ) {
       const now = yield* Clock.currentTimeMillis;
       const endedAt = ended === undefined ? now : Math.min(ended + 999, now);
-      yield* changeRun(batchId, runId, ({ logPath, ...current }) => ({
+      yield* changeRun(batchId, runId, (current) => ({
         ...current,
         endedAt,
         result,
         ...found,
-        ...(logPath && result !== "passed" ? { logPath } : null),
       }));
       return (yield* SubscriptionRef.get(state)).batches
         .find((batch) => batch.id === batchId)

@@ -3,6 +3,10 @@ import type {
   ReturnMergeWorkInput,
   ReviewedSession,
 } from "../../contracts/worktrees/merge-manager";
+import type {
+  MergeCheckLogTarget,
+  MergeCheckOutput,
+} from "../../contracts/worktrees/merge-queue-history";
 import type { MessageOutboxStore } from "../stores/MessageOutboxStore";
 import type {
   WidgetEvent,
@@ -457,6 +461,11 @@ interface ManagedWorktreeCommands {
     sessions?: ReadonlyArray<ReviewedSession>,
     options?: ClientCommandOptions,
   ): Promise<void>;
+  /** What comes right before the byte `before` of a step's output. */
+  readMergeCheckOutput(
+    input: MergeCheckLogTarget & { readonly before: number },
+    options?: ClientCommandOptions,
+  ): Promise<MergeCheckOutput>;
   stopMergeBatch(projectPath: string, options?: ClientCommandOptions): Promise<void>;
   holdMergeWork(
     projectPath: string,

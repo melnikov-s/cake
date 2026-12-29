@@ -1,7 +1,6 @@
 import { observer, useStore } from "r-state-tree/react";
 import {
   stepsOfCheck,
-  type CheckStepStatus,
   type MergeBatchRecord,
   type MergeCheckRun,
 } from "../../../contracts/worktrees/merge-queue-history";
@@ -10,39 +9,9 @@ import { RootStore } from "../../stores/RootStore";
 import { formatElapsed } from "../ui/loading-state";
 import { MetaList } from "../ui/meta-list";
 import { ProgressBar } from "../ui/progress-bar";
-import { StatusDot, type StatusDotProps } from "../ui/status-dot";
 import { MergeCheckFailure } from "./merge-check-failure";
-import {
-  MergeCheckOutput,
-  MergeCheckOutputButton,
-  MergeCheckOutputText,
-} from "./merge-check-output";
-
-const stepLabels = {
-  waiting: "Waiting",
-  running: "Running",
-  passed: "Passed",
-  failed: "Failed",
-  stopped: "Stopped",
-  "not-run": "Not run",
-} satisfies Record<CheckStepStatus, string>;
-const stepDots = {
-  waiting: "stopped",
-  running: "running",
-  passed: "success",
-  failed: "failed",
-  stopped: "stopped",
-  "not-run": "stopped",
-} satisfies Record<CheckStepStatus, StatusDotProps["status"]>;
-const resultLabels = {
-  passed: "Passed",
-  exit: "Failed",
-  crash: "Crashed",
-  timeout: "Ran out of time",
-  sleep: "Failed, and the Mac slept",
-  start: "Could not start",
-  stopped: "Stopped",
-} satisfies Record<NonNullable<MergeCheckRun["result"]>, string>;
+import { resultLabels } from "./merge-check-labels";
+import { MergeCheckSteps } from "./merge-check-steps";
 
 /** What is left of a check, by how long the same commands took before. */
 function estimateOf(runs: readonly MergeCheckRun[], now: number, elapsed: number) {
@@ -100,7 +69,6 @@ export const MergeCheck = observer(function MergeCheck({
         elapsed,
       )
     : undefined;
-  const separate = steps.some((step) => step.run);
   const decisions = runs.flatMap((run) => run.decisions ?? []);
   const subject = {
     batch: check.retry ? "Only the failed tests, once more" : "All sessions together",
@@ -123,37 +91,7 @@ export const MergeCheck = observer(function MergeCheck({
           ]}
         />
       </div>
-      {(running || result !== "passed") &&
-        (steps.length ? (
-          <ol
-            aria-label="Check steps"
-            className="grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-2 phone:grid-cols-1"
-          >
-            {steps.map(({ command, status, startedAt, endedAt, run }, index) => (
-              <li
-                key={index}
-                data-status={status}
-                className="grid min-w-0 content-start gap-1 rounded-md border border-hairline-subtle px-2.5 py-2 text-xs"
-              >
-                <code className="truncate font-mono" title={command}>
-                  {command}
-                </code>
-                <span className="flex items-center gap-2 text-muted-foreground tabular-nums">
-                  <StatusDot status={stepDots[status]} />
-                  {run?.result ? resultLabels[run.result] : stepLabels[status]}
-                  {startedAt !== undefined && (
-                    <span>{formatElapsed((endedAt ?? now) - startedAt)}</span>
-                  )}
-                </span>
-                {run && <MergeCheckOutputButton check={run} of={command} />}
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <code className="font-mono text-xs wrap-anywhere text-muted-foreground">
-            {check.command}
-          </code>
-        ))}
+      <MergeCheckSteps steps={steps} now={now} />
       {decisions.length > 0 && (
         <ul aria-label="Not repeated completely" className="grid gap-1 text-xs">
           {decisions.map(({ step, from, command, reason }) => (
@@ -173,15 +111,10 @@ export const MergeCheck = observer(function MergeCheck({
         ({ id, failedTests, error }) =>
           (failedTests || error) && (
             <div key={id} className="grid gap-0.5 text-xs">
-              <MergeCheckFailure tests={failedTests} command={undefined} />
+              {failedTests && <MergeCheckFailure tests={failedTests} />}
               {error && <p className="wrap-anywhere text-muted-foreground">{error}</p>}
             </div>
           ),
-      )}
-      {/* The other steps have their buttons in their own boxes. */}
-      {(!separate || check.next) && <MergeCheckOutput check={check} />}
-      {steps.map(
-        ({ command, run }) => run && <MergeCheckOutputText key={run.id} check={run} of={command} />,
       )}
     </section>
   );

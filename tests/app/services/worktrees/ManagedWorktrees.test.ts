@@ -71,7 +71,7 @@ const makeCommandsLayer = (
     Layer.succeed(WorktreeCommands, {
       run: (request) => Effect.as(run(request), "/logs/worktree.log"),
     }),
-    Layer.mock(MergeCheckProcesses, {}),
+    Layer.mock(MergeCheckProcesses, { logPaths: () => ["/logs/check.log"] }),
   );
 
 const makeLiveLayer = (initial: ReadonlyArray<WorktreeRecord>, runner: GitRunner) =>

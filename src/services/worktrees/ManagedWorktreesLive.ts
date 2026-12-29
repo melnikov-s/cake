@@ -960,6 +960,7 @@ export const ManagedWorktreesLive: Layer.Layer<
       resumeCheck: (...input) =>
         mapError("ManagedWorktrees.resumeCheck", mergeBatches.resumeCheck(...input)),
       stopCheck: mergeBatches.stopCheck,
+      keepCheckLogs: mergeBatches.keepCheckLogs,
       runInBatch: (...input) =>
         mapError("ManagedWorktrees.runInBatch", mergeBatches.runInBatch(...input)),
       publishBatch: (...input) =>

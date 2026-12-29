@@ -1,9 +1,11 @@
-import { Model } from "r-state-tree";
+import { Model, observable } from "r-state-tree";
+import type { MergeCheckOutput } from "../../contracts/worktrees/merge-queue-history";
 
-/** The end of one check's output, only while the user reads it. */
+/** The output of one step of a check, only while the user reads it. */
 export class MergeCheckLog extends Model {
   checkId: string | undefined;
-  text = "";
-  truncated = false;
+  step = 0;
+  /** What is loaded so far, without gaps and up to the newest line. */
+  parts: MergeCheckOutput[] = observable([]);
   observationError: string | undefined;
 }

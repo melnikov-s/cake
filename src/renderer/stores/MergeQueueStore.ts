@@ -2,6 +2,12 @@ import { computed, observable, Store } from "r-state-tree";
 import { defaultProjectSettings } from "../../contracts/application/application-data";
 import type { MergeBatchStart, MergeQueue } from "../../contracts/worktrees/auto-merge";
 import type { MergeQueueRestart } from "../../contracts/worktrees/merge-stop-text";
+import {
+  groupRuns,
+  logPathOf,
+  stepsOfCheck,
+  type MergeCheckLogTarget,
+} from "../../contracts/worktrees/merge-queue-history";
 import type { MergeBatchCatalog } from "../models/MergeBatchCatalog";
 import type { MergeCheckLog } from "../models/MergeCheckLog";
 import type { WorktreeOperationCatalog } from "../models/WorktreeOperationCatalog";
@@ -13,6 +19,7 @@ import {
   type MergeBatchTexts,
 } from "../lib/merge-batch-settings";
 import { hasMergeQueue, mergeQueueState } from "../lib/merge-queue-status";
+import { applyEarlierMergeCheckOutput } from "../reducers/MergeCheckLogReducer";
 import type { AutoMergeStore } from "./AutoMergeStore";
 import type { Client } from "../client/Client";
 import { ClientContext } from "./context/ClientContext";
@@ -47,7 +54,10 @@ export class MergeQueueStore extends Store<{
   private readonly batchDrafts = observable(new Map<string, Partial<MergeBatchTexts>>());
   /** Work that the user is about to send back, with the note for it. */
   returning: { readonly sessionIds: readonly string[]; readonly note: string } | undefined;
-  private checkId: string | undefined;
+  private stepKey: string | undefined;
+  /** Of the output before what is loaded. */
+  loadingEarlier = false;
+  earlierError: string | undefined;
 
   constructor(props: MergeQueueStore["props"]) {
     super(props);
@@ -57,7 +67,7 @@ export class MergeQueueStore extends Store<{
       () => {
         this.selected.clear();
         this.returning = undefined;
-        this.checkId = undefined;
+        this.stepKey = undefined;
       },
     );
   }
@@ -198,6 +208,19 @@ export class MergeQueueStore extends Store<{
           .find((check) => check.id === checkId);
   }
 
+  private steps(projectPath: string) {
+    return this.batches(projectPath).flatMap((batch) =>
+      groupRuns(batch.checks).flatMap((runs) => stepsOfCheck(runs, batch.endedAt !== undefined)),
+    );
+  }
+
+  /** The step in which each of these runs ended. */
+  lastSteps(projectPath: string, checkIds: readonly string[]) {
+    return this.steps(projectPath).filter(
+      ({ run, last }) => last && run && checkIds.includes(run.id),
+    );
+  }
+
   // What the user is about to decide.
 
   isSelected(sessionId: string) {
@@ -215,18 +238,55 @@ export class MergeQueueStore extends Store<{
       else this.selected.delete(sessionId);
   }
 
-  /** The user reads the output of one check at a time. */
-  get openCheckId() {
-    return this.shownProject === undefined ? undefined : this.checkId;
+  /** The user reads the log of one step at a time. It can be open before the step starts. */
+  @computed
+  get openStep() {
+    const { shownProject, stepKey } = this;
+    return shownProject === undefined || stepKey === undefined
+      ? undefined
+      : this.steps(shownProject).find((step) => step.key === stepKey);
   }
 
-  toggleOutput(checkId: string) {
-    this.checkId = this.checkId === checkId ? undefined : checkId;
+  toggleStep(key: string) {
+    this.stepKey = this.stepKey === key ? undefined : key;
+    this.loadingEarlier = false;
+    this.earlierError = undefined;
+  }
+
+  /** The log to read. Undefined if the open step has none. */
+  @computed
+  get openLog(): MergeCheckLogTarget | undefined {
+    const { run, position = 0, startedAt } = this.openStep ?? {};
+    return run && startedAt !== undefined && (run.endedAt === undefined || logPathOf(run, position))
+      ? { checkId: run.id, step: position }
+      : undefined;
   }
 
   get output() {
     const { log } = this.props;
-    return log.checkId !== undefined && log.checkId === this.openCheckId ? log : undefined;
+    const { openLog } = this;
+    return openLog && log.checkId === openLog.checkId && log.step === openLog.step
+      ? log
+      : undefined;
+  }
+
+  async loadEarlierOutput() {
+    const { openLog: target, output, stepKey } = this;
+    const before = output?.parts[0]?.from;
+    if (!target || !output || !before || this.loadingEarlier) return;
+    const isCurrent = () => !this.signal.aborted && this.stepKey === stepKey;
+    this.loadingEarlier = true;
+    this.earlierError = undefined;
+    try {
+      const part = await this.client().readMergeCheckOutput({ ...target, before });
+      if (!isCurrent()) return;
+      if (part.missing) throw new Error("This log was deleted.");
+      applyEarlierMergeCheckOutput(output, target, part);
+    } catch (error) {
+      if (isCurrent()) this.earlierError = error instanceof Error ? error.message : String(error);
+    } finally {
+      if (isCurrent()) this.loadingEarlier = false;
+    }
   }
 
   isPending(decision: Decision) {

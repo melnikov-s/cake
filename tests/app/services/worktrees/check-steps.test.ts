@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -21,9 +21,9 @@ const marksIn = (file: string) => {
   return marks.replace(/ \d+/g, "");
 };
 
-const marked = (script: string, file: string) => {
+const marked = (script: string, file: string, logs: ReadonlyArray<string> = []) => {
   const steps = checkStepsOf(script)!;
-  return steps.only(steps.commands.map((_, step) => ({ step }))).marked(file);
+  return steps.only(steps.commands.map((_, step) => ({ step }))).marked(file, logs);
 };
 
 describe("the steps of a check command", () => {
@@ -94,7 +94,7 @@ describe("the steps of a check command", () => {
       const some = steps.only([{ step: 2 }, { step: 1 }]);
       expect(some).toMatchObject({ commands: ["{ echo two; }", "echo three"], steps: [1, 2] });
       expect(sh(some.script)).toEqual({ status: 0, stdout: "two\nthree\n" });
-      expect(sh(some.marked(file))).toEqual(sh(some.script));
+      expect(sh(some.marked(file, []))).toEqual(sh(some.script));
       expect(marksIn(file)).toBe("1\n");
       expect(steps.only([{ step: 0 }, { step: 1 }, { step: 2 }]).script).toBe(script);
     },
@@ -171,8 +171,23 @@ describe("the steps of a check command", () => {
   it("can be replaced when they run beside others", () => {
     const steps = checkStepsOf("cd /\n# parallel\nfalse\nfalse")!;
     const { script, commands } = steps.only([{ step: 2, command: "pwd || true" }]);
-    expect(commands).toEqual(["cd /", "pwd || true"]);
+    expect(commands).toEqual(["pwd || true"]);
     expect(sh(script)).toEqual({ status: 0, stdout: "/\n" });
+  });
+
+  it.each([
+    "cd / && { pwd; echo oops >&2; } && false && pwd",
+    "cd /\npwd; echo oops >&2\nfalse\npwd",
+  ])("of %j each write to a log of their own", (script) => {
+    const folder = mkdtempSync(join(directory, "it's "));
+    const logs = checkStepsOf(script)!.commands.map((_, step) => join(folder, `${step}.log`));
+    for (const log of logs) writeFileSync(log, "");
+    const run = marked(script, join(folder, "marks"), logs);
+    expect(sh(`exec >>"${logs[0]}" 2>&1\n${run}`).status).toBe(1);
+    const all = logs.map((log) => readFileSync(log, "utf8"));
+    expect(all.join("")).toBe("/\noops\n");
+    expect(all[0]).toBe("");
+    expect(all.at(-1)).toBe("");
   });
 
   it("run also when the marks cannot be written", () => {

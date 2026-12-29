@@ -124,7 +124,7 @@ describe("WorktreeStorage", () => {
                   run: () => Ref.update(gitCalls, (count) => count + 1).pipe(Effect.as("")),
                 }),
                 Layer.mock(WorktreeCommands, {}),
-                Layer.mock(MergeCheckProcesses, {}),
+                Layer.mock(MergeCheckProcesses, { logPaths: () => ["/logs/check.log"] }),
               ),
             ),
           );

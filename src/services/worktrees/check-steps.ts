@@ -21,15 +21,16 @@ interface CheckScript {
   readonly commands: ReadonlyArray<string>;
   readonly steps: ReadonlyArray<number>;
   readonly script: string;
-  /** The same, which also adds the position of each later command, and the second, to a file when
-   * it starts. */
-  readonly marked: (file: string) => string;
+  /** The same, but each later command first adds its position and the second to `file`, and then
+   * writes to its own one of `logs`. */
+  readonly marked: (file: string, logs: ReadonlyArray<string>) => string;
 }
 export interface CheckSteps {
   readonly commands: ReadonlyArray<string>;
   /** From this step on, all of them can run at the same time, each in a shell of its own. */
   readonly together?: number;
-  /** A script of these steps alone, in their order. Earlier steps that set up the shell run too. */
+  /** A script of these steps alone, in their order. Earlier steps that set up the shell run too. For
+   * a single step they are a part of it. */
   readonly only: (parts: ReadonlyArray<CheckPart>) => CheckScript;
 }
 
@@ -138,16 +139,20 @@ export function checkStepsOf(script: string): CheckSteps | undefined {
           )
           .join("");
       const whole = chosen.length === texts.length && !parts.some(({ command }) => command);
+      const selected = whole ? script : join(() => "");
+      const told = parts.length === 1 ? chosen.slice(-1) : chosen;
       return {
-        commands: chosen.map(({ command }) => command),
-        steps: chosen.map(({ step }) => step),
-        script: whole ? script : join(() => ""),
-        marked: (file) =>
-          // Always succeeds, so it neither ends the script nor lets a failed step pass.
-          join(
-            (position) =>
-              ` { echo ${position} $(date +%s) >>${shellQuote(file)} || :; } 2>/dev/null${separator}`,
-          ),
+        commands: told.map(({ command }) => command),
+        steps: told.map(({ step }) => step),
+        script: selected,
+        marked: (file, logs) =>
+          told.length === 1
+            ? selected
+            : // Always succeeds, so it neither ends the script nor lets a failed step pass.
+              join((position) => {
+                const log = shellQuote(logs[position] ?? "");
+                return ` { echo ${position} $(date +%s) >>${shellQuote(file)} || :; } 2>/dev/null${separator} { [ ! -w ${log} ] || exec >>${log} 2>&1; }${separator}`;
+              }),
       };
     },
   };

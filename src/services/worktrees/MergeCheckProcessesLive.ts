@@ -1,5 +1,5 @@
 import { uptime } from "node:os";
-import { DateTime, Effect, FileSystem, Layer, Path, Schedule, Stream } from "effect";
+import { Effect, FileSystem, Layer, Path, Schedule, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { isSameProcess, readProcesses } from "../diagnostics/process-identity";
 import {
@@ -19,6 +19,9 @@ const LOOKS_PER_IDENTIFICATION = 40;
 /** If only its leader was killed, the time limit of a check ends the rest within 10 seconds. */
 const LOOKS_BEFORE_UNCERTAIN = 12;
 
+/** Enough for the logs of all remembered batches of an ordinary project. */
+const KEPT_LOG_BYTES = 1_024 ** 3;
+
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
 /** Signal 0 only asks. "refused" is somebody else's process, or on macOS a group of zombies. */
@@ -34,7 +37,10 @@ const signal = (pid: number, name: NodeJS.Signals | 0) =>
     }
   });
 
-export const makeMergeCheckProcessesLive = (logDirectory: string) =>
+export const makeMergeCheckProcessesLive = (
+  logDirectory: string,
+  keptLogBytes: number = KEPT_LOG_BYTES,
+) =>
   Layer.effect(
     MergeCheckProcesses,
     Effect.gen(function* () {
@@ -46,24 +52,48 @@ export const makeMergeCheckProcessesLive = (logDirectory: string) =>
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
 
+      const batchLogs = path.join(logDirectory, "merge-batches");
+      const logPaths: MergeCheckProcesses["Service"]["logPaths"] = (batchId, runId, commands) => {
+        const at = (position: number) => path.join(batchLogs, batchId, `${runId}-${position}.log`);
+        return [at(1), ...Array.from({ length: commands - 1 }, (_, index) => at(index + 2))];
+      };
+      const keepLogs: MergeCheckProcesses["Service"]["keepLogs"] = Effect.fn(
+        "MergeCheckProcesses.keepLogs",
+      )(
+        function* (batches) {
+          if (!(yield* fileSystem.exists(batchLogs))) return;
+          const folders = yield* fileSystem.readDirectory(batchLogs);
+          const known = yield* batches;
+          const kept = new Set<string>();
+          let bytes = 0;
+          for (const { id, ended } of known) {
+            if (!folders.includes(id)) continue;
+            for (const name of yield* fileSystem.readDirectory(path.join(batchLogs, id)))
+              bytes += Number((yield* fileSystem.stat(path.join(batchLogs, id, name))).size);
+            if (!ended || !kept.size || bytes <= keptLogBytes) kept.add(id);
+          }
+          for (const folder of folders)
+            if (!kept.has(folder))
+              yield* fileSystem.remove(path.join(batchLogs, folder), { recursive: true });
+        },
+        Effect.ignore({ log: "Warn" }),
+      );
+
       const start: MergeCheckProcesses["Service"]["start"] = Effect.fn("MergeCheckProcesses.start")(
         function* ({
           script,
           workingDirectory,
           directory,
-          logName,
+          logs,
           timeoutSeconds,
           environment,
           save,
         }) {
-          const logPath = path.join(logDirectory, `${logName}.log`);
+          const [logPath] = logs;
           return yield* Effect.gen(function* () {
-            yield* fileSystem.makeDirectory(logDirectory, { recursive: true });
-            yield* fileSystem.writeFileString(
-              logPath,
-              `# ${DateTime.formatIso(yield* DateTime.now)} check in ${workingDirectory}\n`,
-              { flag: "a" },
-            );
+            yield* fileSystem.makeDirectory(path.dirname(logPath), { recursive: true });
+            // They exist from the start, so a command that prints nothing has an empty one.
+            for (const log of logs) yield* fileSystem.writeFileString(log, "", { flag: "a" });
             const handle = yield* spawner.spawn(
               ChildProcess.make(
                 "/bin/sh",
@@ -94,9 +124,9 @@ export const makeMergeCheckProcessesLive = (logDirectory: string) =>
               if (!identity)
                 return yield* new MergeCheckStartError({
                   message: "the system does not say when it started",
-                  logPath,
                 });
-              const check = { pid, startedAt: identity.startedAt, directory, logPath };
+              const { startedAt } = identity;
+              const check = { pid, startedAt, directory, logPath, stepLogs: logs };
               yield* save(check);
               yield* Stream.run(Stream.make(new TextEncoder().encode("start\n")), handle.stdin);
               return check;
@@ -105,9 +135,7 @@ export const makeMergeCheckProcessesLive = (logDirectory: string) =>
             );
           }).pipe(
             Effect.scoped,
-            Effect.mapError(
-              (cause) => new MergeCheckStartError({ message: messageOf(cause), logPath }),
-            ),
+            Effect.mapError((cause) => new MergeCheckStartError({ message: messageOf(cause) })),
           );
         },
       );
@@ -193,6 +221,6 @@ export const makeMergeCheckProcessesLive = (logDirectory: string) =>
         yield* awaitEnd(check, whenUncertain);
       });
 
-      return MergeCheckProcesses.of({ start, awaitEnd, stop });
+      return MergeCheckProcesses.of({ logPaths, keepLogs, start, awaitEnd, stop });
     }),
   );

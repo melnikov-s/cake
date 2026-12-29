@@ -56,6 +56,7 @@ filtering for shared custom directories. Tests must explicitly isolate both home
 ├── source-builds/<checkout>/      # Builds that Cake made of its checkout; see docs/development/source-updates.md
 ├── logs/
 │   └── worktrees/                 # <worktree name>.log: output of configured lifecycle commands
+│       └── merge-batches/<batch>/ # One log per step of a merge check; deleted when the batch leaves the history
 └── cache/
     └── artifact-projections/
 ```

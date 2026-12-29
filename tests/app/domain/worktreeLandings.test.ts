@@ -128,6 +128,7 @@ function services(options: {
     checkBatch: () => Effect.fail(failure("checkBatch")),
     resumeCheck: () => Effect.fail(failure("resumeCheck")),
     stopCheck: () => Effect.void,
+    keepCheckLogs: () => Effect.void,
     runInBatch: () => Effect.fail(failure("runInBatch")),
     publishBatch: () => Effect.fail(failure("publishBatch")),
     recoverBatch: () => Effect.fail(failure("recoverBatch")),

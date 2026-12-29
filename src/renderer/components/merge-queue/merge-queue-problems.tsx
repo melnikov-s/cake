@@ -1,12 +1,11 @@
 import { observer, useStore } from "r-state-tree/react";
-import { failedCommand } from "../../../contracts/worktrees/merge-queue-history";
 import { mergeStopText } from "../../../contracts/worktrees/merge-stop-text";
 import { mergeManagerProblem, mergeQueueProblem } from "../../lib/merge-queue-status";
 import { RootStore } from "../../stores/RootStore";
 import { Button } from "../ui/button";
 import { Callout } from "../ui/callout";
 import { MergeCheckFailure } from "./merge-check-failure";
-import { MergeCheckOutput } from "./merge-check-output";
+import { MergeCheckSteps } from "./merge-check-steps";
 import { MergeQueueSection } from "./merge-queue-section";
 import { MergeQueueSession } from "./merge-queue-session";
 
@@ -30,6 +29,10 @@ export const MergeQueueProblems = observer(function MergeQueueProblems({
   );
   const titleOf = (sessionId: string) =>
     root.sessionMetadataStore.sessionTitle(sessionId) ?? "Session";
+  const failedSteps = store.lastSteps(
+    projectPath,
+    checks.map(({ id }) => id),
+  );
   const repairs = store
     .workers(projectPath)
     .filter((worker) => worker.role === "repair-target" || worker.role === "repair-batch");
@@ -73,21 +76,18 @@ export const MergeQueueProblems = observer(function MergeQueueProblems({
           )}
         </Callout>
       )}
-      {checks.map((check) => {
-        const command = failedCommand(check);
-        const step = checks.length > 1 ? command : undefined;
-        return (
-          <section
-            key={check.id}
-            aria-label={step ? `Failed check: ${step}` : "Failed check"}
-            className="grid min-w-0 gap-1 text-xs"
-          >
-            <MergeCheckFailure tests={check.failedTests} command={command} />
-            <code className="font-mono wrap-anywhere text-muted-foreground">{check.logPath}</code>
-            <MergeCheckOutput check={check} of={step} />
-          </section>
-        );
-      })}
+      {checks.map(
+        ({ id, failedTests }) =>
+          failedTests && (
+            <div key={id} className="text-xs">
+              <MergeCheckFailure tests={failedTests} />
+            </div>
+          ),
+      )}
+      {failedSteps.length > 0 && (
+        // The queue has stopped, so none of them runs.
+        <MergeCheckSteps label="Failed steps" steps={failedSteps} now={0} />
+      )}
       {/* The history has forgotten the check. */}
       {!checks.length && problem?.output && (
         <pre className="max-h-80 overflow-auto rounded-md bg-muted/65 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere">

@@ -34,6 +34,7 @@ const neutralManagedWorktrees = (): Service => ({
   checkBatch: () => unstubbed("ManagedWorktrees.checkBatch"),
   resumeCheck: () => unstubbed("ManagedWorktrees.resumeCheck"),
   stopCheck: () => Effect.void,
+  keepCheckLogs: () => Effect.void,
   runInBatch: () => unstubbed("ManagedWorktrees.runInBatch"),
   publishBatch: () => unstubbed("ManagedWorktrees.publishBatch"),
   recoverBatch: () => unstubbed("ManagedWorktrees.recoverBatch"),

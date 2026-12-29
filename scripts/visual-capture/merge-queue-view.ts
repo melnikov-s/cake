@@ -52,11 +52,9 @@ export function createMergeQueueViewScenario(base: VisualCaptureScenario): Visua
       if (state === "landing-hold")
         await expect(queue.getByText(/On hold: Waiting for the full check of main/)).toBeVisible();
       if (state === "checking")
-        await queue.getByRole("button", { name: "Show live output", exact: true }).click();
+        await queue.getByRole("button", { name: /^pnpm test:unit Running/ }).click();
       if (state === "parallel")
-        await queue
-          .getByRole("button", { name: "Show live output of pnpm test", exact: true })
-          .click();
+        await queue.getByRole("button", { name: /^pnpm test Running/ }).click();
       if (state === "repaired")
         await queue
           .getByRole("region", { name: "History", exact: true })

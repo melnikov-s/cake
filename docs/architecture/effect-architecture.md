@@ -1118,6 +1118,14 @@ stops its check, marks the batch as interrupted and leaves the work to the next 
 A batch that goes on looks at its sessions, command, target and permission as it does without a
 restart.
 
+Each step writes to a log of its own, `logs/worktrees/merge-batches/<batch>/<run>-<step>.log`. For
+steps in order, `marked` in [`checkStepsOf`](../../src/services/worktrees/check-steps.ts) lets the
+shell change its output to the next file when a step starts, so no output has to be taken apart later.
+The history has the paths. The view gets the end of a log and then only what is new
+(`observeMergeCheckOutput`), and asks for earlier parts as the user scrolls up
+(`readMergeCheckOutput`). When a batch starts or ends, `keepLogs` deletes the folder of every batch
+that the history does not have, and the oldest ones above 1 GB in all.
+
 #### Merge manager
 
 `ProjectRecord.mergeManagerSessionId` names the session that decides for a project. Only the renderer

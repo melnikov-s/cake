@@ -62,7 +62,12 @@ export const MergeCheckRun = Schema.Struct({
   /** Absent if Cake cannot tell the commands of the script apart. */
   steps: Schema.optionalKey(
     Schema.Array(
-      Schema.Struct({ command: Schema.String, startedAt: Schema.optionalKey(Milliseconds) }),
+      Schema.Struct({
+        command: Schema.String,
+        startedAt: Schema.optionalKey(Milliseconds),
+        /** The file with the output of this step alone. */
+        logPath: Schema.optionalKey(Schema.String),
+      }),
     ),
   ),
   failedTests: Schema.optionalKey(FailedTests),
@@ -70,7 +75,9 @@ export const MergeCheckRun = Schema.Struct({
   error: Schema.optionalKey(Schema.String),
   /** About how long the computer slept while it ran. Only with result `sleep`. */
   slept: Schema.optionalKey(Milliseconds),
-  /** Cake keeps no output of a check that passed. */
+  exitCode: Schema.optionalKey(Schema.Int),
+  /** The output if the steps have no logs of their own: Cake cannot tell them apart, or the run is
+   * from an older version, which also kept nothing of a run that passed. */
   logPath: Schema.optionalKey(Schema.String),
 });
 export interface MergeCheckRun extends Schema.Schema.Type<typeof MergeCheckRun> {}
@@ -164,14 +171,37 @@ export interface MergeBatchRecord extends Schema.Schema.Type<typeof MergeBatchRe
 export const agentsOf = ({ agent, earlierAgents = [] }: MergeBatchRecord) =>
   agent ? [...earlierAgents, agent] : earlierAgents;
 
+/** One step of a run, by its position there. */
+export const MergeCheckLogTarget = Schema.Struct({
+  checkId: Schema.NonEmptyString,
+  step: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+export interface MergeCheckLogTarget extends Schema.Schema.Type<typeof MergeCheckLogTarget> {}
+
+/** A part of a step's output. */
 export const MergeCheckOutput = Schema.Struct({
+  /** Its place in the whole output, in bytes. There is more before it unless `from` is 0. */
+  from: Schema.Int,
+  to: Schema.Int,
   text: Schema.String,
-  /** The output has more before this. */
-  truncated: Schema.Boolean,
+  /** The log does not exist any more. */
+  missing: Schema.optionalKey(Schema.Literal(true)),
 });
 export interface MergeCheckOutput extends Schema.Schema.Type<typeof MergeCheckOutput> {}
 
-export type CheckStepStatus = "waiting" | "running" | "passed" | "failed" | "stopped" | "not-run";
+/** Where the output of a step is. */
+export const logPathOf = (run: MergeCheckRun, step: number) =>
+  run.steps?.[step]?.logPath ?? run.logPath;
+
+/** `kept`: it did not run, because an earlier result still counts. */
+export type CheckStepStatus =
+  | "waiting"
+  | "running"
+  | "passed"
+  | "failed"
+  | "stopped"
+  | "not-run"
+  | "kept";
 
 /** What is known about each step. A step ends when the next one starts, or with the check. */
 export function checkSteps(run: MergeCheckRun) {
@@ -216,12 +246,27 @@ export function groupRuns(runs: ReadonlyArray<MergeCheckRun>) {
 }
 
 export interface CheckStep {
+  /** The same for a step before it starts, while it runs and after it ended. */
+  readonly key: string;
   readonly command: string;
   readonly status: CheckStepStatus;
   readonly startedAt?: number | undefined;
   readonly endedAt?: number | undefined;
-  /** The run of this step alone, if it ran beside others. */
+  /** The run it is in, and its position there. Absent if no run has started it. */
   readonly run?: MergeCheckRun;
+  readonly position?: number;
+  /** The run ended in this step. */
+  readonly last?: boolean;
+  /** Why it did not run. */
+  readonly kept?: MergeStepDecision;
+}
+
+/** The steps of one run. If Cake cannot tell them apart, the whole command is one. */
+function stepsOfRun(run: MergeCheckRun): ReadonlyArray<Omit<CheckStep, "key">> {
+  const { command, startedAt } = run;
+  const steps = checkSteps(run.steps?.length ? run : { ...run, steps: [{ command, startedAt }] });
+  const last = steps.findLastIndex((step) => step.startedAt !== undefined);
+  return steps.map((step, position) => ({ ...step, run, position, last: position === last }));
 }
 
 /** What is known about each step of a check. `over`: nothing of its batch runs any more. */
@@ -229,27 +274,29 @@ export function stepsOfCheck(
   runs: readonly [MergeCheckRun, ...MergeCheckRun[]],
   over: boolean,
 ): ReadonlyArray<CheckStep> {
-  if (runs[0].round === undefined || runs[0].retry) return checkSteps(runs[0]);
   const last = runs[runs.length - 1]!;
   const waits = !over && (last.result === undefined || last.result === "passed");
-  return [
-    ...runs.flatMap((run): ReadonlyArray<CheckStep> => {
-      if (run.next) return checkSteps(run);
-      const { result, startedAt, endedAt, steps, command } = run;
-      const status =
-        result === undefined
-          ? "running"
-          : result === "passed"
-            ? "passed"
-            : result === "exit"
-              ? "failed"
-              : "stopped";
-      // What sets up the shell runs before it again.
-      return [{ command: steps?.at(-1)?.command ?? command, status, startedAt, endedAt, run }];
-    }),
-    ...(last.next ?? []).map((command): CheckStep => ({
+  const kept = runs.flatMap((run) =>
+    (run.decisions ?? []).filter((decision) => decision.command === undefined),
+  );
+  const steps: ReadonlyArray<Omit<CheckStep, "key">> = [
+    ...kept.map((kept) => ({ command: kept.step, status: "kept" as const, kept })),
+    ...runs.flatMap((run) =>
+      // In older versions, what sets up the shell of a step beside others was a step before it.
+      run.round === undefined || run.retry || run.next
+        ? stepsOfRun(run)
+        : stepsOfRun(run).slice(-1),
+    ),
+    ...(last.next ?? []).map((command) => ({
       command,
-      status: waits ? "waiting" : "not-run",
+      status: waits ? ("waiting" as const) : ("not-run" as const),
     })),
   ];
+  const { id, round, retry } = runs[0];
+  const seen = new Map<string, number>();
+  return steps.map((step) => {
+    const count = (seen.get(step.command) ?? 0) + 1;
+    seen.set(step.command, count);
+    return { ...step, key: [retry ? id : (round ?? id), step.command, count].join("\0") };
+  });
 }

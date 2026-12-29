@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -8,11 +9,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Effect, Layer, Schema } from "effect";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { BootstrapLive } from "../../src/main/BootstrapLive";
 import {
+  type LoggedBatches,
   MergeCheckProcess,
   MergeCheckProcesses,
 } from "../../src/services/worktrees/MergeCheckProcesses";
@@ -111,3 +113,35 @@ it("does not stop a process that got the number of an ended check", async () => 
   expect(alive(reused.pid)).toBe(true);
   expect(existsSync(join(directory, "end"))).toBe(true);
 }, 60_000);
+
+it("deletes the oldest logs when all of them take too much space, but none of a batch that runs", async () => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "cake-merge-check-")));
+  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+  const keep = (batches: LoggedBatches) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const checks = yield* MergeCheckProcesses;
+        for (const { id } of batches) {
+          const [log] = checks.logPaths(id, "run", 1);
+          mkdirSync(dirname(log), { recursive: true });
+          writeFileSync(log, "x".repeat(400));
+        }
+        yield* checks.keepLogs(Effect.succeed(batches));
+        return batches
+          .map(({ id }) => id)
+          .filter((id) => existsSync(checks.logPaths(id, "run", 1)[0]));
+      }).pipe(
+        Effect.provide(
+          makeMergeCheckProcessesLive(directory, 1_000).pipe(Layer.provide(BootstrapLive)),
+        ),
+      ),
+    );
+  expect(
+    await keep([
+      { id: "new", ended: true },
+      { id: "older", ended: true },
+      { id: "oldest", ended: true },
+      { id: "running", ended: false },
+    ]),
+  ).toEqual(["new", "older", "running"]);
+});

@@ -289,16 +289,10 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     return { passed: false as const, reason, message, logPath };
   });
 
-  /** Reports the steps of a check until it has ended, and tells how it did. */
-  const follow = Effect.fn("MergeBatches.follow")(function* (
-    check: MergeCheckProcess,
-    command: MergeCheckCommand,
-    observer: MergeCheckObserver,
-  ): Effect.fn.Return<MergeCheckResult | undefined, unknown> {
-    const { logPath } = check;
-    /** The commands after the first, by position, each with the second in which it started. */
-    const marksFile = path.join(check.directory, "steps");
-    const marks = fileSystem.readFileString(marksFile).pipe(
+  const marksFileOf = (check: MergeCheckProcess) => path.join(check.directory, "steps");
+  /** The commands after the first, by position, each with the second in which it started. */
+  const marksOf = (check: MergeCheckProcess) =>
+    fileSystem.readFileString(marksFileOf(check)).pipe(
       Effect.orElseSucceed(() => ""),
       Effect.map((text) =>
         text
@@ -307,6 +301,19 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
           .map((line) => line.split(" ").map(Number)),
       ),
     );
+  /** The log of the command that started last. */
+  const lastLogOf = (check: MergeCheckProcess) =>
+    marksOf(check).pipe(
+      Effect.map((marks) => check.stepLogs?.[marks.at(-1)?.[0] ?? 0] ?? check.logPath),
+    );
+
+  /** Reports the steps of a check until it has ended, and tells how it did. */
+  const follow = Effect.fn("MergeBatches.follow")(function* (
+    check: MergeCheckProcess,
+    command: MergeCheckCommand,
+    observer: MergeCheckObserver,
+  ): Effect.fn.Return<MergeCheckResult | undefined, unknown> {
+    const marks = marksOf(check);
     let seen = 0;
     const look = Effect.gen(function* () {
       const started = (yield* marks).slice(seen);
@@ -326,11 +333,8 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     yield* look;
     if (!end) return undefined;
     const { endedAt, exitCode } = end;
-    if (end.reason === "exit" && exitCode === 0) {
-      // Only the output of failed checks is worth keeping.
-      yield* fileSystem.remove(logPath, { force: true }).pipe(Effect.ignore);
-      return { passed: true, endedAt };
-    }
+    if (end.reason === "exit" && exitCode === 0) return { passed: true, endedAt };
+    const logPath = yield* lastLogOf(check);
     const crash = crashSummary(exitCode);
     const [reason, summary] =
       end.reason === "timeout"
@@ -350,7 +354,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     const started = yield* marks;
     // Naming a step that passed would search for the wrong failure, so a gap names none.
     const failedStep =
-      (yield* repository.exists(marksFile)) &&
+      (yield* repository.exists(marksFileOf(check))) &&
       started.every(([position], index) => position === index + 1)
         ? chosenSteps(command)?.steps[started.length]
         : undefined;
@@ -363,6 +367,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     return {
       ...failure,
       endedAt,
+      ...(end.reason === "exit" ? { exitCode } : null),
       ...found,
       ...(failedStep === undefined ? null : { failedStep }),
       ...(failureNote === undefined ? null : { failureNote }),
@@ -382,18 +387,20 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     const directory = path.join(yield* gitDirectory(cwdOf(record)), `cake-check-${id}`);
     yield* fileSystem.makeDirectory(directory);
     yield* fileSystem.writeFileString(path.join(directory, "steps"), "");
+    const logs = processes.logPaths(command.batchId, command.runId, chosen?.commands.length ?? 1);
     const note = path.join(directory, FAILURE_NOTE);
     if (command.failureNote !== undefined)
       yield* fileSystem.writeFileString(note, command.failureNote);
+    yield* observer.started(logs, chosen?.commands);
     const started = yield* processes
       .start({
         script:
-          chosen?.marked(path.join(directory, "steps")) ??
+          chosen?.marked(path.join(directory, "steps"), logs) ??
           command.parts?.[0]?.command ??
           command.script,
         workingDirectory: record.worktreePath,
         directory,
-        logName: `merge-check-${commit.slice(0, 12)}-${id.slice(0, 8)}`,
+        logs,
         timeoutSeconds: command.timeoutSeconds,
         environment:
           command.failureNote === undefined
@@ -403,28 +410,26 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
                 // Always set, because a check can itself run a Cake that checks something.
                 CAKE_MERGE_CHECK_RETRY: command.retry ? "1" : "",
               },
-        save: (check) =>
-          observer
-            .started(check.logPath, chosen?.commands)
-            .pipe(Effect.andThen(observer.save(check))),
+        save: observer.save,
       })
       .pipe(Effect.result);
     if (started._tag === "Failure") {
-      const { logPath, message } = started.failure;
-      return yield* failed(logPath, "start", `could not start: ${message}`);
+      const { message } = started.failure;
+      const failure = yield* failed(logs[0], "start", `could not start: ${message}`);
+      yield* Effect.ignore(fileSystem.writeFileString(logs[0], `${message}\n`, { flag: "a" }));
+      return failure;
     }
-    const { logPath } = started.success;
     return (
       (yield* follow(started.success, command, observer)) ??
       // It ran a moment ago, so something ended it, and another run could end the same way.
-      (yield* failed(logPath, "crash", "was ended by a signal"))
+      (yield* failed(yield* lastLogOf(started.success), "crash", "was ended by a signal"))
     );
   });
 
   const runInBatch = Effect.fn("MergeBatches.runInBatch")(function* (
     batchPath: string,
     commit: string,
-    command: MergeCheckCommand,
+    command: Pick<MergeCheckCommand, "script" | "timeoutSeconds">,
   ) {
     const record = yield* find(batchPath);
     yield* checkOut(cwdOf(record), commit);
@@ -749,6 +754,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     checkBatch: check,
     resumeCheck: follow,
     stopCheck: processes.stop,
+    keepCheckLogs: processes.keepLogs,
     runInBatch,
     publishBatch: publish,
     recoverBatch: recover,

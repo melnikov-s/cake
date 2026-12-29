@@ -1623,6 +1623,7 @@ const runBatch = Effect.fn("MergeQueue.runBatch")(function* (
       },
       saved,
     );
+    yield* tidyCheckLogs;
   }
   yield* updateBatch(repository, (state) => ({
     // The user's start and a manager's choice can both come in while another batch starts.
@@ -1638,6 +1639,18 @@ const runBatch = Effect.fn("MergeQueue.runBatch")(function* (
     sessionIds: members.map((member) => member.request.sessionId),
   });
   yield* finishBatch(repository, saved, starter);
+});
+
+/** The logs of a batch go when the history forgets it. */
+const tidyCheckLogs = Effect.gen(function* () {
+  const { state } = yield* MergeQueueStorage;
+  yield* (yield* ManagedWorktrees).keepCheckLogs(
+    SubscriptionRef.get(state).pipe(
+      Effect.map(({ batches }) =>
+        batches.map(({ id, endedAt }) => ({ id, ended: endedAt !== undefined })),
+      ),
+    ),
+  );
 });
 
 /** Goes on with a batch that ran when Cake ended. */
@@ -1750,6 +1763,7 @@ const finishBatch = Effect.fn("MergeQueue.finishBatch")(function* (
   const problem = stopped?.problem;
   // First, so that no other run of Cake looks for the checkouts. It removes them if this does not.
   yield* history.end(batchId, problem);
+  yield* tidyCheckLogs;
   yield* discardCheckouts(repository);
   if (failed) {
     const { batches } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);

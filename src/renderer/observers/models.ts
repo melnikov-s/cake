@@ -54,8 +54,10 @@ import type { SubagentCatalog } from "../models/SubagentCatalog";
 import type { ScheduledMessageCatalog } from "../models/ScheduledMessageCatalog";
 import type { MergeBatchCatalog } from "../models/MergeBatchCatalog";
 import type { MergeCheckLog } from "../models/MergeCheckLog";
+import { applyMergeCheckOutput, clearMergeCheckLog } from "../reducers/MergeCheckLogReducer";
 import type {
   MergeBatchRecord,
+  MergeCheckLogTarget,
   MergeCheckOutput,
 } from "../../contracts/worktrees/merge-queue-history";
 import type { WaitingMessages } from "../models/WaitingMessages";
@@ -112,7 +114,7 @@ interface ModelSource {
   /** The project whose merge queue is open. */
   readonly mergeQueueProject?: () => string | undefined;
   /** The check whose output is open. */
-  readonly mergeCheckId?: () => string | undefined;
+  readonly mergeCheckLogTarget?: () => MergeCheckLogTarget | undefined;
   readonly automationSessionTargets?: () => ReadonlyArray<{ sessionId: string }>;
   readonly projectSessionTargets: () => ReadonlyArray<ObservedProjectSessionTarget>;
   /**
@@ -164,7 +166,7 @@ type ModelInput = {
   readonly automations?: AutomationCatalog;
   readonly waitingMessages?: WaitingMessages | undefined;
   readonly mergeBatches?: { projectPath: string; model: MergeBatchCatalog } | undefined;
-  readonly mergeCheckLog?: { checkId: string; model: MergeCheckLog } | undefined;
+  readonly mergeCheckLog?: { target: MergeCheckLogTarget; model: MergeCheckLog } | undefined;
   readonly automationSessions?: ReadonlyArray<{
     target: { sessionId: string };
     conversation: Conversation;
@@ -515,19 +517,20 @@ export const createModelObserver = (
     }
     const mergeCheckLog = input.mergeCheckLog;
     if (mergeCheckLog) {
-      const { checkId, model } = mergeCheckLog;
+      const { target, model } = mergeCheckLog;
       observe(
-        `merge-check-output:${checkId}`,
+        `merge-check-output:${target.checkId}:${target.step}`,
         model,
-        (client) => client.managedWorktrees.observeMergeCheckOutput({ checkId }),
-        ({ text, truncated }: MergeCheckOutput) =>
-          Object.assign(model, { checkId, text, truncated, observationError: undefined }),
+        (client) => client.managedWorktrees.observeMergeCheckOutput(target),
+        (part: MergeCheckOutput) => applyMergeCheckOutput(model, target, part),
         {
-          // Up to 64 KB that nobody reads any more.
-          clear: () =>
-            Object.assign(model, { checkId: undefined, text: "", observationError: undefined }),
+          // Nobody reads it any more.
+          clear: () => clearMergeCheckLog(model),
           failed: (error) =>
-            Object.assign(model, { checkId, text: "", observationError: failureMessage(error) }),
+            batch(() => {
+              clearMergeCheckLog(model);
+              Object.assign(model, { ...target, observationError: failureMessage(error) });
+            }),
         },
       );
     }
@@ -928,8 +931,8 @@ export const createModelObserver = (
           projectPath,
           model: source.projection.mergeBatches,
         })),
-        mergeCheckLog: optional(source.mergeCheckId?.(), (checkId) => ({
-          checkId,
+        mergeCheckLog: optional(source.mergeCheckLogTarget?.(), (target) => ({
+          target,
           model: source.projection.mergeCheckLog,
         })),
         automationSessions: (source.automationSessionTargets?.() ?? []).map((target) => ({
@@ -1066,7 +1069,7 @@ export const observeModels = (runtime: Runtime, projection: RootProjection, root
       })),
     loadedCakeChatIds: () => root.cakeChatCollectionStore.registry.targets,
     mergeQueueProject: () => root.mergeQueueStore.shownProject,
-    mergeCheckId: () => root.mergeQueueStore.openCheckId,
+    mergeCheckLogTarget: () => root.mergeQueueStore.openLog,
     waitingMessagesVisible: () => root.appShellStore.workspace === "automations",
     automationSessionTargets: () => root.automationSessionsStore.observationTargets,
     projectSessionTargets: () => root.projectSessionObservationTargets,

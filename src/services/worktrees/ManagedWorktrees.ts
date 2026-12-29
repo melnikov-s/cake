@@ -23,7 +23,7 @@ import type {
 import type { FailedTests } from "../../contracts/worktrees/merge-queue-history";
 import type { CheckPart } from "./check-steps";
 import type { ManagedWorktreeError } from "../../contracts/worktrees/managed-worktrees-errors";
-import type { MergeCheckProcess, WhenUncertain } from "./MergeCheckProcesses";
+import type { MergeCheckProcess, MergeCheckProcesses, WhenUncertain } from "./MergeCheckProcesses";
 
 /** Why a checkout is being removed; configured remove commands receive it as `{removeReason}`. */
 export type WorktreeRemoveReason = "discard" | "resolve" | "rollback";
@@ -71,9 +71,11 @@ export type MergeCheckResult =
       readonly passed: false;
       /** Only `exit` is a verdict on the commit. */
       readonly reason: "exit" | "crash" | "timeout" | "sleep" | "start";
-      /** The end of the output, and where all of it is. */
+      /** The end of the output of the step that it ended in, and where all of it is. */
       readonly message: string;
       readonly logPath: string;
+      /** Absent if no program ended with one that counts, for example at the time limit. */
+      readonly exitCode?: number | undefined;
       readonly failedTests?: FailedTests | undefined;
       /** The first error in the output, if Cake recognizes one. */
       readonly error?: string | undefined;
@@ -89,6 +91,9 @@ export type MergeCheckResult =
     };
 
 export interface MergeCheckCommand {
+  /** The batch and the run in its history that the output belongs to. */
+  readonly batchId: string;
+  readonly runId: string;
   readonly script: string;
   readonly timeoutSeconds: number;
   /** Only these steps. A command without steps has one. */
@@ -111,9 +116,10 @@ export interface MergeCheckCommand {
 export interface MergeCheckObserver {
   /** The check only starts if this succeeds. */
   readonly save: (process: MergeCheckProcess) => Effect.Effect<void, { readonly message: string }>;
-  /** `commands` are its steps, if Cake can tell them apart. The first one starts at once. */
+  /** `commands` are its steps, if Cake can tell them apart, each with its own log. The first one
+   * starts at once. */
   readonly started: (
-    logPath: string,
+    logs: readonly [string, ...string[]],
     commands: ReadonlyArray<string> | undefined,
   ) => Effect.Effect<void>;
   readonly stepStarted: (index: number, at: number) => Effect.Effect<void>;
@@ -202,11 +208,13 @@ interface MergeBatchesService {
     process: MergeCheckProcess,
     whenUncertain: WhenUncertain,
   ) => Effect.Effect<void>;
+  /** Deletes the logs of batches that the history does not have any more. */
+  readonly keepCheckLogs: MergeCheckProcesses["Service"]["keepLogs"];
   /** Runs a command that counts for no batch, and returns its output. It ends together with this. */
   readonly runInBatch: (
     batchPath: string,
     commit: string,
-    command: MergeCheckCommand,
+    command: Pick<MergeCheckCommand, "script" | "timeoutSeconds">,
   ) => Effect.Effect<string, ManagedWorktreeError>;
   /** Moves the target to exactly the checked commit and writes every receipt at once.
    * A failure keeps the publication for `recoverBatch`. */
