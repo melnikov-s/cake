@@ -138,6 +138,20 @@ const leave = Effect.fn("Test.leave")(function* (name: string) {
   if (silent.includes(name)) fake.set({});
   return task;
 });
+/**
+ * The background work reports, and Claude goes on with a turn of its own. The model answers once
+ * Cake shows that turn: a real one never answers within milliseconds, and Cake would refuse a
+ * readiness that is declared before it knows of the turn.
+ */
+const resume = Effect.fn("Test.resume")(function* (
+  task: SessionBinding,
+  name: string,
+  late = false,
+) {
+  fake.signal(late ? `${name}-begin` : name, late ? "now" : "completed");
+  yield* until(statusOf(task), ({ info }) => info === "running");
+  fake.signal(`${name}-answer`, "now");
+});
 const assertUnreported = (name: string) =>
   Effect.sync(() =>
     assert.equal(told(running(name)), 0, "Project Chat was told that the task finished"),
@@ -230,8 +244,7 @@ const broken = (name: string, end: string, reason?: string) =>
   Effect.gen(function* () {
     const head = git("rev-parse", "HEAD");
     const task = yield* leave(name);
-    fake.signal(name, "completed");
-    fake.signal(`${name}-answer`, "now");
+    yield* resume(task, name);
     yield* answers(task, /and the change is ready/);
     assert.equal((yield* requestOf(task.sessionId))?.state, "pending");
     const since = heard.length;
@@ -274,8 +287,7 @@ const scenarios = {
         }),
       ),
     );
-    fake.signal("resumed", "completed");
-    fake.signal("resumed-answer", "now");
+    yield* resume(task, "resumed");
     yield* answers(task, /Refused: [^"]*|and the change is ready/).pipe(
       Effect.tap((answer) => Effect.sync(() => assert.equal(answer, "and the change is ready"))),
       (accepted) => attempt("readiness", accepted),
@@ -306,8 +318,7 @@ const scenarios = {
         yield* Effect.sleep("3 seconds");
         yield* assertUnfinished(task, name);
         assert.equal((yield* statusOf(task)).info, "waiting-for-background");
-        fake.signal(`${name}-begin`, "now");
-        fake.signal(`${name}-answer`, "now");
+        yield* resume(task, name, true);
         fake.signal(`${name}-end`, "now");
         yield* landed(task);
         yield* reported(passed(name));
@@ -319,13 +330,11 @@ const scenarios = {
   // command reports within the turn that then declares it.
   chained: Effect.gen(function* () {
     const task = yield* leave("chained");
-    fake.signal("chained", "completed");
-    fake.signal("chained-answer", "now");
+    yield* resume(task, "chained");
     yield* answerOf(task, "more of them are running");
     yield* until(statusOf(task), ({ info }) => info === "waiting-for-background");
     yield* assertUnfinished(task, "chained");
-    fake.signal("chainedAgain", "completed");
-    fake.signal("chainedAgain-answer", "now");
+    yield* resume(task, "chainedAgain");
     const answer = yield* answers(task, /Refused: [^"]*|and the change is ready/);
     assert.equal(answer, "and the change is ready");
     const commit = git("-C", task.workingDirectory, "rev-parse", "HEAD");
@@ -339,14 +348,12 @@ const scenarios = {
   // Claude declares the work in one turn of its own, and commits a fix in the next.
   fixed: Effect.gen(function* () {
     const task = yield* leave("fixed");
-    fake.signal("fixed", "completed");
-    fake.signal("fixed-answer", "now");
+    yield* resume(task, "fixed");
     yield* answerOf(task, "more of them are running");
     const first = yield* requestOf(task.sessionId);
     assert.equal(first?.commit, git("-C", task.workingDirectory, "rev-parse", "HEAD"));
     yield* assertUnfinished(task, "fixed");
-    fake.signal("fixedAgain", "completed");
-    fake.signal("fixedAgain-answer", "now");
+    yield* resume(task, "fixedAgain");
     const answer = yield* answers(task, /Refused: [^"]*|and the change is ready/);
     assert.equal(answer, "and the change is ready");
     const commit = git("-C", task.workingDirectory, "rev-parse", "HEAD");
@@ -502,8 +509,7 @@ const scenarios = {
   revoked: Effect.gen(function* () {
     const before = git("rev-parse", "HEAD");
     const task = yield* leave("revoked");
-    fake.signal("revoked", "completed");
-    fake.signal("revoked-answer", "now");
+    yield* resume(task, "revoked");
     yield* until(requestOf(task.sessionId), (request) => request !== undefined);
     yield* agentControl.invoke("sessions.abort", { sessionId: task.sessionId }, chat);
     const request = yield* until(requestOf(task.sessionId), (found) => found?.state !== "pending");
@@ -537,8 +543,7 @@ const scenarios = {
     );
     yield* answerOf(task, "Echo: Hello from the user");
     yield* assertUnfinished(task, "joined");
-    fake.signal("joined", "completed");
-    fake.signal("joined-answer", "now");
+    yield* resume(task, "joined");
     fake.signal("joined-end", "now");
     yield* landed(task);
     yield* reported(passed("joined"));
@@ -551,12 +556,8 @@ const scenarios = {
 const returned = Effect.gen(function* () {
   writeFileSync(refuse, `${finishTask}, LEAVE THE SLOW TESTS returnedAgain`);
   const task = yield* leave("returned");
-  for (const [name, says] of [
-    ["returned", "completed"],
-    ["returned-answer", "now"],
-    ["returned-end", "now"],
-  ] as const)
-    fake.signal(name, says);
+  yield* resume(task, "returned");
+  fake.signal("returned-end", "now");
   yield* answerOf(task, running("returnedAgain"));
   rmSync(refuse);
   const [first, before] = [yield* requestOf(task.sessionId), checked()];
@@ -566,8 +567,7 @@ const returned = Effect.gen(function* () {
   assert.deepEqual([first?.state, first?.readyToMerge], ["landing", false]);
   assert.equal((yield* statusOf(task)).info, "waiting-for-background");
   assert.equal(told("ended without new readiness"), 0);
-  fake.signal("returnedAgain", "completed");
-  fake.signal("returnedAgain-answer", "now");
+  yield* resume(task, "returnedAgain");
   const repaired = yield* until(requestOf(task.sessionId), (found) => found?.id !== first?.id);
   yield* settle;
   // Not before that turn has ended.
@@ -614,8 +614,7 @@ const managed = Effect.gen(function* () {
 
   const task = yield* leave("managed");
   yield* assertRefused(task);
-  fake.signal("managed", "completed");
-  fake.signal("managed-answer", "now");
+  yield* resume(task, "managed");
   yield* until(requestOf(task.sessionId), (request) => request?.readyToMerge === true);
   yield* settle;
   assert.equal(yield* listed(task), "unsettled");
@@ -636,8 +635,7 @@ const managed = Effect.gen(function* () {
   assert.equal(yield* listed(task), "returned");
   assert.equal((yield* statusOf(task)).info, "waiting-for-background");
   yield* assertRefused(task);
-  fake.signal("managedAgain", "completed");
-  fake.signal("managedAgain-answer", "now");
+  yield* resume(task, "managedAgain");
   yield* until(requestOf(task.sessionId), (request) => request?.id !== first.id);
   yield* settle;
   assert.equal(yield* listed(task), "unsettled");
