@@ -6,6 +6,7 @@ import { RootStore } from "../../stores/RootStore";
 import { ChatHeader, chatHeaderSpaceClassName, chatHeaderSurfaceClassName } from "../chat-header";
 import { SegmentedControlButton, SegmentedControlGroup } from "../ui/segmented-control";
 import { MergeQueueHistory } from "./merge-queue-history";
+import { MergeNowDialog } from "./merge-now-dialog";
 import { MergeQueueNextBatch } from "./merge-queue-next-batch";
 import { MergeQueueReturnDialog } from "./merge-queue-return-dialog";
 import { MergeQueueRunningBatch } from "./merge-queue-running-batch";
@@ -110,6 +111,7 @@ export const MergeQueueView = observer(function MergeQueueView({
         </div>
       </div>
       <MergeQueueReturnDialog projectPath={projectPath} />
+      <MergeNowDialog projectPath={projectPath} />
     </div>
   );
 });

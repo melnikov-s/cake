@@ -23,7 +23,8 @@ export const MergeQueueProblems = observer(function MergeQueueProblems({
   const wanted = problem !== undefined && mergeQueueProblem(queue) === undefined;
   const managers = queue.managers?.filter((manager) => manager.problem) ?? [];
   const abandoned = store.abandoned(projectPath);
-  if (!problem && !managers.length && !abandoned.length) return null;
+  const { notMerged } = queue;
+  if (!problem && !notMerged && !managers.length && !abandoned.length) return null;
   const checks = [problem?.checkId, ...(problem?.otherCheckIds ?? [])].flatMap(
     (id) => store.check(projectPath, id) ?? [],
   );
@@ -93,6 +94,21 @@ export const MergeQueueProblems = observer(function MergeQueueProblems({
         <pre className="max-h-80 overflow-auto rounded-md bg-muted/65 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere">
           {problem.output}
         </pre>
+      )}
+      {notMerged && (
+        <Callout variant="warning">
+          <p className="font-medium">{notMerged.summary}</p>
+          {[
+            ...notMerged.detail.split("\n\n"),
+            mergeStopText(notMerged, { waiting: [], restart: "whoever-wants" }).work,
+          ]
+            .filter(Boolean)
+            .map((part) => (
+              <p key={part} className="whitespace-pre-wrap wrap-anywhere">
+                {part}
+              </p>
+            ))}
+        </Callout>
       )}
       {managers.map(({ projectPath: path, problem }) => (
         <Callout key={path} variant="warning">

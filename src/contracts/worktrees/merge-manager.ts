@@ -66,6 +66,43 @@ export interface StartMergeBatchInput extends Schema.Schema.Type<typeof StartMer
 export const StopMergeBatchInput = Schema.Struct({ reason: Schema.optionalKey(Reason) });
 export interface StopMergeBatchInput extends Schema.Schema.Type<typeof StopMergeBatchInput> {}
 
+/** Exactly one of `batchId` and `sessions`. */
+export const MergeNowInput = Schema.Struct({
+  /** The running batch, as it stands. */
+  batchId: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))),
+  /** Work that waits. */
+  sessions: Schema.optionalKey(StartMergeBatchInput.fields.sessions),
+  /** Sessions that merge although they are on hold. The user has seen the reasons. */
+  heldSessionIds: Schema.optionalKey(Schema.Array(SessionId).check(Schema.isMaxLength(100))),
+  /** The target commit that the user agreed to, after Cake said that the target moved. */
+  target: Schema.optionalKey(ReviewedCommit),
+});
+export interface MergeNowInput extends Schema.Schema.Type<typeof MergeNowInput> {}
+export const MergeNowResult = Schema.Union([
+  Schema.Struct({
+    outcome: Schema.Literal("merging"),
+    batchId: Schema.String,
+    /** For work that waits: the repair of its last batch. */
+    repair: Schema.optionalKey(
+      Schema.Struct({
+        reason: Schema.String,
+        /** Without these sessions, which it was made with, it is left out. */
+        missingSessionIds: Schema.Array(SessionId),
+      }),
+    ),
+  }),
+  /** Nothing changed. */
+  Schema.Struct({
+    outcome: Schema.Literal("target-moved"),
+    targetBranch: Schema.String,
+    /** What the batch was combined with. */
+    from: Schema.String,
+    /** Where the branch is now. */
+    target: Schema.String,
+  }),
+]);
+export type MergeNowResult = typeof MergeNowResult.Type;
+
 const Note = Schema.Trim.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(16_384)));
 export const RequestCorrectionInput = Schema.Struct({
   sessionId: SessionId,

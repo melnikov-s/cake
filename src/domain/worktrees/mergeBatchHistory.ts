@@ -9,9 +9,11 @@ import {
   SubscriptionRef,
 } from "effect";
 import {
+  failedBefore,
   MERGE_BATCH_CHECK_LIMIT,
   agentsOf,
   groupRuns,
+  skippedSteps,
   type MergeBatchRecord,
   checkSteps,
   logPathOf,
@@ -141,13 +143,21 @@ const save = (
 const change = (id: string, next: (batch: MergeBatchRecord) => MergeBatchRecord) =>
   save((batches) => batches.map((batch) => (batch.id === id ? next(batch) : batch)));
 
-/** From here until `end`, another run of Cake goes on with the batch. */
-export const begin = (record: MergeBatchRecord, running: RunningMergeBatch) =>
+/** From here until `end`, another run of Cake goes on with the batch, if it has `running`. */
+export const begin = (record: MergeBatchRecord, running: RunningMergeBatch | undefined) =>
   update((document) => ({
     ...document,
     batches: [record, ...document.batches],
-    running: [...document.running, running],
+    running: running ? [...document.running, running] : document.running,
   }));
+
+/** No other run of Cake goes on with the batch. Then its work waits in the queue again. */
+export const forgetRunning = (batchId: string) =>
+  update((document) =>
+    document.running.some((batch) => batch.batchId === batchId)
+      ? { ...document, running: document.running.filter((batch) => batch.batchId !== batchId) }
+      : document,
+  );
 
 /** Keeps what another run of Cake needs to go on with a batch. */
 export const saveRunning = Effect.fn("MergeBatchHistory.saveRunning")(function* (
@@ -215,6 +225,45 @@ export const moveRepair = (id: string, sessionId: string, repair: EarlierAgent["
     }),
   }));
 
+/** Undefined if nothing that was repaired is left to merge. */
+export const recordOpenRepair = (id: string, openRepair: MergeBatchRecord["openRepair"]) =>
+  change(id, ({ openRepair: _previous, ...batch }) => ({
+    ...batch,
+    ...(openRepair ? { openRepair } : null),
+  }));
+
+export const recordCombined = (
+  id: string,
+  combined: NonNullable<MergeBatchRecord["combined"]>,
+  openRepair: MergeBatchRecord["openRepair"],
+) =>
+  change(id, ({ openRepair: _previous, ...batch }) => ({
+    ...batch,
+    combined,
+    ...(openRepair ? { openRepair } : null),
+  }));
+
+/** Saved before the merge, so that it is known also if Cake ends in the middle of it. */
+export const recordMergedNow = (
+  id: string,
+  by: NonNullable<MergeBatchRecord["mergedNow"]>["by"],
+  holds: NonNullable<NonNullable<MergeBatchRecord["mergedNow"]>["holds"]>,
+) =>
+  save((batches) => {
+    const batch = batches.find((item) => item.id === id);
+    if (!batch) return batches;
+    const before = batch.checks.length ? [] : failedBefore(batches, batch.sessions);
+    const skipped = skippedSteps(batch).map(
+      (step) =>
+        before.find(
+          (item) => item.command === step.command && item.projectPath === step.projectPath,
+        ) ?? step,
+    );
+    if (!skipped.length && !holds.length && batch.combined?.steps.length) return batches;
+    const mergedNow = { by, skipped, ...(holds.length ? { holds } : null) };
+    return batches.map((item) => (item === batch ? { ...batch, mergedNow } : item));
+  });
+
 /** Undefined takes back one that could not start. */
 export const recordAgent = (id: string, agent: MergeBatchRecord["agent"] | undefined) =>
   change(id, ({ agent: _previous, ...batch }) => ({ ...batch, ...(agent ? { agent } : null) }));
@@ -233,14 +282,14 @@ export const settle = (
 ) =>
   change(batchId, (batch) => ({
     ...batch,
-    sessions: batch.sessions.map((session) =>
+    sessions: batch.sessions.map(({ reason, ...session }) =>
       session.sessionId === sessionId
         ? {
             ...session,
             ...outcome,
             ...(outcome.reason ? { reason: outcome.reason.slice(0, DETAIL_LIMIT) } : null),
           }
-        : session,
+        : { ...session, ...(reason === undefined ? null : { reason }) },
     ),
   }));
 
@@ -289,15 +338,16 @@ export const recordMerged = Effect.fn("MergeBatchHistory.recordMerged")(function
         batch === last
           ? {
               ...batch,
-              sessions: batch.sessions.map((session) =>
-                isIt(session)
-                  ? {
-                      ...session,
-                      outcome: "merged" as const,
-                      ...(landedCommit ? { landedCommit } : null),
-                    }
-                  : session,
-              ),
+              sessions: batch.sessions.map((session) => {
+                if (!isIt(session)) return session;
+                // Why it had left the batch before does not count any more.
+                const { reason: _, ...rest } = session;
+                return {
+                  ...rest,
+                  outcome: "merged" as const,
+                  ...(landedCommit ? { landedCommit } : null),
+                };
+              }),
             }
           : batch,
       );

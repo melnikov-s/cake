@@ -165,6 +165,10 @@ const failedBatch = batch({
   startedAt: ago(16),
   sessions: [inBatch("passkey"), inBatch("usage")],
   agent: { sessionId: "repair", worktreePath: "/worktrees/repair", startedAt: ago(4) },
+  combined: {
+    commit: commit(12),
+    steps: command.split(" && ").map((step) => ({ projectPath: path, command: step })),
+  },
   checks: [
     run({
       id: "together",
@@ -407,6 +411,26 @@ const scenes: Record<string, Scene> = {
     work: { workers: [repairing, rework, rebase], unfinished: ["retry"] },
     batches: [failedBatch, ...earlier],
   },
+  "merge-now": {
+    automatic: true,
+    queue: {
+      sessions: [
+        { sessionId: "passkey", inBatch: true },
+        {
+          sessionId: "usage",
+          inBatch: true,
+          held: true,
+          holdReason: "Waiting for the new plan names",
+        },
+        ...waiting("scroll"),
+      ],
+      activity: "repairing",
+      agentSessionId: "repair",
+      startsAt: now + 21.5 * 60_000,
+    },
+    work: { workers: [repairing, rework], unfinished: ["retry"] },
+    batches: [failedBatch, ...earlier],
+  },
   repaired: {
     automatic: true,
     batches: [
@@ -528,7 +552,9 @@ const scenes: Record<string, Scene> = {
   empty: { automatic: true, batches: [] },
 };
 const scene = scenes[state]!;
-const listed = ids.filter((id) => id !== "editor" && (id !== "repair" || state === "repairing"));
+const listed = ids.filter(
+  (id) => id !== "editor" && (id !== "repair" || state === "repairing" || state === "merge-now"),
+);
 const working = new Set<string>([
   ...(scene.work?.unfinished ?? []),
   ...(scene.work?.workers ?? []).map(({ sessionId }) => sessionId),

@@ -52,6 +52,10 @@ function setup(settings: Partial<ProjectSettings> = {}) {
   });
   const startMergeBatch = vi.fn<Commands["startMergeBatch"]>(async () => undefined);
   const stopMergeBatch = vi.fn<Commands["stopMergeBatch"]>(async () => undefined);
+  const mergeNow = vi.fn<Commands["mergeNow"]>(async () => ({
+    outcome: "merging",
+    batchId: "batch",
+  }));
   const holdMergeWork = vi.fn<Commands["holdMergeWork"]>(async () => undefined);
   const returnMergeWork = vi.fn<Commands["returnMergeWork"]>(async () => undefined);
   const readMergeCheckOutput = vi.fn<Commands["readMergeCheckOutput"]>();
@@ -82,6 +86,7 @@ function setup(settings: Partial<ProjectSettings> = {}) {
         setAutoMerge,
         startMergeBatch,
         stopMergeBatch,
+        mergeNow,
         holdMergeWork,
         returnMergeWork,
         readMergeCheckOutput,
@@ -149,6 +154,7 @@ function setup(settings: Partial<ProjectSettings> = {}) {
     setAutoMerge,
     startMergeBatch,
     stopMergeBatch,
+    mergeNow,
     holdMergeWork,
     returnMergeWork,
     readMergeCheckOutput,
@@ -1194,4 +1200,167 @@ it("keeps a session that only fixes a conflict under Delegated, with its task", 
   const working = part("Working for the queue");
   expect(working.getByRole("button", { name: "first" })).toBeTruthy();
   expect(working.getByText(conflict)).toBeTruthy();
+});
+
+const combined = {
+  commit: "c".repeat(40),
+  steps: ["pnpm lint", "pnpm test", "pnpm build"].map((command) => ({
+    projectPath: cake,
+    command,
+  })),
+};
+const failedCheck = {
+  id: "check",
+  projectPath: cake,
+  command: "pnpm lint && pnpm test && pnpm build",
+  of: "batch" as const,
+  commit: combined.commit,
+  sessionIds: ["first", "second"],
+  startedAt: 1,
+  endedAt: 4,
+  result: "exit" as const,
+  steps: [
+    { command: "pnpm lint", startedAt: 1 },
+    { command: "pnpm test", startedAt: 2 },
+    { command: "pnpm build" },
+  ],
+  failedTests: { names: ["sidebar.test.tsx > counts sessions"] },
+};
+const member = (sessionId: keyof typeof commits) => ({
+  sessionId,
+  projectPath: cake,
+  title: sessionId,
+  commit: commits[sessionId],
+});
+
+it("merges the running batch now after one confirmation of what is skipped", async () => {
+  using fixture = setup();
+  fixture.show({ sessions: batch("first", "second"), activity: "repairing" });
+  const running = record({
+    combined,
+    sessions: [member("first"), member("second")],
+    checks: [failedCheck],
+  });
+  fixture.showBatches(running);
+  await fixture.open();
+  const ask = () =>
+    fixture.user.click(part("Current batch").getByRole("button", { name: "Merge now…" }));
+  const confirmation = () => within(screen.getByRole("dialog", { name: "Merge 2 sessions now" }));
+  await ask();
+  const skipped = within(confirmation().getByRole("list", { name: "Skipped steps" }));
+  expect(skipped.getByText("sidebar.test.tsx > counts sessions")).toBeTruthy();
+  expect(skipped.getByText("Failed:").parentElement?.textContent).toBe("Failed: pnpm test");
+  expect(skipped.getByText("Not finished:").parentElement?.textContent).toBe(
+    "Not finished: pnpm build",
+  );
+  expect(confirmation().getByText(/not handed over is not included/)).toBeTruthy();
+  await fixture.user.click(confirmation().getByRole("button", { name: "Cancel" }));
+  expect(fixture.mergeNow).not.toHaveBeenCalled();
+
+  // Main moved meanwhile: the user decides about that too, before anything merges.
+  await ask();
+  const target = "e".repeat(40);
+  fixture.mergeNow.mockResolvedValueOnce({
+    outcome: "target-moved",
+    targetBranch: "main",
+    from: "d".repeat(40),
+    target,
+  });
+  await fixture.user.click(confirmation().getByRole("button", { name: "Merge now" }));
+  expect(confirmation().getByText(/main has moved from/).textContent).toContain(
+    "Nothing was merged",
+  );
+  await fixture.user.click(confirmation().getByRole("button", { name: "Merge with new main" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(fixture.mergeNow.mock.calls).toEqual([
+    [cake, { batchId: "batch" }],
+    [cake, { batchId: "batch", target }],
+  ]);
+
+  // The batch ends while the user reads.
+  await ask();
+  fixture.show();
+  expect(
+    within(screen.getByRole("dialog", { name: "Nothing left to merge" })).queryByRole("button", {
+      name: "Merge now",
+    }),
+  ).toBeNull();
+});
+
+it("shows the holds and the repair of a stopped queue before it merges that now", async () => {
+  using fixture = setup();
+  fixture.show({
+    sessions: [
+      waiting("first")[0]!,
+      { ...waiting("second")[0]!, held: true, holdReason: "Wait for the release" },
+    ],
+    stopped: "user",
+  });
+  const stopped = record({
+    endedAt: Date.now(),
+    combined,
+    sessions: [member("first"), member("second")],
+    checks: [failedCheck],
+    openRepair: {
+      managerSessionId: "fixer",
+      reason: "Count resolved sessions once",
+      commit: "f".repeat(40),
+      from: combined.commit,
+      sessionIds: ["first", "second"],
+    },
+  });
+  fixture.showBatches(stopped);
+  await fixture.open();
+  const next = part("Next batch");
+  await fixture.user.click(next.getByRole("checkbox", { name: "Select first" }));
+  await fixture.user.click(next.getByRole("button", { name: "Merge now…" }));
+  const one = within(screen.getByRole("dialog", { name: "Merge 1 session now" }));
+  expect(one.getByText(/is not included.*“second”.*Count resolved sessions once/)).toBeTruthy();
+  expect(one.queryByRole("region", { name: "Work on hold" })).toBeNull();
+  await fixture.user.click(one.getByRole("button", { name: "Cancel" }));
+  await fixture.user.click(next.getByRole("checkbox", { name: "Select first" }));
+
+  // Without a selection, everything that waits.
+  await fixture.user.click(next.getByRole("button", { name: "Merge now…" }));
+  const all = within(screen.getByRole("dialog", { name: "Merge 2 sessions now" }));
+  expect(all.getByRole("region", { name: "Work on hold" }).textContent).toContain(
+    "second: Wait for the release",
+  );
+  expect(all.getByText(/^Includes the repair.*Count resolved sessions once/)).toBeTruthy();
+  expect(all.getByText("sidebar.test.tsx > counts sessions")).toBeTruthy();
+  fixture.mergeNow.mockRejectedValueOnce(new Error("“first”: it is still working."));
+  await fixture.user.click(all.getByRole("button", { name: "Merge now" }));
+  await fixture.user.click(all.getByRole("button", { name: "Merge now" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(fixture.mergeNow.mock.calls[1]).toEqual([
+    cake,
+    {
+      sessions: [
+        { sessionId: "first", commit: commits.first },
+        { sessionId: "second", commit: commits.second },
+      ],
+      heldSessionIds: ["second"],
+    },
+  ]);
+
+  fixture.show();
+  fixture.showBatches({
+    ...stopped,
+    id: "forced",
+    sessions: stopped.sessions.map((session) => ({ ...session, outcome: "merged" as const })),
+    mergedNow: {
+      by: "user",
+      skipped: [{ projectPath: cake, command: "pnpm build", status: "unfinished" }],
+      holds: [{ sessionId: "second", reason: "Held in the merge queue: Wait for the release" }],
+    },
+  });
+  await fixture.user.click(view().getByRole("button", { name: "History" }));
+  const history = part("History");
+  await fixture.user.click(
+    history.getByRole("button", { name: /Merged 2 sessions without a complete check/i }),
+  );
+  const forced = within(history.getByRole("region", { name: "Merged now" }));
+  expect(forced.getByText("You chose to merge without the complete check")).toBeTruthy();
+  expect(forced.getByText(/Hold overridden for second:.*Wait for the release/)).toBeTruthy();
+  expect(forced.getByText("pnpm build")).toBeTruthy();
 });

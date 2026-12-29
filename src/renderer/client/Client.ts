@@ -1,5 +1,7 @@
 import type {
   HoldMergeWorkInput,
+  MergeNowInput,
+  MergeNowResult,
   ReturnMergeWorkInput,
   ReviewedSession,
 } from "../../contracts/worktrees/merge-manager";
@@ -467,6 +469,12 @@ interface ManagedWorktreeCommands {
     options?: ClientCommandOptions,
   ): Promise<MergeCheckOutput>;
   stopMergeBatch(projectPath: string, options?: ClientCommandOptions): Promise<void>;
+  /** Merges the running batch or waiting work without the complete check. */
+  mergeNow(
+    projectPath: string,
+    input: MergeNowInput,
+    options?: ClientCommandOptions,
+  ): Promise<MergeNowResult>;
   holdMergeWork(
     projectPath: string,
     input: HoldMergeWorkInput,

@@ -649,13 +649,18 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
             ),
           ),
         };
+        const { startedBy } = change;
+        const wanted =
+          startedBy && startedBy.by !== "manager" && startedBy.mergeNow
+            ? "The user chose to merge this now"
+            : "The work passed its check";
         if (commit !== from) {
           const head = yield* headBranch(target.path);
           if (head !== target.branch)
             return {
               outcome: "blocked",
               summary: `Waiting for ${target.branch}`,
-              detail: `The work passed its check, but Cake cannot merge it into ${target.branch}, because ${target.path} is on ${head}.`,
+              detail: `${wanted}, but Cake cannot merge it into ${target.branch}, because ${target.path} is on ${head}.`,
               fix: `Switch ${target.path} back to ${target.branch}.`,
             };
           const local = new Set((yield* changedFiles(target.path)).map((item) => item.file));
@@ -671,7 +676,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
             return {
               outcome: "blocked",
               summary: `Waiting for ${files[0]}${files.length > 1 ? ` and ${files.length - 1} more` : ""}`,
-              detail: `The work passed its check, but it changes files that are not committed in ${target.path}: ${named(files)}. Merging would write over them.`,
+              detail: `${wanted}, but it changes files that are not committed in ${target.path}: ${named(files)}. Merging would write over them.`,
               fix: `Commit ${files.length > 1 ? "these files" : "this file"} or move ${files.length > 1 ? "them" : "it"} away.`,
             };
         }
@@ -700,7 +705,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
           return {
             outcome: "blocked",
             summary: "Waiting for the main checkout",
-            detail: `The work passed its check, but Git could not merge it into ${target.path}: ${refused?.trim() ?? `it reported success, but ${target.branch} is not at ${commit.slice(0, 12)}.`}`,
+            detail: `${wanted}, but Git could not merge it into ${target.path}: ${refused?.trim() ?? `it reported success, but ${target.branch} is not at ${commit.slice(0, 12)}.`}`,
           };
         });
         return yield* authorization.whileSwitchHeld(transition.pipe(Effect.uninterruptible));

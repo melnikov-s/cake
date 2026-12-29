@@ -16,6 +16,8 @@ import {
 } from "../../contracts/worktrees/worktree-landing-data";
 import {
   HoldMergeWorkInput,
+  MergeNowInput,
+  MergeNowResult,
   ReturnMergeWorkInput,
   StartMergeBatchInput,
 } from "../../contracts/worktrees/merge-manager";
@@ -73,6 +75,12 @@ export const ManagedWorktreeRpc = RpcGroup.make(
   Rpc.make("managedWorktrees.stopMergeBatch", {
     payload: { projectPath: Schema.NonEmptyString },
     success: Schema.Void,
+    error: WorktreeLandingError,
+  }),
+  /** Without the complete check. */
+  Rpc.make("managedWorktrees.mergeNow", {
+    payload: { projectPath: Schema.NonEmptyString, ...MergeNowInput.fields },
+    success: MergeNowResult,
     error: WorktreeLandingError,
   }),
   Rpc.make("managedWorktrees.holdMergeWork", {

@@ -127,6 +127,7 @@ import type { PiModels } from "../../services/pi/PiModels";
 import { makePiCallbackExecutor } from "../../services/pi/PiCallbackAdapter";
 import * as mergeQueue from "../worktrees/mergeQueue";
 import { makeMergeQueueControl } from "../worktrees/mergeManager";
+import { mergeNow } from "../worktrees/mergeQueueDecisions";
 import * as worktreeMerges from "../worktrees/worktreeMerges";
 import { WorktreeLandingCoordinator } from "../../services/worktrees/WorktreeLandingCoordinator";
 import { WorktreeLandingAgent } from "../../services/worktrees/WorktreeLandingAgent";
@@ -274,6 +275,7 @@ const CAKE_CHAT_OPERATIONS = [
   "worktrees.merge",
   "worktrees.merge-and-resolve",
   "worktrees.restartMergeQueue",
+  "worktrees.mergeNow",
   "subagents.start",
   "subagents.follow-up",
   "subagents.abort",
@@ -897,6 +899,25 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                       Effect.map(toJsonValue),
                       Effect.provideService(WorktreeLandingCoordinator, landingCoordinator.value),
                     ),
+                  { signal },
+                )
+            : undefined,
+        mergeNow:
+          owningProjectChat && Option.isSome(landingCoordinator) && Option.isSome(mergeQueueStorage)
+            ? (input, signal) =>
+                run(
+                  mergeNow(
+                    {
+                      by: "project-chat",
+                      projectPath: owningProjectChat.path,
+                      sessionId: target.sessionId,
+                    },
+                    input,
+                  ).pipe(
+                    Effect.map(toJsonValue),
+                    Effect.provideService(WorktreeLandingCoordinator, landingCoordinator.value),
+                    Effect.provideService(MergeQueueStorage, mergeQueueStorage.value),
+                  ),
                   { signal },
                 )
             : undefined,

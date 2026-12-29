@@ -25,7 +25,7 @@ import type { NonChatModelPreferences } from "../models/non-chat-model-data";
 import type { ParallelSubagentInput, SubagentTaskInput } from "../subagents/subagent-data";
 import type { ProjectSessionAgentPolicy } from "../project-sessions/project-session-agent-policy";
 import type { JsonObject, JsonValue } from "../serialization/json-contract";
-import type { MergeQueueControl } from "../worktrees/merge-manager";
+import type { MergeNowInput, MergeQueueControl } from "../worktrees/merge-manager";
 import type { WorktreeLandingControl } from "../worktrees/worktree-agent-control";
 import type { GlobalControlTool } from "./cake-operation-control";
 import type { ProjectTodoControl } from "../projects/project-todos";
@@ -200,6 +200,8 @@ export interface CakeChatWorktreeControl {
   mergeAndResolve(sessionId: string, signal: AbortSignal): Promise<JsonValue>;
   /** Only for a permanent Project Chat, and only for its own project. */
   restartMergeQueue?: ((signal: AbortSignal) => Promise<JsonValue>) | undefined;
+  /** The same, for a user who asks to merge without the complete check. */
+  mergeNow?: ((input: MergeNowInput, signal: AbortSignal) => Promise<JsonValue>) | undefined;
 }
 
 export interface CakeOperationOptions extends Partial<CakeArtifactOperationOptions> {

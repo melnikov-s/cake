@@ -1,6 +1,10 @@
 import { useState } from "react";
 import { observer, useStore } from "r-state-tree/react";
-import { groupRuns, type MergeBatchRecord } from "../../../contracts/worktrees/merge-queue-history";
+import {
+  groupRuns,
+  mergedUnchecked,
+  type MergeBatchRecord,
+} from "../../../contracts/worktrees/merge-queue-history";
 import { mergeBatchOutcome } from "../../lib/merge-queue-status";
 import { RootStore } from "../../stores/RootStore";
 import { DisclosureTrigger } from "../ui/disclosure-trigger";
@@ -8,6 +12,7 @@ import { MetaList } from "../ui/meta-list";
 import { ShortTime } from "../ui/short-time";
 import { MergeBatchRepair } from "./merge-batch-repair";
 import { MergeCheck } from "./merge-check";
+import { MergeCheckSkipped } from "./merge-check-skipped";
 import { MergeQueueSession } from "./merge-queue-session";
 
 const starters = {
@@ -42,6 +47,22 @@ const FinishedBatch = observer(function FinishedBatch({ batch }: { batch: MergeB
             <p className="text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere">
               {batch.problem.detail}
             </p>
+          )}
+          {batch.mergedNow && (
+            <section aria-label="Merged now" className="grid gap-1 text-xs">
+              <h3 className="font-medium">
+                {`You chose to merge ${mergedUnchecked(batch) ? "without the complete check" : "work on hold"}${batch.mergedNow.by === "project-chat" ? ", in Project Chat" : ""}`}
+              </h3>
+              {batch.combined?.steps.length === 0 && <p>The project had no check command.</p>}
+              <MergeCheckSkipped steps={batch.mergedNow.skipped} />
+              {batch.mergedNow.holds?.map(({ sessionId, reason }) => (
+                <p key={sessionId} className="wrap-anywhere">
+                  Hold overridden for{" "}
+                  {batch.sessions.find((session) => session.sessionId === sessionId)?.title}:{" "}
+                  {reason}
+                </p>
+              ))}
+            </section>
           )}
           <MergeBatchRepair batch={batch} />
           <ul aria-label="Sessions in this batch">

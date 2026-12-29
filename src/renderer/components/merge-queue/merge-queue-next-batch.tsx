@@ -119,6 +119,15 @@ export const MergeQueueNextBatch = observer(function MergeQueueNextBatch({
             <Button
               size="sm"
               variant="outline"
+              onClick={() =>
+                store.askToMergeNow({ sessionIds: idsOf(selection.length ? selection : waiting) })
+              }
+            >
+              Merge now…
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
               disabled={!ready.length || holding}
               onClick={() => void store.hold(projectPath, idsOf(ready), true)}
             >

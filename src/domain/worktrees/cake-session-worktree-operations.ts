@@ -4,7 +4,11 @@ import type { RuntimeOperationApi } from "../../contracts/agent/cake-operation-a
 import type { CakeOperationDefinition } from "../../contracts/agent/cake-operation";
 import type { CakeChatWorktreeControl } from "../../contracts/agent/cake-operation-options";
 
-import { RestartMergeQueueResult } from "../../contracts/worktrees/merge-manager";
+import {
+  MergeNowInput,
+  MergeNowResult,
+  RestartMergeQueueResult,
+} from "../../contracts/worktrees/merge-manager";
 import { WorktreeMergeAndResolveReport } from "../../contracts/worktrees/worktree-merge-data";
 
 const sessionIdSchema = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
@@ -104,7 +108,7 @@ export function createSessionWorktreeOperations(
 export function createCakeChatWorktreeOperations(
   control: CakeChatWorktreeControl,
 ): CakeOperationDefinition[] {
-  const { restartMergeQueue } = control;
+  const { restartMergeQueue, mergeNow } = control;
   return [
     ...(restartMergeQueue
       ? [
@@ -124,6 +128,44 @@ export function createCakeChatWorktreeOperations(
             examples: [{ input: {} }],
             result: "The sessions whose work is tried again. Not proof of a merge.",
             execute: (_input, context) => restartMergeQueue(context.signal),
+          } satisfies CakeOperationDefinition,
+        ]
+      : []),
+    ...(mergeNow
+      ? [
+          {
+            command: "worktrees.mergeNow",
+            topic: "worktrees",
+            summary: "Merge queue: merge now without the complete check, only when the user asks",
+            guidance: [
+              "Only when the user asks in this chat to merge now without waiting for the check. Never on your own, not for a report, a standing rule or a stopped queue. Suggest it if it helps, then wait for the user's answer.",
+              "Before you call it, tell the user what is skipped, unless they already know: in worktrees.mergeQueue, the steps of the check that failed with their failed tests, and the steps that have not finished on combined.commit of the batch. While an agent repairs, a repair that it has not handed over is not included.",
+              "batchId: the batch in batches without endedAt. It ends its check and its agent, then merges with every repair handed over for it. sessions: work that waits, each with its full commit, also while the queue is stopped. What was repaired in its last batch (openRepair) comes along if you name every session of openRepair.sessionIds that still waits. A batch that runs beside it has to check again.",
+              "Held work: tell the user each hold with its reason first. Only if the user then still wants it merged, name those sessions in heldSessionIds.",
+              "Conflicts, uncommitted files in the target checkout, an interrupted merge, and a session that still works or has uncommitted changes stop it as always. The refusal names what is in the way; tell the user that and what helps.",
+              "target-moved: nothing changed, because the target got other commits since the batch was combined. Tell the user, and only if they still want it, call again with target from the result.",
+              "Refused in a project with a merge manager. Then the user has Merge now in the merge queue.",
+            ],
+            inputSchema: MergeNowInput,
+            outputSchema: MergeNowResult,
+            examples: [
+              { input: { batchId: "running-batch-id" } },
+              {
+                input: {
+                  sessions: [
+                    {
+                      sessionId: "waiting-session-id",
+                      commit: "2c77633c5a1f0d9b8e4a6f7c3b2d1e0f9a8b7c6d",
+                    },
+                  ],
+                },
+              },
+            ],
+            result:
+              "merging: accepted, not proof of a merge. worktrees.mergeQueue shows how it ended. repair: what was repaired in the last batch; with missingSessionIds, it is left out, because those sessions were not named.",
+            execute: (input, context) =>
+              // SAFETY: CakeOperationRegistry parsed this input with MergeNowInput.
+              mergeNow(input as MergeNowInput, context.signal),
           } satisfies CakeOperationDefinition,
         ]
       : []),

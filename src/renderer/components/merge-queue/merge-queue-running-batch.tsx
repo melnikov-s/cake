@@ -160,11 +160,24 @@ export const MergeQueueRunningBatch = observer(function MergeQueueRunningBatch({
           )}
         </div>
         {queue.activity && (
-          <StopBatch
-            key={batch?.id}
-            disabled={!!queue.stopping || store.isPending("stop")}
-            stop={() => void store.stop(projectPath)}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            {batch && (
+              <Button
+                size="sm"
+                variant="outline"
+                // It asks again if something keeps the merge waiting.
+                disabled={queue.stopping || (queue.mergingNow && !queue.problem)}
+                onClick={() => store.askToMergeNow({ batchId: batch.id })}
+              >
+                Merge now…
+              </Button>
+            )}
+            <StopBatch
+              key={batch?.id}
+              disabled={!!queue.stopping || store.isPending("stop")}
+              stop={() => void store.stop(projectPath)}
+            />
+          </div>
         )}
       </header>
       <MergeQueueProblems projectPath={projectPath} />

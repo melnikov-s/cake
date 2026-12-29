@@ -198,6 +198,8 @@ const otherIds: Readonly<Record<string, string>> = {
   turnIds: "memory messages",
   voiceIds: "voices",
   "worktrees.startMergeBatch.repair.target": "full Git commit ID",
+  "worktrees.mergeNow.batchId": "merge batch",
+  "worktrees.mergeNow.target": "full Git commit ID",
 };
 /** Fields called only `id`. */
 const otherPlainIds: Readonly<Record<string, string>> = {

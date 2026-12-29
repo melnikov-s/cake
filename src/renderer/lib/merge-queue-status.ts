@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import type { MergeBatchStart, MergeQueue } from "../../contracts/worktrees/auto-merge";
-import type { MergeBatchRecord } from "../../contracts/worktrees/merge-queue-history";
+import {
+  mergedUnchecked,
+  type MergeBatchRecord,
+} from "../../contracts/worktrees/merge-queue-history";
 import { managerGoneProblem, mergeStopText } from "../../contracts/worktrees/merge-stop-text";
 import { batchStartLabel, missingSessionsLabel } from "../../utils/next-merge-batch";
 import type { Project } from "../models/Project";
@@ -158,12 +161,17 @@ export function mergeQueueState(
 }
 
 /** What came of a finished batch, for a list of them. */
-export function mergeBatchOutcome({ sessions, problem }: MergeBatchRecord) {
+export function mergeBatchOutcome(batch: MergeBatchRecord) {
+  const { sessions, problem } = batch;
   const of = (outcome: string) => sessions.filter((session) => session.outcome === outcome).length;
   const merged = of("merged");
   const returned = of("returned");
   const parts = [
-    ...(merged ? [`merged ${countOf(merged, "session")}`] : []),
+    ...(merged
+      ? [
+          `merged ${countOf(merged, "session")}${mergedUnchecked(batch) ? " without a complete check" : ""}`,
+        ]
+      : []),
     ...(returned ? [`sent ${merged ? returned : countOf(returned, "session")} back`] : []),
   ];
   const text = parts.join(", ") || "nothing merged";

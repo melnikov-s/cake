@@ -145,6 +145,10 @@ export const MergeQueue = Schema.Struct({
   activity: Schema.optionalKey(Schema.Literals(["combining", "checking", "repairing", "merging"])),
   /** The session that Cake gave the running batch after its check failed. */
   agentSessionId: Schema.optionalKey(Schema.String),
+  /** The user merges the running batch without the rest of its check. */
+  mergingNow: Schema.optionalKey(Schema.Literal(true)),
+  /** Why work that the user merged now, beside the running batch, did not merge. */
+  notMerged: Schema.optionalKey(MergeQueueProblem),
   /** Why nothing merges right now. */
   problem: Schema.optionalKey(MergeQueueProblem),
   /** The last batch ended early, and the sessions of it start again only with a new one. */

@@ -37,6 +37,10 @@ export const managedWorktreeHandlers = ManagedWorktreeRpc.of({
     Effect.flatMap(RendererConnection, () =>
       mergeQueueDecisions.stopBatch({ by: "user", projectPath }),
     ).pipe(asMergeQueueError),
+  "managedWorktrees.mergeNow": ({ projectPath, ...input }) =>
+    Effect.flatMap(RendererConnection, () =>
+      mergeQueueDecisions.mergeNow({ by: "user", projectPath }, input),
+    ).pipe(asMergeQueueError),
   "managedWorktrees.holdMergeWork": ({ projectPath, ...input }) =>
     Effect.flatMap(RendererConnection, () =>
       mergeQueueDecisions.holdWork({ by: "user", projectPath }, input),

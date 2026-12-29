@@ -1,10 +1,14 @@
 import { computed, observable, Store } from "r-state-tree";
 import { defaultProjectSettings } from "../../contracts/application/application-data";
 import type { MergeBatchStart, MergeQueue } from "../../contracts/worktrees/auto-merge";
+import type { MergeNowResult } from "../../contracts/worktrees/merge-manager";
 import type { MergeQueueRestart } from "../../contracts/worktrees/merge-stop-text";
 import {
+  failedBefore,
   groupRuns,
   logPathOf,
+  repairFor,
+  skippedSteps,
   stepsOfCheck,
   type MergeCheckLogTarget,
 } from "../../contracts/worktrees/merge-queue-history";
@@ -28,12 +32,13 @@ import { ToastContext } from "./context/ToastContext";
 
 const emptyQueue: MergeQueue = { projectPaths: [], sessions: [] };
 
-type Decision = "start" | "stop" | "hold" | "return";
+type Decision = "start" | "stop" | "hold" | "return" | "merge-now";
 const failureTitles = {
   start: "Could not start the merge queue",
   stop: "Could not stop the batch",
   hold: "Could not hold or release this work",
   return: "Could not send this work back",
+  "merge-now": "Could not merge now",
 } satisfies Record<Decision, string>;
 
 /**
@@ -58,6 +63,14 @@ export class MergeQueueStore extends Store<{
   /** Of the output before what is loaded. */
   loadingEarlier = false;
   earlierError: string | undefined;
+  /** What the user is about to merge without the complete check: the running batch, or work that
+   * waits. `moved`: the target has other commits than the ones that it was asked for. */
+  mergingNow:
+    | {
+        readonly work: { readonly batchId: string } | { readonly sessionIds: readonly string[] };
+        readonly moved?: Extract<MergeNowResult, { outcome: "target-moved" }>;
+      }
+    | undefined;
 
   constructor(props: MergeQueueStore["props"]) {
     super(props);
@@ -68,6 +81,7 @@ export class MergeQueueStore extends Store<{
         this.selected.clear();
         this.returning = undefined;
         this.stepKey = undefined;
+        this.mergingNow = undefined;
       },
     );
   }
@@ -192,7 +206,8 @@ export class MergeQueueStore extends Store<{
 
   runningBatch(projectPath: string) {
     return this.queue(projectPath).activity
-      ? this.batches(projectPath).find((batch) => batch.endedAt === undefined)
+      ? // Waiting work can merge beside it, in a batch that began later.
+        this.batches(projectPath).findLast((batch) => batch.endedAt === undefined)
       : undefined;
   }
 
@@ -311,6 +326,72 @@ export class MergeQueueStore extends Store<{
     return this.decide("hold", async (client) => {
       await client.holdMergeWork(projectPath, { sessionIds, held });
       this.select(sessionIds, false);
+    });
+  }
+
+  askToMergeNow(work: NonNullable<MergeQueueStore["mergingNow"]>["work"]) {
+    this.mergingNow = { work };
+  }
+
+  dropMergeNow() {
+    if (!this.isPending("merge-now")) this.mergingNow = undefined;
+  }
+
+  /** What merges, and what of its check is skipped. Undefined if it is over or left the queue. */
+  mergeNowReview(projectPath: string) {
+    const work = this.mergingNow?.work;
+    if (!work) return undefined;
+    const running = "batchId" in work ? this.runningBatch(projectPath) : undefined;
+    if ("batchId" in work && running?.id !== work.batchId) return undefined;
+    const members = this.queue(projectPath).sessions.filter((session) =>
+      "batchId" in work
+        ? session.inBatch
+        : !session.inBatch && work.sessionIds.includes(session.sessionId),
+    );
+    if (!members.length) return undefined;
+    const sessions = members.flatMap(({ sessionId }) => this.reviewed(sessionId));
+    const holds = members.flatMap(({ sessionId, held }) =>
+      held ? [{ sessionId, reason: this.holdReason(projectPath, sessionId) }] : [],
+    );
+    const batches = this.batches(projectPath);
+    const waiting = this.waiting(projectPath).flatMap(({ sessionId }) => this.reviewed(sessionId));
+    const chosen = new Set(members.map(({ sessionId }) => sessionId));
+    return {
+      count: members.length,
+      sessions,
+      holds,
+      skipped: running ? skippedSteps(running) : failedBefore(batches, sessions),
+      repair: running
+        ? running.openRepair && { reason: running.openRepair.reason, missing: [] }
+        : this.waitingRepair(batches, waiting, chosen),
+      repairing: this.queue(projectPath).activity === "repairing" && running !== undefined,
+    };
+  }
+
+  private waitingRepair(...input: Parameters<typeof repairFor>) {
+    const found = repairFor(...input);
+    return found && { reason: found.repair.reason, missing: found.missing };
+  }
+
+  mergeNow(projectPath: string) {
+    const { mergingNow } = this;
+    const review = this.mergeNowReview(projectPath);
+    if (!mergingNow || !review) return undefined;
+    const { work, moved } = mergingNow;
+    return this.decide("merge-now", async (client) => {
+      const result = await client.mergeNow(projectPath, {
+        ...("batchId" in work ? { batchId: work.batchId } : { sessions: review.sessions }),
+        ...(review.holds.length
+          ? { heldSessionIds: review.holds.map(({ sessionId }) => sessionId) }
+          : null),
+        ...(moved ? { target: moved.target } : null),
+      });
+      if (result.outcome === "target-moved") {
+        this.mergingNow = { work, moved: result };
+        return;
+      }
+      if ("sessionIds" in work) this.select(work.sessionIds, false);
+      this.mergingNow = undefined;
     });
   }
 

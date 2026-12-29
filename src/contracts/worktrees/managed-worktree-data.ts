@@ -6,7 +6,11 @@ const bounded = (minimum: number, maximum: number) =>
 
 /** Who chose what is in a merge batch, and so whose permission its merge needs. */
 export const MergeStarter = Schema.Union([
-  Schema.Struct({ by: Schema.Literals(["timer", "user", "project-chat"]) }),
+  Schema.Struct({
+    by: Schema.Literals(["timer", "user", "project-chat"]),
+    /** The user merges without the check, and also these sessions, although they are on hold. */
+    mergeNow: Schema.optionalKey(Schema.Struct({ heldSessionIds: Schema.Array(Schema.String) })),
+  }),
   Schema.Struct({ by: Schema.Literal("manager"), managerSessionId: bounded(1, 256) }),
 ]);
 export type MergeStarter = typeof MergeStarter.Type;

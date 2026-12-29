@@ -114,6 +114,7 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
   const begunSession = () => session;
   let openTurns = 0;
   let ended: MergeQueueProblem | undefined;
+  let closed = false;
 
   const endWith = (summary: string, why: string, fix?: string) => {
     ended ??= {
@@ -337,13 +338,16 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
 
   /** A turn that outlives its batch has nothing to decide any more. */
   const close = Effect.gen(function* () {
-    if (!session || openTurns === 0) return;
+    if (closed || !session || openTurns === 0) return;
     const running = (yield* batchOf(repository))?.running;
-    if (running?.agent?.decision?.kind === "stop") return;
-    const reason = "Its merge batch ended.";
+    if (running?.agent?.decision?.kind === "stop" && !running.mergeNow) return;
+    closed = true;
+    const reason = running?.mergeNow ? "The user merged its batch." : "Its merge batch ended.";
     yield* stopTurn(
       session.sessionId,
-      running?.stoppedBy === "user" ? { by: "user", reason } : { by: "unattributed" },
+      running?.stoppedBy === "user" || running?.mergeNow
+        ? { by: "user", reason }
+        : { by: "unattributed" },
     );
   });
 

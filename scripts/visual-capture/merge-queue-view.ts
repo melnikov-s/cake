@@ -13,6 +13,7 @@ const headlines: Record<string, string | RegExp> = {
   repairing: "An agent is repairing the batch of 2 sessions",
   repaired: "Nothing is waiting",
   closing: /^Next batch starts in/,
+  "merge-now": "An agent is repairing the batch of 2 sessions",
   stopped: "Stopped",
   slept: "Stopped",
   empty: "Nothing is waiting",
@@ -54,6 +55,18 @@ export function createMergeQueueViewScenario(base: VisualCaptureScenario): Visua
           await queue.getByRole("checkbox", { name: `Select ${title}`, exact: true }).check();
       if (state === "landing-hold")
         await expect(queue.getByText(/On hold: Waiting for the full check of main/)).toBeVisible();
+      if (state === "merge-now") {
+        await queue
+          .getByRole("region", { name: "Current batch", exact: true })
+          .getByRole("button", { name: "Merge now…", exact: true })
+          .click();
+        const dialog = view.getByRole("dialog", { name: "Merge 2 sessions now" });
+        await expect(dialog).toBeVisible();
+        // It fades in.
+        await dialog.evaluate((element) =>
+          Promise.all(element.getAnimations({ subtree: true }).map(({ finished }) => finished)),
+        );
+      }
       if (state === "checking")
         await queue.getByRole("button", { name: /^pnpm test:unit Running/ }).click();
       if (state === "parallel")

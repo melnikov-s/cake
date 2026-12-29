@@ -15,6 +15,13 @@ import type {
 import type { SessionLandingHold } from "../../contracts/worktrees/worktree-operation-data";
 import type { WorktreeLandingOperation } from "../../contracts/worktrees/worktree-landing-data";
 
+/** The user merges without the complete check, onto exactly this commit of the target. */
+export interface MergeNow {
+  readonly by: "user" | "project-chat";
+  readonly target: string;
+  /** Sessions that merge although they are on hold. */
+  readonly heldSessionIds: ReadonlyArray<string>;
+}
 /** Who chose what is in a batch. */
 export type BatchStarter =
   | { readonly by: "timer" }
@@ -22,6 +29,7 @@ export type BatchStarter =
   /** Chosen sessions instead of everything that waits. */
   | {
       readonly by: "user" | "project-chat";
+      readonly mergeNow?: MergeNow;
       readonly batchId: string;
       readonly requestIds: ReadonlySet<string>;
     }
@@ -96,6 +104,8 @@ export interface MergeBatchState {
   readonly startNow?: boolean;
   /** The next batch. */
   readonly selected?: BatchSelection;
+  /** Waiting work that merges now, also beside a running batch. */
+  readonly now?: BatchSelection & { readonly mergeNow: MergeNow };
   /** What Cake found in batches of a merge manager, by declaration. The manager acts on it. */
   readonly findings?: ReadonlyMap<string, MergeFinding>;
   /** How the last batch of each project's merge manager ended. */
@@ -108,6 +118,10 @@ export interface MergeBatchState {
     readonly blocked?: MergeQueue["problem"];
     /** Somebody stopped it. No work of it is eligible any more, so it ends by itself. */
     readonly stoppedBy?: "user" | "agent";
+    /** Set once and never taken back. What checks and decides ends, and `combined` merges. */
+    readonly mergeNow?: MergeNow;
+    /** Where the target was when the work was combined. */
+    readonly target?: string;
     readonly agent?: BatchAgent;
   };
   /** The last batch ended without a verdict on these. Their timer does not start another one. */

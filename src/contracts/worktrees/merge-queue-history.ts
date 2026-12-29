@@ -117,6 +117,15 @@ const MergeBatchAgent = Schema.Struct({
   closed: Schema.optionalKey(Schema.Literal(true)),
 });
 
+/** A step of the check that had not passed on what the user merged. */
+export const SkippedStep = Schema.Struct({
+  projectPath: Schema.String,
+  command: Schema.String,
+  status: Schema.Literals(["failed", "unfinished"]),
+  failedTests: Schema.optionalKey(FailedTests),
+});
+export interface SkippedStep extends Schema.Schema.Type<typeof SkippedStep> {}
+
 export const MergeBatchRecord = Schema.Struct({
   id: Schema.String,
   repository: Schema.String,
@@ -143,6 +152,38 @@ export const MergeBatchRecord = Schema.Struct({
       managerSessionId: Schema.String,
       reason: Schema.String,
       commit: Schema.String,
+    }),
+  ),
+  /** All that was repaired in this batch and has not merged, as one change. */
+  openRepair: Schema.optionalKey(
+    Schema.Struct({
+      /** The merge manager, or the last agent. */
+      managerSessionId: Schema.String,
+      reason: Schema.String,
+      /** The combined commit of `sessionIds`, without any repair. */
+      from: Schema.String,
+      commit: Schema.String,
+      sessionIds: Schema.Array(Schema.String),
+    }),
+  ),
+  /** What would merge: every session, with the repair that was handed over, and all its steps. */
+  combined: Schema.optionalKey(
+    Schema.Struct({
+      commit: Schema.String,
+      steps: Schema.Array(Schema.Struct({ projectPath: Schema.String, command: Schema.String })),
+    }),
+  ),
+  /** The user chose to merge without the rest of the check. The sessions say what did merge. */
+  mergedNow: Schema.optionalKey(
+    Schema.Struct({
+      /** Where the user asked for it. */
+      by: Schema.Literals(["user", "project-chat"]),
+      /** Empty if the project has no check command, or if every step had passed. */
+      skipped: Schema.Array(SkippedStep),
+      /** Holds that the user overrode. */
+      holds: Schema.optionalKey(
+        Schema.Array(Schema.Struct({ sessionId: Schema.String, reason: Schema.String })),
+      ),
     }),
   ),
   startedAt: Milliseconds,
@@ -299,4 +340,87 @@ export function stepsOfCheck(
     seen.set(step.command, count);
     return { ...step, key: [retry ? id : (round ?? id), step.command, count].join("\0") };
   });
+}
+
+/** What nobody could rely on if a batch merged as it stands: a result counts for its commit only. */
+export function skippedSteps({
+  combined,
+  checks,
+}: Pick<MergeBatchRecord, "combined" | "checks">): ReadonlyArray<SkippedStep> {
+  if (!combined) return [];
+  const groups = groupRuns(checks.filter((run) => run.commit === combined.commit));
+  return combined.steps.flatMap(({ projectPath, command }) => {
+    let skipped: SkippedStep | undefined = { projectPath, command, status: "unfinished" };
+    for (const runs of groups) {
+      if (runs[0].projectPath !== projectPath) continue;
+      const decision = runs
+        .flatMap((run) => run.decisions ?? [])
+        .find((item) => item.step === command);
+      if (decision && decision.command === undefined) {
+        skipped = undefined;
+        continue;
+      }
+      const ran = decision?.command ?? command;
+      for (const run of runs) {
+        for (const step of stepsOfCheck([run], true)) {
+          if (step.command !== ran) continue;
+          if (step.status === "passed") skipped = undefined;
+          else if (step.status === "failed")
+            skipped = {
+              projectPath,
+              command,
+              status: "failed",
+              ...(run.failedTests ? { failedTests: run.failedTests } : null),
+            };
+        }
+      }
+    }
+    return skipped ?? [];
+  });
+}
+
+/** Whether the user merged this without everything that the check would have shown. */
+export const mergedUnchecked = ({ mergedNow, combined }: MergeBatchRecord) =>
+  mergedNow !== undefined && (mergedNow.skipped.length > 0 || !combined?.steps.length);
+
+/** What failed when all of this work was last checked together, at these commits. */
+export function failedBefore(
+  batches: ReadonlyArray<MergeBatchRecord>,
+  sessions: ReadonlyArray<{ readonly sessionId: string; readonly commit: string }>,
+) {
+  const last = batches.find(
+    (batch) =>
+      batch.checks.length > 0 &&
+      sessions.every(({ sessionId, commit }) =>
+        batch.sessions.some((item) => item.sessionId === sessionId && item.commit === commit),
+      ),
+  );
+  return last ? skippedSteps(last).filter(({ status }) => status === "failed") : [];
+}
+
+/**
+ * What was repaired for this waiting work and has not merged: the open repair of the last
+ * batch with any of it. `missing` was combined with it and waits too, but is not chosen.
+ */
+export function repairFor(
+  batches: ReadonlyArray<MergeBatchRecord>,
+  waiting: ReadonlyArray<{ readonly sessionId: string; readonly commit: string }>,
+  chosen: ReadonlySet<string>,
+) {
+  const waits = ({ sessionId, commit }: MergeBatchRecord["sessions"][number]) =>
+    waiting.some((item) => item.sessionId === sessionId && item.commit === commit);
+  const last = batches.find((batch) =>
+    batch.sessions.some((session) => chosen.has(session.sessionId) && waits(session)),
+  );
+  const repair = last?.openRepair;
+  if (!last || last.endedAt === undefined || !repair) return undefined;
+  return {
+    repair,
+    missing: last.sessions.filter(
+      (session) =>
+        repair.sessionIds.includes(session.sessionId) &&
+        !chosen.has(session.sessionId) &&
+        waits(session),
+    ),
+  };
 }
