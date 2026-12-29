@@ -50,7 +50,12 @@ import {
   resolveShortId,
   sessionReference,
 } from "../../../contracts/project-sessions/session-reference";
-import { CakeReferenceLink, linkLabelText } from "../ui/cake-reference-link";
+import {
+  CakeReferenceLink,
+  emptyPillClassName,
+  emptyTodoTooltip,
+  linkLabelText,
+} from "../ui/cake-reference-link";
 import { Link, type LinkProps } from "../ui/link";
 import { MarkdownTable } from "../ui/markdown-table";
 import { ModelReferenceChip, modelReferenceChipClassName } from "../ui/model-reference-chip";
@@ -88,7 +93,8 @@ type MarkdownLinkActions = {
   sessionTitle?(sessionId: string): string | undefined;
   /** What a session is doing, in words, when the window knows it. */
   sessionState?(sessionId: string): string | undefined;
-  todoSummary?(todoId: string): LinkedItemSummary | undefined;
+  /** `empty` when the window knows that the to-do's conversation has nothing to show. */
+  todoSummary?(todoId: string): (LinkedItemSummary & { readonly empty: boolean }) | undefined;
   subagentSummary?(parentSessionId: string, handleId: string): LinkedItemSummary | undefined;
   /** The title of a linked item that this window has not loaded. Asked for one link at a time. */
   lookupLinkTitle?(href: string, signal: AbortSignal): Promise<string | undefined>;
@@ -356,6 +362,7 @@ function proseCakeLink(
           itemId={link.todoId}
           title={todo?.title}
           state={todo?.state}
+          empty={todo?.empty}
           icon={<TodoIcon size={12} />}
           href={todoLink(link.todoId)}
           data-slot="todo-reference"
@@ -502,17 +509,21 @@ function linkAnchor(
     );
   if (link?.type === "todo") {
     const reference = todoLink(link.todoId);
+    const todo = actions?.todoSummary?.(link.todoId);
     return (
       <Link
         {...props}
         href={reference}
+        disabled={todo?.empty}
         title={
-          (presentation === "icon" ? props.title : undefined) ??
-          `${linkLabelText(props.children)}\n${reference}`
+          todo?.empty
+            ? emptyTodoTooltip(todo.title, todo.state)
+            : ((presentation === "icon" ? props.title : undefined) ??
+              `${linkLabelText(props.children)}\n${reference}`)
         }
         showIcon={false}
         data-slot="todo-reference"
-        className={conversationClass}
+        className={cn(conversationClass, todo?.empty && chip && emptyPillClassName)}
         onClick={(event) => {
           event.preventDefault();
           actions?.openTodo?.(link.todoId);

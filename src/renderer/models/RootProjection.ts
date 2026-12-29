@@ -18,6 +18,7 @@ import { ScheduledMessageCatalog } from "./ScheduledMessageCatalog";
 import { WaitingMessages } from "./WaitingMessages";
 import { CakeChatControls } from "./CakeChatControls";
 import { CakeChatTodoList } from "./CakeChatTodoList";
+import { DiscussedTodos } from "./DiscussedTodos";
 
 /** Owns the authoritative data projections currently loaded in one renderer window. */
 export class RootProjection extends Model {
@@ -26,6 +27,7 @@ export class RootProjection extends Model {
   @child(Resource) resources: Resource[] = observable([]);
   @child(ProjectCatalog) projects = ProjectCatalog.create();
   @child(CakeChatTodoList) cakeChatTodos = CakeChatTodoList.create();
+  @child(DiscussedTodos) discussedTodos = DiscussedTodos.create();
   @child(SessionCatalog) sessionCatalog = SessionCatalog.create();
   @child(AutomationCatalog) automations = AutomationCatalog.create();
   @child(Conversation) automationConversations: Conversation[] = observable([]);

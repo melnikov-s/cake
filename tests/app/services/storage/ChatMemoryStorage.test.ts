@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Stream } from "effect";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -849,6 +849,64 @@ describe("ChatMemoryStorage", () => {
         expect(yield* all("side-1")).toEqual(merged);
         yield* memory.mergeSideChat(side, 60);
         expect(yield* all()).toEqual(merged);
+      }),
+    ),
+  );
+
+  it.effect("says once when a to-do gets its first message or loses its last one", () =>
+    withMemory((memory) =>
+      Effect.gen(function* () {
+        const told: (readonly string[])[] = [];
+        const settle = Effect.repeat(Effect.yieldNow, { times: 20 });
+        yield* memory.save([user("t1", 10, newTopic("main"))]);
+        yield* memory.discussedTodos().pipe(
+          Stream.runForEach((ids) => Effect.sync(() => void told.push([...ids]))),
+          Effect.forkChild,
+        );
+        yield* settle;
+        expect(told).toEqual([[]]);
+
+        // What a side chat says is not in the to-do's conversation until it is merged.
+        const side = { chatId, sideChatId: "side-1" };
+        yield* memory.save([user("aside", 20, todo, { ...side, sourceSessionId: "side" })]);
+        yield* memory.placeTurn({ chatId }, { id: "t2", at: 25 }, todo);
+        yield* settle;
+        expect(told).toEqual([[]]);
+        yield* memory.mergeSideChat(side, 30);
+        yield* settle;
+        expect(told).toEqual([[], [todoId]]);
+
+        // Further messages change nothing.
+        yield* memory.save([user("t2", 40, sameTurn), reply("t2", 41, sameTurn)]);
+        yield* memory.file({ chatId }, ["aside"], topic("main"));
+        yield* settle;
+        expect(told).toHaveLength(2);
+        yield* memory.file({ chatId }, ["t2"], topic("main"));
+        yield* settle;
+        expect(told).toEqual([[], [todoId], []]);
+
+        yield* memory.save([user("t3", 50, todo)]);
+        yield* settle;
+        yield* memory.forget(chatId, ["t3"]);
+        yield* settle;
+        expect(told).toEqual([[], [todoId], [], [todoId], []]);
+
+        // A session that works on the to-do, and its deletion.
+        yield* memory.capture({
+          chatId,
+          sessionId: "worker",
+          title: "Worker",
+          integration: "pi",
+          subject: { _tag: "Topic", id: "topic-main" },
+          todoIds: [todoId],
+          messages: [{ messageId: "m1", role: "user", createdAt: 60, text: "Start" }],
+        });
+        yield* settle;
+        expect(told.at(-1)).toEqual([todoId]);
+        yield* memory.deleteTodo(chatId, todoId, true, "Gone");
+        yield* settle;
+        expect(told).toHaveLength(7);
+        expect(told.at(-1)).toEqual([]);
       }),
     ),
   );

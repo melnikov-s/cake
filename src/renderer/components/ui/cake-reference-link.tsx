@@ -33,6 +33,13 @@ function isBareLabel(text: string, kind: string, id: string) {
   );
 }
 
+/** Around a pill that opens nothing yet. */
+export const emptyPillClassName =
+  "outline outline-1 -outline-offset-1 outline-dashed outline-accent/50 hover:bg-accent/12 focus-visible:outline-solid";
+
+export const emptyTodoTooltip = (title: string | undefined, state: string | undefined) =>
+  [title, state, "no messages yet"].filter(Boolean).join(", ");
+
 /**
  * A Cake link in message text. The item's own title is a pill, so that it reads as a name. Other
  * words stay an ordinary link in the sentence, and the tooltip names the item.
@@ -43,6 +50,7 @@ export function CakeReferenceLink({
   title: knownTitle,
   fallback,
   state,
+  empty = false,
   icon,
   lookupTitle,
   children,
@@ -58,6 +66,8 @@ export function CakeReferenceLink({
   /** Names the item in a pill while its title is unknown. */
   fallback?: string;
   state?: string;
+  /** Its conversation has no messages yet, so there is nothing to open. */
+  empty?: boolean;
   icon: ReactNode;
   /** Must be stable. Reads the title of an item that this window has not loaded. */
   lookupTitle?(href: string, signal: AbortSignal): Promise<string | undefined>;
@@ -90,16 +100,20 @@ export function CakeReferenceLink({
   return (
     <Link
       {...props}
+      disabled={empty}
       title={
-        named || (title && comparable(text) === comparable(title))
-          ? ""
-          : [title, state].filter(Boolean).join(", ")
+        empty
+          ? emptyTodoTooltip(title, state)
+          : named || (title && comparable(text) === comparable(title))
+            ? ""
+            : [title, state].filter(Boolean).join(", ")
       }
       className={cn(
         named && [
           modelReferenceColorClassName,
           // An inline box wraps with the sentence, and each line keeps its own rounded fill.
           "mx-0.5 rounded-[6px] box-decoration-clone px-1.5 py-[1px] text-xs font-medium no-underline hover:bg-accent/20",
+          empty && emptyPillClassName,
         ],
         className,
       )}

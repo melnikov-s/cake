@@ -15,3 +15,10 @@ export const SharedTodoPage = Schema.Struct({
   linkedRefs: Schema.Array(Schema.String),
 });
 export interface SharedTodoPage extends Schema.Schema.Type<typeof SharedTodoPage> {}
+
+/** Which to-dos have a conversation to open. Never says how much was said. */
+export const DiscussedTodosUpdate = Schema.TaggedUnion({
+  Snapshot: { ids: Schema.Array(Schema.String) },
+  Changed: { added: Schema.Array(Schema.String), removed: Schema.Array(Schema.String) },
+});
+export type DiscussedTodosUpdate = typeof DiscussedTodosUpdate.Type;

@@ -11,6 +11,7 @@ import {
   projectFilter,
 } from "./projectMemory";
 export type { SessionCapture, SessionHealth } from "./projectMemory";
+import { makeDiscussedTodos } from "./discussedTodos";
 import {
   isPermanentChatId,
   isProjectChatSessionId,
@@ -21,7 +22,18 @@ import { chmodSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from "node:sqlite";
-import { Clock, Context, Effect, Layer, Option, PubSub, Schema, Semaphore, Stream } from "effect";
+import {
+  Clock,
+  Context,
+  Effect,
+  Layer,
+  Option,
+  PubSub,
+  Schema,
+  Semaphore,
+  Stream,
+  SubscriptionRef,
+} from "effect";
 import type { ChatGuidance } from "../../contracts/cake-chats/chat-context";
 import {
   AgentMessage,
@@ -387,6 +399,8 @@ export class ChatMemoryStorage extends Context.Service<
     /** Emits once subscribed, then after each change to the dialogue, subjects or notes that a
      * chat or one of its side chats shows. Bursts are merged. */
     readonly changes: (chatId: string) => Stream.Stream<void>;
+    /** The to-dos for which `subjectMessages` has any, now and whenever that changes. */
+    readonly discussedTodos: () => Stream.Stream<ReadonlySet<string>, ChatMemoryError>;
   }
 >()("cake/services/storage/ChatMemoryStorage") {}
 
@@ -971,8 +985,11 @@ function makeOperations(db: DatabaseSync) {
     topic: derivedTopicId,
     savedText,
   });
+  const discussed = makeDiscussedTodos(db);
   return {
     ...project,
+    discussedTodos: discussed.current,
+    discussedTodosChanged: discussed.changed,
     handoffRecords(projectChatId: string, sessionId: string): ChatRecordPage["records"] {
       // Delivery may already be indexed by the sending Project Chat. Match the
       // recipient, not the sender's transcript or the other work on its to-do.
@@ -1720,7 +1737,7 @@ export const makeChatMemoryStorageLive = (
       );
       type Operations = ReturnType<typeof makeOperations>;
       const operations = opened._tag === "Success" ? makeOperations(opened.success) : undefined;
-      const effect =
+      const run =
         <Name extends keyof Operations>(name: Name) =>
         (...input: Parameters<Operations[Name]>) =>
           operations
@@ -1735,6 +1752,27 @@ export const makeChatMemoryStorageLive = (
             : Effect.fail(
                 opened._tag === "Failure" ? opened.failure : failure(name)("Unavailable"),
               );
+      const discussed = yield* SubscriptionRef.make<ReadonlySet<string>>(new Set());
+      const readDiscussed = Effect.suspend(() => run("discussedTodos")()).pipe(
+        Effect.flatMap((ids) =>
+          Effect.flatMap(SubscriptionRef.get(discussed), (told) =>
+            ids === told ? Effect.void : SubscriptionRef.set(discussed, ids),
+          ),
+        ),
+      );
+      /** A write is saved, whether or not its effect on `discussedTodos` can be read. */
+      const effect =
+        <Name extends keyof Operations>(name: Name) =>
+        (...input: Parameters<Operations[Name]>) =>
+          Effect.tap(run(name)(...input), () =>
+            operations?.discussedTodosChanged()
+              ? readDiscussed.pipe(
+                  Effect.catch((error) =>
+                    Effect.logWarning("Could not update which to-dos have messages", error),
+                  ),
+                )
+              : Effect.void,
+          );
       const queries = yield* Semaphore.make(QUERIES_AT_ONCE);
       const changed = yield* PubSub.unbounded<string>();
       /** Reports the chats whose transcript the write can have changed. */
@@ -1789,6 +1827,8 @@ export const makeChatMemoryStorageLive = (
               ),
             ),
           ).pipe(Stream.buffer({ capacity: 1, strategy: "sliding" })),
+        discussedTodos: () =>
+          Stream.unwrap(Effect.as(readDiscussed, SubscriptionRef.changes(discussed))),
         forget: (chatId, keys) => writing(effect("forget")(chatId, keys), () => [chatId]),
         save: (messages) =>
           writing(effect("save")(messages), () => messages.map(({ chatId }) => chatId)),

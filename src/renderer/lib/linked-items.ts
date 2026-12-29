@@ -1,7 +1,10 @@
 import {
   CAKE_CHAT_SESSION_ID,
   isCakeChatSessionId,
+  isPermanentChatId,
 } from "../../contracts/cake-chats/cake-chat-identity";
+import { parseSessionLink } from "../../contracts/conversations/message-reference";
+import { isCakeChatTodoScope, type ProjectTodo } from "../../contracts/projects/project-todos";
 import {
   resolveSessionLinkReference,
   resolveShortId,
@@ -19,6 +22,17 @@ const subagentStates = {
   aborted: "Aborted",
 } satisfies Record<SubagentStatus, string>;
 
+/** Whether a to-do's conversation opens with a message that the to-do links, though none was
+ * written for it. Cake Chat's own list shows those of Cake Chat, a project's those of its sessions. */
+const showsLinkedMessage = (scope: string, todo: ProjectTodo) =>
+  todo.associations.some((link) => {
+    const target = link.kind === "source" ? parseSessionLink(link.ref) : undefined;
+    if (!target?.messageId || target.attachmentId) return false;
+    return isCakeChatTodoScope(scope)
+      ? target.sessionId === CAKE_CHAT_SESSION_ID
+      : !isPermanentChatId(target.sessionId);
+  });
+
 /** What the window knows about the items that Cake links lead to. Only `lookupLinkTitle` asks. */
 export function linkedItems(root: RootStore) {
   const todos = () => root.cakeChatCollectionStore.registry.find(CAKE_CHAT_SESSION_ID)?.todos;
@@ -29,13 +43,17 @@ export function linkedItems(root: RootStore) {
       return activity && sessionActivityLabel(activity);
     },
     todoSummary(todoId: string) {
-      const item = todos()?.linked(todoId);
-      return (
-        item && {
-          title: item.title,
-          state: item.state === "done" ? "Done" : item.snoozedUntil ? "Snoozed" : "Open",
-        }
-      );
+      const found = todos()?.linked(todoId);
+      if (!found) return undefined;
+      const { scope, item } = found;
+      return {
+        title: item.title,
+        state: item.state === "done" ? "Done" : item.snoozedUntil ? "Snoozed" : "Open",
+        // Unknown until the window has heard which to-dos have messages.
+        empty:
+          root.props.projection.discussedTodos.has(item.id) === false &&
+          !showsLinkedMessage(scope, item),
+      };
     },
     subagentSummary(parentReference: string, handleReference: string) {
       const catalogs = root.props.projection.subagentCatalogs;

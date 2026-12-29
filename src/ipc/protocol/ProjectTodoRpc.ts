@@ -14,11 +14,19 @@ import {
   MessageReadInput,
   MessageReadResult,
 } from "../../contracts/conversations/message-reference";
-import { SharedTodoPage } from "../../contracts/projects/shared-todo-conversation";
+import {
+  DiscussedTodosUpdate,
+  SharedTodoPage,
+} from "../../contracts/projects/shared-todo-conversation";
 
 const scope = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096));
 const pageIndex = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const ProjectTodoRpc = RpcGroup.make(
+  Rpc.make("projectTodos.observeDiscussed", {
+    success: DiscussedTodosUpdate,
+    error: ProjectError,
+    stream: true,
+  }),
   Rpc.make("projectTodos.focus", {
     payload: Schema.Struct({
       sessionId: Schema.String,

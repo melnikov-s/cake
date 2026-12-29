@@ -1,10 +1,11 @@
-import { Context, Effect } from "effect";
+import { Context, Effect, Stream } from "effect";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import { CAKE_CHAT_TODO_SCOPE, type ProjectTodo } from "../../contracts/projects/project-todos";
 import { ProjectError } from "../../contracts/projects/project-error";
 import { parseSessionLink } from "../../contracts/conversations/message-reference";
 import type { ProjectTodoAssociation } from "../../contracts/projects/project-todos";
+import type { DiscussedTodosUpdate } from "../../contracts/projects/shared-todo-conversation";
 import { accessibleTopicSessions } from "./projectTopicSources";
 import { read as readMessage } from "../conversations/messageReferences";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
@@ -147,6 +148,28 @@ export const focus = Effect.fn("SharedTodo.focus")(function* (
       });
   }
   return { ranges, before: page.before ?? null, linkedRefs };
+});
+
+/** For which to-dos `focus` has messages, as one value for all links that a window draws. */
+export const observeDiscussed = Effect.fn("SharedTodo.observeDiscussed")(function* () {
+  // Like `focus`, first bring in what a chat said before Cake had chat memory.
+  const storage = yield* chatStorage(CAKE_CHAT_SESSION_ID).pipe(Effect.mapError(wrapSourceError));
+  for (const { path } of (yield* ApplicationState).snapshot().projects)
+    yield* chatStorage(projectChatSessionId(path)).pipe(Effect.mapError(wrapSourceError));
+  return Context.get(storage, ChatMemoryStorage)
+    .discussedTodos()
+    .pipe(
+      Stream.mapAccum(
+        (): ReadonlySet<string> | undefined => undefined,
+        (before, ids): readonly [ReadonlySet<string>, readonly DiscussedTodosUpdate[]] => {
+          if (!before) return [ids, [{ _tag: "Snapshot", ids: [...ids] }]];
+          const added = [...ids].filter((id) => !before.has(id));
+          const removed = [...before].filter((id) => !ids.has(id));
+          return [ids, added.length || removed.length ? [{ _tag: "Changed", added, removed }] : []];
+        },
+      ),
+      Stream.mapError(wrapSourceError),
+    );
 });
 
 export const readFocusSource = Effect.fn("SharedTodo.readLinkedSource")(function* (

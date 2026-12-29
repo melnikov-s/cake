@@ -251,14 +251,13 @@ export class ProjectTodosStore extends Store<{
     return undefined;
   }
   /** As `listed`, for a link, which can have the short ID. */
-  linked(reference: string): ProjectTodo | undefined {
-    const items = this.allSources.flatMap(({ owner }) => owner.todos.items);
+  linked(reference: string): { scope: string; item: ProjectTodo } | undefined {
     const target = resolveShortId(
       reference,
-      items.map((item) => item.id),
+      this.allSources.flatMap(({ owner }) => owner.todos.items.map((item) => item.id)),
       "to-do",
     );
-    return target.ok ? items.find((item) => item.id === target.id) : undefined;
+    return target.ok ? this.listed(target.id) : undefined;
   }
   /** Finds a to-do, open or done, in every list this chat can show. */
   async find(id: string): Promise<{ scope: string; item: ProjectTodo } | undefined> {

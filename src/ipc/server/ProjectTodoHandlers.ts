@@ -6,9 +6,15 @@ import { complete } from "../../domain/projects/projectTodoUserCompletion";
 import { globalProjectPaths } from "../../domain/projects/projectTodoAssociations";
 import { completeLinked } from "../../domain/projects/projectTodoResolution";
 import { ProjectTodoRpc } from "../protocol/ProjectTodoRpc";
-import { focus, readFocusSource } from "../../domain/cake-chats/sharedTodoConversation";
+import { Stream } from "effect";
+import {
+  focus,
+  observeDiscussed,
+  readFocusSource,
+} from "../../domain/cake-chats/sharedTodoConversation";
 
 export const projectTodoHandlers = ProjectTodoRpc.of({
+  "projectTodos.observeDiscussed": () => Stream.unwrap(observeDiscussed()),
   "projectTodos.focus": ({ sessionId, scope, id, before }) => focus(sessionId, scope, id, before),
   "projectTodos.focusSource": ({ sessionId, scope, id, ref, offset }) =>
     readFocusSource(sessionId, scope, id, ref, offset),

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Stream } from "effect";
 import { it } from "vitest";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import {
@@ -15,7 +15,7 @@ import {
   projectLocation,
 } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { subjectDialogue } from "../../../src/domain/project-sessions/subjectSessions";
-import { focus } from "../../../src/domain/cake-chats/sharedTodoConversation";
+import { focus, observeDiscussed } from "../../../src/domain/cake-chats/sharedTodoConversation";
 import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
 import { DurableChatImports } from "../../../src/services/cake-chats/DurableChatImports";
 import { ProjectAccess } from "../../../src/services/projects/ProjectAccess";
@@ -124,6 +124,12 @@ it("pages what both chats said about a to-do, and checks access for every page",
             startedAt: 0,
             reason: "first",
           });
+        // The to-do was only discussed before Cake had chat memory, and nobody opened that chat.
+        const discussed = yield* Stream.unwrap(observeDiscussed()).pipe(
+          Stream.take(1),
+          Stream.runCollect,
+        );
+        assert.deepEqual([...discussed], [{ _tag: "Snapshot", ids: [id] }]);
         yield* memory.save(
           Array.from({ length: 50 }, (_, i) => {
             const chatId = i === 20 || i === 49 ? global : project;

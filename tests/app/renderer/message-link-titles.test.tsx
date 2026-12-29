@@ -2,6 +2,7 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
+import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { emptyProjectTodos, type ProjectTodo } from "../../../src/contracts/projects/project-todos";
 import { SubagentHandleId } from "../../../src/contracts/subagents/subagent-data";
 import type { Client } from "../../../src/renderer/client/Client";
@@ -35,7 +36,11 @@ const todo = (id: string, title: string, extra: Partial<ProjectTodo> = {}): Proj
   ...extra,
 });
 
-function renderMessage(text: string, client: TestClientOverrides = {}) {
+function renderMessage(
+  text: string,
+  client: TestClientOverrides = {},
+  items = [todo(todoId, "Tidy the `ranking` list")],
+) {
   const fixture = createRendererStoreFixture({
     projects: [
       {
@@ -43,7 +48,7 @@ function renderMessage(text: string, client: TestClientOverrides = {}) {
         todos: {
           ...emptyProjectTodos(),
           archiveRevision: "v1",
-          items: [todo(todoId, "Tidy the `ranking` list")],
+          items,
         },
       },
     ],
@@ -98,6 +103,7 @@ function renderMessage(text: string, client: TestClientOverrides = {}) {
   );
   return {
     opened,
+    discussed: fixture.models.discussedTodos,
     // jsdom has no layout, so the transcript never reports that it settled.
     user: userEvent.setup({ pointerEventsCheck: 0 }),
     [Symbol.dispose]() {
@@ -228,4 +234,118 @@ it("keeps the link usable when its title cannot be found", async () => {
   await waitFor(() => expect(lookup).toHaveBeenCalled());
   await fixture.user.click(link);
   expect(fixture.opened.session).toHaveBeenCalledWith(unloadedId);
+});
+
+const emptyTodoTooltip = "Tidy the `ranking` list, Open, no messages yet";
+const todoText = (name: string) =>
+  screen.findByText(name).then((element) => {
+    const reference = element.closest<HTMLElement>("[data-slot='todo-reference']");
+    if (!reference) throw new Error("Not a to-do reference");
+    return reference;
+  });
+
+it("shows a to-do without messages as text that opens nothing, with its tooltip", async () => {
+  using fixture = renderMessage(
+    "I made [a to-do to fix it](cake://todo/dd8f790c): [To-do](cake://todo/dd8f790c).",
+  );
+  act(() => fixture.discussed.apply({ _tag: "Snapshot", ids: [] }));
+  const words = await todoText("a to-do to fix it");
+  const pill = await todoText("Tidy the `ranking` list");
+  expect(words.className).toContain("decoration-dashed");
+  expect(isPill(pill)).toBe(true);
+  expect(pill.className).toContain("outline-dashed");
+  expect(screen.queryByRole("link", { name: /to-do|ranking/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /to-do|ranking/ })).toBeNull();
+  for (const reference of [words, pill]) {
+    // Within reach of Tab, although Enter and a click do nothing.
+    expect(reference.tabIndex).toBe(0);
+    expect(reference.getAttribute("aria-description")).toBe(emptyTodoTooltip);
+    act(() => reference.focus());
+    expect(await tooltip()).toBe(emptyTodoTooltip);
+    await fixture.user.keyboard("{Enter}");
+    await fixture.user.click(reference);
+    act(() => reference.blur());
+    await fixture.user.unhover(reference);
+    await fixture.user.hover(reference);
+    expect(await tooltip()).toBe(emptyTodoTooltip);
+    await fixture.user.unhover(reference);
+  }
+  expect(fixture.opened.todo).not.toHaveBeenCalled();
+});
+
+it("turns into a link when the first message arrives, and keeps the reader's focus", async () => {
+  using fixture = renderMessage("I made [a to-do to fix it](cake://todo/dd8f790c).");
+  // Until Cake knows, it is the link that it has always been.
+  const reference = await screen.findByRole("link", { name: "a to-do to fix it" });
+  expect(reference.className).not.toContain("dashed");
+  act(() => fixture.discussed.apply({ _tag: "Snapshot", ids: [doneTodoId] }));
+  expect(screen.queryByRole("link", { name: "a to-do to fix it" })).toBeNull();
+  act(() => reference.focus());
+  act(() => fixture.discussed.apply({ _tag: "Changed", added: [todoId], removed: [] }));
+  const link = screen.getByRole("link", { name: "a to-do to fix it" });
+  expect(link).toBe(reference);
+  expect(document.activeElement).toBe(link);
+  expect(link.className).not.toContain("dashed");
+  expect(link.getAttribute("aria-description")).toBe("Tidy the `ranking` list, Open");
+  await fixture.user.keyboard("{Enter}");
+  expect(fixture.opened.todo).toHaveBeenLastCalledWith("dd8f790c");
+  // A new connection repeats what is known.
+  act(() => fixture.discussed.apply({ _tag: "Snapshot", ids: [todoId] }));
+  expect(screen.getByRole("link", { name: "a to-do to fix it" })).toBe(link);
+  // Its last message can go, also while the window is not connected.
+  act(() => fixture.discussed.apply({ _tag: "Changed", added: [], removed: [todoId] }));
+  expect(screen.queryByRole("link", { name: "a to-do to fix it" })).toBeNull();
+  act(() => fixture.discussed.apply({ _tag: "Snapshot", ids: [todoId] }));
+  expect(screen.getByRole("link", { name: "a to-do to fix it" })).toBe(link);
+  act(() => fixture.discussed.apply({ _tag: "Snapshot", ids: [doneTodoId] }));
+  expect(screen.queryByRole("link", { name: "a to-do to fix it" })).toBeNull();
+});
+
+it("opens a to-do whose conversation shows a linked message, but not one that links its own chat", async () => {
+  const source = (ref: string) => ({
+    associations: [{ kind: "source" as const, ref, title: "Report" }],
+  });
+  using fixture = renderMessage(
+    `See [the reported one](cake://todo/${todoId}) and [the planned one](cake://todo/${doneTodoId}).`,
+    {},
+    [
+      todo(todoId, "Reported", source(`cake://session/${rankingId}?message=entry-1`)),
+      todo(doneTodoId, "Planned", source(`cake://session/${CAKE_CHAT_SESSION_ID}?message=entry-2`)),
+    ],
+  );
+  act(() => fixture.discussed.apply({ _tag: "Snapshot", ids: [] }));
+  expect(await screen.findByRole("link", { name: "the reported one" })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "the planned one" })).toBeNull();
+});
+
+it("draws many to-do links without a request", async () => {
+  const items = Array.from({ length: 200 }, (_, index) =>
+    todo(`ed7e3267-19ed-4e44-8a9b-3c44${String(index).padStart(8, "0")}`, `Work ${index}`),
+  );
+  const requests: string[] = [];
+  const count =
+    <A,>(name: string, answer: A) =>
+    async () => {
+      requests.push(name);
+      return answer;
+    };
+  using fixture = renderMessage(
+    items.map(({ id }, index) => `- [item ${index}](cake://todo/${id.slice(-8)})`).join("\n"),
+    {
+      projectTodos: {
+        lookup: count("lookup", []),
+        related: count("related", []),
+        focus: count("focus", { ranges: [], before: null, linkedRefs: [] }),
+      },
+      sessionChats: { fullLink: count("fullLink", "") },
+    },
+    items,
+  );
+  await screen.findByRole("link", { name: "item 199" });
+  act(() =>
+    fixture.discussed.apply({ _tag: "Snapshot", ids: items.slice(100).map(({ id }) => id) }),
+  );
+  expect(screen.getAllByRole("link", { name: /^item / })).toHaveLength(100);
+  expect(document.querySelectorAll("[data-slot='todo-reference']")).toHaveLength(200);
+  expect(requests).toEqual([]);
 });

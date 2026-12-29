@@ -250,6 +250,10 @@ export const makeRemoteRuntime = (
           observeAgentAvailability: () => ready(remote.application.observeAgentAvailability()),
         },
         projects: { observeCatalog: () => ready(remote.projects.observeCatalog()) },
+        projectTodos: {
+          ...remote.projectTodos,
+          observeDiscussed: () => ready(remote.projectTodos.observeDiscussed()),
+        },
         projectSessions: {
           ...remote.projectSessions,
           observeCatalog: (input) => ready(remote.projectSessions.observeCatalog(input)),

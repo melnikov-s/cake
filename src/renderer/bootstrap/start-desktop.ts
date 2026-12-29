@@ -20,6 +20,7 @@ import {
   observeAgentAvailability,
   observeSourceUpdate,
   observeApplicationState,
+  observeDiscussedTodos,
   observeEvents,
   observeModels,
   observeVsCodeState,
@@ -174,6 +175,7 @@ async function mountDesktop(
       ? () => {}
       : observeSignedInBrowsers(runtime, rootStore.settingsStore);
   const stopObservingApplicationState = observeApplicationState(runtime, rootStore);
+  const stopObservingDiscussedTodos = observeDiscussedTodos(runtime, projection);
   const stopObservingAgentAvailability = observeAgentAvailability(runtime, rootStore);
   // A window of another computer's Cake could not connect to a build that it does not have.
   const stopObservingSourceUpdate =
@@ -276,6 +278,7 @@ async function mountDesktop(
       stopObservingAgentAvailability();
       stopObservingSourceUpdate();
       stopObservingApplicationState();
+      stopObservingDiscussedTodos();
       stopObservingModels();
       root.unmount();
       rootStore[Symbol.dispose]();

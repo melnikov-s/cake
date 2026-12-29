@@ -144,6 +144,11 @@ another session's baseline.
 | `record_links`                                       | Additional subject memberships by stable message ID, without copying dialogue                |
 | `retired_todos`, `retired_sources`, `erased_records` | Replacement topic or deletion markers and erased identities, without the erased text         |
 
+Links to to-dos without messages open nothing. `discussedTodos.ts` keeps the IDs of the to-dos that have some
+in memory: one indexed existence query when the first window subscribes, then a query only for a to-do that got its
+first message or can have lost its last. Temporary triggers report every write, so a new write path needs no
+code for this. Each window has one subscription (`projectTodos.observeDiscussed`), whatever it draws.
+
 A project contains topics and to-dos. Each message has a primary subject; additional links
 share the same record. Dates and titles are labels, never keys. Each My Session starts on its
 own topic. Delegations and family children inherit the originating subject. The native entry

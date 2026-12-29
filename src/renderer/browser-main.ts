@@ -27,6 +27,7 @@ import {
   observeModels,
   observeAgentAvailability,
   observeApplicationState,
+  observeDiscussedTodos,
   observeSourceUpdate,
 } from "./observers";
 import { observeApplicationEvents } from "./observers/application-events";
@@ -211,6 +212,7 @@ function persist() {
 const stopPersistence = onSnapshot(rootStore, persist);
 const stopModels = observeModels(runtime, projection, rootStore);
 const stopApplicationState = observeApplicationState(runtime, rootStore);
+const stopDiscussedTodos = observeDiscussedTodos(runtime, projection);
 const stopAgentAvailability = observeAgentAvailability(runtime, rootStore);
 const stopSourceUpdate = observeSourceUpdate(runtime, rootStore, () => {
   history.remember();
@@ -289,6 +291,7 @@ const stopPageLifecycle = observeBrowserPageLifecycle(rootElement, {
     client.outbox?.[Symbol.dispose]();
     stopModels();
     stopApplicationState();
+    stopDiscussedTodos();
     stopAgentAvailability();
     stopSourceUpdate();
     stopSignedInBrowsers();

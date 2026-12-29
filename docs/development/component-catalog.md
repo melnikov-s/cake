@@ -29,7 +29,7 @@ See `AGENTS.md` for renderer implementation rules.
 
 `Input` with `type="checkbox"` preserves native selection semantics and sizing instead of text-field styling; provide an accessible label and controlled checked state.
 
-[`CakeReferenceLink`](../../src/renderer/components/ui/cake-reference-link.tsx) draws the `cake://` links in message text. An item's own title, or a link without words of its own, is a pill with an icon and the whole title. Other words stay an ordinary link in the sentence, and the tooltip shows the item's title and state. Both wrap and are never cut off. To-do rows and other compact lists use the `chip`, `text` and `icon` presentations of `MarkdownLink` instead.
+[`CakeReferenceLink`](../../src/renderer/components/ui/cake-reference-link.tsx) draws the `cake://` links in message text. An item's own title, or a link without words of its own, is a pill with an icon and the whole title. Other words stay an ordinary link in the sentence, and the tooltip shows the item's title and state. Both wrap and are never cut off. A to-do without messages has nothing to open: its pill has a dashed outline, other words a dashed underline, and it is text with a tooltip, not a link. `RootProjection.discussedTodos` knows this for the whole window, so drawing a link never asks for it. To-do rows and other compact lists use the `chip`, `text` and `icon` presentations of `MarkdownLink` instead.
 
 [`SplitButton`](../../src/renderer/components/ui/split-button.tsx) pairs a repeatable action with a separately named configuration menu.
 

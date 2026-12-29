@@ -8,6 +8,8 @@ export type LinkProps = ComponentProps<"a"> & {
   title?: string;
   /** A quiet affordance for navigable prose, without changing inline wrapping. */
   showIcon?: boolean;
+  /** There is nothing to open yet. The text keeps its tooltip, also by keyboard, but is no link. */
+  disabled?: boolean;
 };
 
 /** Shared inline navigation, independent of the destination's owning surface. */
@@ -17,6 +19,7 @@ export function Link({
   title,
   children,
   showIcon = false,
+  disabled = false,
   onMouseEnter,
   onMouseLeave,
   onMouseDown,
@@ -32,10 +35,14 @@ export function Link({
     <>
       <a
         {...props}
-        href={href}
+        // Without an address this element has no link role and Enter does nothing. It stays the same
+        // element, so that focus and an open tooltip survive when there is something to open.
+        href={disabled ? undefined : href}
+        tabIndex={disabled ? 0 : props.tabIndex}
         aria-description={destination || undefined}
         className={cn(
           "cursor-pointer font-semibold text-inherit underline decoration-solid decoration-current underline-offset-4 hover:decoration-2 focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+          disabled && "cursor-default decoration-dashed hover:decoration-auto",
           className,
         )}
         onMouseEnter={(event) => {
@@ -61,7 +68,7 @@ export function Link({
         }}
         onClick={(event) => {
           hide();
-          onClick?.(event);
+          if (!disabled) onClick?.(event);
         }}
         onKeyDown={(event) => {
           if (event.key === "Escape") hide();
@@ -69,7 +76,7 @@ export function Link({
         }}
       >
         {children}
-        {showIcon && href && (
+        {showIcon && href && !disabled && (
           <LinkIcon className="ms-0.5 inline size-[0.75em] align-[-0.125em] opacity-60" />
         )}
       </a>
