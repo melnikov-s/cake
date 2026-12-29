@@ -1,4 +1,4 @@
-import { DateTime, Effect, FileSystem, Layer, Option, Path } from "effect";
+import { DateTime, Duration, Effect, FileSystem, Layer, Option, Path } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import {
   WorktreeCommandError,
@@ -10,6 +10,18 @@ const TAIL_BYTES = 4_096;
 const MESSAGE_TAIL_CHARACTERS = 2_000;
 /** A shell reports a program that signal N ended as 128 + N. */
 const endedBySignal = (exitCode: number) => exitCode > 128 && exitCode <= 128 + 64;
+
+const AWAKE_STEP_MS = 5_000;
+/**
+ * Waits until the computer was awake for this long. Timers on macOS also count the time asleep, so
+ * one long sleep would end during it. Of many short ones, only the one under way does.
+ */
+const sleepWhileAwake = Effect.fn("WorktreeCommands.sleepWhileAwake")(function* (
+  duration: Duration.Input,
+) {
+  for (let left = Duration.toMillis(duration); left > 0; left -= AWAKE_STEP_MS)
+    yield* Effect.sleep(Math.min(left, AWAKE_STEP_MS));
+});
 
 const shellQuote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
@@ -96,7 +108,10 @@ export const makeWorktreeCommandsLive = (
             // Closing this scope on timeout terminates the script's whole process group.
             return request.timeout === undefined
               ? Option.some(yield* exitCode)
-              : yield* exitCode.pipe(Effect.timeoutOption(request.timeout));
+              : yield* Effect.raceFirst(
+                  exitCode.pipe(Effect.map(Option.some)),
+                  sleepWhileAwake(request.timeout).pipe(Effect.as(Option.none<number>())),
+                );
           }),
         ).pipe(
           Effect.catch((cause) =>

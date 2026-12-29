@@ -1,9 +1,9 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { Effect, Layer, ManagedRuntime } from "effect";
+import { Clock, Duration, Effect, Layer, ManagedRuntime } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BootstrapLive } from "../../src/main/BootstrapLive";
 import {
@@ -23,6 +23,56 @@ afterEach(async () => {
   );
 });
 
+/**
+ * Time that only the test moves. Awake, timers end one after another. Asleep, nothing runs: the
+ * time jumps, and what ended during it wakes once afterwards. TestClock can only do the first.
+ */
+function controlledClock() {
+  let now = 0;
+  const timers = new Set<{ readonly end: number; readonly wake: () => void }>();
+  const moveTo = async (time: number) => {
+    now = time;
+    for (const timer of [...timers]) if (timer.end <= now) timer.wake();
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  const millis = () => now;
+  const nanos = () => BigInt(now) * 1_000_000n;
+  const clock: Clock.Clock = {
+    currentTimeMillisUnsafe: millis,
+    currentTimeMillis: Effect.sync(millis),
+    currentTimeNanosUnsafe: nanos,
+    currentTimeNanos: Effect.sync(nanos),
+    monotonicTimeNanosUnsafe: nanos,
+    monotonicTimeNanos: Effect.sync(nanos),
+    sleep: (duration) =>
+      Effect.callback<void>((resume) => {
+        const timer = {
+          end: now + Duration.toMillis(duration),
+          wake: () => {
+            timers.delete(timer);
+            resume(Effect.void);
+          },
+        };
+        timers.add(timer);
+        return Effect.sync(() => timers.delete(timer));
+      }),
+  };
+  return {
+    clock,
+    waiting: () => timers.size > 0,
+    asleep: (minutes: number) => moveTo(now + minutes * 60_000),
+    awake: async (minutes: number) => {
+      const end = now + minutes * 60_000;
+      for (;;) {
+        const next = Math.min(...[...timers].map((timer) => timer.end));
+        if (next > end) break;
+        await moveTo(next);
+      }
+      await moveTo(end);
+    },
+  };
+}
+
 async function harness() {
   const directory = await mkdtemp(join(tmpdir(), "cake-worktree-commands-"));
   directories.push(directory);
@@ -31,12 +81,17 @@ async function harness() {
     makeWorktreeCommandsLive(logs).pipe(Layer.provide(BootstrapLive)),
   );
   runtimes.push(runtime);
-  const run = (request: Omit<WorktreeCommandRequest, "workingDirectory" | "logName">) =>
-    runtime.runPromise(
-      Effect.flatMap(WorktreeCommands, (commands) =>
-        commands.run({ workingDirectory: directory, logName: "fix-abc123", ...request }),
-      ).pipe(Effect.result),
+  const run = (
+    request: Omit<WorktreeCommandRequest, "workingDirectory" | "logName">,
+    clock?: Clock.Clock,
+  ) => {
+    const command = Effect.flatMap(WorktreeCommands, (commands) =>
+      commands.run({ workingDirectory: directory, logName: "fix-abc123", ...request }),
+    ).pipe(Effect.result);
+    return runtime.runPromise(
+      clock ? command.pipe(Effect.provideService(Clock.Clock, clock)) : command,
     );
+  };
   return { directory, logPath: join(logs, "fix-abc123.log"), run };
 }
 
@@ -96,6 +151,47 @@ describe("WorktreeCommands", { timeout: 20_000 }, () => {
         expect.objectContaining({ code: "ESRCH" }),
       );
     });
+  });
+
+  it("doesn't count the time that the computer sleeps toward the timeout", async () => {
+    const { run, directory } = await harness();
+    const time = controlledClock();
+    const running = run(
+      {
+        label: "check",
+        script: "while [ ! -e finish ]; do sleep 0.05; done",
+        timeout: "60 minutes",
+      },
+      time.clock,
+    );
+    await vi.waitFor(() => expect(time.waiting()).toBe(true));
+    await time.awake(5);
+    await time.asleep(54);
+    await time.awake(1);
+    await time.asleep(600);
+    await time.awake(50);
+    await writeFile(join(directory, "finish"), "");
+    expect(await running).toMatchObject({ _tag: "Success" });
+  });
+
+  it("stops a command that hangs at the timeout, counted in time awake", async () => {
+    const { run } = await harness();
+    const time = controlledClock();
+    let ended = false;
+    const running = run(
+      { label: "check", script: "sleep 600", timeout: "60 minutes" },
+      time.clock,
+    ).finally(() => {
+      ended = true;
+    });
+    await vi.waitFor(() => expect(time.waiting()).toBe(true));
+    await time.awake(30);
+    await time.asleep(54);
+    await time.awake(29);
+    expect(time.waiting()).toBe(true);
+    expect(ended).toBe(false);
+    await time.awake(1);
+    expect(await running).toMatchObject({ _tag: "Failure", failure: { reason: "timeout" } });
   });
 
   it.each([
