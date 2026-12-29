@@ -7,6 +7,7 @@ import { expect, test, type ElectronApplication, type Locator, type Page } from 
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
 
 import { asked, seedPermanentChat } from "../helpers/permanentChat";
+import { openArtifactLink } from "./main-harness";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 const artifactId = "editable-excalidraw";
@@ -210,12 +211,8 @@ const chatCopy = (page: Page) =>
     .locator(`[data-slot="artifact-disclosure"] [data-artifact-id="${artifactId}"] iframe`)
     .first();
 
-async function openPaneCopy(page: Page) {
-  await page.getByRole("button", { name: /^\d+ artifacts$/ }).click();
-  await page
-    .getByRole("dialog", { name: "Artifacts", exact: true })
-    .getByRole("button", { name: /Captured widget fixture/ })
-    .click();
+async function openPaneCopy(page: Page, application: ElectronApplication) {
+  await openArtifactLink(application, artifactId);
   return page
     .getByRole("complementary", { name: "Captured widget fixture", exact: true })
     .locator("iframe")
@@ -289,7 +286,7 @@ test("installed Excalidraw edits shared live state and reopens retained output w
     });
 
     const openArtifact = async () => {
-      await openPaneCopy(page);
+      await openPaneCopy(page, cake.running());
       await page
         .getByRole("complementary", { name: "Captured widget fixture", exact: true })
         .getByRole("button", { name: "View Captured widget fixture fullscreen" })
@@ -797,7 +794,7 @@ test("open copies and an agent draw together without losing anything or sharing 
       path: join(repositoryRoot, ".visual-captures", "excalidraw-chat.png"),
     });
 
-    const pane = drawingCopy(page, await openPaneCopy(page));
+    const pane = drawingCopy(page, await openPaneCopy(page, cake.running()));
     await expect(pane.canvas).toBeVisible();
     await expect.poll(async () => (await pane.shows()).elements.length).toBe(9);
 
@@ -1031,7 +1028,7 @@ test("open copies drop shapes that were erased long ago and keep recently erased
     });
     const chat = drawingCopy(page, chatCopy(page));
     await expect(chat.canvas).toBeVisible();
-    const pane = drawingCopy(page, await openPaneCopy(page));
+    const pane = drawingCopy(page, await openPaneCopy(page, cake.running()));
     await expect(pane.canvas).toBeVisible();
     for (const copy of [chat, pane])
       await expect.poll(async () => (await copy.shows()).elements.length).toBe(4);
@@ -1130,7 +1127,7 @@ test("a shape that was erased long ago can come back while another copy is open"
     });
     const chat = drawingCopy(page, chatCopy(page));
     await expect(chat.canvas).toBeVisible();
-    const pane = drawingCopy(page, await openPaneCopy(page));
+    const pane = drawingCopy(page, await openPaneCopy(page, cake.running()));
     await expect(pane.canvas).toBeVisible();
     for (const copy of [chat, pane])
       await expect.poll(async () => (await copy.shows()).elements.length).toBe(4);
@@ -1241,7 +1238,7 @@ test("a drawing in its own window takes a pen and stays in step with the chat", 
     const chat = drawingCopy(page, chatCopy(page));
     await expect(chat.canvas).toBeVisible();
 
-    await openPaneCopy(page);
+    await openPaneCopy(page, cake.running());
     const panel = page.getByRole("complementary", {
       name: "Captured widget fixture",
       exact: true,

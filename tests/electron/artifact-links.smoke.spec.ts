@@ -6,6 +6,7 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { findVisualCaptureScenario, seedArtifact } from "../../scripts/visual-capture/scenarios";
 import { compileFixtureInlineWidget } from "./fixtures/inline-widget";
+import { openArtifactLink } from "./main-harness";
 import { WidgetBrowserOutputs } from "../../src/services/widgets/WidgetBrowserOutputs";
 import { makeWidgetBrowserOutputsLive } from "../../src/services/widgets/WidgetBrowserOutputsLive";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
@@ -113,11 +114,7 @@ export default function Links() {
         });
       });
       await scenario.prepare(page, "default");
-      await page.getByRole("button", { name: "1 artifacts", exact: true }).click();
-      await page
-        .getByRole("dialog", { name: "Artifacts", exact: true })
-        .getByRole("button", { name: /Artifact links/ })
-        .click();
+      await openArtifactLink(app, "artifact-links");
       const pane = page.getByRole("complementary", { name: "Artifact links", exact: true });
       const iframe = pane.locator("iframe");
       const frame = iframe.contentFrame();

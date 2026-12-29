@@ -143,9 +143,7 @@ readline.createInterface({input:process.stdin}).on('line', line => {
         timeout: 20_000,
       });
 
-      for (const name of [/^\d+ artifacts$/, "Browse context"]) {
-        await expect(main.getByRole("button", { name, exact: true })).toBeVisible();
-      }
+      await expect(main.getByRole("button", { name: "Browse context", exact: true })).toBeVisible();
 
       // Replace only audio hardware; keep the real focus, dictation Store and recognizer path.
       await app.context().addInitScript(() => {
