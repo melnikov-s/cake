@@ -628,6 +628,36 @@ it("shows steps that run beside each other, each with its own time, output and r
   expect(problems.getByRole("button", { name: "Hide log of pnpm lint" })).toBeTruthy();
 });
 
+it("shows merged sessions that Cake still closes apart from the queue and its next batch", async () => {
+  using fixture = setup();
+  fixture.show({ sessions: [], closing: ["first", "second"] });
+  fixture.showBatches(
+    record({
+      endedAt: Date.now(),
+      sessions: (["first", "second"] as const).map((sessionId) => ({
+        sessionId,
+        projectPath: cake,
+        title: sessionId,
+        commit: commits[sessionId],
+        outcome: "merged",
+      })),
+    }),
+  );
+  await fixture.open();
+  expect(headline()).toBe("Closing 2 merged sessions");
+  expect(rowText()).toContain("Closing 2");
+  expect(part("Merged").getAllByRole("listitem")).toHaveLength(2);
+  expect(part("Next batch").getByText("Sessions join when they finish.")).toBeTruthy();
+  expect(part("History").getByRole("button", { name: /Merged 2 sessions/ })).toBeTruthy();
+
+  fixture.show({ sessions: batch("third"), activity: "checking", closing: ["second"] });
+  expect(headline()).toBe("Checking 1 session");
+  expect(part("Merged").getAllByRole("listitem")).toHaveLength(1);
+  fixture.show();
+  expect(headline()).toBe("Nothing is waiting");
+  expect(view().queryByRole("region", { name: "Merged" })).toBeNull();
+});
+
 it("says that the queue stopped, what failed, who repairs it, and starts again", async () => {
   using fixture = setup();
   const problem = {

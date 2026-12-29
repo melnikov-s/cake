@@ -991,8 +991,13 @@ Every pass asks it again and nothing stores the answer, so a changed setting and
 code of their own.
 
 `mergeQueue.runPass` starts at most one worker per repository identity in the landing coordinator's
-fibers. A worker does one thing: it clears what an earlier app run left, goes on with its batch,
-resolves merged sessions, or runs a batch. A batch recomputes its line of branches in every round from what is still eligible and
+fibers. A worker does one thing: it clears what an earlier app run left, goes on with its batch, or
+runs a new one. Merged sessions close in a fiber of their own (`closeMerged`), so that no batch waits
+while worktrees are deleted. What has merged is only in the landing receipts, which `publishBatch`
+saves for the whole batch at once. `standingOf` answers `merged` for such work, so no batch takes it
+again. `tellMerged` records it in the history and announces it, once: the batch does that right after
+the merge, and every pass before it closes a session, also the first one after a restart. A batch
+recomputes its line of branches in every round from what is still eligible and
 where the target is. A running check ends only when a session that it includes leaves, or when the
 agent of the batch ends. Replays are remembered within a batch, and so is each step that passed, for
 the exact commit it ran on. [`mergeBatchChecks`](../../src/domain/worktrees/mergeBatchChecks.ts) owns

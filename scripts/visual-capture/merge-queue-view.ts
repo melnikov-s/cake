@@ -9,6 +9,7 @@ const headlines: Record<string, string | RegExp> = {
   parallel: "Checking 2 sessions",
   repairing: "An agent is repairing the batch of 2 sessions",
   repaired: "Nothing is waiting",
+  closing: /^Next batch starts in/,
   stopped: "Stopped",
   slept: "Stopped",
   empty: "Nothing is waiting",

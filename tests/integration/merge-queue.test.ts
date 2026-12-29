@@ -33,10 +33,11 @@ import {
   type ProjectSettings,
 } from "../../src/contracts/application/application-data";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
-import type {
-  AutoMergeRequest,
-  MergeBatchStart,
-  MergeQueue,
+import {
+  withdrawnByResolution,
+  type AutoMergeRequest,
+  type MergeBatchStart,
+  type MergeQueue,
 } from "../../src/contracts/worktrees/auto-merge";
 import {
   ManagedMergeQueue,
@@ -197,6 +198,8 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
   };
   const families = familyStorageHarness();
   const prompts: Array<{ readonly sessionId: string; readonly text: string }> = [];
+  /** Sessions whose merge the user was told of. */
+  const announced: string[] = [];
   /** Acts at an exact moment of the queue's work: just before or after one of its Git commands. */
   const during: {
     before?: GitMoment;
@@ -204,6 +207,8 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
     saving?: () => Promise<void>;
     /** What a session does with a prompt before its turn ends. */
     prompted?: (sessionId: string) => Promise<void>;
+    /** Before a session is resolved. A text says why it cannot be. */
+    closing?: (sessionId: string) => Promise<string | void>;
   } = {};
   const runGit: GitRunner = async (cwd, args) => {
     await during.before?.(cwd, args);
@@ -281,8 +286,13 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
             executingTurnIds: () => Effect.succeed(executing),
             activeWorkingDirectories: () => Effect.sync(() => [...busy]),
           }),
-          fakeClientEvents(),
-          fakeRendererRequestCoordinator(),
+          fakeClientEvents({
+            sendTo: (_connectionId, event) => {
+              if (event.type === "auto-merge-landed") announced.push(event.sessionId);
+              return true;
+            },
+          }),
+          fakeRendererRequestCoordinator({ connectionForSession: () => Effect.succeed(1) }),
           fakeProjectAccess({ isAllowed: () => Effect.succeed(true) }),
           Layer.succeed(ProjectSessionConfiguration, {
             agentDirectory: at("agent"),
@@ -360,23 +370,28 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
             stopSession: (sessionId) => Effect.sync(() => void agent.stopped.push(sessionId)),
           }),
           Layer.succeed(WorktreeLandingCompletion, {
-            resolveWorkingDirectory: (workingDirectory) =>
-              worktrees.cleanupResolved(workingDirectory, { lifecycle: {} }).pipe(
-                (cleanup) =>
-                  agentIn(workingDirectory) !== undefined
-                    ? // It is resolved also if its folder has to stay.
-                      Effect.sync(() =>
-                        closed.set(agentIn(workingDirectory) ?? "", "resolved"),
-                      ).pipe(Effect.andThen(Effect.ignore(cleanup)))
-                    : Effect.orDie(cleanup),
-                Effect.as({
+            resolveWorkingDirectory: Effect.fn("resolveWorkingDirectory")(
+              function* (workingDirectory) {
+                const agentId = agentIn(workingDirectory);
+                const sessionId = agentId ?? owners.get(workingDirectory) ?? "";
+                const message = agentId
+                  ? undefined
+                  : yield* Effect.promise(async () => during.closing?.(sessionId));
+                const cleanup = worktrees.cleanupResolved(workingDirectory, { lifecycle: {} });
+                if (agentId) {
+                  closed.set(agentId, "resolved");
+                  // It is resolved also if its folder has to stay.
+                  yield* Effect.ignore(cleanup);
+                } else if (!message) yield* Effect.orDie(cleanup);
+                return {
                   projectPath: root,
                   workingDirectory,
-                  resolvedSessionIds: [owners.get(workingDirectory) ?? ""],
-                  failures: [],
+                  resolvedSessionIds: message ? [] : [sessionId],
+                  failures: message ? [{ sessionIds: [sessionId], message }] : [],
                   cleanupFailures: [],
-                }),
-              ),
+                };
+              },
+            ),
           }),
         );
         return yield* Effect.gen(function* () {
@@ -633,6 +648,7 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
     at,
     start,
     prompts,
+    announced,
     storage,
     projects,
     during,
@@ -1105,7 +1121,7 @@ it("finishes the running batch when batches wait for the user from now on, and s
       yield* cake.join("beta", { "beta.txt": "beta\n" });
       rmSync(project.at("hold"));
       const queue = yield* cake.until(
-        (item) => item?.sessions.length === 1 && item.activity === undefined,
+        (item) => item?.sessions.length === 1 && !item.activity && !item.closing,
       );
       // The user wants it this way, so the queue reports no problem and no start.
       expect(queue).toEqual({
@@ -1209,7 +1225,7 @@ it("lets the batches of one project of a repository wait for the user, and not t
       yield* cake.join("beta", { "beta.txt": "beta\n" }, { project: api });
       yield* setEnabled(web, false);
       const queue = yield* cake.until(
-        (item) => item?.sessions.length === 1 && item.activity === undefined,
+        (item) => item?.sessions.length === 1 && !item.activity && !item.closing,
       );
       expect(project.subjects()).toEqual(["Work of beta", "Base"]);
       expect(queue).toEqual({
@@ -1762,6 +1778,7 @@ it.each(["a merge", "an interrupted merge"])(
         );
       }),
     );
+    expect(project.announced).toEqual(["alpha"]);
     expect(project.during.after).toBeUndefined();
     expect(git(project.root, "rev-parse", "other")).toBe(base);
     expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
@@ -3501,8 +3518,8 @@ it("checks and merges only the sessions that the user selected, and remembers th
         `now declares ${gamma.commit}`,
       );
       yield* cake.user.start(beta, gamma);
-      const queue = yield* cake.until(
-        (item) => item?.sessions.length === 1 && item.activity === undefined,
+      const queue = yield* cake.until(() =>
+        cake.batches.pipe(Effect.map(([batch]) => batch?.endedAt !== undefined)),
       );
       expect(queue?.sessions).toEqual([{ sessionId: "alpha", inBatch: false }]);
       expect(yield* cake.batches).toMatchObject([
@@ -3527,6 +3544,140 @@ it("checks and merges only the sessions that the user selected, and remembers th
   expect(project.checks()).toEqual([git(project.root, "rev-parse", "main")]);
   expect(project.subjects()).toEqual(["Work of gamma", "Work of beta", "Base"]);
 }, 60_000);
+
+const merged = (...sessionIds: string[]) => ({
+  sessions: sessionIds.map((sessionId) => ({
+    sessionId,
+    outcome: "merged",
+    landedCommit: expect.any(String),
+  })),
+});
+
+it("shows a whole batch as merged before it closes a session, and runs the next one meanwhile", async () => {
+  const project = setup();
+  const closing = gate();
+  const closed: string[] = [];
+  let recorded: unknown;
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const act = yield* actDuring;
+      project.during.closing = async (sessionId) => {
+        closed.push(sessionId);
+        if (sessionId !== "alpha") return;
+        recorded = await act(cake.batches);
+        await closing.wait();
+      };
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.join("beta", { "beta.txt": "beta\n" });
+      const seen: Array<MergeQueue | undefined> = [];
+      const queue = yield* cake.until((item) => {
+        seen.push(item);
+        return closed.length > 0 && item?.activity === undefined;
+      });
+      expect(recorded).toMatchObject([merged("alpha", "beta")]);
+      expect(queue).toMatchObject({ sessions: [], closing: ["alpha", "beta"] });
+      // No look at the queue ever saw a part of the batch merged.
+      expect(new Set(seen.map((item) => item?.closing?.length ?? 0))).toEqual(new Set([0, 2]));
+
+      yield* cake.join("gamma", { "gamma.txt": "gamma\n" });
+      const next = yield* cake.until((item) => item?.closing?.length === 3);
+      expect(next?.closing).toEqual(["alpha", "beta", "gamma"]);
+      yield* cake.until(() =>
+        cake.batches.pipe(Effect.map(([batch]) => batch?.endedAt !== undefined)),
+      );
+      expect(yield* cake.batches).toMatchObject([merged("gamma"), merged("alpha", "beta")]);
+      expect(closed).toEqual(["alpha"]);
+      expect(yield* cake.request("alpha")).toMatchObject({ state: "ready" });
+
+      closing.open();
+      yield* cake.until(settled);
+      for (const sessionId of ["alpha", "beta", "gamma"])
+        expect(isLanded(yield* cake.request(sessionId))).toBe(true);
+    }),
+  );
+  expect(closed).toEqual(["alpha", "beta", "gamma"]);
+  expect(project.announced).toEqual(["alpha", "beta", "gamma"]);
+  expect(project.checks()).toHaveLength(2);
+  expect(project.subjects()).toEqual(["Work of gamma", "Work of beta", "Work of alpha", "Base"]);
+}, 60_000);
+
+it.each(["before the first session closed", "while it deleted the first worktree"])(
+  "closes the rest of a merged batch once after Cake quit %s",
+  async (moment) => {
+    const project = setup();
+    const resolvedFirst = moment === "while it deleted the first worktree";
+    const quitting = gate();
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        const act = yield* actDuring;
+        const alpha = yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+        yield* cake.join("beta", { "beta.txt": "beta\n" });
+        let reached = false;
+        project.during.closing = async () => {
+          if (resolvedFirst)
+            await act(cake.storage.invalidateAutoMerge(alpha, undefined, withdrawnByResolution));
+          reached = true;
+          await quitting.wait();
+        };
+        yield* cake.until(() => reached);
+        expect(yield* cake.batches).toMatchObject([merged("alpha", "beta")]);
+      }),
+    );
+    const closed: string[] = [];
+    project.during.closing = async (sessionId) => void closed.push(sessionId);
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        yield* cake.until(() =>
+          Effect.all([cake.request("alpha"), cake.request("beta")]).pipe(
+            Effect.map((requests) => requests.every((request) => request?.outcome !== undefined)),
+          ),
+        );
+        for (const sessionId of ["alpha", "beta"])
+          expect(yield* cake.request(sessionId)).toMatchObject({
+            state: "landed",
+            outcome: { merged: true, resolutionSucceeded: true },
+          });
+        yield* cake.pass;
+        expect(yield* cake.batches).toMatchObject([merged("alpha", "beta")]);
+      }),
+    );
+    expect(closed).toEqual(resolvedFirst ? ["beta"] : ["alpha", "beta"]);
+    expect(project.announced).toEqual(["alpha", "beta"]);
+    expect(project.checks()).toHaveLength(1);
+    expect(project.subjects()).toEqual(["Work of beta", "Work of alpha", "Base"]);
+  },
+  60_000,
+);
+
+it.each(["cannot be resolved", "fails unexpectedly once"])(
+  "closes the rest of a merged batch when its first session %s",
+  async (what) => {
+    const project = setup();
+    const refused = what === "cannot be resolved";
+    const closed: string[] = [];
+    project.during.closing = async (sessionId) => {
+      closed.push(sessionId);
+      if (sessionId !== "alpha" || closed.length > 1) return undefined;
+      if (refused) return "A program still runs";
+      throw new Error("The disk is gone");
+    };
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+        yield* cake.join("beta", { "beta.txt": "beta\n" });
+        yield* cake.until(settled);
+        expect(yield* cake.request("beta")).toMatchObject({ state: "landed" });
+        expect(yield* cake.request("alpha")).toMatchObject({
+          state: refused ? "failed" : "landed",
+          outcome: { merged: true, resolutionSucceeded: !refused },
+        });
+        expect(yield* cake.batches).toMatchObject([merged("alpha", "beta")]);
+      }),
+    );
+    expect(closed).toEqual(refused ? ["alpha", "beta"] : ["alpha", "beta", "alpha"]);
+  },
+  60_000,
+);
 
 it("runs what the user selects during a batch as the next one, with the time of the last as estimate", async () => {
   const project = setup();
@@ -3567,7 +3718,7 @@ it("keeps held work out of batches, also a running one and after a restart, unti
       yield* cake.until(() => project.checks().length === 2);
       rmSync(project.at("hold"));
       const queue = yield* cake.until(
-        (item) => item?.sessions.length === 1 && item.activity === undefined,
+        (item) => item?.sessions.length === 1 && !item.activity && !item.closing,
       );
       // Someone holds it on purpose, so that is no problem of the queue.
       expect(queue).toEqual({
@@ -3610,7 +3761,7 @@ it("keeps work that Project Chat holds in its place, also after a restart, until
       yield* cake.until(() => project.checks().length === 2);
       rmSync(project.at("hold"));
       const queue = yield* cake.until(
-        (item) => item?.sessions.length === 1 && item.activity === undefined,
+        (item) => item?.sessions.length === 1 && !item.activity && !item.closing,
       );
       expect(queue).toEqual({
         projectPaths: [project.root],

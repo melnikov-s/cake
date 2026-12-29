@@ -217,17 +217,47 @@ export const leave = (
     ),
   );
 
-/** Corrects the last batch with this work: it did merge. */
-export const settleLate = Effect.fn("MergeBatchHistory.settleLate")(function* (
-  sessionId: string,
-  commit: string,
+/**
+ * All of this work is in the target now. One save, and it corrects batches that ended before.
+ * Returns the sessions whose merge was not on record yet.
+ */
+export const recordMerged = Effect.fn("MergeBatchHistory.recordMerged")(function* (
+  merged: ReadonlyArray<{
+    readonly sessionId: string;
+    readonly commit: string;
+    readonly landedCommit: string | undefined;
+  }>,
 ) {
-  const isIt = (session: Session) => session.sessionId === sessionId && session.commit === commit;
-  const batch = (yield* SubscriptionRef.get((yield* MergeQueueStorage).state)).batches.find(
-    ({ sessions }) => sessions.some(isIt),
-  );
-  if (batch?.endedAt !== undefined && batch.sessions.find(isIt)?.outcome !== "merged")
-    yield* settle(batch.id, sessionId, { outcome: "merged" });
+  let recorded: string[] = [];
+  const mark = (batches: ReadonlyArray<MergeBatchRecord>) => {
+    recorded = [];
+    return merged.reduce((current, { sessionId, commit, landedCommit }) => {
+      const isIt = (session: Session) =>
+        session.sessionId === sessionId && session.commit === commit;
+      const last = current.find(({ sessions }) => sessions.some(isIt));
+      if (!last || last.sessions.find(isIt)?.outcome === "merged") return current;
+      recorded.push(sessionId);
+      return current.map((batch) =>
+        batch === last
+          ? {
+              ...batch,
+              sessions: batch.sessions.map((session) =>
+                isIt(session)
+                  ? {
+                      ...session,
+                      outcome: "merged" as const,
+                      ...(landedCommit ? { landedCommit } : null),
+                    }
+                  : session,
+              ),
+            }
+          : batch,
+      );
+    }, batches);
+  };
+  const { batches } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
+  if (mark(batches) !== batches) yield* save(mark);
+  return recorded;
 });
 
 const batchOf = Effect.fn("MergeBatchHistory.batchOf")(function* (batchId: string) {

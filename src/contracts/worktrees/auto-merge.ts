@@ -95,6 +95,9 @@ export const AutoMergeRequest = Schema.Struct({
 });
 export interface AutoMergeRequest extends Schema.Schema.Type<typeof AutoMergeRequest> {}
 
+/** The message of a declaration that ended because its session was resolved. */
+export const withdrawnByResolution = "Session resolved";
+
 /** One repository's merge queue, as its projects show it. */
 /**
  * When batches of a project's merge queue start. It is the project's Auto-merge preference: with a
@@ -119,6 +122,8 @@ export const MergeQueue = Schema.Struct({
       chosen: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
+  /** Sessions that have merged and are not closed yet. They are not among `sessions` any more. */
+  closing: Schema.optionalKey(Schema.Array(Schema.String)),
   /** When the next batch may start, in epoch milliseconds. */
   startsAt: Schema.optionalKey(Schema.Number),
   /** It starts before that once so many sessions wait. */

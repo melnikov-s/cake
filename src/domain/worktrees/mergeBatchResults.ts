@@ -67,7 +67,8 @@ export const resultOf = Effect.fn("MergeQueue.resultOf")(function* (
             ...session,
             outcome: "merged" as const,
             ...(landedCommit ? { landedCommit } : null),
-            ...(request.message ? { detail: request.message } : null),
+            // Until its session has closed, the message is still the one from the queue.
+            ...(request.outcome && request.message ? { detail: request.message } : null),
           };
         }
         const finding = findings?.get(operationIdOf(request));

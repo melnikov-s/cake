@@ -77,6 +77,7 @@ import {
   finish,
   operationIdOf,
   receiptIn,
+  recordMerge,
   settleMerged,
 } from "./autoMergeSettlement";
 import { workIn } from "./workingDirectoryWork";
@@ -136,6 +137,12 @@ type Standing =
     }
   /** Leaves the queue to merge by itself, and no batch takes it. */
   | { readonly status: "direct"; readonly reason: string }
+  /** The target has it. Only its session is still open. */
+  | {
+      readonly status: "merged";
+      readonly reason: string;
+      readonly landedCommit: string | undefined;
+    }
   | { readonly status: "gone"; readonly reason: string };
 
 /** Whether this work merges without the queue: Project Chat chose that, the project allows it, and
@@ -174,6 +181,12 @@ export const standingOf = Effect.fn("MergeQueue.standingOf")(function* (
   const record = (yield* (yield* ManagedWorktrees).records()).find(
     (item) => item.worktreePath === request.workspacePath,
   );
+  if (receiptIn(record, request))
+    return {
+      status: "merged",
+      reason: "Already merged",
+      landedCommit: record?.landedTargetCommit,
+    };
   if (
     !project ||
     record?.projectPath !== project.path ||
@@ -1269,18 +1282,12 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
       if (published.outcome === "unconfirmed") return undefined;
       yield* running("merging");
       if (published.outcome === "landed") {
-        // The target passed the check together with this work, so no repair of it goes on.
-        yield* endRepairs(repository);
         lastFailures = undefined;
         hasMerged = true;
-        for (const { member, tip } of line) {
-          yield* history.settle(batchId, member.request.sessionId, {
-            outcome: "merged",
-            landedCommit: tip,
-          });
-          yield* settleMerged(member.request);
-          yield* announceMerged(member.request, member.projectPath);
-        }
+        yield* tellMerged(
+          repository,
+          line.map(({ member: { request }, tip }) => ({ request, landedCommit: tip })),
+        );
         plan = undefined;
         earlierRepairs = [];
         if (managerRepair) return undefined;
@@ -1308,6 +1315,34 @@ const endRepairs = Effect.fn("MergeQueue.endRepairs")(function* (repository: str
         repairs: document.repairs.filter((item) => !over.includes(item)),
       }))
       .pipe(Effect.ignore({ log: "Warn" }));
+});
+
+interface MergedWork {
+  readonly request: AutoMergeRequest;
+  readonly landedCommit: string | undefined;
+}
+/** Records and announces all of these merges at once, those that nobody recorded before. */
+const tellMerged = Effect.fn("MergeQueue.tellMerged")(function* (
+  repository: string,
+  merged: ReadonlyArray<MergedWork>,
+) {
+  const recorded = new Set(
+    yield* history.recordMerged(
+      merged.map(({ request: { sessionId, commit }, landedCommit }) => ({
+        sessionId,
+        commit,
+        landedCommit,
+      })),
+    ),
+  );
+  if (!recorded.size) return;
+  // The target passed the check together with this work, so no repair of it goes on.
+  yield* endRepairs(repository);
+  for (const { request } of merged) {
+    if (!recorded.has(request.sessionId)) continue;
+    yield* recordMerge(request);
+    yield* announceMerged(request, request.projectPath ?? request.workspacePath);
+  }
 });
 
 const discardCheckout = Effect.fn("MergeQueue.discardCheckout")(function* (
@@ -1346,14 +1381,30 @@ const discardCheckouts = Effect.fn("MergeQueue.discardCheckouts")(function* (rep
 });
 
 const workerKey = (repository: string) => `merge-queue:${repository}`;
-/** Whether the queue is at work in this declaration's repository, and may be settling it. */
-export const isWorkingOn = Effect.fn("MergeQueue.isWorkingOn")(function* (
-  request: AutoMergeRequest,
-) {
+const closingKey = (repository: string) => `merge-closing:${repository}`;
+/** Whether the queue closes merged sessions of this declaration's repository, maybe this one. */
+export const isClosing = Effect.fn("MergeQueue.isClosing")(function* (request: AutoMergeRequest) {
   return yield* FiberMap.has(
     (yield* WorktreeLandingCoordinator).fibers,
-    workerKey(yield* repositoryOf(request.projectPath ?? request.workspacePath)),
+    closingKey(yield* repositoryOf(request.projectPath ?? request.workspacePath)),
   );
+});
+/** Takes seconds per session, because it deletes the worktree. So no batch waits for it. */
+const closeMerged = Effect.fn("MergeQueue.closeMerged")(function* (
+  requests: ReadonlyArray<AutoMergeRequest>,
+) {
+  for (const request of requests)
+    yield* settleMerged(request).pipe(
+      // The others still close, and the next pass tries this one again.
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.failCause(cause)
+          : Effect.logError("Merged session was not closed", {
+              sessionId: request.sessionId,
+              cause: Cause.pretty(cause),
+            }),
+      ),
+    );
 });
 const batchRecordsOf = Effect.fn("MergeQueue.batchRecordsOf")(function* (repository: string) {
   const records = (yield* (yield* ManagedWorktrees).records()).filter((item) => item.mergeBatch);
@@ -1611,21 +1662,6 @@ const resumeBatch = Effect.fn("MergeQueue.resumeBatch")(function* (
     batchId,
     checks: checks.map(({ commit, process: { pid, logPath } }) => ({ commit, pid, logPath })),
   });
-  // Recovery just finished the merge that the end of Cake interrupted.
-  const records = yield* (yield* ManagedWorktrees).records();
-  const requests = (yield* (yield* SessionFamilyStorage).state()).autoMergeRequests ?? [];
-  for (const request of requests) {
-    if (!isQueued(request) || !saved.requestIds.includes(operationIdOf(request))) continue;
-    const record = records.find((item) => item.worktreePath === request.workspacePath);
-    if (!record || !receiptIn(record, request)) continue;
-    yield* endRepairs(repository);
-    yield* history.settle(batchId, request.sessionId, {
-      outcome: "merged",
-      ...(record.landedTargetCommit ? { landedCommit: record.landedTargetCommit } : null),
-    });
-    yield* settleMerged(request);
-    yield* announceMerged(request, record.projectPath);
-  }
   const { batches } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
   const record = batches.find((batch) => batch.id === batchId);
   if (!stoppedBy && record && agentsOf(record).length) {
@@ -1840,7 +1876,7 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
     const batch = (yield* SubscriptionRef.get(coordinator.state)).mergeBatches?.get(repository);
     const active = yield* FiberMap.has(coordinator.fibers, key);
     const queued = inJoinOrder(unordered);
-    const merged: AutoMergeRequest[] = [];
+    const merged: MergedWork[] = [];
     const waiting: Member[] = [];
     let held: MergeQueueProblem | undefined;
     const shown: AutoMergeRequest[] = [];
@@ -1848,15 +1884,11 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
     const wanted: Array<{ readonly request: AutoMergeRequest; readonly standing: Standing }> = [];
     for (const request of queued) {
       const inBatch = active && batch?.running?.requestIds.has(operationIdOf(request)) === true;
-      const record = records.find((item) => item.worktreePath === request.workspacePath);
-      if (receiptIn(record, request)) {
-        merged.push(request);
-        // A merge that was confirmed only after its batch had ended.
-        yield* history.settleLate(request.sessionId, request.commit);
-        if (inBatch) shown.push(request);
+      const standing = yield* standingOf(request);
+      if (standing.status === "merged") {
+        merged.push({ request, landedCommit: standing.landedCommit });
         continue;
       }
-      const standing = yield* standingOf(request);
       if (standing.status === "gone") {
         yield* finish(request, "canceled", standing.reason, true);
         continue;
@@ -1875,6 +1907,15 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
         request,
       );
     }
+    // Before any session closes, also for a merge that was confirmed only after its batch had ended
+    // or after a restart.
+    yield* tellMerged(repository, merged);
+    if (merged.length && !(yield* FiberMap.has(coordinator.fibers, closingKey(repository))))
+      yield* FiberMap.run(
+        coordinator.fibers,
+        closingKey(repository),
+        closeMerged(merged.map(({ request }) => request)),
+      );
     const unmanaged = waiting.filter((member) => mayStartWith({ by: "timer" }, member.rules));
     const next = nextBatchStart(
       unmanaged.map(({ request, projectPath, start }) => ({
@@ -1896,21 +1937,19 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
         ? recoverLeftovers(repository)
         : saved
           ? resumeBatch(repository, saved)
-          : merged.length
-            ? Effect.forEach(merged, settleMerged, { discard: true })
-            : batch?.selected
-              ? runBatch(
-                  repository,
-                  waiting.filter(({ request }) =>
-                    batch.selected?.requestIds.has(operationIdOf(request)),
-                  ),
-                  batch.selected,
-                )
-              : waiting.length && batch?.startNow
-                ? runBatch(repository, waiting, { by: "user" })
-                : startsAt !== undefined && startsAt <= now
-                  ? runBatch(repository, unmanaged, { by: "timer" })
-                  : undefined;
+          : batch?.selected
+            ? runBatch(
+                repository,
+                waiting.filter(({ request }) =>
+                  batch.selected?.requestIds.has(operationIdOf(request)),
+                ),
+                batch.selected,
+              )
+            : waiting.length && batch?.startNow
+              ? runBatch(repository, waiting, { by: "user" })
+              : startsAt !== undefined && startsAt <= now
+                ? runBatch(repository, unmanaged, { by: "timer" })
+                : undefined;
       working = work !== undefined;
       if (work)
         yield* FiberMap.run(
@@ -2032,7 +2071,7 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
           ...stop,
         });
     }
-    if (!shown.length && !unfinished) continue;
+    if (!shown.length && !merged.length && !unfinished) continue;
     const stopped = shown.some((item) => batch?.stopped?.requestIds.has(operationIdOf(item)))
       ? batch?.stopped?.problem
       : undefined;
@@ -2040,15 +2079,25 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
       unfinished?.problem ??
       (active ? batch?.running?.blocked : stopped) ??
       (!active && !waiting.length ? held : undefined);
+    const isInBatch = (item: AutoMergeRequest) =>
+      active && batch?.running?.requestIds.has(operationIdOf(item)) === true;
+    // What is left of a batch after its last merge is only its checkout.
+    const activity = batch?.running?.activity;
+    const running =
+      active && ((activity !== "merging" && activity !== "combining") || shown.some(isInBatch))
+        ? batch?.running
+        : undefined;
     queues.push({
       projectPaths: [
         ...new Set([
-          ...shown.flatMap((item) => item.projectPath ?? []),
+          ...[...shown, ...merged.map(({ request }) => request)].flatMap(
+            (item) => item.projectPath ?? [],
+          ),
           ...(unfinished?.projectPaths ?? []),
         ]),
       ],
       sessions: shown.map((item) => {
-        const inBatch = active && batch?.running?.requestIds.has(operationIdOf(item)) === true;
+        const inBatch = isInBatch(item);
         const hold = holds.find((held) => held.sessionId === item.sessionId);
         return {
           sessionId: item.sessionId,
@@ -2062,18 +2111,19 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
             : null),
         };
       }),
+      ...(merged.length ? { closing: merged.map(({ request }) => request.sessionId) } : null),
       // Nothing starts before an unfinished merge is settled.
       ...(unfinished ? null : batch?.startNow ? Struct.omit(next, ["missingSessions"]) : next),
       ...(managers.length ? { managers } : null),
-      ...(active && batch?.running
+      ...(running
         ? {
-            activity: batch.running.activity,
-            ...(batch.running.agent ? { agentSessionId: batch.running.agent.sessionId } : null),
+            activity: running.activity,
+            ...(running.agent ? { agentSessionId: running.agent.sessionId } : null),
           }
         : null),
       ...(problem ? { problem } : null),
       ...(stopped && !active ? { stopped: batch?.stopped?.by ?? ("problem" as const) } : null),
-      ...(active && batch?.running?.stoppedBy ? { stopping: true as const } : null),
+      ...(running?.stoppedBy ? { stopping: true as const } : null),
     });
   }
   const mergeQueueWork = yield* inspectWork();

@@ -30,7 +30,7 @@ export const MergeQueueView = observer(function MergeQueueView({
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   useTranscriptScrollbar(scroller);
   // The running batch shows its own agent.
-  const { agentSessionId } = store.queue(projectPath);
+  const { agentSessionId, closing = [] } = store.queue(projectPath);
   const workers = store
     .workers(projectPath)
     .filter((worker) => worker.sessionId !== agentSessionId);
@@ -69,6 +69,15 @@ export const MergeQueueView = observer(function MergeQueueView({
             </header>
             <MergeQueueProblems projectPath={projectPath} />
             <MergeQueueRunningBatch projectPath={projectPath} />
+            {closing.length > 0 && (
+              <MergeQueueSection title="Merged" detail="Closing sessions">
+                <ul>
+                  {closing.map((sessionId) => (
+                    <MergeQueueSession key={sessionId} sessionId={sessionId} />
+                  ))}
+                </ul>
+              </MergeQueueSection>
+            )}
             <MergeQueueNextBatch projectPath={projectPath} />
             {workers.length > 0 && (
               <MergeQueueSection title="Working for the queue">

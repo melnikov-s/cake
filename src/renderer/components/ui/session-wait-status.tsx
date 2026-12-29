@@ -23,13 +23,15 @@ export function SessionWaitStatus({
   const queued = wait.for === "merge-queue" ? wait : undefined;
   const left = useTimeLeft(queued?.startsAt);
   const label = sessionWaitLabel(wait);
-  const progress = queued?.activity
-    ? mergeQueueActivityLabels[queued.activity].toLowerCase()
-    : left === ""
-      ? "starting"
-      : queued?.missingSessions === undefined
-        ? left
-        : `needs ${queued.missingSessions} more`;
+  const progress = queued?.merged
+    ? "closing"
+    : queued?.activity
+      ? mergeQueueActivityLabels[queued.activity].toLowerCase()
+      : left === ""
+        ? "starting"
+        : queued?.missingSessions === undefined
+          ? left
+          : `needs ${queued.missingSessions} more`;
   const fullProgress =
     queued?.missingSessions !== undefined && !queued.activity
       ? missingSessionsLabel(queued.missingSessions).toLowerCase()
@@ -56,12 +58,12 @@ export function SessionWaitStatus({
  * runs. With reduced motion it stands still, and its gap still tells it from work that waits.
  */
 export function MergeQueueIndicator({ wait }: { wait: MergeQueueWait }) {
-  const { activity, stopped } = wait;
+  const { activity, merged, stopped } = wait;
   const label = stopped
     ? "In merge queue"
     : activity
       ? `${sessionWaitLabel(wait)} · ${mergeQueueActivityLabels[activity].toLowerCase()}`
-      : sessionWaitLabel(wait);
+      : `${sessionWaitLabel(wait)}${merged ? " · closing" : ""}`;
   return (
     <span
       role="img"

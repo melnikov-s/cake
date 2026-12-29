@@ -80,6 +80,7 @@ export function mergeQueueState(
   const held = queue.sessions.length - inBatch - waiting;
   const problem = mergeQueueProblem(queue);
   const heldFacts = held ? [`${held} held`] : [];
+  const closing = queue.closing?.length ?? 0;
   const facts = [...(waiting ? [`${countOf(waiting, "session")} waiting`] : []), ...heldFacts];
   const withHeld = (text: string) => [text, ...heldFacts].join(" · ");
   if (queue.stopping) return { title: "Stopping the batch", short: "Stopping", facts };
@@ -108,7 +109,14 @@ export function mergeQueueState(
     };
   }
   if (!waiting) {
-    if (!held) return { title: "Nothing is waiting", short: "", facts };
+    if (!held)
+      return closing
+        ? {
+            title: `Closing ${countOf(closing, "merged session")}`,
+            short: `Closing ${closing}`,
+            facts,
+          }
+        : { title: "Nothing is waiting", short: "", facts };
     const why = holdReasonsLabel(holdReasons) ?? "Waits for release";
     return {
       title: `${countOf(held, "session")} held`,

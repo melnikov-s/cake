@@ -159,8 +159,10 @@ export class MergeQueueStore extends Store<{
 
   /** Whether a session is on its way through the queue, or works for it. */
   concerns(projectPath: string, sessionId: string) {
+    const { sessions, closing } = this.queue(projectPath);
     return (
-      this.queue(projectPath).sessions.some((session) => session.sessionId === sessionId) ||
+      sessions.some((session) => session.sessionId === sessionId) ||
+      closing?.includes(sessionId) ||
       this.workers(projectPath).some((worker) => worker.sessionId === sessionId)
     );
   }

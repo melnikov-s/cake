@@ -1,5 +1,9 @@
 import { Effect, SubscriptionRef } from "effect";
-import type { AutoMergeOutcome, AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
+import {
+  withdrawnByResolution,
+  type AutoMergeOutcome,
+  type AutoMergeRequest,
+} from "../../contracts/worktrees/auto-merge";
 import { hasLanded, type WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
 import type { WorktreeLandingOperation } from "../../contracts/worktrees/worktree-landing-data";
 import { ClientEvents } from "../../services/clients/ClientEvents";
@@ -117,15 +121,12 @@ export const finish = Effect.fn("AutoMerge.finish")(function* (
   }
 });
 
-/**
- * Ends a request whose merge is on record: resolves its session if that is still open. False if
- * nothing merged. Never replays Git; the receipt and the resolution must belong to this attempt.
- */
-export const settleMerged = Effect.fn("AutoMerge.settleMerged")(function* (
+/** The merge as one entry of the project's activity, however often this runs. */
+export const recordMerge = Effect.fn("AutoMerge.recordMerge")(function* (
   request: AutoMergeRequest,
 ) {
   const { record, receipt, landedCommit } = yield* readReceipt(request);
-  if (!receipt) return false;
+  if (!receipt) return;
   yield* recordActivity({
     id: `merge:${receipt.operationId}`,
     kind: "merge",
@@ -134,7 +135,24 @@ export const settleMerged = Effect.fn("AutoMerge.settleMerged")(function* (
     sessionId: receipt.sessionId,
     detail: `Landed on ${record.baseBranch} · ${landedCommit.slice(0, 12)}${uncheckedNote(request, landedCommit)}`,
   });
-  if (record.state === "resolved") {
+});
+
+/**
+ * Ends a request whose merge is on record: resolves its session if that is still open. False if
+ * nothing merged. Never replays Git; the receipt and the resolution must belong to this attempt.
+ */
+export const settleMerged = Effect.fn("AutoMerge.settleMerged")(function* (
+  request: AutoMergeRequest,
+) {
+  const { record, receipt } = yield* readReceipt(request);
+  if (!receipt) return false;
+  yield* recordMerge(request);
+  // Cake can quit after it resolved the session and before it deleted the worktree.
+  const alreadyResolved =
+    request.state === "canceled" &&
+    request.message === withdrawnByResolution &&
+    !(yield* (yield* SessionFamilyStorage).state()).pendingWithdrawals?.includes(request.sessionId);
+  if (record.state === "resolved" || alreadyResolved) {
     yield* finish(request, "landed", "Auto-merged and resolved");
   } else if (
     request.state !== "canceled" &&

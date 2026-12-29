@@ -198,6 +198,7 @@ export class SessionMetadataStore extends Store<{
   mergeQueueWait(sessionId: string): MergeQueueWait | undefined {
     const operations = this.props.worktreeOperations;
     for (const queue of operations?.mergeQueues ?? []) {
+      if (queue.closing?.includes(sessionId)) return { for: "merge-queue", merged: true };
       const member = queue.sessions.find((session) => session.sessionId === sessionId);
       if (!member) continue;
       const projectPath = this.projectPath(sessionId);

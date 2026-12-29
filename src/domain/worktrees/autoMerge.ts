@@ -33,7 +33,7 @@ import {
 import { workIn } from "./workingDirectoryWork";
 import * as landings from "./worktreeLandings";
 import * as worktreeLifecycle from "./worktreeLifecycle";
-import { isWorkingOn, mergesPastQueue } from "./mergeQueue";
+import { isClosing, mergesPastQueue } from "./mergeQueue";
 import { joinsMergeQueue } from "./mergeQueuePolicy";
 
 const emptyRequests: ReadonlyArray<AutoMergeRequest> = [];
@@ -199,7 +199,7 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
       }
       // Resolving withdraws the declaration before the worktree is recorded as resolved. The queue
       // settles what it merged, so that moment is not a missing resolution.
-      if (request.queuedAt !== undefined && (yield* isWorkingOn(request))) continue;
+      if (request.queuedAt !== undefined && (yield* isClosing(request))) continue;
       if (!(yield* settleMerged(request)) && request.state === "landing")
         yield* finish(
           request,

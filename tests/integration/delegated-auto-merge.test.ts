@@ -359,6 +359,11 @@ it.each([
             active = false;
             const pass = runPass().pipe(Effect.andThen(mergeQueue.runPass()));
             yield* pass;
+            if (queued) {
+              // The batch only merges. The scheduler's next pass closes the session.
+              yield* FiberMap.awaitEmpty(coordinator.fibers);
+              yield* pass;
+            }
             // Only executing work vetoes the archive (docs/architecture/session-family-contract.md).
             const blocked = executingChild || archiveFails;
             if (!blocked) {

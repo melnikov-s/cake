@@ -26,6 +26,7 @@ import {
   setSessionUnread,
 } from "../application/application";
 import { defaultProjectWorkflow } from "../../contracts/application/application-data";
+import { withdrawnByResolution } from "../../contracts/worktrees/auto-merge";
 import type { WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
 import {
   ProjectSessionError,
@@ -431,7 +432,11 @@ const transition = Effect.fn("ProjectSessions.transitionLifecycle")(function* (
                       request.state !== "landed"
                     )
                       yield* storage
-                        .invalidateAutoMerge(request.workspacePath, request.id, "Session resolved")
+                        .invalidateAutoMerge(
+                          request.workspacePath,
+                          request.id,
+                          withdrawnByResolution,
+                        )
                         .pipe(asError(operation));
                   }
                 });

@@ -275,6 +275,10 @@ it("follows the merge queue from its countdown to the merge", () => {
     expect(view.status("worker")).toBe(`In merge queue · ${label}`);
     expect(view.tooltip("worker")).toBe(`In merge queue · ${label}`);
   }
+  view.showQueue({ sessions: [], closing: ["worker"] });
+  expect(view.status("worker")).toBe("Merged · closing");
+  expect(view.icon("worker")?.getAttribute("aria-label")).toBe("Merged · closing");
+  expect(view.icon("worker")?.hasAttribute("data-running")).toBe(false);
   // The timer in this queue is another project's: a merge manager decides for this one.
   view.showQueue({
     sessions: waiting,

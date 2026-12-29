@@ -415,6 +415,26 @@ const scenes: Record<string, Scene> = {
       ...earlier,
     ],
   },
+  closing: {
+    automatic: true,
+    queue: {
+      sessions: waiting("scroll"),
+      closing: ["passkey", "usage"],
+      startsAt: now + 21.5 * 60_000,
+    },
+    work: { workers: [rework], unfinished: ["retry"] },
+    batches: [
+      batch({
+        startedBy: "timer",
+        endedAt: now,
+        sessions: [
+          { ...inBatch("passkey"), outcome: "merged", landedCommit: commit(13) },
+          { ...inBatch("usage"), outcome: "merged", landedCommit: commit(14) },
+        ],
+      }),
+      ...earlier,
+    ],
+  },
   stopped: {
     automatic: true,
     queue: {
