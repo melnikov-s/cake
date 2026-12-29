@@ -119,6 +119,9 @@ test("captures a highlighted assistant code block from the compiled Electron app
 // Exercise the supported bundled CLI, not Playwright's direct source importer:
 // the scenario graph includes application CSS/raw imports handled by that bundler.
 test("the command line captures Project Chat navigation after restoring a Project Session before chat catalog readiness", async () => {
+  // It bundles the command and opens Cake. A command stopped by its time limit exits with 0, so
+  // the test would report a missing result.
+  test.setTimeout(100_000);
   const repository = resolve(import.meta.dirname, "../..");
   const output = test.info().outputPath("project-chat-ready.png");
   const { stdout } = await promisify(execFile)(
@@ -134,7 +137,7 @@ test("the command line captures Project Chat navigation after restoring a Projec
       output,
       "--no-build",
     ],
-    { cwd: repository, timeout: 25_000 },
+    { cwd: repository, timeout: 90_000 },
   );
 
   // The scenario must reach the real Project Chat composer, seeded transcript

@@ -32,6 +32,31 @@ When a spec does cover a chat composer, assert that the input is focused, accept
 
 Streamdown first renders a fallback code tree and then replaces it with highlighted tokens. Wait for the highlighted code DOM to settle before measuring character rectangles or dragging the mouse; otherwise a test can select stale or partial nodes.
 
+## Tests that also pass on a busy Mac
+
+The whole suite runs with four applications beside other sessions' work, so every step can take
+several times as long as alone. These patterns failed only under that load:
+
+- **Hover near an edge.** When `hover` or `click` has to retry, Playwright scrolls the target to the
+  edge of its scroll area: under the composer, or in a way that closes a tooltip. Use `pointAt` from
+  `tests/electron/fixtures/pointer.ts`, which never scrolls.
+- **A state that lasts a moment.** An assertion can pass because it ran before an update arrived.
+  Assert what stays, such as the delivered message and not the queue just before delivery.
+- **Waiting for all animations.** `animation.finished` never settles for a spinner. Leave out those
+  with infinite `iterations`.
+- **A file that a fake process reads.** `writeFile` empties the file first, so the process can read
+  half of it and crash. Write a second file and `rename` it over the first.
+- **The first answer of VS Code or of a capture command.** The default five seconds are too short.
+
+A longer wait is the last thing to try. Two failures that looked like slow steps were input that
+Cake lost: text typed into a terminal that was still opening, and a selection made during a send.
+
+To reproduce such a failure, copy the spec to four temporary files and run them together with
+`--repeat-each=5`.
+
+The specs of the resource monitors set `checkSeconds` in `CAKE_SMOKE_RESOURCE_LIMITS`, so Cake checks
+every 10 seconds and not every minute.
+
 ## Sharing one running Cake
 
 Launching Electron takes about two seconds; starting Cake again in a process that already runs takes

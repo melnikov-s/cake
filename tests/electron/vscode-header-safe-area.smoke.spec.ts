@@ -127,7 +127,9 @@ test("VS Code header clears native controls through mode, rail and narrow-window
       )
       .toBe(true);
     await expect
-      .poll(() => page.evaluate(() => document.documentElement.dataset.titleBar))
+      .poll(() => page.evaluate(() => document.documentElement.dataset.titleBar), {
+        timeout: 30_000,
+      })
       .toBe("vscode");
     const rail = page.locator('[data-slot="project-rail"]');
     await expect(rail).toHaveAttribute("data-auto-hide", "true");
