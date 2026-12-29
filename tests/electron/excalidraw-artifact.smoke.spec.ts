@@ -975,6 +975,25 @@ test("open copies and an agent draw together without losing anything or sharing 
   }
 });
 
+/** A complete native rectangle that was last changed some hours ago. */
+const shape = (id: string, x: number, hours: number, change: object) => ({
+  ...initialScene.elements[0]!,
+  angle: 0,
+  strokeStyle: "solid",
+  opacity: 100,
+  frameId: null,
+  roundness: null,
+  link: null,
+  locked: false,
+  boundElements: [],
+  id,
+  x,
+  width: 80,
+  height: 60,
+  updated: Date.now() - hours * 60 * 60 * 1_000,
+  ...change,
+});
+
 test("open copies drop shapes that were erased long ago and keep recently erased ones", async () => {
   test.setTimeout(240_000);
   const cake = await startCake();
@@ -991,23 +1010,6 @@ test("open copies drop shapes that were erased long ago and keep recently erased
     }).toPass({ timeout: 15_000 });
     return stored();
   };
-  const shape = (id: string, x: number, hours: number, change: object) => ({
-    ...initialScene.elements[0]!,
-    angle: 0,
-    strokeStyle: "solid",
-    opacity: 100,
-    frameId: null,
-    roundness: null,
-    link: null,
-    locked: false,
-    boundElements: [],
-    id,
-    x,
-    width: 80,
-    height: 60,
-    updated: Date.now() - hours * 60 * 60 * 1_000,
-    ...change,
-  });
   try {
     const page = await cake.open();
     await cake.running().evaluate(({ BrowserWindow }) => {
@@ -1088,6 +1090,111 @@ test("open copies drop shapes that were erased long ago and keep recently erased
       );
       await expect(copy.frame.getByRole("alert")).toHaveCount(0);
     }
+  } finally {
+    await cake.remove();
+  }
+});
+
+test("a shape that was erased long ago can come back while another copy is open", async () => {
+  test.setTimeout(240_000);
+  const cake = await startCake();
+  const { invoke } = cake;
+  const stored = () => invoke<State>("artifacts.state.read", stateScope);
+  const settles = async () => {
+    await expect(async () => {
+      const { version } = await stored();
+      await new Promise((resolve) => setTimeout(resolve, 1_200));
+      expect((await stored()).version).toBe(version);
+    }).toPass({ timeout: 15_000 });
+    return stored();
+  };
+  try {
+    const page = await cake.open();
+    await cake.running().evaluate(({ BrowserWindow }) => {
+      for (const window of BrowserWindow.getAllWindows()) window.setContentSize(1800, 1000);
+    });
+    await cake.packages("install", "@excalidraw/excalidraw@0.18.1");
+    const byAgent = shape("by-agent", 240, 25, { index: "a2" });
+    const byFile = shape("by-file", 360, 25, { index: "a3" });
+    await cake.publish(await controlledTemplate(), {
+      artifactState: {
+        ...initialScene,
+        savedVersion: 1,
+        elements: [
+          shape("kept", 0, 72, { index: "a0" }),
+          shape("by-undo", 120, 72, { index: "a1" }),
+          { ...byAgent, isDeleted: true },
+          { ...byFile, isDeleted: true },
+        ],
+      },
+    });
+    const chat = drawingCopy(page, chatCopy(page));
+    await expect(chat.canvas).toBeVisible();
+    const pane = drawingCopy(page, await openPaneCopy(page));
+    await expect(pane.canvas).toBeVisible();
+    for (const copy of [chat, pane])
+      await expect.poll(async () => (await copy.shows()).elements.length).toBe(4);
+
+    // The pane erases a shape 25 hours before the chat saves again.
+    const paneBody = pane.frame.locator("body");
+    await paneBody.evaluate(() => {
+      const now = Date.now;
+      Reflect.set(globalThis, "__now", now);
+      Date.now = () => now() - 25 * 60 * 60 * 1_000;
+    });
+    await pane.setAppState({ selectedElementIds: { "by-undo": true } });
+    await pane.press("Delete");
+    await expect
+      .poll(async () => (await stored()).value.elements.find(({ id }) => id === "by-undo"))
+      .toMatchObject({ isDeleted: true });
+    await expect.poll(async () => (await chat.element("by-undo"))?.isDeleted).toBe(true);
+    await paneBody.evaluate(() => {
+      Date.now = Reflect.get(globalThis, "__now");
+    });
+    await chat.draw("r", [0.1, 0.75], [0.3, 0.85]);
+    await expect.poll(async () => (await stored()).value.elements.length).toBe(2);
+    await settles();
+
+    const comesBack = async (id: string) => {
+      const { value } = await settles();
+      for (const [place, elements] of [
+        ["storage", value.elements],
+        ["chat", (await chat.shows()).elements],
+        ["pane", (await pane.shows()).elements],
+      ] as const)
+        expect
+          .soft(elements.find((element) => element.id === id)?.isDeleted, `${id} in ${place}`)
+          .toBe(false);
+    };
+    await pane.press("ControlOrMeta+z");
+    await comesBack("by-undo");
+
+    const { version } = await stored();
+    await invoke("artifacts.state.update", {
+      ...stateScope,
+      expectedVersion: version,
+      edits: [{ op: "set", path: "/elements/-", value: byAgent }],
+    });
+    await comesBack("by-agent");
+
+    // Dropping a file on the canvas opens it.
+    const file = JSON.stringify({
+      type: "excalidraw",
+      version: 2,
+      source: "test",
+      elements: [...(await pane.shows()).elements.filter(({ id }) => id !== "by-file"), byFile],
+      appState: {},
+      files: {},
+    });
+    await pane.frame
+      .locator(".excalidraw")
+      .first()
+      .evaluate((editor, content) => {
+        const dataTransfer = new DataTransfer();
+        dataTransfer.items.add(new File([content], "drawing.excalidraw"));
+        editor.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true }));
+      }, file);
+    await comesBack("by-file");
   } finally {
     await cake.remove();
   }

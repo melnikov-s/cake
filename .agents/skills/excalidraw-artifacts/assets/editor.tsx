@@ -359,7 +359,8 @@ function unsavedScene(state: EditorState, api: ExcalidrawImperativeAPI): Scene |
     ),
   );
   const files = api.getFiles();
-  // Shapes erased long ago stay on this canvas after a save dropped them. That alone is no edit.
+  // Shapes erased long ago stay on this canvas for a while after a save dropped them. That alone is
+  // no edit.
   const present = new Set(canvas.map((element) => element.id));
   const edited =
     [...shown.elements.keys()].some((id) => !present.has(id)) ||
@@ -492,7 +493,12 @@ function ExcalidrawEditor({ library }: { library: ExcalidrawLibrary }) {
       ? { elements: incoming, prepared: false }
       : prepareElements(incoming, opening ? new Map() : current.shown.elements, library);
     const appState = canvas.getAppState();
-    const local = canvas.getSceneElementsIncludingDeleted();
+    // A shape that a save dropped is still erased on this canvas. Merging it would erase the shape
+    // again if it was restored elsewhere.
+    const now = Date.now();
+    const local = canvas
+      .getSceneElementsIncludingDeleted()
+      .filter((element) => current.shown.elements.has(element.id) || !erasedLongAgo(element, now));
     const editing = new Set([
       appState.newElement?.id,
       appState.multiElement?.id,

@@ -1023,6 +1023,10 @@ is deleted once the new catalog is confirmed on disk.
 
 Garbage collection deletes unused state files.
 
+These guarantees assume [one backend for each state directory](#one-backend-for-each-state-directory).
+Two Cake processes that write the same `artifacts/` can overwrite each other's saves, or delete a
+state file that the other one's catalog still names.
+
 Up to version 5 the catalog held every state itself. The first load moves them to files with their
 version numbers, then replaces the catalog. An older build refuses version 6 with "Unsupported
 artifact catalog version 6" and changes nothing: artifacts are unavailable in it until Cake is

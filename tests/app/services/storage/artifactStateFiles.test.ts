@@ -579,4 +579,28 @@ describe("artifact states in their own files", () => {
       assert.equal((yield* fixture.catalog()).version, 6);
     }).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
   );
+
+  it.effect.each(["link", "save", "publish"] as const)(
+    "gives every widget its state if the update is accepted during a %s",
+    (operation) =>
+      Effect.gen(function* () {
+        const fixture = yield* setup();
+        yield* fixture.write(inlineCatalog);
+        // Loading the catalog asks first, then saving it.
+        let asked = 0;
+        const storage = yield* fixture.start(() => ++asked > 1);
+        if (operation === "link") yield* storage.putLink(link("cleared"));
+        else if (operation === "save") yield* save(storage, "drawing", 106, "new");
+        else yield* publish(storage, 2, { version: 106, value: "new" });
+        assert.equal(asked, 2);
+        assert.equal((yield* fixture.catalog()).version, 6);
+        assert.deepEqual(yield* storage.readState(id("unsaved")), {
+          lineageId: "unsaved",
+          version: 0,
+          value: null,
+        });
+        assert.equal((yield* save(storage, "unsaved", 0, "first")).version, 1);
+        assert.deepEqual(yield* storage.readState(id("cleared")), savedStates[1]);
+      }).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
+  );
 });

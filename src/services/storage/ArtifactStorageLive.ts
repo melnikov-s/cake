@@ -158,6 +158,18 @@ export const makeArtifactStorageLive = (
         },
       );
 
+      /** Every widget has a stored state from the start, so that its first save needs no catalog
+       * change and a missing file is never mistaken for a widget that was not saved yet. */
+      const addInitialStates = (lineages: ReadonlyArray<ArtifactLineage>) => {
+        const saved = new Set(storedStates.map((state) => state.lineageId));
+        storedStates = [
+          ...storedStates,
+          ...lineages
+            .filter((lineage) => ownsState(lineage) && !saved.has(lineage.id))
+            .map((lineage) => ({ lineageId: lineage.id, version: 0, value: null })),
+        ];
+      };
+
       /** Replacing the catalog commits everything. A state that comes with it is a new file that
        * only the new catalog names, so an interrupted save leaves the previous one in use. */
       const saveUnlocked = Effect.fn("ArtifactStorage.saveUnlocked")(function* (
@@ -171,11 +183,13 @@ export const makeArtifactStorageLive = (
           Effect.mapError((cause) => storageError("save", cause)),
         );
         const lineageIds = new Set(catalog.lineages.map((lineage) => lineage.id));
-        const retained = storedStates.filter((state) => lineageIds.has(state.lineageId));
         const version =
           storedVersion === CATALOG_VERSION || maySeparateStates()
             ? CATALOG_VERSION
             : INLINE_STATE_CATALOG_VERSION;
+        // Decided once per save: an update can be accepted after the catalog was loaded.
+        if (version > storedVersion) addInitialStates(catalog.lineages);
+        const retained = storedStates.filter((state) => lineageIds.has(state.lineageId));
         const added: Array<{ readonly file: string; readonly state: ArtifactState }> = [];
         const states = retained.map((state): StoredState => {
           if ("file" in state || version === INLINE_STATE_CATALOG_VERSION) return state;
@@ -231,18 +245,6 @@ export const makeArtifactStorageLive = (
         writeText,
       });
 
-      /** Every widget has a stored state from the start, so that its first save needs no catalog
-       * change and a missing file is never mistaken for a widget that was not saved yet. */
-      const addInitialStates = (lineages: ReadonlyArray<ArtifactLineage>) => {
-        const saved = new Set(storedStates.map((state) => state.lineageId));
-        storedStates = [
-          ...storedStates,
-          ...lineages
-            .filter((lineage) => ownsState(lineage) && !saved.has(lineage.id))
-            .map((lineage) => ({ lineageId: lineage.id, version: 0, value: null })),
-        ];
-      };
-
       const loadUnlocked = Effect.fn("ArtifactStorage.loadUnlocked")(function* () {
         const exists = yield* fileSystem
           .exists(catalogPath)
@@ -250,7 +252,6 @@ export const makeArtifactStorageLive = (
         if (!exists) {
           setStored(0, []);
           const migrated = yield* migrateLegacyUnlocked();
-          addInitialStates(migrated.lineages);
           yield* saveUnlocked(migrated);
           return migrated;
         }
@@ -297,7 +298,6 @@ export const makeArtifactStorageLive = (
           decoded.version < INLINE_STATE_CATALOG_VERSION ||
           (decoded.version < CATALOG_VERSION && maySeparateStates())
         ) {
-          addInitialStates(current.lineages);
           yield* saveUnlocked(current);
         }
         return yield* Effect.try({
