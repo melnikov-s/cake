@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
@@ -71,8 +71,11 @@ for (const dictationEnabled of [false, true]) {
     const model = join(userData, "dictation", "model");
     const control = join(model, "control.json");
     const helper = join(temporaryRoot, "cake-dictation");
-    const configureSpeech = (text: string, finalText = text) =>
-      writeFile(control, JSON.stringify({ text, finalText }));
+    // Replace the file in one step: the recognizer would crash on a half-written one.
+    const configureSpeech = async (text: string, finalText = text) => {
+      await writeFile(`${control}.next`, JSON.stringify({ text, finalText }));
+      await rename(`${control}.next`, control);
+    };
     if (dictationEnabled) {
       await mkdir(model, { recursive: true });
       await configureSpeech("");

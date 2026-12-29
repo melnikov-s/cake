@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../../scripts/queued-electron.mjs";
@@ -67,7 +67,9 @@ export async function dictationFixture(
     JSON.stringify({ revision: "fixture" }),
   );
   const control = join(model, "control.json");
-  const configure = (value: {
+  // Replace the file in one step. The helper would crash on a half-written one, and Cake would
+  // start another helper in the middle of an utterance.
+  const configure = async (value: {
     ready: boolean;
     hold?: boolean;
     holdDetection?: boolean;
@@ -76,7 +78,10 @@ export async function dictationFixture(
     text?: string;
     finalText?: string;
     error?: string;
-  }) => writeFile(control, JSON.stringify(value));
+  }) => {
+    await writeFile(`${control}.next`, JSON.stringify(value));
+    await rename(`${control}.next`, control);
+  };
   await configure({ ready: false, hold: true });
   await writeFile(join(dictation, "settings.json"), JSON.stringify({ modelPath: model }));
   const helper = join(root, "cake-dictation");
@@ -88,6 +93,7 @@ const fs = require('node:fs'); const path = require('node:path'); const readline
 const directory = process.argv[2]; const control = path.join(directory, 'control.json');
 const config = () => JSON.parse(fs.readFileSync(control, 'utf8'));
 const wait = (predicate) => new Promise(resolve => { const check = () => { try { if (predicate(config())) { watcher.close(); resolve(); } } catch {} }; const watcher = fs.watch(directory, check); check(); });
+const save = (name, value) => { const file = path.join(directory, name); fs.writeFileSync(file + '.next', JSON.stringify(value)); fs.renameSync(file + '.next', file); };
 const reply = value => process.stdout.write(JSON.stringify(value) + '\\n');
 (async () => {
   fs.appendFileSync(path.join(directory, 'starts.jsonl'), JSON.stringify({ pid: process.pid }) + '\\n');
@@ -105,14 +111,14 @@ const reply = value => process.stdout.write(JSON.stringify(value) + '\\n');
     }
     if (request.operation === 'endRound') { reply({ roundEnded: true }); continue; }
     if (request.operation === 'detectSpeech') {
-      if (config().holdDetection) fs.writeFileSync(path.join(directory, 'detection.json'), JSON.stringify({ held: true }));
+      if (config().holdDetection) save('detection.json', { held: true });
       await wait(value => !value.holdDetection);
       const data = Buffer.from(request.pcm, 'base64'); let energy = 0; for (let i = 0; i < data.length; i += 4) energy += data.readFloatLE(i) ** 2;
       reply({ speech: config().speech ?? (data.length > 0 && Math.sqrt(energy / (data.length / 4)) > 0.003) }); continue;
     }
-    fs.writeFileSync(path.join(directory, 'request.json'), JSON.stringify({ count: ++count, finals: request.final ? ++finals : finals, final: request.final, id: request.utteranceId, vocabulary: request.vocabulary }));
+    save('request.json', { count: ++count, finals: request.final ? ++finals : finals, final: request.final, id: request.utteranceId, vocabulary: request.vocabulary });
     await wait(value => !value.hold); const value = config(); reply(value.error ? { error: value.error } : { text: request.final ? (value.finalText ?? value.text ?? '') : (value.text ?? '') });
-    fs.writeFileSync(path.join(directory, 'response.json'), JSON.stringify({ count }));
+    save('response.json', { count });
   }
 })();
 `,
