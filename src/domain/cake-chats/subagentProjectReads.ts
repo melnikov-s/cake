@@ -10,7 +10,7 @@ import { allowedTodoProject } from "./sharedTodoConversation";
 type ReadServices =
   | Effect.Services<ReturnType<typeof allowedTodoProject>>
   | Effect.Services<ReturnType<typeof projectTodoAssociations.list>>
-  | Effect.Services<ReturnType<typeof projectTodoAssociations.read>>;
+  | Effect.Services<ReturnType<typeof projectTodoAssociations.read<never, never>>>;
 
 /**
  * What a read-only subagent can look up in the project it was started for. The project is fixed

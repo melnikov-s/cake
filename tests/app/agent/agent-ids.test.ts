@@ -147,8 +147,12 @@ const present = (): never =>
     apply: () => present(),
   }) as never;
 
-/** Decide who gets which commands. The test wants all of them. */
+/**
+ * Decide who gets which commands. The test wants all of them. `projectReads` offers a subagent
+ * commands that `projectTodos` and `sessionMemory` already bring in here.
+ */
 type Limits =
+  | "projectReads"
   | "allowedCakeOperations"
   | "tools"
   | "auxiliary"

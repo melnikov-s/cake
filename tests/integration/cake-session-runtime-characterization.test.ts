@@ -12,6 +12,7 @@ import type { PiTurnResult } from "../../src/contracts/pi/turn-result-data";
 import { encodeCrossSessionMessage } from "../../src/contracts/conversations/cross-session-message";
 import type { AttachmentReferenceControl } from "../../src/contracts/conversations/attachment-reference-control";
 import { cakeOperationImageResult } from "../../src/contracts/agent/cake-operation";
+import type { CakeOperationOptions } from "../../src/contracts/agent/cake-operation-options";
 import { createProjectSessionRuntime as createCakeSessionRuntime } from "../../src/layers/CakeOperations";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { Effect, Layer, ManagedRuntime, Stream } from "effect";
@@ -171,7 +172,7 @@ async function createFixtureRuntime(
     attachmentReferenceControl?: AttachmentReferenceControl;
     messageParent?: CakeSessionRuntimeOptions["messageParent"];
     hasSharedInputs?: CakeSessionRuntimeOptions["hasSharedInputs"];
-    projectReads?: CakeSessionRuntimeOptions["projectReads"];
+    projectReads?: CakeOperationOptions["projectReads"];
     requestUi?: CakeSessionRuntimeOptions["requestUi"];
     onEvent?: CakeSessionRuntimeOptions["onEvent"];
   } = {},
