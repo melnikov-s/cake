@@ -1089,7 +1089,9 @@ it.effect(
           ready: [],
           done: [],
         });
-        expect(yield* restarted.releaseAgentReview("owner", launchTurn.senderSessionId)).toBe(true);
+        expect(yield* restarted.releaseLanding("owner", launchTurn.senderSessionId)).toEqual({
+          freshReadinessRequired: true,
+        });
         yield* runPass();
         yield* reviews.makeReconciler();
         expect((yield* tracked).needsAttention).toBe(false);
@@ -1116,6 +1118,162 @@ it.effect(
     }).pipe(Effect.provide(test.layer));
   },
 );
+
+const holdReason = "Waiting for the full check of main";
+const projectChat = launchTurn.senderSessionId;
+/** The owner's launch turn runs, and Project Chat holds the landing. */
+const holdLaunch = Effect.gen(function* () {
+  const storage = yield* SessionFamilyStorage;
+  yield* trackOwner;
+  yield* setEnabled("/project", true);
+  yield* storage.recordTurn(launchTurn);
+  expect(yield* storage.holdLanding("owner", projectChat, holdReason)).toBeUndefined();
+  return storage;
+});
+const settleLaunch = Effect.gen(function* () {
+  yield* (yield* ownerTurnHooks()).onTurnSettled(taskAnswer);
+  yield* runPass();
+  yield* reviews.makeReconciler();
+});
+
+it.effect("asks the user for nothing when work finishes without readiness during a hold", () => {
+  const test = fixture();
+  return Effect.gen(function* () {
+    const storage = yield* holdLaunch;
+    yield* settleLaunch;
+    expect((yield* tracked).needsAttention).toBe(false);
+    const operations = yield* (yield* observeOperations()).pipe(Stream.runHead);
+    expect(Option.getOrThrow(operations).landingHolds).toEqual([
+      { sessionId: "owner", reason: holdReason },
+    ]);
+
+    // Nothing was declared, so Project Chat has to ask for it. The user still has nothing to do.
+    expect(yield* storage.releaseLanding("owner", projectChat)).toEqual({
+      freshReadinessRequired: true,
+    });
+    yield* runPass();
+    yield* reviews.makeReconciler();
+    expect((yield* tracked).needsAttention).toBe(false);
+    expect(test.events).toEqual([]);
+  }).pipe(Effect.provide(test.layer));
+});
+
+it.effect.each(["the same commit", "another commit"] as const)(
+  "readiness declared during a hold lands after its release only with %s",
+  (head) => {
+    const test = fixture();
+    return Effect.gen(function* () {
+      const storage = yield* holdLaunch;
+      expect(yield* report(target, readiness)).toEqual({
+        eligible: true,
+        landingHold: holdReason,
+      });
+      yield* settleLaunch;
+      yield* TestClock.adjust("10 minutes");
+      yield* runPass();
+      yield* reviews.makeReconciler();
+      expect(test.events).toEqual([]);
+      expect((yield* tracked).needsAttention).toBe(false);
+      expect((yield* requests)[0]).toMatchObject({
+        state: "ready",
+        message: `Project Chat holds it: ${holdReason}`,
+      });
+
+      if (head === "another commit") test.setHead("b".repeat(40));
+      expect(yield* storage.releaseLanding("owner", projectChat)).toEqual({
+        freshReadinessRequired: false,
+      });
+      yield* reviews.makeReconciler();
+      expect((yield* tracked).needsAttention).toBe(false);
+      yield* runPass();
+      yield* terminal;
+      expect(test.events).toEqual(
+        head === "another commit" ? [] : ["land", "intent:true", "resolve", "intent:false"],
+      );
+    }).pipe(Effect.provide(test.layer));
+  },
+);
+
+it.effect("a hold released before the worker finishes leaves the ordinary landing", () => {
+  const test = fixture();
+  return Effect.gen(function* () {
+    const storage = yield* holdLaunch;
+    expect(yield* storage.releaseLanding("owner", projectChat)).toEqual({
+      freshReadinessRequired: false,
+    });
+    expect(yield* report(target, readiness)).toEqual({ eligible: true });
+    yield* settleLaunch;
+    yield* terminal;
+    expect(test.events).toEqual(["land", "intent:true", "resolve", "intent:false"]);
+  }).pipe(Effect.provide(test.layer));
+});
+
+it.effect("a hold survives a restart, which still ends the readiness beneath it", () => {
+  const test = fixture();
+  return Effect.gen(function* () {
+    yield* holdLaunch;
+    yield* report(target, readiness);
+    yield* settleLaunch;
+    yield* Effect.gen(function* () {
+      const storage = yield* SessionFamilyStorage;
+      yield* setEnabled("/project", false);
+      yield* setEnabled("/project", true);
+      yield* runPass();
+      yield* reviews.makeReconciler();
+      expect((yield* requests)[0]).toMatchObject({ state: "canceled", readyToMerge: false });
+      expect((yield* tracked).needsAttention).toBe(false);
+      expect(yield* storage.releaseLanding("owner", projectChat)).toEqual({
+        freshReadinessRequired: true,
+      });
+      yield* runPass();
+      yield* reviews.makeReconciler();
+      expect((yield* tracked).needsAttention).toBe(false);
+      expect(test.events).toEqual([]);
+
+      yield* admitNewInput;
+      test.setExecutingTurns(["next-input"]);
+      expect(yield* report(target, readiness)).toEqual({ eligible: true });
+      yield* settleOwnerTurn("next-input");
+      yield* runPass();
+      yield* terminal;
+      expect(test.events).toEqual(["land", "intent:true", "resolve", "intent:false"]);
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          familyStorageHarness(test.files).layer,
+          Layer.fresh(WorktreeLandingCoordinatorLive),
+        ),
+      ),
+    );
+  }).pipe(Effect.provide(test.layer));
+});
+
+it.effect("only the delegating Project Chat holds or releases, and never a started landing", () => {
+  const test = fixture({ wait: Effect.never });
+  return Effect.gen(function* () {
+    const storage = yield* SessionFamilyStorage;
+    const other = projectChatSessionId("/other");
+    expect(yield* storage.holdLanding("owner", other, holdReason)).toContain("Only the Project");
+    expect(yield* storage.holdLanding("owner", projectChat, holdReason)).toBeUndefined();
+    expect(yield* storage.releaseLanding("owner", other)).toBeUndefined();
+    expect(yield* storage.releaseLanding("owner", projectChat)).toBeDefined();
+    expect(yield* storage.releaseLanding("owner", projectChat)).toBeUndefined();
+
+    yield* ready;
+    const [declared] = yield* requests;
+    // The pass saw the work before the hold, and claims it after.
+    yield* storage.holdLanding("owner", projectChat, holdReason);
+    expect(yield* storage.updateAutoMerge("turn", "landing", undefined, undefined, declared)).toBe(
+      false,
+    );
+    yield* storage.releaseLanding("owner", projectChat);
+    yield* runPass();
+    expect((yield* requests)[0]?.state).toBe("landing");
+    expect(yield* storage.holdLanding("owner", projectChat, holdReason)).toContain(
+      "already landing",
+    );
+  }).pipe(Effect.provide(test.layer));
+});
 
 it.effect.each(["missing", "revoked"] as const)(
   "completion with %s readiness explains why it won't auto-merge",

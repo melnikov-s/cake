@@ -104,7 +104,9 @@ describe("core coordinator calling reference", () => {
       expect(text).toContain("For a <cake-model> reference in a message, pass its JSON unchanged");
       expect(text).toContain("never substitute another model, integration or Pi");
     }
-    expect(operations.operationHelp("sessions.release-review")).toContain("fresh readiness");
+    expect(operations.operationHelp("sessions.set-landing-hold")).toContain(
+      "always needs fresh readiness",
+    );
     expect(line("sessions.fork")).toBe(
       'sessions.fork {workspacePath, name, initialPrompt, worktreeName, resultDelivery?:"reply"|"notification"|"ignore", todoId?}',
     );

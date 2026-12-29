@@ -794,7 +794,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
             ...(owningProjectChat
               ? [
                   "todos.recommend",
-                  "sessions.release-review",
+                  "sessions.set-landing-hold",
                   "sessions.handoff",
                   ...MERGE_QUEUE_OPERATIONS,
                 ]
@@ -1133,7 +1133,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                   "sessions.info",
                   "sessions.open",
                   "sessions.review",
-                  "sessions.release-review",
+                  "sessions.set-landing-hold",
                   "sessions.abort",
                   "sessions.compact",
                   "sessions.compact-batch",
@@ -1212,7 +1212,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                           "sessions.reply",
                           "sessions.thread",
                           "sessions.close-thread",
-                          "sessions.release-review",
+                          "sessions.set-landing-hold",
                           "sessions.set-model",
                           "sessions.abort",
                         ].includes(forwarded.name)

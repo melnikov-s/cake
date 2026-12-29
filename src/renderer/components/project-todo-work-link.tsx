@@ -3,6 +3,7 @@ import type { ProjectTodoAssociation } from "../../contracts/projects/project-to
 import { editorLocationFromPath } from "../../contracts/editor/editor-location";
 import { observer, useStore } from "r-state-tree/react";
 import { projectTodoAssociationDestination } from "../lib/project-todo-association";
+import { landingHoldLabel } from "../lib/session-wait";
 import { cn } from "../lib/utils";
 import { RootStore } from "../stores/RootStore";
 import { MarkdownLink } from "./ai-elements/markdown";
@@ -33,6 +34,10 @@ export const ProjectTodoWorkLink = observer(function ProjectTodoWorkLink({
     association.kind === "session" && !resolved
       ? root.sessionMetadataStore.sessionMergeReadiness(association.sessionId)
       : undefined;
+  const hold =
+    association.kind === "session" && !resolved
+      ? root.sessionMetadataStore.landingHold(association.sessionId)
+      : undefined;
   const mergeStatus = readiness
     ? readiness.outcome?.merged
       ? readiness.outcome.resolutionSucceeded
@@ -43,7 +48,9 @@ export const ProjectTodoWorkLink = observer(function ProjectTodoWorkLink({
         : readiness.state === "landing"
           ? "Landing…"
           : `Ready to Merge${readiness.message ? `: ${readiness.message}` : ""}`
-    : undefined;
+    : hold !== undefined
+      ? landingHoldLabel(hold)
+      : undefined;
   return (
     <span
       className={cn(

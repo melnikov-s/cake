@@ -351,6 +351,39 @@ describe("delegated sessions without a next step", () => {
     }),
   );
 
+  it.effect("keeps a landing hold quiet while Project Chat has work, and then recalls it", () =>
+    Effect.gen(function* () {
+      const cake = yield* start(makeDisk());
+      const reason = "Waiting for the full check of main";
+      const holds = () => cake.turnsOf(chatId).filter(({ text }) => text.includes(reason));
+      const worker = yield* cake.launch({ landingHold: { reason } });
+      const check = yield* cake.launch();
+      yield* cake.answer(worker, first);
+      yield* cake.pass(310);
+      yield* cake.answer(chatId, "I wait for the check.");
+
+      // The check of main belongs to another to-do. Its result will bring Project Chat back.
+      yield* cake.pass(WAKE);
+      expect(cake.turnsOf(chatId)).toHaveLength(1);
+      expect((yield* cake.todoOf(worker))?.needsAttention).not.toBe(true);
+
+      yield* cake.answer(check, "Main is green.");
+      yield* cake.pass(310);
+      yield* cake.answer(chatId, "Good.");
+      expect(holds()).toHaveLength(0);
+      yield* cake.pass(WAKE);
+      expect(holds()).toHaveLength(1);
+      expect(holds()[0]?.text).toContain("sessions.set-landing-hold");
+      yield* cake.answer(chatId, "Noted.");
+      yield* cake.pass(WAKE);
+      expect(yield* cake.todoOf(worker)).toMatchObject({
+        needsAttention: true,
+        attentionReason: expect.stringContaining(`Project Chat still holds its merge (${reason})`),
+      });
+      expect(holds()).toHaveLength(1);
+    }),
+  );
+
   /** Declares the work of an idle session and runs the real merge queue, whose batch ended so. */
   const queueWork = Effect.fn("queueWork")(function* (
     cake: Cake,

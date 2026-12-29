@@ -11,6 +11,7 @@ import type {
   MergeFinding,
   MergeRepair,
 } from "../../contracts/worktrees/merge-manager";
+import type { SessionLandingHold } from "../../contracts/worktrees/worktree-operation-data";
 import type { WorktreeLandingOperation } from "../../contracts/worktrees/worktree-landing-data";
 
 /** Who chose what is in a batch. */
@@ -79,6 +80,7 @@ export interface WorktreeLandingCoordinatorState {
   readonly autoMergeProjects?: ReadonlyArray<ProjectAutoMerge>;
   readonly autoMergeRunId?: string;
   readonly autoMergeRequests?: ReadonlyArray<AutoMergeRequest>;
+  readonly landingHolds?: ReadonlyArray<SessionLandingHold>;
   /** By repository identity. */
   readonly mergeBatches?: ReadonlyMap<string, MergeBatchState>;
   readonly mergeQueues?: ReadonlyArray<MergeQueue>;

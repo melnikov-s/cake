@@ -36,6 +36,7 @@ export function createSessionWaitsScenario(base: VisualCaptureScenario): VisualC
           await expect(list.getByText(status, { exact: true }).first()).toBeInViewport({
             ratio: 1,
           });
+        await expect(list.getByText(/^On hold: /)).toBeVisible();
         await expect(list.locator('[data-slot="merge-queue-indicator"]')).toHaveCount(3);
       }
       await view.waitForFunction(() => document.fonts.status === "loaded");

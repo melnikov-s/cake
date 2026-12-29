@@ -17,7 +17,11 @@ export interface MergeReadiness extends Schema.Schema.Type<typeof MergeReadiness
 
 /** Eligibility accepts current-run metadata; it does not authorize automatic landing. */
 export const MergeReadinessResult = Schema.Union([
-  Schema.Struct({ eligible: Schema.Literal(true) }),
+  Schema.Struct({
+    eligible: Schema.Literal(true),
+    /** Why Project Chat keeps it from landing for now. */
+    landingHold: Schema.optionalKey(Schema.String),
+  }),
   Schema.Struct({ eligible: Schema.Literal(false), reason: Schema.NonEmptyString }),
 ]);
 export type MergeReadinessResult = typeof MergeReadinessResult.Type;

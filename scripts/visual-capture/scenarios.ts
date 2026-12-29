@@ -16,6 +16,7 @@ import { createTodoFocusDescriptionScenario } from "./todo-focus-description";
 import { createTodoInlineLabelsScenario } from "./todo-inline-labels";
 import { createTodoLinksScenario } from "./todo-links";
 import { createAnswerButtonsScenario } from "./answer-buttons";
+import { createTodoLandingHoldScenario } from "./todo-landing-hold";
 import { createTodoResolvedSessionScenario } from "./todo-resolved-session";
 import { createServer } from "node:net";
 import { sideChatTabsScenario } from "./side-chat-tabs";
@@ -11092,6 +11093,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   projectChatDelegatedCompletion,
   globalChatTodos,
   createTodoResolvedSessionScenario(projectChatTodos),
+  createTodoLandingHoldScenario(projectChatTodos),
   createInterfaceIconsScenario(projectChatTodos),
   createTodoLinksScenario(projectChatTodos),
   projectChatAttention,

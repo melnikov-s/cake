@@ -5,6 +5,7 @@ import { agentListPage } from "../../contracts/agent/agent-list-data";
 import type { AgentSessionListInput } from "../../contracts/project-sessions/agent-session-list";
 import type { CompletionInboxItem } from "../../contracts/conversations/completion-inbox";
 import { workflowRosterGroups as groups } from "../../contracts/project-sessions/workflow-roster";
+import { landingHoldReason } from "../../contracts/session-families/session-family-document";
 import { hasLanded } from "../../contracts/worktrees/managed-worktree-data";
 import { toJsonValue } from "../../utils/to-json-value";
 import { ApplicationState } from "../../services/storage/ApplicationState";
@@ -188,8 +189,9 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
       const blocked =
         runtime?.recoveryIssue || currentOutcome === "blocked" || currentResult?.kind === "blocked";
       const busy = runtime?.streaming || runtime?.waitingForBackground || runtime?.pending;
-      const ready =
-        !spawn.landingHold && currentResult?.kind === "ready" && !failed && !stopped && !blocked;
+      const reviewed = spawn.landingHold === "agent-review";
+      const hold = landingHoldReason(state, spawn.sessionId);
+      const ready = !reviewed && currentResult?.kind === "ready" && !failed && !stopped && !blocked;
       const group: (typeof groups)[number] = wait
         ? "waiting-for-input"
         : busy
@@ -252,11 +254,13 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
                   ? "inspect pending landing"
                   : landed
                     ? "review/resolve; already landed"
-                    : spawn.landingHold
+                    : reviewed
                       ? "complete agent review before releasing hold"
-                      : ready
-                        ? "review result; merge readiness unknown"
-                        : "inspect; readiness unknown";
+                      : hold !== undefined
+                        ? "release landing hold once its reason is over"
+                        : ready
+                          ? "review result; merge readiness unknown"
+                          : "inspect; readiness unknown";
       return {
         sessionId: spawn.sessionId,
         purpose: sessionPurpose(state, spawn.sessionId),
@@ -271,7 +275,13 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
         worktree: worktreeFact,
         merge:
           [
-            landed ? "already-landed" : spawn.landingHold ? "held-for-agent-review" : undefined,
+            landed
+              ? "already-landed"
+              : reviewed
+                ? "held-for-agent-review"
+                : hold !== undefined
+                  ? `held: ${brief(hold)}`
+                  : undefined,
             autoMerge &&
               `auto-merge ${autoMerge.state}${autoMergeMessage ? `: ${brief(autoMergeMessage)}` : ""}`,
           ]

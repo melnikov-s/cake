@@ -1097,8 +1097,8 @@ it.effect.each(["default", "reply", "blocked", "human request", "human review"] 
             Effect.promise(() =>
               control.invoke(
                 {
-                  name: "sessions.release-review",
-                  arguments: { sessionId },
+                  name: "sessions.set-landing-hold",
+                  arguments: { sessionId, reason: null },
                 },
                 new AbortController().signal,
               ),
@@ -1171,8 +1171,8 @@ it.effect.each(["default", "reply", "blocked", "human request", "human review"] 
             );
             assert.match(JSON.stringify(roster), /held-for-agent-review/);
             assert.equal(
-              yield* storage.releaseAgentReview(sessionId, projectChatSessionId("/other")),
-              false,
+              yield* storage.releaseLanding(sessionId, projectChatSessionId("/other")),
+              undefined,
             );
           }).pipe(Effect.provide(familyStorageHarness(f.harness.files).layer));
           if (scenario === "reply" || scenario === "default") {
@@ -1208,6 +1208,116 @@ it.effect.each(["default", "reply", "blocked", "human request", "human review"] 
               false,
             );
           }
+        }).pipe(
+          Effect.provide(
+            Layer.merge(
+              WorktreeLandingCoordinatorLive,
+              fakeManagedWorktrees({
+                records: () => Effect.succeed([record]),
+                createCheckout: () => Effect.succeed(record),
+              }),
+            ),
+          ),
+        ),
+      );
+    }),
+);
+
+it.effect.each(["at launch", "after it finished"] as const)(
+  "Project Chat holds finished work %s and says why, and nobody else can",
+  (moment) =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      const record = {
+        projectPath: "/project",
+        worktreePath: "/tree",
+        branch: "agent/fix",
+        baseBranch: "main",
+        createdAt: "2026-01-01T00:00:00Z",
+      };
+      const owner = projectChatSessionId(record.projectPath);
+      const reason = "Waiting for the full check of main";
+      yield* f.run(
+        Effect.gen(function* () {
+          yield* setEnabled(record.projectPath, true);
+          const { id } = yield* projectTodos.create(record.projectPath, {
+            title: "Fix checkout",
+            description: "",
+          });
+          const todo = projectTodos.read(record.projectPath, id);
+          const control = (yield* assembleCoordinator(owner)).runtime.globalControl;
+          assert.ok(control);
+          const launch = yield* Effect.promise(() =>
+            control.invoke(
+              {
+                name: "sessions.create",
+                arguments: {
+                  ...createArgs,
+                  workspacePath: record.projectPath,
+                  worktreeName: "fix",
+                  todoId: id,
+                  ...(moment === "at launch" ? { landingHold: { reason } } : null),
+                },
+              },
+              new AbortController().signal,
+            ),
+          );
+          const { sessionId } = yield* Schema.decodeUnknownEffect(
+            Schema.Struct({ sessionId: Schema.String }),
+          )(launch);
+          yield* Deferred.await(f.entered);
+          const prompt = f.runtimeOptionsById.get(sessionId)?.sessionRelationshipPrompt;
+          assert.ok(prompt);
+          const caller = (projectPath: string, chatId = projectChatSessionId(projectPath)) => ({
+            kind: "cake-chat" as const,
+            sessionId: chatId,
+            projectPath,
+            title: "Project Chat",
+          });
+          const set = (value: string | null, from = caller(record.projectPath)) =>
+            agentControl
+              .invoke("sessions.set-landing-hold", { sessionId, reason: value }, from)
+              .pipe(Effect.map((result) => JSON.stringify(result)));
+          if (moment === "at launch") {
+            const text = yield* Effect.promise(prompt);
+            assert.ok(text.includes(reason));
+            assert.match(text, /call worktrees.reportReadiness/);
+          }
+          yield* Deferred.succeed(f.finish, {
+            stopReason: "stop",
+            entryId: "final",
+            text: "Fixed and validated.",
+          });
+          yield* Deferred.await(f.settled);
+          yield* makeReconciler();
+          if (moment === "after it finished") {
+            assert.equal((yield* todo).needsAttention, true);
+            assert.match(yield* set(reason), /"ok":true/);
+          }
+          yield* makeReconciler();
+          const current = yield* todo;
+          assert.equal(current.state, "open");
+          assert.notEqual(current.needsAttention, true);
+          const roster = yield* agentControl.invoke(
+            "sessions.list",
+            { projection: "workflow" },
+            caller(record.projectPath),
+          );
+          assert.ok(JSON.stringify(roster).includes(`held: ${reason}`));
+
+          for (const other of [
+            caller("/other"),
+            caller(record.projectPath, CAKE_CHAT_SESSION_ID),
+            { ...caller(record.projectPath), kind: "project-session" as const },
+          ])
+            for (const value of [null, "Mine now"])
+              assert.match(yield* set(value, other), /"ok":false/);
+          assert.deepEqual((yield* f.storage.state()).spawnedSessions[0]?.landingHold, { reason });
+
+          assert.match(yield* set(null), /"freshReadinessRequired":true/);
+          yield* makeReconciler();
+          assert.notEqual((yield* todo).needsAttention, true);
+          assert.ok(!(yield* Effect.promise(prompt)).includes(reason));
         }).pipe(
           Effect.provide(
             Layer.merge(

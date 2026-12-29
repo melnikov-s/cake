@@ -65,6 +65,7 @@ import {
   deliverableReport,
   isOwedResult,
   isWithdrawableRequest,
+  landingHoldReason,
   DELETED_UNANSWERED,
   RESOLVED_UNANSWERED,
   STALL_PREFIX,
@@ -198,10 +199,20 @@ export class SessionFamilyStorage extends Context.Service<
     readonly registerParent: (
       parent: SessionParent,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
-    readonly releaseAgentReview: (
+    /** Returns why it cannot be held, or nothing once it is. */
+    readonly holdLanding: (
       sessionId: string,
       projectChatId: string,
-    ) => Effect.Effect<boolean, SessionFamilyStorageError>;
+      reason: string,
+    ) => Effect.Effect<string | undefined, SessionFamilyStorageError>;
+    /** Returns nothing if this Project Chat has no hold to release now. */
+    readonly releaseLanding: (
+      sessionId: string,
+      projectChatId: string,
+    ) => Effect.Effect<
+      { readonly freshReadinessRequired: boolean } | undefined,
+      SessionFamilyStorageError
+    >;
     readonly registerSpawn: (
       session: SpawnedSession,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
@@ -976,6 +987,11 @@ export const makeSessionFamilyStorageLive = (
                 request.attempt !== expected.attempt ||
                 (expected.epoch !== undefined && request.epoch !== expected.epoch) ||
                 request.readyToMerge !== expected.readyToMerge)) ||
+            // A hold that was set just before wins. Giving work back for repair lands nothing.
+            (state === "landing" &&
+              request.state !== "landing" &&
+              !returned &&
+              landingHoldReason(document, request.sessionId) !== undefined) ||
             (request.state === state &&
               request.message === message &&
               (readyToMerge === undefined || request.readyToMerge === readyToMerge) &&
@@ -1418,25 +1434,106 @@ export const makeSessionFamilyStorageLive = (
                 };
           }),
       );
-      const releaseAgentReview = Effect.fn("SessionFamilyStorage.releaseAgentReview")(function* (
+      const ownsLanding = (
+        document: SessionFamilyDocument,
+        spawn: SpawnedSession,
+        projectChatId: string,
+      ) =>
+        isDirectProjectChatDelegation(
+          document,
+          {
+            sessionId: spawn.sessionId,
+            projectPath: spawn.projectPath,
+            workspacePath: spawn.workingDirectory,
+          },
+          projectChatId,
+        );
+      const holdLanding = Effect.fn("SessionFamilyStorage.holdLanding")(function* (
+        sessionId: string,
+        projectChatId: string,
+        reason: string,
+      ) {
+        let problem: string | undefined;
+        yield* update((document) => {
+          const spawn = document.spawnedSessions.find((item) => item.sessionId === sessionId);
+          problem =
+            !spawn || !ownsLanding(document, spawn, projectChatId)
+              ? "Only the Project Chat that delegated a session can hold its landing."
+              : spawn.workingDirectory === spawn.projectPath
+                ? "The session has no worktree, so nothing of it lands."
+                : spawn.landingHold === "agent-review"
+                  ? "It is already on hold for your review. Release that first."
+                  : // The queue's own `landing` means that the session repairs its work.
+                    document.autoMergeRequests?.some(
+                        (item) =>
+                          item.sessionId === sessionId &&
+                          item.state === "landing" &&
+                          item.queuedAt === undefined,
+                      )
+                    ? "Cake is already landing its work."
+                    : undefined;
+          if (problem !== undefined) return document;
+          return {
+            ...document,
+            spawnedSessions: document.spawnedSessions.map((item) =>
+              item === spawn ? { ...item, landingHold: { reason } } : item,
+            ),
+            // Work that finished without readiness waits for Project Chat now, not for the user.
+            ...(document.sessionPurposes && {
+              sessionPurposes: document.sessionPurposes.map((item) =>
+                item.sessionId === sessionId && item.taskCompletion
+                  ? Struct.omit(item, ["taskCompletion"])
+                  : item,
+              ),
+            }),
+          };
+        });
+        return problem;
+      });
+      const releaseLanding = Effect.fn("SessionFamilyStorage.releaseLanding")(function* (
         sessionId: string,
         projectChatId: string,
       ) {
-        let released = false;
+        let released: { readonly freshReadinessRequired: boolean } | undefined;
         yield* update((document) => {
           const spawn = document.spawnedSessions.find((item) => item.sessionId === sessionId);
+          if (!spawn?.landingHold || !ownsLanding(document, spawn, projectChatId)) return document;
+          const working = document.turns.some(
+            (turn) => turn.sessionId === sessionId && !turn.outcome,
+          );
+          const spawnedSessions = document.spawnedSessions.map((item) =>
+            item === spawn ? Struct.omit(item, ["landingHold"]) : item,
+          );
+          if (spawn.landingHold !== "agent-review") {
+            const latest = document.autoMergeRequests?.findLast(
+              (item) => item.sessionId === sessionId,
+            );
+            released = {
+              freshReadinessRequired:
+                !working &&
+                !(
+                  latest &&
+                  (latest.state === "landing" ||
+                    latest.state === "landed" ||
+                    (latest.readyToMerge &&
+                      (latest.state === "pending" || latest.state === "ready")))
+                ),
+            };
+            return {
+              ...document,
+              spawnedSessions,
+              // What ended during the hold is Project Chat's to continue, not the user's to review.
+              ...(document.autoMergeRequests && {
+                autoMergeRequests: document.autoMergeRequests.map((item) =>
+                  item.sessionId === sessionId && item.state === "canceled"
+                    ? { ...item, reviewSuperseded: true }
+                    : item,
+                ),
+              }),
+            };
+          }
           if (
-            !spawn?.landingHold ||
-            !isDirectProjectChatDelegation(
-              document,
-              {
-                sessionId,
-                projectPath: spawn.projectPath,
-                workspacePath: spawn.workingDirectory,
-              },
-              projectChatId,
-            ) ||
-            document.turns.some((turn) => turn.sessionId === sessionId && !turn.outcome) ||
+            working ||
             // A reply may already have reached Project Chat before the delivery receipt
             // retires its obligation. The completion record precedes that delivery.
             (!spawn.handoffSettled &&
@@ -1448,12 +1545,10 @@ export const makeSessionFamilyStorageLive = (
               ))
           )
             return document;
-          released = true;
+          released = { freshReadinessRequired: true };
           return {
             ...document,
-            spawnedSessions: document.spawnedSessions.map((item) =>
-              item === spawn ? Struct.omit(item, ["landingHold"]) : item,
-            ),
+            spawnedSessions,
             completionInbox: (document.completionInbox ?? []).map((item) =>
               item.sessionId === sessionId &&
               item.coordinatorSessionId === projectChatId &&
@@ -1582,14 +1677,17 @@ export const makeSessionFamilyStorageLive = (
               : turn.report.outcome === "completed";
           // A held result is delivered normally, but never creates a missing-readiness
           // review for the human. Releasing later cannot resurrect that review on restart.
-          const landingHold =
+          const hold =
             spawn &&
             turn?.senderSessionId === spawn.requester.sessionId &&
             projectTask?.workspacePath === spawn.workingDirectory
               ? spawn.landingHold
               : undefined;
+          const landingHold = hold === "agent-review" ? hold : undefined;
           const taskCompletion =
             !landingHold &&
+            // Lost work is no finished work that waits. It needs somebody now.
+            !(hold && outcome === "complete") &&
             !projectTask?.followed &&
             (!request || !ready) &&
             projectTask &&
@@ -2510,7 +2608,8 @@ export const makeSessionFamilyStorageLive = (
         recordTurn,
         fenceResolution,
         registerSpawn,
-        releaseAgentReview,
+        holdLanding,
+        releaseLanding,
         handoffOwnership,
         registerPurpose,
         convertSubject: (chatId, topicId, todoId, ownsChat) =>

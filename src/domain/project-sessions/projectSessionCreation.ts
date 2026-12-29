@@ -92,19 +92,19 @@ export const createPrompted = Effect.fn("ProjectSessions.createPrompted")(functi
         );
   const sessionId = crypto.randomUUID();
   const purpose = input.purpose ?? (input.source || input.requester ? "delegated" : "user");
+  const review = input.landingHold === "agent-review";
   if (
     input.landingHold &&
     (purpose !== "delegated" ||
       !input.worktreeName ||
       // Project Chat has the next step, so the result must wake it.
-      (input.resultDelivery ?? "reply") !== "reply" ||
+      (review && (input.resultDelivery ?? "reply") !== "reply") ||
       input.requester?.sessionId !== projectChatSessionId(input.projectPath) ||
       input.source?.sessionId !== input.requester.sessionId)
   )
     return yield* new ProjectSessionError({
       operation: "createPrompted",
-      message:
-        'An agent review hold requires the owning Project Chat, a delegated worktree and resultDelivery: "reply".',
+      message: `${review ? "An agent review hold" : "A landing hold"} requires the owning Project Chat${review ? ', a delegated worktree and resultDelivery: "reply"' : " and a delegated worktree"}.`,
     });
   // Remote sessions stay under the Project for organization but never get a local checkout.
   if (input.worktreeName && (yield* remoteWorkspaceIntegration(input.model.integration)))
@@ -172,8 +172,7 @@ export const createPrompted = Effect.fn("ProjectSessions.createPrompted")(functi
         : undefined;
     const sender = requester ?? input.source;
     const resultDelivery =
-      input.resultDelivery ??
-      (purpose === "user" ? "ignore" : input.landingHold ? "reply" : "notification");
+      input.resultDelivery ?? (purpose === "user" ? "ignore" : review ? "reply" : "notification");
     const expectsResponse = resultDelivery !== "ignore";
     const storage = yield* SessionFamilyStorage;
     const parentSessionId = input.source?.sessionId ?? requester?.sessionId;

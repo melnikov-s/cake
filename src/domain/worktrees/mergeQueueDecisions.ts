@@ -9,6 +9,7 @@ import type {
 } from "../../contracts/worktrees/merge-manager";
 import { failedCommand } from "../../contracts/worktrees/merge-queue-history";
 import type { MergeQueueWorker } from "../../contracts/worktrees/merge-queue-work";
+import { landingHoldReason } from "../../contracts/session-families/session-family-document";
 import { WorktreeLandingError } from "../../contracts/worktrees/worktree-landing-data";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { MergeQueueStorage } from "../../services/storage/MergeQueueStorage";
@@ -333,6 +334,7 @@ export const holdWork = Effect.fn("MergeQueue.holdWork")(function* (
   yield* authorize(decider);
   const storage = yield* MergeQueueStorage;
   const { holds } = yield* SubscriptionRef.get(storage.state);
+  const document = yield* (yield* SessionFamilyStorage).state();
   const problems: string[] = [];
   const projectPaths: string[] = [];
   for (const sessionId of sessionIds) {
@@ -344,12 +346,19 @@ export const holdWork = Effect.fn("MergeQueue.holdWork")(function* (
       holds.some((hold) => hold.sessionId === sessionId && hold.by === "user")
     )
       problems.push(`${sessionId}: the user holds it, so only the user can release it`);
+    else if (
+      !held &&
+      landingHoldReason(document, sessionId) !== undefined &&
+      !holds.some((hold) => hold.sessionId === sessionId)
+    )
+      problems.push(
+        `${sessionId}: Project Chat holds it (${landingHoldReason(document, sessionId)}), so only Project Chat can release it, with sessions.set-landing-hold`,
+      );
     else projectPaths.push(request.projectPath);
   }
   if (problems.length) return yield* refuse(`Nothing changed.\n${problems.join("\n")}`);
   const latest = new Map<string, AutoMergeRequest>();
-  for (const request of (yield* (yield* SessionFamilyStorage).state()).autoMergeRequests ?? [])
-    latest.set(request.sessionId, request);
+  for (const request of document.autoMergeRequests ?? []) latest.set(request.sessionId, request);
   // Work that is just being merged is merged first.
   yield* whileSwitchHeld(
     projectPaths,

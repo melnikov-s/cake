@@ -130,6 +130,8 @@ interface Scene {
   automatic: boolean;
   queue?: Omit<MergeQueue, "projectPaths">;
   work?: Partial<MergeQueueWork>;
+  /** Why Project Chat holds the held session. */
+  landingHold?: string;
   batches: MergeBatchRecord[];
 }
 const held = { sessionId: "libraries", inBatch: false, held: true as const };
@@ -150,6 +152,7 @@ const scenes: Record<string, Scene> = {
     queue: { sessions: collecting.queue!.sessions },
   },
   settings: collecting,
+  "landing-hold": { ...collecting, landingHold: "Waiting for the full check of main" },
   checking: {
     automatic: true,
     queue: {
@@ -297,6 +300,7 @@ applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
       queuedAt: ago(17 - index * 4),
     }),
   ),
+  landingHolds: scene.landingHold ? [{ sessionId: held.sessionId, reason: scene.landingHold }] : [],
   mergeQueues: scene.queue ? [{ projectPaths: [path], ...scene.queue }] : [],
   mergeQueueWork: scene.work
     ? [{ projectPath: path, unfinished: [], workers: [], abandoned: [], ...scene.work }]

@@ -28,6 +28,7 @@ import {
 } from "../projects/project-settings-schema";
 import { SessionResolveInput } from "../project-sessions/session-resolve-control";
 import { SessionPurposeSetInput } from "../project-sessions/session-purpose-control";
+import { LandingHoldReason } from "../project-sessions/session-reporting";
 import { inputRefsSchema } from "../conversations/task-input";
 import { promptFilesSchema } from "../conversations/prompt-files";
 import { messageRefsSchema } from "../conversations/message-reference";
@@ -95,7 +96,11 @@ export const BackendAgentInvocation = Schema.Union([
   operation("sessions.list-family", AgentListInput),
   operation("sessions.set-purpose", SessionPurposeSetInput),
   operation("sessions.resolve", SessionResolveInput),
-  operation("sessions.release-review", Schema.Struct(target)),
+  operation(
+    "sessions.set-landing-hold",
+    /** Null releases the hold, also one for agent review. */
+    Schema.Struct({ ...target, reason: Schema.NullOr(LandingHoldReason) }),
+  ),
   operation(
     "sessions.set-labels",
     Schema.Struct({
@@ -156,7 +161,7 @@ export const backendAgentCommands: ReadonlySet<string> = new Set([
   "sessions.set-labels",
   "sessions.set-purpose",
   "sessions.resolve",
-  "sessions.release-review",
+  "sessions.set-landing-hold",
   "sessions.info",
   "sessions.abort",
   "sessions.set-model",

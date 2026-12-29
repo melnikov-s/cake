@@ -7,6 +7,7 @@ import {
 } from "../../services/integrations/CakeSessionRuntimes";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { WorktreeLandingCoordinator } from "../../services/worktrees/WorktreeLandingCoordinator";
+import { landingHoldReason } from "../../contracts/session-families/session-family-document";
 import { isDirectProjectChatDelegation } from "../../contracts/worktrees/auto-merge-delegation";
 import { removeProject } from "../application/application";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
@@ -389,7 +390,8 @@ export const report = Effect.fn("AutoMerge.reportReadiness")(function* (
             `Readiness is ${stored.state}; it is not awaiting task completion or landing.`,
         };
       // The worker separately enforces toggle/epoch authorization, settlement and Git safety.
-      return { eligible: true as const };
+      const landingHold = landingHoldReason(document, target.sessionId);
+      return { eligible: true as const, ...(landingHold === undefined ? null : { landingHold }) };
     }),
   );
 });

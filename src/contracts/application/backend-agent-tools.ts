@@ -209,13 +209,22 @@ const definitions = [
     },
   },
   {
-    command: "sessions.release-review",
+    command: "sessions.set-landing-hold",
     scope: "global",
     discovery: {
       topic: "sessions",
-      summary: "Release your Project Chat's agent review hold",
+      summary: "Hold or release the landing of a session your Project Chat delegated",
       guidance: [
-        "Only after completing the review. Does not merge, resolve, wake the worker or confer readiness. Send a new request for fresh readiness; unchanged, already validated work needs no repeated checks.",
+        "reason holds finished work for something other than the work itself, such as “Waiting for the full check of main”. Before or after the session finishes; again to change the reason. At launch, pass sessions.create landingHold: {reason} instead. Users see the reason on the session and its to-do, which stays out of Needs attention. Never for something the user must decide.",
+        "The worker still declares readiness as usual. reason: null releases: Cake then lands the declared commit if it is unchanged and the usual landing checks allow it. A hold or its release never grants merge permission, merges, resolves or wakes the worker.",
+        "Release it yourself as soon as the reason is over. While you have nothing running, owed or scheduled that brings you back, Cake reminds you once and then asks the user.",
+        "reason: null also ends an agent review hold, only after completing the review. That one always needs fresh readiness.",
+        "freshReadinessRequired: true in the result means nothing lands by itself: ask the session for it with sessions.send. Unchanged, already validated work needs no repeated checks.",
+        "Refused while Cake is landing the work.",
+      ],
+      examples: [
+        { input: { sessionId: "session-id", reason: "Waiting for the full check of main" } },
+        { input: { sessionId: "session-id", reason: null } },
       ],
     },
   },

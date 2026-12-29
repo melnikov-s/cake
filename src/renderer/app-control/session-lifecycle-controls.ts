@@ -17,7 +17,7 @@ export const sessionLifecycleControls = [
         return {
           ok: false,
           command,
-          error: "Only the owning Project Chat can start an agent review hold.",
+          error: "Only the owning Project Chat can hold the landing of a session.",
         };
       const created = await host.sessions.create(input);
       const result: Extract<

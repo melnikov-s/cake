@@ -85,6 +85,7 @@ import * as agentSessionResolution from "../project-sessions/agentSessionResolut
 import * as sessionCompaction from "../project-sessions/sessionCompaction";
 import { searchDiagnostics } from "../diagnostics/searchDiagnostics";
 import * as projects from "../projects/projects";
+import * as projectTodos from "../projects/projectTodos";
 import type { TriggerServices } from "../triggers/agentConditions";
 import { whileSwitchHeld } from "../worktrees/autoMergeReadiness";
 import { batchStartOf, hasMergeQueue, managedSettingsProblem } from "../worktrees/mergeQueuePolicy";
@@ -484,24 +485,35 @@ export const invoke: (
             labels: selected,
           });
         }
-        case "sessions.release-review": {
+        case "sessions.set-landing-hold": {
           if (
             caller?.kind !== "cake-chat" ||
             !caller.projectPath ||
             caller.sessionId !== projectChatSessionId(caller.projectPath)
           )
-            return fail("Only the owning Project Chat can release an agent review hold.");
+            return fail("Only the owning Project Chat can hold or release a session's landing.");
+          const { reason } = invocation.arguments;
           const sessionId = yield* sessionReferences.resolve(
             invocation.arguments.sessionId,
             caller.sessionId,
           );
-          const released = yield* (yield* SessionFamilyStorage).releaseAgentReview(
-            sessionId,
-            caller.sessionId,
+          const storage = yield* SessionFamilyStorage;
+          if (reason === null) {
+            const released = yield* storage.releaseLanding(sessionId, caller.sessionId);
+            return released
+              ? toJsonValue({ ok: true, command, sessionId, landingHold: null, ...released })
+              : fail(
+                  "This Project Chat has no landing hold on that session that can end now. An agent review hold ends after the session delivered its result.",
+                );
+          }
+          // A merge that is just happening is finished first.
+          const problem = yield* whileSwitchHeld(
+            [caller.projectPath],
+            storage.holdLanding(sessionId, caller.sessionId, reason),
           );
-          return released
-            ? toJsonValue({ ok: true, command, sessionId, freshReadinessRequired: true })
-            : fail("No settled agent review hold owned by this Project Chat.");
+          if (problem !== undefined) return fail(problem);
+          yield* projectTodos.settleHeldResult(sessionId);
+          return toJsonValue({ ok: true, command, sessionId, landingHold: { reason } });
         }
         case "sessions.set-purpose": {
           const sessionId = yield* sessionReferences.resolve(

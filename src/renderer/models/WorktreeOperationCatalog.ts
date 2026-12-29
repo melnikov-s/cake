@@ -3,6 +3,7 @@ import type {
   MergeQueue,
   ProjectAutoMerge,
 } from "../../contracts/worktrees/auto-merge";
+import type { SessionLandingHold } from "../../contracts/worktrees/worktree-operation-data";
 import type { MergeQueueWork } from "../../contracts/worktrees/merge-queue-work";
 import { Model, child, observable } from "r-state-tree";
 import { WorktreeOperation } from "./WorktreeOperation";
@@ -11,6 +12,7 @@ import { WorktreeOperation } from "./WorktreeOperation";
 export class WorktreeOperationCatalog extends Model {
   autoMergeProjects: ProjectAutoMerge[] = observable([]);
   autoMergeRequests: AutoMergeRequest[] = observable([]);
+  landingHolds: SessionLandingHold[] = observable([]);
   mergeQueues: MergeQueue[] = observable([]);
   mergeQueueWork: MergeQueueWork[] = observable([]);
 

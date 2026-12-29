@@ -205,6 +205,9 @@ export class SidebarSessionListStore extends Store<{
     if (activity === "blocked") return { for: "user", activity };
     const reason = this.metadata.todoAttentionReason(sessionId);
     if (reason) return { for: "user", activity: "blocked", reason };
+    const hold = this.metadata.landingHold(sessionId);
+    if (hold !== undefined && !isActiveSessionActivity(activity))
+      return { for: "project-chat", reason: hold };
     return this.metadata.mergeQueueWait(sessionId);
   }
 

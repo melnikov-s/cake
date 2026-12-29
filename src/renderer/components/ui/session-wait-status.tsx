@@ -34,7 +34,7 @@ export function SessionWaitStatus({
         className="flex h-[1lh] max-w-full flex-wrap gap-x-1 overflow-hidden text-muted-foreground"
         title={reason ?? (fullProgress ? `${label} · ${fullProgress}` : label)}
       >
-        <span>{label}</span>
+        <span className="max-w-full truncate">{label}</span>
         {progress && <span> · {progress}</span>}
       </span>
       {children}

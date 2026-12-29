@@ -19,7 +19,15 @@ export type SessionWait =
       readonly held?: true;
       /** Why nothing merges now. It names the merge queue in full. */
       readonly stopped?: string;
+    }
+  | {
+      /** Its Project Chat, which holds the finished work back. */
+      readonly for: "project-chat";
+      readonly reason: string;
     };
+
+/** Always with the reason: only that tells the user that nothing is asked of them. */
+export const landingHoldLabel = (reason: string) => `On hold: ${reason}`;
 
 /**
  * The queue is named in every state, because "Checking" alone does not say what is checked. In the
@@ -27,6 +35,7 @@ export type SessionWait =
  */
 export function sessionWaitLabel(wait: SessionWait) {
   if (wait.for === "user") return "Waiting on you";
+  if (wait.for === "project-chat") return landingHoldLabel(wait.reason);
   if (wait.stopped) return "Queue stopped";
   return wait.held ? "Held in queue" : "In merge queue";
 }

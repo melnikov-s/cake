@@ -64,7 +64,19 @@ export const SessionRequester = Schema.Struct({
 });
 export interface SessionRequester extends Schema.Schema.Type<typeof SessionRequester> {}
 
-export const LandingHold = Schema.Literal("agent-review");
+/** One line for people: it is shown on the session and its to-do. */
+export const LandingHoldReason = Schema.Trim.pipe(
+  Schema.check(Schema.isMinLength(1), Schema.isMaxLength(200), Schema.isPattern(/^[^\r\n]*$/)),
+);
+export const AgentReviewHold = Schema.Literal("agent-review");
+/**
+ * Why Project Chat keeps finished work from landing. After a review the session has to declare
+ * readiness anew. With a reason, readiness declared during the hold lands once it is released.
+ */
+export const LandingHold = Schema.Union([
+  AgentReviewHold,
+  Schema.Struct({ reason: LandingHoldReason }),
+]);
 export type LandingHold = typeof LandingHold.Type;
 
 /** Cake Chat's resolved application control input; caller identity is never model supplied. */

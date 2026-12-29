@@ -134,7 +134,9 @@ it.effect(
               resultDelivery: "reply",
             },
           ]);
-          expect(yield* storage.releaseAgentReview(successor, parentSessionId)).toBe(true);
+          expect(yield* storage.releaseLanding(successor, parentSessionId)).toEqual({
+            freshReadinessRequired: true,
+          });
           expect(yield* todos.ofSession(sessionId)).toBeUndefined();
           expect((yield* todos.ofSession(successor))?.revision).toBe(1);
           const bindings = yield* SessionBindingStorage;

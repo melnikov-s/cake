@@ -9,6 +9,7 @@ const headlines: Record<string, string | RegExp> = {
   stopped: "Stopped",
   empty: "Nothing is waiting",
   settings: /^Next batch starts in/,
+  "landing-hold": /^Next batch starts in/,
 };
 
 /**
@@ -41,6 +42,8 @@ export function createMergeQueueViewScenario(base: VisualCaptureScenario): Visua
       if (state === "selected")
         for (const title of ["Sign in with a passkey", "Show plan usage in the sidebar"])
           await queue.getByRole("checkbox", { name: `Select ${title}`, exact: true }).check();
+      if (state === "landing-hold")
+        await expect(queue.getByText(/On hold: Waiting for the full check of main/)).toBeVisible();
       if (state === "checking")
         await queue.getByRole("button", { name: "Show live output", exact: true }).click();
       if (state === "settings")

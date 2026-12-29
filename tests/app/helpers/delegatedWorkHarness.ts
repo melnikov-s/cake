@@ -1,3 +1,5 @@
+import type { LandingHold } from "../../../src/contracts/project-sessions/session-reporting";
+import type { WorktreeRecord } from "../../../src/contracts/worktrees/managed-worktree-data";
 import { Context, Effect, Layer, Stream } from "effect";
 import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vitest";
@@ -87,6 +89,15 @@ export const start = Effect.fn("DelegatedWork.start")(function* (disk: Disk) {
   const settings = { unreadable: false };
   /** Sessions whose agent does not start. */
   const refused = new Set<string>();
+  const worktrees: WorktreeRecord[] = [];
+  let worktreeSessionId: string | undefined;
+  const worktree: WorktreeRecord = {
+    projectPath: project,
+    worktreePath: "/tree",
+    branch: "agent/parser",
+    baseBranch: "main",
+    createdAt: "1970-01-01T00:00:00.000Z",
+  };
   let reads = 0;
   const say = (sessionId: string, role: "user" | "assistant", text: string) => {
     const history = disk.histories.get(sessionId) ?? [];
@@ -157,7 +168,15 @@ export const start = Effect.fn("DelegatedWork.start")(function* (disk: Disk) {
         ...(disk.todos ? { initialTodos: disk.todos } : null),
         ...(disk.cakeChatTodos ? { initialCakeChatTodos: disk.cakeChatTodos } : null),
       }),
-      fakeManagedWorktrees({ records: () => Effect.succeed([]), awaitSetup: () => Effect.void }),
+      fakeManagedWorktrees({
+        records: () => Effect.sync(() => [...worktrees]),
+        createCheckout: () =>
+          Effect.sync(() => {
+            worktrees.push(worktree);
+            return worktree;
+          }),
+        awaitSetup: () => Effect.void,
+      }),
       fakePiModels({ resolve: (selection) => Effect.succeed(selection) }),
       fakeSessionArchiveStorage({
         resolveProject: (sessionId, { cwd, activeRoot, resolvedRoot }, context) =>
@@ -181,9 +200,14 @@ export const start = Effect.fn("DelegatedWork.start")(function* (disk: Disk) {
             disk.resolved.delete(sessionId);
             disk.histories.delete(sessionId);
           }),
-        locate: (id) =>
+        locate: (id, { cwd }) =>
           Effect.sync(() =>
-            disk.resolved.has(id) ? "resolved" : disk.histories.has(id) ? "active" : undefined,
+            disk.resolved.has(id)
+              ? "resolved"
+              : disk.histories.has(id) &&
+                  (cwd === worktree.worktreePath) === (id === worktreeSessionId)
+                ? "active"
+                : undefined,
           ),
       }),
       fakeRendererRequestCoordinator({
@@ -284,7 +308,12 @@ export const start = Effect.fn("DelegatedWork.start")(function* (disk: Disk) {
     yield* pass(3);
   });
   const launch = Effect.fn("DelegatedWork.launch")(function* (
-    settings: { readonly by?: string; readonly purpose?: "user" | "delegated" } = {},
+    settings: {
+      readonly by?: string;
+      readonly purpose?: "user" | "delegated";
+      /** Only one such session at a time, in a worktree of its own. */
+      readonly landingHold?: LandingHold;
+    } = {},
   ) {
     const requester = {
       kind: "cake-chat" as const,
@@ -298,10 +327,14 @@ export const start = Effect.fn("DelegatedWork.start")(function* (disk: Disk) {
         initialPrompt: "Refactor the parser and run its checks.",
         model: { provider: "p", modelId: "m", thinkingLevel: "off", fastMode: false },
         purpose: settings.purpose ?? "delegated",
+        ...(settings.landingHold
+          ? { landingHold: settings.landingHold, worktreeName: "parser" }
+          : null),
         source: requester,
         requester,
       }),
     );
+    if (settings.landingHold) worktreeSessionId = sessionId;
     yield* pass(3);
     return sessionId;
   });

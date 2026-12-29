@@ -30,6 +30,10 @@ import type {
   MergeStarter,
   WorktreeRecord,
 } from "../../contracts/worktrees/managed-worktree-data";
+import {
+  landingHeld,
+  landingHoldReason,
+} from "../../contracts/session-families/session-family-document";
 import { recordActivity } from "../../services/storage/ActivityHistory";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { MergeQueueStorage } from "../../services/storage/MergeQueueStorage";
@@ -139,6 +143,9 @@ export const standingOf = Effect.fn("MergeQueue.standingOf")(function* (
   const { holds } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
   if (holds.some((hold) => hold.sessionId === request.sessionId))
     return { status: "held", reason: "Held in the merge queue", onPurpose: true };
+  const landingHold = landingHoldReason(document, request.sessionId);
+  if (landingHold !== undefined)
+    return { status: "held", reason: landingHeld(landingHold), onPurpose: true };
   const check = mergeCheckOf(project);
   if (!check) return { status: "held", reason: "The project has no check command", stuck: true };
   const operation = state.operations.get(request.workspacePath);
@@ -1174,9 +1181,8 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
   const coordinator = yield* WorktreeLandingCoordinator;
   const application = yield* ApplicationState;
   const records = yield* (yield* ManagedWorktrees).records();
-  const requests = ((yield* storage.state()).autoMergeRequests ?? []).filter(
-    (item) => item.queuedAt !== undefined,
-  );
+  const document = yield* storage.state();
+  const requests = (document.autoMergeRequests ?? []).filter((item) => item.queuedAt !== undefined);
   const repositories = new Map<string, AutoMergeRequest[]>();
   for (const { projectPath } of records.filter((record) => record.mergeBatch))
     repositories.set(yield* repositoryOf(projectPath), []);
@@ -1382,7 +1388,8 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
         return {
           sessionId: item.sessionId,
           inBatch,
-          ...(holds.some((hold) => hold.sessionId === item.sessionId)
+          ...(holds.some((hold) => hold.sessionId === item.sessionId) ||
+          landingHoldReason(document, item.sessionId) !== undefined
             ? { held: true as const }
             : null),
           ...(!inBatch && batch?.selected?.requestIds.has(operationIdOf(item))

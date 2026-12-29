@@ -280,12 +280,16 @@ function renderTodos(
       landing = value;
       await act(async () => applySnapshot(fixture.models.projects, { projects: [project()] }));
     },
-    async updateMergeRequests(requests: AutoMergeRequest[]) {
+    async updateMergeRequests(
+      requests: AutoMergeRequest[],
+      landingHolds: { sessionId: string; reason: string }[] = [],
+    ) {
       await act(async () =>
         applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
           operations: [],
           autoMergeProjects: fixture.models.worktreeOperations.autoMergeProjects,
           autoMergeRequests: requests,
+          landingHolds,
         }),
       );
     },
@@ -379,6 +383,26 @@ it("external projects do not present retained readiness as merge-ready, but keep
     mergeRequest("ready", { state: "failed", message: "Target dirty" }),
   ]);
   expect(screen.getByLabelText("Merge status for ready").textContent).toContain("Target dirty");
+});
+
+it("shows why held work waits instead of offering it for merging", async () => {
+  const held = todo(992, undefined, ["held"]);
+  const reason = "Waiting for the full check of main";
+  using fixture = renderTodos(false, {
+    todos: { ...emptyProjectTodos(), items: [held] },
+    sessions: [
+      sessionSummary({ sessionId: "held", projectPath: "/cake", latestTurnOutcome: "complete" }),
+    ],
+    autoMergeRequests: [mergeRequest("held")],
+  });
+  expect(todoSection("Ready to Merge to-dos")).toBeDefined();
+  await fixture.updateMergeRequests([mergeRequest("held")], [{ sessionId: "held", reason }]);
+  expect(screen.queryByRole("list", { name: "Ready to Merge to-dos" })).toBeNull();
+  expect(screen.getByText(`On hold: ${reason}`)).toBeDefined();
+  await fixture.user.click(screen.getByRole("button", { name: `Show 1 link for ${held.title}` }));
+  expect(screen.getByLabelText("Merge status for held").textContent).toBe(`On hold: ${reason}`);
+  await fixture.updateMergeRequests([mergeRequest("held")]);
+  expect(todoSection("Ready to Merge to-dos")).toBeDefined();
 });
 
 it("repairs only the opened list through the real backend and projection, never while closed or on projection refresh", async () => {

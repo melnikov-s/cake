@@ -998,6 +998,13 @@ wakes nobody twice, also after a restart. A pass takes back a notice whose stop 
 `mergeQueue.restart` only forgets the stopped batch and its notice. The timer then starts the work
 again, so a pause, a merge manager and every check still apply.
 
+A landing hold is `landingHold` of the launch in `SessionFamilyStorage`, and nothing else stores it.
+`autoMerge.runPass` leaves a held declaration `ready`, or lets it join the merge queue, where
+`standingOf` reports it as held. The same store refuses a hold on a landing that started and the start
+of a landing that is held, so neither can overtake the other. `delegatedCompletionReviews` plans no
+review for held work. `delegatedStalls` counts the hold as a next step only while something will bring
+Project Chat back.
+
 [`MergeBatches`](../../src/services/worktrees/MergeBatches.ts) does the Git work. It resets, cleans
 and rebases only in checkouts that it made itself, whose worktree records carry `mergeBatch` and stay
 out of the renderer catalog. In the target checkout it only runs `git merge --ff-only`, under the same

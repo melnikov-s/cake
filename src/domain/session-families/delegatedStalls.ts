@@ -20,6 +20,7 @@ import type { ScheduledMessage } from "../../contracts/scheduled-messages/schedu
 import {
   familyMemberIds,
   focusSessionIds,
+  landingHoldReason,
   NOTICE_DELIVERY_MAX_FAILURES,
   STALL_PREFIX,
   type FamilyTurn,
@@ -172,6 +173,8 @@ function landingPending(
       (operation.phase !== "stalled" || operation.automatic)
     )
       return true;
+  // Only Project Chat ends its own hold, so the readiness beneath it is no next step.
+  if (landingHoldReason(document, sessionId) !== undefined) return false;
   // Its merge queue stopped, and nothing starts it again.
   if (landing.stoppedWork?.has(sessionId)) return false;
   const request = document.autoMergeRequests?.findLast((item) => item.sessionId === sessionId);
@@ -198,6 +201,35 @@ function queueStop({ sessionId }: Delegation, { document, landing }: Facts) {
       ? undefined
       : document.autoMergeRequests?.findLast((item) => item.sessionId === sessionId)?.stopNoticeId;
   return reason === undefined || noticeId === undefined ? undefined : { reason, noticeId };
+}
+
+/** Project Chat still hears of something, and can release its hold then. It alone knows what the
+ * hold waits for, so anything that brings it back counts. */
+function holdContinues(
+  { sessionId, chatId }: Delegation,
+  { document, busy, scheduled }: Pick<Facts, "document" | "busy" | "scheduled">,
+) {
+  return (
+    landingHoldReason(document, sessionId) !== undefined &&
+    // Its own command or a subagent.
+    (busy.has(chatId) ||
+      document.turns.some(
+        (turn) =>
+          turn.senderSessionId === chatId &&
+          !turn.reported &&
+          (turn.deliveryFailureCount ?? 0) < NOTICE_DELIVERY_MAX_FAILURES,
+      ) ||
+      document.coordinatorDigest?.some(
+        (item) =>
+          item.coordinatorSessionId === chatId &&
+          !item.userInputOnly &&
+          !item.id.startsWith(STALL_PREFIX),
+      ) ||
+      scheduled.some(
+        ({ targetSessionId, attempt, cancelRequested, deliveryError }) =>
+          targetSessionId === chatId && !cancelRequested && !deliveryError && !attempt?.read,
+      ))
+  );
 }
 
 /** What moves this session on without anyone's help, or undefined if nothing does. */
@@ -241,6 +273,7 @@ function nextStep(delegation: Delegation, facts: Facts): string | undefined {
   )
     return "board delivery";
   if (landingPending(delegation, facts)) return "landing";
+  if (holdContinues(delegation, facts)) return "held";
   const reference = shortId(sessionId);
   if (
     scheduled.some(
@@ -292,6 +325,7 @@ const wake = Effect.fn("DelegatedStalls.wake")(function* (
     ? yield* recovery.value.get(sessionId).pipe(Effect.orElseSucceed(() => undefined))
     : undefined;
   const issue = status?.recoveryIssue ?? saved?.issue;
+  const hold = landingHoldReason(document, sessionId);
   const outcome = issue
     ? "blocked"
     : (currentSessionOutcome(
@@ -318,12 +352,17 @@ const wake = Effect.fn("DelegatedStalls.wake")(function* (
       kind:
         outcome !== "completed"
           ? "blocked"
-          : ((last.ref ? known?.kind : undefined) ?? spawn?.landingHold ?? "investigation"),
+          : ((last.ref ? known?.kind : undefined) ??
+            (spawn?.landingHold === "agent-review" ? spawn.landingHold : "investigation")),
     },
     {
       ...result,
       status: outcome,
-      summary: `Idle with no next step: no report, reply, landing or message is pending. Give it one, resolve it, or put its to-do in Needs attention. ${
+      summary: `${
+        hold === undefined
+          ? "Idle with no next step: no report, reply, landing or message is pending. Give it one, resolve it, or put its to-do in Needs attention."
+          : `You still hold its landing (${hold}), and nothing is pending that brings you back to it. If that is over, release it with sessions.set-landing-hold {sessionId, reason: null}. Otherwise schedule a message to yourself for when to look again.`
+      } ${
         issue ? `Cake could not go on with it: ${issue.slice(0, 200)}. ` : ""
       }${describeLast(last)}`,
       ...(last.text ? { report: { text: last.text } } : null),
@@ -351,7 +390,11 @@ const flag = Effect.fn("DelegatedStalls.flag")(function* (
   const flagged = yield* todos.surfaceStall({
     sessionId,
     id,
-    reason: `Decide what happens with “${title.slice(0, 300)}”. Its session stopped with no next step, and ${problem}.`,
+    reason:
+      `Decide what happens with “${title.slice(0, 200)}”. Its session stopped with no next step, and ${problem}.`.slice(
+        0,
+        512,
+      ),
   });
   yield* Effect.logInfo("Delegated session still has no next step").pipe(
     Effect.annotateLogs({ sessionId, stallId: id, flagged }),
@@ -410,9 +453,17 @@ function makeReconciler() {
       );
       return settled;
     }
-    const id = stallId(sessionId, last.newest);
+    const hold = landingHoldReason(facts.document, sessionId);
+    // Its owner may have heard of the same message before it set the hold.
+    const id = stallId(sessionId, hold === undefined ? last.newest : `${last.newest} ${hold}`);
     if (facts.document.completionInbox?.some((item) => item.id === id)) {
-      yield* flag(current, id, `${owner} did not continue it`);
+      yield* flag(
+        current,
+        id,
+        hold === undefined
+          ? `${owner} did not continue it`
+          : `${owner} still holds its merge (${hold})`,
+      );
       return settled;
     }
     yield* wake(current, facts.document, id, last);

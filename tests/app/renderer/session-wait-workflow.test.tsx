@@ -352,3 +352,26 @@ it("shows on a collapsed Delegated group that one of its sessions waits for the 
   view.publish(session("worker", "delegated", { recoveryIssue: "Interrupted" }));
   expect(dot()?.classList.contains("bg-attention")).toBe(true);
 });
+
+it("says why Project Chat holds finished work, but not while the session works or needs the user", () => {
+  const hold = "Waiting for the full check of main";
+  using view = setup([
+    session("worker", "delegated"),
+    session("busy", "delegated", { running: true }),
+  ]);
+  act(() =>
+    applyWorktreeOperationCatalogUpdate(view.models.worktreeOperations, {
+      operations: [],
+      landingHolds: [
+        { sessionId: "worker", reason: hold },
+        { sessionId: "busy", reason: hold },
+      ],
+    }),
+  );
+  expect(view.status("worker")).toBe(`On hold: ${hold}`);
+  expect(view.tooltip("worker")).toBe(`On hold: ${hold}`);
+  expect(view.dot("worker")).toBeNull();
+  expect(view.status("busy")).not.toContain(hold);
+  view.showTodos(attention(["worker"]));
+  expect(view.status("worker")).toBe("Waiting on you");
+});

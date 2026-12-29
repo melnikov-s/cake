@@ -877,8 +877,8 @@ describe("permanent Cake Chat", () => {
         );
         expect(prompt()).toContain("Hold automatic landing; do not declare readiness");
         expect(prompt()).toContain('landingHold: "agent-review"');
-        expect(prompt()).toContain("sessions.release-review {sessionId}");
-        expect(commands).toContain("sessions.release-review");
+        expect(prompt()).toContain("sessions.set-landing-hold {sessionId, reason: null}");
+        expect(commands).toContain("sessions.set-landing-hold");
         expect(prompt()).toContain("Do not ask for approval or acknowledge a report to trigger it");
         expect(commands).toContain("html.present");
         expect(commands).toContain("widgets.present");

@@ -1,8 +1,9 @@
 import { Clock, Effect, Option, SubscriptionRef } from "effect";
 import type { ApplicationState as ApplicationStateValue } from "../../contracts/application/application-data";
-import type {
-  SessionFamilyDocument,
-  SessionRelationship,
+import {
+  landingHoldReason,
+  type SessionFamilyDocument,
+  type SessionRelationship,
 } from "../../contracts/session-families/session-family-document";
 import {
   completionPrefix,
@@ -110,6 +111,13 @@ function decision(
     request.state === "landed" ||
     request.state === "landing" ||
     request.state === "pending"
+  )
+    return;
+  // Project Chat has the next step. What failed or already merged is not what it waits with.
+  if (
+    landingHoldReason(document, sessionId) !== undefined &&
+    request.state !== "failed" &&
+    !request.outcome?.merged
   )
     return;
   // Neither the app run nor the epoch limits what waits in the merge queue.

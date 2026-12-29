@@ -13,6 +13,7 @@ import { TurnStop } from "../conversations/turn-stop";
 import {
   CakeChatLaunchReport,
   CakeChatLaunchStatus,
+  AgentReviewHold,
   LandingHold,
   SessionCompletionReport,
   SessionRequester,
@@ -104,7 +105,7 @@ export const SpawnedSession = Schema.Struct({
   projectPath: BoundedPath,
   workingDirectory: BoundedPath,
   requester: SessionRequester,
-  /** Set at direct delegation; persists independently of delivery and follow-up turns. */
+  /** Only the owning Project Chat sets or releases it. Independent of delivery and follow-ups. */
   landingHold: Schema.optionalKey(LandingHold),
   reportDelivered: Schema.Boolean,
   /** A factual stop notice is a settled handoff, but not a successful result report. */
@@ -127,7 +128,7 @@ export const FamilyTurn = Schema.Struct({
   /** What the session said last, for a caller that gets no result. Empty if it said nothing. */
   lastMessage: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2000))),
   /** Settlement snapshot for idempotent result delivery. */
-  landingHold: Schema.optionalKey(LandingHold),
+  landingHold: Schema.optionalKey(AgentReviewHold),
   /** The session executing the request. */
   sessionId: BoundedId,
   /** The session that asked for the response. */
@@ -296,6 +297,17 @@ export const SessionFamilyDocument = Schema.Struct({
   queuedAttention: Schema.optionalKey(Schema.Array(QueuedAttention)),
 });
 export interface SessionFamilyDocument extends Schema.Schema.Type<typeof SessionFamilyDocument> {}
+
+/** Why Project Chat holds the session's landing, apart from a review of its own. */
+export function landingHoldReason(
+  { spawnedSessions }: Pick<SessionFamilyDocument, "spawnedSessions">,
+  sessionId: string,
+) {
+  const hold = spawnedSessions.find((spawn) => spawn.sessionId === sessionId)?.landingHold;
+  return hold && hold !== "agent-review" ? hold.reason : undefined;
+}
+
+export const landingHeld = (reason: string) => `Project Chat holds it: ${reason}`;
 
 /** Family membership survives closing Focus. Only promotion publishes this
  * visit and its descendants; a child's own purpose is still delegated. */

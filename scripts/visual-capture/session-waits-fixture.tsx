@@ -21,6 +21,7 @@ const rows = [
   { id: "queued", title: "Show plan usage in the sidebar", branch: "plan-usage", age: 20 },
   { id: "checking", title: "Sign in with a passkey", branch: "passkey-sign-in", age: 26 },
   { id: "stopped", title: "Keep the scroll position", branch: "scroll-position", age: 28 },
+  { id: "held", title: "Load long chats faster", branch: "long-chats", age: 29 },
   { id: "working", title: "Remove duplicate Electron tests", branch: "electron-tests", age: 31 },
   { id: "background", title: "Update vulnerable libraries", branch: "update-libraries", age: 35 },
   { id: "idle", title: "Investigate a flaky test", branch: "flaky-test", age: 95 },
@@ -97,6 +98,7 @@ applyManagedWorktreeCatalogUpdate(fixture.models.worktrees, {
 applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
   operations: [],
   autoMergeProjects: [{ projectPath: path, enabled: true, epoch: "one", status: "" }],
+  landingHolds: [{ sessionId: "held", reason: "Waiting for the full check of main" }],
   mergeQueues: [
     {
       projectPaths: [path],

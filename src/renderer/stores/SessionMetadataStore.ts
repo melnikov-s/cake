@@ -226,6 +226,12 @@ export class SessionMetadataStore extends Store<{
     return undefined;
   }
 
+  /** Why its Project Chat keeps the session's finished work from landing. */
+  landingHold(sessionId: string) {
+    return this.props.worktreeOperations?.landingHolds.find((hold) => hold.sessionId === sessionId)
+      ?.reason;
+  }
+
   /** Latest structured declaration wins; reading a report never consumes readiness. */
   sessionMergeReadiness(sessionId: string) {
     const request = this.props.worktreeOperations?.autoMergeRequests.findLast(
@@ -240,7 +246,7 @@ export class SessionMetadataStore extends Store<{
       Boolean(
         projectPath &&
         this.props.projects.find(projectPath)?.settings.worktreeLanding === "pull-request",
-      ),
+      ) || this.landingHold(sessionId) !== undefined,
       this.isResolved(sessionId),
     );
   }
@@ -250,6 +256,7 @@ export class SessionMetadataStore extends Store<{
     const latest = new Map<string, AutoMergeRequest>();
     for (const request of this.props.worktreeOperations?.autoMergeRequests ?? [])
       latest.set(request.sessionId, request);
+    const held = new Set(this.props.worktreeOperations?.landingHolds.map((hold) => hold.sessionId));
     const externalProjects = new Set(
       this.props.projects.projects
         .filter((project) => project.settings.worktreeLanding === "pull-request")
@@ -268,7 +275,7 @@ export class SessionMetadataStore extends Store<{
         (directory ? this.props.catalog.projectPathFor(directory) : undefined);
       return this.effectiveMergeReadiness(
         request,
-        Boolean(projectPath && externalProjects.has(projectPath)),
+        held.has(sessionId) || Boolean(projectPath && externalProjects.has(projectPath)),
         session?.resolved === true,
       );
     };
@@ -276,11 +283,12 @@ export class SessionMetadataStore extends Store<{
 
   private effectiveMergeReadiness(
     request: AutoMergeRequest | undefined,
-    external: boolean,
+    /** The user has nothing to merge here: it merges outside Cake, or Project Chat holds it. */
+    unavailable: boolean,
     resolved: boolean,
   ) {
     if (
-      external &&
+      unavailable &&
       request?.state !== "failed" &&
       request?.state !== "landing" &&
       !request?.outcome?.merged

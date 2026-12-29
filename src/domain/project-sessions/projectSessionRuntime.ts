@@ -11,7 +11,11 @@ import type { MergeReadiness } from "../../contracts/worktrees/auto-merge";
 import type { DiscussionTitleRequests } from "../../services/discussion-sessions/DiscussionTitleRequests";
 import { makeMergeQueueControl } from "../worktrees/mergeManager";
 import * as autoMergeReadiness from "../worktrees/autoMergeReadiness";
-import { projectAutoMergeBlock, workerAutoMergePrompt } from "../worktrees/autoMergeHandoff";
+import {
+  heldWorkerPrompt,
+  projectAutoMergeBlock,
+  workerAutoMergePrompt,
+} from "../worktrees/autoMergeHandoff";
 import { isDirectProjectChatDelegation } from "../../contracts/worktrees/auto-merge-delegation";
 import { makeTurnLifecycle } from "./projectSessionTurnLifecycle";
 import type { invokeGlobalArtifactCommand } from "../artifacts/globalArtifacts";
@@ -108,6 +112,7 @@ import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorag
 import {
   familyMember,
   focusSessionIds,
+  landingHoldReason,
 } from "../../contracts/session-families/session-family-document";
 import type { SubagentCoordinator } from "../../services/subagents/SubagentCoordinator";
 import type { SubagentEnvironment } from "../../services/subagents/SubagentEnvironment";
@@ -524,7 +529,10 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
                 projectSettings?.worktreeLanding === "pull-request"
               ? "Auto-merge unavailable: this session runtime does not expose worktrees.reportReadiness."
               : workerAutoMergePrompt(project);
-          return `${relationship}\n\n${status}`;
+          const hold = landingHoldReason(state, sessionId);
+          return [relationship, status, hold !== undefined && heldWorkerPrompt(hold)]
+            .filter(Boolean)
+            .join("\n\n");
         }),
       personalInstructions: () =>
         run(families.state()).then((state) =>

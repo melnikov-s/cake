@@ -845,6 +845,19 @@ export const settleShownResult = Effect.fn("ProjectTodos.settleShownResult")(fun
   );
 });
 
+/** Project Chat holds the finished work, so Cake's own notice about it asks the user for nothing. */
+export const settleHeldResult = Effect.fn("ProjectTodos.settleHeldResult")(function* (
+  sessionId: string,
+) {
+  const owned = yield* owners((yield* ApplicationState).snapshot(), sessionId);
+  for (const { scope, item } of owned)
+    if (
+      item.attentionRequestId !== undefined &&
+      item.attentionRequestId === item.completionReviews?.[sessionId]
+    )
+      yield* settleShownResult(scope, item.id);
+});
+
 interface DelegatedResult {
   readonly sessionId: string;
   readonly id: string;

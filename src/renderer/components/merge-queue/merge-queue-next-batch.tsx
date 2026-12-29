@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { mergeQueueProblem } from "../../lib/merge-queue-status";
+import { landingHoldLabel } from "../../lib/session-wait";
 import { shortDateTime } from "../../lib/short-date-time";
 import { RootStore } from "../../stores/RootStore";
 import { Button } from "../ui/button";
@@ -21,7 +22,10 @@ export const MergeQueueNextBatch = observer(function MergeQueueNextBatch({
   const queue = store.queue(projectPath);
   const waiting = store.waiting(projectPath);
   const selection = store.selection(projectPath);
-  const held = selection.filter((session) => session.held);
+  // Only Project Chat releases what it holds.
+  const held = selection.filter(
+    ({ sessionId, held }) => held && root.sessionMetadataStore.landingHold(sessionId) === undefined,
+  );
   const ready = selection.filter((session) => !session.held);
   const running = queue.activity !== undefined;
   const shared = queue.projectPaths.length > 1;
@@ -72,6 +76,7 @@ export const MergeQueueNextBatch = observer(function MergeQueueNextBatch({
             {waiting.map(({ sessionId, held, chosen }) => {
               const title = root.sessionMetadataStore.sessionTitle(sessionId) ?? "Session";
               const request = store.request(sessionId);
+              const hold = root.sessionMetadataStore.landingHold(sessionId);
               return (
                 <MergeQueueSession
                   key={sessionId}
@@ -86,7 +91,7 @@ export const MergeQueueNextBatch = observer(function MergeQueueNextBatch({
                     />
                   }
                   facts={[
-                    held && "Held",
+                    held && (hold === undefined ? "Held" : landingHoldLabel(hold)),
                     chosen && "In the next batch",
                     request?.queuedAt !== undefined && `Joined ${shortDateTime(request.queuedAt)}`,
                     shared &&

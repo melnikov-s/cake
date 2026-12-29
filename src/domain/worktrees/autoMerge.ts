@@ -2,6 +2,10 @@ import { Clock, Effect, Option, Schedule, SubscriptionRef } from "effect";
 import { recordActivity } from "../../services/storage/ActivityHistory";
 import { isDirectProjectChatDelegation } from "../../contracts/worktrees/auto-merge-delegation";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
+import {
+  landingHeld,
+  landingHoldReason,
+} from "../../contracts/session-families/session-family-document";
 import { sessionPurpose } from "../../contracts/project-sessions/session-purpose";
 import { WorktreeLandingError } from "../../contracts/worktrees/worktree-landing-data";
 import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
@@ -82,13 +86,19 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
     | WorktreeLandingCoordinator
   >();
   yield* landings.reconcileCancellations();
-  const requests = (yield* storage.state()).autoMergeRequests ?? emptyRequests;
+  const { autoMergeRequests: requests = emptyRequests, spawnedSessions } = yield* storage.state();
+  const landingHolds = spawnedSessions.flatMap(({ sessionId, landingHold }) =>
+    landingHold && landingHold !== "agent-review"
+      ? [{ sessionId, reason: landingHold.reason }]
+      : [],
+  );
   // SubscriptionRef.update publishes even when its callback returns the same state.
   // An idle worker pass must not resend every retained operation to the renderer.
   yield* SubscriptionRef.updateSome(coordinator.state, (state) =>
-    state.autoMergeRequests === requests
+    state.autoMergeRequests === requests &&
+    JSON.stringify(state.landingHolds ?? []) === JSON.stringify(landingHolds)
       ? Option.none()
-      : Option.some({ ...state, autoMergeRequests: requests }),
+      : Option.some({ ...state, autoMergeRequests: requests, landingHolds }),
   );
   for (const request of requests) {
     // The merge queue owns what waits in it, and what it returned to its session.
@@ -257,6 +267,7 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
       owner,
     );
     const document = yield* storage.state();
+    const hold = landingHoldReason(document, request.sessionId);
     // The task's own settlement authorizes readiness; delivery to the requester is independent.
     const reason =
       request.state === "pending"
@@ -269,9 +280,12 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
               ? "Auto-merge is off; ready for manual landing"
               : (yield* workIn(request.workspacePath)) !== undefined
                 ? waitingForIdle
-                : request.needsQueueCheck && !queued
-                  ? "Nothing checked this work, and the project has no check command any more; fresh validated readiness required"
-                  : undefined;
+                : // The queue keeps held work in its place, as it does for its own holds.
+                  !queued && hold !== undefined
+                  ? landingHeld(hold)
+                  : request.needsQueueCheck && !queued
+                    ? "Nothing checked this work, and the project has no check command any more; fresh validated readiness required"
+                    : undefined;
     if (reason) {
       yield* storage.updateAutoMerge(request.id, request.state, reason, undefined, request);
       continue;

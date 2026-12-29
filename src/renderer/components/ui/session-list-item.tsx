@@ -235,7 +235,11 @@ export const SessionListItem = observer(function SessionListItem({
   const hasActivityTime =
     Boolean(wait || task) || isActiveSessionActivity(activity) || Boolean(activityTime.trim());
   const waitReason =
-    wait?.for === "user" ? (wait.reason ?? sessionActivityLabel(wait.activity)) : wait?.stopped;
+    wait?.for === "user"
+      ? (wait.reason ?? sessionActivityLabel(wait.activity))
+      : wait?.for === "merge-queue"
+        ? wait.stopped
+        : undefined;
   // The dots of work and of attention come first. The green one does not: a queued session needs
   // nothing from the user.
   const showQueue =

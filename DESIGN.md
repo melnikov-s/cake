@@ -96,7 +96,9 @@ legacy sessions fall back to their last activity time. A delegated session that 
 something says so in place of its last activity time: "Waiting on you" with the amber dot, then
 its place in the merge queue. That text always names the queue: "In merge queue" with the minutes
 left or what its batch does, "Queue stopped" after a problem with the reason in the tooltip, or
-"Held in queue". A queued session shows the merge icon in muted gray
+"Held in queue". Finished work whose merge Project Chat holds says "On hold:" with the reason, in muted
+gray and cut at the end of the line, with all of it in the tooltip. Its to-do says the same, and is not
+"Ready to merge". A queued session shows the merge icon in muted gray
 where the status dot goes, not a dot in another color. Amber and blue dots replace the icon; the
 icon replaces a green one, because a queued session needs nothing from the user. A session that
 waits for background work says "Running 53 min" or "Queued 26 min" and what the agent called it, with

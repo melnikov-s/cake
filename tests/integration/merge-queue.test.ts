@@ -2817,6 +2817,47 @@ it("keeps held work out of batches, also a running one and after a restart, unti
   expect(project.subjects()).toEqual(["Work of alpha", "Work of beta", "Base"]);
 }, 60_000);
 
+it("keeps work that Project Chat holds in its place, also after a restart, until it is released", async () => {
+  const project = setup();
+  const chat = projectChatSessionId(project.root);
+  const reason = "Waiting for the full check of main";
+  writeFileSync(project.at("hold"), "");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.join("beta", { "beta.txt": "beta\n" });
+      yield* cake.until(() => project.checks().length === 1);
+      expect(yield* cake.storage.holdLanding("alpha", chat, reason)).toBeUndefined();
+      yield* cake.until(() => project.checks().length === 2);
+      rmSync(project.at("hold"));
+      const queue = yield* cake.until(
+        (item) => item?.sessions.length === 1 && item.activity === undefined,
+      );
+      expect(queue).toEqual({
+        projectPaths: [project.root],
+        sessions: [{ sessionId: "alpha", inBatch: false, held: true }],
+      });
+      expect((yield* cake.request("alpha"))?.message).toContain(reason);
+      expect(yield* why(cake.user.hold(["alpha"], false))).toContain(
+        "only Project Chat can release it",
+      );
+    }),
+  );
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.startNow;
+      for (let round = 0; round < 5; round += 1) yield* cake.pass;
+      expect(project.subjects()).toEqual(["Work of beta", "Base"]);
+      expect(yield* cake.storage.releaseLanding("alpha", chat)).toEqual({
+        freshReadinessRequired: false,
+      });
+      yield* cake.until(settled);
+    }),
+  );
+  expect(project.prompts).toEqual([]);
+  expect(project.subjects()).toEqual(["Work of alpha", "Work of beta", "Base"]);
+}, 60_000);
+
 it("stops a batch on request, blames nobody, and merges the work in the next one", async () => {
   const project = setup();
   writeFileSync(project.at("hold"), "");
