@@ -13,7 +13,16 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { Clock, type Context, Effect, Fiber, Layer, Schema, SubscriptionRef } from "effect";
+import {
+  Clock,
+  type Context,
+  Effect,
+  Fiber,
+  Layer,
+  Schedule,
+  Schema,
+  SubscriptionRef,
+} from "effect";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { expect, it, onTestFinished } from "vitest";
 import {
@@ -3052,6 +3061,145 @@ it.each([
   },
   60_000,
 );
+
+const pausedRebaseMerges = [
+  "worktrees.merge",
+  "worktrees.merge-and-resolve",
+  "the Merge button",
+  "Auto-merge",
+  "the merge queue",
+] as const;
+it.each(pausedRebaseMerges)(
+  "merges with %s after the session finished its conflicting rebase in Git",
+  async (how) => {
+    const project = setup(
+      how === "the merge queue" ? { mergeBatchMinutes: 0 } : { mergeCheckCommand: "" },
+    );
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        const workspace = yield* cake.join("alpha", { "shared.txt": "alpha\n" }, { queued: false });
+        const target = { sessionId: "alpha", workspacePath: workspace };
+        writeFileSync(join(project.root, "shared.txt"), "main\n");
+        git(project.root, "commit", "-qam", "Change main");
+        expect(yield* worktreeMerges.rebase(target)).toMatchObject({ outcome: "conflicts" });
+        // The window shows the session while the rebase is paused.
+        yield* worktreeLandings.inspect(target);
+        expect(yield* cake.operation(workspace)).toMatchObject({
+          kind: "rebase",
+          phase: "stalled",
+        });
+
+        writeFileSync(join(workspace, "shared.txt"), "both\n");
+        git(workspace, "add", "shared.txt");
+        git(workspace, "-c", "core.editor=true", "rebase", "--continue");
+        writeFileSync(join(project.root, "later.txt"), "later\n");
+        git(project.root, "add", "-A");
+        git(project.root, "commit", "-qm", "Later");
+
+        if (how === "worktrees.merge")
+          expect(yield* cake.agentMerge("alpha", workspace)).toMatchObject({ outcome: "landed" });
+        else if (how === "worktrees.merge-and-resolve")
+          expect(yield* worktreeMerges.mergeAndResolve(target)).toMatchObject({
+            outcome: "landed-and-resolved",
+          });
+        else if (how === "the Merge button") {
+          yield* cake.userMerge("alpha", workspace);
+          // No pass meanwhile: it would judge the declaration from before the rebase.
+          yield* cake.operation(workspace).pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("50 millis"),
+              while: (item) => item?.phase !== "landed",
+            }),
+            Effect.timeout("20 seconds"),
+          );
+        } else {
+          yield* cake.redeclare("alpha");
+          yield* cake.until(() => cake.request("alpha").pipe(Effect.map(isLanded)));
+        }
+      }),
+    );
+    expect(project.prompts).toEqual([]);
+    expect(project.subjects()).toEqual(["Work of alpha", "Later", "Change main", "Base"]);
+  },
+  60_000,
+);
+
+it("forgets a paused rebase when the session is shown again after Git ended it", async () => {
+  const project = setup({ mergeCheckCommand: "" });
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const workspace = yield* cake.join("alpha", { "shared.txt": "alpha\n" }, { queued: false });
+      const target = { sessionId: "alpha", workspacePath: workspace };
+      writeFileSync(join(project.root, "shared.txt"), "main\n");
+      git(project.root, "commit", "-qam", "Change main");
+      yield* worktreeMerges.rebase(target);
+      yield* worktreeLandings.inspect(target);
+      // Leaves the branch behind main.
+      git(workspace, "rebase", "--abort");
+      expect(yield* worktreeLandings.inspect(target)).not.toHaveProperty("operation");
+      expect(yield* cake.operation(workspace)).toBeUndefined();
+    }),
+  );
+}, 60_000);
+
+it("merges queued work whose session gave up its rebase", async () => {
+  const project = setup();
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const workspace = yield* cake.join("alpha", { "shared.txt": "alpha\n" });
+      const target = { sessionId: "alpha", workspacePath: workspace };
+      writeFileSync(join(project.root, "shared.txt"), "main\n");
+      git(project.root, "commit", "-qam", "Change main");
+      yield* worktreeMerges.rebase(target);
+      yield* worktreeLandings.inspect(target);
+      yield* cake.pass;
+      expect(yield* cake.stuck).toEqual(["alpha"]);
+      expect((yield* cake.request("alpha"))?.message).toContain("rebase is unfinished");
+
+      git(workspace, "rebase", "--abort");
+      git(project.root, "reset", "-q", "--hard", "HEAD~1");
+      yield* cake.until(settled);
+      expect(yield* cake.request("alpha")).toMatchObject({ state: "landed" });
+    }),
+  );
+  expect(project.prompts).toEqual([]);
+  expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+}, 60_000);
+
+it("refuses to merge while Git still has the rebase in progress, and says how to end it", async () => {
+  const project = setup({ mergeCheckCommand: "" });
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const workspace = yield* cake.join("alpha", { "shared.txt": "alpha\n" }, { queued: false });
+      const target = { sessionId: "alpha", workspacePath: workspace };
+      writeFileSync(join(project.root, "shared.txt"), "main\n");
+      git(project.root, "commit", "-qam", "Change main");
+      yield* worktreeMerges.rebase(target);
+      yield* worktreeLandings.inspect(target);
+      // Everything is resolved and staged; only the last step is missing.
+      writeFileSync(join(workspace, "shared.txt"), "both\n");
+      git(workspace, "add", "shared.txt");
+      for (const refusal of [
+        Effect.flip(cake.agentMerge("alpha", workspace)),
+        Effect.flip(worktreeMerges.mergeAndResolve(target)),
+        Effect.flip(cake.userMerge("alpha", workspace)),
+      ]) {
+        const { message } = yield* refusal;
+        expect(message).toContain("git rebase --continue");
+        expect(message).toContain("git rebase --abort");
+      }
+      yield* cake.pass;
+      expect(yield* cake.request("alpha")).toMatchObject({
+        state: "failed",
+        message: expect.stringContaining("git rebase --continue"),
+      });
+      expect(yield* cake.operation(workspace)).toMatchObject({ kind: "rebase", phase: "stalled" });
+      expect((yield* cake.records())[0]).not.toHaveProperty("resolveAfterLanding");
+    }),
+  );
+  expect(project.prompts).toEqual([]);
+  expect(project.subjects()).toEqual(["Change main", "Base"]);
+}, 60_000);
 
 it.each([
   { how: "resolved", reason: "it is resolved" },

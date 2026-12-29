@@ -743,6 +743,49 @@ const run = Effect.fn("WorktreeLandings.run")(function* (
   yield* FiberMap.run(coordinator.fibers, operation.workspacePath, supervised);
 });
 
+/** Why a rebase that has not ended keeps a merge from starting, and what ends it. */
+export const unfinishedRebaseMessage = (operation: WorktreeLandingOperation) =>
+  operation.phase === "stalled"
+    ? "A rebase is still in progress in this worktree. Its session must resolve the conflicts, stage the files and repeat `GIT_EDITOR=true git rebase --continue` until Git finishes, or give up with `git rebase --abort`. Then merge again."
+    : "Cake is rebasing this worktree at the moment. Merge again when the rebase has finished.";
+
+/**
+ * Forgets a paused rebase that Git no longer has in progress. Its session continues or aborts it in
+ * Git, which tells Cake nothing, so everything that such a pause would stop asks here first.
+ */
+export const dropFinishedRebase = Effect.fn("WorktreeLandings.dropFinishedRebase")(function* (
+  workspacePath: string,
+) {
+  const coordinator = yield* WorktreeLandingCoordinator;
+  const paused = (yield* SubscriptionRef.get(coordinator.state)).operations.get(workspacePath);
+  if (paused?.kind !== "rebase" || paused.phase !== "stalled") return;
+  const head = yield* (yield* ManagedWorktrees).headState(workspacePath).pipe(asError("rebase"));
+  if (!head || head.rebasing) return;
+  yield* SubscriptionRef.updateSome(coordinator.state, (state) => {
+    const current = state.operations.get(workspacePath);
+    // A Retry may have claimed it meanwhile.
+    if (current?.operationId !== paused.operationId || current.phase !== "stalled")
+      return Option.none();
+    const operations = new Map(state.operations);
+    operations.delete(workspacePath);
+    return Option.some({ ...state, operations });
+  });
+});
+
+/** Every merge starts with this. */
+export const requireNoRebase = Effect.fn("WorktreeLandings.requireNoRebase")(function* (
+  workspacePath: string,
+) {
+  yield* dropFinishedRebase(workspacePath);
+  const { state } = yield* WorktreeLandingCoordinator;
+  const operation = (yield* SubscriptionRef.get(state)).operations.get(workspacePath);
+  if (operation?.kind === "rebase" && !isTerminal(operation))
+    return yield* new WorktreeLandingError({
+      operation: "merge",
+      message: unfinishedRebaseMessage(operation),
+    });
+});
+
 /** A retained automatic pause is intent, not a live landing. Never replace an
  * owner repair turn or a worker that is still releasing its reservation. Called
  * under the coordinator lock shared by manual and automatic admission. */
@@ -825,6 +868,7 @@ export const start = Effect.fn("WorktreeLandings.start")(function* (input: {
       operation: "start",
       message: "Auto-merge requires fresh validated readiness; ordinary retry is unavailable.",
     });
+  yield* requireNoRebase(input.workspacePath);
   const operation = normalizeOperation({
     operationId: input.operationId,
     workspacePath: input.workspacePath,
@@ -863,6 +907,7 @@ export const mergeAndResolve = Effect.fn("WorktreeLandings.mergeAndResolve")(fun
 }) {
   const coordinator = yield* WorktreeLandingCoordinator;
   const worktrees = yield* ManagedWorktrees;
+  yield* requireNoRebase(input.workspacePath);
   const claimed = yield* SubscriptionRef.modifyEffect(coordinator.state, (state) =>
     Effect.gen(function* () {
       const current = state.operations.get(input.workspacePath);
@@ -879,7 +924,7 @@ export const mergeAndResolve = Effect.fn("WorktreeLandings.mergeAndResolve")(fun
       if (current && !isTerminal(current) && current.kind !== "landing")
         return yield* new WorktreeLandingError({
           operation: "mergeAndResolve",
-          message: "A rebase is already in progress for this worktree.",
+          message: unfinishedRebaseMessage(current),
         });
       const record = (yield* worktrees.records().pipe(asError("mergeAndResolve"))).find(
         (item) => item.worktreePath === input.workspacePath,
@@ -1417,7 +1462,7 @@ export const inspect = Effect.fn("WorktreeLandings.inspect")(function* (input: {
               }))
             : prepareAndLand(claimed),
         );
-    }
+    } else if (!status.rebasing) yield* dropFinishedRebase(input.workspacePath);
     operation = (yield* SubscriptionRef.get(coordinator.state)).operations.get(input.workspacePath);
   }
   const snapshot: WorktreeLandingSnapshot = {};

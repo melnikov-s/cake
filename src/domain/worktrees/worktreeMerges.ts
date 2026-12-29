@@ -150,16 +150,11 @@ const mergeWorkflow = Effect.fn("WorktreeMerges.mergeWorkflow")(function* (
     yield* worktreeLifecycle.requireDirectMerge(policyRecord.projectPath);
     yield* worktreeLifecycle.requireReviewedMerge(policyRecord);
   }
+  yield* worktreeLandings.requireNoRebase(input.workspacePath);
   const coordinator = yield* WorktreeLandingCoordinator;
   const existing = (yield* SubscriptionRef.get(coordinator.state)).operations.get(
     input.workspacePath,
   );
-  if (!input.resolveAfterLanding && existing?.kind === "rebase" && !isTerminal(existing))
-    return yield* new WorktreeLandingError({
-      operation: "merge",
-      message:
-        "A standalone rebase is in progress or paused for this worktree. Finish or cancel it before merging.",
-    });
   let operationId: string;
   let claimed: WorktreeLandingOperation | undefined;
   if (input.resolveAfterLanding) {

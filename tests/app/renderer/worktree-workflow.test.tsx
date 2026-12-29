@@ -995,6 +995,21 @@ describe("Worktree operation workflows", () => {
     });
   });
 
+  it.each(["rebasing", "stalled"] as const)(
+    "frees the controls when Cake drops a %s rebase that ended in Git",
+    async (phase) => {
+      using fixture = renderWorktree({
+        operation: operation(phase, { kind: "rebase", strategy: undefined }),
+      });
+      const merge = await screen.findByRole("button", { name: "Merge" });
+      await waitFor(() => expect(merge).toHaveProperty("disabled", true));
+      await fixture.publish(undefined);
+      await waitFor(() => expect(merge).toHaveProperty("disabled", false));
+      expect(screen.queryByText(/Paused/)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    },
+  );
+
   it("does not discard or close terminals when retirement of running programs is cancelled", async () => {
     const discard = vi.fn<Client["managedWorktrees"]["discard"]>(async () => undefined);
     const closeWorkingDirectory = vi.fn<Client["terminals"]["closeWorkingDirectory"]>(

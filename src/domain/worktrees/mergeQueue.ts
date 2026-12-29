@@ -86,6 +86,7 @@ import {
 import { conflictTask, mergeCommitTask, repairTask } from "./mergeQueueTasks";
 import { repositoryOf } from "./mergeQueueRepository";
 import { inspectWork } from "./mergeQueueWork";
+import { dropFinishedRebase } from "./worktreeLandings";
 import { createCheckout } from "./worktreeCreation";
 import * as worktreeLifecycle from "./worktreeLifecycle";
 
@@ -170,6 +171,7 @@ export const standingOf = Effect.fn("MergeQueue.standingOf")(function* (
       status: "gone",
       reason: "Manual landing only: not directly delegated by this project’s Project Chat",
     };
+  yield* dropFinishedRebase(request.workspacePath);
   const state = yield* SubscriptionRef.get((yield* WorktreeLandingCoordinator).state);
   const { holds } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
   const hold = holds.find((item) => item.sessionId === request.sessionId);
@@ -190,7 +192,10 @@ export const standingOf = Effect.fn("MergeQueue.standingOf")(function* (
   if (operation && !["landed", "complete", "failed"].includes(operation.phase))
     return {
       status: "held",
-      reason: "Another merge of this session is unfinished",
+      reason:
+        operation.kind === "rebase"
+          ? "A rebase is unfinished in its worktree; its session must continue or abort it in Git"
+          : "Another merge of this session is unfinished",
       ...(operation.phase === "stalled" ? { stuck: true as const } : null),
     };
   if ((yield* workIn(request.workspacePath)) !== undefined)

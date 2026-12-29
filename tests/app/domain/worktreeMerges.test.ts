@@ -181,7 +181,11 @@ describe("WorktreeMerges.merge", () => {
             );
           if (kind === "parked") yield* waitFor("stalled");
           const result = yield* Effect.flip(merge());
-          expect(result.message).toContain("standalone rebase");
+          expect(result.message).toContain(
+            kind === "parked"
+              ? "git rebase --continue"
+              : "Merge again when the rebase has finished",
+          );
           if (kind === "running") {
             yield* Deferred.succeed(finish, undefined);
             yield* waitFor("complete");

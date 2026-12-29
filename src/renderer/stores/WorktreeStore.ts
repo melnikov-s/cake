@@ -74,7 +74,8 @@ export class WorktreeStore extends Store<WorktreeStoreProps> {
     super(props);
     this.reaction(
       () => this.props.operation(),
-      () => {
+      (operation, previous) => {
+        if (!operation && previous) this.forgetOperation(previous.operationId);
         const workspacePath = this.props.workspacePath();
         if (workspacePath) void this.refresh(workspacePath);
       },
@@ -96,6 +97,21 @@ export class WorktreeStore extends Store<WorktreeStoreProps> {
       const workspacePath = this.props.workspacePath();
       if (this.props.enabled() && workspacePath) void this.refresh(workspacePath);
     });
+  }
+
+  /** Cake dropped the operation, so its last phase must not keep the controls paused or busy. */
+  private forgetOperation(operationId: string) {
+    if (
+      this.operationId !== operationId ||
+      // Another merge starts in its place.
+      (this.startedLandingOperationId && this.startedLandingOperationId !== operationId)
+    )
+      return;
+    this.operationId = undefined;
+    this.startedLandingOperationId = undefined;
+    this.startedResolveAfterLanding = false;
+    this.stalled = false;
+    if (this.phase !== "discarding" && this.phase !== "resolving-session") this.phase = "idle";
   }
 
   private get shouldRefresh() {

@@ -7,7 +7,10 @@ import {
   landingHoldReason,
 } from "../../contracts/session-families/session-family-document";
 import { sessionPurpose } from "../../contracts/project-sessions/session-purpose";
-import { WorktreeLandingError } from "../../contracts/worktrees/worktree-landing-data";
+import {
+  WorktreeLandingError,
+  type WorktreeLandingOperation,
+} from "../../contracts/worktrees/worktree-landing-data";
 import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
 import type { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import type { ClientEvents } from "../../services/clients/ClientEvents";
@@ -70,6 +73,11 @@ const validationProblem = Effect.fn("AutoMerge.validationProblem")(function* (
   return undefined;
 });
 
+const stalledByHand = (operation: WorktreeLandingOperation) =>
+  operation.kind === "rebase"
+    ? landings.unfinishedRebaseMessage(operation)
+    : "A manual landing is stalled; finish or cancel it first";
+
 /** Single worker pass. The existing engine owns the repository FIFO and Git safety. */
 export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
   const storage = yield* SessionFamilyStorage;
@@ -111,6 +119,7 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
     )
       continue;
     const operationId = operationIdOf(request);
+    if (request.state === "ready") yield* landings.dropFinishedRebase(request.workspacePath);
     const current = yield* SubscriptionRef.get(coordinator.state);
     const operation = current.operations.get(request.workspacePath);
     const repairPredecessor =
@@ -312,11 +321,7 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
     ) {
       if (operation?.phase === "stalled") {
         if (!operation.automatic) {
-          yield* finish(
-            request,
-            "failed",
-            "A manual landing is stalled; finish or cancel it first",
-          );
+          yield* finish(request, "failed", stalledByHand(operation));
           continue;
         }
         // Parked by an earlier attempt without the queue, which now takes over.
@@ -393,7 +398,7 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
     if (operation && !["landed", "complete", "failed"].includes(operation.phase)) {
       if (operation.phase !== "stalled") continue;
       if (!operation.automatic) {
-        yield* finish(request, "failed", "A manual landing is stalled; finish or cancel it first");
+        yield* finish(request, "failed", stalledByHand(operation));
         continue;
       }
       // start atomically replaces only a parked automatic attempt. Do not cancel:
