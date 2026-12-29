@@ -3692,7 +3692,10 @@ const projectChatTodos: VisualCaptureScenario = {
       }
       await page.evaluate(async () => {
         await Promise.all(
-          document.getAnimations().map((animation) => animation.finished.catch(() => undefined)),
+          document
+            .getAnimations()
+            .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+            .map((animation) => animation.finished.catch(() => undefined)),
         );
         await new Promise<void>((resolve) =>
           requestAnimationFrame(() => requestAnimationFrame(() => resolve())),

@@ -169,6 +169,10 @@ test("Dynamic Theme and Blinders preserve brightness and image controls across c
             });
             const context = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
             context.drawImage(image, 0, 0);
+            // Chromium smooths the rounded corners differently from one capture to the next.
+            const corner = 8;
+            for (const x of [0, image.width - corner])
+              for (const y of [0, image.height - corner]) context.clearRect(x, y, corner, corner);
             return context.getImageData(0, 0, image.width, image.height);
           };
           const original = await decode(before);

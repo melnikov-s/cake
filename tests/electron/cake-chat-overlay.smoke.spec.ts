@@ -308,7 +308,13 @@ readline.createInterface({input:process.stdin}).on('line', line => {
       const grip = overlay.getByRole("separator", { name: "Resize drop-down Cake Chat" });
       await expect(grip).toBeVisible();
       await overlay.evaluate(async () => {
-        await Promise.all(document.getAnimations().map((animation) => animation.finished));
+        // A spinner never finishes, and a canceled animation rejects.
+        await Promise.all(
+          document
+            .getAnimations()
+            .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+            .map((animation) => animation.finished.catch(() => undefined)),
+        );
       });
       const dragGrip = async (delta: number) => {
         const box = (await grip.boundingBox())!;
