@@ -99,8 +99,11 @@ left or what its batch does, "Queue stopped" after a problem with the reason in 
 "Held in queue". Work held in the queue for a reason, and finished work whose merge Project Chat
 holds, says "On hold:" with the reason, in muted gray and cut at the end of the line, with all of it
 in the tooltip. The to-do of work that Project Chat holds says the same, and is not "Ready to merge".
-A queued session shows the merge icon in muted gray
-where the status dot goes, not a dot in another color. Amber and blue dots replace the icon; the
+A queued session shows the merge icon where the status dot goes, not a dot in another color. It is
+muted gray and still while the session waits, is held or its queue stopped. While its batch runs,
+the icon has the accent color and a thin ring with a brighter arc that turns slowly around it; with
+reduced motion the ring stands still. The ring, not the color, tells it from waiting work and from
+the blue dot of a working session. The status icon of a to-do shows its queued work the same way. Amber and blue dots replace the icon; the
 icon replaces a green one, because a queued session needs nothing from the user. A session that
 waits for background work says "Running 53 min" or "Queued 26 min" and what the agent called it, with
 all of it in the tooltip. Its dot is blue, or gray while everything is queued. Without any such text,

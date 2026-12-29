@@ -37,7 +37,10 @@ export function createSessionWaitsScenario(base: VisualCaptureScenario): VisualC
             ratio: 1,
           });
         await expect(list.getByText(/^On hold: /)).toBeVisible();
-        await expect(list.locator('[data-slot="merge-queue-indicator"]')).toHaveCount(3);
+        await expect(list.locator('[data-slot="merge-queue-indicator"]')).toHaveCount(4);
+        await expect(list.locator('[data-slot="merge-queue-indicator"][data-running]')).toHaveCount(
+          1,
+        );
       }
       await view.waitForFunction(() => document.fonts.status === "loaded");
     },

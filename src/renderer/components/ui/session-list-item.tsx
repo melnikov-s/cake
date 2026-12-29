@@ -242,9 +242,11 @@ export const SessionListItem = observer(function SessionListItem({
         : undefined;
   // The dots of work and of attention come first. The green one does not: a queued session needs
   // nothing from the user.
-  const showQueue =
-    wait?.for === "merge-queue" && activity !== "blocked" && !isActiveSessionActivity(activity);
-  const hasStatus = Boolean(activity || showQueue);
+  const queueWait =
+    wait?.for === "merge-queue" && activity !== "blocked" && !isActiveSessionActivity(activity)
+      ? wait
+      : undefined;
+  const hasStatus = Boolean(activity || queueWait);
   const reason = !wait && isBackgroundActivity(activity) && backgroundJobs.length > 0;
   const contributionStats = managedWorktree?.contributionStats;
   const hasStats = Boolean(contributionStats?.additions || contributionStats?.deletions);
@@ -529,8 +531,8 @@ export const SessionListItem = observer(function SessionListItem({
                             "group-hover/session:opacity-0 group-focus-within/session:opacity-0",
                         )}
                       >
-                        {showQueue ? (
-                          <MergeQueueIndicator reason={waitReason} />
+                        {queueWait ? (
+                          <MergeQueueIndicator wait={queueWait} />
                         ) : (
                           <SessionActivityIndicator activity={activity} reason={waitReason} />
                         )}

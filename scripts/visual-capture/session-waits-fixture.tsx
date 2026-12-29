@@ -20,6 +20,7 @@ const rows = [
   { id: "blocked", title: "Move drafts between projects", branch: "move-drafts", age: 12 },
   { id: "queued", title: "Show plan usage in the sidebar", branch: "plan-usage", age: 20 },
   { id: "checking", title: "Sign in with a passkey", branch: "passkey-sign-in", age: 26 },
+  { id: "held-queue", title: "Compare branches faster", branch: "compare-branches", age: 27 },
   { id: "stopped", title: "Keep the scroll position", branch: "scroll-position", age: 28 },
   { id: "held", title: "Load long chats faster", branch: "long-chats", age: 29 },
   { id: "working", title: "Remove duplicate Electron tests", branch: "electron-tests", age: 31 },
@@ -105,6 +106,7 @@ applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
       sessions: [
         { sessionId: "checking", inBatch: true },
         { sessionId: "queued", inBatch: false },
+        { sessionId: "held-queue", inBatch: false, held: true },
       ],
       activity: "checking",
       startsAt: now + 12.5 * minutes,

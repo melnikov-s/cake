@@ -27,6 +27,8 @@ export type SessionWait =
       readonly reason: string;
     };
 
+export type MergeQueueWait = Extract<SessionWait, { for: "merge-queue" }>;
+
 /** Always with the reason: only that tells the user that nothing is asked of them. */
 export const landingHoldLabel = (reason: string) => `On hold: ${reason}`;
 

@@ -2,6 +2,7 @@ import type { ProjectTodo } from "../../contracts/projects/project-todos";
 import type { ProjectTodoActivitySummary } from "../stores/ProjectTodosStore";
 import { cn } from "../lib/utils";
 import { CheckIcon, MergeIcon } from "./ui/icons";
+import { MergeQueueIndicator } from "./ui/session-wait-status";
 import { StatusDot } from "./ui/status-dot";
 
 /** At-a-glance leading status indicator derived from item lifecycle and linked session activity. */
@@ -61,6 +62,13 @@ export function ProjectTodoStatusIndicator({
         className={cn(baseClassName, "bg-destructive/15")}
       >
         <StatusDot status="error" />
+      </span>
+    );
+  }
+  if (summary.readyToMerge && summary.mergeQueue) {
+    return (
+      <span className={baseClassName}>
+        <MergeQueueIndicator wait={summary.mergeQueue} />
       </span>
     );
   }

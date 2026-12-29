@@ -7,7 +7,7 @@ import { isActiveSessionActivity } from "../lib/session-activity";
 import type { SessionLabel } from "../../contracts/application/application-data";
 import type { WorktreeOperationCatalog } from "../models/WorktreeOperationCatalog";
 import type { SessionActivity, SessionWorkActivity } from "../lib/session-activity";
-import type { SessionWait } from "../lib/session-wait";
+import type { MergeQueueWait } from "../lib/session-wait";
 import type { ProjectCatalogStore } from "./ProjectCatalogStore";
 import type { SessionCatalogStore } from "./SessionCatalogStore";
 import type { SessionRegistryStore } from "./SessionRegistryStore";
@@ -195,7 +195,7 @@ export class SessionMetadataStore extends Store<{
   }
 
   /** The session's place in its repository's merge queue. */
-  mergeQueueWait(sessionId: string): Extract<SessionWait, { for: "merge-queue" }> | undefined {
+  mergeQueueWait(sessionId: string): MergeQueueWait | undefined {
     const operations = this.props.worktreeOperations;
     for (const queue of operations?.mergeQueues ?? []) {
       const member = queue.sessions.find((session) => session.sessionId === sessionId);

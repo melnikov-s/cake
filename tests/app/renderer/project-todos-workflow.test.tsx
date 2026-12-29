@@ -22,7 +22,7 @@ import {
 } from "../../../src/contracts/projects/project-todos";
 import { localSnoozeDateTime } from "../../../src/renderer/lib/project-todo-snooze";
 import { defaultProjectSettings } from "../../../src/contracts/application/application-data";
-import type { AutoMergeRequest } from "../../../src/contracts/worktrees/auto-merge";
+import type { AutoMergeRequest, MergeQueue } from "../../../src/contracts/worktrees/auto-merge";
 import { WorkspaceNavigator } from "../../../src/renderer/components/workspace-navigator";
 import { ProjectRail } from "../../../src/renderer/components/project-rail";
 import { ConversationActivity } from "../../../src/renderer/components/conversation-activity";
@@ -283,6 +283,7 @@ function renderTodos(
     async updateMergeRequests(
       requests: AutoMergeRequest[],
       landingHolds: { sessionId: string; reason: string }[] = [],
+      queue?: Omit<MergeQueue, "projectPaths">,
     ) {
       await act(async () =>
         applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
@@ -290,6 +291,7 @@ function renderTodos(
           autoMergeProjects: fixture.models.worktreeOperations.autoMergeProjects,
           autoMergeRequests: requests,
           landingHolds,
+          mergeQueues: queue ? [{ projectPaths: ["/cake"], ...queue }] : [],
         }),
       );
     },
@@ -403,6 +405,37 @@ it("shows why held work waits instead of offering it for merging", async () => {
   expect(screen.getByLabelText("Merge status for held").textContent).toBe(`On hold: ${reason}`);
   await fixture.updateMergeRequests([mergeRequest("held")]);
   expect(todoSection("Ready to Merge to-dos")).toBeDefined();
+});
+
+it("shows on a to-do whether its ready work waits in the merge queue or its batch runs", async () => {
+  const item = todo(993, undefined, ["first", "second"]);
+  using fixture = renderTodos(false, {
+    todos: { ...emptyProjectTodos(), items: [item] },
+    sessions: ["first", "second"].map((sessionId) =>
+      sessionSummary({ sessionId, projectPath: "/cake", latestTurnOutcome: "complete" }),
+    ),
+    autoMergeRequests: [mergeRequest("first"), mergeRequest("second")],
+  });
+  const running = () =>
+    fixture.container.querySelectorAll('[data-slot="merge-queue-indicator"][data-running]').length;
+  expect(screen.getByRole("img", { name: "Ready to merge" })).toBeDefined();
+  const requests = [mergeRequest("first"), mergeRequest("second")];
+  const show = (secondInBatch: boolean) =>
+    fixture.updateMergeRequests(requests, [], {
+      sessions: [
+        { sessionId: "first", inBatch: false },
+        { sessionId: "second", inBatch: secondInBatch },
+      ],
+      ...(secondInBatch ? { activity: "checking" as const } : null),
+    });
+  await show(false);
+  expect(screen.getByRole("img", { name: "In merge queue" })).toBeDefined();
+  expect(running()).toBe(0);
+  await show(true);
+  expect(screen.getByRole("img", { name: "In merge queue · checking" })).toBeDefined();
+  expect(running()).toBe(1);
+  await show(false);
+  expect(screen.getByRole("img", { name: "In merge queue" })).toBeDefined();
 });
 
 it("repairs only the opened list through the real backend and projection, never while closed or on projection refresh", async () => {

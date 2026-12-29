@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { mergeQueueActivityLabels, useTimeLeft } from "../../lib/merge-queue-status";
-import { sessionWaitLabel, type SessionWait } from "../../lib/session-wait";
+import { sessionWaitLabel, type MergeQueueWait, type SessionWait } from "../../lib/session-wait";
+import { cn } from "../../lib/utils";
 import { IconSizeProvider } from "./icon-size";
 import { MergeIcon } from "./icons";
 
@@ -42,20 +43,32 @@ export function SessionWaitStatus({
   );
 }
 
-/** Takes the place of the status dot. Its shape tells it apart, so it needs no color of its own. */
-export function MergeQueueIndicator({ reason }: { reason?: string }) {
-  const label = "In merge queue";
+/**
+ * Takes the place of the status dot. A ring turns around the icon while the batch of the session
+ * runs. With reduced motion it stands still, and its gap still tells it from work that waits.
+ */
+export function MergeQueueIndicator({ wait }: { wait: MergeQueueWait }) {
+  const { activity, stopped } = wait;
+  const label = stopped
+    ? "In merge queue"
+    : activity
+      ? `${sessionWaitLabel(wait)} · ${mergeQueueActivityLabels[activity].toLowerCase()}`
+      : sessionWaitLabel(wait);
   return (
     <span
       role="img"
       data-slot="merge-queue-indicator"
-      className="flex text-muted-foreground"
+      data-running={activity ? "" : undefined}
+      className={cn("relative flex", activity ? "text-accent" : "text-muted-foreground")}
       aria-label={label}
-      title={reason ?? label}
+      title={stopped ?? label}
     >
       <IconSizeProvider size="inline">
         <MergeIcon />
       </IconSizeProvider>
+      {activity && (
+        <span className="absolute -inset-[3px] rounded-full border border-current/25 border-t-current motion-safe:animate-spin [animation-duration:3s]" />
+      )}
     </span>
   );
 }

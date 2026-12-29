@@ -329,7 +329,10 @@ applySnapshot(fixture.models.mergeCheckLog, {
 });
 
 if (query.has("browser")) document.documentElement.dataset.host = "browser";
-applyDocumentTheme(query.get("theme") === "dark" ? "dark" : "light");
+const theme = query.get("theme") === "dark" ? "dark" : "light";
+// The app applies the theme of its own settings once it renders.
+fixture.root.settingsStore.appearance.theme = theme;
+applyDocumentTheme(theme);
 fixture.root.workspaceNavigatorStore.show("sessions");
 await fixture.root.navigationStore.openMergeQueue(path);
 if (state === "settings") fixture.root.projectSettingsStore.open(path);

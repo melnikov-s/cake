@@ -32,6 +32,7 @@ import { SessionMetadataContext } from "./context/SessionMetadataContext";
 import { ToastContext } from "./context/ToastContext";
 import { TodoArchiveStore } from "./TodoArchiveStore";
 import { TodoReferencesStore } from "./TodoReferencesStore";
+import type { MergeQueueWait } from "../lib/session-wait";
 import { describeError } from "../lib/error-details";
 import { isActiveSessionActivity, isBackgroundActivity } from "../lib/session-activity";
 
@@ -52,6 +53,8 @@ export interface ProjectTodoActivitySummary {
   readonly resolved: number;
   readonly readyToMerge: boolean;
   readonly mergeFailed: boolean;
+  /** The place of ready work in the merge queue. Work in a running batch comes first. */
+  readonly mergeQueue?: MergeQueueWait | undefined;
   /** Why Project Chat holds back work that ended. */
   readonly landingHold?: string | undefined;
 }
@@ -595,6 +598,7 @@ export class ProjectTodosStore extends Store<{
     let resolved = 0;
     let readyToMerge = false;
     let mergeFailed = false;
+    let mergeQueue: ProjectTodoActivitySummary["mergeQueue"];
     let landingHold: string | undefined;
     for (const link of item.associations) {
       if (link.kind !== "session" || seen.has(link.sessionId)) continue;
@@ -613,7 +617,11 @@ export class ProjectTodosStore extends Store<{
       const readiness = readinessLookup
         ? readinessLookup(link.sessionId)
         : metadata.sessionMergeReadiness(link.sessionId);
-      if (readiness?.readyToMerge === true) readyToMerge = true;
+      if (readiness?.readyToMerge === true) {
+        readyToMerge = true;
+        if (!mergeQueue?.activity)
+          mergeQueue = metadata.mergeQueueWait(link.sessionId) ?? mergeQueue;
+      }
       if (readiness?.state === "failed") mergeFailed = true;
     }
     return {
@@ -625,6 +633,7 @@ export class ProjectTodosStore extends Store<{
       resolved,
       readyToMerge,
       mergeFailed,
+      mergeQueue,
       landingHold,
     };
   }

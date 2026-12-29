@@ -171,10 +171,9 @@ it("says what each delegated session waits for, and why the user is needed", () 
   expect(view.status("queued")).toBe("In merge queue · 4 min");
   expect(view.tooltip("queued")).toBe("In merge queue · starts in 4 min");
   expect(view.status("checked")).toBe("In merge queue · checking");
-  for (const id of ["queued", "checked"]) {
-    expect(view.dot(id)).toBeNull();
-    expect(view.icon(id)?.getAttribute("aria-label")).toBe("In merge queue");
-  }
+  for (const id of ["queued", "checked"]) expect(view.dot(id)).toBeNull();
+  expect(view.icon("queued")?.getAttribute("aria-label")).toBe("In merge queue");
+  expect(view.icon("checked")?.getAttribute("aria-label")).toBe("In merge queue · checking");
   for (const id of ["asked", "interrupted", "decision", "working", "background", "idle"])
     expect(view.icon(id)).toBeNull();
   expect(view.status("working")).toBe("Working");
@@ -222,6 +221,35 @@ it("follows a to-do that is snoozed, cleared, or finished", () => {
     expect(view.dot("worker")).toBeNull();
     expect(view.open("worker").hasAttribute("aria-description")).toBe(false);
   }
+});
+
+it("marks only sessions of the running batch as active in the merge queue", () => {
+  using view = setup([session("one", "delegated"), session("two", "delegated")]);
+  const icon = (id: string) => {
+    const element = view.icon(id)!;
+    expect(element.getAttribute("title")).toBe(element.getAttribute("aria-label"));
+    return [element.getAttribute("aria-label"), element.hasAttribute("data-running")];
+  };
+  const waiting = { sessionId: "one", inBatch: false };
+  const other = { sessionId: "two", inBatch: false };
+  view.showQueue({ sessions: [waiting, { ...other, held: true }] });
+  expect(icon("one")).toEqual(["In merge queue", false]);
+  expect(icon("two")).toEqual(["Held in queue", false]);
+
+  const running = { ...waiting, inBatch: true };
+  view.showQueue({ sessions: [running, { ...other, held: true }], activity: "checking" });
+  expect(icon("one")).toEqual(["In merge queue · checking", true]);
+  expect(icon("two")).toEqual(["Held in queue", false]);
+  view.showQueue({ sessions: [running, other], activity: "merging" });
+  expect(icon("one")).toEqual(["In merge queue · merging", true]);
+  expect(icon("two")).toEqual(["In merge queue", false]);
+
+  // A batch that cannot go on does not look like progress.
+  const problem = { summary: "Files in the way", detail: "The checkout has changes." };
+  view.showQueue({ sessions: [running, other], activity: "merging", problem });
+  expect(view.icon("one")?.hasAttribute("data-running")).toBe(false);
+  view.showQueue({ sessions: [waiting, other] });
+  expect(icon("one")).toEqual(["In merge queue", false]);
 });
 
 it("follows the merge queue from its countdown to the merge", () => {
