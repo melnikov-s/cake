@@ -5,7 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
  * whether `ChatMemoryStorage.subjectMessages` finds one outside unmerged side chats, without
  * reading or counting messages.
  */
-export const discussedTodosSql = (some: boolean) => `SELECT s.id FROM subjects s
+const discussedTodosSql = (some: boolean) => `SELECT s.id FROM subjects s
   WHERE s.kind = 'todo' ${some ? "AND s.id IN (SELECT value FROM json_each(?))" : ""} AND (
     EXISTS (SELECT 1 FROM messages m WHERE m.subject_id = s.id AND m.side_chat_id IS NULL)
     OR EXISTS (SELECT 1 FROM record_links l
