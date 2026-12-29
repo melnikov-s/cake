@@ -122,6 +122,55 @@ describe("the steps of a check command", () => {
     expect(sh(script)).toEqual(result);
   });
 
+  it.each([
+    ["a && b\n# parallel\nc\nd", ["a", "b", "c", "d"], 2],
+    ["a\n\n  #  parallel \n\nb --x \\\n  --y\n# why c is here\nc # slow\n", ["a", "b --x --y", "c # slow"], 1],
+    ["# parallel\na && b\nc; d\n(cd e && f) || g", ["a && b", "c; d", "(cd e && f) || g"], 0],
+    ["a\n# parallel\n{ b; c; }", ["a", "{ b; c; }"], 1],
+  ])("can run together after the mark in %j", (script, commands, together) => {
+    expect(checkStepsOf(script)).toMatchObject({ commands, together });
+  });
+
+  it.each(["a && b && c", "a\nb\nc", "{ a; b; } && c"])("never run together in %j", (script) => {
+    expect(checkStepsOf(script)).not.toHaveProperty("together");
+  });
+
+  it.each([
+    "a\n# parallel",
+    "a\n# parallel\nb\n# parallel\nc",
+    "a || b\n# parallel\nc",
+    "a\n# parallel\nb &\nc",
+    "a\n# parallel\nb &&\nc",
+    "a\n# parallel\necho 'b\nc'",
+    "a\n# parallel\n(b\nc)",
+    "a\n# parallel\nif b; then c; fi",
+    "a\n# parallel\n{ b\nc; }",
+    "a\n# parallel\nb <<END\nEND",
+    "a\n# in parallel\nb",
+    "cat <<END\n# parallel\nEND",
+    "echo 'a\n# parallel\nb'",
+  ])("stay unknown for %j", (script) => {
+    expect(checkStepsOf(script)).toBeUndefined();
+  });
+
+  it.each([
+    ["cd / && false\n# parallel\nfalse\npwd", { status: 0, stdout: "/\n" }],
+    ["A=1\nfalse\n# parallel\nfalse\necho $A; false; echo 2", { status: 1, stdout: "1\n" }],
+    ["cd / && false\n# parallel\nfalse\nfalse || pwd # here", { status: 0, stdout: "/\n" }],
+    ["cd / && false\n# parallel\nexport A=1\necho \"<$A>\"", { status: 0, stdout: "<>\n" }],
+    ["cd / && false\n# parallel\nfalse\npwd; false; pwd", { status: 1, stdout: "/\n" }],
+  ])("of %j run alone with what sets up the shell before the mark", (script, result) => {
+    const steps = checkStepsOf(script)!;
+    expect(sh(steps.only([{ step: 3 }]).script)).toEqual(result);
+  });
+
+  it("can be replaced when they run beside others", () => {
+    const steps = checkStepsOf("cd /\n# parallel\nfalse\nfalse")!;
+    const { script, commands } = steps.only([{ step: 2, command: "pwd || true" }]);
+    expect(commands).toEqual(["cd /", "pwd || true"]);
+    expect(sh(script)).toEqual({ status: 0, stdout: "/\n" });
+  });
+
   it("run also when the marks cannot be written", () => {
     const script = "echo one && echo two";
     expect(sh(marked(script, join(directory, "missing", "file")))).toEqual(sh(script));

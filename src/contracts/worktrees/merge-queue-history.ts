@@ -2,8 +2,8 @@ import { Schema } from "effect";
 
 /** Batches that Cake remembers per repository. */
 export const MERGE_HISTORY_LIMIT = 50;
-/** Checks that one batch remembers. An agent that repairs it can take several. */
-export const MERGE_BATCH_CHECK_LIMIT = 20;
+/** Runs that one batch remembers. One check has a run for each step that ran beside others. */
+export const MERGE_BATCH_CHECK_LIMIT = 100;
 
 const Milliseconds = Schema.Number;
 
@@ -43,6 +43,11 @@ export const MergeCheckRun = Schema.Struct({
   commit: Schema.optionalKey(Schema.String),
   /** Only the tests that had just failed on this commit. */
   retry: Schema.optionalKey(Schema.Literal(true)),
+  /** The same for all runs of one check that has steps beside each other. Each of those steps is a
+   * run of its own, with its own output and result. */
+  round: Schema.optionalKey(Schema.String),
+  /** The steps that start together once this run passed. */
+  next: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Steps that this run did not repeat completely, although this commit never passed them. */
   decisions: Schema.optionalKey(Schema.Array(MergeStepDecision)),
   sessionIds: Schema.Array(Schema.String),
@@ -90,6 +95,8 @@ export const MergeQueueProblem = Schema.Struct({
   cause: Schema.optionalKey(Schema.Literals(["target", "batch"])),
   /** The check that found it. */
   checkId: Schema.optionalKey(Schema.String),
+  /** Runs of other steps that failed beside it. */
+  otherCheckIds: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export interface MergeQueueProblem extends Schema.Schema.Type<typeof MergeQueueProblem> {}
 
@@ -195,3 +202,53 @@ export function checkSteps(run: MergeCheckRun) {
 /** The command that a failed check ended with, if Cake can tell. */
 export const failedCommand = (run: MergeCheckRun | undefined) =>
   run && checkSteps(run).find((step) => step.status === "failed")?.command;
+
+/** The runs of a batch by check, in their order. */
+export function groupRuns(runs: ReadonlyArray<MergeCheckRun>) {
+  const checks = new Map<string, [MergeCheckRun, ...MergeCheckRun[]]>();
+  for (const run of runs) {
+    const key = run.round === undefined || run.retry ? run.id : run.round;
+    const check = checks.get(key);
+    if (check) check.push(run);
+    else checks.set(key, [run]);
+  }
+  return [...checks.values()];
+}
+
+export interface CheckStep {
+  readonly command: string;
+  readonly status: CheckStepStatus;
+  readonly startedAt?: number | undefined;
+  readonly endedAt?: number | undefined;
+  /** The run of this step alone, if it ran beside others. */
+  readonly run?: MergeCheckRun;
+}
+
+/** What is known about each step of a check. `over`: nothing of its batch runs any more. */
+export function stepsOfCheck(
+  runs: readonly [MergeCheckRun, ...MergeCheckRun[]],
+  over: boolean,
+): ReadonlyArray<CheckStep> {
+  if (runs[0].round === undefined || runs[0].retry) return checkSteps(runs[0]);
+  const last = runs[runs.length - 1]!;
+  const waits = !over && (last.result === undefined || last.result === "passed");
+  return [
+    ...runs.flatMap((run): ReadonlyArray<CheckStep> => {
+      if (run.next) return checkSteps(run);
+      const { result, startedAt, endedAt, steps, command } = run;
+      const status =
+        result === undefined
+          ? "running"
+          : result === "passed"
+            ? "passed"
+            : result === "exit"
+              ? "failed"
+              : "stopped";
+      // What sets up the shell runs before it again.
+      return [{ command: steps?.at(-1)?.command ?? command, status, startedAt, endedAt, run }];
+    }),
+    ...(last.next ?? []).map(
+      (command): CheckStep => ({ command, status: waits ? "waiting" : "not-run" }),
+    ),
+  ];
+}

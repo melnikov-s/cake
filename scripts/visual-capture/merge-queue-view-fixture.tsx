@@ -133,6 +133,31 @@ const failedTests = {
   ],
 };
 const testError = "AssertionError: expected 'Delegated 2' to be 'Delegated 3'";
+/** One run of a check whose steps run beside each other once the first ones passed. */
+const beside = (
+  step: string,
+  started: number,
+  usual: number,
+  value: Partial<MergeCheckRun> = {},
+): MergeCheckRun =>
+  run({
+    id: step,
+    round: "round",
+    command: step,
+    commit: commit(12),
+    sessionIds: ["passkey", "usage"],
+    startedAt: ago(started),
+    estimate: { duration: usual * 60_000, runs: 6 },
+    steps: [{ command: step, startedAt: ago(started) }],
+    ...value,
+  });
+const install = beside("pnpm install --frozen-lockfile", 1.2, 0.2, {
+  id: "install",
+  endedAt: ago(1),
+  result: "passed",
+  next: ["pnpm format:check", "pnpm lint", "pnpm typecheck", "pnpm test"],
+});
+const besideFailed = { result: "exit", logPath: "/logs/check.log" } as const;
 /** The check failed, and so did its failed tests alone. Then an agent got the batch. */
 const failedBatch = batch({
   startedBy: "timer",
@@ -284,6 +309,35 @@ const scenes: Record<string, Scene> = {
         startedBy: "timer",
         sessions: [inBatch("passkey"), inBatch("usage")],
         checks: [run({ sessionIds: ["passkey", "usage"], steps: steps(7, 6.2, 5.1) })],
+      }),
+      ...earlier,
+    ],
+  },
+  parallel: {
+    automatic: true,
+    queue: {
+      sessions: [
+        { sessionId: "passkey", inBatch: true },
+        { sessionId: "usage", inBatch: true },
+        ...waiting("scroll"),
+      ],
+      activity: "checking",
+      startsAt: now + 21.5 * 60_000,
+    },
+    work: { workers: [rework], unfinished: ["retry", "libraries"] },
+    batches: [
+      batch({
+        startedBy: "timer",
+        startedAt: ago(1.2),
+        sessions: [inBatch("passkey"), inBatch("usage")],
+        checks: [
+          install,
+          beside("pnpm format:check", 1, 0.05, { endedAt: ago(0.95), result: "passed" }),
+          beside("pnpm lint", 1, 0.2, { ...besideFailed, endedAt: ago(0.8) }),
+          beside("pnpm typecheck", 1, 1.2),
+          // The fixture has made-up output for the run with this ID.
+          beside("pnpm test", 1, 14, { id: "check" }),
+        ],
       }),
       ...earlier,
     ],

@@ -1,4 +1,5 @@
 import { observer, useStore } from "r-state-tree/react";
+import { groupRuns } from "../../../contracts/worktrees/merge-queue-history";
 import { mergeQueueProblem } from "../../lib/merge-queue-status";
 import { RootStore } from "../../stores/RootStore";
 import { Button } from "../ui/button";
@@ -59,9 +60,11 @@ export const MergeQueueRunningBatch = observer(function MergeQueueRunningBatch({
       </ul>
       {batch && batch.checks.length > 0 && (
         <div className="grid gap-4 pt-2">
-          {batch.checks.toReversed().map((check) => (
-            <MergeCheck key={check.id} check={check} batch={batch} />
-          ))}
+          {groupRuns(batch.checks)
+            .toReversed()
+            .map((runs) => (
+              <MergeCheck key={runs[0].id} runs={runs} batch={batch} />
+            ))}
         </div>
       )}
     </MergeQueueSection>

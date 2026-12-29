@@ -10,7 +10,10 @@ import {
 } from "../../../src/contracts/application/application-data";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import type { AutoMergeRequest, MergeQueue } from "../../../src/contracts/worktrees/auto-merge";
-import type { MergeBatchRecord } from "../../../src/contracts/worktrees/merge-queue-history";
+import type {
+  MergeBatchRecord,
+  MergeCheckRun,
+} from "../../../src/contracts/worktrees/merge-queue-history";
 import type { MergeQueueWork } from "../../../src/contracts/worktrees/merge-queue-work";
 import type { Client } from "../../../src/renderer/client/Client";
 import { AppSurface } from "../../../src/renderer/components/app-surface";
@@ -515,6 +518,114 @@ it("follows a running check, shows its output on demand and stops it", async () 
   expect(fixture.stopMergeBatch.mock.calls).toEqual([[cake]]);
   fixture.show({ sessions: batch("first"), activity: "checking", stopping: true });
   expect(running.getByRole("button", { name: "Stop" })).toHaveProperty("disabled", true);
+});
+
+it("shows steps that run beside each other, each with its own time, output and result", async () => {
+  using fixture = setup();
+  fixture.show({ sessions: batch("first"), activity: "checking" });
+  const now = Date.now();
+  const run = (value: Partial<MergeCheckRun> & { id: string }): MergeCheckRun => ({
+    projectPath: cake,
+    command: "pnpm install",
+    of: "batch",
+    sessionIds: ["first"],
+    round: "round",
+    startedAt: now - 100_000,
+    ...value,
+  });
+  const beside = (command: string, value: Partial<MergeCheckRun> = {}) =>
+    run({
+      id: command,
+      command,
+      startedAt: now - 90_000,
+      steps: [{ command, startedAt: now - 90_000 }],
+      ...value,
+    });
+  const install = run({
+    id: "install",
+    steps: [{ command: "pnpm install", startedAt: now - 100_000 }],
+    next: ["pnpm lint", "pnpm types", "pnpm test"],
+  });
+  const sessions = [
+    { sessionId: "first", projectPath: cake, title: "first", commit: commits.first },
+  ];
+  const show = (...checks: MergeCheckRun[]) => fixture.showBatches(record({ sessions, checks }));
+  show(install);
+  await fixture.open();
+  const running = part("Checking now");
+  const steps = () =>
+    within(running.getByRole("list", { name: "Check steps" }))
+      .getAllByRole("listitem")
+      .map((step) => step.textContent);
+  expect(steps()).toEqual([
+    expect.stringMatching(/^pnpm install.*Running.*1m/),
+    expect.stringMatching(/^pnpm lint.*Waiting$/),
+    expect.stringMatching(/^pnpm types.*Waiting$/),
+    expect.stringMatching(/^pnpm test.*Waiting$/),
+  ]);
+
+  const installed = { ...install, endedAt: now - 90_000, result: "passed" as const };
+  const lint = beside("pnpm lint", {
+    endedAt: now - 82_000,
+    result: "exit",
+    logPath: "/logs/lint.log",
+  });
+  const types = beside("pnpm types", { estimate: { duration: 100_000, runs: 2 } });
+  const test = beside("pnpm test", {
+    startedAt: now - 60_000,
+    estimate: { duration: 300_000, runs: 3 },
+  });
+  show(installed, lint, types, test);
+  expect(running.getAllByRole("region", { name: /^Check of/ })).toHaveLength(1);
+  expect(steps()).toEqual([
+    expect.stringMatching(/^pnpm install.*Passed.*10s$/),
+    expect.stringMatching(/^pnpm lint.*Failed.*8s.*Show log/),
+    expect.stringMatching(/^pnpm types.*Running.*1m 30s.*Show live output/),
+    expect.stringMatching(/^pnpm test.*Running.*1m 0?0s.*Show live output/),
+  ]);
+  // The slowest one decides when all are done.
+  expect(running.getByText("About 4 min left").title).toBe("Estimated from 3 earlier checks");
+  await fixture.user.click(running.getByRole("button", { name: "Show live output of pnpm test" }));
+  expect(fixture.root.mergeQueueStore.openCheckId).toBe("pnpm test");
+  act(() =>
+    applySnapshot(fixture.models.mergeCheckLog, {
+      checkId: "pnpm test",
+      text: "3 tests passed",
+      truncated: false,
+    }),
+  );
+  expect(running.getByLabelText("Output of pnpm test").textContent).toBe("3 tests passed");
+  await fixture.user.click(running.getByRole("button", { name: "Show log of pnpm lint" }));
+  expect(running.queryByLabelText("Output of pnpm test")).toBeNull();
+
+  // What failed beside each other is one problem with two failures.
+  const failedTest = {
+    ...test,
+    endedAt: now,
+    result: "exit" as const,
+    logPath: "/logs/test.log",
+    failedTests: { names: ["row.test.ts > counts rows"] },
+  };
+  const problem = {
+    summary: "Check failed",
+    detail: "Two steps failed.\n\nNothing was merged.",
+    cause: "batch" as const,
+    checkId: "pnpm test",
+    otherCheckIds: ["pnpm lint"],
+  };
+  const checks = [
+    installed,
+    lint,
+    { ...types, endedAt: now, result: "passed" as const },
+    failedTest,
+  ];
+  fixture.show({ sessions: waiting("first"), problem, stopped: "problem" });
+  fixture.showBatches(record({ sessions, checks, problem, endedAt: now }));
+  const problems = part("Problems");
+  expect(problems.getByText("row.test.ts > counts rows")).toBeTruthy();
+  expect(problems.getByText("pnpm lint", { selector: "code" })).toBeTruthy();
+  expect(problems.getByRole("button", { name: "Show log of pnpm test" })).toBeTruthy();
+  expect(problems.getByRole("button", { name: "Hide log of pnpm lint" })).toBeTruthy();
 });
 
 it("says that the queue stopped, what failed, who repairs it, and starts again", async () => {

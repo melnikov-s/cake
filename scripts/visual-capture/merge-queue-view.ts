@@ -6,6 +6,7 @@ const headlines: Record<string, string | RegExp> = {
   waiting: /^Next batch starts in/,
   selected: "3 sessions wait for you to start",
   checking: "Checking 2 sessions",
+  parallel: "Checking 2 sessions",
   repairing: "An agent is repairing the batch of 2 sessions",
   repaired: "Nothing is waiting",
   stopped: "Stopped",
@@ -51,6 +52,10 @@ export function createMergeQueueViewScenario(base: VisualCaptureScenario): Visua
         await expect(queue.getByText(/On hold: Waiting for the full check of main/)).toBeVisible();
       if (state === "checking")
         await queue.getByRole("button", { name: "Show live output", exact: true }).click();
+      if (state === "parallel")
+        await queue
+          .getByRole("button", { name: "Show live output of pnpm test", exact: true })
+          .click();
       if (state === "repaired")
         await queue
           .getByRole("region", { name: "History", exact: true })

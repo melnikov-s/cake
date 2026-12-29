@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { observer, useStore } from "r-state-tree/react";
-import type { MergeBatchRecord } from "../../../contracts/worktrees/merge-queue-history";
+import { groupRuns, type MergeBatchRecord } from "../../../contracts/worktrees/merge-queue-history";
 import { mergeBatchOutcome } from "../../lib/merge-queue-status";
 import { RootStore } from "../../stores/RootStore";
 import { DisclosureTrigger } from "../ui/disclosure-trigger";
@@ -58,8 +58,8 @@ const FinishedBatch = observer(function FinishedBatch({ batch }: { batch: MergeB
               />
             ))}
           </ul>
-          {batch.checks.map((check) => (
-            <MergeCheck key={check.id} check={check} batch={batch} />
+          {groupRuns(batch.checks).map((runs) => (
+            <MergeCheck key={runs[0].id} runs={runs} batch={batch} />
           ))}
         </div>
       )}

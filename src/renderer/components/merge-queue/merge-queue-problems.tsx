@@ -25,7 +25,9 @@ export const MergeQueueProblems = observer(function MergeQueueProblems({
   const managers = queue.managers?.filter((manager) => manager.problem) ?? [];
   const abandoned = store.abandoned(projectPath);
   if (!problem && !managers.length && !abandoned.length) return null;
-  const check = store.check(projectPath, problem?.checkId);
+  const checks = [problem?.checkId, ...(problem?.otherCheckIds ?? [])].flatMap(
+    (id) => store.check(projectPath, id) ?? [],
+  );
   const titleOf = (sessionId: string) =>
     root.sessionMetadataStore.sessionTitle(sessionId) ?? "Session";
   const repairs = store
@@ -71,15 +73,23 @@ export const MergeQueueProblems = observer(function MergeQueueProblems({
           )}
         </Callout>
       )}
-      {check && (
-        <section aria-label="Failed check" className="grid min-w-0 gap-1 text-xs">
-          <MergeCheckFailure tests={check.failedTests} command={failedCommand(check)} />
-          <code className="font-mono wrap-anywhere text-muted-foreground">{check.logPath}</code>
-          <MergeCheckOutput check={check} />
-        </section>
-      )}
+      {checks.map((check) => {
+        const command = failedCommand(check);
+        const step = checks.length > 1 ? command : undefined;
+        return (
+          <section
+            key={check.id}
+            aria-label={step ? `Failed check: ${step}` : "Failed check"}
+            className="grid min-w-0 gap-1 text-xs"
+          >
+            <MergeCheckFailure tests={check.failedTests} command={command} />
+            <code className="font-mono wrap-anywhere text-muted-foreground">{check.logPath}</code>
+            <MergeCheckOutput check={check} of={step} />
+          </section>
+        );
+      })}
       {/* The history has forgotten the check. */}
-      {!check && problem?.output && (
+      {!checks.length && problem?.output && (
         <pre className="max-h-80 overflow-auto rounded-md bg-muted/65 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere">
           {problem.output}
         </pre>
