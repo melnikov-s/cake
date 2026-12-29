@@ -2,6 +2,7 @@ import { observer, useStore } from "r-state-tree/react";
 import { mergeQueueProblem } from "../../lib/merge-queue-status";
 import { RootStore } from "../../stores/RootStore";
 import { Button } from "../ui/button";
+import { MergeBatchRepair } from "./merge-batch-repair";
 import { MergeCheck } from "./merge-check";
 import { MergeQueueSection } from "./merge-queue-section";
 import { MergeQueueSession } from "./merge-queue-session";
@@ -16,10 +17,13 @@ export const MergeQueueRunningBatch = observer(function MergeQueueRunningBatch({
   const queue = store.queue(projectPath);
   const batch = store.runningBatch(projectPath);
   if (!queue.activity) return null;
+  const agent = store
+    .workers(projectPath)
+    .find((worker) => worker.sessionId === queue.agentSessionId);
   const members = queue.sessions.filter((session) => session.inBatch);
   return (
     <MergeQueueSection
-      title="Checking now"
+      title={queue.activity === "repairing" ? "Repairing now" : "Checking now"}
       actions={
         <Button
           size="sm"
@@ -31,7 +35,12 @@ export const MergeQueueRunningBatch = observer(function MergeQueueRunningBatch({
         </Button>
       }
     >
-      <ul>
+      {batch && (
+        <div className="grid gap-2">
+          <MergeBatchRepair batch={batch} task={agent?.task} />
+        </div>
+      )}
+      <ul aria-label="Sessions in this batch">
         {members.map(({ sessionId }) => (
           <MergeQueueSession
             key={sessionId}

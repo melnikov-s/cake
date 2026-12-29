@@ -6,6 +6,7 @@ import { RootStore } from "../../stores/RootStore";
 import { DisclosureTrigger } from "../ui/disclosure-trigger";
 import { MetaList } from "../ui/meta-list";
 import { ShortTime } from "../ui/short-time";
+import { MergeBatchRepair } from "./merge-batch-repair";
 import { MergeCheck } from "./merge-check";
 import { MergeQueueSection } from "./merge-queue-section";
 import { MergeQueueSession } from "./merge-queue-session";
@@ -42,7 +43,8 @@ const FinishedBatch = observer(function FinishedBatch({ batch }: { batch: MergeB
               {batch.problem.detail}
             </p>
           )}
-          <ul>
+          <MergeBatchRepair batch={batch} />
+          <ul aria-label="Sessions in this batch">
             {batch.sessions.map(({ sessionId, title, outcome, reason, landedCommit }) => (
               <MergeQueueSession
                 key={sessionId}

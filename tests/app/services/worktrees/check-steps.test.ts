@@ -16,7 +16,7 @@ const sh = (script: string) => {
 
 const marked = (script: string, file: string) => {
   const steps = checkStepsOf(script)!;
-  return steps.marked(file, steps.commands.length - 1);
+  return steps.only(steps.commands.map((_, step) => ({ step }))).marked(file);
 };
 
 describe("the steps of a check command", () => {
@@ -80,17 +80,40 @@ describe("the steps of a check command", () => {
   });
 
   it.each(["echo one && { echo two; } && echo three ;", "echo one\n{ echo two; }\necho three\n"])(
-    "of %j can run without the later ones",
+    "of %j can run without the others",
     (script) => {
       const steps = checkStepsOf(script)!;
       const file = join(mkdtempSync(join(directory, "part-")), "marks");
-      expect(sh(steps.upTo(0))).toEqual({ status: 0, stdout: "one\n" });
-      expect(sh(steps.upTo(1))).toEqual({ status: 0, stdout: "one\ntwo\n" });
-      expect(sh(steps.marked(file, 1))).toEqual(sh(steps.upTo(1)));
+      const some = steps.only([{ step: 2 }, { step: 1 }]);
+      expect(some).toMatchObject({ commands: ["{ echo two; }", "echo three"], steps: [1, 2] });
+      expect(sh(some.script)).toEqual({ status: 0, stdout: "two\nthree\n" });
+      expect(sh(some.marked(file))).toEqual(sh(some.script));
       expect(readFileSync(file, "utf8")).toBe("1\n");
-      expect(steps.upTo(2)).toBe(script);
+      expect(steps.only([{ step: 0 }, { step: 1 }, { step: 2 }]).script).toBe(script);
     },
   );
+
+  it.each([
+    ["cd / && false && pwd", "/\n"],
+    ["export A=1 && false && echo $A", "1\n"],
+    ['A="1 2" && false && echo $A', "1 2\n"],
+    ["{ [ -e /none ] || A=3; }\nfalse\necho $A", "3\n"],
+    ["A=1 false && B=2 false && echo done", "done\n"],
+  ])("of %j keep what sets up the shell for the last one", (script, stdout) => {
+    expect(sh(checkStepsOf(script)!.only([{ step: 2 }]).script)).toEqual({ status: 0, stdout });
+  });
+
+  it.each([
+    ["echo narrow || true", { status: 0, stdout: "narrow\nthree\n" }],
+    ["false\necho never", { status: 1, stdout: "" }],
+    ["echo it's (not) closed", { status: 2, stdout: "" }],
+    ["exit 0", { status: 0, stdout: "three\n" }],
+  ])("can be replaced by %j, which fails as a whole", (command, result) => {
+    const steps = checkStepsOf("echo one && echo two && echo three")!;
+    const { script, commands } = steps.only([{ step: 1, command }, { step: 2 }]);
+    expect(commands).toEqual([command, "echo three"]);
+    expect(sh(script)).toEqual(result);
+  });
 
   it("run also when the marks cannot be written", () => {
     const script = "echo one && echo two";

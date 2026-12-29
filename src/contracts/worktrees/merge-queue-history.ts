@@ -2,7 +2,7 @@ import { Schema } from "effect";
 
 /** Batches that Cake remembers per repository. */
 export const MERGE_HISTORY_LIMIT = 50;
-/** Checks that one batch remembers. Finding one failing branch among many takes several. */
+/** Checks that one batch remembers. An agent that repairs it can take several. */
 export const MERGE_BATCH_CHECK_LIMIT = 20;
 
 const Milliseconds = Schema.Number;
@@ -15,15 +15,36 @@ export const FailedTests = Schema.Struct({
 });
 export interface FailedTests extends Schema.Schema.Type<typeof FailedTests> {}
 
+/**
+ * How the agent of a batch lets a step count on a commit without running all of it there. The rest
+ * of it is a result for another commit, or for an earlier run on the same one.
+ */
+export const MergeStepDecision = Schema.Struct({
+  /** The step of the project's check command. */
+  step: Schema.String,
+  /** The commit whose result counts for what does not run again. */
+  from: Schema.String,
+  /** What ran in its place. Absent if nothing did. */
+  command: Schema.optionalKey(Schema.String),
+  reason: Schema.String,
+});
+export interface MergeStepDecision extends Schema.Schema.Type<typeof MergeStepDecision> {}
+
 /** One run of a project's check command in a batch. */
 export const MergeCheckRun = Schema.Struct({
   id: Schema.String,
   projectPath: Schema.String,
-  /** What ran. To find a failure, only the project's command up to the step that failed. */
+  /** What ran. It leaves out steps of the project's command that count already. */
   command: Schema.String,
-  /** `batch`: everything together. `target`: the target branch alone. `part`: some of the sessions,
-   * to find the one that fails. */
+  /** `batch`: everything together, as it would merge. Only batches of older versions have the others:
+   * they looked for a failing session on the `target` branch alone and on a `part` of the batch. */
   of: Schema.Literals(["batch", "target", "part"]),
+  /** The exact commit that it ran on. Its result says nothing about any other. */
+  commit: Schema.optionalKey(Schema.String),
+  /** Only the tests that had just failed on this commit. */
+  retry: Schema.optionalKey(Schema.Literal(true)),
+  /** Steps that this run did not repeat completely, although this commit never passed them. */
+  decisions: Schema.optionalKey(Schema.Array(MergeStepDecision)),
   sessionIds: Schema.Array(Schema.String),
   startedAt: Milliseconds,
   endedAt: Schema.optionalKey(Milliseconds),
@@ -54,8 +75,6 @@ export const MergeQueueProblem = Schema.Struct({
   cause: Schema.optionalKey(Schema.Literals(["target", "batch"])),
   /** The check that found it. */
   checkId: Schema.optionalKey(Schema.String),
-  /** The failed check of the whole batch, if `checkId` is the one of the target alone. */
-  batchCheckId: Schema.optionalKey(Schema.String),
 });
 export interface MergeQueueProblem extends Schema.Schema.Type<typeof MergeQueueProblem> {}
 
@@ -65,9 +84,20 @@ export const MergeBatchRecord = Schema.Struct({
   projectPaths: Schema.Array(Schema.String),
   targetBranch: Schema.String,
   startedBy: Schema.Literals(["timer", "user", "project-chat", "manager"]),
+  /** The session that Cake gave the batch after its check failed. */
+  agent: Schema.optionalKey(
+    Schema.Struct({
+      sessionId: Schema.String,
+      worktreePath: Schema.String,
+      startedAt: Milliseconds,
+    }),
+  ),
+  /** What failed and then passed on the same commit: tests by their names, or else a command. */
+  unreliable: Schema.optionalKey(Schema.Array(Schema.String)),
   /** A separate integration commit, not attributed to a session's branch. */
   repair: Schema.optionalKey(
     Schema.Struct({
+      /** The merge manager, or the agent of the batch. */
       managerSessionId: Schema.String,
       reason: Schema.String,
       commit: Schema.String,

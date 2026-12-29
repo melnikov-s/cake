@@ -29,7 +29,11 @@ export const MergeQueueView = observer(function MergeQueueView({
   const { title, facts, countsDown } = store.state(projectPath, left);
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   useTranscriptScrollbar(scroller);
-  const workers = store.workers(projectPath);
+  // The running batch shows its own agent.
+  const { agentSessionId } = store.queue(projectPath);
+  const workers = store
+    .workers(projectPath)
+    .filter((worker) => worker.sessionId !== agentSessionId);
   const unfinished = store.unfinished(projectPath);
   return (
     // In a narrow pane the header keeps the insets of the content.

@@ -122,6 +122,9 @@ export const makeWorktreeCommandsLive = (
             const handle = yield* spawner.spawn(
               ChildProcess.make("/bin/sh", ["-c", script], {
                 cwd: request.workingDirectory,
+                ...(request.environment
+                  ? { env: { ...request.environment }, extendEnv: true }
+                  : null),
                 stdin: "ignore",
                 stdout: "ignore",
                 stderr: "ignore",

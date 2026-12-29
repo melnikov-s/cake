@@ -80,6 +80,16 @@ export const begin = (record: MergeBatchRecord) => save((batches) => [record, ..
 export const recordRepair = (id: string, repair: NonNullable<MergeBatchRecord["repair"]>) =>
   change(id, (batch) => ({ ...batch, repair }));
 
+export const recordAgent = (id: string, agent: NonNullable<MergeBatchRecord["agent"]>) =>
+  change(id, (batch) => ({ ...batch, agent }));
+
+/** Failures that went away on the same commit. */
+export const recordUnreliable = (id: string, names: ReadonlyArray<string>) =>
+  change(id, (batch) => ({
+    ...batch,
+    unreliable: [...new Set([...(batch.unreliable ?? []), ...names])],
+  }));
+
 export const settle = (
   batchId: string,
   sessionId: string,
@@ -167,6 +177,7 @@ function estimateOf(
       run.projectPath === projectPath &&
       run.command === command &&
       run.of === "batch" &&
+      !run.retry &&
       run.result === "passed" &&
       run.endedAt !== undefined
         ? [run.endedAt - run.startedAt]
@@ -181,13 +192,12 @@ function estimateOf(
 /** Follows one check. `finish` returns the run as the history has it. */
 export const watchCheck = Effect.fn("MergeBatchHistory.watchCheck")(function* (
   batchId: string,
-  check: Pick<MergeCheckRun, "projectPath" | "command" | "of" | "sessionIds">,
+  check: Omit<MergeCheckRun, "id" | "startedAt">,
 ) {
   const { state } = yield* MergeQueueStorage;
-  const estimate =
-    check.of === "batch"
-      ? estimateOf((yield* SubscriptionRef.get(state)).batches, check.projectPath, check.command)
-      : undefined;
+  const estimate = check.retry
+    ? undefined
+    : estimateOf((yield* SubscriptionRef.get(state)).batches, check.projectPath, check.command);
   const run: MergeCheckRun = {
     id: crypto.randomUUID(),
     ...check,

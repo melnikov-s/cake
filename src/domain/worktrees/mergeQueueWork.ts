@@ -6,6 +6,7 @@ import { ApplicationState } from "../../services/storage/ApplicationState";
 import { MergeQueueStorage } from "../../services/storage/MergeQueueStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
+import { WorktreeLandingCoordinator } from "../../services/worktrees/WorktreeLandingCoordinator";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { workingDirectories } from "./workingDirectoryWork";
 import { hasMergeQueue } from "./mergeQueuePolicy";
@@ -19,6 +20,7 @@ export const inspectWork = Effect.fn("MergeQueue.inspectWork")(function* () {
   if (!projects.length) return [];
   const document = yield* (yield* SessionFamilyStorage).state();
   const { repairs } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
+  const { mergeBatches } = yield* SubscriptionRef.get((yield* WorktreeLandingCoordinator).state);
   const records = new Map(
     (yield* (yield* ManagedWorktrees).records()).map((record) => [record.worktreePath, record]),
   );
@@ -53,6 +55,19 @@ export const inspectWork = Effect.fn("MergeQueue.inspectWork")(function* () {
       if (isDeclared(latest.get(repair.sessionId)) || (record && !isOpen(record.worktreePath)))
         continue;
       workers.set(repair.sessionId, repair);
+    }
+    for (const { running } of mergeBatches?.values() ?? []) {
+      const agent = running?.agent;
+      if (agent?.projectPath !== project.path) continue;
+      const { sessionId, projectPath, task, since, checkId } = agent;
+      workers.set(sessionId, {
+        sessionId,
+        projectPath,
+        role: "repair-batch",
+        task,
+        since,
+        ...(checkId === undefined ? null : { checkId }),
+      });
     }
     const chat = projectChatSessionId(project.path);
     const unfinished = document.spawnedSessions.flatMap(

@@ -352,8 +352,10 @@ function ensureStartedSessionTodo(
 export const start = Effect.fn("ProjectSessions.start")(function* (
   input: ProjectSessionStartInput,
   onAccepted?: () => void,
+  /** For work that Cake itself needs done and tracks elsewhere. */
+  withoutTodo = false,
 ) {
-  if (!input.subject) return yield* startSession(input, onAccepted);
+  if (!input.subject) return yield* startSession(input, onAccepted, withoutTodo);
   const storage = yield* SessionFamilyStorage;
   return yield* storage.withCreationLock(input.sessionId, startSession(input, onAccepted));
 });
@@ -361,6 +363,7 @@ export const start = Effect.fn("ProjectSessions.start")(function* (
 const startSession = Effect.fn("ProjectSessions.startSession")(function* (
   input: ProjectSessionStartInput,
   onAccepted?: () => void,
+  withoutTodo = false,
 ) {
   if (input.purpose !== "delegated" && !input.text.trim() && !input.attachments.length)
     return yield* new ProjectSessionError({
@@ -465,7 +468,10 @@ const startSession = Effect.fn("ProjectSessions.startSession")(function* (
     // Pi can persist the first message after the start RPC disconnects. Share one
     // write between that runtime-owned event and the normal prompt receipt. Neither
     // observation alone nor a failed preparation reaches either success boundary.
-    const task = subject ? Effect.void : ensureStartedSessionTodo(location.projectPath, input);
+    const task =
+      subject || withoutTodo
+        ? Effect.void
+        : ensureStartedSessionTodo(location.projectPath, input);
     const shareCreation = !subject && integration === "pi" && purpose === "user" && !input.todoId;
     const ensureTodo = shareCreation ? yield* Effect.cached(task) : task;
     const creation = shareCreation

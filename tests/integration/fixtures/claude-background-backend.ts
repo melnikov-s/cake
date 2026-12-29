@@ -625,7 +625,7 @@ const managed = Effect.gen(function* () {
   // It keeps its own command, so nothing of its own ever joins.
   const keeper = yield* leave("keeper");
   const caller = { sessionId: keeper.sessionId, projectPath: project };
-  const decider = mergeManager.deciderOf(caller);
+  const decider = yield* mergeManager.deciderOf(caller);
   yield* mergeManager.assign(project, keeper.sessionId);
   const listed = Effect.fn("Test.listed")(function* (task: SessionBinding) {
     const { sessions } = yield* mergeManager.inspect(caller);

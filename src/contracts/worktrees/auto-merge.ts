@@ -125,8 +125,10 @@ export const MergeQueue = Schema.Struct({
       }),
     ),
   ),
-  /** What the running batch does. */
-  activity: Schema.optionalKey(Schema.Literals(["combining", "checking", "searching", "merging"])),
+  /** What the running batch does. `repairing`: its check failed, and an agent decides what to do. */
+  activity: Schema.optionalKey(Schema.Literals(["combining", "checking", "repairing", "merging"])),
+  /** The session that Cake gave the running batch after its check failed. */
+  agentSessionId: Schema.optionalKey(Schema.String),
   /** Why nothing merges right now. */
   problem: Schema.optionalKey(MergeQueueProblem),
   /** The last batch ended early, and the sessions of it start again only with a new one. */

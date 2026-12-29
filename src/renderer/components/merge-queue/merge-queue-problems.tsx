@@ -23,7 +23,6 @@ export const MergeQueueProblems = observer(function MergeQueueProblems({
   const abandoned = store.abandoned(projectPath);
   if (!problem && !managers.length && !abandoned.length) return null;
   const check = store.check(projectPath, problem?.checkId);
-  const batchCheck = store.check(projectPath, problem?.batchCheckId);
   // The rest is output, which has its own place once Cake knows the check.
   const detail = check ? problem?.detail.split("\n\n", 1)[0] : problem?.detail;
   const repairs = store
@@ -36,7 +35,7 @@ export const MergeQueueProblems = observer(function MergeQueueProblems({
         <Callout variant="error">
           <p className="font-medium">{problem.summary}</p>
           <p className="whitespace-pre-wrap wrap-anywhere">{detail}</p>
-          {check && !batchCheck && (
+          {check && (
             <MergeCheckFailure tests={check.failedTests} command={failedCommand(check)} />
           )}
           {problem.cause && (
@@ -66,21 +65,7 @@ export const MergeQueueProblems = observer(function MergeQueueProblems({
           )}
         </Callout>
       )}
-      {check && batchCheck
-        ? [
-            { subject: "With the batch", failed: batchCheck },
-            { subject: "Without the batch", failed: check },
-          ].map(({ subject, failed }) => (
-            <section key={failed.id} aria-label={subject} className="grid min-w-0 gap-1 text-xs">
-              <h3 className="font-medium">{subject}</h3>
-              <MergeCheckFailure tests={failed.failedTests} command={failedCommand(failed)} />
-              <code className="font-mono wrap-anywhere text-muted-foreground">
-                {failed.logPath}
-              </code>
-              <MergeCheckOutput check={failed} />
-            </section>
-          ))
-        : check && <MergeCheckOutput check={check} />}
+      {check && <MergeCheckOutput check={check} />}
       {managers.map(({ projectPath: path, problem }) => (
         <Callout key={path} variant="warning">
           {mergeManagerProblem(problem!)}

@@ -21,6 +21,7 @@ import type {
   WorktreeStatus,
 } from "../../contracts/worktrees/worktree-contract";
 import type { FailedTests } from "../../contracts/worktrees/merge-queue-history";
+import type { CheckPart } from "./check-steps";
 import type { ManagedWorktreeError } from "../../contracts/worktrees/managed-worktrees-errors";
 
 /** Why a checkout is being removed; configured remove commands receive it as `{removeReason}`. */
@@ -75,6 +76,8 @@ export type MergeCheckResult =
       readonly failedTests?: FailedTests | undefined;
       /** The index of the step that it ended in, if Cake can tell. */
       readonly failedStep?: number | undefined;
+      /** What the command wrote into its failure note. */
+      readonly failureNote?: string | undefined;
     };
 
 /** What a running check reports about itself. */
@@ -122,10 +125,11 @@ interface MergeBatchesService {
     source: { readonly worktreePath: string; readonly commit: string },
     onto: string,
   ) => Effect.Effect<BranchReplay, ManagedWorktreeError>;
+  /** Puts a change on top of a commit, as one commit of its own. */
   readonly repairBatch: (
     batchPath: string,
     onto: string,
-    patch: string,
+    change: { readonly patch: string } | { readonly from: string; readonly commit: string },
     message: string,
   ) => Effect.Effect<string, ManagedWorktreeError>;
   readonly batchChanges: (
@@ -139,8 +143,18 @@ interface MergeBatchesService {
     command: {
       readonly script: string;
       readonly timeoutSeconds: number;
-      /** Leaves out the steps after this one. */
-      readonly through?: number;
+      /** Only these steps. A command without steps has one. */
+      readonly parts?: ReadonlyArray<CheckPart>;
+      /**
+       * Gives the command a file, `CAKE_MERGE_CHECK_FAILURE`, that starts with this text. A command
+       * that runs only some tests notes there which ones failed.
+       */
+      readonly failureNote?: string;
+      /**
+       * Sets `CAKE_MERGE_CHECK_RETRY` to 1: the rest passed on this commit, so the command runs only
+       * what the note names. A command that ignores it runs everything, which is slower but as good.
+       */
+      readonly retry?: boolean;
     },
     observer?: MergeCheckObserver,
     captureOutput?: boolean,

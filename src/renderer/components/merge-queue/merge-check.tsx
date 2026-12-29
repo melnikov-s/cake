@@ -68,7 +68,7 @@ export const MergeCheck = observer(function MergeCheck({
   const steps = checkSteps(check);
   const estimate = running ? estimateOf(check, elapsed) : undefined;
   const subject = {
-    batch: "All sessions together",
+    batch: check.retry ? "Only the failed tests, once more" : "All sessions together",
     target: `${batch.targetBranch} without them`,
     part: `${countOf(check.sessionIds.length, "session")}, to find what fails`,
   }[check.of];
@@ -80,6 +80,7 @@ export const MergeCheck = observer(function MergeCheck({
           className="text-muted-foreground tabular-nums"
           items={[
             batch.projectPaths.length > 1 && projectCatalogStore.nameForPath(check.projectPath),
+            check.commit && <code className="font-mono">{check.commit.slice(0, 9)}</code>,
             check.result && resultLabels[check.result],
             formatElapsed(elapsed),
             estimate && <span title={estimate.source}>{estimate.text}</span>,
@@ -116,6 +117,18 @@ export const MergeCheck = observer(function MergeCheck({
             {check.command}
           </code>
         ))}
+      {check.decisions && (
+        <ul aria-label="Not repeated completely" className="grid gap-1 text-xs">
+          {check.decisions.map(({ step, from, command, reason }) => (
+            <li key={step} className="leading-relaxed wrap-anywhere">
+              {command === undefined ? "Kept " : "Ran only a part of "}
+              <code className="font-mono">{step}</code>, counted from{" "}
+              <code className="font-mono">{from.slice(0, 9)}</code>:{" "}
+              <span className="text-muted-foreground">{reason}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       {estimate && (
         <ProgressBar value={estimate.portion} label="Estimated progress" text={estimate.text} />
       )}

@@ -16,12 +16,38 @@ const SessionId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(
 export const ReviewedSession = Schema.Struct({ sessionId: SessionId, commit: ReviewedCommit });
 export interface ReviewedSession extends Schema.Schema.Type<typeof ReviewedSession> {}
 
-export const MergeRepair = Schema.Struct({
-  target: ReviewedCommit,
-  patch: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(262144)),
-  reason: Schema.Trim.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(1024))),
+const Reason = Schema.Trim.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(1024)));
+const repairFields = { target: ReviewedCommit, reason: Reason };
+export const MergeRepair = Schema.Union([
+  Schema.Struct({
+    ...repairFields,
+    patch: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(262144)),
+  }),
+  /** What this commit changes on top of the combined commit that Cake gave the batch's agent. */
+  Schema.Struct({ ...repairFields, commit: ReviewedCommit }),
+]);
+export type MergeRepair = typeof MergeRepair.Type;
+
+/** What has to run for one step of the check command. */
+const StepPlan = Schema.Struct({
+  /** The step, exactly as Cake listed it. */
+  step: Schema.String,
+  /** Needed if the batch also has work of other projects, which have their own steps. */
+  projectPath: Schema.optionalKey(Schema.String),
+  /** `all`: the whole step. `part`: `command` in its place. `keep`: nothing. */
+  run: Schema.Literals(["all", "part", "keep"]),
+  command: Schema.optionalKey(
+    Schema.Trim.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(16384))),
+  ),
+  /** For `part` and `keep`: why the earlier result still counts. The user sees it. */
+  reason: Schema.optionalKey(Reason),
 });
-export interface MergeRepair extends Schema.Schema.Type<typeof MergeRepair> {}
+export const MergeRecheck = Schema.Struct({
+  /** The checked commit whose results the plan builds on. */
+  commit: ReviewedCommit,
+  steps: Schema.Array(StepPlan).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+});
+export interface MergeRecheck extends Schema.Schema.Type<typeof MergeRecheck> {}
 
 export const RunMergeCommandInput = Schema.Struct({
   sessions: Schema.Array(ReviewedSession).check(Schema.isMaxLength(100)),
@@ -31,9 +57,16 @@ export interface RunMergeCommandInput extends Schema.Schema.Type<typeof RunMerge
 
 export const StartMergeBatchInput = Schema.Struct({
   repair: Schema.optionalKey(MergeRepair),
+  /** Only for the agent of a batch, which has to say what runs again. */
+  recheck: Schema.optionalKey(MergeRecheck),
+  /** Only for the agent of a batch: why it goes on without some sessions. */
+  leftOutReason: Schema.optionalKey(Reason),
   sessions: Schema.Array(ReviewedSession).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
 });
 export interface StartMergeBatchInput extends Schema.Schema.Type<typeof StartMergeBatchInput> {}
+
+export const StopMergeBatchInput = Schema.Struct({ reason: Schema.optionalKey(Reason) });
+export interface StopMergeBatchInput extends Schema.Schema.Type<typeof StopMergeBatchInput> {}
 
 const Note = Schema.Trim.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(16_384)));
 export const RequestCorrectionInput = Schema.Struct({
@@ -152,7 +185,7 @@ export interface MergeQueueControl {
   runCommand(input: RunMergeCommandInput): Promise<StartMergeBatchResult>;
   startBatch(input: StartMergeBatchInput): Promise<StartMergeBatchResult>;
   requestCorrection(input: RequestCorrectionInput): Promise<void>;
-  stopBatch(): Promise<void>;
+  stopBatch(input: StopMergeBatchInput): Promise<void>;
   hold(input: HoldMergeWorkInput): Promise<void>;
   setBatchStart(input: SetMergeBatchStartInput): Promise<void>;
   assignRepair(input: AssignQueueRepairInput): Promise<void>;

@@ -8,6 +8,8 @@ export interface WorktreeCommandRequest {
   readonly workingDirectory: string;
   /** Output is appended to one log per worktree name. */
   readonly logName: string;
+  /** Added to Cake's own environment. */
+  readonly environment?: Readonly<Record<string, string>>;
   /** Counts only the time that the computer is awake. */
   readonly timeout?: Duration.Input;
   /** Runs before the script starts, with the path of its log. */

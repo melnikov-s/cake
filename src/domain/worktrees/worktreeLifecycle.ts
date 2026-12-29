@@ -1,9 +1,10 @@
-import { Effect } from "effect";
+import { Effect, Option, SubscriptionRef } from "effect";
 import {
   defaultProjectSettings,
   type ProjectSettings,
 } from "../../contracts/application/application-data";
 import { ApplicationState } from "../../services/storage/ApplicationState";
+import { MergeQueueStorage } from "../../services/storage/MergeQueueStorage";
 import { WorktreeLandingError } from "../../contracts/worktrees/worktree-landing-data";
 import type { WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
 import { needsManagedReview } from "./mergeQueuePolicy";
@@ -45,10 +46,25 @@ export const requireDirectMerge = Effect.fn("WorktreeLifecycle.requireDirectMerg
     });
 });
 
-/** A merge manager's decision cannot be replaced by a merge that only an agent asked for. */
+/**
+ * A merge manager's decision cannot be replaced by a merge that only an agent asked for. The agent
+ * that repairs a batch has the permission of that batch only, so its worktree does not merge either.
+ */
 export const requireReviewedMerge = Effect.fn("WorktreeLifecycle.requireReviewedMerge")(function* (
-  record: Pick<WorktreeRecord, "projectPath" | "parentWorktreePath">,
+  record: Pick<WorktreeRecord, "projectPath" | "parentWorktreePath" | "worktreePath">,
 ) {
+  const queue = yield* Effect.serviceOption(MergeQueueStorage);
+  if (
+    Option.isSome(queue) &&
+    (yield* SubscriptionRef.get(queue.value.state)).batches.some(
+      ({ agent }) => agent?.worktreePath === record.worktreePath,
+    )
+  )
+    return yield* new WorktreeLandingError({
+      operation: "merge",
+      message:
+        "Cake started the session of this worktree to repair a merge batch. Its fix merges only with that batch: pass it to worktrees.startMergeBatch as repair. Only the user can merge the worktree itself, with Merge in the session.",
+    });
   const project = (yield* ApplicationState)
     .snapshot()
     .projects.find((item) => item.path === record.projectPath);

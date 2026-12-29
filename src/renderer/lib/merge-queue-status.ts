@@ -18,7 +18,7 @@ export const hasMergeQueue = (
 export const mergeQueueActivityLabels = {
   combining: "Combining",
   checking: "Checking",
-  searching: "Checking",
+  repairing: "Repairing",
   merging: "Merging",
 } satisfies Record<MergeQueueActivity, string>;
 
@@ -78,13 +78,13 @@ export function mergeQueueState(
   const heldFacts = held ? [`${held} held`] : [];
   const facts = [...(waiting ? [`${countOf(waiting, "session")} waiting`] : []), ...heldFacts];
   const withHeld = (text: string) => [text, ...heldFacts].join(" · ");
-  if (queue.stopping) return { title: "Stopping the check", short: "Stopping", facts };
+  if (queue.stopping) return { title: "Stopping the batch", short: "Stopping", facts };
   if (queue.activity) {
     const activity = mergeQueueActivityLabels[queue.activity];
     return {
       title:
-        queue.activity === "searching"
-          ? `Finding what fails in ${countOf(inBatch, "session")}`
+        queue.activity === "repairing"
+          ? `An agent is repairing the batch of ${countOf(inBatch, "session")}`
           : `${activity} ${countOf(inBatch, "session")}`,
       short: `${activity} ${inBatch}`,
       facts,

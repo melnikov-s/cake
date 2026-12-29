@@ -68,15 +68,34 @@ export const assign = Effect.fn("MergeManager.assign")(function* (
   yield* saveManager(projectPath, sessionId).pipe(asRefusal);
 });
 
-/** Project Chat decides like a merge manager while the user has chosen none. */
-export const deciderOf = (caller: MergeManagerCaller): MergeQueueDecider => ({
-  ...caller,
-  by: caller.sessionId === projectChatSessionId(caller.projectPath) ? "project-chat" : "manager",
+/**
+ * Project Chat decides like a merge manager while the user has chosen none. A session that Cake gave
+ * a batch keeps that role after the batch, so that it hears why it has nothing to decide any more.
+ */
+export const deciderOf = Effect.fn("MergeManager.deciderOf")(function* (
+  caller: MergeManagerCaller,
+): Effect.fn.Return<MergeQueueDecider, never, ApplicationState | MergeQueueStorage> {
+  if (caller.sessionId === projectChatSessionId(caller.projectPath))
+    return { ...caller, by: "project-chat" };
+  const manages = (yield* ApplicationState)
+    .snapshot()
+    .projects.some(
+      (item) =>
+        item.path === caller.projectPath && item.mergeManagerSessionId === caller.sessionId,
+    );
+  const { batches } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
+  return {
+    ...caller,
+    by:
+      !manages && batches.some((batch) => batch.agent?.sessionId === caller.sessionId)
+        ? "batch-agent"
+        : "manager",
+  };
 });
 
 /** Everything somebody needs to decide, except the changes themselves, which are in Git. */
 export const inspect = Effect.fn("MergeManager.inspect")(function* (caller: MergeManagerCaller) {
-  const decider = deciderOf(caller);
+  const decider = yield* deciderOf(caller);
   const known = (yield* ApplicationState)
     .snapshot()
     .projects.find((item) => item.path === caller.projectPath);
@@ -154,7 +173,9 @@ export const inspect = Effect.fn("MergeManager.inspect")(function* (caller: Merg
     ...(problem ? { problem } : null),
     ...(lastBatch ? { lastBatch } : null),
     decides: readOnly === undefined,
-    mayStart: readOnly === undefined && batchStartOf(project) === "automatic",
+    mayStart:
+      readOnly === undefined &&
+      (decider.by === "batch-agent" || batchStartOf(project) === "automatic"),
     ...(batch?.stopped && !batch.running ? { stopped: batch.stopped.by ?? "problem" } : null),
     ...(work ? { work } : null),
     batches: (yield* SubscriptionRef.get((yield* MergeQueueStorage).state)).batches
@@ -182,17 +203,21 @@ export const makeMergeQueueControl = (
   caller: MergeManagerCaller,
   run: <A, E>(effect: Effect.Effect<A, E, ManagerServices>) => Promise<A>,
 ): MergeQueueControl => {
-  const decider = deciderOf(caller);
+  const decide = <A, E, R extends ManagerServices>(
+    act: (decider: MergeQueueDecider) => Effect.Effect<A, E, R>,
+  ) => run(Effect.flatMap(deciderOf(caller), act));
   return {
     inspect: () => run(inspect(caller)),
-    runCommand: (input) => run(decisions.runCommand(decider, input)),
-    startBatch: (input) => run(decisions.startBatch(decider, input)),
+    runCommand: (input) => decide((decider) => decisions.runCommand(decider, input)),
+    startBatch: (input) => decide((decider) => decisions.startBatch(decider, input)),
     requestCorrection: ({ instructions, ...reviewed }) =>
-      run(decisions.returnWork(decider, { sessions: [reviewed], note: instructions })),
-    stopBatch: () => run(decisions.stopBatch(decider)),
-    hold: (input) => run(decisions.holdWork(decider, input)),
-    setBatchStart: ({ start }) => run(decisions.setBatchStart(decider, start)),
+      decide((decider) =>
+        decisions.returnWork(decider, { sessions: [reviewed], note: instructions }),
+      ),
+    stopBatch: (input) => decide((decider) => decisions.stopBatch(decider, input)),
+    hold: (input) => decide((decider) => decisions.holdWork(decider, input)),
+    setBatchStart: ({ start }) => decide((decider) => decisions.setBatchStart(decider, start)),
     assignRepair: ({ sessionId, repairTarget }) =>
-      run(decisions.assignRepair(decider, sessionId, repairTarget)),
+      decide((decider) => decisions.assignRepair(decider, sessionId, repairTarget)),
   };
 };

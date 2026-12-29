@@ -23,13 +23,6 @@ export const conflictTask = (files: ReadonlyArray<string>) => {
 /** What somebody wrote when they sent the work back. */
 export const noteTask = (note: string) => cut(note.trim().split("\n", 1)[0] ?? "");
 export const mergeCommitTask = "Moving changes out of a merge commit";
-export const failureTask = ({ command, failedTests }: CheckFailure) => {
-  if (!failedTests) return `Fixing a failed check${command ? `: ${cut(command)}` : ""}`;
-  const only =
-    failedTests.partial || failedTests.names.length > 1 ? undefined : failedTests.names[0];
-  // The directories of a test file say less than its name.
-  return `Fixing ${testCount(failedTests)}${only ? `: ${cut(only.replace(/^\S*\//, ""))}` : ""}`;
-};
 /** `otherwise` says what is known if the output names no test and the command has no steps. */
 export const repairTask = (what: string, failure: CheckFailure, otherwise: string) =>
   `Repairing ${what}: ${

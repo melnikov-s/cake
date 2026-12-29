@@ -1,7 +1,10 @@
 import { Clock, Context, Effect, Layer, Scope } from "effect";
 import { isCakeChatSideChatId } from "../contracts/cake-chats/cake-chat-identity";
+import * as sessionChats from "../domain/conversations/sessionChats";
 import * as projectSessionMetadata from "../domain/project-sessions/projectSessionMetadata";
 import * as projectSessionOperations from "../domain/project-sessions/projectSessionOperations";
+import * as managedWorktrees from "../domain/worktrees/managedWorktrees";
+import { workIn } from "../domain/worktrees/workingDirectoryWork";
 import type { PiModels } from "../services/pi/PiModels";
 import { promptCachePrediction } from "../utils/prompt-cache-prediction";
 import { CakeSessionRuntimes } from "../services/integrations/CakeSessionRuntimes";
@@ -50,7 +53,14 @@ export const WorktreeLandingAgentLive = Layer.effect(
       | SubagentEnvironment
       | Terminal
       | TaskInputStorage
-      | Effect.Services<ReturnType<typeof projectSessionOperations.sendAutomatically>>
+      | Effect.Services<
+          ReturnType<
+            | typeof projectSessionOperations.sendAutomatically
+            | typeof projectSessionOperations.start
+            | typeof managedWorktrees.create
+            | typeof sessionChats.abort
+          >
+        >
     >();
     const dependencies = Context.omit(Scope.Scope)(context);
     return WorktreeLandingAgent.of({
@@ -113,6 +123,49 @@ export const WorktreeLandingAgentLive = Layer.effect(
             .pipe(asError("awaitTurnSettled"));
         }).pipe(Effect.provide(dependencies), Effect.scoped);
       }),
+      startSession: Effect.fn("WorktreeLandingAgent.startSession")(
+        function* ({ projectPath, title, text }) {
+          const sessionId = crypto.randomUUID();
+          const { worktreePath: workingDirectory } = yield* managedWorktrees.create({
+            projectPath,
+            worktreeName: "merge-repair",
+            backgroundSetup: true,
+          });
+          const turnId = yield* projectSessionOperations.start(
+            {
+              sessionId,
+              purpose: "delegated",
+              workingDirectory,
+              projectPath,
+              text,
+              attachments: [],
+              renderUserMessageAsMarkdown: true,
+              name: title,
+            },
+            undefined,
+            true,
+          );
+          return {
+            sessionId,
+            workingDirectory,
+            outcome: projectSessionOperations
+              .awaitTurnSettled({ sessionId }, turnId)
+              .pipe(Effect.provide(dependencies), asError("awaitTurnSettled")),
+          };
+        },
+        Effect.provide(dependencies),
+        asError("startSession"),
+      ),
+      stopSession: Effect.fn("WorktreeLandingAgent.stopSession")(
+        function* (sessionId, stop) {
+          const { workingDirectory } = yield* projectSessionMetadata.findLocation({ sessionId });
+          if ((yield* workIn(workingDirectory)) === undefined) return;
+          yield* sessionChats.abort({ sessionId, stop });
+        },
+        Effect.provide(dependencies),
+        Effect.scoped,
+        asError("stopSession"),
+      ),
     });
   }),
 );

@@ -16,7 +16,7 @@ const emptyQueue: MergeQueue = { projectPaths: [], sessions: [] };
 type Decision = "start" | "stop" | "hold" | "return";
 const failureTitles = {
   start: "Could not start the merge queue",
-  stop: "Could not stop the check",
+  stop: "Could not stop the batch",
   hold: "Could not hold or release this work",
   return: "Could not send this work back",
 } satisfies Record<Decision, string>;

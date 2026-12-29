@@ -2,10 +2,12 @@ import { Clock, Effect, SubscriptionRef } from "effect";
 import type { AutoMergeRequest, MergeBatchStart } from "../../contracts/worktrees/auto-merge";
 import type {
   HoldMergeWorkInput,
+  MergeRecheck,
   ReturnMergeWorkInput,
   ReviewedSession,
   RunMergeCommandInput,
   StartMergeBatchInput,
+  StopMergeBatchInput,
 } from "../../contracts/worktrees/merge-manager";
 import { failedCommand } from "../../contracts/worktrees/merge-queue-history";
 import type { MergeQueueWorker } from "../../contracts/worktrees/merge-queue-work";
@@ -17,6 +19,8 @@ import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorag
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
 import {
   WorktreeLandingCoordinator,
+  type BatchAgent,
+  type BatchAgentDecision,
   type BatchSelection,
   type WorktreeLandingCoordinatorState,
 } from "../../services/worktrees/WorktreeLandingCoordinator";
@@ -24,13 +28,13 @@ import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { setEnabled, whileSwitchHeld } from "./autoMergeReadiness";
 import { operationIdOf, receiptIn } from "./autoMergeSettlement";
 import * as history from "./mergeBatchHistory";
+import { batchOf, updateBatch } from "./mergeBatchState";
 import { managerProblem } from "./mergeManagerStatus";
 import {
   cameBackUnchanged,
   giveBack,
   isQueued,
   standingOf,
-  updateBatch,
   type Member,
 } from "./mergeQueue";
 import { repositoryOf } from "./mergeQueueRepository";
@@ -38,16 +42,23 @@ import { batchStartOf } from "./mergeQueuePolicy";
 import { noteTask, repairTask } from "./mergeQueueTasks";
 
 /**
- * What the user, a merge manager or Project Chat decides about a project's merge queue. They only
- * choose: `mergeQueue` owns combination, checks and publication.
+ * What the user, a merge manager, Project Chat or the agent of a batch decides about a project's
+ * merge queue. They only choose: `mergeQueue` owns combination, checks and publication.
  */
-export type MergeQueueDecider =
+type QueueDecider =
   | { readonly by: "user"; readonly projectPath: string }
   | {
       readonly by: "manager" | "project-chat";
       readonly projectPath: string;
       readonly sessionId: string;
     };
+/** The session that Cake gave the running batch. It decides about that batch only. */
+interface BatchAgentDecider {
+  readonly by: "batch-agent";
+  readonly projectPath: string;
+  readonly sessionId: string;
+}
+export type MergeQueueDecider = QueueDecider | BatchAgentDecider;
 
 export const refuse = (message: string) =>
   new WorktreeLandingError({ operation: "mergeQueue", message });
@@ -56,6 +67,17 @@ export const asRefusal = Effect.mapError((error: { readonly message: string }) =
 );
 const originOf = ({ by }: MergeQueueDecider) =>
   by === "user" ? ("user" as const) : ("agent" as const);
+
+/** The batch that Cake gave this session, while it runs and nobody stopped it. */
+const batchOfAgent = Effect.fn("MergeQueue.batchOfAgent")(function* (
+  decider: BatchAgentDecider,
+) {
+  const repository = yield* repositoryOf(decider.projectPath);
+  const running = (yield* batchOf(repository))?.running;
+  return running?.agent?.sessionId === decider.sessionId && !running.stoppedBy
+    ? { repository, running, agent: running.agent }
+    : undefined;
+});
 
 /** Asked on every call, so taking a role away works at once. */
 export const authorize = Effect.fn("MergeQueue.authorize")(function* (decider: MergeQueueDecider) {
@@ -72,6 +94,13 @@ export const authorize = Effect.fn("MergeQueue.authorize")(function* (decider: M
       );
     return project;
   }
+  if (decider.by === "batch-agent") {
+    if (!project || !(yield* batchOfAgent(decider)))
+      return yield* refuse(
+        "The merge batch that Cake gave this session has ended, so there is nothing left to decide. Say what you found and end your turn. Do not merge by hand.",
+      );
+    return project;
+  }
   if (!project || project.mergeManagerSessionId !== decider.sessionId)
     return yield* refuse(
       "This session is not the project's merge manager. Only the user can choose one: Project settings, Merge queue, Merge manager. Agents cannot change it.",
@@ -82,6 +111,17 @@ export const authorize = Effect.fn("MergeQueue.authorize")(function* (decider: M
       `This session cannot act as merge manager any more: ${problem}. Nothing merges by itself until the user chooses another one in Project settings, Merge queue.`,
     );
   return project;
+});
+
+/** For what outlasts a batch, or touches other work. */
+const authorizeBeyondBatch = Effect.fn("MergeQueue.authorizeBeyondBatch")(function* (
+  decider: MergeQueueDecider,
+) {
+  if (decider.by === "batch-agent")
+    return yield* refuse(
+      "Nothing changed. You decide about the batch that Cake gave you, not about the rest of the queue. To go on without a session, leave it out in worktrees.startMergeBatch.",
+    );
+  return yield* authorize(decider);
 });
 
 /** The manager's own work, or that of its family, needs someone else's decision. */
@@ -98,6 +138,9 @@ const isOwnWork = Effect.fn("MergeQueue.isOwnWork")(function* (
   );
 });
 
+/** One queue has the work of all projects on a repository, and so can one batch. */
+const seesRepository = ({ by }: MergeQueueDecider) => by === "user" || by === "batch-agent";
+
 /** The latest declaration of a session that this decider can act on. */
 const requestOf = Effect.fn("MergeQueue.requestOf")(function* (
   decider: MergeQueueDecider,
@@ -106,11 +149,10 @@ const requestOf = Effect.fn("MergeQueue.requestOf")(function* (
   const request = ((yield* (yield* SessionFamilyStorage).state()).autoMergeRequests ?? []).findLast(
     (item) =>
       item.sessionId === sessionId &&
-      (decider.by === "user" || item.projectPath === decider.projectPath),
+      (seesRepository(decider) || item.projectPath === decider.projectPath),
   );
   if (!request?.projectPath) return undefined;
-  // The user sees one queue for all projects on a repository.
-  return decider.by !== "user" ||
+  return !seesRepository(decider) ||
     (yield* repositoryOf(request.projectPath)) === (yield* repositoryOf(decider.projectPath))
     ? { ...request, projectPath: request.projectPath }
     : undefined;
@@ -134,6 +176,11 @@ const reviewedWork = Effect.fn("MergeQueue.reviewedWork")(function* (
     return { problem: `it is not in the queue${request.message ? `: ${request.message}` : ""}` };
   if (request.commit !== commit)
     return { problem: `it now declares ${request.commit}, not the ${commit} you reviewed` };
+  if (
+    decider.by === "batch-agent" &&
+    !(yield* batchOfAgent(decider))?.agent.requestIds.has(operationIdOf(request))
+  )
+    return { problem: "it is not in the batch that Cake gave you" };
   return { work: { request, record, projectPath: request.projectPath } };
 });
 const reviewedMember = Effect.fn("MergeQueue.reviewedMember")(function* (
@@ -150,11 +197,19 @@ const reviewedMember = Effect.fn("MergeQueue.reviewedMember")(function* (
 
 /** Starts exactly what was looked at, or nothing. The user can also choose while a batch runs. */
 const select = Effect.fn("MergeQueue.select")(function* (
-  decider: MergeQueueDecider,
-  { sessions, repair }: StartMergeBatchInput,
+  decider: QueueDecider,
+  { sessions, repair, recheck, leftOutReason }: StartMergeBatchInput,
   command?: string,
 ) {
   const project = yield* authorize(decider);
+  if (recheck || leftOutReason !== undefined)
+    return yield* refuse(
+      "Nothing started. Only the agent of a batch whose check failed can use recheck and leftOutReason. Every other batch runs the complete check.",
+    );
+  if (repair && !("patch" in repair))
+    return yield* refuse(
+      "Nothing started. Pass the repair as patch. Only the agent of a batch can name a commit.",
+    );
   if ((command !== undefined || repair) && decider.by !== "manager")
     return yield* refuse("Only the project's merge manager can diagnose or repair a batch.");
   if (command === undefined && decider.by !== "user" && batchStartOf(project) === "manual")
@@ -266,18 +321,171 @@ const select = Effect.fn("MergeQueue.select")(function* (
   return { batchId: selected.batchId };
 });
 
+/** Why this plan would let something count that nobody checked, or nothing. */
+const recheckProblems = (
+  { commit, steps }: MergeRecheck,
+  agent: BatchAgent,
+  projectPaths: ReadonlySet<string>,
+) => {
+  const checked = agent.checked.filter((item) => item.commit === commit);
+  if (!checked.length)
+    return [
+      `recheck.commit has to be a commit that this batch checked: ${agent.checked.map((item) => item.commit).join(", ") || "none yet"}`,
+    ];
+  if (checked.some((item) => item.target !== agent.target))
+    return [
+      `${commit} was checked on an earlier target, so nothing of it can be kept. Name a commit that was checked on ${agent.target}, or omit recheck if there is none`,
+    ];
+  const problems: string[] = [];
+  const used = new Set<(typeof steps)[number]>();
+  for (const { projectPath, steps: known } of checked) {
+    if (!projectPaths.has(projectPath)) continue;
+    for (const { command, result } of known) {
+      const planned = steps.filter(
+        (item) => item.step === command && (item.projectPath ?? agent.projectPath) === projectPath,
+      );
+      planned.forEach((item) => used.add(item));
+      const [plan] = planned;
+      const name = `\`${command}\` (${projectPath}, ${result.replace("-", " ")})`;
+      if (!plan) problems.push(`${name}: missing in recheck.steps`);
+      else if (planned.length > 1) problems.push(`${name}: listed more than once`);
+      else if (plan.run === "keep" && result !== "passed")
+        problems.push(`${name}: only a step that passed on ${commit} can be kept`);
+      else if (plan.run === "part" && result !== "passed" && result !== "failed")
+        problems.push(`${name}: it never ran on ${commit}, so all of it has to run`);
+      else if (plan.run === "part" && plan.command === undefined)
+        problems.push(`${name}: say which command runs in its place`);
+      else if (plan.run !== "all" && plan.reason === undefined)
+        problems.push(`${name}: say why the rest of it still counts`);
+    }
+  }
+  for (const item of steps)
+    if (!used.has(item)) problems.push(`\`${item.step}\`: not a step of the check on ${commit}`);
+  if (!problems.length && steps.every((item) => item.run === "keep"))
+    problems.push("something has to run on what merges");
+  return problems;
+};
+
+/** The agent of a batch says how that same batch goes on. It starts no other one. */
+const decide = Effect.fn("MergeQueue.decide")(function* (
+  decider: BatchAgentDecider,
+  { sessions, repair, recheck, leftOutReason }: StartMergeBatchInput,
+  command?: string,
+) {
+  yield* authorize(decider);
+  const members: Member[] = [];
+  const problems: string[] = [];
+  for (const reviewed of sessions) {
+    const { member, problem } = yield* reviewedMember(decider, reviewed);
+    if (member) members.push(member);
+    else problems.push(`${reviewed.sessionId}: ${problem}`);
+  }
+  const batch = yield* batchOfAgent(decider);
+  if (!batch) return yield* authorize(decider).pipe(Effect.andThen(refuse("The batch has ended.")));
+  const { repository, agent, running } = batch;
+  const requestIds = new Set(members.map(({ request }) => operationIdOf(request)));
+  let decision: BatchAgentDecision;
+  if (command !== undefined)
+    decision = { kind: "run", id: crypto.randomUUID(), requestIds, command };
+  else {
+    const others: string[] = [];
+    for (const request of (yield* (yield* SessionFamilyStorage).state()).autoMergeRequests ?? []) {
+      const id = operationIdOf(request);
+      if (!agent.requestIds.has(id) || requestIds.has(id) || !isQueued(request)) continue;
+      const standing = yield* standingOf(request);
+      if (standing.status === "eligible") others.push(request.sessionId);
+    }
+    if (others.length && leftOutReason === undefined)
+      problems.push(`leftOutReason is missing. These would be left out: ${others.join(", ")}`);
+    if (repair && repair.target !== agent.target)
+      problems.push(`the repair has to name the current target, ${agent.target}`);
+    if (!recheck) {
+      if (agent.checked.some((item) => item.target === agent.target))
+        problems.push("recheck is missing. List every step of the check in it");
+    } else
+      problems.push(
+        ...recheckProblems(recheck, agent, new Set(members.map((member) => member.projectPath))),
+      );
+    decision = {
+      kind: "go-on",
+      requestIds,
+      ...(recheck ? { recheck } : null),
+      ...(repair ? { repair } : null),
+      ...(leftOutReason === undefined ? null : { leftOutReason }),
+    };
+  }
+  if (problems.length)
+    return yield* refuse(`Nothing changed in the batch.\n${problems.join("\n")}`);
+  // One step, so that no decision is about something that the batch has already left behind.
+  const refusal = yield* SubscriptionRef.modify(
+    (yield* WorktreeLandingCoordinator).state,
+    (state): readonly [string | undefined, WorktreeLandingCoordinatorState] => {
+      const now = state.mergeBatches?.get(repository);
+      const known = now?.running?.agent;
+      if (!now?.running || known?.sessionId !== decider.sessionId || now.running.stoppedBy)
+        return ["the batch has ended", state];
+      if (!known.deciding || known.decision)
+        return ["Cake still carries out your last decision. End your turn; it writes to you", state];
+      if (known.combined !== agent.combined || known.target !== agent.target)
+        return ["the batch changed. Read Cake's latest message", state];
+      return [
+        undefined,
+        {
+          ...state,
+          mergeBatches: new Map(state.mergeBatches).set(repository, {
+            ...now,
+            running: { ...now.running, agent: { ...known, decision } },
+          }),
+        },
+      ];
+    },
+  );
+  if (refusal) return yield* refuse(`Nothing changed in the batch: ${refusal}.`);
+  return { batchId: decision.kind === "run" ? decision.id : running.batchId };
+});
+
 export const startBatch = (decider: MergeQueueDecider, input: StartMergeBatchInput) =>
-  select(decider, input);
+  decider.by === "batch-agent" ? decide(decider, input) : select(decider, input);
 export const runCommand = (
   decider: MergeQueueDecider,
   { sessions, command }: RunMergeCommandInput,
-) => select(decider, { sessions }, command);
+) =>
+  decider.by === "batch-agent"
+    ? decide(decider, { sessions }, command)
+    : select(decider, { sessions }, command);
+
+/** The agent gives up. That is a failure of the batch, which others have to hear of. */
+const giveUp = Effect.fn("MergeQueue.giveUp")(function* (
+  decider: BatchAgentDecider,
+  reason: string | undefined,
+) {
+  yield* authorize(decider);
+  if (reason === undefined)
+    return yield* refuse("Nothing was stopped: give the reason. The user and Project Chat read it.");
+  const batch = yield* batchOfAgent(decider);
+  if (batch)
+    yield* updateBatch(batch.repository, (state) =>
+      state.running?.agent?.sessionId === decider.sessionId
+        ? {
+            ...state,
+            running: {
+              ...state.running,
+              agent: { ...state.running.agent, decision: { kind: "stop", reason } },
+            },
+          }
+        : state,
+    );
+});
 
 /**
  * Ends the running batch and forgets the next one. Nothing of it is eligible from then on, so it
  * ends the same way as when every session leaves: a merge that is just happening is finished.
  */
-export const stopBatch = Effect.fn("MergeQueue.stopBatch")(function* (decider: MergeQueueDecider) {
+export const stopBatch = Effect.fn("MergeQueue.stopBatch")(function* (
+  decider: MergeQueueDecider,
+  { reason }: StopMergeBatchInput = {},
+) {
+  if (decider.by === "batch-agent") return yield* giveUp(decider, reason);
   yield* authorize(decider);
   const repository = yield* repositoryOf(decider.projectPath);
   const requests = (yield* (yield* SessionFamilyStorage).state()).autoMergeRequests ?? [];
@@ -354,7 +562,7 @@ export const holdWork = Effect.fn("MergeQueue.holdWork")(function* (
   decider: MergeQueueDecider,
   { sessionIds, held, reason }: HoldMergeWorkInput,
 ) {
-  yield* authorize(decider);
+  yield* authorizeBeyondBatch(decider);
   const storage = yield* MergeQueueStorage;
   const { holds } = yield* SubscriptionRef.get(storage.state);
   const document = yield* (yield* SessionFamilyStorage).state();
@@ -456,10 +664,15 @@ export const returnWork = Effect.fn("MergeQueue.returnWork")(function* (
             ? ["The user sent this work back from the merge queue.", "The user writes"]
             : decider.by === "project-chat"
               ? ["Project Chat asks for a correction.", "Project Chat writes"]
-              : [
-                  "The project's merge manager asks for a correction.",
-                  `Session ${decider.sessionId}, which the user chose as merge manager, writes`,
-                ];
+              : decider.by === "batch-agent"
+                ? [
+                    "The check of a merge batch failed, and its agent asks for a correction.",
+                    `Session ${decider.sessionId}, which Cake gave the batch, writes`,
+                  ]
+                : [
+                    "The project's merge manager asks for a correction.",
+                    `Session ${decider.sessionId}, which the user chose as merge manager, writes`,
+                  ];
         const sent = yield* giveBack(
           member,
           asks,
@@ -501,7 +714,7 @@ export const setBatchStart = Effect.fn("MergeQueue.setBatchStart")(function* (
   decider: MergeQueueDecider,
   start: MergeBatchStart,
 ) {
-  yield* authorize(decider);
+  yield* authorizeBeyondBatch(decider);
   if (decider.by !== "user" && start === "automatic")
     return yield* refuse(
       "Nothing changed. Only the user can let batches start automatically: under Merge queue in Sessions, or in Project settings.",
@@ -515,7 +728,7 @@ export const assignRepair = Effect.fn("MergeQueue.assignRepair")(function* (
   sessionId: string,
   repairTarget = false,
 ) {
-  yield* authorize(decider);
+  yield* authorizeBeyondBatch(decider);
   const repository = yield* repositoryOf(decider.projectPath);
   const stopped = (yield* SubscriptionRef.get(
     (yield* WorktreeLandingCoordinator).state,

@@ -188,11 +188,31 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
   const repairBatch = Effect.fn("MergeBatches.repair")(function* (
     batchPath: string,
     onto: string,
-    patch: string,
+    change: Parameters<ManagedWorktreesService["repairBatch"]>[2],
     message: string,
   ) {
     const record = yield* find(batchPath);
     const cwd = cwdOf(record);
+    // Compared with anything else, the commit would also take back what the others changed.
+    if ("commit" in change && !(yield* contains(cwd, change.commit, change.from)))
+      return yield* internalError(`The repair ${change.commit} is not built on ${change.from}.`);
+    const patch =
+      "patch" in change
+        ? change.patch
+        : yield* git(
+            cwd,
+            "diff",
+            "--binary",
+            "--full-index",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            change.from,
+            yield* commitOf(cwd, change.commit),
+          );
+    if (!patch.trim()) return yield* internalError("The repair changed nothing.");
     yield* checkOut(cwd, onto);
     yield* Effect.scoped(
       Effect.gen(function* () {
@@ -225,9 +245,11 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     const record = yield* find(batchPath);
     yield* checkOut(cwdOf(record), commit);
     const steps = checkStepsOf(command.script);
-    const through = command.through ?? (steps?.commands.length ?? 1) - 1;
-    const script = steps?.upTo(through) ?? command.script;
+    const chosen = steps?.only(command.parts ?? steps.commands.map((_, step) => ({ step })));
+    const script = chosen?.script ?? command.parts?.[0]?.command ?? command.script;
     let failedStep: number | undefined;
+    let failureNote: string | undefined;
+    let environment: Record<string, string> | undefined;
     const run = (script: string, watch?: Effect.Effect<void>) =>
       commands.run({
         label: "check",
@@ -235,15 +257,16 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
         workingDirectory: record.worktreePath,
         logName: `merge-check-${commit.slice(0, 12)}-${crypto.randomUUID().slice(0, 8)}`,
         timeout: `${command.timeoutSeconds} seconds`,
+        ...(environment ? { environment } : null),
         onStart: (logPath) =>
           Effect.gen(function* () {
-            yield* observer?.started(logPath, steps?.commands.slice(0, through + 1)) ?? Effect.void;
+            yield* observer?.started(logPath, chosen?.commands) ?? Effect.void;
             yield* watch ?? Effect.void;
           }),
       });
-    const result = yield* Effect.scoped(
+    const runWatched = Effect.scoped(
       Effect.gen(function* () {
-        if (!observer || !steps) return yield* run(script).pipe(Effect.result);
+        if (!observer || !chosen) return yield* run(script).pipe(Effect.result);
         // Without a place for its marks, the check runs as it is and shows no steps.
         const marks = yield* fileSystem
           .makeTempFileScoped({ prefix: "cake-merge-check-" })
@@ -264,7 +287,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
           Effect.forkScoped,
         );
         const result = yield* run(
-          steps.marked(marks.value, through),
+          chosen.marked(marks.value),
           Deferred.succeed(watching, undefined).pipe(Effect.asVoid),
         ).pipe(Effect.result);
         yield* look;
@@ -273,13 +296,41 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
         failedStep = yield* fileSystem.readFileString(marks.value).pipe(
           Effect.map((text) => {
             const started = text.split("\n").filter(Boolean).map(Number);
-            return started.every((step, index) => step === index + 1) ? started.length : undefined;
+            return started.every((position, index) => position === index + 1)
+              ? chosen.steps[started.length]
+              : undefined;
           }),
           Effect.orElseSucceed(() => undefined),
         );
         return result;
       }),
     );
+    const givenNote = command.failureNote;
+    const result =
+      givenNote === undefined
+        ? yield* runWatched
+        : yield* Effect.scoped(
+            Effect.gen(function* () {
+              // Without this file, the command has to check a commit as if nothing was known.
+              const note = yield* fileSystem
+                .makeTempFileScoped({ prefix: "cake-merge-failure-" })
+                .pipe(
+                  Effect.tap((file) => fileSystem.writeFileString(file, givenNote)),
+                  Effect.option,
+                );
+              if (Option.isNone(note)) return yield* runWatched;
+              environment = {
+                CAKE_MERGE_CHECK_FAILURE: note.value,
+                // Always set, because a check can itself run a Cake that checks something.
+                CAKE_MERGE_CHECK_RETRY: command.retry ? "1" : "",
+              };
+              const result = yield* runWatched;
+              failureNote = yield* fileSystem
+                .readFileString(note.value)
+                .pipe(Effect.orElseSucceed(() => undefined));
+              return result;
+            }),
+          );
     if (result._tag === "Failure") {
       const { reason, message, logPath } = result.failure;
       const output = yield* readLogTail(fileSystem, logPath, FAILURE_TAIL_BYTES).pipe(
@@ -295,6 +346,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
         logPath,
         ...(failedTests ? { failedTests } : null),
         ...(failedStep === undefined ? null : { failedStep }),
+        ...(failureNote === undefined ? null : { failureNote }),
       };
     }
     if (captureOutput) {

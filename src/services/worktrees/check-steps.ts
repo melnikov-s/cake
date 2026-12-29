@@ -7,17 +7,33 @@ const compoundWords = new Set(
  * quotes of `$'…'` follow other rules. */
 const readsPreviousStatus = /\$\{?\?|PIPESTATUS|\bset\s+\+|\btrap\b|\$'/;
 
+/** Commands that change the shell for the steps after them, so those cannot run without them. */
+const changesShell =
+  /(?:^|[\s;&|{])(?:(?:cd|export|set|unset|source|\.|umask|ulimit|alias|eval|pushd|popd)\s|\w+=[^\s;&|]*\s*(?:$|[;&|}]))/;
+
+/** A step to run, by its position. With `command`, that runs in its place. */
+export interface CheckPart {
+  readonly step: number;
+  readonly command?: string | undefined;
+}
+interface CheckScript {
+  /** What runs, in order, and which step of the whole check each command is. */
+  readonly commands: ReadonlyArray<string>;
+  readonly steps: ReadonlyArray<number>;
+  readonly script: string;
+  /** The same, which also adds the position of each later command to a file when it starts. */
+  readonly marked: (file: string) => string;
+}
 export interface CheckSteps {
   readonly commands: ReadonlyArray<string>;
-  /** The script up to the end of this step. After the last one it is the whole script. */
-  readonly upTo: (index: number) => string;
-  /** The same, which also adds the index of each later step to a file when it starts. */
-  readonly marked: (file: string, through: number) => string;
+  /** A script of these steps alone, in their order. Earlier steps that set up the shell run too. */
+  readonly only: (parts: ReadonlyArray<CheckPart>) => CheckScript;
 }
 
 /** `2>&1` and `&>file` redirect. Any other single `&` runs in the background. */
 const startsBackground = (script: string, index: number) =>
   script[index - 1] !== ">" && script[index - 1] !== "<" && script[index + 1] !== ">";
+const unquoted = (value: string) => value.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "x").trim();
 const shellQuote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
 /**
@@ -108,21 +124,46 @@ export function checkStepsOf(script: string): CheckSteps | undefined {
     if ((!isGroup && compoundWords.has(word)) || /^[\w-]+\s*\(\s*\)/.test(command))
       return undefined;
   }
-  const isLast = (index: number) => index >= steps.length - 1;
+  const separator = kind === "and" ? " &&" : "\n";
   return {
     commands,
-    upTo: (index) => (isLast(index) ? script : script.slice(0, steps[index]!.end)),
-    marked: (file, through) =>
-      steps
-        .slice(0, through + 1)
-        .map(({ start, end }, index) => {
-          const command = script.slice(start, end);
-          if (index === 0) return script.slice(0, end);
-          const between = script.slice(steps[index - 1]!.end, start);
+    only: (parts) => {
+      const last = Math.max(...parts.map(({ step }) => step));
+      const chosen = steps.flatMap(({ start, end }, step) => {
+        const part = parts.find((item) => item.step === step);
+        const setsUp = step < last && changesShell.test(unquoted(script.slice(start, end)));
+        if (!part && !setsUp) return [];
+        const command = part?.command;
+        return [
+          {
+            step,
+            command: command ?? commands[step]!,
+            // A shell of its own, so that it can hold anything and fails as a whole.
+            text:
+              command === undefined
+                ? script.slice(start, end)
+                : ` /bin/sh -ec ${shellQuote(command)}`,
+          },
+        ];
+      });
+      const join = (mark: (position: number) => string) =>
+        chosen
+          .map(({ text }, position) =>
+            position === 0 ? text : `${separator}${mark(position)}${text}`,
+          )
+          .join("");
+      const whole = chosen.length === steps.length && !parts.some(({ command }) => command);
+      return {
+        commands: chosen.map(({ command }) => command),
+        steps: chosen.map(({ step }) => step),
+        script: whole ? script : join(() => ""),
+        marked: (file) =>
           // Always succeeds, so it neither ends the script nor lets a failed step pass.
-          const mark = `{ echo ${index} >>${shellQuote(file)} || :; } 2>/dev/null`;
-          return `${between} ${mark}${kind === "and" ? " &&" : "\n"} ${command}`;
-        })
-        .join("") + (isLast(through) ? script.slice(steps.at(-1)!.end) : ""),
+          join(
+            (position) =>
+              ` { echo ${position} >>${shellQuote(file)} || :; } 2>/dev/null${separator}`,
+          ),
+      };
+    },
   };
 }

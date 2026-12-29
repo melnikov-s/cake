@@ -9,6 +9,7 @@ import type { MergeQueueWork } from "../../contracts/worktrees/merge-queue-work"
 import type {
   MergeBatchResult,
   MergeFinding,
+  MergeRecheck,
   MergeRepair,
 } from "../../contracts/worktrees/merge-manager";
 import type { SessionLandingHold } from "../../contracts/worktrees/worktree-operation-data";
@@ -38,6 +39,58 @@ export type BatchSelection = Extract<BatchStarter, { requestIds: ReadonlySet<str
 /** What a merge manager chose for one batch. */
 export type ManagerSelection = Extract<BatchStarter, { by: "manager" }>;
 
+/** What the checks of a batch showed about one commit, for one project's command. */
+export interface CheckedCommit {
+  readonly projectPath: string;
+  readonly script: string;
+  readonly commit: string;
+  /** Where the target was. After it moved, no result may be taken over from this commit. */
+  readonly target: string;
+  /**
+   * Each step of the command. `decided`: it counts here only because the agent decided so, and its
+   * real result is for another commit. `failed` also if only a part of the step ran and failed.
+   */
+  readonly steps: ReadonlyArray<{
+    readonly command: string;
+    readonly result: "passed" | "failed" | "not-run" | "decided";
+  }>;
+}
+/** What the agent of a batch decided next. It can only choose from the batch's own work. */
+export type BatchAgentDecision =
+  | {
+      readonly kind: "go-on";
+      readonly requestIds: ReadonlySet<string>;
+      readonly repair?: MergeRepair;
+      /** Without one, the complete check runs. */
+      readonly recheck?: MergeRecheck;
+      readonly leftOutReason?: string;
+    }
+  | {
+      readonly kind: "run";
+      readonly id: string;
+      readonly requestIds: ReadonlySet<string>;
+      readonly command: string;
+    }
+  | { readonly kind: "stop"; readonly reason: string };
+/** The session that repairs a batch whose check failed. It decides about this batch only. */
+export interface BatchAgent {
+  readonly sessionId: string;
+  readonly workingDirectory: string;
+  readonly projectPath: string;
+  readonly since: number;
+  readonly task: string;
+  readonly checkId?: string;
+  /** The target and the combined commit, without a repair, that it was last told of. */
+  readonly target: string;
+  readonly combined: string;
+  /** The sessions in that commit. */
+  readonly requestIds: ReadonlySet<string>;
+  readonly checked: ReadonlyArray<CheckedCommit>;
+  /** Cake waits for a decision. While it carries one out, only `stop` is taken. */
+  readonly deciding: boolean;
+  readonly decision?: BatchAgentDecision;
+}
+
 /** One repository's batch in this app run. Which sessions wait is in their declarations. */
 export interface MergeBatchState {
   /** The user started everything: the next batch does not wait for its timer. */
@@ -56,6 +109,7 @@ export interface MergeBatchState {
     readonly blocked?: MergeQueue["problem"];
     /** Somebody stopped it. No work of it is eligible any more, so it ends by itself. */
     readonly stoppedBy?: "user" | "agent";
+    readonly agent?: BatchAgent;
   };
   /** The last batch ended without a verdict on these. Their timer does not start another one. */
   readonly stopped?: {
