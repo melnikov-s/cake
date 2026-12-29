@@ -120,52 +120,28 @@ describe("Transcript native/control adapter integration", () => {
     expect(interaction.bottomRequestRevision).toBe(1);
   });
 
-  it("skips activity, empty assistant placeholders and everything the user sent", () => {
+  it("has nothing to select without a point where an exchange starts", () => {
     const skipped: UiPart[] = [
-      { ...user, id: "text" },
-      { ...user, id: "attachment-only", text: "" },
-      { ...user, id: "named", sender: { isCurrentUser: true, name: "Me" } },
-      { id: "skill", kind: "skill", name: "review", content: "Review" },
+      { ...assistant, id: "answer" },
       { ...assistant, id: "empty", text: "" },
+      { ...user, id: "blank", text: "" },
       { id: "tool", kind: "tool", name: "read", input: "", state: "success" },
     ];
-    using fixture = transcriptAdapter([{ ...assistant, id: "answer" }, ...skipped]);
+    using fixture = transcriptAdapter([user, ...skipped]);
     const store = fixture.interaction;
     expect(store.selectPreviousMessage()).toBe(true);
-    expect(store.selectedMessageId).toBe("answer");
+    expect(store.selectedMessageId).toBe("user-1");
     store.selectNextMessage();
     expect(store.selectedMessageId).toBeUndefined();
     fixture.publish(skipped);
     expect(store.selectPreviousMessage()).toBe(false);
   });
 
-  it("stops at user-role messages that agents and other people sent, except routine ones", () => {
-    const request = {
-      version: 1,
-      messageId: "00000000-0000-4000-8000-000000000001",
-      threadId: "00000000-0000-4000-8000-000000000002",
-      sequence: 1,
-      expectsResponse: true,
-      sender: { sessionId: "other", title: "Worker", kind: "project-session" },
-    } as const;
-    using fixture = transcriptAdapter([
-      { ...user, id: "agent", crossSession: request },
-      { ...user, id: "routine", agentSource: { title: "Worker", href: "cake://session/other" } },
-      { ...user, id: "person", sender: { isCurrentUser: false, name: "Sam" } },
-      { ...user, id: "own" },
-    ]);
-    const store = fixture.interaction;
-    store.selectPreviousMessage();
-    expect(store.selectedMessageId).toBe("person");
-    store.selectPreviousMessage();
-    expect(store.selectedMessageId).toBe("agent");
-  });
-
   it("continues keyboard selection from a linked activity between stops", () => {
     using fixture = transcriptAdapter([
-      { ...assistant, id: "before" },
+      { ...user, id: "before" },
       { id: "tool", kind: "tool", name: "read", input: "", state: "success" },
-      { ...assistant, id: "after" },
+      { ...user, id: "after" },
     ]);
     const store = fixture.interaction;
     store.navigateToMessage("tool");

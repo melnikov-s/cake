@@ -40,6 +40,8 @@ export interface ArrangedConversation {
   readonly rows: readonly ConversationRow[];
   /** The row of the newest turn, if the chat shows nothing else of that turn. */
   readonly newest: BackgroundWork | undefined;
+  /** The parts that start an exchange, like the entries of a table of contents. */
+  readonly starts: ReadonlySet<string>;
 }
 
 /** The part id can change when a live or pending message settles into history. */
@@ -253,11 +255,72 @@ function isTurnOutput(part: UiPart) {
   }
 }
 
+const isResult = (part: UiPart) =>
+  part.kind === "text"
+    ? part.role === "assistant" && Boolean(part.text.trim())
+    : part.kind === "tool" && Boolean(part.artifactId || part.messageReference);
+
 /** What a turn says to the user, apart from the work behind it. */
-const isAnswer = (part: UiPart) =>
-  part.kind === "text" ||
-  isTurnFailure(part) ||
-  (part.kind === "tool" && Boolean(part.artifactId || part.messageReference));
+const isAnswer = (part: UiPart) => part.kind === "text" || isTurnFailure(part) || isResult(part);
+
+/** A message that the user or another person sent, or in a session an agent that gives it work. */
+function asks(part: TextPart, conversationId: string) {
+  if (part.role !== "user" || part.subagentReport) return false;
+  if (!part.crossSession) return !part.agentSource || isIncomingRequest(part);
+  return (
+    !isPermanentChatId(conversationId) && !isPassiveNoticePartId(part.id) && isIncomingRequest(part)
+  );
+}
+
+const isAttached = (part: UiPart | undefined) =>
+  part?.kind === "attachment" || part?.kind === "annotation";
+
+/** The part that an exchange starts with, if this one starts it. A message can have several rows. */
+function askedAt(parts: readonly UiPart[], index: number, conversationId: string) {
+  const part = parts[index]!;
+  // The user opened a to-do in place of writing.
+  if (part.kind === "context") return part.taskTodoId ? part : undefined;
+  if (part.kind === "skill") {
+    const next = parts[index + 1];
+    return next?.kind === "text" && isTextOfSkill(part, next) && !asks(next, conversationId)
+      ? undefined
+      : part;
+  }
+  if (part.kind !== "text" || !asks(part, conversationId)) return undefined;
+  const previous = parts[index - 1];
+  if (previous?.kind === "skill" && isTextOfSkill(previous, part)) return undefined;
+  if (part.text.trim() || isAttached(parts[index + 1])) return part;
+  // Without words the chat shows only the attachments. Some integrations put them first.
+  let first = index;
+  while (isAttached(parts[first - 1])) first--;
+  return first < index ? parts[first] : undefined;
+}
+
+const isTextOfSkill = (skill: Extract<UiPart, { kind: "skill" }>, text: TextPart) =>
+  skill.entryId === undefined
+    ? skill.renderKey !== undefined && skill.renderKey === text.renderKey
+    : skill.entryId === text.entryId;
+
+/** The user's and other people's messages, an agent's work for a session, and shown results. */
+function exchangeStarts(turns: readonly Turn[], conversationId: string) {
+  const starts = new Set<string>();
+  for (const { source, joined, parts } of turns) {
+    // A result needs a stop of its own only if no question of the user leads to it.
+    let unasked = source !== "user";
+    let showing = false;
+    parts.forEach((part, index) => {
+      const start = askedAt(parts, index, conversationId);
+      if (start) starts.add(start.id);
+      if (joined.has(part)) unasked = true;
+      if (showsResult(part)) showing = unasked;
+      else if (showing && isResult(part)) {
+        starts.add(part.id);
+        showing = false;
+      }
+    });
+  }
+  return starts;
+}
 
 /**
  * Puts agent traffic into minimized rows at its place in the conversation. It reads only
@@ -277,7 +340,8 @@ export function arrangeConversation(
         : [],
     ),
   );
-  for (const turn of turnsOf(parts)) {
+  const turns = turnsOf(parts);
+  for (const turn of turns) {
     // A reply can also cover a message the user sent while the agent was working.
     const answersUser = turn.parts.some(
       (part) => part.kind === "text" && part.responseToTurnIds?.some((id) => userTurnIds.has(id)),
@@ -344,5 +408,5 @@ export function arrangeConversation(
     if (row && counted && !shown && ending && isTurnFailure(ending)) row.failed++;
     newest = background && !shown ? row : undefined;
   }
-  return { rows, newest };
+  return { rows, newest, starts: exchangeStarts(turns, conversationId) };
 }

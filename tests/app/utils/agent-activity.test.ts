@@ -70,6 +70,60 @@ const work = (parts: UiPart[]) =>
     row.kind === "background-work" ? [row] : [],
   );
 
+describe("where exchanges start", () => {
+  const starts = (parts: UiPart[], conversationId = projectChat) => [
+    ...arrangeConversation(parts, conversationId).starts,
+  ];
+  const image: UiPart = {
+    id: "image",
+    kind: "attachment",
+    name: "Image",
+    mediaType: "image/png",
+    attachmentKind: "image",
+  };
+  const widget = { title: "Chart", href: "cake://artifact/chart" };
+
+  it("is the first row that a message shows", () => {
+    const skill: UiPart = { id: "skill", entryId: "1", kind: "skill", name: "a", content: "b" };
+    expect(starts([skill, text("words", { entryId: "1" })])).toEqual(["skill"]);
+    expect(starts([skill, text("next", { entryId: "2" })])).toEqual(["skill", "next"]);
+    expect(starts([text("words", { text: "" }), image])).toEqual(["words"]);
+    // Codex has the images before the text.
+    expect(starts([answer("before"), image, text("words", { text: "" })])).toEqual(["image"]);
+    expect(starts([image, text("words")])).toEqual(["words"]);
+  });
+
+  it("is a message from a widget everywhere, and an agent's request only in a session", () => {
+    const parts = [
+      text("widget", { agentSource: widget }),
+      text("request", { crossSession: crossSession({ expectsResponse: true }) }),
+      text("passive-notice", { crossSession: crossSession() }),
+      text("update", { agentSource: { title: "Worker", href: "cake://session/worker" } }),
+      text("reply", { crossSession: crossSession({ replyToMessageId }) }),
+      report,
+    ];
+    expect(starts(parts, "session")).toEqual(["widget", "request"]);
+    expect(starts(parts)).toEqual(["widget"]);
+    expect(starts(parts, sideChat)).toEqual(["widget"]);
+  });
+
+  it("is a shown result only if no question of the user leads to it", () => {
+    const result = answer("result");
+    expect(
+      starts([report, answer("checking"), show, tool("read"), result, answer("more")]),
+    ).toEqual(["result"]);
+    const chart = tool("chart", { artifactId: "chart" });
+    expect(starts([report, show, chart, result])).toEqual(["chart"]);
+    expect(starts([report, tool("show", { ...show, state: "error" }), result])).toEqual([]);
+    expect(starts([text("question"), show, result])).toEqual(["question"]);
+    // The report came while the agent worked on the question.
+    expect(starts([text("question"), tool("read"), report, show, result])).toEqual([
+      "question",
+      "result",
+    ]);
+  });
+});
+
 describe("messages from agents", () => {
   it.each<[string, TextPart]>([
     ["a finished subagent", report],

@@ -836,7 +836,13 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
       Number.parseFloat(getComputedStyle(scroller).getPropertyValue("--composer-dock-height")) || 0;
     const start = revealMargin(list, selectedItemKey);
     const end = dock + selectionRevealMargin;
-    void revealTranscriptSelection(list, { index, key: selectedItemKey, start, end }).then(() => {
+    void revealTranscriptSelection(list, {
+      index,
+      key: selectedItemKey,
+      start,
+      end,
+      toTop: messageSelection.origin === "keyboard",
+    }).then(() => {
       if (list === listRef.current) revealInBackgroundWork(scroller, start, end);
     });
   }, [messageSelection, scroller, selectedItemKey, stopFollowing]);

@@ -1,6 +1,5 @@
 import { Store, computed, observable } from "r-state-tree";
 import type { UiPart } from "../../contracts/conversations/session-contract";
-import { sessionNotificationEntries } from "../../contracts/cake-chats/session-digest-reminder";
 import { taskDiscussionPartId } from "../../contracts/cake-chats/cake-chat-identity";
 import { isIncomingRequest, partKey, type BackgroundWork } from "../../utils/agent-activity";
 
@@ -12,6 +11,8 @@ export interface TranscriptInteractionStoreProps {
   parts(): UiPart[];
   loading(): boolean;
   userMessagePresentation?: UserMessagePresentationCapabilities;
+  /** A keyboard stop: see `ArrangedConversation.starts`. */
+  startsExchange(partId: string): boolean;
   /** Only a row of background work shows this part. */
   inBackground?(partId: string): boolean;
   /** Opens the background work that has this part, if it is only there. */
@@ -20,9 +21,9 @@ export interface TranscriptInteractionStoreProps {
 
 /**
  * The message a transcript pane has selected. Navigation selects a linked message
- * of any kind; keyboard selection walks replies and incoming messages, skipping what
- * the user sent. Each new selection gets a fresh revision so the transcript reveals it
- * exactly once.
+ * of any kind; keyboard selection walks the points where each exchange starts, skipping
+ * replies and reports. Each new selection gets a fresh revision so the transcript reveals
+ * it exactly once.
  */
 export interface MessageSelection {
   messageId: string;
@@ -30,28 +31,6 @@ export interface MessageSelection {
   renderKey?: string;
   origin: "navigation" | "keyboard";
   revision: number;
-}
-
-/** Incoming messages also carry the user role; only these fields tell them from the user's own. */
-function isIncomingMessage(part: Extract<UiPart, { kind: "text" }>) {
-  return Boolean(
-    part.crossSession ||
-    part.subagentReport ||
-    part.agentSource ||
-    part.sender?.isCurrentUser === false,
-  );
-}
-
-/**
- * Keyboard stops: assistant replies, worker reports, messages from other sessions, agents
- * or people, and session result notifications. Everything the user sent is skipped (text,
- * attachment-only messages, skills), as are nested source previews and activity.
- */
-function isSelectableMessage(part: UiPart) {
-  if (part.kind === "text")
-    return isIncomingMessage(part) || (part.role === "assistant" && Boolean(part.text));
-  // Session result notifications are conversational; ordinary injected context is not.
-  return part.kind === "context" && sessionNotificationEntries(part.text).length > 0;
 }
 
 function messageRenderKey(part: UiPart | undefined) {
@@ -133,12 +112,6 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
     return () => {
       this.fullTranscripts--;
     };
-  }
-
-  private isSelectable(part: UiPart) {
-    return (
-      isSelectableMessage(part) && (this.fullTranscripts > 0 || !this.props.inBackground?.(part.id))
-    );
   }
 
   imageExpanded(partId: string) {
@@ -371,7 +344,7 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
     const parts = this.props.parts();
     const before = this.selectedMessageIndex ?? parts.length;
     const target =
-      parts.findLast((part, index) => index < before && this.isSelectable(part)) ??
+      parts.findLast((part, index) => index < before && this.props.startsExchange(part.id)) ??
       (this.selectedMessageIndex === undefined ? undefined : parts[this.selectedMessageIndex]);
     if (!target) return false;
     this.selectMessage(target.id, "keyboard");
@@ -387,7 +360,7 @@ export class TranscriptInteractionStore extends Store<TranscriptInteractionStore
     if (selected === undefined) return false;
     const target = this.props
       .parts()
-      .find((part, index) => index > selected && this.isSelectable(part));
+      .find((part, index) => index > selected && this.props.startsExchange(part.id));
     if (target) this.selectMessage(target.id, "keyboard");
     else this.clearMessageSelection();
     return true;

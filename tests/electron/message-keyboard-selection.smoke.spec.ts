@@ -20,7 +20,7 @@ const usage = {
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 };
 
-test("selects replies and incoming messages once, in display order, only in the focused pane", async () => {
+test("selects questions and agent requests once, in display order, only in the focused pane", async () => {
   test.setTimeout(60_000);
   const temporaryRoot = await mkdtemp(join(tmpdir(), "cake-message-keyboard-selection-"));
   const userData = join(temporaryRoot, "user-data");
@@ -162,7 +162,7 @@ test("selects replies and incoming messages once, in display order, only in the 
     // Empty composer: Up selects the newest stop; focus stays put.
     await page.keyboard.press("ArrowUp");
     await expect(selected).toHaveCount(1);
-    await expect(selected).toContainText("Answer 3.");
+    await expect(selected).toContainText("Question 3");
     await expect(composer).toBeFocused();
     // The ring outlines the message bubble only, not the action row beneath it.
     const boxShadow = (locator: typeof selected) =>
@@ -172,19 +172,16 @@ test("selects replies and incoming messages once, in display order, only in the 
       /0px 0px 0px 1px/,
     );
 
-    const stops = [
-      ["assistant-1", "text-0"],
-      ["delivered-1", "text"],
-      ["assistant-2", "text-0"],
-      ["delivered-2", "text"],
-      ["assistant-3", "text-0"],
-    ].map(([entry, suffix]) => `entry-${entry}-${suffix}`);
+    const stops = ["user-1", "delivered-1", "user-2", "delivered-2", "user-3"].map(
+      (entry) => `entry-${entry}-text`,
+    );
+    await expectTopRevealed(transcript, selected);
     for (const id of stops.slice(0, -1).toReversed()) {
       await page.keyboard.press("ArrowUp");
       await expect(selected).toHaveAttribute("data-transcript-anchor-id", id);
       await expectTopRevealed(transcript, selected);
     }
-    // Up at the oldest stop keeps the first answer selected.
+    // Up at the oldest stop keeps the first question selected.
     await page.keyboard.press("ArrowUp");
     await expect(selected).toHaveAttribute("data-transcript-anchor-id", stops[0]!);
     for (const id of stops.slice(1)) {
@@ -234,14 +231,14 @@ test("selects replies and incoming messages once, in display order, only in the 
 
     // A click outside the selected message clears; a click inside keeps it.
     await page.keyboard.press("ArrowUp");
-    await selected.getByText("Answer 3.").click();
-    await expect(selected).toContainText("Answer 3.");
-    await pane.getByText("Question 3").click();
+    await selected.getByText("Question 3").click();
+    await expect(selected).toContainText("Question 3");
+    await pane.getByText("Answer 3.").click();
     await expect(selected).toHaveCount(0);
     // The clicked transcript holds focus, so its pane keeps taking the keys.
     await expect(transcript).toBeFocused();
     await page.keyboard.press("ArrowUp");
-    await expect(selected).toContainText("Answer 3.");
+    await expect(selected).toContainText("Question 3");
     await page.keyboard.press("Escape");
     await expect(selected).toHaveCount(0);
 
@@ -262,7 +259,7 @@ test("selects replies and incoming messages once, in display order, only in the 
     await expect(selected).toHaveCount(0);
     await composer.click();
     await page.keyboard.press("ArrowUp");
-    await expect(selected).toContainText("Answer 3.");
+    await expect(selected).toContainText("Question 3");
     await expect(
       sideChat.locator('[data-slot="transcript-item"][aria-current="true"]'),
     ).toHaveCount(0);

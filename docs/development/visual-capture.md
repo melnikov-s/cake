@@ -89,6 +89,7 @@ and `missing` states follow them.
 click (`answered`), or waiting in the queue while the agent works (`queued`); use `--height 1300` to see all three messages. `browser-phone-screens` has `answers` and `answers-sent`.
 `context-topic-browser` exercises the Project Chat composer’s Context inspector with real, locally
 scripted turns. It shows the open topics (`default`), linked originals (`opened`), and closed topics (`resolved`).
+`message-stops` shows where the question that Up selects lands under a pinned heading: `newest` and `middle`.
 `scroll-navigator-states` shows a seen, a working, an unseen and the current Scroll Navigator mark after a restart.
 `topic-headings` replays a reply that left out its topic label: the named heading (`default`), its Scroll Navigator
 stop (`navigator`), the placeholder while the reply is still running (`replying`), and a closed topic (`closed`).

@@ -426,7 +426,7 @@ test.describe("transcript follow rules", () => {
     await fixtureCall(page, "arrive");
     await settle(page);
     expect(await gap(transcript)).toBeGreaterThan(1);
-    // Walk down past the newest message (the arrival is a stop too).
+    // Walk down past the newest stop. The arrival is a reply, so it is none.
     for (
       let step = 0;
       step < 4 && (await transcript.locator('[aria-current="true"]').count());

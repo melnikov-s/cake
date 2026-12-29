@@ -475,7 +475,7 @@ describe("Agent session navigation workflow", () => {
           ? fixture.root.cakeChatCollectionStore.registry.find(sessionId)!
           : fixture.root.sessionRegistry.findSession(sessionId)!;
       const parts: UiPart[] = [
-        { id: "before", kind: "text", role: "assistant", text: "Before", status: "complete" },
+        { id: "before", kind: "text", role: "user", text: "Before", status: "complete" },
         { id: "entry-linked-reasoning-0", kind: "reasoning", text: "Thinking", status: "complete" },
         {
           id: "entry-linked-text-1",
@@ -485,7 +485,7 @@ describe("Agent session navigation workflow", () => {
           text: "Linked answer",
           status: "complete",
         },
-        { id: "after", kind: "text", role: "assistant", text: "After", status: "complete" },
+        { id: "after", kind: "text", role: "user", text: "After", status: "complete" },
       ];
       act(() => {
         for (const part of parts)

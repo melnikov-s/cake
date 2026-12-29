@@ -15,10 +15,16 @@ function fakeList(itemTop: number) {
 }
 
 it("aligns a long selected message's hidden start even when it already covers the viewport", () => {
-  // Arrowing up from the composer selects the newest answer: 1282px tall, its
-  // start 630px above a 775px viewport, its end inside it.
+  // A link selects the newest answer: 1282px tall, its start 630px above a 775px viewport,
+  // its end inside it.
   const list = fakeList(-630);
-  void revealTranscriptSelection(list, { index: 35, key: "answer-12", start: 16, end: 139 });
+  void revealTranscriptSelection(list, {
+    index: 35,
+    key: "answer-12",
+    start: 16,
+    end: 139,
+    toTop: false,
+  });
   expect(list.scrollToIndex).toHaveBeenCalledWith({
     index: 35,
     animated: false,
@@ -30,11 +36,35 @@ it("aligns a long selected message's hidden start even when it already covers th
 
 it("leaves a selected message whose start is visible to the list's minimal reveal", () => {
   const list = fakeList(240);
-  void revealTranscriptSelection(list, { index: 3, key: "answer-2", start: 16, end: 139 });
+  void revealTranscriptSelection(list, {
+    index: 3,
+    key: "answer-2",
+    start: 16,
+    end: 139,
+    toTop: false,
+  });
   expect(list.scrollIndexIntoView).toHaveBeenCalledWith({
     index: 3,
     animated: false,
     viewportMargin: { start: 16, end: 139 },
   });
   expect(list.scrollToIndex).not.toHaveBeenCalled();
+});
+
+it("moves a visible message to the top for the arrow keys, so that its answer can be read", () => {
+  const list = fakeList(240);
+  void revealTranscriptSelection(list, {
+    index: 3,
+    key: "question",
+    start: 60,
+    end: 139,
+    toTop: true,
+  });
+  expect(list.scrollToIndex).toHaveBeenCalledWith({
+    index: 3,
+    animated: false,
+    viewOffset: 60,
+    viewPosition: 0,
+  });
+  expect(list.scrollIndexIntoView).not.toHaveBeenCalled();
 });

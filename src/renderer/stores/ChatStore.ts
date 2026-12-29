@@ -430,6 +430,7 @@ export class ChatStore extends Store<ChatStoreProps> {
       // Selection must use the same visible projection as the transcript, not queued inputs.
       parts: () => this.transcriptParts,
       loading: () => this.loading,
+      startsExchange: (partId) => this.arrangement.starts.has(partId),
       inBackground: (partId) => this.backgroundPartIds.has(partId),
       openBackgroundWork: (partId) => this.openBackgroundWork(partId),
       userMessagePresentation: this.props.userMessagePresentation,

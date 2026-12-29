@@ -78,6 +78,7 @@ import {
 } from "../../src/contracts/cake-chats/cake-chat-identity.ts";
 import { openRequestInspectorFixture } from "./request-inspector-fixture.ts";
 import { createTopicHeadingsScenario } from "./topic-headings.ts";
+import { createMessageStopsScenario } from "./message-stops.ts";
 import { createScrollNavigatorStatesScenario } from "./scroll-navigator-states.ts";
 import { addResponseModeReminder } from "../../src/contracts/conversations/response-mode-reminders.ts";
 import {
@@ -11073,6 +11074,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   },
   createTopicHeadingsScenario(assistantMarkdownCode.seed, openSeededProjectChat),
   createAnswerButtonsScenario(assistantMarkdownCode, openSeededProjectChat),
+  createMessageStopsScenario(assistantMarkdownCode, openSeededProjectChat),
   createScrollNavigatorStatesScenario(assistantMarkdownCode, openSeededProjectChat),
   queuedPromptsScenario,
   queuedAttentionScenario,

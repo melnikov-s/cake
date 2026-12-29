@@ -230,12 +230,12 @@ it("keeps an open row and an opened report open while more work arrives", async 
   expect(work.getByRole("link", { name: "Notes" })).toBeDefined();
 });
 
-it("opens the row at a linked report, and skips reports when selecting messages with keys", () => {
+it("opens the row at a linked report, and skips it when selecting messages with keys", () => {
   using view = renderChatSurface({ parts: [question, answer, report] });
   act(() => {
     view.chat.transcriptInteraction.selectPreviousMessage();
   });
-  expect(view.chat.transcriptInteraction.selectedMessageId).toBe("answer");
+  expect(view.chat.transcriptInteraction.selectedMessageId).toBe("question");
   act(() => view.chat.transcriptInteraction.navigateToMessage("report"));
   expect(row().ariaExpanded).toBe("true");
   expect(transcript().getByRole("link", { name: "Notes" })).toBeDefined();

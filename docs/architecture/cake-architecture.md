@@ -97,7 +97,11 @@ projections needed by a surface. References do not transfer ownership.
   3. While not following, nothing moves the visible content.
   4. A keyboard or linked message selection is revealed once by stable item key,
      stops following, and pauses it until the selection ends. A fullscreen
-     reader over the transcript pauses it too.
+     reader over the transcript pauses it too. Up and Down stop where each exchange
+     starts (`ArrangedConversation.starts`): messages people sent, to-dos the user
+     opened, results shown with `messages.show-result`, and in sessions the work other
+     agents assign. The stop moves to the top of the reading area, as far as the content
+     allows. A link can select any message and moves only as far as needed.
   5. While following at the bottom, streaming output stays pinned.
   6. The reader scrolling back to the very end, explicit bottom navigation or an
      accepted composer Enter resumes following; the list's own corrections never do.

@@ -145,6 +145,8 @@ for (const surface of ["Project Session", "Cake Chat", "Project Chat"] as const)
       const pane = page.locator('[data-slot="chat"]').filter({ has: composer });
       const transcript = pane.locator(".transcript");
       const selected = pane.locator('[data-slot="transcript-item"][aria-current="true"]');
+      const expectQuestion = (turn: number) =>
+        expect(selected.getByText(`Question ${turn}`, { exact: true })).toBeVisible();
       await expect(composer).toBeVisible({ timeout: 20_000 });
       await expect(pane.getByText("Answer 12.", { exact: true })).toBeVisible({ timeout: 20_000 });
       await composer.click();
@@ -167,7 +169,7 @@ for (const surface of ["Project Session", "Cake Chat", "Project Chat"] as const)
         };
       });
       await page.keyboard.press("ArrowUp");
-      await expect(selected).toContainText("Answer 12.");
+      await expectQuestion(12);
       await expectRevealed(transcript, selected);
       // Inspect completed rendering updates, not only eventual alignment. Once
       // the offscreen target renders, no painted frame may expose its estimate.
@@ -199,7 +201,7 @@ for (const surface of ["Project Session", "Cake Chat", "Project Chat"] as const)
           },
         });
       });
-      const identityLink = selected.getByRole("link", { name: "Linked answer", exact: true });
+      const identityLink = pane.getByRole("link", { name: "Linked answer", exact: true });
       const destination = `cake://session/${encodeURIComponent(sessionId)}?message=${assistants.get(6)}`;
       await expect(identityLink).toHaveAttribute("href", destination);
       // Point at the painted link; a programmatic scroll-into-view is not reader input.
@@ -225,24 +227,24 @@ for (const surface of ["Project Session", "Cake Chat", "Project Chat"] as const)
       // The reader keeps using the keyboard where the link click left focus; clicking
       // the composer would intentionally clear the selection.
       await page.keyboard.press("ArrowUp");
-      await expect(selected).toContainText("Answer 5.");
+      await expectQuestion(6);
       await expectRevealed(transcript, selected);
       await page.keyboard.press("ArrowDown");
-      await expect(selected).toContainText("Answer 6.");
+      await expectQuestion(7);
       // Rapid navigation crosses unmounted, variable-height rows, then reverses.
       for (let index = 0; index < 9; index++) await page.keyboard.press("ArrowUp");
-      await expect(selected).toContainText("Answer 1.");
+      await expectQuestion(1);
       for (let index = 0; index < 11; index++) await page.keyboard.press("ArrowDown");
-      await expect(selected).toContainText("Answer 12.");
+      await expectQuestion(12);
       await expectRevealed(transcript, selected);
-      await selected.getByRole("link", { name: "Linked request", exact: true }).click();
-      await expect(selected).toContainText("Question 6");
+      await pane.getByRole("link", { name: "Linked request", exact: true }).click();
+      await expectQuestion(6);
       await page.keyboard.press("ArrowDown");
-      await expect(selected).toContainText("Answer 6.");
+      await expectQuestion(7);
       await expectRevealed(transcript, selected);
       // Clearing past newest returns focus to writing without scrolling, and
       // supersedes any virtualizer retry for an earlier target.
-      for (let index = 0; index < 7; index++) await page.keyboard.press("ArrowDown");
+      for (let index = 0; index < 6; index++) await page.keyboard.press("ArrowDown");
       await expect(selected).toHaveCount(0);
       await expect(composer).toBeFocused();
       // Let the list's measurement frames run; an obsolete target must not
@@ -262,7 +264,7 @@ for (const surface of ["Project Session", "Cake Chat", "Project Chat"] as const)
       expect(behaviors.length).toBeGreaterThan(0);
       expect(behaviors).not.toContain("smooth");
       await page.keyboard.press("ArrowUp");
-      await expect(selected).toContainText("Answer 12.");
+      await expectQuestion(12);
       await page.keyboard.press("Escape");
       await page.keyboard.press("x");
       await page.keyboard.press("ArrowUp");
