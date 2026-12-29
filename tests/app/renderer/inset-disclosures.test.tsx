@@ -160,7 +160,7 @@ it("surfaces compact activity and inline preview on one floating strip with left
 it("gives a section its own line, with a list only for several", async () => {
   const user = userEvent.setup();
   const [activity, attention] = sections(1, 1);
-  const page = (count: number, arrivals: string) => (
+  const page = (count: number) => (
     <InsetDisclosures
       sections={[
         activity!,
@@ -168,7 +168,6 @@ it("gives a section its own line, with a list only for several", async () => {
           ...attention!,
           count,
           accessibleLabel: `All ${count}`,
-          arrivals: new Set([arrivals]),
           renderLine: (list) => (
             <>
               <Button>Choose shortcut</Button>
@@ -179,15 +178,17 @@ it("gives a section its own line, with a list only for several", async () => {
       ]}
     />
   );
-  const view = render(page(1, "one"));
+  const view = render(page(1));
   const region = () => screen.queryByRole("region", { name: "Queued review" });
   expect(screen.getByRole("button", { name: "Choose shortcut" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^All/ })).toBeNull();
   expect(region()).toBeNull();
 
-  view.rerender(page(2, "two"));
+  view.rerender(page(2));
   const all = screen.getByRole("button", { name: "All 2" });
-  expect(all.ariaExpanded).toBe("true");
+  expect(all.ariaExpanded).toBe("false");
+  expect(region()).toBeNull();
+  await user.click(all);
   expect(region()?.id).toBe(all.getAttribute("aria-controls"));
   await user.click(all);
   expect(region()).toBeNull();
@@ -195,7 +196,7 @@ it("gives a section its own line, with a list only for several", async () => {
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Activity, 1" }));
   await user.keyboard("{ArrowDown}{Enter}");
   expect(region()).toBeTruthy();
-  view.rerender(page(1, "two"));
+  view.rerender(page(1));
   expect(region()).toBeNull();
 });
 

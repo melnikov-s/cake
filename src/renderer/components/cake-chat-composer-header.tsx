@@ -18,31 +18,6 @@ import {
   type ProjectTodo,
 } from "../../contracts/projects/project-todos";
 
-// Keep the baseline above the optional strip: it unmounts when the queue empties.
-function useAttentionArrivals(session: CakeChatSessionStore) {
-  const { todos } = session;
-  const source = todos.source;
-  const owner = source?.owner.revision === -1 ? undefined : source?.owner;
-  const ids = new Set(todos.attentionItems.map((item) => item.id));
-  const [previous, setPrevious] = useState({
-    session,
-    owner,
-    ids,
-    arrivals: new Set<string>(),
-  });
-  const sameList = previous.session === session && previous.owner === owner;
-  const added = new Set([...ids].filter((id) => !previous.ids.has(id)));
-  if (!sameList || added.size || ids.size !== previous.ids.size) {
-    setPrevious({
-      session,
-      owner,
-      ids,
-      arrivals: sameList && owner ? added : new Set<string>(),
-    });
-  }
-  return { count: ids.size, arrivals: previous.arrivals };
-}
-
 /** Longer than the gap between the clicks of a double-click. */
 const NOTICE_MS = 400;
 
@@ -70,8 +45,9 @@ export const CakeChatComposerHeader = observer(function CakeChatComposerHeader({
   session: CakeChatSessionStore;
 }) {
   const { todos } = session;
-  const { count: attentionCount, arrivals } = useAttentionArrivals(session);
-  const [attention] = todos.attentionItems;
+  const { attentionItems } = todos;
+  const attentionCount = attentionItems.length;
+  const [attention] = attentionItems;
   const recommendation = session.composerRecommendation;
   const ready = useNoticed(
     attention
@@ -96,7 +72,13 @@ export const CakeChatComposerHeader = observer(function CakeChatComposerHeader({
           ? [
               {
                 id: "attention",
-                arrivals,
+                changeKey: JSON.stringify(
+                  attentionItems.map((item) => [
+                    item.id,
+                    item.title,
+                    projectTodoAttentionDetail(item),
+                  ]),
+                ),
                 label: "Needs attention",
                 count: attentionCount,
                 icon: (

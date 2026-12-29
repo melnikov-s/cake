@@ -402,10 +402,9 @@ it("snoozes to the next one; the request returns behind the one that shows", asy
 
   vi.setSystemTime(Date.parse("2026-12-01T12:15:00Z"));
   await act(() => cake.run(projectTodos.expireOverdue()));
-  await window.ui.findByRole("button", { name: "Needs attention, 2 to-dos" });
+  const count = await window.ui.findByRole("button", { name: "Needs attention, 2 to-dos" });
+  expect(count.ariaExpanded).toBe("false");
   expect(window.next()?.textContent).toContain("Build");
-  // The list opened to show the arrival.
-  await window.press("Needs attention, 2 to-dos");
   await window.press("Clear attention: Build");
   await window.attends("Decide about Icons");
   await snooze("1 day");

@@ -14,6 +14,7 @@ import { projectTodoLayer } from "../helpers/projectTodoHarness";
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { emptyProjectTodos, type ProjectTodo } from "../../../src/contracts/projects/project-todos";
 import { CakeChatComposerHeader } from "../../../src/renderer/components/cake-chat-composer-header";
+import { RollingCount } from "../../../src/renderer/components/ui/rolling-count";
 import { projectRecord } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
 
@@ -46,18 +47,21 @@ const item: ProjectTodo = {
 };
 const chat = `project-chat:${"a".repeat(64)}`;
 
-it("reveals only new queue members, not hydration, edits, reorder or switching projects", () => {
-  const second = { ...item, id: "00000000-0000-4000-8000-000000000012", title: "Second" };
-  const third = { ...item, id: "00000000-0000-4000-8000-000000000013", title: "Third" };
+it("shows changes only in the number: a closed list stays closed and an open one open", () => {
+  const todo = (index: number, fields: Partial<ProjectTodo> = {}): ProjectTodo => ({
+    ...item,
+    id: `00000000-0000-4000-8000-${String(index + 10).padStart(12, "0")}`,
+    title: `Finding ${index}`,
+    ...fields,
+  });
+  const todos = (count: number) => Array.from({ length: count }, (_, index) => todo(index + 1));
   const project = (items: ProjectTodo[]) => ({
     ...projectRecord({ path: "/cake" }),
     todos: { ...emptyProjectTodos(), items },
   });
-  const other = { ...project([item]), path: "/other" };
+  const other = { ...project(todos(3)), path: "/other" };
   const otherChat = `project-chat:${"b".repeat(64)}`;
-  using fixture = createRendererStoreFixture({
-    projects: [project([item, second, { ...third, needsAttention: false }]), other],
-  });
+  using fixture = createRendererStoreFixture({ projects: [project(todos(2)), other] });
   applySnapshot(fixture.models.cakeChatCatalog, {
     loaded: true,
     sessions: [
@@ -74,38 +78,79 @@ it("reveals only new queue members, not hydration, edits, reorder or switching p
   const publish = (items: ProjectTodo[]) =>
     act(() => applySnapshot(fixture.models.projects, { projects: [project(items), other] }));
   const trigger = () => screen.getByRole("button", { name: /^Needs attention, \d+ to-dos/ });
-  expandAttention();
-  fireEvent.click(trigger());
-  publish([second, { ...item, attentionReason: "Edited" }, { ...third, needsAttention: false }]);
-  expect(trigger().getAttribute("aria-expanded")).toBe("false");
-  // Same count: an existing ordinary task replaces one pending request.
-  publish([second, third]);
-  expect(list().getByRole("button", { name: "Open attention: Third" })).toBeTruthy();
-  fireEvent.click(trigger());
-  publish([{ ...third, title: "Renamed" }, second]);
-  expect(trigger().getAttribute("aria-expanded")).toBe("false");
   const region = () => screen.queryByRole("region", { name: "Needs attention" });
-  const direct = (title: string) => {
-    expect(screen.getByRole("button", { name: `Open attention: ${title}` })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /^Needs attention/ })).toBeNull();
-    expect(region()).toBeNull();
+  const number = () => trigger().querySelector<HTMLElement>('[data-slot="rolling-count"]')!;
+  /** The digits that the dial shows once it has stopped. */
+  const settled = () => {
+    fireEvent.transitionEnd(number().lastElementChild!);
+    return number().textContent;
   };
-  publish([third]);
-  direct("Third");
-  publish([third, second]);
-  expect(trigger().getAttribute("aria-expanded")).toBe("true");
-  // The open list closes at one item, and one new arrival never opens it.
-  publish([second]);
-  direct("Second");
+  const expectList = (state: "open" | "closed", count: number) => {
+    expect(trigger().getAttribute("aria-label")).toBe(`Needs attention, ${count} to-dos`);
+    expect(trigger().ariaExpanded).toBe(String(state === "open"));
+    expect(region() !== null).toBe(state === "open");
+    if (state === "open") expect(list().getAllByRole("listitem")).toHaveLength(count);
+    expect(settled()).toBe(`${count}`);
+  };
+  const changes = () => {
+    const state = region() ? "open" : "closed";
+    publish(todos(3));
+    expectList(state, 3);
+    publish([todo(1), todo(2, { attentionReason: "Edited" }), todo(3, { title: "Renamed" })]);
+    expectList(state, 3);
+    // One request replaces another.
+    publish([todo(1), todo(2), todo(4)]);
+    expectList(state, 3);
+    publish(todos(9));
+    publish(todos(10));
+    publish(todos(12));
+    publish(todos(11));
+    expectList(state, 11);
+    publish(todos(2));
+    expectList(state, 2);
+  };
+  // The number that a chat opens with does not roll.
+  expect(number().textContent).toBe("2");
+  changes();
+  fireEvent.click(trigger());
+  changes();
+  fireEvent.click(trigger());
+
+  // One item has no list. The next one brings the list back closed.
+  publish(todos(1));
+  expect(screen.queryByRole("button", { name: /^Needs attention/ })).toBeNull();
+  publish(todos(2));
+  expectList("closed", 2);
   publish([]);
-  publish([third]);
-  direct("Third");
-  publish([third, second]);
-  expect(region()).toBeTruthy();
+  publish(todos(2));
+  expectList("closed", 2);
+
   view.rerender(header(otherChat));
-  direct(item.title);
-  view.rerender(header(chat));
-  expect(trigger().getAttribute("aria-expanded")).toBe("false");
+  expect(number().textContent).toBe("3");
+  expectList("closed", 3);
+});
+
+it("rolls the number past every value on the way, up when it rises and down when it falls", () => {
+  const view = render(<RollingCount count={9} />);
+  const number = view.container.querySelector<HTMLElement>('[data-slot="rolling-count"]')!;
+  const [tens, ones] = Array.from(number.children) as [HTMLElement, HTMLElement];
+  const digits = (place: HTMLElement) =>
+    Array.from(place.children, (digit) => digit.textContent).join("");
+  // The empty tens place keeps room for a second digit.
+  expect([digits(tens), digits(ones)]).toEqual(["", "9"]);
+  view.rerender(<RollingCount count={10} />);
+  expect([digits(tens), digits(ones)]).toEqual(["1", "90"]);
+  expect(ones.style.translate).toContain("10 * -1lh");
+  view.rerender(<RollingCount count={12} />);
+  // It turns back before it arrived.
+  view.rerender(<RollingCount count={8} />);
+  expect(digits(ones)).toBe("89012");
+  expect(ones.style.translate).toContain("8 * -1lh");
+  fireEvent.transitionEnd(tens);
+  expect(digits(ones)).toBe("89012");
+  fireEvent.transitionEnd(ones);
+  expect([digits(tens), digits(ones)]).toEqual(["", "8"]);
+  expect([...number.children]).toEqual([tens, ones]);
 });
 
 it.each(["send", "reader", "navigation", "none"])(

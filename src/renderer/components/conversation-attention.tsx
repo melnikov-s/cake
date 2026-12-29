@@ -52,7 +52,6 @@ export const ConversationAttention = observer(function ConversationAttention({
             <div
               key={item.id}
               role="listitem"
-              data-inset-item={item.id}
               className="group/attention flex min-w-0 shrink-0 items-center rounded-[7px] hover:bg-muted/70"
             >
               <Button

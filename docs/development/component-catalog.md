@@ -101,7 +101,10 @@ or tap outside an open list closes it and still does its normal thing, without m
 focus. Popovers, menus and dialogs opened from the list count as part of it. Scrolling,
 typing, new items and window blur keep it open. Arrow keys,
 Home and End navigate headers; Escape inside the stack returns focus to its owner,
-never intercepting composer Escape. New counts do not expand sections or move focus.
+never intercepting composer Escape. New or changed items never open or close a list or move
+focus; only the user opens one. The count that opens a section's list from its own line is a
+[`RollingCount`](../../src/renderer/components/ui/rolling-count.tsx): its digits roll up or down to a new
+count, and it nudges when `changeKey` changes but the count does not.
 A section with `onActivate` runs that action from the strip instead of opening a list.
 [`backgroundJobsSection`](../../src/renderer/components/background-jobs-section.tsx) does so: it
 scrolls to [`BackgroundJobRows`](../../src/renderer/components/background-job-rows.tsx) after the last

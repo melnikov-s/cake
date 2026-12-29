@@ -2,7 +2,6 @@ import {
   Fragment,
   useEffect,
   useId,
-  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -13,6 +12,7 @@ import { isTouchPress } from "@/lib/last-press";
 import { Button } from "./button";
 import { IconButton } from "./icon-button";
 import { ChevronIcon, CloseIcon } from "./icons";
+import { RollingCount } from "./rolling-count";
 
 export interface InsetDisclosureSection {
   id: string;
@@ -32,8 +32,8 @@ export interface InsetDisclosureSection {
   accessibleDescription?: string;
   regionLabel: string;
   busy?: boolean;
-  /** A fresh set requests one reveal of the matching data-inset-item rows. */
-  arrivals?: ReadonlySet<string>;
+  /** Identifies what the sheet lists. The count on the section's line shows when it changes. */
+  changeKey?: string;
   onOpen?(): void;
   /** Runs from the strip instead of opening a sheet, for items that have their place elsewhere. */
   onActivate?(): void;
@@ -98,60 +98,7 @@ export function InsetDisclosures({
   const [openId, setOpenId] = useState<string | null>(null);
   const prefix = useId();
   const group = useRef<HTMLDivElement>(null);
-  const openPanel = useRef<HTMLDivElement>(null);
   const markInside = useOutsideClick(openId !== null, group, () => setOpenId(null));
-  const incoming = sections.find((section) => hasSheet(section) && section.arrivals?.size);
-  const handled = useRef<ReadonlySet<string> | undefined>(undefined);
-  const expanding = useRef(false);
-  useLayoutEffect(() => {
-    const arrivals = incoming?.arrivals;
-    if (!incoming || !arrivals || arrivals === handled.current) return;
-    if (openId !== incoming.id) {
-      expanding.current = true;
-      setOpenId(incoming.id);
-      return;
-    }
-    handled.current = arrivals;
-    const expand = expanding.current;
-    expanding.current = false;
-    const panel = openPanel.current;
-    if (!panel) return;
-    const rows = Array.from(panel.querySelectorAll<HTMLElement>("[data-inset-item]")).filter(
-      (row) => arrivals.has(row.dataset.insetItem!),
-    );
-    // Keep the reveal inside this bounded list, without moving the conversation or focus.
-    if (!panel.contains(document.activeElement)) {
-      const last = rows.at(-1);
-      if (last) {
-        const view = panel.getBoundingClientRect();
-        const row = last.getBoundingClientRect();
-        const heading = panel.firstElementChild?.getBoundingClientRect().height ?? 0;
-        // A row taller than the list shows its start.
-        panel.scrollTop += Math.max(
-          0,
-          Math.min(row.bottom - view.bottom, row.top - view.top - heading),
-        );
-      }
-    }
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    const timing = { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
-    if (expand)
-      panel.animate?.(
-        [
-          { opacity: 0, transform: "translateY(6px)" },
-          { opacity: 1, transform: "none" },
-        ],
-        timing,
-      );
-    for (const row of rows)
-      row.animate?.(
-        [
-          { opacity: 0, transform: "translateY(8px)" },
-          { opacity: 1, transform: "none" },
-        ],
-        timing,
-      );
-  }, [incoming, openId]);
   // Removed work must not reopen itself if it arrives again later.
   if (openId !== null && !sections.some((section) => section.id === openId && hasSheet(section)))
     setOpenId(null);
@@ -246,7 +193,6 @@ export function InsetDisclosures({
         return (
           <div
             key={`${section.id}-sheet`}
-            ref={open ? openPanel : undefined}
             id={panelId}
             role="region"
             aria-label={section.regionLabel}
@@ -376,7 +322,7 @@ export function InsetDisclosures({
                     section,
                     "shrink-0 touch:min-h-11 touch:min-w-11",
                     <>
-                      <span className="tabular-nums">{section.count}</span>
+                      <RollingCount count={section.count} changeKey={section.changeKey} />
                       {chevron(section)}
                     </>,
                   ),
