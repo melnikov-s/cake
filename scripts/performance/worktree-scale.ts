@@ -1,5 +1,5 @@
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
-import { Effect, Layer, ManagedRuntime, Stream } from "effect";
+import { Context, Effect, Layer, ManagedRuntime, Stream } from "effect";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -317,7 +317,7 @@ try {
         id: "pi",
         name: "Pi",
         open: () => Promise.reject(new Error("The workload never opens a session")),
-        history: makePiHistory(service, sessionRoot),
+        history: makePiHistory(Context.empty(), service, sessionRoot),
       }),
     ),
   ).pipe(Layer.provide(native));
