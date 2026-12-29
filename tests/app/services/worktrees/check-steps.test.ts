@@ -124,7 +124,11 @@ describe("the steps of a check command", () => {
 
   it.each([
     ["a && b\n# parallel\nc\nd", ["a", "b", "c", "d"], 2],
-    ["a\n\n  #  parallel \n\nb --x \\\n  --y\n# why c is here\nc # slow\n", ["a", "b --x --y", "c # slow"], 1],
+    [
+      "a\n\n  #  parallel \n\nb --x \\\n  --y\n# why c is here\nc # slow\n",
+      ["a", "b --x --y", "c # slow"],
+      1,
+    ],
     ["# parallel\na && b\nc; d\n(cd e && f) || g", ["a && b", "c; d", "(cd e && f) || g"], 0],
     ["a\n# parallel\n{ b; c; }", ["a", "{ b; c; }"], 1],
   ])("can run together after the mark in %j", (script, commands, together) => {
@@ -157,7 +161,7 @@ describe("the steps of a check command", () => {
     ["cd / && false\n# parallel\nfalse\npwd", { status: 0, stdout: "/\n" }],
     ["A=1\nfalse\n# parallel\nfalse\necho $A; false; echo 2", { status: 1, stdout: "1\n" }],
     ["cd / && false\n# parallel\nfalse\nfalse || pwd # here", { status: 0, stdout: "/\n" }],
-    ["cd / && false\n# parallel\nexport A=1\necho \"<$A>\"", { status: 0, stdout: "<>\n" }],
+    ['cd / && false\n# parallel\nexport A=1\necho "<$A>"', { status: 0, stdout: "<>\n" }],
     ["cd / && false\n# parallel\nfalse\npwd; false; pwd", { status: 1, stdout: "/\n" }],
   ])("of %j run alone with what sets up the shell before the mark", (script, result) => {
     const steps = checkStepsOf(script)!;

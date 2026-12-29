@@ -1083,8 +1083,8 @@ of a process group, which runs the check, enforces the time limit, notices sleep
 code to `end` in one step. The script waits until Cake has saved its process ID and start time in
 `merge-queue.json`, and starts nothing if Cake ends before that. So a check that runs is always saved.
 
-After a restart, `runPass` keeps the checkouts of a batch with a saved check, and `resumeBatch` settles
-that check in `mergeBatchChecks` before anything else:
+After a restart, `runPass` keeps the checkouts of a batch with saved checks, and `resumeBatch` settles
+each of them in `mergeBatchChecks` before anything else:
 
 - The same process ID with the same start time still runs: it waits, and can stop the group.
 - It is gone and `end` exists: that is the result, for the saved commit and command only. If the
@@ -1094,6 +1094,12 @@ that check in `mergeBatchChecks` before anything else:
 - Only the group still exists: the time limit of the script ends it if it is alive. Otherwise nothing
   proves whose group it is. Cake then signals nobody, starts no second check and shows a problem until
   the group is gone.
+
+A step that runs beside others is a run of its own: `mergeBatchChecks` starts one process for each,
+with its own folder, log and time limit, and saves all of them in `checks`. The runs of one check
+share a `round` in the history, by which the view puts them together. Only the project says which
+steps can run beside each other (`together` in
+[`checkStepsOf`](../../src/services/worktrees/check-steps.ts)).
 
 A failed run that nothing has followed from yet is saved as `open`. So the second run of only the
 failed tests also goes on, or starts if Cake closed before it. A batch without a saved check gets new

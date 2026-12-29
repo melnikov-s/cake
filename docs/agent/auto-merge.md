@@ -66,6 +66,7 @@ The steps before that line run first and in order. If they pass, every line afte
 - **A failure stops no other step.** Cake waits for all of them, also for a long test run after a failed lint, and then hands over every failure at once. The tests are worth their time even then: a fix of the format or of a lint error changes no behavior, so the agent may keep their result (`keep`) instead of running them again.
 - **Failed tests** run once more after all steps have ended, one step after the other, because they often fail only while the computer is busy.
 - **Time limit, sleep and output:** each step has its own. `mergeCheckTimeoutSeconds` counts for the steps before the mark together, and for each step after it.
+- **While Cake is closed,** steps that run go on, as [every check](#when-the-queue-stops) does. If the steps before the mark end meanwhile, the ones after it start when Cake opens again.
 - **No verdict:** if one step crashes or runs out of time and another one fails, the failure decides, and the step without a result has to run again.
 
 ### When a check fails

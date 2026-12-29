@@ -388,6 +388,28 @@ All specs run after a change to a stylesheet or to a file that nothing is known 
 the recording is missing, unreadable, older than 14 days, or of a commit that is not in the
 history of `main`.
 
+### Checks that overlap in the merge queue
+
+Cake's own check command installs first, and then starts these four
+[at the same time](../agent/auto-merge.md#steps-that-run-at-the-same-time):
+
+```sh
+{ [ ! -L node_modules ] || rm node_modules; }
+pnpm install --frozen-lockfile
+# parallel
+pnpm format:check
+pnpm lint
+pnpm typecheck
+pnpm test
+```
+
+Measured in December 2026 on a Mac with 16 GB and 10 cores, with three test workers and while other
+sessions worked: together they peaked at 5.2 GB, 2.8 GB of it the typecheck and 2.4 GB the tests.
+They overlap only until the typecheck ends, after about 100 seconds. A test that renders a long chat
+list took 1.4 s alone and 1.8 s beside the other three, so the overlap itself brings no test near its
+time limit. Keep test suites that run after each other on one line: the app and integration tests
+peak at 3.4 and 4.4 GB, which together with a typecheck and other sessions is too much for 16 GB.
+
 ### Affected tests
 
 ```sh

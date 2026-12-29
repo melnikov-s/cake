@@ -97,8 +97,8 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                       className="text-xs leading-relaxed text-muted-foreground"
                     >
                       Cake collects finished sessions and runs this once on all of them together, in
-                      a separate checkout. They merge if it exits with code 0. The lines after a line{" "}
-                      <code className="font-mono"># parallel</code> run at the same time. Blank
+                      a separate checkout. They merge if it exits with code 0. The lines after a
+                      line <code className="font-mono"># parallel</code> run at the same time. Blank
                       merges each session on its own.
                     </span>
                   </label>
