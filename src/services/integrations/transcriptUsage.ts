@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { Schema } from "effect";
-import { TokenCounts, TokenUsageRow } from "../../contracts/models/token-usage";
+import { MessageUsage, TokenCounts, TokenUsageRow } from "../../contracts/models/token-usage";
 
 const Row = Schema.Struct({
   /** Claude: Cake's ID. Pi: its own, which is the same. */
@@ -11,6 +11,7 @@ const Row = Schema.Struct({
   workingDirectory: Schema.optionalKey(Schema.String),
   tokens: TokenCounts,
   costUsd: Schema.optionalKey(Schema.Finite),
+  messages: Schema.Array(MessageUsage),
 });
 export type TranscriptUsageRow = typeof Row.Type;
 const decode = Schema.decodeUnknownPromise(Schema.fromJsonString(Schema.Array(Row)));

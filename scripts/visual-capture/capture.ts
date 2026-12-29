@@ -126,7 +126,8 @@ export async function captureVisual(
           options.theme,
         );
       else await seedBrowserVisual(paths, ["tools", "artifact"].includes(options.state));
-      if (browserScenario.name === browserPlanUsageScenario.name) await seedPlanUsage(paths);
+      if (browserScenario.name === browserPlanUsageScenario.name)
+        await seedPlanUsage(paths, options.state);
       const png = await captureBrowserPage(repositoryRoot, paths, options, browserScenario.name);
       await mkdir(dirname(outputPath), { recursive: true });
       await writeFile(outputPath, png);

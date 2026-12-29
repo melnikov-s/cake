@@ -102,6 +102,14 @@ export const claudeLine = (
   },
 });
 
+/** Something that Claude Code saves as if the user wrote it. By default, the user did. */
+export const claudePrompt = (at: string, more?: object, content: unknown = transcriptText) => ({
+  type: "user",
+  timestamp: at,
+  message: { role: "user", content },
+  ...more,
+});
+
 /** A request that Claude Code keeps outside the transcript, such as a compaction. */
 export const claudeModelCall = (
   request: { readonly id: string; readonly at: string; readonly model?: string },

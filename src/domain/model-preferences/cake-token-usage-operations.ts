@@ -9,6 +9,7 @@ import {
   TokenUsagePeriod,
   type TokenUsageReport,
 } from "../../contracts/models/token-usage";
+import { type MessageCostSummary, messageCosts } from "../../utils/message-costs";
 import {
   type TokenUsageBreakdownRow,
   tokenUsageBreakdown,
@@ -33,6 +34,34 @@ const Sum = Schema.Struct({
   tokens: TokenCounts,
   tokensWithoutPrice: Schema.optionalKey(Schema.Finite),
 });
+const Exception = Schema.Struct({ messages: Schema.Int, typicalCostUsd: Schema.Finite });
+const MessageSummary = Schema.Struct({
+  messages: Schema.Int,
+  typicalCostUsd: Schema.Finite,
+  averageCostUsd: Schema.Finite,
+  oneInTenAboveUsd: Schema.Finite,
+  typicalSteps: Schema.Finite,
+});
+const Messages = Schema.Struct({
+  all: Schema.optionalKey(MessageSummary),
+  byContext: Schema.Array(
+    Schema.Struct({
+      fromTokens: Schema.Int,
+      toTokens: Schema.optionalKey(Schema.Int),
+      ...MessageSummary.fields,
+    }),
+  ),
+  averageCostParts: Schema.Array(
+    Schema.Struct({
+      part: Schema.Literals(["input", "cacheWrite", "cacheRead", "output", "other"]),
+      costUsd: Schema.Finite,
+      share: Schema.Finite,
+    }),
+  ),
+  firstMessages: Schema.optionalKey(Exception),
+  expiredCache: Schema.optionalKey(Exception),
+  notIncluded: Schema.optionalKey(Schema.Array(Schema.String)),
+});
 const Output = Schema.Struct({
   since: Schema.String,
   until: Schema.String,
@@ -48,6 +77,7 @@ const Output = Schema.Struct({
     }),
   ),
   omittedRows: Schema.optionalKey(Schema.Int),
+  messages: Messages,
   missing: Schema.Array(MissingTokenUsage),
 });
 const mostRows = 100;
@@ -60,12 +90,46 @@ const amounts = ({ sessions, costUsd, tokens, unpricedTokens }: TokenUsageSum) =
   ...(unpricedTokens ? { tokensWithoutPrice: unpricedTokens } : null),
 });
 
+function describeMessages(
+  cells: TokenUsageReport["cells"],
+  withoutMessages: readonly string[],
+): typeof Messages.Type {
+  const { total, parts, ranges, first, expiredCache } = messageCosts(cells);
+  const summary = (costs: MessageCostSummary) => ({
+    messages: costs.messages,
+    typicalCostUsd: rounded(costs.typicalUsd, 4),
+    averageCostUsd: rounded(costs.averageUsd, 4),
+    oneInTenAboveUsd: rounded(costs.highUsd, 4),
+    typicalSteps: costs.typicalSteps,
+  });
+  const exception = ({ messages, typicalUsd }: MessageCostSummary) => ({
+    messages,
+    typicalCostUsd: rounded(typicalUsd, 4),
+  });
+  return {
+    ...(total ? { all: summary(total) } : null),
+    byContext: ranges.map(({ from, to, ...costs }) => ({
+      fromTokens: from,
+      ...(to === undefined ? null : { toTokens: to }),
+      ...summary(costs),
+    })),
+    averageCostParts: parts.map(({ part, costUsd, share }) => ({
+      part,
+      costUsd: rounded(costUsd, 4),
+      share: rounded(share, 4),
+    })),
+    ...(first ? { firstMessages: exception(first) } : null),
+    ...(expiredCache ? { expiredCache: exception(expiredCache) } : null),
+    ...(withoutMessages.length ? { notIncluded: withoutMessages } : null),
+  };
+}
+
 function describe(report: TokenUsageReport, input: typeof Input.Type): typeof Output.Type {
   const { by = ["project"], kind, model } = input;
   const project = report.projects.find(
     ({ id, name }) => id === input.project || name === input.project,
   );
-  const { total, rows } = tokenUsageBreakdown(report.cells, by, {
+  const { total, rows, shown } = tokenUsageBreakdown(report.cells, by, {
     ...(input.project ? { project: project?.id ?? input.project } : null),
     ...(kind ? { kind } : null),
     ...(model ? { model } : null),
@@ -89,6 +153,7 @@ function describe(report: TokenUsageReport, input: typeof Input.Type): typeof Ou
       ...(row.share === undefined ? null : { share: rounded(row.share, 4) }),
     })),
     ...(rows.length > mostRows ? { omittedRows: rows.length - mostRows } : null),
+    messages: describeMessages(shown, report.withoutMessages),
     missing: report.missing,
   };
 }
@@ -100,7 +165,8 @@ export function createTokenUsageOperations(
     {
       command: "models.token-usage",
       topic: "models",
-      summary: "Where the user's tokens went: by project, kind of chat and model",
+      summary:
+        "Where the user's tokens went, by project, kind of chat and model, and what a message costs",
       inputSchema: Input,
       outputSchema: Output,
       examples: [
@@ -108,10 +174,11 @@ export function createTokenUsageOperations(
         { input: { period: "30-days", by: ["kind", "model"], project: "shop" } },
       ],
       result:
-        "{since, until, total, rows, missing}: rows has one entry for each combination of by, most expensive first, with sessions, costUsd, share of the total cost (0 to 1) and tokens: input (new), cacheWrite, cacheRead and output.",
+        "{since, until, total, rows, messages, missing}: rows has one entry for each combination of by, most expensive first, with sessions, costUsd, share of the total cost (0 to 1) and tokens: input (new), cacheWrite, cacheRead and output. messages has what a message costs: all, byContext (one entry for each range of context size that has messages), averageCostParts, firstMessages and expiredCache.",
       guidance: [
         "by: project (default), kind or model, or several of them for a cross table. project (name or path), kind and model narrow it.",
         "costUsd is an estimate at public API prices, not what the user paid. Say so when you report it. tokensWithoutPrice counts tokens of models whose price is unknown; costUsd leaves them out.",
+        "A message is everything from one prompt, by the user or another agent, until the next. A step is one model response. The context of the first step decides the range. typical is the median. messages follows project, kind and model, but not by. all and byContext leave out firstMessages, which start a session, and expiredCache, which had to save most of their context again after a break. notIncluded names integrations that don't report messages.",
         "missing names integrations whose sessions are not in the numbers, and why. Claude Code outside Cake and small background calls, such as titles, are never included.",
         "A kind is what the session was created as. today starts at midnight on the user's computer; the others end now.",
         "Read-only, without a model turn. It reads every saved session of the period, which can take a minute. The answer is then reused for two minutes, so ask for other breakdowns right away.",

@@ -2,13 +2,23 @@ import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, type Page } from "@playwright/test";
-import type { PlanLimit, TokenUsageRow } from "../../src/integration-sdk";
+import type { MessageUsage, PlanLimit, TokenUsageRow } from "../../src/integration-sdk";
 import { browserRail } from "../../tests/integration/fixtures/browser-navigation";
 import { codexAccount, codexUsage, installFakeCodex } from "../../tests/helpers/fakeCodex";
 import { seedAutomationVisualFixture } from "../../tests/fixtures/automations";
 import type { VisualCaptureScenario } from "./scenarios";
 
-const states = ["default", "unavailable", "tokens", "project"];
+const states = [
+  "default",
+  "unavailable",
+  "tokens",
+  "project",
+  "messages",
+  "counts",
+  "loading",
+  "updating",
+  "missing",
+];
 const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
 
 const fakeCodex = resolve(import.meta.dirname, "../../tests/fixtures/fake-codex.ts");
@@ -55,6 +65,7 @@ const tokenUsage = (): TokenUsageRow[] =>
       const total = weights.reduce((a, b) => a + b, 0);
       return weights.map((weight, i) => {
         const costUsd = estimate === undefined ? undefined : (estimate * weight) / total;
+        const context = 30_000 + ((i * 7 + index * 5) % 12) * 32_000;
         const output = Math.round((costUsd ?? (weight / total) * 9) * 9_000);
         return {
           at: Date.now() - (1 + i * 13 + index * 3) * 3_600_000,
@@ -69,12 +80,39 @@ const tokenUsage = (): TokenUsageRow[] =>
             output,
           },
           ...(costUsd === undefined ? null : { costUsd }),
+          messages:
+            costUsd === undefined
+              ? []
+              : Array.from({ length: 6 + (weight % 5) }, (_, message): MessageUsage => {
+                  const steps = 2 + ((message * 3 + i) % 6);
+                  const costs = {
+                    input: 0,
+                    cacheRead: (steps * context * 0.2) / 1e6,
+                    cacheWrite: ((9_000 + message * 2_500) * 8) / 1e6,
+                    output: ((1_200 + message * 500) * 20) / 1e6,
+                  };
+                  const expired = message === 5 && i % 6 === 0;
+                  const saved = expired ? (context * 8) / 1e6 : 0;
+                  const cost = costs.cacheRead + costs.cacheWrite + costs.output + saved;
+                  return {
+                    context,
+                    steps,
+                    costUsd: cost,
+                    costs: { ...costs, cacheWrite: costs.cacheWrite + saved },
+                    ...(expired
+                      ? { exception: "expired-cache" as const }
+                      : message === 0 && i === 11
+                        ? { exception: "first" as const }
+                        : null),
+                  };
+                }),
         };
       });
     }),
   );
 
-export async function seedPlanUsage({ cakeHome }: { cakeHome: string }) {
+/** Reading tokens never ends in `loading`, nor the second time in `updating`. It fails in `missing`. */
+export async function seedPlanUsage({ cakeHome }: { cakeHome: string }, shown = "tokens") {
   const state = join(cakeHome, "state");
   for (const directory of [
     join(state, "integrations"),
@@ -82,8 +120,17 @@ export async function seedPlanUsage({ cakeHome }: { cakeHome: string }) {
     join(cakeHome, "pi"),
   ])
     await mkdir(directory, { recursive: true });
+  const waits = `await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));`;
+  const before =
+    shown === "loading"
+      ? waits
+      : shown === "updating"
+        ? `if (scanned++) ${waits}`
+        : shown === "missing"
+          ? `throw new Error("Its saved sessions could not be read.");`
+          : "";
   for (const { id, name, limits, failure } of agents()) {
-    const source = `let asked = 0;
+    const source = `let asked = 0, scanned = 0;
 export default {
   id: ${JSON.stringify(id)},
   name: ${JSON.stringify(name)},
@@ -93,7 +140,7 @@ export default {
     ${failure ? `if (asked > 1) throw new Error(${JSON.stringify(failure)});` : ""}
     return ${JSON.stringify(limits)};
   },
-  ${id === "visual-claude" ? `async tokenUsage({since,until}) { return ${JSON.stringify(tokenUsage())}.filter(row=>row.at>=since&&row.at<until); },` : ""}
+  ${id === "visual-claude" ? `async tokenUsage({since,until,signal}) { ${before} return ${JSON.stringify(tokenUsage())}.filter(row=>row.at>=since&&row.at<until); },` : ""}
 };
 `;
     await writeFile(join(state, "integrations", `${id}.ts`), source);
@@ -146,17 +193,42 @@ export async function preparePlanUsage(page: Page, state: string) {
     await expect(dialog.getByRole("link", { name: "Manage usage" })).toBeVisible();
     await expect(dialog.getByText(/^Updated/)).toBeVisible();
   }
-  if (state === "tokens" || state === "project") {
+  if (state !== "default" && state !== "unavailable") {
     const menu = dialog.getByRole("combobox", { name: "Usage section" });
     if (await menu.isVisible()) await menu.selectOption("tokens");
     else await dialog.getByRole("button", { name: "Tokens", exact: true }).click();
+    if (state === "loading") {
+      await expect(dialog.getByRole("status")).toBeVisible();
+      await page.waitForTimeout(1_000);
+      return;
+    }
+    if (state === "missing") {
+      await expect(dialog.getByText(/^Claude is not included/)).toBeVisible();
+      return;
+    }
     await expect(dialog.getByRole("list", { name: "By project" })).toBeVisible();
     await expect(dialog.getByText("$531.16")).toBeVisible();
+    if (state === "updating") {
+      await dialog.getByRole("combobox", { name: "Period" }).selectOption("30-days");
+      await expect(dialog.getByRole("status", { name: "Updating" })).toBeVisible();
+      await page.waitForTimeout(1_000);
+    }
+    if (state === "messages")
+      await dialog
+        .getByRole("heading", { name: "Cost per message" })
+        .evaluate((heading) => heading.scrollIntoView({ block: "start" }));
+    if (state === "counts") {
+      await dialog.getByRole("switch", { name: "Token counts" }).click();
+      await dialog.getByRole("switch", { name: "Token counts" }).scrollIntoViewIfNeeded();
+      await dialog
+        .getByRole("list", { name: "By project" })
+        .evaluate((list) => list.scrollIntoView({ block: "end" }));
+    }
     if (state === "project") {
       await dialog.getByRole("button", { name: /^storefront/ }).click();
       await dialog.getByRole("button", { name: "Total tokens" }).click();
       await expect(dialog.getByRole("list", { name: "By kind" })).toBeVisible();
-      await dialog.getByRole("slider", { name: "Daily usage" }).press("ArrowLeft");
+      await dialog.getByRole("slider", { name: "By day" }).press("ArrowLeft");
     }
   }
   await page.mouse.move(1, 1);

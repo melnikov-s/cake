@@ -303,6 +303,13 @@ To check the real numbers, use `scripts/guarded-claude` in an isolated Cake, onc
 - **A kind is what a session was created as**, even if the user takes it over later. It comes from Cake's records of chats, delegations, subagents and automations.
 - **Periods.** Today starts at midnight on this computer. The others end now.
 
+**Cost per message.** The same view shows what a message typically costs by the size of its context, and what that cost is made of. It follows the period and the filters. `messageCosts` in `src/utils/message-costs.ts` works out the numbers; the integrations report the messages.
+
+- A step is one response of the model. Its context is new input, cache writes and cache reads.
+- A message is everything from one prompt until the next, also when another agent sent it. Tool results, Claude Code's own notes, messages sent during a reply and Cake's request to go on after a restart don't start one. The context, model and hour of its first step decide where it counts.
+- Compactions, Claude Code's own subagents and messages with an unknown price are left out. A subagent has messages of its own.
+- The first message of a session is counted apart. So is one with an expired cache: a step after a break longer than the cache lasts, with a context at least 80% as large as the one before, that lost cached text worth more than half of its context. A compaction, a prune or another model rules that out. Anthropic reports how long a cache lasts; for OpenAI it is taken as 30 minutes.
+
 **Each response counts once.** Forks and resumed sessions begin with a copy of earlier history:
 
 | Transcripts | How a copy is recognized                                                                                                                                             |
@@ -322,7 +329,7 @@ Claude Code keeps the requests of a compaction in a separate record beside the t
 - Claude Code sessions that it has deleted, by default after 30 days without use.
 - Sessions of an integration without `tokenUsage()`, one that is turned off, and one that failed. The view names each with the reason.
 
-An integration takes part by supplying `tokenUsage()`. It returns a row for each session and model. `readTokenUsage` in `src/domain/model-preferences/token-usage.ts` finds the project and kind of each row, and `TokenUsagesLive` lets one scan run at a time.
+An integration takes part by supplying `tokenUsage()`. It returns a row for each session and model, and optionally the messages that began in it. Without those, the view says that its messages are not included. `readTokenUsage` in `src/domain/model-preferences/token-usage.ts` finds the project and kind of each row, and `TokenUsagesLive` lets one scan run at a time.
 
 ### Plan limits
 

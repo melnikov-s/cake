@@ -31,6 +31,8 @@ Options that hold credentials are never listed. Only users set them, in a preset
 
 `models.token-usage {period, by?, project?, kind?, model?}`: where the user's tokens went. period is today, 7-days or 30-days. by is a list of project (default), kind and model; several make a cross table. The other fields narrow it, for example `{"period":"7-days","by":["kind"],"project":"shop"}`.
 
+messages has what a message costs: all, byContext, averageCostParts, firstMessages and expiredCache. A message is everything from one prompt, by the user or another agent, until the next; a step is one model response, and the context of the first step decides the range. typical is the median. It follows project, kind and model, but not by. all and byContext leave out firstMessages, which start a session, and expiredCache, which had to save most of their context again after a break. notIncluded names integrations that don't report messages.
+
 costUsd is an estimate at public API prices, not what the user paid: say so. tokensWithoutPrice counts tokens that it leaves out because nobody knows their price. missing names integrations whose sessions are not in the numbers. The scan reads every saved session of the period, so run it when the user asks, not to check your own usage (`session.usage`). The answer is reused for two minutes.
 
 ## Switch an existing session

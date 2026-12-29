@@ -28,6 +28,16 @@ export const TokenCounts = Schema.Struct({
 });
 export interface TokenCounts extends Schema.Schema.Type<typeof TokenCounts> {}
 
+/** One message: everything from a prompt until the next. See `MessageUsage` in the SDK. */
+export const MessageUsage = Schema.Struct({
+  context: Amount,
+  steps: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  costUsd: Amount,
+  costs: TokenCounts,
+  exception: Schema.optionalKey(Schema.Literals(["first", "expired-cache"])),
+});
+export interface MessageUsage extends Schema.Schema.Type<typeof MessageUsage> {}
+
 /** One row of an integration's answer. See `TokenUsageRow` in the integration SDK. */
 export const TokenUsageRow = Schema.Struct({
   sessionId: Schema.NonEmptyString,
@@ -37,6 +47,7 @@ export const TokenUsageRow = Schema.Struct({
   costUsd: Schema.optionalKey(Amount),
   workingDirectory: Schema.optionalKey(Schema.String),
   kind: Schema.optionalKey(Schema.Literals(["subagent", "side-chat", "other"])),
+  messages: Schema.optionalKey(Schema.Array(MessageUsage)),
 });
 export interface TokenUsageRow extends Schema.Schema.Type<typeof TokenUsageRow> {}
 
@@ -51,6 +62,7 @@ export const TokenUsageCell = Schema.Struct({
   tokens: TokenCounts,
   /** Absent when nobody knows the model's price. */
   costUsd: Schema.optionalKey(Amount),
+  messages: TokenUsageRow.fields.messages,
 });
 export interface TokenUsageCell extends Schema.Schema.Type<typeof TokenUsageCell> {}
 
@@ -64,6 +76,8 @@ export const TokenUsageReport = Schema.Struct({
   cells: Schema.Array(TokenUsageCell),
   /** Integrations whose sessions are not in the numbers. */
   missing: Schema.Array(MissingTokenUsage),
+  /** Names of integrations that have numbers, but don't say where a message starts. */
+  withoutMessages: Schema.Array(Schema.String),
 });
 export interface TokenUsageReport extends Schema.Schema.Type<typeof TokenUsageReport> {}
 

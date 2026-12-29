@@ -13,6 +13,7 @@ import { Button } from "./ui/button";
 import { DialogBackdrop } from "./ui/dialog";
 import { ArrowLeftIcon } from "./ui/icons";
 import { LoadingState } from "./ui/loading-state";
+import { Skeleton } from "./ui/skeleton";
 import type { SemanticReviewSurfaceState } from "../stores/SemanticReviewStore";
 import { cn } from "../lib/utils";
 import { isMacPlatform, nativeWindowControlsInset } from "../lib/platform";
@@ -257,25 +258,24 @@ export const SemanticReviewView = observer(function SemanticReviewView({
 });
 
 function ReviewSkeleton() {
-  const line = "h-3 rounded bg-muted";
   return (
     <div className="flex min-h-0 flex-1">
       <div
         aria-hidden="true"
         className="hidden w-[18vw] shrink-0 space-y-4 border-r border-border bg-sidebar/70 p-4 sm:block"
       >
-        <div className={cn(line, "mb-8 w-1/2")} />
-        <div className={cn(line, "w-3/4")} />
-        <div className={cn(line, "w-2/3")} />
-        <div className={cn(line, "w-4/5")} />
+        <Skeleton className="mb-8 w-1/2" />
+        <Skeleton className="w-3/4" />
+        <Skeleton className="w-2/3" />
+        <Skeleton className="w-4/5" />
       </div>
       <div className="min-w-0 flex-1 px-[4%] py-8">
         <div className="mx-auto max-w-3xl space-y-5">
           <LoadingState label="Preparing branch review" />
           <div aria-hidden="true" className="space-y-3">
-            <div className={cn(line, "h-5 w-2/3")} />
-            <div className={cn(line, "w-full")} />
-            <div className={cn(line, "w-4/5")} />
+            <Skeleton className="h-5 w-2/3" />
+            <Skeleton className="w-full" />
+            <Skeleton className="w-4/5" />
           </div>
         </div>
       </div>
@@ -283,9 +283,9 @@ function ReviewSkeleton() {
         aria-hidden="true"
         className="hidden w-80 shrink-0 flex-col gap-4 border-l border-border bg-sidebar/70 p-4 xl:flex"
       >
-        <div className={cn(line, "w-1/2")} />
-        <div className={cn(line, "w-3/4")} />
-        <div className={cn(line, "mt-auto h-14 w-full")} />
+        <Skeleton className="w-1/2" />
+        <Skeleton className="w-3/4" />
+        <Skeleton className="mt-auto h-14 w-full" />
       </div>
     </div>
   );

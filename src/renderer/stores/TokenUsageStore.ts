@@ -5,6 +5,7 @@ import type {
   TokenUsageReport,
 } from "../../contracts/models/token-usage";
 import { type TokenUsageFilter, tokenUsageBreakdown } from "../../utils/token-usage-breakdown";
+import { messageCosts } from "../../utils/message-costs";
 import type { Client } from "../client/Client";
 import { describeError } from "../lib/error-details";
 
@@ -20,7 +21,13 @@ export class TokenUsageStore extends Store<{ client: Client["tokenUsage"] }> {
   loading = false;
   error: string | undefined;
   report: TokenUsageReport | undefined;
+  /** What the report covers. Differs from `period` while another one is being read. */
+  reportPeriod: TokenUsagePeriod | undefined;
   private request: AbortController | undefined;
+
+  get messageCosts() {
+    return messageCosts(this.breakdown?.shown ?? []);
+  }
 
   get breakdown() {
     return this.report && tokenUsageBreakdown(this.report.cells, [this.by], this.filter);
@@ -71,19 +78,28 @@ export class TokenUsageStore extends Store<{ client: Client["tokenUsage"] }> {
     this.loading = false;
     this.error = undefined;
     this.report = undefined;
+    this.reportPeriod = undefined;
   }
 
+  /** The last numbers stay until new ones arrive. */
   async load(refresh = false) {
-    this.stop();
+    this.request?.abort();
+    this.error = undefined;
+    const { period } = this;
     const request = new AbortController();
     this.request = request;
     const signal = AbortSignal.any([request.signal, this.signal]);
     this.loading = true;
     try {
-      const report = await this.props.client.read({ period: this.period, refresh }, { signal });
-      if (!signal.aborted) this.report = report;
+      const report = await this.props.client.read({ period, refresh }, { signal });
+      if (signal.aborted) return;
+      this.report = report;
+      this.reportPeriod = period;
     } catch (error) {
-      if (!signal.aborted) this.error = describeError(error).message;
+      if (signal.aborted) return;
+      this.error = describeError(error).message;
+      // Numbers of another period would look like those that failed.
+      if (this.reportPeriod !== period) this.report = undefined;
     } finally {
       if (!signal.aborted) this.loading = false;
     }

@@ -39,6 +39,7 @@ import {
   claudeLine,
   claudeModelCall,
   hoursAgo,
+  claudePrompt,
   type PiReply,
   transcriptText,
   writeClaudeLines,
@@ -327,14 +328,21 @@ const openPlanUsage = async ({ user }: RunningCake) => {
   return within(await screen.findByRole("region", { name: "Plan usage" }));
 };
 type Dialog = Awaited<ReturnType<typeof openPlanUsage>>;
+/** Name, cost, sessions and share of each row, then its token counts and notes if it has any. */
 const rows = (dialog: Dialog) =>
   within(dialog.getByRole("list", { name: /^By / }))
     .getAllByRole("listitem")
-    .map((row) =>
-      Array.from(row.querySelectorAll("span"))
-        .filter((span) => !span.childElementCount)
-        .map((span) => span.textContent),
-    );
+    .map((row) => {
+      const [name, facts, cost, share, ...more] = Array.from(row.firstElementChild?.children ?? []);
+      return [name, cost, facts?.firstElementChild, share, ...more].map(
+        (cell) => cell?.textContent,
+      );
+    });
+/** The text of each row of the tables with costs per message. */
+const costRows = (dialog: Dialog) =>
+  within(dialog.getByRole("region", { name: "Cost per message" }))
+    .getAllByRole("row")
+    .map((row) => Array.from(row.children, (cell) => cell.textContent));
 
 it("shows where tokens went, counts each response once, and narrows without a second scan", async () => {
   const cake = await startCake({ projects: ["shop", "garden"], files: seed });
@@ -343,22 +351,22 @@ it("shows where tokens went, counts each response once, and narrows without a se
   // Nothing is scanned until the user asks for it.
   expect(existsSync(scans(folders))).toBe(false);
   await user.click(dialog.getByRole("button", { name: "Tokens" }));
-  await dialog.findByText("$30.00", undefined, { timeout: 10_000 });
-  expect(dialog.getByText("Estimate at API prices, not what you paid.")).toBeTruthy();
+  await dialog.findByText("$30.00", { selector: "dd" }, { timeout: 10_000 });
+  expect(dialog.getByText(/estimate at API prices, not what you paid/)).toBeTruthy();
   expect(dialog.getByText("11")).toBeTruthy();
-  expect(
-    dialog.getByRole("slider", { name: "Daily usage" }).getAttribute("aria-valuetext"),
-  ).toContain("$");
-  const hours = dialog.getByRole("slider", { name: "Time of day" });
+  expect(dialog.getByRole("slider", { name: "By day" }).getAttribute("aria-valuetext")).toContain(
+    "$",
+  );
+  const hours = dialog.getByRole("slider", { name: "By time of day" });
   expect(hours.getAttribute("aria-valuetext")).toContain("$");
   await user.click(dialog.getByRole("button", { name: "Total tokens" }));
   expect(
-    dialog.getByRole("slider", { name: "Time of day" }).getAttribute("aria-valuetext"),
+    dialog.getByRole("slider", { name: "By time of day" }).getAttribute("aria-valuetext"),
   ).toContain("tokens");
   await user.click(dialog.getByRole("button", { name: "API cost" }));
   expect(rows(dialog)).toEqual([
     ["shop", "$21.00", "5 sessions", "70.0%"],
-    ["garden", "$8.75", "5 sessions", "29.2%", "Without 5K tokens that have no known price"],
+    ["garden", "$8.75", "5 sessions", "29.2%", "Cost leaves out 5.0K tokens without a known price"],
     ["No project", "$0.25", "1 session", "0.8%"],
   ]);
   expect(dialog.getByText("Silent is not included. It doesn’t report token usage.")).toBeTruthy();
@@ -380,7 +388,7 @@ it("shows where tokens went, counts each response once, and narrows without a se
   expect(rows(dialog)).toEqual([
     ["gpt-fixture", "$16.00", "8 sessions", "53.3%"],
     ["claude-opus-5-6", "$14.00", "2 sessions", "46.7%"],
-    ["house-model", "Cost unknown", "1 session", "No price for these 5K tokens"],
+    ["house-model", "Unknown", "1 session", ""],
   ]);
 
   // The kinds of chat in one project.
@@ -400,16 +408,16 @@ it("shows where tokens went, counts each response once, and narrows without a se
       "$12.00",
       "2 sessions",
       "100.0%",
-      "250K new input · 700K cache writes · 5M cache reads · 250K output",
+      "New input 250.0KCache writes 700.0KCache reads 5.0MOutput 250.0K",
     ],
   ]);
   await user.click(dialog.getByRole("button", { name: "Stop narrowing to Delegated sessions" }));
   await user.click(dialog.getByRole("button", { name: "Stop narrowing to shop" }));
-  expect(dialog.getByText("$30.00")).toBeTruthy();
+  expect(dialog.getByText("$30.00", { selector: "dd" })).toBeTruthy();
   expect(await scanCount(folders)).toBe(1);
 
   await user.selectOptions(dialog.getByRole("combobox", { name: "Period" }), "Last 30 days");
-  await dialog.findByText("$37.00", undefined, { timeout: 10_000 });
+  await dialog.findByText("$37.00", { selector: "dd" }, { timeout: 10_000 });
   expect(await scanCount(folders)).toBe(2);
 });
 
@@ -444,4 +452,130 @@ it("stops the scan when the view closes, and gives agents the same numbers", asy
   expect(answer).toContain("tokensWithoutPrice");
   expect(answer).toContain("Its files are locked.");
   expect(answer).not.toContain(transcriptText);
+});
+
+it("shows what a message costs by context size, and gives agents the same numbers", async () => {
+  const cake = await startCake({
+    projects: ["shop"],
+    files: async (folders) => {
+      const shop = folders.project("shop");
+      const claude = { id: "native-messages", cwd: shop };
+      const minutesAgo = (minutes: number) => hoursAgo(minutes / 60);
+      const reply = (id: string, minutes: number, use: Parameters<typeof claudeLine>[2]) =>
+        claudeLine(claude, { id, at: minutesAgo(minutes) }, use);
+      await writeClaudeLines(
+        join(folders.home, "..", ".claude", "projects", "shop", `${claude.id}.jsonl`),
+        [
+          // $0.32 to begin with.
+          claudePrompt(minutesAgo(300)),
+          reply("first", 300, { longWrite: 40_000 }),
+          // $0.108 in two steps, and $0.208 in one, both from 40K.
+          claudePrompt(minutesAgo(290)),
+          reply("a1", 290, { cacheRead: 40_000, longWrite: 5_000 }),
+          reply("a2", 289, { cacheRead: 45_000, output: 2_550 }),
+          claudePrompt(minutesAgo(280)),
+          reply("b1", 280, { cacheRead: 40_000, longWrite: 5_000, output: 8_000 }),
+          // $0.42 from 60K.
+          claudePrompt(minutesAgo(270)),
+          reply("c1", 270, { cacheRead: 60_000, output: 20_400 }),
+          // $0.80 after a break of two hours.
+          claudePrompt(minutesAgo(150)),
+          reply("d1", 150, { longWrite: 100_000 }),
+        ],
+      );
+      // One message of $5, and one whose price nobody knows.
+      await writePiSession(
+        join(folders.piSessions, "shop"),
+        { id: "pi", cwd: shop, startedAt: minutesAgo(400) },
+        [
+          { id: "pi-1", at: minutesAgo(390), costUsd: 5 },
+          { id: "pi-2", at: minutesAgo(380), costUsd: 0, model: "house-model" },
+        ],
+      );
+      await mkdir(folders.state, { recursive: true });
+      await writeFile(
+        join(folders.state, "builtin-integrations.json"),
+        JSON.stringify({ version: 1, enabled: ["cake.claude"] }),
+      );
+      await install(
+        folders,
+        "counter",
+        "Counter",
+        `async tokenUsage({ sessions, until }) {
+          return sessions.map(({ sessionId }) => ({
+            sessionId, at: until - 1, model: "count", costUsd: 1,
+            tokens: { input: 1, cacheWrite: 0, cacheRead: 0, output: 1 },
+          }));
+        },`,
+      );
+      await inStorage(
+        folders,
+        Effect.gen(function* () {
+          const bindings = yield* SessionBindingStorage;
+          for (const [sessionId, integration, nativeRef] of [
+            ["messages", "cake.claude", claude.id],
+            ["counted", "counter", "counted"],
+          ] as const)
+            yield* bindings.bind({
+              sessionId,
+              integration,
+              nativeRef,
+              workingDirectory: shop,
+              sessionDirectory: shop,
+              createdAt: Date.parse(minutesAgo(300)),
+            });
+        }),
+      );
+    },
+  });
+  const { user, model } = cake;
+  const dialog = await openPlanUsage(cake);
+  await user.click(dialog.getByRole("button", { name: "Tokens" }));
+  await dialog.findByRole("heading", { name: "Cost per message" }, { timeout: 10_000 });
+  const header = ["Context", "Typical", "Average", "1 in 10 costs over", "Steps", "Messages"];
+  const under50 = ["Under 50K2 messages, 1.5 steps", "$0.16", "$0.16", "$0.20", "1.5", "2"];
+  const over50 = ["50–100K1 message, 1 step", "$0.42", "$0.42", "$0.42", "1", "1"];
+  expect(costRows(dialog)).toEqual([
+    header,
+    under50,
+    over50,
+    ["First message of a session2 messages", "$2.66", "", "", "", "2"],
+    ["Cache expired1 message", "$0.80", "", "", "", "1"],
+  ]);
+  const section = within(dialog.getByRole("region", { name: "Cost per message" }));
+  expect(section.getByText(/^Without Counter, /)).toBeTruthy();
+  expect(
+    within(section.getByRole("list", { name: "What the average message pays for" }))
+      .getAllByRole("listitem")
+      .map((item) => item.textContent),
+  ).toEqual([
+    "Writing answers and tool calls$0.2184%",
+    "Saving new text to the cache$0.0311%",
+    "Rereading the conversation from the cache$0.015%",
+  ]);
+
+  // The filters apply here too. Pi's only message with a price starts its session.
+  await user.click(dialog.getByRole("button", { name: "Model" }));
+  await user.click(dialog.getByRole("button", { name: /^gpt-fixture/ }));
+  expect(costRows(dialog)).toEqual([
+    ["First message of a session1 message", "$5.00", "", "", "", "1"],
+  ]);
+  await user.click(screen.getByRole("button", { name: "Back to chat" }));
+
+  await user.type(screen.getByRole("combobox", { name: "Message Cake Chat" }), "Per message?");
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  (await model.nextTurn())
+    .call("cake", {
+      command: "models.token-usage",
+      input: { period: "7-days", model: "claude-opus-5-6" },
+    })
+    .end();
+  const turn = await model.nextTurn();
+  const answer = JSON.stringify(turn.messages.at(-1)).replaceAll(/[\\"\s]/g, "");
+  turn.say("Sixteen cents.").end();
+  await screen.findByText("Sixteen cents.");
+  expect(answer).toContain("fromTokens:0,toTokens:50000,messages:2,typicalCostUsd:0.158");
+  expect(answer).toContain("firstMessages:{messages:1,typicalCostUsd:0.32}");
+  expect(answer).toContain("expiredCache:{messages:1,typicalCostUsd:0.8}");
+  expect(answer).toContain("notIncluded:[Counter]");
 });

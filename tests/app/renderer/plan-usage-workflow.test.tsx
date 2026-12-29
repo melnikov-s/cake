@@ -150,22 +150,74 @@ it("keeps period-only counts out of charts and clears the previous range when em
       projects: [{ id: "p", name: "Garden" }],
       cells: period === "today" ? [] : [cell, { ...cell, at: until - 1 }],
       missing: [],
+      withoutMessages: [],
       since: until - 86400000,
       until,
     }),
   });
   const page = await view.show();
   await view.user.selectOptions(page.getByRole("combobox", { name: "Usage section" }), "tokens");
-  expect(await page.findByText(/123 tokens without timestamps excluded/)).toBeTruthy();
-  expect(page.getByText("246")).toBeTruthy();
-  expect(
-    page.getByRole("slider", { name: "Daily usage" }).getAttribute("aria-valuetext"),
-  ).toContain("123 tokens");
-  expect(page.getByText("Unknown")).toBeTruthy();
+  expect(await page.findByText(/leave out 123 tokens without a time/)).toBeTruthy();
+  expect(page.getByText("246", { selector: "dd" })).toBeTruthy();
+  expect(page.getByRole("slider", { name: "By day" }).getAttribute("aria-valuetext")).toContain(
+    "123 tokens",
+  );
+  expect(page.getByText("Unknown", { selector: "dd" })).toBeTruthy();
   await view.user.selectOptions(page.getByRole("combobox", { name: "Period" }), "today");
   expect(await page.findByText("No recorded usage for this selection.")).toBeTruthy();
   expect(page.queryByRole("slider")).toBeNull();
   expect(page.queryByText("Garden")).toBeNull();
+});
+
+it("keeps the last token numbers while it reads, and only drops them if another period fails", async () => {
+  const until = Date.now();
+  const cell = {
+    sessionId: "s",
+    at: until - 1,
+    project: "p",
+    kind: "project-chat" as const,
+    model: "m",
+    tokens: { input: 1, output: 0, cacheRead: 0, cacheWrite: 0 },
+  };
+  const report = (costUsd: number) => ({
+    projects: [{ id: "p", name: "Garden" }],
+    cells: [{ ...cell, costUsd }],
+    missing: [],
+    withoutMessages: [],
+    since: until - 86400000,
+    until,
+  });
+  const answers: PromiseWithResolvers<ReturnType<typeof report>>[] = [];
+  using view = open([], async () => limits(0), {
+    read: () => {
+      const answer = Promise.withResolvers<ReturnType<typeof report>>();
+      answers.push(answer);
+      return answer.promise;
+    },
+  });
+  const page = await view.show();
+  await view.user.selectOptions(page.getByRole("combobox", { name: "Usage section" }), "tokens");
+  expect(page.getByRole("status", { name: "Reading saved sessions in progress" })).toBeTruthy();
+  answers[0]?.resolve(report(3));
+  expect(await page.findAllByText("$3.00")).not.toHaveLength(0);
+
+  await view.user.click(page.getByRole("button", { name: "Refresh" }));
+  expect(page.getByRole("status", { name: "Updating" })).toBeTruthy();
+  expect(page.getAllByText("$3.00")).not.toHaveLength(0);
+  answers[1]?.reject(new Error("The disk is gone."));
+  expect(await page.findByText("The disk is gone.")).toBeTruthy();
+  expect(page.getAllByText("$3.00")).not.toHaveLength(0);
+
+  await view.user.click(page.getByRole("button", { name: "Try again" }));
+  answers[2]?.resolve(report(4));
+  expect(await page.findAllByText("$4.00")).not.toHaveLength(0);
+  expect(page.queryByText("The disk is gone.")).toBeNull();
+
+  await view.user.selectOptions(page.getByRole("combobox", { name: "Period" }), "today");
+  expect(page.getAllByText("$4.00")).not.toHaveLength(0);
+  answers[3]?.reject(new Error("Still gone."));
+  expect(await page.findByText("Still gone.")).toBeTruthy();
+  expect(page.queryByText("$4.00")).toBeNull();
 });
 
 it("leaves out a provider without a plan", async () => {

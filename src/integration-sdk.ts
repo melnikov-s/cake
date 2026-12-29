@@ -1115,6 +1115,23 @@ export interface TokenUsageRequest {
   readonly workingDirectories: readonly string[];
   readonly signal: AbortSignal;
 }
+/**
+ * What one message cost: everything from one prompt until the next, so usually several steps. A
+ * step is one response of the model. Messages that were queued during a reply don't start one.
+ */
+export interface MessageUsage {
+  /** Everything the model read in the first step: new input, cache writes and cache reads. */
+  readonly context: number;
+  readonly steps: number;
+  readonly costUsd: number;
+  /** What each kind of token cost, in USD. */
+  readonly costs: TokenCounts;
+  /**
+   * `first` starts a session. `expired-cache` had to save most of its context again after a break.
+   * Cake keeps both apart from the others.
+   */
+  readonly exception?: "first" | "expired-cache";
+}
 /** What one session used of one model in the period. Several rows may have the same session. */
 export interface TokenUsageRow {
   /** Cake's ID, from the request. */
@@ -1132,6 +1149,11 @@ export interface TokenUsageRow {
   readonly workingDirectory?: string;
   /** For work inside a session that Cake didn't start itself, such as your agent's own subagents. */
   readonly kind?: "subagent" | "side-chat" | "other";
+  /**
+   * The messages whose first step is in this row. Leave out those with an unknown price. Without
+   * this field in any row, Cake says that your messages are not included.
+   */
+  readonly messages?: readonly MessageUsage[];
 }
 /** A voice that Cake can speak replies with. The user chooses it in Settings → Speech output. */
 export interface IntegrationVoice {

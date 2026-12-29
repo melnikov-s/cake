@@ -1,18 +1,18 @@
 import { useMemo, useState } from "react";
 import type { TokenUsageCell, TokenUsageReport } from "../../contracts/models/token-usage";
 import { tokenUsageSeries, type UsageBucket } from "../../utils/token-usage-series";
+import { formatCost, formatTokens } from "../lib/usage-format";
 import { cn } from "../lib/utils";
+import type { UsageMetric } from "./usage-breakdown-list";
+import { usageCardClassName } from "./usage-section";
 
 const date = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-const time = new Intl.DateTimeFormat(undefined, {
-  month: "short",
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-});
-const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+const axis = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const hour = (key: number) => `${String(key).padStart(2, "0")}:00`;
-type Metric = "cost" | "tokens";
+
+export const usageChartsClassName = (today: boolean) =>
+  cn("grid min-w-0 grid-cols-1 gap-3", !today && "@2xl:grid-cols-[3fr_2fr]");
+export const usageChartAreaClassName = "relative mt-5 mb-6 ml-12 flex h-36 phone:h-28";
 
 export function TokenUsageCharts({
   report,
@@ -22,7 +22,7 @@ export function TokenUsageCharts({
 }: {
   report: TokenUsageReport;
   cells: readonly TokenUsageCell[];
-  metric: Metric;
+  metric: UsageMetric;
   today: boolean;
 }) {
   const { since, until } = report;
@@ -32,31 +32,33 @@ export function TokenUsageCharts({
   );
   const dated = days.some((day) => day.tokens > 0);
   const priced = days.some((day) => day.tokens > day.unpriced);
-  if (!dated)
-    return <p className="text-muted-foreground">No timestamps available for these tokens.</p>;
-  return (
-    <div className="@container grid min-w-0 grid-cols-1 gap-2">
-      {metric === "cost" && !priced ? (
-        <p>No prices available for dated tokens.</p>
-      ) : (
-        <div className={cn("grid grid-cols-1 gap-3", !today && "@2xl:grid-cols-[1.45fr_1fr]")}>
-          {!today && <Chart points={days} metric={metric} daily />}
-          <Chart
-            points={
-              today && days.length === 1
-                ? hours.slice(new Date(since).getHours(), new Date(until).getHours() + 1)
-                : hours
-            }
-            metric={metric}
-            daily={false}
-          />
-        </div>
-      )}
-      <p className="text-muted-foreground">
-        {time.format(since)} – {time.format(until)} · Local time · Saved sessions
-        {undated > 0 &&
-          ` · ${compact.format(undated)} tokens without timestamps excluded from charts`}
+  if (!dated || (metric === "cost" && !priced))
+    return (
+      <p className={cn(usageCardClassName, "px-4 py-8 text-center text-xs text-muted-foreground")}>
+        {dated
+          ? "No price is known for these tokens."
+          : "These tokens have no time, so there is no chart."}
       </p>
+    );
+  return (
+    <div className="grid min-w-0 grid-cols-1 gap-2">
+      <div className={usageChartsClassName(today)}>
+        {!today && <Chart points={days} metric={metric} daily />}
+        <Chart
+          points={
+            today && days.length === 1
+              ? hours.slice(new Date(since).getHours(), new Date(until).getHours() + 1)
+              : hours
+          }
+          metric={metric}
+          daily={false}
+        />
+      </div>
+      {undated > 0 && (
+        <p className="text-xs text-muted-foreground">
+          The charts leave out {formatTokens(undated)} tokens without a time.
+        </p>
+      )}
     </div>
   );
 }
@@ -67,51 +69,58 @@ function Chart({
   daily,
 }: {
   points: UsageBucket[];
-  metric: Metric;
+  metric: UsageMetric;
   daily: boolean;
 }) {
   const [index, setIndex] = useState<number>();
   const peak = points.reduce((a, b) => (a[metric] >= b[metric] ? a : b));
   const selected = points[index ?? -1] ?? peak;
-  const title = daily ? "Daily usage" : "Time of day";
+  const title = daily ? "By day" : "By time of day";
   const label = (point: UsageBucket) => (daily ? date.format(point.key) : hour(point.key));
   const value = (point: UsageBucket) =>
     metric === "tokens"
-      ? `${point.tokens.toLocaleString()} tokens`
+      ? `${formatTokens(point.tokens)} tokens`
       : point.unpriced > 0 && point.tokens === point.unpriced
         ? "Cost unknown"
-        : `${point.cost > 0 && point.cost < 0.005 ? "<$0.01" : "$" + point.cost.toFixed(2)}${point.unpriced ? " partial" : ""}`;
+        : formatCost(point.cost);
+  const unpriced = metric === "cost" && selected.unpriced > 0 && selected.cost > 0;
   const max = peak[metric];
   const step = Math.ceil(points.length / 4);
   const unit = 10 ** Math.floor(Math.log10(max || 1));
   const ceiling = Math.ceil(max / unit) * unit;
   const tick = (level: number) => {
     const n = level * ceiling;
-    if (metric === "tokens") return compact.format(n);
+    if (metric === "tokens") return axis.format(n);
     if (n > 0 && n < 0.01) return "<$0.01";
-    return "$" + (n > 0 && n < 1 ? n.toFixed(2) : compact.format(n));
+    return "$" + (n > 0 && n < 1 ? n.toFixed(2) : axis.format(n));
   };
   return (
     <section
       aria-label={title}
-      className="min-w-0 rounded-xl border border-border bg-card p-4 tabular-nums has-focus-visible:ring-2 has-focus-visible:ring-ring"
+      className={cn(
+        usageCardClassName,
+        "p-4 text-xs tabular-nums has-focus-visible:border-ring has-focus-visible:ring-3 has-focus-visible:ring-ring/25",
+      )}
     >
       <div className="grid gap-0.5">
         <h3 className="text-sm font-semibold">{title}</h3>
-        <p className="text-muted-foreground">
-          {index === undefined && max > 0 ? "Peak · " : ""}
-          {label(selected)} ·{" "}
-          <strong className="font-medium text-foreground">{value(selected)}</strong>
+        <p className="flex gap-2 whitespace-nowrap text-muted-foreground">
+          <span>
+            {index === undefined && max > 0 ? "Peak " : ""}
+            {label(selected)}
+          </span>
+          <span className="font-medium text-foreground">{value(selected)}</span>
+          {unpriced && <span>{formatTokens(selected.unpriced)} unpriced</span>}
         </p>
       </div>
-      <div className="relative mt-5 mb-6 ml-12 flex h-36 phone:h-24">
+      <div className={usageChartAreaClassName}>
         {(ceiling === 0 ? [0] : [0, 0.5, 1]).map((level) => (
           <div
             key={level}
             className="pointer-events-none absolute inset-x-0 border-t border-dashed border-border"
             style={{ bottom: `${level * 100}%` }}
           >
-            <span className="absolute right-full top-0 mr-2 -translate-y-1/2 text-xs text-muted-foreground">
+            <span className="absolute right-full top-0 mr-2 -translate-y-1/2 text-muted-foreground">
               {tick(level)}
             </span>
           </div>
@@ -121,26 +130,19 @@ function Chart({
             key={point.key}
             className={cn(
               "relative flex h-full min-w-0 flex-1 items-end justify-center",
-              index === i && "bg-muted/60",
+              index === i && "rounded-sm bg-muted/60",
             )}
           >
             <div
               className={cn(
-                "w-3/4 max-w-10 rounded-t-[3px]",
-                daily ? "bg-accent" : "bg-success",
-                point !== selected && "opacity-60",
+                "w-3/4 max-w-10 rounded-t-[3px] bg-accent transition-opacity",
+                index !== undefined && index !== i && "opacity-50",
                 point[metric] > 0 && "min-h-px",
               )}
               style={{ height: ceiling ? `${(point[metric] / ceiling) * 100}%` : 0 }}
             />
             {i % step === 0 && (
-              <span
-                className={cn(
-                  "absolute top-full mt-2 whitespace-nowrap text-xs text-muted-foreground",
-                  i === 0 && "left-0",
-                  i > 0 && i === points.length - 1 && "right-0",
-                )}
-              >
+              <span className="absolute top-full left-1/2 mt-2 -translate-x-1/2 whitespace-nowrap text-muted-foreground">
                 {label(point)}
               </span>
             )}
@@ -149,7 +151,7 @@ function Chart({
         <input
           type="range"
           aria-label={title}
-          aria-valuetext={`${label(selected)} · ${value(selected)}`}
+          aria-valuetext={`${label(selected)}, ${value(selected)}${unpriced ? `, without ${formatTokens(selected.unpriced)} tokens of unknown price` : ""}`}
           min={0}
           max={points.length - 1}
           value={points.indexOf(selected)}

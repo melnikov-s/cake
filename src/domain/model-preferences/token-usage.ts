@@ -31,11 +31,13 @@ const decodeRows = Schema.decodeUnknownEffect(Schema.Array(TokenUsageRow));
 interface Answer {
   readonly rows: readonly TokenUsageRow[];
   readonly missing: readonly MissingTokenUsage[];
+  readonly withoutMessages?: string;
 }
 interface Period {
   readonly since: number;
   readonly until: number;
 }
+const nothing: Answer = { rows: [], missing: [] };
 type Project = TokenUsageReport["projects"][number];
 const noProject: Project = { id: "none", name: "No project" };
 
@@ -168,7 +170,7 @@ const readRows = Effect.fn("TokenUsage.readRows")(function* (
       });
       if (!integration?.tokenUsage) {
         const active = own.some(({ createdAt, modifiedAt }) => (modifiedAt ?? createdAt) >= since);
-        if (!active) return { rows: [], missing: [] };
+        if (!active) return nothing;
         return missing(integration ? "It doesn’t report token usage." : "It isn’t turned on.");
       }
       const read = integration.tokenUsage.bind(integration);
@@ -188,7 +190,16 @@ const readRows = Effect.fn("TokenUsage.readRows")(function* (
           duration: readTimeout,
           orElse: () => Effect.fail("Reading its sessions took too long."),
         }),
-        Effect.match({ onSuccess: (rows) => ({ rows, missing: [] }), onFailure: missing }),
+        Effect.match({
+          onSuccess: (rows): Answer => ({
+            rows,
+            missing: [],
+            ...(rows.length > 0 && rows.every(({ messages }) => !messages)
+              ? { withoutMessages: integration.name }
+              : null),
+          }),
+          onFailure: missing,
+        }),
       );
     }),
     { concurrency: "unbounded" },
@@ -212,7 +223,7 @@ export const readTokenUsage = Effect.fn("TokenUsage.read")(
       for (const row of rows) {
         const { kind, project } = classifyRow(row);
         projects.set(project.id, project);
-        const { sessionId, model, tokens, costUsd } = row;
+        const { sessionId, model, tokens, costUsd, messages } = row;
         cells.push({
           sessionId,
           ...(row.at !== undefined && row.at >= period.since && row.at < period.until
@@ -223,6 +234,7 @@ export const readTokenUsage = Effect.fn("TokenUsage.read")(
           model,
           tokens,
           ...(costUsd === undefined ? null : { costUsd }),
+          ...(messages?.length ? { messages } : null),
         });
       }
     }
@@ -231,6 +243,7 @@ export const readTokenUsage = Effect.fn("TokenUsage.read")(
       projects: [...projects.values()],
       cells,
       missing: answers.flatMap(({ missing }) => missing),
+      withoutMessages: answers.flatMap(({ withoutMessages }) => withoutMessages ?? []),
     } satisfies TokenUsageReport;
   },
   Effect.mapError((error) => new TokenUsageError({ message: error.message })),

@@ -12,8 +12,10 @@ import { GaugeIcon, ClockIcon, ReloadIcon } from "./ui/icons";
 import { Link } from "./ui/link";
 import { LoadingSpinner } from "./ui/loading-state";
 import { cn } from "../lib/utils";
+import { AfterLoadingDelay, Skeleton } from "./ui/skeleton";
 import { ShortTime } from "./ui/short-time";
-import { TokenUsagePanel } from "./token-usage-panel";
+import { TokenUsageControls, TokenUsagePanel, TokenUsageScope } from "./token-usage-panel";
+import { usageCardClassName } from "./usage-section";
 
 const sections = [
   { id: "limits", label: "Limits", icon: <GaugeIcon /> },
@@ -27,6 +29,7 @@ export const UsagePage = observer(function UsagePage() {
     return () => store.close();
   }, [store]);
   const limits = store.view === "limits";
+  const updating = !limits && store.loading && store.tokenUsageStore.report !== undefined;
   return (
     <section
       aria-label="Plan usage"
@@ -61,16 +64,32 @@ export const UsagePage = observer(function UsagePage() {
           ))}
         </nav>
       </aside>
-      <div key={store.view} className="min-h-0 min-w-0 overflow-y-auto [scrollbar-gutter:stable]">
+      <div
+        key={store.view}
+        data-slot="usage-scroll"
+        className="min-h-0 min-w-0 overflow-y-auto [scrollbar-gutter:stable]"
+      >
         <div className="mx-auto max-w-4xl px-8 py-8 pb-16 max-[620px]:px-4 max-[620px]:py-4 phone:pb-safe-4">
-          <header className="mb-5 flex items-center justify-between gap-3">
-            <h2 className="text-xl font-semibold">{limits ? "Account limits" : "Token usage"}</h2>
+          <header className="mb-6 flex flex-wrap items-start gap-x-2 gap-y-3">
+            <div className="grid min-w-0 flex-1 basis-60 gap-0.5">
+              <h2 className="text-xl font-semibold tracking-tight">
+                {limits ? "Account limits" : "Token usage"}
+              </h2>
+              {!limits && <TokenUsageScope store={store.tokenUsageStore} />}
+            </div>
+            {!limits && (
+              <div className="order-last flex w-full items-center gap-2 min-[900px]:order-none min-[900px]:w-auto">
+                <TokenUsageControls store={store.tokenUsageStore} />
+              </div>
+            )}
             <IconButton
               tooltip="Refresh"
               disabled={store.loading}
+              // The spinner stays readable; a disabled button is dimmed.
+              className={cn("mt-0.5 -mr-1.5", updating && "disabled:opacity-100")}
               onClick={() => void store.refresh()}
             >
-              <ReloadIcon />
+              {updating ? <LoadingSpinner label="Updating" /> : <ReloadIcon />}
             </IconButton>
           </header>
           {limits ? (
@@ -112,9 +131,19 @@ const PlanLimits = observer(function PlanLimits({ store }: { store: PlanUsageSto
               </span>
             )}
           </div>
+          {!usage && (
+            <AfterLoadingDelay>
+              <LimitsSkeleton />
+            </AfterLoadingDelay>
+          )}
           {usage?.status === "read" && (
             <>
-              <ul className="grid grid-cols-1 divide-y divide-border/70 rounded-xl border border-border bg-card px-4">
+              <ul
+                className={cn(
+                  usageCardClassName,
+                  "grid grid-cols-1 divide-y divide-border/60 px-4",
+                )}
+              >
                 {usage.limits.map((limit, index) => (
                   <LimitRow key={index} limit={limit} />
                 ))}
@@ -130,8 +159,8 @@ const PlanLimits = observer(function PlanLimits({ store }: { store: PlanUsageSto
             </>
           )}
           {usage?.status === "unavailable" && (
-            <div className="grid gap-0.5 text-xs">
-              <p>Usage unavailable</p>
+            <div className={cn(usageCardClassName, "grid gap-0.5 px-4 py-3 text-xs")}>
+              <p className="font-medium">Usage unavailable</p>
               <p className="select-text break-words text-muted-foreground">{usage.reason}</p>
             </div>
           )}
@@ -140,13 +169,35 @@ const PlanLimits = observer(function PlanLimits({ store }: { store: PlanUsageSto
       {!entries.length &&
         !error &&
         (loading ? (
-          <LoadingSpinner label="Reading plan usage" />
+          <AfterLoadingDelay className="grid gap-2">
+            <LoadingSpinner label="Reading plan usage" />
+            <LimitsSkeleton />
+          </AfterLoadingDelay>
         ) : (
           <p className="text-xs text-muted-foreground">No plan limits to show.</p>
         ))}
     </div>
   );
 });
+
+function LimitsSkeleton() {
+  return (
+    <div className={cn(usageCardClassName, "grid divide-y divide-border/60 px-4")}>
+      {["w-1/4", "w-1/3"].map((width) => (
+        <div key={width} className="grid gap-2 py-3">
+          <div className="flex h-5 items-center justify-between">
+            <Skeleton className={width} />
+            <Skeleton className="w-16" />
+          </div>
+          <Skeleton className="h-2 rounded-full" />
+          <div className="flex h-5 items-center">
+            <Skeleton className="w-32" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function LimitRow({ limit: { name, scope, usedPercent, resetsAt } }: { limit: PlanLimit }) {
   return (
