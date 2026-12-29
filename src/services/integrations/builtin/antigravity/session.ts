@@ -20,6 +20,7 @@ import {
   QueueStopped,
   SessionQueue,
 } from "../../host-queue";
+import { resumeText } from "../../input-context";
 import type { AcpConfigOption, AcpInitializeResult, AcpProcess, AcpPromptResult } from "./acp";
 import {
   antigravitySelection,
@@ -57,8 +58,6 @@ const saveTimeout = 1_000;
 const frame = 50;
 const suggestAfter = 500;
 const statusKey = "antigravity";
-const resumeText =
-  "Cake restarted while you were working on the previous message. Continue from where you stopped. Don’t repeat work that is already done.";
 const changedInstructions = (text: string) =>
   `These are Cake's current instructions for this session. They replace any earlier ones from Cake.\n\n${text}`;
 

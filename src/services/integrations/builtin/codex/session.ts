@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Option, Schema } from "effect";
 import type {
   IntegrationInput,
@@ -11,10 +12,10 @@ import type {
 import { startCodex, type CodexServer } from "../../codex-server";
 import { queueUnsentNoticeId } from "../../../../contracts/conversations/conversation-notice";
 import { QueueStopped, SessionQueue } from "../../host-queue";
-import { frameIntegrationInput } from "../../input-context";
+import { frameIntegrationInput, resumeText, wrapCakeContext } from "../../input-context";
 import { completedReply } from "../../projection";
 import { Conversation, usageOf } from "./conversation";
-import { pending, receipts, replay, type Notes } from "./history";
+import { pending, receipts, replay, type Notes, type SavedTurn } from "./history";
 import { hydrateImage } from "./images";
 import { provider, sandbox, signedIn } from "./models";
 import { Call, Item, Notice, Thread, type Turn, Usage } from "./protocol";
@@ -29,7 +30,11 @@ class Active {
   readonly images: Promise<void>[] = [];
   stopping = false;
   compacted = false;
-  constructor(readonly compact = false) {}
+  constructor(
+    readonly compact = false,
+    /** The ID of Cake's request to go on after a restart, which is no message of the user's. */
+    readonly continuation?: string,
+  ) {}
 }
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const started = Schema.Struct({ turn: Schema.Struct({ id: Schema.NonEmptyString }) });
@@ -51,6 +56,8 @@ export class CodexSession implements IntegrationSession {
   #ref: string;
   #notes: Notes = { attempts: [] };
   #store: ReturnType<typeof receipts>;
+  /** The saved native turn of each message, as the thread was when this session opened. */
+  #saved: ReadonlyMap<string, SavedTurn> = new Map();
   #loading = true;
   startingSince: number | undefined;
 
@@ -97,7 +104,7 @@ export class CodexSession implements IntegrationSession {
     if (!this.#ref.startsWith(pending)) {
       this.#notes = await this.#store.read();
       const server = await this.#connect();
-      await replay(this.#env, server, this.#ref, this.#notes, this.#conversation);
+      this.#saved = await replay(this.#env, server, this.#ref, this.#notes, this.#conversation);
     }
     this.#loading = false;
     return this;
@@ -302,20 +309,10 @@ export class CodexSession implements IntegrationSession {
           expectedTurnId: active.id,
         });
       } else {
-        const { modelId, options } = this.#model ?? {};
-        const { turn } = await server.request("turn/start", started, {
-          ...params,
-          ...(modelId ? { model: modelId } : null),
-          ...(options?.effort ? { effort: options.effort } : null),
-        });
-        active.id = turn.id;
-        this.#notes = {
-          ...this.#notes,
-          attempts: this.#notes.attempts.map((a) => (a.id === id ? { ...a, native: turn.id } : a)),
-        };
+        await this.#startTurn(server, active, params);
       }
     } catch (error) {
-      if (this.#active !== active) return;
+      if (this.#active !== active || this.#queue.closed) return;
       if (steer) {
         active.inputs.splice(active.inputs.indexOf(id), 1);
         this.#request.emit({
@@ -327,6 +324,26 @@ export class CodexSession implements IntegrationSession {
         this.#publish();
       } else this.#end(active, "failed", message(error));
     }
+  }
+
+  async #startTurn(
+    server: CodexServer,
+    active: Active,
+    params: { threadId: string; clientUserMessageId: string; input: Json[] },
+  ) {
+    const { modelId, options } = this.#model ?? {};
+    const { turn } = await server.request("turn/start", started, {
+      ...params,
+      ...(modelId ? { model: modelId } : null),
+      ...(options?.effort ? { effort: options.effort } : null),
+    });
+    active.id = turn.id;
+    this.#notes = {
+      ...this.#notes,
+      attempts: this.#notes.attempts.map((a) =>
+        a.id === params.clientUserMessageId ? { ...a, native: turn.id } : a,
+      ),
+    };
   }
 
   #notice(method: string, params: Json) {
@@ -370,7 +387,11 @@ export class CodexSession implements IntegrationSession {
         );
         return;
       }
-      const id = item.type === "userMessage" ? (item.clientId ?? active.inputs[0]) : undefined;
+      const id =
+        item.type === "userMessage"
+          ? (item.clientId ?? active.continuation ?? active.inputs[0])
+          : undefined;
+      if (id && id === active.continuation) return;
       if (id) active.seen.add(id);
       this.#conversation.item(
         item,
@@ -396,7 +417,8 @@ export class CodexSession implements IntegrationSession {
   }
 
   #end(active: Active, outcome: Outcome, reason?: string) {
-    if (this.#active !== active) return;
+    // A turn that Cake ends by closing isn't settled, so that the next start goes on with it.
+    if (this.#active !== active || this.#queue.closed) return;
     this.#active = undefined;
     active.calls.abort();
     if (active.stopping) outcome = "aborted";
@@ -446,9 +468,19 @@ export class CodexSession implements IntegrationSession {
   async #interrupt() {
     const active = this.#active;
     const server = this.#server;
-    if (!active || !server) return;
+    if (!active) return;
     active.stopping = true;
     active.calls.abort();
+    this.#notes = {
+      ...this.#notes,
+      attempts: this.#notes.attempts.map((a) =>
+        active.inputs.includes(a.id) ? { ...a, stopped: true } : a,
+      ),
+    };
+    // If this fails, saving the end of the turn does too, and says so.
+    void this.#store.save(this.#notes).catch(() => undefined);
+    // One that is still starting ends as soon as it sees the stop.
+    if (!server) return;
     if (active.id) {
       try {
         await server.request(
@@ -478,11 +510,31 @@ export class CodexSession implements IntegrationSession {
       whole: true,
       isSaved: (id) => this.#consumed(id),
     });
+    // Someone can have sent a message before Cake got to recovering this session.
+    const busy = !!this.#active || this.#queue.sending;
+    const unfinished: string[] = [];
     for (const { turnId } of consumed) {
       const result = completedReply(this.#snapshot(), turnId);
-      if (result !== undefined)
-        this.#request.emit({ type: "settled", turnId, outcome: "complete", result });
+      const turn = this.#saved.get(turnId);
+      const stopped = paused || this.#notes.attempts.find((a) => a.id === turnId)?.stopped;
+      if (result !== undefined || turn?.status === "completed")
+        this.#request.emit({
+          type: "settled",
+          turnId,
+          outcome: "complete",
+          ...(result !== undefined ? { result } : null),
+        });
+      else if (turn?.status === "failed")
+        this.#request.emit({
+          type: "settled",
+          turnId,
+          outcome: "failed",
+          message: turn.error?.message ?? "Codex couldn’t finish this turn.",
+        });
+      else if (turn && stopped) this.#request.emit({ type: "settled", turnId, outcome: "aborted" });
+      else if (turn && !busy) unfinished.push(turnId);
       else {
+        // If the thread doesn't have the message, nobody can tell whether Codex got it.
         const reason =
           "Cake restarted before it could confirm that Codex finished. The message wasn’t sent again.";
         this.#conversation.put({
@@ -494,13 +546,44 @@ export class CodexSession implements IntegrationSession {
         this.#request.emit({
           type: "settled",
           turnId,
-          outcome: paused ? "aborted" : "failed",
+          outcome: stopped ? "aborted" : "failed",
           message: reason,
         });
       }
     }
+    if (unfinished.length) await this.#queue.hold(() => this.#goOn(unfinished));
     this.#publish();
     await this.#queue.advance();
+  }
+
+  /** Continues the turn that a restart interrupted, for the messages it was answering. */
+  async #goOn(turnIds: readonly string[]) {
+    const id = randomUUID();
+    const active = new Active(false, id);
+    active.inputs.push(...turnIds);
+    for (const turnId of turnIds) active.seen.add(turnId);
+    this.#active = active;
+    this.#publish();
+    try {
+      const server = await this.#prepare();
+      if (active.stopping) return this.#end(active, "aborted");
+      this.#notes = {
+        ...this.#notes,
+        attempts: [...this.#notes.attempts, { id, continues: turnIds }],
+      };
+      await this.#store.save(this.#notes);
+      if (this.#queue.closed || this.#active !== active || active.stopping) return;
+      await this.#startTurn(server, active, {
+        threadId: this.#ref,
+        clientUserMessageId: id,
+        input: [{ type: "text", text: wrapCakeContext(resumeText) }],
+      });
+      for (const turnId of turnIds)
+        this.#conversation.parts.delete(this.#saved.get(turnId)?.id + ":end");
+    } catch (error) {
+      // The reason would be reported as Codex's own, and a stop only cut the request off.
+      this.#end(active, "failed", active.stopping ? undefined : message(error));
+    }
   }
 
   async invoke(operation: string, args: readonly Json[]) {
@@ -517,7 +600,7 @@ export class CodexSession implements IntegrationSession {
     this.#active = active;
     try {
       const server = await this.#prepare();
-      if (this.#active !== active) throw new QueueStopped("Compaction stopped.");
+      if (this.#active !== active || active.stopping) throw new QueueStopped("Compaction stopped.");
       await server.request("thread/compact/start", Schema.Unknown, { threadId: this.#ref });
       if ((await active.ended.promise) !== "complete")
         throw new Error("Codex didn’t finish compacting.");

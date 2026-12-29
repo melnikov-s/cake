@@ -30,6 +30,9 @@ export function installFakeCodex(executable: string, state: FakeCodexState, prog
   };
   return {
     log: entries,
+    /** From its next start on. */
+    change: (next: Partial<FakeCodexState>) =>
+      writeFileSync(stateFile, JSON.stringify({ ...state, ...next })),
     requests: () => entries().filter(({ event }) => event === "request"),
     /** Its processes that still run, helpers included. */
     left: () => entries().filter(({ event, pid }) => event === "start" && running(pid)),

@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Deferred, Effect, Fiber, Option, Stream } from "effect";
 import { expect, vi } from "vitest";
 import type {
   IntegrationEvent,
@@ -12,7 +12,13 @@ import type {
 } from "../../../../src/integration-sdk";
 import codex from "../../../../src/services/integrations/builtin/codex/adapter";
 import { codexAccount, installFakeCodex } from "../../../helpers/fakeCodex";
-import { inBackend, openIntegrationSession, temporaryRoot } from "../../helpers/integrationSession";
+import { RuntimeRecoveryStorage } from "../../../../src/services/storage/RuntimeRecoveryStorage";
+import {
+  inBackend,
+  openIntegrationSession,
+  sessionId,
+  temporaryRoot,
+} from "../../helpers/integrationSession";
 
 const configuration = {
   integration: "cake.codex",
@@ -276,27 +282,203 @@ it("queues follow-ups, steers only the running turn, pauses on Stop and compacts
   );
 });
 
-it("doesn't repeat an uncertain send on crash or a running turn on restart, but delivers an unsent queued message", async () => {
+const turnStarts = (f: Awaited<ReturnType<typeof fixture>>) =>
+  f.fake.requests().filter((r) => r.method === "turn/start");
+const interruptedTitle = "This Codex turn was interrupted.";
+const typed = async (s: IntegrationSession) =>
+  (await s.snapshot()).parts?.flatMap((part) =>
+    part.kind === "text" && part.role === "user" ? [part.text] : [],
+  );
+
+it("continues an unfinished turn after a restart under its own ID, before the queue", async () => {
   await using f = await fixture();
   const s = await f.start();
-  await s.submit(prompt("a", "CRASH"));
-  await f.settled("a", "failed");
-  const running = prompt("b", "WAIT");
-  await s.submit(running);
-  const queued = prompt("c", "Later", "follow-up");
-  await s.submit(queued);
+  const running = prompt("a", "WAIT");
+  const queued = [prompt("b", "Next", "follow-up"), prompt("c", "Last", "follow-up")];
+  for (const input of [running, ...queued]) await s.submit(input);
   await s.close();
+  expect(f.events.filter((e) => e.type === "settled")).toEqual([]);
+
   const restarted = await f.start();
-  await restarted.recover?.([running, queued], false);
-  await f.settled("b", "failed");
+  await restarted.recover?.([running, ...queued], false);
   await f.settled("c");
-  await restarted.submit(prompt("a", "CRASH"));
-  expect(
-    f.fake
-      .requests()
-      .filter((r) => r.method === "turn/start")
-      .map((r) => r.params.clientUserMessageId),
-  ).toEqual(["a", "b", "c"]);
+  expect(f.events.filter((e) => e.type === "settled")).toEqual([
+    { type: "settled", turnId: "a", outcome: "complete", result: "Ready." },
+    { type: "settled", turnId: "b", outcome: "complete", result: "Ready." },
+    { type: "settled", turnId: "c", outcome: "complete", result: "Ready." },
+  ]);
+  const [first, continued, ...rest] = turnStarts(f).map((r) => r.params);
+  expect(first.clientUserMessageId).toBe("a");
+  expect(continued).toMatchObject({
+    threadId: "thread-1",
+    input: [{ text: expect.stringContaining("Continue from where you stopped") }],
+  });
+  expect(JSON.stringify(continued)).not.toContain("WAIT");
+  expect(rest.map((params) => params.clientUserMessageId)).toEqual(["b", "c"]);
+  // The request to go on is Cake's, now and when the thread is read again.
+  const live = await restarted.snapshot();
+  expect(await typed(restarted)).toEqual(["WAIT", "Next", "Last"]);
+  expect(JSON.stringify(live.parts)).not.toContain(interruptedTitle);
+  await restarted.close();
+  const again = await f.start();
+  expect((await again.snapshot()).parts).toEqual(live.parts);
+});
+
+it("continues for a message and its steering together, also when Cake restarts once more", async () => {
+  await using f = await fixture();
+  f.fake.change({ keepsWorking: true });
+  const s = await f.start();
+  const inputs = [prompt("a", "Work"), prompt("s", "Also this", "steer")];
+  for (const input of inputs) await s.submit(input);
+  await s.close();
+  const second = await f.start();
+  await second.recover?.(inputs, false);
+  expect(await second.snapshot()).toMatchObject({ streaming: true, activeTurnIds: ["a", "s"] });
+  const more = prompt("t", "And that", "steer");
+  await second.submit(more);
+  await second.close();
+  expect(f.events.filter((e) => e.type === "settled")).toEqual([]);
+
+  f.fake.change({});
+  const third = await f.start();
+  await third.recover?.([...inputs, more], false);
+  for (const id of ["a", "s", "t"]) await f.settled(id);
+  expect(turnStarts(f)).toHaveLength(3);
+  expect(await typed(third)).toEqual(["Work", "Also this", "And that"]);
+  // What finished in a continued turn is settled from the thread, without another one.
+  await third.close();
+  f.events.length = 0;
+  const fourth = await f.start();
+  await fourth.recover?.(inputs, false);
+  expect(f.events.filter((e) => e.type === "settled")).toEqual(
+    inputs.map(({ turnId }) => ({
+      type: "settled",
+      turnId,
+      outcome: "complete",
+      result: "Ready.",
+    })),
+  );
+  expect(turnStarts(f)).toHaveLength(3);
+});
+
+it("settles turns that ended before the restart as they ended", async () => {
+  await using f = await fixture();
+  const s = await f.start();
+  const inputs = [prompt("a", "Go"), prompt("b", "SILENT"), prompt("c", "BREAK")];
+  for (const input of inputs) {
+    await s.submit(input);
+    await f.settled(input.turnId, input.turnId === "c" ? "failed" : "complete");
+  }
+  await s.close();
+  f.events.length = 0;
+  const restarted = await f.start();
+  await restarted.recover?.(inputs, false);
+  expect(f.events.filter((e) => e.type === "settled")).toEqual([
+    { type: "settled", turnId: "a", outcome: "complete", result: "Ready." },
+    { type: "settled", turnId: "b", outcome: "complete" },
+    expect.objectContaining({ turnId: "c", outcome: "failed" }),
+  ]);
+  expect(turnStarts(f)).toHaveLength(3);
+});
+
+it("doesn't continue a turn that the user stopped or paused", async () => {
+  await using f = await fixture();
+  const s = await f.start();
+  const inputs = [prompt("a", "WAIT"), prompt("b", "Later", "follow-up")];
+  for (const input of inputs) await s.submit(input);
+  await s.close();
+  const paused = await f.start();
+  await paused.recover?.(inputs, true);
+  await f.settled("a", "aborted");
+  expect(await paused.receipt?.("b")).toBe("pending");
+  expect(await paused.snapshot()).toMatchObject({ streaming: false, queuePaused: true });
+  await paused.close();
+
+  // Cake closes before Codex answers the Stop, so the journal doesn't know about it.
+  f.fake.change({ silentOn: "turn/interrupt" });
+  const stopped = await f.start();
+  const last = prompt("c", "WAIT");
+  await stopped.submit(last);
+  void stopped.stop?.();
+  await expect
+    .poll(() => f.fake.requests().filter((r) => r.method === "turn/interrupt"))
+    .toHaveLength(1);
+  await stopped.close();
+  const restarted = await f.start();
+  await restarted.recover?.([last], false);
+  await f.settled("c", "aborted");
+  expect(turnStarts(f)).toHaveLength(2);
+});
+
+it.each(["thread/resume", "turn/start"])(
+  "stops a continuation that still waits for %s",
+  async (silentOn) => {
+    await using f = await fixture();
+    const s = await f.start();
+    const inputs = [prompt("a", "WAIT"), prompt("b", "Later", "follow-up")];
+    for (const input of inputs) await s.submit(input);
+    await s.close();
+    f.fake.change({ silentOn });
+    const before = f.fake.requests().filter((r) => r.method === silentOn).length;
+    const restarted = await f.start();
+    const recovering = restarted.recover?.(inputs, false);
+    await expect
+      .poll(() => f.fake.requests().filter((r) => r.method === silentOn))
+      .toHaveLength(before + 1);
+    f.fake.change({});
+    await restarted.stop?.();
+    await recovering;
+    expect(f.events.filter((e) => e.type === "settled")).toEqual([
+      { type: "settled", turnId: "a", outcome: "aborted" },
+    ]);
+    expect(await restarted.receipt?.("b")).toBe("pending");
+    expect(await restarted.snapshot()).toMatchObject({ streaming: false, queuePaused: true });
+    await restarted.queue?.pause?.(false);
+    await f.settled("b");
+  },
+);
+
+it("fails the turn and keeps the queue if the thread can't be resumed", async () => {
+  await using f = await fixture();
+  const s = await f.start();
+  const inputs = [prompt("a", "WAIT"), prompt("b", "Later", "follow-up")];
+  for (const input of inputs) await s.submit(input);
+  await s.close();
+  f.fake.change({ refuses: "thread/resume" });
+  const restarted = await f.start();
+  await restarted.recover?.(inputs, false);
+  await f.settled("a", "failed");
+  expect(f.events).toContainEqual(
+    expect.objectContaining({ turnId: "a", message: "Codex refused thread/resume." }),
+  );
+  expect((await restarted.snapshot()).parts).toContainEqual(
+    expect.objectContaining({
+      title: "Codex couldn’t finish",
+      detail: "Codex refused thread/resume.",
+    }),
+  );
+  expect(await restarted.receipt?.("b")).toBe("pending");
+  expect((await restarted.snapshot()).queuePaused).toBe(true);
+  expect(turnStarts(f)).toHaveLength(1);
+  await restarted.close();
+  f.fake.change({ refuses: "thread/turns/list" });
+  await expect(f.start()).rejects.toThrow("Codex refused thread/turns/list.");
+});
+
+it("neither repeats nor continues a message that the thread doesn't have", async () => {
+  await using f = await fixture();
+  const s = await f.start();
+  const lost = prompt("a", "CRASH");
+  await s.submit(lost);
+  await f.settled("a", "failed");
+  await s.close();
+  f.events.length = 0;
+  const restarted = await f.start();
+  await restarted.recover?.([lost, prompt("b", "Later", "follow-up")], false);
+  await f.settled("a", "failed");
+  await f.settled("b");
+  await restarted.submit(lost);
+  expect(turnStarts(f).map((r) => r.params.clientUserMessageId)).toEqual(["a", "b"]);
   expect((await restarted.snapshot()).parts).toContainEqual(
     expect.objectContaining({
       kind: "notice",
@@ -304,6 +486,49 @@ it("doesn't repeat an uncertain send on crash or a running turn on restart, but 
     }),
   );
 });
+
+it.live("a restarted Cake backend settles the accepted turn from its restart journal", () =>
+  Effect.gen(function* () {
+    const root = yield* temporaryRoot;
+    const { plugin, fake } = setup(root);
+    const turnId = yield* inBackend(
+      Effect.gen(function* () {
+        const session = yield* open;
+        yield* session.send("WAIT");
+        const { inputs = [] } = (yield* (yield* RuntimeRecoveryStorage).get(sessionId)) ?? {};
+        return inputs[0]?.turnId;
+      }),
+      root,
+      plugin,
+    );
+    expect(turnId).toBeDefined();
+    yield* inBackend(
+      Effect.gen(function* () {
+        const session = yield* open;
+        const listening = yield* Deferred.make<void>();
+        const settled = yield* session.handle.lifecycle.pipe(
+          Stream.tap(() => Deferred.succeed(listening, undefined)),
+          Stream.filter((event) => event._tag === "TurnSettled"),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(listening);
+        yield* session.replay;
+        expect(yield* Fiber.join(settled)).toMatchObject({ turnId, outcome: "complete" });
+        const journal = yield* RuntimeRecoveryStorage;
+        yield* Effect.promise(() =>
+          expect
+            .poll(async () => (await Effect.runPromise(journal.get(sessionId)))?.inputs)
+            .toEqual([]),
+        );
+      }),
+      root,
+      plugin,
+    );
+    expect(fake.requests().filter((r) => r.method === "turn/start")).toHaveLength(2);
+  }),
+);
 
 it("lists the account's models, efforts and sandbox; refuses invalid choices or unavailable programs", async () => {
   await using f = await fixture();

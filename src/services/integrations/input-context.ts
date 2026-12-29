@@ -29,6 +29,10 @@ export const isCakeContextBlock = (text: string): boolean =>
 export const isCrossSessionInput = ({ text }: Pick<IntegrationInput, "text">): boolean =>
   parseCrossSessionMessage(text) !== undefined;
 
+/** What an agent gets, as context, to go on with a turn that a restart interrupted. */
+export const resumeText =
+  "Cake restarted while you were working on the previous message. Continue from where you stopped. Don’t repeat work that is already done.";
+
 const ReadUnknown = Schema.Struct({ readUnknownBy: Schema.String });
 /** The agent that may have read this waiting message already, if nobody can tell. */
 export const readUnknownBy = ({ metadata }: Pick<IntegrationInput, "metadata">) =>

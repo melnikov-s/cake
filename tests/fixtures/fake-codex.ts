@@ -10,6 +10,10 @@ export interface FakeCodexState {
   readonly usage?: unknown;
   /** Never answers this method. */
   readonly silentOn?: string;
+  /** Answers this method with an error. */
+  readonly refuses?: string;
+  /** Leaves every turn running until it is interrupted. */
+  readonly keepsWorking?: boolean;
   /** Exits when this method arrives. */
   readonly crashesOn?: string;
   /** Is signed out from the second start on. */
@@ -46,6 +50,8 @@ interface Turn {
   items: object[];
 }
 const turns: Turn[] = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
+// Codex reports a turn that it was working on when it ended as interrupted.
+for (const turn of turns) if (turn.status === "inProgress") turn.status = "interrupted";
 const threadId = "thread-1";
 const save = () => writeFileSync(file, JSON.stringify(turns));
 const notice = (method: string, params: object) =>
@@ -55,7 +61,7 @@ function item(type: string, fields: object = {}, id = type) {
   turns.at(-1)?.items.push(entry);
   notice("item/completed", { item: entry });
 }
-function finish(text?: string) {
+function finish(text?: string, status = text ? "completed" : "interrupted") {
   const turn = turns.at(-1)!;
   if (text) {
     const id = turns.length + "-agentMessage";
@@ -63,7 +69,7 @@ function finish(text?: string) {
     notice("item/agentMessage/delta", { itemId: id, delta: "Partial reply" });
     item("agentMessage", { text, phase: "final_answer" });
   }
-  turn.status = text ? "completed" : "interrupted";
+  turn.status = status;
   save();
   notice("turn/completed", { turn: { ...turn, items: [] } });
 }
@@ -100,6 +106,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   record({ event: "request", method, params });
   if (method === state.crashesOn) process.exit(1);
   if (id === undefined || method === state.silentOn) return;
+  if (method === state.refuses) return send({ id, error: { code: -32000, message: "refused" } });
   // Codex sends notices and its own requests between its answers.
   if (!state.version) send({ id, method: "attestation/generate", params: {} });
   send({ method: "account/updated", params: { authMode: "chatgpt" } });
@@ -144,6 +151,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   } else if (method === "turn/steer") {
     send({ id, result: { turnId: turns.at(-1)?.id } });
     item("userMessage", { content: params.input, clientId: params.clientUserMessageId }, "steer");
+    if (state.keepsWorking) return save();
     finish("Steered.");
   } else if (method === "turn/start" || method === "thread/compact/start") {
     const turn: Turn = { id: "turn-" + (turns.length + 1), status: "inProgress", items: [] };
@@ -159,7 +167,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     if (text.endsWith("CRASH")) process.exit(1);
     item("userMessage", { content: params.input, clientId: params.clientUserMessageId });
     save();
-    if (text.endsWith("WAIT")) return;
+    if (text.endsWith("WAIT") || state.keepsWorking) return;
+    if (text.endsWith("SILENT")) return finish(undefined, "completed");
+    if (text.endsWith("BREAK")) return finish(undefined, "failed");
     if (text.endsWith("FILE_ID")) {
       item("imageGeneration", { status: "completed", fileId: "file-image", result: "" });
       finish("Stored.");

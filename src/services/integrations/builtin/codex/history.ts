@@ -6,7 +6,7 @@ import { startCodex, type CodexServer } from "../../codex-server";
 import { Conversation, usageOf } from "./conversation";
 import { hydrateImage } from "./images";
 import { signedIn } from "./models";
-import { Item, Page, Usage } from "./protocol";
+import { Item, Page, type Turn, Usage } from "./protocol";
 
 export const pending = "pending:";
 const Notes = Schema.Struct({
@@ -15,6 +15,10 @@ const Notes = Schema.Struct({
       id: Schema.String,
       native: Schema.optionalKey(Schema.String),
       markdown: Schema.optionalKey(Schema.Boolean),
+      /** The user ended its turn, so a restart doesn't go on with it. */
+      stopped: Schema.optionalKey(Schema.Boolean),
+      /** Cake's own request to go on with these messages after a restart. */
+      continues: Schema.optionalKey(Schema.Array(Schema.String)),
     }),
   ),
   usage: Schema.optionalKey(Usage),
@@ -50,6 +54,9 @@ export function receipts(directory: string | undefined, threadId: string) {
   };
 }
 
+export type SavedTurn = Pick<Turn, "id" | "status" | "error">;
+
+/** Shows the saved thread. Returns the last native turn that worked on each message in it. */
 export async function replay(
   env: NodeJS.ProcessEnv,
   server: CodexServer,
@@ -57,6 +64,8 @@ export async function replay(
   notes: Notes,
   conversation: Conversation,
 ) {
+  const turns = new Map<string, SavedTurn>();
+  const attempt = (id: string | undefined) => notes.attempts.find((a) => a.id === id);
   if (notes.usage) conversation.usage = usageOf(notes.usage);
   let cursor: string | null | undefined;
   do {
@@ -76,9 +85,17 @@ export async function replay(
         const id =
           item.type === "userMessage" ? (item.clientId ?? known[ids.length]?.id) : undefined;
         if (id) ids.push(id);
-        conversation.item(item, true, id, notes.attempts.find((a) => a.id === id)?.markdown);
+        const { continues, markdown } = attempt(id) ?? {};
+        if (continues) {
+          for (const input of continues) conversation.parts.delete(turns.get(input)?.id + ":end");
+          continue;
+        }
+        conversation.item(item, true, id, markdown);
       }
-      conversation.finish(ids, turn.status === "completed");
+      const inputs = ids.flatMap((id) => attempt(id)?.continues ?? [id]);
+      conversation.finish(inputs, turn.status === "completed");
+      const { items: _items, ...saved } = turn;
+      for (const id of inputs) turns.set(id, saved);
       if (turn.status !== "completed")
         conversation.put({
           kind: "notice",
@@ -93,6 +110,7 @@ export async function replay(
     }
     cursor = page.nextCursor;
   } while (cursor);
+  return turns;
 }
 
 export function history(env: NodeJS.ProcessEnv, dir: () => string | undefined): IntegrationHistory {

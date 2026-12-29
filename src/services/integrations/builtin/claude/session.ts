@@ -32,6 +32,7 @@ import {
   returnedNotice,
   SessionQueue,
 } from "../../host-queue";
+import { resumeText } from "../../input-context";
 import { BackgroundJobs, calledCommand, leftRunning, type BackgroundTask } from "./background";
 import {
   claudeSelection,
@@ -113,8 +114,6 @@ const agentTasks = new Set(["local_agent", "remote_agent", "local_workflow"]);
 const frame = 50;
 const suggestAfter = 500;
 const statusKey = "claude";
-const resumeText =
-  "Cake restarted while you were working on the previous message. Continue from where you stopped. Don’t repeat work that is already done.";
 
 /**
  * Claude Code keeps the system prompt a conversation started with, so that a resumed one stays
