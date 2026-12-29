@@ -4407,6 +4407,8 @@ it.each(["merges", "fails", "is stopped by the user", "is cut off by a restart"]
           { fails: "The agent failed", "is stopped by the user": "Stopped" }[end],
         );
         if (end !== "fails") return;
+        // The session can close before the stop is told.
+        yield* cake.until(() => Effect.map(cake.notices, ({ length }) => length > 0));
         const [notice] = yield* cake.notices;
         expect(notice?.autoMergeOutcome).toMatchObject({
           agentSessionId: "agent",
