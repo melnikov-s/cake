@@ -6,7 +6,7 @@ import { expect, test, type ElectronApplication, type Page } from "@playwright/t
 import { formatCpu, formatMemory } from "../../src/contracts/application/process-use";
 import { formatDiskBytes } from "../../src/contracts/application/disk-writes";
 import { networkBytes } from "../../src/contracts/application/network-use";
-import type { ResourceUse } from "../../src/contracts/application/resource-use";
+import type { ResourceLimits, ResourceUse } from "../../src/contracts/application/resource-use";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { growWindowState, writeLargeFamilies } from "../fixtures/large-profile";
 import { overBudget, writesBetween, type DiskWriteBudget } from "../helpers/disk-write-budget";
@@ -21,7 +21,10 @@ import { showSessions } from "./fixtures/workspace-navigation";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
-async function launch(profile: Awaited<ReturnType<typeof seedChurnProfile>>) {
+async function launch(
+  profile: Awaited<ReturnType<typeof seedChurnProfile>>,
+  limits: Partial<ResourceLimits> = {},
+) {
   const application = await electron.launch({
     args: [repositoryRoot],
     cwd: repositoryRoot,
@@ -31,6 +34,7 @@ async function launch(profile: Awaited<ReturnType<typeof seedChurnProfile>>) {
       CAKE_ELECTRON_SMOKE: "1",
       CAKE_ELECTRON_USER_DATA: profile.userData,
       CAKE_HOME: profile.cakeHome,
+      CAKE_SMOKE_RESOURCE_LIMITS: JSON.stringify(limits),
       PI_CODING_AGENT_DIR: profile.piHome,
       PI_CODING_AGENT_SESSION_DIR: "",
     },
@@ -181,6 +185,7 @@ test("yesterday's excessive writing is reported once, in the log, a notice and S
   let application: ElectronApplication | undefined;
   try {
     const profile = await seedChurnProfile(directory, 2);
+    const checkSeconds = 10;
     // The real incident as saved history: nothing near this much is written by the test.
     const hour = 60 * 60_000;
     const thisHour = Math.floor(Date.now() / hour) * hour;
@@ -202,7 +207,7 @@ test("yesterday's excessive writing is reported once, in the log, a notice and S
         .split("\n")
         .filter((line) => line.includes("Excessive resource use"));
 
-    const first = await launch(profile);
+    const first = await launch(profile, { checkSeconds });
     application = first.application;
     const toast = first.page.getByText("Cake is writing a lot to disk", { exact: true });
     await expect(toast).toBeVisible({ timeout: 60_000 });
@@ -218,9 +223,9 @@ test("yesterday's excessive writing is reported once, in the log, a notice and S
     await application.close();
 
     // Restarting while it is still excessive must not repeat the notice.
-    const second = await launch(profile);
+    const second = await launch(profile, { checkSeconds });
     application = second.application;
-    await delay(40_000);
+    await delay(2 * checkSeconds * 1_000);
     await expect(
       second.page.getByText("Cake is writing a lot to disk", { exact: true }),
     ).toHaveCount(0);

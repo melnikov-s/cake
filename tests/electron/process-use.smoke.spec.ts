@@ -20,8 +20,13 @@ import { callRpcHarness, openRpcHarness } from "./rpc-harness";
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 const run = promisify(execFile);
 const MB = 1_024 * 1_024;
+const checkSeconds = 10;
 /** Low enough for a test to pass, still well above what this small profile needs. */
-const limits = { memory: { bytes: 1_000 * MB, minutes: 1 }, cpu: { idlePercent: 25, minutes: 1 } };
+const limits = {
+  memory: { bytes: 1_000 * MB, minutes: 0.15 },
+  cpu: { idlePercent: 25, minutes: 0.15 },
+  checkSeconds,
+};
 
 /** Works half of the time and keeps `megabytes`, for whoever runs it. */
 const heavyWork = (megabytes: number) => `
@@ -148,8 +153,8 @@ test("only Cake's own load counts, and a recorded problem names its cause", asyn
       document.head.append(element);
     }, heavyWork(300));
 
-    // Two periodic checks with nothing but hosted load.
-    await delay(140_000);
+    // Three periodic checks with nothing but hosted load.
+    await delay(3.5 * checkSeconds * 1_000);
     const hosted = await resourceUse(harness);
     const hostedPage = await app.evaluate(({ app: electronApp, webContents }) => {
       const pid = webContents
@@ -168,7 +173,7 @@ test("only Cake's own load counts, and a recorded problem names its cause", asyn
     measurements.hostedMegabytes = hostedMegabytes;
     expect(hostedMegabytes.page).toBeGreaterThan(400);
     expect(hostedMegabytes.child).toBeGreaterThan(700);
-    expect(hostedMegabytes.pageCpuSeconds).toBeGreaterThan(20);
+    expect(hostedMegabytes.pageCpuSeconds).toBeGreaterThan(5);
     expect(hosted.incidents).toEqual([]);
     expect(hosted.memory!.warning).toBeNull();
     expect(hosted.cpu!.warning).toBeNull();
@@ -218,8 +223,8 @@ test("only Cake's own load counts, and a recorded problem names its cause", asyn
     await writeFile(testInfo.outputPath("records.json"), JSON.stringify(records, null, 2));
     expect(own.incidents.map(({ resource }) => resource).sort()).toEqual(["cpu", "memory"]);
 
-    // Another periodic check repeats neither the alerts nor the records.
-    await delay(65_000);
+    // More periodic checks repeat neither the alerts nor the records.
+    await delay(2.5 * checkSeconds * 1_000);
     expect((await resourceUse(harness)).incidents).toHaveLength(2);
     expect(await app.evaluate(() => Reflect.get(globalThis, "shownNotifications"))).toEqual([
       "Cake is using a lot of memory",

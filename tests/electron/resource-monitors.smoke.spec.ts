@@ -12,11 +12,13 @@ import { projectName, seedChurnProfile } from "./fixtures/session-churn";
 import { callRpcHarness, openRpcHarness } from "./rpc-harness";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
+const checkSeconds = 10;
 /** The shipped limits for freezes; the others are what a test can wait for. */
 const limits = {
   freezes: { seconds: 5 },
   helpers: { minutes: 1 },
   network: { backgroundBytesPerDay: 40_000_000, totalBytesPerDay: 1e12 },
+  checkSeconds,
 };
 /** Parts of the planted addresses, paths and names that nothing may write down. */
 const privateText = /private-path|secret-value|private\/notes|userCode/;
@@ -131,7 +133,7 @@ test("planted freezes, traffic and a leftover helper are recorded; ordinary use 
     const { page } = first;
     const mainPid = await app.evaluate(() => process.pid);
     let harness = await openRpcHarness(app, "resource-monitors");
-    await delay(35_000);
+    await delay(checkSeconds * 1_000);
 
     // Ordinary use, short stalls below the limit, and a computer that sleeps for 20 seconds.
     await app.evaluate(() => {
@@ -145,7 +147,7 @@ test("planted freezes, traffic and a leftover helper are recorded; ordinary use 
     process.kill(mainPid, "SIGSTOP");
     await delay(20_000);
     process.kill(mainPid, "SIGCONT");
-    await delay(65_000);
+    await delay(1.5 * checkSeconds * 1_000);
     const benign = await resourceUse(harness);
     measurements.benign = benign;
     expect(benign.freezes).toMatchObject({ watchingMain: true, recent: [], warning: null });
@@ -222,7 +224,7 @@ test("planted freezes, traffic and a leftover helper are recorded; ordinary use 
       const { spawn: start } = process.getBuiltinModule("node:child_process");
       return start("/bin/sleep", ["900"], { stdio: "ignore", detached: true }).pid!;
     });
-    await delay(62_000);
+    await delay(1.5 * checkSeconds * 1_000);
     const planted = await resourceUse(harness);
     measurements.planted = planted;
     const freezes = planted.freezes.recent.toReversed();

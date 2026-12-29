@@ -61,6 +61,8 @@ export interface ResourceLimits {
   readonly network: NetworkReading["limits"];
   readonly helpers: HelperReading["limits"];
   readonly freezes: FreezeReading["limits"];
+  /** Between two checks, 60 unless replaced. */
+  readonly checkSeconds: number;
 }
 
 /** One wording for the Settings page, its search and the `cake` tool. */

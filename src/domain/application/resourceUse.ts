@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { Effect, Schedule, Schema, SubscriptionRef } from "effect";
+import { Duration, Effect, Schedule, Schema, SubscriptionRef } from "effect";
 import {
   ResourceIncidentError,
   type ResourceIncidentReport,
@@ -188,6 +188,7 @@ export interface ResourceMonitorOptions {
   readonly logFile: string;
   /** Profiling takes seconds of real time; tests of everything else replace it. */
   readonly inspectMain?: typeof inspectMainProcess;
+  readonly checkSeconds?: number;
 }
 
 /**
@@ -256,10 +257,10 @@ export const checkResourceUse = Effect.fn("ResourceUse.check")(function* (
 });
 
 /** The delay lets a window connect first, so that it can show the notice. */
-export const runResourceMonitor = (options: ResourceMonitorOptions) =>
+export const runResourceMonitor = ({ checkSeconds = 60, ...options }: ResourceMonitorOptions) =>
   checkResourceUse(options).pipe(
-    Effect.repeat(Schedule.spaced("1 minute")),
-    Effect.delay("30 seconds"),
+    Effect.repeat(Schedule.spaced(Duration.seconds(checkSeconds))),
+    Effect.delay(Duration.seconds(checkSeconds / 2)),
   );
 
 export const resourceLogFile = (logs: string) =>

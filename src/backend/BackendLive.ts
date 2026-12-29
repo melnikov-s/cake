@@ -239,6 +239,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
         stateDirectory: paths.state,
         host: hostProcesses,
         ...(limits?.freezes ? { limits: limits.freezes } : null),
+        ...(limits?.checkSeconds ? { startAfter: limits.checkSeconds * 500 } : null),
       }),
       makeResourceIncidentsLive(paths.state),
     ).pipe(Layer.provide(makeProcessMeterLive(hostProcesses))),
@@ -606,6 +607,9 @@ export const makeBackendLive = <HostServices, HostError>(
       runResourceMonitor({
         host: options.hostProcesses ?? noHostProcesses,
         logFile: resourceLogFile(paths.logs),
+        ...(options.resourceLimits?.checkSeconds
+          ? { checkSeconds: options.resourceLimits.checkSeconds }
+          : null),
       }).pipe(Effect.forkScoped),
     ),
     Layer.effectDiscard(modelCatalogChanges.runCatalogWorker().pipe(Effect.forkScoped)),
