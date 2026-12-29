@@ -2,7 +2,7 @@
 
 Use Excalidraw's native scene JSON as the artifact state, not a Cake drawing
 protocol. The editor seed is only a starting value. Always inspect the latest
-`artifacts.state.read` before an edit; manual edits and selection are live state.
+`artifacts.state.read` before an edit; manual edits are live state.
 Ordinary creation and editing are fully documented in SKILL.md: use the skill
 widget template and skeleton initialState for a new drawing, or its live-state
 recipes to rename labels and append native shapes/text. Do not read this reference
@@ -19,7 +19,7 @@ advanced scene/editor work.
   elements: [...],        // native editable objects, including deletion tombstones
   appState: { viewBackgroundColor: "#ffffff", gridSize: 20, gridModeEnabled: false, ... },
   files: { ... },         // native file IDs -> binary-file records with dataURL
-  selection: { "node-id": true } // template's saved selectedElementIds context
+  savedVersion: 12        // storage version the editor wrote; never set it yourself
 }
 ```
 
@@ -102,7 +102,7 @@ existing drawing through a skeleton converter to make one small edit.
 ## Surgical edits
 
 1. Read current state and its storage version. Identify target IDs by label,
-   selection, frame membership, or explicit user reference. Ask when ambiguous.
+   frame membership, or explicit user reference. Ask when ambiguous.
 2. Map IDs to their current array positions only after this read. A JSON-pointer
    index is a location in this exact snapshot, never a persistent identity.
 3. Modify the smallest region. Preserve all unrelated objects verbatim, including
@@ -133,12 +133,15 @@ an arrow's global coordinates. Removing a node requires repairing reciprocal
 bindings and attached labels. Prefer native editor actions for complex movement,
 resizing, grouping, frame wrapping, and elbow-arrow routing.
 
-## Selection, frames, and flow diagrams
+## View, frames, and flow diagrams
 
-- `selection` maps selected element IDs to `true`. It is useful context, not an
-  instruction to modify everything selected. Group context is retained in
-  `appState.selectedGroupIds` and `editingGroupId`. Do not replace unrelated
-  selection or navigation state during an unconnected edit.
+- Scroll, zoom, selection, theme and tool belong to one open copy and are not
+  stored. Drawings from earlier editor versions may still contain `selection`,
+  `appState.selectedGroupIds` and `editingGroupId`; they are stale, and the next edit
+  in the editor removes them. A stored `scrollX`, `scrollY` and `zoom` stay as the
+  view in which the drawing opens. They never move an open copy.
+- `appState` shares `viewBackgroundColor`, `gridSize`, `gridStep`,
+  `gridModeEnabled` and `name` between open copies.
 - `groupIds` represents groups; it is not a replacement for `frameId`.
 - A native frame is an editable frame element with its own ID and name; children
   reference it via `frameId`. The skeleton converter also accepts a frame with
@@ -176,8 +179,9 @@ must be installed with user authorization in the widget package environment.
 
 ## Undo, clearing, and export
 
-The template applies accepted external updates with native
-`CaptureUpdateAction.IMMEDIATELY`, without remounting or clearing native history.
+The template applies external updates with native `CaptureUpdateAction.NEVER`,
+without remounting or clearing native history. Undo therefore takes back only what
+was done in that copy, never an agent's or another device's edit.
 User undo/redo produces ordinary live saves. Native undo is editor-local, not a
 second persistent artifact revision history; after reopening, saved state is
 restored but the old native undo stack is not.
@@ -197,21 +201,38 @@ fetches; font resources come from the template's `@cake/assets/…` import.
 
 ## Save behavior and review checklist
 
-The template waits for SDK hydration, normalizes external-update echoes, debounces
-changes, and runs one save at a time. It distinguishes its own acknowledgment
-from a newer external version. A newer external state cancels pending stale
-writes and is shown with a notice; a storage/network failure keeps the latest
-local snapshot for explicit retry. The native editor stays mounted through a
-transient disconnect, and the generic SDK `reload()` backs Reconnect drawing.
-Reloading an unchanged version preserves unsaved edits; loading a newer version
-follows the external-update path. The SDK save closure binds its rendered storage
-version and refreshes authoritative state on rejection before another save can be
-allowed. Do not remove those guards when adapting the template.
+The template waits for SDK hydration, debounces changes, and runs one save at a time.
+A copy remembers the stored drawing as it last took it in. When a newer version
+arrives, it compares both the stored and its own drawing with that ancestor and
+merges them per element and field:
 
-Check loading/error state, drag/text edits, repeated save acknowledgments, edits
-during a save, failed-save retry, disconnect/reconnect with an unchanged or newer
-version, external edits during a pending/in-flight save, cross-instance scene synchronization, selection, bound arrows/labels, frames, undo/redo, clear, fonts, and each export
-format. Saving is automatic and silent; Retry saving drawing appears only after
+- A change made on one side is kept, whether or not the element's native `version`
+  was raised. That is why agents need not raise it.
+- If both sides changed the same field, the local value wins, because it is saved
+  later. `boundElements` keeps the additions of both sides.
+- A deletion is the field `isDeleted`, so it survives a move of the same element.
+- An element being drawn, resized or typed into is updated in place; Excalidraw
+  holds on to that object.
+- An arrow between two shapes that were moved on different devices keeps one
+  device's route. Moving either shape again reroutes it.
+
+A save that loses the race for a storage version merges the winner and saves again,
+without a message. Any other failure keeps the edits on the canvas for Retry saving
+drawing. While a save is running, newer versions wait for its result.
+
+`savedVersion` equals the storage version if the editor wrote that version. Any
+other version came from an agent: then changed text is laid out, missing element
+fields and drawing order are filled in, and the result is saved. An editor's own
+layout is never redone, because devices measure text slightly differently and would
+keep correcting each other. Text is measured only after its font has loaded.
+
+The native editor stays mounted through a transient disconnect, and the SDK's
+`read()` backs Reconnect drawing. Do not remove these guards when adapting the template.
+
+Check loading/error state, drag/text edits, edits during a save, failed-save retry,
+disconnect/reconnect with an unchanged or newer version, external edits during a
+stroke and during a pending/in-flight save, two open copies with separate views,
+bound arrows/labels, frames, undo/redo, clear, fonts, and each export format. Saving is automatic and silent; Retry saving drawing appears only after
 a save failure. Confirm the latest edits with `artifacts.state.read` before closing
 if persistence is important: the 200 ms debounce and best-effort close flush cannot
 guarantee a reply after frame/application teardown.

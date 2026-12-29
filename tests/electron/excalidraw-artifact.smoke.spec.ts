@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
-import { expect, test, type ElectronApplication } from "@playwright/test";
+import { expect, test, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
 
 import { asked, seedPermanentChat } from "../helpers/permanentChat";
@@ -24,7 +24,12 @@ type SceneElement = {
 };
 type Scene = { elements: SceneElement[]; [key: string]: unknown };
 type State = { version: number; value: Scene };
-type Capture = { pngBase64: string; diagnostics: string[]; persistedAfterCapture: boolean };
+type Capture = {
+  pngBase64: string;
+  diagnostics: string[];
+  persistedAfterCapture: boolean;
+  exactRef: string;
+};
 
 const initialScene = {
   type: "excalidraw",
@@ -81,8 +86,8 @@ const initialScene = {
   selection: {},
 };
 
-test("installed Excalidraw edits shared live state and reopens retained output without its package", async () => {
-  test.setTimeout(240_000);
+/** An isolated Cake with a chat that shows the drawing, and the real library installed on request. */
+async function startCake() {
   // esbuild traverses package ancestors; don't put this npm environment beneath
   // a shared OS temp directory that may contain hundreds of thousands of entries.
   const fixtureRoot = join(repositoryRoot, ".visual-captures", "widget-fixtures");
@@ -103,8 +108,13 @@ test("installed Excalidraw edits shared live state and reopens retained output w
   await seedPermanentChat(cakeHome, [
     asked(`cake://artifact/${artifactId}\n\n![Live drawing](cake://artifact/${artifactId})`, 1),
   ]);
-  const launch = () =>
-    electron.launch({
+  let application: ElectronApplication | undefined;
+  const running = () => {
+    if (!application) throw new Error("Application is unavailable");
+    return application;
+  };
+  const open = async () => {
+    application = await electron.launch({
       args: [repositoryRoot],
       cwd: repositoryRoot,
       env: {
@@ -116,13 +126,16 @@ test("installed Excalidraw edits shared live state and reopens retained output w
         PI_CODING_AGENT_SESSION_DIR: "",
       },
     });
-  let application: ElectronApplication | undefined;
+    const page = await application.firstWindow();
+    await expect(page.getByRole("button", { name: "Cake Chat", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Cake Chat", exact: true }).click();
+    return page;
+  };
   const invoke = async <Result>(
     command: string,
     input: Record<string, unknown>,
   ): Promise<Result> => {
-    if (!application) throw new Error("Application is unavailable");
-    const result = await application.evaluate(
+    const result = await running().evaluate(
       async (_electron, request) => {
         const operation = Reflect.get(globalThis, "cakeSmokeInvokeArtifact") as (
           value: typeof request,
@@ -133,56 +146,21 @@ test("installed Excalidraw edits shared live state and reopens retained output w
     );
     return result.details.result;
   };
-  try {
-    application = await launch();
-    let page = await application.firstWindow();
-    await expect(page.getByRole("button", { name: "Cake Chat", exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Cake Chat", exact: true }).click();
-    const packages = (operation: "list" | "install" | "remove", value?: string) =>
-      application!.evaluate(
-        async (_electron, input) => {
-          const manage = Reflect.get(globalThis, "cakeSmokeWidgetPackage") as (
-            request: typeof input,
-          ) => Promise<{ directory: string; packages: { name: string; version: string }[] }>;
-          return manage(input);
-        },
-        { operation, value },
-      );
-    expect((await packages("list")).packages).toEqual([]);
-    const installed = await packages("install", "@excalidraw/excalidraw@0.18.1");
-    expect(installed.packages).toContainEqual({
-      name: "@excalidraw/excalidraw",
-      version: "0.18.1",
-    });
-    expect(installed.directory.startsWith(cakeHome)).toBe(true);
-    const template = await readFile(
-      join(repositoryRoot, ".agents/skills/excalidraw-artifacts/assets/editor.tsx"),
-      "utf8",
+  const packages = (operation: "list" | "install" | "remove", value?: string) =>
+    running().evaluate(
+      async (_electron, input) => {
+        const manage = Reflect.get(globalThis, "cakeSmokeWidgetPackage") as (
+          request: typeof input,
+        ) => Promise<{ directory: string; packages: { name: string; version: string }[] }>;
+        return manage(input);
+      },
+      { operation, value },
     );
-    // Real native converter output (including own undefined defaults), not staged
-    // JSON storage: both review and the first chat mount must initialize themselves.
-    const source = template
-      // Fail only the external save boundary; exercise the real editor recovery path.
-      .replace(
-        "const saved = await saveRef.current(flight.scene);",
-        `if (Reflect.get(globalThis, "__cakeFailNextSave")) {
-          Reflect.set(globalThis, "__cakeFailNextSave", false);
-          throw new Error("Fixture autosave failure");
-        }
-        const saved = await saveRef.current(flight.scene);`,
-      )
-      .replace(
-        "  const [jsonInitialScene]",
-        `  initialScene.elements = library.convertToExcalidrawElements(${JSON.stringify(initialScene.elements)}, { regenerateIds: false });
-  if (!initialScene.elements.some(element => Object.hasOwn(element, "customData") && element.customData === undefined)) throw new Error("Fixture must exercise native own undefined defaults");
-  const [jsonInitialScene]`,
-      )
-      .replace(
-        "  const [api, setApi]",
-        `  useEffect(() => { if (hydrated && version === 0) void save(value); }, [hydrated, version]);
-  const [api, setApi]`,
-      );
-    const capture = await application.evaluate(
+  const publish = (
+    source: string,
+    options: { expectedRevision?: number; artifactState?: unknown } = {},
+  ) =>
+    running().evaluate(
       async (_electron, input) => {
         const operation = Reflect.get(globalThis, "cakeSmokeCaptureInlineWidget") as (
           value: typeof input,
@@ -194,12 +172,98 @@ test("installed Excalidraw edits shared live state and reopens retained output w
         workingDirectory: project,
         artifactId,
         source,
-        capability: "artifact",
+        capability: "artifact" as const,
+        ...options,
       },
     );
+  return {
+    cakeHome,
+    running,
+    open,
+    invoke,
+    packages,
+    publish,
+    close: async () => {
+      await application?.close();
+      application = undefined;
+    },
+    remove: async () => {
+      await application?.close();
+      await promisify(execFile)("chmod", ["-R", "u+w", root]);
+      await rm(root, { recursive: true, force: true });
+    },
+  };
+}
+
+const readTemplate = () =>
+  readFile(join(repositoryRoot, ".agents/skills/excalidraw-artifacts/assets/editor.tsx"), "utf8");
+
+/** Adds a test hook to the real editor source and fails if the source no longer has that place. */
+function inject(source: string, place: string, replacement: string) {
+  expect(source.split(place)).toHaveLength(2);
+  return source.replace(place, () => replacement);
+}
+
+/** The page's chat copy of the drawing. */
+const chatCopy = (page: Page) =>
+  page
+    .locator(`[data-slot="artifact-disclosure"] [data-artifact-id="${artifactId}"] iframe`)
+    .first();
+
+async function openPaneCopy(page: Page) {
+  await page.getByRole("button", { name: /^\d+ artifacts$/ }).click();
+  await page
+    .getByRole("dialog", { name: "Artifacts", exact: true })
+    .getByRole("button", { name: /Captured widget fixture/ })
+    .click();
+  return page
+    .getByRole("complementary", { name: "Captured widget fixture", exact: true })
+    .locator("iframe")
+    .first();
+}
+
+test("installed Excalidraw edits shared live state and reopens retained output without its package", async () => {
+  test.setTimeout(240_000);
+  const cake = await startCake();
+  const { invoke, packages } = cake;
+  try {
+    let page = await cake.open();
+    expect((await packages("list")).packages).toEqual([]);
+    const installed = await packages("install", "@excalidraw/excalidraw@0.18.1");
+    expect(installed.packages).toContainEqual({
+      name: "@excalidraw/excalidraw",
+      version: "0.18.1",
+    });
+    expect(installed.directory.startsWith(cake.cakeHome)).toBe(true);
+    // Real native converter output (including own undefined defaults), not staged
+    // JSON storage: both review and the first chat mount must initialize themselves.
+    let source = inject(
+      await readTemplate(),
+      "const saved = await replace(scene, current.version);",
+      // Fail only the external save boundary; exercise the real editor recovery path.
+      `if (Reflect.get(globalThis, "__cakeFailNextSave")) {
+          Reflect.set(globalThis, "__cakeFailNextSave", false);
+          throw new Error("Fixture autosave failure");
+        }
+        const saved = await replace(scene, current.version);`,
+    );
+    source = inject(
+      source,
+      "  const [jsonInitialScene]",
+      `  initialScene.elements = library.convertToExcalidrawElements(${JSON.stringify(initialScene.elements)}, { regenerateIds: false });
+  if (!initialScene.elements.some(element => Object.hasOwn(element, "customData") && element.customData === undefined)) throw new Error("Fixture must exercise native own undefined defaults");
+  const [jsonInitialScene]`,
+    );
+    source = inject(
+      source,
+      "  const [saveError, setSaveError]",
+      `  useEffect(() => { if (hydrated && version === 0) void replace(value, 0); }, [hydrated, version]);
+  const [saveError, setSaveError]`,
+    );
+    const capture = await cake.publish(source);
     expect(capture.persistedAfterCapture).toBe(true);
     expect(capture.diagnostics).toContain("host=hidden-offscreen");
-    const paintedPixels = await application.evaluate(({ nativeImage }, base64) => {
+    const paintedPixels = await cake.running().evaluate(({ nativeImage }, base64) => {
       const bitmap = nativeImage.createFromBuffer(Buffer.from(base64, "base64")).toBitmap();
       let blue = 0;
       for (let index = 0; index < bitmap.length; index += 4)
@@ -225,11 +289,7 @@ test("installed Excalidraw edits shared live state and reopens retained output w
     });
 
     const openArtifact = async () => {
-      await page.getByRole("button", { name: /^\d+ artifacts$/ }).click();
-      await page
-        .getByRole("dialog", { name: "Artifacts", exact: true })
-        .getByRole("button", { name: /Captured widget fixture/ })
-        .click();
+      await openPaneCopy(page);
       await page
         .getByRole("complementary", { name: "Captured widget fixture", exact: true })
         .getByRole("button", { name: "View Captured widget fixture fullscreen" })
@@ -239,9 +299,7 @@ test("installed Excalidraw edits shared live state and reopens retained output w
         .locator("iframe")
         .first();
     };
-    let iframe = page
-      .locator(`[data-slot="artifact-disclosure"] [data-artifact-id="${artifactId}"] iframe`)
-      .first();
+    let iframe = chatCopy(page);
     const drawing = iframe.contentFrame();
     await expect(drawing.locator(".excalidraw canvas").first()).toBeVisible();
     await expect(iframe).toHaveAttribute("sandbox", "allow-scripts allow-downloads");
@@ -458,21 +516,13 @@ test("installed Excalidraw edits shared live state and reopens retained output w
       .locator("iframe")
       .contentFrame();
     await expect(fullscreenDrawing.locator("canvas.interactive")).toBeVisible();
-    const revision = await application.evaluate(
-      async (_electron, input) => {
-        const operation = Reflect.get(globalThis, "cakeSmokeCaptureInlineWidget") as (
-          request: typeof input,
-        ) => Promise<Capture & { exactRef: string }>;
-        return operation(input);
-      },
-      {
-        sessionId: CAKE_CHAT_SESSION_ID,
-        workingDirectory: project,
-        artifactId,
-        expectedRevision: 1,
-        source: source.replaceAll("<main>", '<main data-source-revision="2">'),
-        capability: "artifact",
-      },
+    const revision = await cake.publish(
+      inject(
+        source,
+        '<main style={{ display: "flex"',
+        '<main data-source-revision="2" style={{ display: "flex"',
+      ),
+      { expectedRevision: 1 },
     );
     expect(revision.exactRef).toBe(`cake://artifact/${artifactId}@r2`);
     // Source-only publication must not replace or re-seed the mutable document.
@@ -502,10 +552,8 @@ test("installed Excalidraw edits shared live state and reopens retained output w
     await expect(paneIframe.contentFrame().locator('main[data-source-revision="2"]')).toBeVisible();
     await page.getByRole("button", { name: "Exit fullscreen Captured widget fixture" }).click();
     expect((await packages("remove", "@excalidraw/excalidraw")).packages).toEqual([]);
-    await application.close();
-    application = await launch();
-    page = await application.firstWindow();
-    await page.getByRole("button", { name: "Cake Chat", exact: true }).click();
+    await cake.close();
+    page = await cake.open();
     iframe = await openArtifact();
     await expect(iframe.contentFrame().locator(".excalidraw canvas").first()).toBeVisible();
     const retainedFonts = await iframe
@@ -538,13 +586,384 @@ test("installed Excalidraw edits shared live state and reopens retained output w
         path: join(repositoryRoot, ".visual-captures", "excalidraw-artifact-reopened.png"),
       });
     expect(
-      await application.evaluate(({ BrowserWindow }) =>
-        BrowserWindow.getAllWindows().every((window) => !window.isVisible() && !window.isFocused()),
-      ),
+      await cake
+        .running()
+        .evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows().every(
+            (window) => !window.isVisible() && !window.isFocused(),
+          ),
+        ),
     ).toBe(true);
   } finally {
-    await application?.close();
-    await promisify(execFile)("chmod", ["-R", "u+w", root]);
-    await rm(root, { recursive: true, force: true });
+    await cake.remove();
+  }
+});
+
+type Drawing = {
+  elements: SceneElement[];
+  scrollX: number;
+  scrollY: number;
+  zoom: number;
+  background: string;
+  selected: string[];
+};
+
+/** What one open copy of the drawing shows, and the edits its user makes there. */
+function drawingCopy(page: Page, iframe: Locator) {
+  const frame = iframe.contentFrame();
+  const body = frame.locator("body");
+  const canvas = frame.locator("canvas.interactive");
+  const point = async (x: number, y: number) => {
+    const bounds = (await canvas.boundingBox())!;
+    return [bounds.x + bounds.width * x, bounds.y + bounds.height * y] as const;
+  };
+  const copy = {
+    canvas,
+    frame,
+    shows: () =>
+      body.evaluate((): Drawing => {
+        const api = Reflect.get(globalThis, "__drawing");
+        const { scrollX, scrollY, zoom, viewBackgroundColor, selectedElementIds } =
+          api.getAppState();
+        return {
+          elements: JSON.parse(JSON.stringify(api.getSceneElementsIncludingDeleted())),
+          scrollX,
+          scrollY,
+          zoom: zoom.value,
+          background: viewBackgroundColor,
+          selected: Object.keys(selectedElementIds),
+        };
+      }),
+    element: async (id: string) =>
+      (await copy.shows()).elements.find((element) => element.id === id),
+    setAppState: (appState: Record<string, unknown>) =>
+      body.evaluate((_body, next) => {
+        Reflect.get(globalThis, "__drawing").updateScene({ appState: next });
+      }, appState),
+    /** Keeps finished edits on the canvas, as if this device had not reached the Mac yet. */
+    holdSaves: () =>
+      body.evaluate(() => {
+        let release = () => undefined as void;
+        const held = new Promise<void>((resolve) => (release = resolve));
+        Reflect.set(globalThis, "__cakeHeldSave", { held, release, waiting: false });
+      }),
+    waitsToSave: () =>
+      expect
+        .poll(() =>
+          body.evaluate(() => Boolean(Reflect.get(globalThis, "__cakeHeldSave")?.waiting)),
+        )
+        .toBe(true),
+    releaseSaves: () =>
+      body.evaluate(() => {
+        Reflect.get(globalThis, "__cakeHeldSave").release();
+        Reflect.set(globalThis, "__cakeHeldSave", undefined);
+      }),
+    press: async (key: string) => {
+      await frame.locator(".excalidraw").first().focus();
+      await page.keyboard.press(key);
+    },
+    pointerDown: async (x: number, y: number) => {
+      await page.mouse.move(...(await point(x, y)));
+      await page.mouse.down();
+    },
+    pointerMove: async (x: number, y: number) =>
+      page.mouse.move(...(await point(x, y)), { steps: 8 }),
+    draw: async (tool: string, from: [number, number], to: [number, number]) => {
+      await copy.press(tool);
+      await copy.pointerDown(...from);
+      await copy.pointerMove(...to);
+      await page.mouse.up();
+    },
+  };
+  return copy;
+}
+
+test("open copies and an agent draw together without losing anything or sharing a view", async () => {
+  test.setTimeout(240_000);
+  const cake = await startCake();
+  const { invoke } = cake;
+  const stored = () => invoke<State>("artifacts.state.read", stateScope);
+  const storedElement = async (id: string) =>
+    (await stored()).value.elements.find((element) => element.id === id);
+  const live = async () =>
+    (await stored()).value.elements.filter((element) => element.isDeleted !== true);
+  const ofType = async (type: string) =>
+    (await live()).filter((element) => element.type === type).map((element) => element.id);
+  /** An agent's edit exactly as the skill describes it: only the wanted fields, no element version. */
+  const agentEdits = async (
+    edits: (scene: Scene) => { op: "set"; path: string; value: unknown }[],
+  ) => {
+    await expect(async () => {
+      const { version, value } = await stored();
+      await invoke("artifacts.state.update", {
+        ...stateScope,
+        expectedVersion: version,
+        edits: edits(value),
+      });
+    }).toPass({ timeout: 10_000 });
+  };
+  const indexOf = (scene: Scene, id: string) =>
+    scene.elements.findIndex((element) => element.id === id);
+  /** Copies that corrected each other's saves would raise the stored version forever. */
+  const settles = async () => {
+    await expect(async () => {
+      const { version } = await stored();
+      await new Promise((resolve) => setTimeout(resolve, 1_200));
+      expect((await stored()).version).toBe(version);
+    }).toPass({ timeout: 15_000 });
+    return stored();
+  };
+  try {
+    const page = await cake.open();
+    const resize = (width: number, height: number) =>
+      cake.running().evaluate(
+        ({ BrowserWindow }, size) => {
+          for (const window of BrowserWindow.getAllWindows())
+            window.setContentSize(size.width, size.height);
+        },
+        { width, height },
+      );
+    // Wide enough for the chat and the pane beside it.
+    await resize(1800, 1000);
+    await cake.packages("install", "@excalidraw/excalidraw@0.18.1");
+    let source = inject(
+      await readTemplate(),
+      "const saved = await replace(scene, current.version);",
+      `const hold = Reflect.get(globalThis, "__cakeHeldSave");
+      if (hold) {
+        hold.waiting = true;
+        await hold.held;
+      }
+      const saved = await replace(scene, current.version);`,
+    );
+    source = inject(
+      source,
+      "            api.current = next;",
+      `            api.current = next;
+            Reflect.set(globalThis, "__drawing", next);`,
+    );
+    // Written by the previous version of this editor, which also saved view and selection.
+    const previous: Scene = JSON.parse(
+      await readFile(
+        join(repositoryRoot, "tests/fixtures/excalidraw-saved-with-view.json"),
+        "utf8",
+      ),
+    );
+    await cake.publish(source, { artifactState: previous });
+
+    const chat = drawingCopy(page, chatCopy(page));
+    await expect(chat.canvas).toBeVisible();
+    await expect.poll(async () => (await chat.shows()).elements.length).toBe(9);
+    // Opening an old drawing keeps its view, selection and every shape.
+    expect(await chat.shows()).toMatchObject({
+      scrollX: -140,
+      scrollY: 60,
+      zoom: 1.5,
+      background: "#fff9db",
+      selected: ["client"],
+    });
+    const opened = await settles();
+    expect((await chat.shows()).elements).toEqual(opened.value.elements);
+    // The previous editor measured text before its font had loaded. Only that size is corrected,
+    // around the same center, and only once.
+    const withoutSize = ({ version, versionNonce, updated, x, width, ...element }: SceneElement) =>
+      element.type === "text"
+        ? { ...element, center: element.textAlign === "center" ? Math.round(x + width / 2) : x }
+        : { ...element, version, versionNonce, updated, x, width };
+    expect(opened.value.elements.map(withoutSize)).toEqual(previous.elements.map(withoutSize));
+    expect(opened.value).toMatchObject({
+      customDocumentField: { kept: true },
+      files: previous.files as object,
+      appState: { scrollX: -140, scrollY: 60, zoom: { value: 1.5 } },
+    });
+
+    // The editor fills its frame instead of scrolling inside it.
+    const fillsFrame = async (iframe: Locator) => {
+      const box = (await iframe.boundingBox())!;
+      const editor = (await iframe.contentFrame().locator(".excalidraw").first().boundingBox())!;
+      for (const side of ["x", "y", "width", "height"] as const)
+        expect(Math.abs(editor[side] - box[side])).toBeLessThan(1);
+      return box;
+    };
+    expect((await fillsFrame(chatCopy(page))).height).toBeCloseTo(600);
+    await page.screenshot({
+      path: join(repositoryRoot, ".visual-captures", "excalidraw-chat.png"),
+    });
+
+    const pane = drawingCopy(page, await openPaneCopy(page));
+    await expect(pane.canvas).toBeVisible();
+    await expect.poll(async () => (await pane.shows()).elements.length).toBe(9);
+
+    // Scrolling and zooming one copy neither moves the other nor stores anything.
+    const before = await pane.shows();
+    await chat.setAppState({
+      scrollX: 40,
+      scrollY: 120,
+      zoom: { value: 0.5 },
+      selectedElementIds: {},
+    });
+    await chat.canvas.hover();
+    await page.mouse.wheel(0, 60);
+    await expect.poll(async () => (await chat.shows()).scrollY).not.toBe(120);
+    expect(await settles()).toEqual(opened);
+    expect(await pane.shows()).toEqual(before);
+    await pane.setAppState({
+      scrollX: 40,
+      scrollY: 120,
+      zoom: { value: 0.5 },
+      selectedElementIds: {},
+    });
+
+    // Two copies add a shape before either sees the other's.
+    await chat.holdSaves();
+    await pane.holdSaves();
+    await chat.draw("r", [0.1, 0.75], [0.3, 0.85]);
+    await chat.waitsToSave();
+    await pane.draw("o", [0.6, 0.75], [0.8, 0.85]);
+    await pane.waitsToSave();
+    expect(await stored()).toEqual(opened);
+    await chat.releaseSaves();
+    await pane.releaseSaves();
+    await expect.poll(() => ofType("rectangle")).toHaveLength(2);
+    await expect.poll(() => ofType("ellipse")).toHaveLength(2);
+    const both = (await settles()).value;
+    // A real edit drops the stale selection, but not the view in which the drawing opens.
+    expect(both).not.toHaveProperty("selection");
+    expect(both).toMatchObject({
+      customDocumentField: { kept: true },
+      files: previous.files,
+      appState: { scrollX: -140, scrollY: 60, zoom: { value: 1.5 } },
+    });
+    for (const element of opened.value.elements)
+      expect(both.elements.find(({ id }) => id === element.id)).toEqual(element);
+    const ids = both.elements.map((element) => element.id);
+    for (const copy of [chat, pane])
+      expect((await copy.shows()).elements.map((element) => element.id)).toEqual(ids);
+
+    // An agent edits while a stroke is being drawn.
+    await chat.press("p");
+    await chat.pointerDown(0.15, 0.55);
+    await chat.pointerMove(0.3, 0.6);
+    await expect.poll(() => ofType("freedraw")).toHaveLength(1);
+    const [strokeId] = await ofType("freedraw");
+    const partial = ((await storedElement(strokeId!))!.points as unknown[]).length;
+    await agentEdits((scene) => [
+      {
+        op: "set",
+        path: `/elements/${indexOf(scene, "client")}/backgroundColor`,
+        value: "#b2f2bb",
+      },
+      {
+        op: "set",
+        path: "/elements/-",
+        // As sparse as an agent may write it: no version, nonce or order.
+        value: { id: "agent-box", type: "diamond", x: 700, y: 0, width: 90, height: 90 },
+      },
+    ]);
+    await expect.poll(() => chat.element("agent-box")).toBeTruthy();
+    await expect.poll(async () => (await chat.element("client"))?.backgroundColor).toBe("#b2f2bb");
+    await chat.pointerMove(0.5, 0.5);
+    await page.mouse.up();
+    await expect
+      .poll(async () => ((await storedElement(strokeId!))!.points as unknown[]).length)
+      .toBeGreaterThan(partial);
+    const drawnTogether = await settles();
+    expect(await storedElement("client")).toMatchObject({
+      backgroundColor: "#b2f2bb",
+      customData: { owner: "sales" },
+    });
+    expect(await storedElement("agent-box")).toMatchObject({ opacity: 100, isDeleted: false });
+    for (const copy of [chat, pane])
+      expect((await copy.element(strokeId!))?.points).toEqual(
+        drawnTogether.value.elements.find(({ id }) => id === strokeId)?.points,
+      );
+
+    // Undo takes back the own stroke, not the agent's shape that arrived later.
+    await chat.press("ControlOrMeta+z");
+    await expect.poll(async () => (await storedElement(strokeId!))?.isDeleted).toBe(true);
+    expect(await storedElement("agent-box")).toMatchObject({ isDeleted: false });
+    expect(await storedElement("client")).toMatchObject({ backgroundColor: "#b2f2bb" });
+    await settles();
+
+    // One copy moves a shape while the other deletes another one.
+    const oval = (await chat.element("api"))!;
+    await chat.holdSaves();
+    await pane.holdSaves();
+    await chat.setAppState({ selectedElementIds: { "agent-box": true } });
+    await chat.press("ArrowRight");
+    await chat.waitsToSave();
+    await pane.setAppState({ selectedElementIds: { note: true } });
+    await pane.press("Delete");
+    await pane.waitsToSave();
+    await chat.releaseSaves();
+    await pane.releaseSaves();
+    await expect.poll(async () => (await storedElement("agent-box"))?.x).toBeGreaterThan(700);
+    await expect.poll(async () => (await storedElement("note"))?.isDeleted).toBe(true);
+    await settles();
+    for (const copy of [chat, pane]) {
+      expect((await copy.element("agent-box"))?.x).toBeGreaterThan(700);
+      expect((await copy.element("note"))?.isDeleted).toBe(true);
+      expect(await copy.element("api")).toMatchObject({ x: oval.x, y: oval.y });
+    }
+
+    // An agent renames a label while the same shape has an unsaved move.
+    const label = (await stored()).value.elements.find(
+      (element) => element.containerId === "client",
+    )!;
+    await chat.holdSaves();
+    await chat.setAppState({ selectedElementIds: { client: true } });
+    await chat.press("ArrowDown");
+    await chat.waitsToSave();
+    const movedTo = (await chat.element("client"))!.y;
+    expect(movedTo).toBeGreaterThan(0);
+    await agentEdits((scene) => [
+      { op: "set", path: `/elements/${indexOf(scene, label.id)}/text`, value: "Shop" },
+      { op: "set", path: `/elements/${indexOf(scene, label.id)}/originalText`, value: "Shop" },
+    ]);
+    await chat.releaseSaves();
+    await expect.poll(async () => (await storedElement("client"))?.y).toBe(movedTo);
+    await settles();
+    const container = (await storedElement("client"))!;
+    const renamed = (await storedElement(label.id))!;
+    expect(renamed).toMatchObject({ originalText: "Shop", text: "Shop", containerId: "client" });
+    expect(renamed.width).toBeLessThan(label.width);
+    expect(renamed.x).toBeCloseTo(container.x + (container.width - renamed.width) / 2);
+    expect(renamed.y).toBeCloseTo(container.y + (container.height - renamed.height) / 2);
+
+    // The background belongs to the drawing, so it is shared. The views still differ.
+    const paneView = await pane.shows();
+    await chat.setAppState({ viewBackgroundColor: "#e7f5ff", scrollX: 10 });
+    await expect.poll(async () => (await pane.shows()).background).toBe("#e7f5ff");
+    expect((await stored()).value.appState).toMatchObject({ viewBackgroundColor: "#e7f5ff" });
+    expect(await pane.shows()).toMatchObject({ scrollX: paneView.scrollX, zoom: paneView.zoom });
+    await settles();
+    for (const copy of [chat, pane]) await expect(copy.frame.getByRole("alert")).toHaveCount(0);
+
+    // It also fills the pane and a screen of an iPad's size.
+    const panel = page.getByRole("complementary", {
+      name: "Captured widget fixture",
+      exact: true,
+    });
+    await fillsFrame(panel.locator("iframe").first());
+    await resize(1180, 820);
+    await panel.getByRole("button", { name: "View Captured widget fixture fullscreen" }).click();
+    const dialog = page.getByRole("dialog", { name: "Captured widget fixture", exact: true });
+    await expect(
+      dialog.locator("iframe").first().contentFrame().locator("canvas.interactive"),
+    ).toBeVisible();
+    // Entering full screen moves the same open copy, with its view and edits.
+    const screen = drawingCopy(page, dialog.locator("iframe").first());
+    await screen.draw("p", [0.45, 0.7], [0.6, 0.6]);
+    await screen.press("v");
+    await screen.press("Shift+1");
+    await page.mouse.move(1, 1);
+    await expect(async () => {
+      expect((await fillsFrame(dialog.locator("iframe").first())).height).toBeGreaterThan(700);
+    }).toPass();
+    await page.screenshot({
+      path: join(repositoryRoot, ".visual-captures", "excalidraw-ipad-size.png"),
+    });
+  } finally {
+    await cake.remove();
   }
 });

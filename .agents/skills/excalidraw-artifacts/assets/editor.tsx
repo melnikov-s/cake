@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type * as NativeLibrary from "@excalidraw/excalidraw";
 type ExcalidrawLibrary = typeof NativeLibrary;
-import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
+import type {
+  ExcalidrawElement,
+  ExcalidrawTextElement,
+} from "@excalidraw/excalidraw/element/types";
 import type { AppState, BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import "@excalidraw/excalidraw/index.css";
 import assetBase from "@cake/assets/@excalidraw/excalidraw/dist/prod/";
-import { useArtifactState } from "@cake/artifact-sdk";
+import { useArtifact } from "@cake/artifact-sdk";
 
 declare global {
   interface Window {
@@ -30,7 +33,10 @@ type Scene = {
   files: BinaryFiles;
   selection?: AppState["selectedElementIds"];
   skeleton?: Parameters<ExcalidrawLibrary["convertToExcalidrawElements"]>[0];
+  /** Storage version this editor wrote. Any other storage version was written by an agent. */
+  savedVersion?: number;
 };
+type StoredScene = { version: number; value: Scene };
 
 // Empty-storage default only. New scene data and saved state arrive through the
 // generic artifact SDK; do not modify renderer source to create a document.
@@ -43,24 +49,39 @@ const initialScene: Scene = {
   files: {},
 };
 
-type SaveFlight = { scene: Scene; signature: string; version: number; epoch: number };
+// What Excalidraw itself exports with a drawing, plus its name. Everything else in
+// appState (scroll, zoom, selection, theme, tools) belongs to one open copy.
+const sharedSettings = [
+  "viewBackgroundColor",
+  "gridSize",
+  "gridStep",
+  "gridModeEnabled",
+  "name",
+] as const;
+type SharedSettings = Partial<Pick<AppState, (typeof sharedSettings)[number]>>;
+
+/** The stored drawing as this copy last took it in. Local edits are differences from it. */
+type Shown = { elements: Map<string, ExcalidrawElement>; settings: SharedSettings };
 type EditorState = {
-  base: Scene;
-  observedVersion: number;
-  epoch: number;
+  version: number;
+  stored: Scene;
+  shown: Shown;
   ready: boolean;
-  applying: boolean;
+  /** This copy laid out or initialized the stored scene and still has to save that. */
+  prepared: boolean;
+  /** Version whose fonts were requested, so a missing font delays it only once. */
+  fontsFor: number;
+  saving: boolean;
   paused: boolean;
   mounted: boolean;
-  lastScene: string;
-  pending: Scene | null;
-  flight: SaveFlight | null;
-  acknowledged: { signature: string; version: number } | null;
+  lastChange: string;
   timer: ReturnType<typeof setTimeout> | null;
 };
 
+const toJson = <Value,>(value: Value): Value => JSON.parse(JSON.stringify(value));
+
 // Property order is not document identity (host JSON edits can reorder keys).
-function signature(value: Scene): string {
+function signature(value: unknown): string {
   return JSON.stringify(value, (_key, item) =>
     // This is JSON key-order normalization of SDK/library-owned scene data,
     // not a runtime domain discriminator or input parser.
@@ -75,75 +96,146 @@ function signature(value: Scene): string {
   );
 }
 
-function snapshot(
-  base: Scene,
-  elements: readonly ExcalidrawElement[],
-  appState: Partial<AppState>,
-  files: BinaryFiles,
-  serializeAsJSON: ExcalidrawLibrary["serializeAsJSON"],
-): Scene {
-  const native = JSON.parse(serializeAsJSON(elements, appState, files, "local"));
-  const persistentBase = { ...base };
-  delete persistentBase.skeleton;
-  const originals = new Map(base.elements.map((element) => [element.id, element]));
-  // Native initialData restoration treats null/[] empty bindings interchangeably.
-  // That mount-time default is not a user edit to an unrelated stored object.
-  const persistentElements = elements.map((element) =>
-    originals.get(element.id)?.boundElements === null && element.boundElements?.length === 0
-      ? { ...element, boundElements: null }
-      : element,
+const same = (left: unknown, right: unknown) =>
+  left === right ||
+  JSON.stringify(left) === JSON.stringify(right) ||
+  signature(left) === signature(right);
+
+// Agents often leave these counters alone, so they never decide whether a shape changed.
+const counters = new Set(["version", "versionNonce", "updated"]);
+
+function changedFields(from: ExcalidrawElement, to: ExcalidrawElement): string[] {
+  return [...new Set([...Object.keys(from), ...Object.keys(to)])].filter(
+    (key) => !counters.has(key) && !same(Reflect.get(from, key), Reflect.get(to, key)),
   );
-  // The file-export serializer intentionally drops tombstones and unused image
-  // files. Live storage retains them for native undo, plus unknown document
-  // metadata/customData. Add only explicitly JSON-safe useful UI settings.
-  return JSON.parse(
-    JSON.stringify({
-      ...persistentBase,
-      elements: persistentElements,
-      files: { ...base.files, ...files },
-      appState: {
-        ...base.appState,
-        ...native.appState,
-        theme: appState.theme,
-        name: appState.name,
-        scrollX: appState.scrollX,
-        scrollY: appState.scrollY,
-        zoom: appState.zoom,
-        selectedGroupIds: appState.selectedGroupIds,
-        editingGroupId: appState.editingGroupId,
-        exportBackground: appState.exportBackground,
-        exportEmbedScene: appState.exportEmbedScene,
-        exportScale: appState.exportScale,
-        exportWithDarkMode: appState.exportWithDarkMode,
-      },
-      selection: appState.selectedElementIds || {},
-    }),
-  );
+}
+
+/** Excalidraw raises the counters on every change it makes, which makes this check cheap. */
+function locallyChangedFields(shown: ExcalidrawElement, local: ExcalidrawElement): string[] {
+  return shown.version === local.version && shown.versionNonce === local.versionNonce
+    ? []
+    : changedFields(shown, local);
+}
+
+const byId = (elements: readonly ExcalidrawElement[]) =>
+  new Map(elements.map((element) => [element.id, element]));
+
+type Bindings = ExcalidrawElement["boundElements"];
+function mergeBindings(shown: Bindings, local: Bindings, stored: Bindings): Bindings {
+  const has = (bindings: Bindings, id: string) => bindings?.some((binding) => binding.id === id);
+  return [
+    ...(stored ?? []).filter(({ id }) => has(local, id) || !has(shown, id)),
+    ...(local ?? []).filter(({ id }) => !has(stored, id) && !has(shown, id)),
+  ];
+}
+
+/**
+ * Three-way merge by shape and field. `shown` is the common ancestor, so an edit counts
+ * without a raised element version. If both sides changed one field, the local value wins:
+ * it is the later save. `mixed` lists the shapes that combine changes of both sides.
+ */
+function mergeElements(
+  shown: Shown["elements"],
+  stored: readonly ExcalidrawElement[],
+  local: readonly ExcalidrawElement[],
+  editing: ReadonlySet<string | undefined>,
+  opening: boolean,
+  library: ExcalidrawLibrary,
+) {
+  const localById = byId(local);
+  const storedIds = new Set(stored.map((element) => element.id));
+  const mixed = new Set<string>();
+  const merged: ExcalidrawElement[] = [];
+  for (const theirs of stored) {
+    const mine = localById.get(theirs.id);
+    const before = shown.get(theirs.id);
+    if (!mine) {
+      // Gone here, for example after opening a file. An edit elsewhere brings it back.
+      if (!before || changedFields(before, theirs).length) merged.push(theirs);
+      continue;
+    }
+    const theirChanges = before ? changedFields(before, theirs) : [];
+    if (!before || !theirChanges.length) {
+      merged.push(mine);
+      continue;
+    }
+    const myChanges = new Set(locallyChangedFields(before, mine));
+    const patch = Object.fromEntries(
+      theirChanges
+        .filter((key) => !myChanges.has(key))
+        .map((key) => [key, Reflect.get(theirs, key)]),
+    );
+    if (theirChanges.includes("boundElements") && myChanges.has("boundElements"))
+      patch.boundElements = mergeBindings(
+        before.boundElements,
+        mine.boundElements,
+        theirs.boundElements,
+      );
+    if (!Object.keys(patch).length) merged.push(mine);
+    // Excalidraw holds on to this object until the pointer or text editor is done.
+    else if (editing.has(mine.id)) merged.push(library.mutateElement(mine, patch, false));
+    else if (myChanges.size) {
+      mixed.add(mine.id);
+      const version = Math.max(mine.version, theirs.version);
+      merged.push(library.newElementWith({ ...mine, version }, patch, true));
+    } else
+      merged.push(
+        opening || theirs.version > mine.version
+          ? theirs
+          : library.newElementWith({ ...theirs, version: mine.version }, {}, true),
+      );
+  }
+  for (const mine of local) {
+    if (storedIds.has(mine.id)) continue;
+    const before = shown.get(mine.id);
+    if (!before || editing.has(mine.id) || locallyChangedFields(before, mine).length)
+      merged.push(mine);
+  }
+  return { merged, mixed };
 }
 
 // External document edits arrive as JSON, not native editor actions. Let the
 // installed library wrap/recenter labels, then persist its normalized result.
-function restoreSceneElements(
-  scene: Scene,
-  localElements: readonly ExcalidrawElement[],
+function layOutText(
+  elements: readonly ExcalidrawElement[],
+  needsLayout: (text: ExcalidrawTextElement) => boolean,
   library: ExcalidrawLibrary,
-) {
-  const incoming = new Map(scene.elements.map((element) => [element.id, element]));
-  const local = new Map(localElements.map((element) => [element.id, element]));
-  const restored = library.restoreElements(
-    scene.elements.map((element) =>
-      element.type === "text" ? { ...element, text: element.originalText } : element,
+  editing: ReadonlySet<string | undefined> = new Set(),
+): ExcalidrawElement[] {
+  const sources = byId(elements);
+  const restored = byId(
+    library.restoreElements(
+      elements.map((element) =>
+        element.type === "text"
+          ? { ...element, text: element.originalText ?? element.text }
+          : element,
+      ),
+      null,
+      { repairBindings: true, refreshDimensions: true },
     ),
-    null,
-    { repairBindings: true, refreshDimensions: true },
   );
-  let normalized = false;
-  const elements = restored.map((element) => {
+  return elements.flatMap((stored): ExcalidrawElement[] => {
+    if (editing.has(stored.id)) return [stored];
+    const element = restored.get(stored.id);
+    // Restoration drops a stroke that has only just begun on another device.
+    if (!element) return library.isInvisiblySmallElement(stored) ? [stored] : [];
     // Native restoration also normalizes unrelated defaults (for example null
-    // empty bindings to []). Keep the stored objects unless their text needs layout.
-    if (element.type !== "text" || element.isDeleted) return incoming.get(element.id) ?? element;
+    // empty bindings to []). Take only its drawing order and fields that are missing:
+    // without a versionNonce, for example, Excalidraw does not notice later changes.
+    const complete = Object.keys(element).every((key) => key in stored);
+    const source =
+      complete && stored.index === element.index
+        ? stored
+        : ({ ...element, ...stored, index: element.index } as ExcalidrawElement);
+    if (
+      element.type !== "text" ||
+      source.type !== "text" ||
+      element.isDeleted ||
+      !needsLayout(source)
+    )
+      return [source];
     let text = element;
-    const container = element.containerId ? incoming.get(element.containerId) : undefined;
+    const container = element.containerId ? sources.get(element.containerId) : undefined;
     if (
       container &&
       (container.type === "rectangle" ||
@@ -169,28 +261,121 @@ function restoreSceneElements(
           height: measured.height,
         };
     }
-    const source = incoming.get(text.id);
-    const previous = local.get(text.id);
     const layoutChanged =
-      source?.type === "text" &&
-      (text.text !== source.text ||
-        text.x !== source.x ||
-        text.y !== source.y ||
-        text.width !== source.width ||
-        text.height !== source.height);
-    const unversionedTextEdit =
-      previous?.type === "text" &&
-      previous.originalText !== text.originalText &&
-      text.version <= previous.version;
-    if (!layoutChanged && !unversionedTextEdit) return source ?? text;
-    normalized = true;
-    return library.newElementWith(
-      { ...text, version: Math.max(text.version, previous?.version ?? 0) },
-      {},
-      true,
-    );
+      text.text !== source.text ||
+      text.x !== source.x ||
+      text.y !== source.y ||
+      text.width !== source.width ||
+      text.height !== source.height;
+    if (!layoutChanged) return [source];
+    const { x, y, width, height, containerId } = text;
+    return [
+      library.newElementWith(source, { text: text.text, x, y, width, height, containerId }, true),
+    ];
   });
-  return { elements, normalized };
+}
+
+// Every copy must give a repeated ID the same new name, or each would save its own duplicate.
+function withUniqueIds(elements: readonly ExcalidrawElement[]): ExcalidrawElement[] {
+  const seen = new Set<string>();
+  return elements.map((element) => {
+    let id = element.id;
+    while (seen.has(id)) id += "-copy";
+    seen.add(id);
+    return id === element.id ? element : { ...element, id };
+  });
+}
+
+/** Completes an agent's JSON edit: text layout and drawing order, only where something changed. */
+function prepareElements(
+  stored: readonly ExcalidrawElement[],
+  shown: Shown["elements"],
+  library: ExcalidrawLibrary,
+) {
+  const unique = withUniqueIds(stored);
+  const sources = byId(unique);
+  const changed = (id: string | null) => {
+    const element = id ? sources.get(id) : undefined;
+    const before = id ? shown.get(id) : undefined;
+    return Boolean(element && (!before || changedFields(before, element).length));
+  };
+  const elements = layOutText(
+    unique,
+    (text) => changed(text.id) || changed(text.containerId),
+    library,
+  );
+  const original = byId(stored);
+  const prepared = elements.some((element) => {
+    const source = original.get(element.id);
+    return !source || changedFields(source, element).length > 0;
+  });
+  return { elements, prepared };
+}
+
+/** Text measured before its font has loaded would be stored with the wrong size. */
+function missingFonts(elements: readonly ExcalidrawElement[], library: ExcalidrawLibrary) {
+  return elements.flatMap((element) => {
+    if (element.type !== "text" || element.isDeleted) return [];
+    const family = Object.entries(library.FONT_FAMILY).find(
+      ([, id]) => id === element.fontFamily,
+    )?.[0];
+    const text = element.originalText ?? element.text;
+    // Xiaolai is Excalidraw's fallback for Chinese, Japanese and Korean.
+    const font = `16px "${family}", Xiaolai`;
+    return family && !document.fonts.check(font, text) ? [{ font, text }] : [];
+  });
+}
+
+function pickSettings(appState: Partial<AppState>, present: object = appState): SharedSettings {
+  return Object.fromEntries(
+    sharedSettings
+      .filter((key) => Reflect.get(present, key) !== undefined)
+      .map((key) => [key, appState[key]]),
+  );
+}
+
+/** Returns the scene to store, or null when this copy has nothing to add to it. */
+function unsavedScene(state: EditorState, api: ExcalidrawImperativeAPI): Scene | null {
+  const elements = api.getSceneElementsIncludingDeleted();
+  const { stored, shown } = state;
+  // Excalidraw keeps deleted shapes, so an empty canvas here means it was torn down.
+  if (!elements.length && shown.elements.size) return null;
+  const settings = Object.fromEntries(
+    Object.entries(pickSettings(api.getAppState())).filter(
+      ([key, value]) => !same(value, Reflect.get(shown.settings, key)),
+    ),
+  );
+  const files = api.getFiles();
+  const edited =
+    elements.length !== shown.elements.size ||
+    elements.some((element) => {
+      const before = shown.elements.get(element.id);
+      return !before || locallyChangedFields(before, element).length > 0;
+    });
+  if (
+    !state.prepared &&
+    !edited &&
+    !Object.keys(settings).length &&
+    Object.keys(files).every((id) => stored.files?.[id])
+  )
+    return null;
+  // The selection of older drawings is stale once somebody edits, and it would mislead agents.
+  // Their scroll and zoom stay as the view in which the drawing opens.
+  const { skeleton: _skeleton, selection: _selection, ...document } = stored;
+  const {
+    selectedElementIds: _selected,
+    selectedGroupIds: _groups,
+    editingGroupId: _group,
+    ...appState
+  } = stored.appState ?? {};
+  // Native elements may have own undefined fields, which postMessage would keep.
+  return toJson({
+    ...document,
+    elements,
+    files: { ...files, ...stored.files },
+    appState: { ...appState, ...settings },
+    savedVersion: state.version + 1,
+  });
 }
 
 export default function ExcalidrawArtifact() {
@@ -216,216 +401,239 @@ export default function ExcalidrawArtifact() {
 }
 
 function ExcalidrawEditor({ library }: { library: ExcalidrawLibrary }) {
-  const { CaptureUpdateAction, Excalidraw, serializeAsJSON } = library;
+  const { CaptureUpdateAction, Excalidraw } = library;
+  const { value: storedValue, hydrated, version, error, replace, read } = useArtifact();
   // Native converters can leave own customData: undefined. postMessage preserves
   // it; normalize the seed as well as snapshots before crossing the JSON boundary.
-  const [jsonInitialScene] = useState<Scene>(() => JSON.parse(JSON.stringify(initialScene)));
-  const {
-    value: stored,
-    hydrated,
-    version,
-    save,
-    error,
-    reload,
-  } = useArtifactState(jsonInitialScene);
+  const [jsonInitialScene] = useState<Scene>(() => toJson(initialScene));
+  const stored: Scene = version === 0 ? jsonInitialScene : storedValue;
   // Only new documents contain skeleton input. Saved native elements are never
   // reconverted: manual edits, IDs, bindings and unknown metadata remain intact.
-  const value = useMemo<Scene>(() => {
-    if (!stored.skeleton) return stored;
-    const { skeleton, ...scene } = stored;
-    return JSON.parse(
-      JSON.stringify({
+  const toNative = useCallback(
+    (scene: Scene): Scene => {
+      if (!scene.skeleton) return scene;
+      const { skeleton, ...rest } = scene;
+      return toJson({
         ...jsonInitialScene,
-        ...scene,
+        ...rest,
         elements: library.convertToExcalidrawElements(skeleton, { regenerateIds: false }),
-      }),
-    );
-  }, [stored, library, jsonInitialScene]);
-  const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
+      });
+    },
+    [jsonInitialScene, library],
+  );
+  const value = useMemo(() => toNative(stored), [stored, toNative]);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const saveRef = useRef(save);
+  const api = useRef<ExcalidrawImperativeAPI | null>(null);
+  const latest = useRef<StoredScene>({ version: -1, value: jsonInitialScene });
   const state = useRef<EditorState>({
-    base: jsonInitialScene,
-    observedVersion: -1,
-    epoch: 0,
+    version: -1,
+    stored: jsonInitialScene,
+    shown: { elements: new Map(), settings: {} },
     ready: false,
-    applying: false,
+    prepared: false,
+    fontsFor: -1,
+    saving: false,
     paused: false,
     mounted: true,
-    lastScene: "",
-    pending: null,
-    flight: null,
-    acknowledged: null,
+    lastChange: "",
     timer: null,
   });
+  const flushRef = useRef<() => Promise<void>>(async () => undefined);
 
-  const flush = useCallback(async () => {
+  const schedule = useCallback(() => {
+    const current = state.current;
+    if (current.timer !== null) clearTimeout(current.timer);
+    current.timer =
+      current.paused || !current.mounted ? null : setTimeout(() => void flushRef.current(), 200);
+  }, []);
+
+  /** Merges the newest stored drawing into the canvas. */
+  const takeIn = useCallback((): void => {
+    const current = state.current;
+    const canvas = api.current;
+    const { version: nextVersion, value: raw } = latest.current;
+    // During a save it is unknown whether a newer version already contains it.
+    if (!canvas || !current.ready || current.saving || nextVersion <= current.version) return;
+    const opening = current.version < 0;
+    const scene = toNative(raw);
+    const incoming = toJson(scene.elements ?? []);
+    // Text that an editor laid out stays as it is. Devices measure text slightly
+    // differently and would otherwise keep correcting each other.
+    const savedByEditor = raw.savedVersion === nextVersion;
+    if (!savedByEditor && current.fontsFor !== nextVersion) {
+      current.fontsFor = nextVersion;
+      const fonts = missingFonts(incoming, library);
+      if (fonts.length) {
+        const loading = fonts.map(({ font, text }) => document.fonts.load(font, text));
+        // Excalidraw drops its measurements of the fallback font in the same turn.
+        void Promise.allSettled(loading).then(() => setTimeout(takeIn));
+        return;
+      }
+    }
+    const { elements: theirs, prepared } = savedByEditor
+      ? { elements: incoming, prepared: false }
+      : prepareElements(incoming, opening ? new Map() : current.shown.elements, library);
+    const appState = canvas.getAppState();
+    const local = canvas.getSceneElementsIncludingDeleted();
+    const editing = new Set([
+      appState.newElement?.id,
+      appState.multiElement?.id,
+      appState.resizingElement?.id,
+      appState.editingTextElement?.id,
+    ]);
+    // The canvas changes its elements in place, so the ancestor needs its own objects.
+    const shownElements = byId(toJson(theirs));
+    const { merged, mixed } = mergeElements(
+      current.shown.elements,
+      theirs,
+      local,
+      editing,
+      opening,
+      library,
+    );
+    // With one side already merged, Excalidraw's own reconciliation settles the drawing order.
+    const ordered = library.reconcileElements(merged, [], appState);
+    const elements = mixed.size
+      ? layOutText(
+          ordered,
+          (text) => mixed.has(text.id) || Boolean(text.containerId && mixed.has(text.containerId)),
+          library,
+          editing,
+        )
+      : ordered;
+
+    const settings = pickSettings(appState);
+    const shownSettings = current.shown.settings;
+    const theirSettings = pickSettings(
+      library.restoreAppState(scene.appState, null),
+      scene.appState ?? {},
+    );
+    const newSettings = Object.fromEntries(
+      Object.entries(theirSettings).filter(
+        ([key, next]) =>
+          !same(next, Reflect.get(shownSettings, key)) &&
+          same(Reflect.get(settings, key), Reflect.get(shownSettings, key)),
+      ),
+    );
+
+    current.version = nextVersion;
+    current.stored = scene;
+    current.shown = {
+      elements: shownElements,
+      settings: { ...shownSettings, ...theirSettings },
+    };
+    current.prepared = prepared || Boolean(raw.skeleton);
+    current.paused = false;
+    setSaveError(null);
+    canvas.addFiles(Object.values(scene.files ?? {}));
+    // Undo stays local: it must not take back what another device or an agent did.
+    canvas.updateScene({
+      elements,
+      ...(Object.keys(newSettings).length ? { appState: newSettings as AppState } : {}),
+      captureUpdate: CaptureUpdateAction.NEVER,
+    });
+    schedule();
+  }, [CaptureUpdateAction, library, schedule, toNative]);
+
+  flushRef.current = async () => {
     const current = state.current;
     if (current.timer !== null) clearTimeout(current.timer);
     current.timer = null;
-    if (!current.ready || current.flight || !current.pending) return;
-    const pendingSignature = signature(current.pending);
-    if (pendingSignature === signature(current.base)) {
-      current.pending = null;
+    if (!api.current || current.version < 0 || current.saving) return;
+    const settings = pickSettings(api.current.getAppState());
+    const scene = unsavedScene(current, api.current);
+    if (!scene) {
+      current.paused = false;
+      setSaveError(null);
       return;
     }
-    const flight = {
-      scene: current.pending,
-      signature: pendingSignature,
-      version: current.observedVersion,
-      epoch: current.epoch,
-    };
-    current.pending = null;
-    current.flight = flight;
-    if (current.mounted) setSaving(true);
-    let succeeded = false;
+    current.saving = true;
+    setSaving(true);
     try {
-      const saved = await saveRef.current(flight.scene);
-      succeeded = true;
-      if (current.epoch === flight.epoch) {
-        // React may process the SDK subscription after this Promise settles.
-        // Retain the acknowledgment beyond the lifetime of the in-flight save.
-        current.acknowledged = { signature: flight.signature, version: saved.version };
-        current.paused = false;
-        if (current.mounted) setSaveError(null);
-      }
+      const saved = await replace(scene, current.version);
+      current.version = saved.version;
+      current.stored = scene;
+      current.shown = { elements: byId(scene.elements), settings };
+      current.prepared = false;
+      current.paused = false;
+      if (current.mounted) setSaveError(null);
     } catch (cause) {
-      // Never requeue a stale document after a newer authoritative update. A
-      // network/storage failure keeps the latest local edit for explicit retry.
-      if (current.epoch === flight.epoch) {
-        current.pending ||= flight.scene;
+      const newest: StoredScene | null = await read().catch(() => null);
+      if (newest && newest.version > current.version) {
+        // Somebody else saved first. Merge that drawing below, then save again.
+        if (newest.version > latest.current.version) latest.current = newest;
+      } else {
+        // Keep the edits on the canvas for an explicit retry, without a retry loop.
         current.paused = true;
         if (current.mounted) setSaveError(cause instanceof Error ? cause.message : String(cause));
       }
     } finally {
-      current.flight = null;
-      if (current.mounted) setSaving(false);
-      // One CAS at a time. Edits made during a successful save are coalesced,
-      // while failures do not produce an unbounded automatic retry loop.
-      if (
-        (succeeded || current.epoch !== flight.epoch) &&
-        current.pending &&
-        !current.paused &&
-        current.mounted &&
-        current.observedVersion > flight.version
-      ) {
-        current.timer = setTimeout(() => void flush(), 200);
+      current.saving = false;
+      if (current.mounted) {
+        setSaving(false);
+        takeIn();
+        schedule();
       }
     }
-  }, []);
+  };
 
   useLayoutEffect(() => {
-    if (!hydrated || !api) return;
-    // Bind a new CAS save closure only when its authoritative version is also
-    // being applied. Do not expose a fresh version to an older pending canvas
-    // snapshot in the interval between render and a passive effect.
-    saveRef.current = save;
-    const current = state.current;
-    if (current.observedVersion >= version) return;
-    const incoming = signature(value);
-    const ownAcknowledgment =
-      (current.flight &&
-        current.flight.epoch === current.epoch &&
-        version === current.flight.version + 1 &&
-        incoming === current.flight.signature) ||
-      (current.acknowledged &&
-        version === current.acknowledged.version &&
-        incoming === current.acknowledged.signature);
-    current.observedVersion = version;
-    // Retain the input marker only in the comparison base so initialization
-    // always saves native elements, even when native layout needs no repair.
-    current.base = stored.skeleton ? { ...value, skeleton: stored.skeleton } : value;
-    current.acknowledged = null;
-    if (ownAcknowledgment) {
-      if (current.pending && !current.flight && !current.paused) {
-        current.timer = setTimeout(() => void flush(), 200);
-      }
-      return;
-    }
-
-    const discarded = current.pending !== null || current.flight !== null;
-    current.epoch += 1;
-    if (current.timer !== null) clearTimeout(current.timer);
-    current.timer = null;
-    current.pending = null;
-    current.paused = false;
-    setSaveError(null);
-    if (discarded)
-      setNotice("A newer saved drawing replaced pending edits. Review it before continuing.");
-
-    const { elements, normalized } = restoreSceneElements(
-      value,
-      api.getSceneElementsIncludingDeleted(),
-      library,
-    );
-    const appState = {
-      ...api.getAppState(),
-      ...value.appState,
-      selectedElementIds: value.selection || value.appState.selectedElementIds || {},
-    };
-    const files = { ...api.getFiles(), ...value.files };
-    // Set the expected normalized echo BEFORE calling the API. Both synchronous
-    // and later onChange notifications of hydration/agent edits are not saves.
-    const normalizedScene = snapshot(value, elements, appState, files, serializeAsJSON);
-    current.lastScene = signature(normalizedScene);
-    current.applying = true;
-    try {
-      api.addFiles(Object.values(value.files || {}));
-      api.updateScene({ elements, appState, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
-    } finally {
-      current.applying = false;
-      current.ready = true;
-    }
-    if (normalized || stored.skeleton) {
-      current.pending = normalizedScene;
-      current.timer = setTimeout(() => void flush(), 200);
-    }
-  }, [api, hydrated, value, stored, version, save, flush, library]);
+    if (!hydrated || version < latest.current.version) return;
+    latest.current = { version, value: stored };
+    takeIn();
+  }, [hydrated, stored, version, takeIn]);
 
   const onChange = useCallback(
     (elements: readonly ExcalidrawElement[], appState: AppState, files: BinaryFiles) => {
       const current = state.current;
-      if (!current.ready || current.applying) return;
-      const scene = snapshot(current.base, elements, appState, files, serializeAsJSON);
-      const nextSignature = signature(scene);
-      if (nextSignature === current.lastScene) return;
-      current.lastScene = nextSignature;
-      current.pending = scene;
-      setNotice(null);
-      if (current.timer !== null) clearTimeout(current.timer);
-      // Preserve errors until a save actually succeeds. The retry button submits
-      // the latest local snapshot, not the older failed one.
-      if (!current.paused) current.timer = setTimeout(() => void flush(), 200);
+      if (!current.ready) {
+        // Excalidraw reports changes only after it loaded initialData, which replaces the canvas.
+        current.ready = true;
+        current.shown = {
+          elements: byId(toJson(elements)),
+          settings: pickSettings(appState),
+        };
+        takeIn();
+      }
+      // Runs for every pointer move, so compare counters here and contents only when saving.
+      const change = JSON.stringify([
+        elements.length,
+        library.hashElementsVersion(elements),
+        Object.keys(files).length,
+        pickSettings(appState),
+      ]);
+      if (change === current.lastChange) return;
+      current.lastChange = change;
+      schedule();
     },
-    [flush],
+    [library, schedule, takeIn],
   );
 
   useEffect(() => {
-    state.current.mounted = true;
-    const onPageHide = () => void flush();
+    const current = state.current;
+    current.mounted = true;
+    // Best effort only: closing a frame/app cannot guarantee a host reply.
+    // Normal persistence and explicit retry happen while the frame is live.
+    const onPageHide = () => void flushRef.current();
     window.addEventListener("pagehide", onPageHide);
     return () => {
       window.removeEventListener("pagehide", onPageHide);
-      state.current.mounted = false;
-      // Best effort only: closing a frame/app cannot guarantee a host reply.
-      // Normal persistence and explicit retry happen while the frame is live.
-      void flush();
+      current.mounted = false;
+      if (current.timer !== null) clearTimeout(current.timer);
     };
-  }, [flush]);
+  }, []);
 
   const reconnect = async () => {
     try {
-      await reload();
+      await read();
     } catch (cause) {
       setSaveError(cause instanceof Error ? cause.message : String(cause));
     }
   };
 
   // Gate the first mount, but do not destroy a user's unsaved native scene when
-  // an established connection temporarily fails. Same-version reload leaves
-  // it intact; a newer authoritative version follows the external-update path.
+  // an established connection temporarily fails.
   if (!hydrated && !state.current.ready)
     return (
       <main>
@@ -439,18 +647,24 @@ function ExcalidrawEditor({ library }: { library: ExcalidrawLibrary }) {
         )}
       </main>
     );
+  const hasSavedView = value.appState?.scrollX !== undefined;
   return (
-    <main>
-      <div style={{ height: 640, width: "100%" }}>
+    <main style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 360 }}>
+      {/* The host pads widget pages; a canvas should reach the edges of its frame. */}
+      <style>{"html[data-sizing] body { padding: 0 }"}</style>
+      <div style={{ flex: 1, minHeight: 0, width: "100%" }}>
         <Excalidraw
           initialData={{
             ...value,
             appState: {
               ...value.appState,
-              selectedElementIds: value.selection || value.appState.selectedElementIds || {},
+              selectedElementIds: value.selection || value.appState?.selectedElementIds || {},
             },
+            scrollToContent: !hasSavedView,
           }}
-          excalidrawAPI={setApi}
+          excalidrawAPI={(next) => {
+            api.current = next;
+          }}
           onChange={onChange}
           aiEnabled={false}
           UIOptions={{ canvasActions: { export: { saveFileToDisk: true } } }}
@@ -460,7 +674,7 @@ function ExcalidrawEditor({ library }: { library: ExcalidrawLibrary }) {
         <button
           type="button"
           disabled={saving || !hydrated || Boolean(error)}
-          onClick={() => void flush()}
+          onClick={() => void flushRef.current()}
         >
           Retry saving drawing
         </button>
@@ -470,7 +684,6 @@ function ExcalidrawEditor({ library }: { library: ExcalidrawLibrary }) {
           Reconnect drawing
         </button>
       )}
-      {notice && <p role="status">{notice}</p>}
       {(error || saveError) && (
         <p role="alert">Could not save drawing: {String(saveError || error)}</p>
       )}

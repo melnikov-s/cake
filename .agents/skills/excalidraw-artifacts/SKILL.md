@@ -144,7 +144,8 @@ Read live state with this exact call (replace the placeholder):
 The response is `{lineageId, version, value}`. Use the **outer storage version**
 as `expectedVersion`, not `value.version` (the Excalidraw file format), an element's
 `version`, or the artifact source revision. `value` is the live native scene with
-`type`, `version`, `source`, `elements`, `appState`, `files`, and `selection`.
+`type`, `version`, `source`, `elements`, `appState` and `files`. Leave `savedVersion`
+alone: it marks what the editor itself wrote.
 If `skeleton` is still present, present the same drawing to let the editor
 initialize, then reread before targeting native elements. Do not overwrite the
 seed or convert the existing scene back into skeletons.
@@ -157,9 +158,22 @@ appends belong in one call. JSON-pointer keys escape `~` as `~0` and `/` as `~1`
 
 Identify targets by stable element ID, then locate their array indices in the
 fresh read. Never reuse indices from an old snapshot. Preserve unrelated IDs,
-`containerId`, `boundElements`, bindings, files, deletion tombstones, selection,
-viewport and metadata. On a version conflict, reread and reapply only the intended
-delta; never retry a stale whole scene.
+`containerId`, `boundElements`, bindings, files, deletion tombstones and metadata.
+On a version conflict, reread and reapply only the intended delta; never retry a
+stale whole scene. Conflicts are normal while somebody draws.
+
+### Editing while somebody draws
+
+The drawing may be open on several devices. Every open copy merges your edit with
+its unsaved strokes, shape by shape and field by field, so change only the fields
+you mean to change. Raising an element's `version` is not needed. If a person
+changes the same field of the same shape at that moment, their value wins: read back.
+
+Each device keeps its own scroll, zoom, selection, theme and tool. None of them is
+stored, so you cannot see what a person has selected or move their view; ask which
+shape they mean. A `selection` in an older drawing is stale. `appState.scrollX`,
+`scrollY` and `zoom` only set the view in which the drawing opens; without them it
+opens centered on its content. The background colour and grid are shared.
 
 ### Rename a label
 
@@ -367,10 +381,9 @@ but must not be described as attached connectors.
   the array. Include a deleted shape's bound label and repair surviving reciprocal
   references/connector bindings. Never delete connected objects by blindly removing
   one array item. Only clear the canvas on explicit request.
-- **Metadata:** for non-text native element changes, increment the affected
-  element's native `version`, refresh `versionNonce` and `updated` in the same
-  patch. Keep `id` and `seed`. The renderer handles text-layout version bumps;
-  storage `expectedVersion` remains a separate number.
+- **Metadata:** keep `id` and `seed`. Leave an existing element's `version`,
+  `versionNonce` and `updated` alone; the open editor maintains them. Storage
+  `expectedVersion` is a separate number.
 
 ### Confirm and show the same drawing
 
@@ -419,6 +432,7 @@ widgets retain their published browser output until an explicit source revision;
 do not replace their source or drawing state without authorization.
 
 Keep local fonts/resources, hydration, JSON normalization, native text layout,
-single-flight/debounce, save acknowledgment and reconnect behavior. Never enable
-unsafe-eval, remote network access or parent access. Native remote collaboration
-and network-dependent features are unavailable; report those limits.
+merging, single-flight/debounce, failed-save retry and reconnect behavior. Never
+enable unsafe-eval, remote network access or parent access. Devices share a drawing
+through its saved state; Excalidraw's own live collaboration and other
+network-dependent features are unavailable. Report those limits.
