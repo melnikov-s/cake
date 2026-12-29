@@ -47,8 +47,12 @@ export function validationQueuePath(cwd = process.cwd()) {
 // release a slot. Each of these lanes has a registry of its own, so worktrees with
 // older scripts, which only know the main registry, keep counting it correctly.
 const sideLanes = {
-  // Format, lint and typecheck. One slot: a typecheck alone can take gigabytes of memory.
-  quick: { capacity: 1 },
+  // One typecheck peaks at 5 GB; two at once brought a 16 GB Mac to a memory warning. Older
+  // scripts run theirs in the registry named "quick", so this name must stay.
+  typecheck: { capacity: 1, registry: "quick" },
+  // Format, lint, Knip and listing tests. Each takes seconds and peaks at 1 GB or less, so
+  // both slots together add at most 2 GB to a typecheck.
+  light: { capacity: 2 },
   // A few named test files. One worker each, so both slots together add no more
   // workers than one ordinary test run.
   focused: { capacity: 2, env: { VITEST_MAX_WORKERS: "1" } },
@@ -59,13 +63,16 @@ const sideLanes = {
   // place in the main lane, so that sessions have one less.
   merge: { unlimited: true },
 };
-const sideSuffix = new RegExp(`\\.(${Object.keys(sideLanes).join("|")})\\.sqlite$`);
+const registryName = (lane) => sideLanes[lane].registry ?? lane;
+const sideSuffix = new RegExp(
+  `\\.(${Object.keys(sideLanes).map(registryName).join("|")})\\.sqlite$`,
+);
 
 function mainQueuePath(path) {
   return path.replace(sideSuffix, ".sqlite");
 }
 export function sideQueuePath(lane, path = validationQueuePath()) {
-  return mainQueuePath(path).replace(/\.sqlite$/, `.${lane}.sqlite`);
+  return mainQueuePath(path).replace(/\.sqlite$/, `.${registryName(lane)}.sqlite`);
 }
 
 export function validationQueueState(path = validationQueuePath()) {
@@ -149,7 +156,7 @@ function chooseLane(lane, path) {
     : lane;
 }
 
-// A `memoryHeavy` job keeps to the limit of its lane in a merge check too, but goes first in line.
+// A typecheck keeps to the limit of its lane in a merge check too, but goes first in line.
 export async function runValidationCommand(command, args, options = {}) {
   const path = options.queuePath ?? validationQueuePath(options.cwd);
   const priority = options.priority ?? 1;
@@ -157,7 +164,8 @@ export async function runValidationCommand(command, args, options = {}) {
   if (isValidationRun(path)) return runInherited(command, args, options);
   const mergeCheck = mergeCheckProcess();
   if (mergeCheck) holdMergeCheckPlace(mainQueuePath(path), mergeCheck);
-  const lane = mergeCheck && !options.memoryHeavy ? "merge" : chooseLane(options.lane, path);
+  const lane =
+    mergeCheck && options.lane !== "typecheck" ? "merge" : chooseLane(options.lane, path);
   const side = sideLanes[lane];
   return runElectronCommand(command, args, {
     ...options,

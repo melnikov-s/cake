@@ -23,7 +23,6 @@ import {
   setValidationQueueCapacity,
 } from "../../scripts/validation-queue.mjs";
 import {
-  isMemoryHeavy,
   misplacedTests,
   validationCommands,
   validationLane,
@@ -41,7 +40,10 @@ const runnerPath = resolve("scripts/validation-run.mjs");
 const lockPath = resolve("scripts/checkout-lock.mjs");
 const controlPath = resolve("scripts/validation-queue-control.mjs");
 const workersPath = resolve("scripts/vitest-workers.ts");
-/** The last commit whose scripts know nothing of merge checks. Worktrees keep such copies. */
+/**
+ * The last commit whose scripts know nothing of merge checks, and format, lint and typecheck in
+ * one lane. Worktrees keep such copies.
+ */
 const olderScripts = "5ae5e832a";
 // The merge queue may run this suite, but its fake jobs are not steps of that check.
 delete process.env.CAKE_MERGE_CHECK;
@@ -71,7 +73,7 @@ function fixture(t, { capacity = 1 } = {}) {
     for (const registry of registries) {
       assert.equal(validationQueueState(registry).running, 0);
       await rm(registry, { force: true });
-      for (const lane of ["quick", "focused", "captureBuild", "merge"]) {
+      for (const lane of ["typecheck", "light", "focused", "captureBuild", "merge"]) {
         assert.equal(sideQueueState(lane, registry).running, 0);
         await rm(sideQueuePath(lane, registry), { force: true });
       }
@@ -199,6 +201,21 @@ function repo(root, name) {
     "fixture",
   );
   return cwd;
+}
+/** A directory with the queue scripts of `olderScripts`, as in a worktree that was not rebased. */
+function olderCheckout(root) {
+  const older = join(root, "older");
+  for (const directory of ["scripts", "tests/fixtures"])
+    mkdirSync(join(older, directory), { recursive: true });
+  for (const file of [
+    "scripts/validation-queue.mjs",
+    "scripts/electron-run-queue.mjs",
+    "scripts/electron-process-cleanup.mjs",
+    "tests/fixtures/validation-queue-client.mjs",
+    "tests/fixtures/electron-queue-client.mjs",
+  ])
+    writeFileSync(join(older, file), `${git(".", "show", `${olderScripts}:${file}`)}\n`);
+  return older;
 }
 function alive(pid) {
   try {
@@ -435,50 +452,93 @@ for (const crash of [false, true]) {
 }
 
 test(
-  "a quick check runs beside a full main lane, one at a time, and adds no main slot",
+  "format and lint start while a typecheck runs and the main lane is full; a third waits for a light slot",
   { timeout: 30_000 },
   async (t) => {
     const f = fixture(t);
     const tests = f.start("tests", { priority: 2 });
+    const typecheck = f.start("typecheck", { lane: "typecheck" });
     await f.started("tests");
-    const lint = f.start("lint", { lane: "quick" });
-    await f.started("lint");
-    assert.deepEqual(validationQueueState(f.path), { capacity: 1, running: 1, queued: 0 });
-    assert.deepEqual(sideQueueState("quick", f.path), { capacity: 1, running: 1, queued: 0 });
+    await f.started("typecheck");
+    const waitingTypecheck = f.start("waiting-typecheck", { lane: "typecheck" });
+    await f.event(waitingTypecheck, "queued");
+    assert.match(waitingTypecheck.stderr(), /position 1 \(1\/1 typecheck running\)/);
 
-    const typecheck = f.start("typecheck", { lane: "quick" });
-    await f.event(typecheck, "queued");
-    assert.match(typecheck.stderr(), /position 1 \(1\/1 quick running\)/);
-    // A free main slot is not the quick lane's to take, and the reverse.
+    const format = f.start("format", { lane: "light", priority: 0 });
+    const lint = f.start("lint", { lane: "light", priority: 0 });
+    await f.started("format");
+    await f.started("lint");
+    for (const client of [format, lint]) assert.doesNotMatch(client.stderr(), /queued/);
+    const knip = f.start("knip", { lane: "light" });
+    await f.event(knip, "queued");
+    assert.match(knip.stderr(), /position 1 \(2\/2 light running\)/);
+    assert.deepEqual(validationQueueState(f.path), { capacity: 1, running: 1, queued: 0 });
+    assert.deepEqual(sideQueueState("typecheck", f.path), { capacity: 1, running: 1, queued: 1 });
+    assert.deepEqual(sideQueueState("light", f.path), { capacity: 2, running: 2, queued: 1 });
+
+    // A free slot of another lane is not theirs to take.
     f.release("tests");
     await success(tests);
-    f.release("lint");
-    const more = f.start("more-tests", { priority: 2 });
-    await success(lint);
-    await f.started("typecheck");
-    await f.started("more-tests");
-    const waiting = f.start("waiting-tests", { priority: 0 });
-    await f.event(waiting, "queued");
     f.release("typecheck");
     await success(typecheck);
-    assert.deepEqual(sideQueueState("quick", f.path), { capacity: 1, running: 0, queued: 0 });
+    await f.started("waiting-typecheck");
     await delay(1_000);
-    f.absent("waiting-tests");
-    f.release("more-tests");
-    await success(more);
-    await f.started("waiting-tests");
-    f.release("waiting-tests");
-    await success(waiting);
+    f.absent("knip");
+    f.release("format");
+    await success(format);
+    await f.started("knip");
+    for (const [name, client] of Object.entries({
+      lint,
+      knip,
+      "waiting-typecheck": waitingTypecheck,
+    })) {
+      f.release(name);
+      await success(client);
+    }
   },
 );
 
 test(
-  "two focused test runs go beside full main and quick lanes; a third waits, unless the main lane has room; each reports its times",
+  "typechecks of older and current scripts run one at a time, and a current format job beside them",
+  { timeout: 30_000 },
+  async (t) => {
+    const f = fixture(t);
+    const client = join(olderCheckout(f.root), "tests/fixtures/validation-queue-client.mjs");
+    // The older scripts call this lane "quick" and also format and lint in it.
+    const older = (name) => f.start(name, { client, lane: "quick" });
+    const current = (name) => f.start(name, { lane: "typecheck" });
+    const jobs = { "old-1": older("old-1") };
+    await f.started("old-1");
+    jobs["new-1"] = current("new-1");
+    await f.event(jobs["new-1"], "queued");
+    jobs["old-2"] = older("old-2");
+    await f.event(jobs["old-2"], "queued");
+    jobs["new-2"] = current("new-2");
+    await f.event(jobs["new-2"], "queued");
+    const format = f.start("format", { lane: "light" });
+    await f.started("format");
+    f.release("format");
+    await success(format);
+
+    const order = Object.keys(jobs);
+    for (const [index, name] of order.entries()) {
+      await f.started(name);
+      await delay(1_000);
+      for (const later of order.slice(index + 1)) f.absent(later);
+      assert.equal(sideQueueState("typecheck", f.path).running, 1);
+      f.release(name);
+      await success(jobs[name]);
+    }
+  },
+);
+
+test(
+  "two focused test runs go beside full main and typecheck lanes; a third waits, unless the main lane has room; each reports its times",
   { timeout: 60_000 },
   async (t) => {
     const f = fixture(t);
     const suite = f.start("suite", { priority: 2 });
-    const typecheck = f.start("typecheck", { lane: "quick" });
+    const typecheck = f.start("typecheck", { lane: "typecheck" });
     await f.started("suite");
     await f.started("typecheck");
     const waiting = f.start("waiting-suite", { priority: 2 });
@@ -653,22 +713,22 @@ test(
 );
 
 test(
-  "quick checks cancel while queued and while running without touching the main lane",
+  "typechecks cancel while queued and while running without touching the main lane",
   { timeout: 30_000 },
   async (t) => {
     const f = fixture(t);
     const tests = f.start("tests");
     await f.started("tests");
-    const running = f.start("running", { lane: "quick", mode: "tree" });
+    const running = f.start("running", { lane: "typecheck", mode: "tree" });
     const parent = await f.started("running");
     const child = await f.started("running-descendant");
-    const canceled = f.start("canceled", { lane: "quick" });
+    const canceled = f.start("canceled", { lane: "typecheck" });
     await f.event(canceled, "queued");
-    const next = f.start("next", { lane: "quick" });
+    const next = f.start("next", { lane: "typecheck" });
     await f.event(next, "queued");
     canceled.process.send({ cancel: true });
     await success(canceled, 130);
-    assert.deepEqual(sideQueueState("quick", f.path), { capacity: 1, running: 1, queued: 1 });
+    assert.deepEqual(sideQueueState("typecheck", f.path), { capacity: 1, running: 1, queued: 1 });
     running.process.kill("SIGTERM");
     await success(running, 143);
     await f.started("next");
@@ -684,19 +744,19 @@ test(
 );
 
 test(
-  "a crashed quick check frees its slot after its processes exit",
+  "a crashed typecheck frees its slot after its processes exit",
   { timeout: 30_000 },
   async (t) => {
     const f = fixture(t);
-    const crashed = f.start("crashed", { lane: "quick", mode: "tree" });
+    const crashed = f.start("crashed", { lane: "typecheck", mode: "tree" });
     const parent = await f.started("crashed");
     const child = await f.started("crashed-descendant");
-    const next = f.start("next", { lane: "quick" });
+    const next = f.start("next", { lane: "typecheck" });
     await f.event(next, "queued");
     const { owner } = f.sql(
       (db) =>
         db.prepare("SELECT owner FROM requests JOIN admissions ON requests.id = request_id").get(),
-      sideQueuePath("quick", f.path),
+      sideQueuePath("typecheck", f.path),
     );
     process.kill(Number(owner), "SIGKILL");
     await crashed.exit;
@@ -709,7 +769,7 @@ test(
 );
 
 test(
-  "jobs from a worktree with older scripts keep their slots and order beside the quick lane",
+  "jobs from a worktree with older scripts keep their slots and order beside the light lane",
   { timeout: 30_000 },
   async (t) => {
     const f = fixture(t);
@@ -741,11 +801,11 @@ test(
     admit(olderTests);
     const olderTypecheck = ticket(1);
 
-    const lint = f.start("lint", { lane: "quick" });
+    const lint = f.start("lint", { lane: "light" });
     await f.started("lint");
     const tests = f.start("tests", { priority: 2 });
     await f.event(tests, "queued");
-    // What an older `validation:queue status` reads: its own lane, no quick jobs.
+    // What an older `validation:queue status` reads: its own lane, no light jobs.
     assert.deepEqual(validationQueueState(f.path), { capacity: 1, running: 1, queued: 2 });
 
     finish(olderTests);
@@ -832,23 +892,23 @@ test(
 );
 
 test(
-  "a merge check's typecheck waits for one running quick check at most, and its other steps for none",
+  "a merge check's typecheck waits for one running typecheck at most, and its other steps for none",
   { timeout: 30_000 },
   async (t) => {
     const f = fixture(t);
-    const running = f.start("running", { lane: "quick" });
+    const running = f.start("running", { lane: "typecheck" });
     await f.started("running");
-    const waiting = f.start("waiting", { lane: "quick", priority: 0 });
+    const waiting = f.start("waiting", { lane: "typecheck", priority: 0 });
     await f.event(waiting, "queued");
     const check = f.mergeCheck(
-      f.step("lint", { lane: "quick" }),
-      f.step("types", { lane: "quick", memoryHeavy: true }),
+      f.step("lint", { lane: "light" }),
+      f.step("types", { lane: "typecheck" }),
     );
     await f.started("lint");
     assert.doesNotMatch(check.output(), /queued/);
     f.release("lint");
     await eventually(
-      () => /queued #\d+ types, position 1 \(1\/1 quick running\)/.test(check.output()),
+      () => /queued #\d+ types, position 1 \(1\/1 typecheck running\)/.test(check.output()),
       `The typecheck was not first in line: ${check.output()}`,
     );
     f.absent("types");
@@ -926,17 +986,7 @@ test(
   { timeout: 60_000 },
   async (t) => {
     const f = fixture(t, { capacity: 3 });
-    const older = join(f.root, "older");
-    for (const directory of ["scripts", "tests/fixtures"])
-      mkdirSync(join(older, directory), { recursive: true });
-    for (const file of [
-      "scripts/validation-queue.mjs",
-      "scripts/electron-run-queue.mjs",
-      "scripts/electron-process-cleanup.mjs",
-      "tests/fixtures/validation-queue-client.mjs",
-      "tests/fixtures/electron-queue-client.mjs",
-    ])
-      writeFileSync(join(older, file), `${git(".", "show", `${olderScripts}:${file}`)}\n`);
+    const older = olderCheckout(f.root);
     const client = join(older, "tests/fixtures/validation-queue-client.mjs");
     const names = ["old-1", "old-2", "old-3", "old-4"];
     const sessions = {};
@@ -999,8 +1049,10 @@ test(
 );
 
 for (const [outer, inner] of [
-  ["main", "quick"],
-  ["quick", "main"],
+  ["main", "light"],
+  ["light", "main"],
+  ["main", "typecheck"],
+  ["typecheck", "main"],
   ["main", "focused"],
   ["focused", "main"],
   ["main", "captureBuild"],
@@ -1022,37 +1074,48 @@ for (const [outer, inner] of [
   );
 }
 
-test("format, lint and typecheck use the quick lane; tests, builds and watchers do not", () => {
-  assert.deepEqual(
-    Object.keys(validationCommands).filter((name) => validationLane(name, []) === "quick"),
-    [
-      "format",
-      "format:check",
-      "lint",
-      "lint:electron-specs",
-      "lint:knip",
-      "lint:oxlint",
-      "lint:anti-slop:audit",
-      "typecheck",
-    ],
-  );
-  assert.equal(validationLane("--", ["oxfmt", "AGENTS.md"]), "quick");
+test("typechecks and light checks have their own lanes; tests, builds and watchers use neither", () => {
+  const inLane = (lane) =>
+    Object.keys(validationCommands).filter((name) => validationLane(name, []) === lane);
+  assert.deepEqual(inLane("typecheck"), ["typecheck"]);
+  assert.deepEqual(inLane("light"), [
+    "format",
+    "format:check",
+    "lint",
+    "lint:electron-specs",
+    "lint:knip",
+    "lint:oxlint",
+    "lint:anti-slop:audit",
+  ]);
+  for (const tool of ["oxfmt", "oxlint", "knip"])
+    assert.equal(validationLane("--", [tool, "AGENTS.md"]), "light");
+  assert.equal(validationLane("--", ["tsc", "--noEmit"]), "typecheck");
   assert.equal(validationLane("test:affected", []), "main");
-  assert.equal(validationLane("test:affected", ["--list"]), "quick");
+  assert.equal(validationLane("test:affected", ["--list"]), "light");
   assert.equal(validationLane("test:merge", ["e2e"]), "main");
-  assert.equal(validationLane("test:merge", ["e2e", "--list"]), "quick");
+  assert.equal(validationLane("test:merge", ["e2e", "--list"]), "light");
   assert.equal(validationLane("--", ["vitest", "run"]), "main");
   assert.equal(validationLane("--", ["tsc", "--noEmit", "--watch"]), "main");
+  assert.equal(validationLane("typecheck", ["--watch"]), "main");
 });
 
-test("only a typecheck keeps to its lane in a merge check", () => {
-  assert.deepEqual(
-    Object.keys(validationCommands).filter((name) => isMemoryHeavy(name, [])),
-    ["typecheck"],
+test("a command that includes a typecheck leaves it to the typecheck lane and holds no lock meanwhile", () => {
+  const combined = Object.entries(validationCommands).filter(([, { steps }]) =>
+    steps.some((step) => step.join(" ") === "pnpm typecheck"),
   );
-  assert.equal(isMemoryHeavy("--", ["tsc", "--noEmit"]), true);
-  assert.equal(isMemoryHeavy("--", ["tsc", "--watch"]), false);
-  assert.equal(isMemoryHeavy("--", ["oxlint", "src"]), false);
+  assert.deepEqual(
+    combined.map(([name]) => name),
+    ["check:merge", "check:main"],
+  );
+  for (const [name, { out, steps }] of combined) {
+    assert.equal(validationLane(name, []), undefined, name);
+    // A build lock held while a step waits could block the job that has the slot.
+    assert.equal(out, undefined, name);
+    for (const [command, script] of steps) {
+      assert.equal(command, "pnpm");
+      assert.ok(validationLane(script, []), script);
+    }
+  }
 });
 
 test("a screenshot has no lane, unless it compiles Swift; listing starts nothing", () => {
@@ -1070,7 +1133,7 @@ test("a screenshot has no lane, unless it compiles Swift; listing starts nothing
   assert.equal(validationLane("visual:capture", ["home"], full), "main");
   assert.equal(validationLane("visual:capture", ["home", "--no-build"], full), undefined);
   assert.equal(validationLane("visual:capture", ["--list"], full), undefined);
-  assert.equal(validationLane("test:electron:run", ["--list"]), "quick");
+  assert.equal(validationLane("test:electron:run", ["--list"]), "light");
   // This one builds first.
   assert.equal(validationLane("test:electron", ["--list"]), "main");
 });
@@ -1350,7 +1413,8 @@ test(
         capacity: 2,
         running: 0,
         queued: 0,
-        quick: { capacity: 1, running: 0, queued: 0 },
+        typecheck: { capacity: 1, running: 0, queued: 0 },
+        light: { capacity: 2, running: 0, queued: 0 },
         focused: { capacity: 2, running: 0, queued: 0 },
         captureBuild: { capacity: 2, running: 0, queued: 0 },
         mergeCheck: { holdsPlace: false },

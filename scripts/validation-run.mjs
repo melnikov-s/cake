@@ -43,10 +43,10 @@ export const validationCommands = {
     priority: 2,
     steps: [["vite", "build", "--config", "vite.browser.config.ts"]],
   },
-  format: { lane: "quick", priority: 0, steps: [["oxfmt", "."]] },
-  "format:check": { lane: "quick", priority: 0, steps: [["oxfmt", "--check", "."]] },
+  format: { lane: "light", priority: 0, steps: [["oxfmt", "."]] },
+  "format:check": { lane: "light", priority: 0, steps: [["oxfmt", "--check", "."]] },
   lint: {
-    lane: "quick",
+    lane: "light",
     priority: 1,
     steps: [
       ["pnpm", "lint:oxlint"],
@@ -56,13 +56,13 @@ export const validationCommands = {
   },
   // Fails when an Electron spec cannot be loaded. The list goes to stdout, errors to stderr.
   "lint:electron-specs": {
-    lane: "quick",
+    lane: "light",
     priority: 1,
     steps: [["sh", "-c", "playwright test --list > /dev/null"]],
   },
-  "lint:knip": { lane: "quick", priority: 1, steps: [["knip"]] },
+  "lint:knip": { lane: "light", priority: 1, steps: [["knip"]] },
   "lint:oxlint": {
-    lane: "quick",
+    lane: "light",
     priority: 0,
     steps: [
       [
@@ -74,7 +74,7 @@ export const validationCommands = {
       ],
     ],
   },
-  "lint:anti-slop:audit": { lane: "quick", priority: 1, steps: [["oxlint", "."]] },
+  "lint:anti-slop:audit": { lane: "light", priority: 1, steps: [["oxlint", "."]] },
   "theme:build": {
     priority: 1,
     steps: [
@@ -83,8 +83,10 @@ export const validationCommands = {
     ],
   },
   test: { priority: 2, steps: [["vitest", "run"]] },
+  // `split`: every step waits in its own lane. In one admission for all, the typecheck would run
+  // beside that of another job, and in the typecheck lane the tests would hold up all others.
   "check:merge": {
-    out: "writes",
+    split: true,
     priority: 2,
     steps: [
       ["pnpm", "format:check"],
@@ -95,7 +97,7 @@ export const validationCommands = {
   },
   // The daily check of main. A later step also says something when an earlier one fails.
   "check:main": {
-    out: "writes",
+    split: true,
     priority: 2,
     keepGoing: true,
     steps: [
@@ -202,7 +204,7 @@ export const validationCommands = {
     priority: 2,
     steps: [["node", "scripts/measure-backend-amplification.mjs"]],
   },
-  typecheck: { lane: "quick", priority: 1, steps: [["node", "scripts/typecheck.ts"]] },
+  typecheck: { lane: "typecheck", priority: 1, steps: [["node", "scripts/typecheck.ts"]] },
   // Takes its own locks in run.mjs, for as long as the application runs.
   "visual:capture": { priority: 2, steps: [["node", "scripts/visual-capture/run.mjs"]] },
 };
@@ -221,8 +223,13 @@ export function validationPriority(name, args) {
   return validationCommands[name]?.priority ?? 1;
 }
 
-// Tools that get the quick lane when run through `validation:run --`.
-const quickTools = new Set(["oxfmt", "oxlint", "knip", "tsc"]);
+// The lanes of tools that run through `validation:run --`.
+const toolLanes = new Map([
+  ["oxfmt", "light"],
+  ["oxlint", "light"],
+  ["knip", "light"],
+  ["tsc", "typecheck"],
+]);
 
 // One worker keeps every focused run near 1 GB, so what counts is how long it holds its slot.
 // Files that start the whole app take many times as long as other ones.
@@ -296,30 +303,22 @@ export function misplacedTests(name, args) {
   ].join("\n");
 }
 
-// Two typechecks at once peak at 10 GB, which brought a 16 GB Mac to a memory warning.
-export function isMemoryHeavy(name, args) {
-  return (
-    (name === "typecheck" || (name === "--" && args[0] === "tsc")) &&
-    validationLane(name, args) === "quick"
-  );
-}
-
-// A watcher never finishes, so it must not hold the quick lane's only slot. No lane: starts at once.
+// A watcher never finishes, so it must not hold a slot of a small lane. No lane: starts at once.
 export function validationLane(name, args, env = process.env) {
+  if (validationCommands[name]?.split) return undefined;
   if (name === "visual:capture")
     // A full build compiles Swift, which can take minutes.
     return captureWork(args) === "build" && env.CAKE_BUILD_MODE === "full" ? "main" : undefined;
   if (namesFewTestFiles(vitestArguments(name, args))) return "focused";
-  const quick =
-    name === "--"
-      ? quickTools.has(args[0])
-      : validationCommands[name]?.lane === "quick" ||
-        // Choosing tests takes seconds; running them does not.
-        (/^test:(affected|merge)$/.test(name) &&
-          args.some((arg) => /^--(list|why|help)(=|$)/.test(arg))) ||
-        // Loads every spec, which takes 1 GB, but starts no application.
-        (name === "test:electron:run" && args.includes("--list"));
-  return quick && !args.some((arg) => /^(-w|--watch)(=|$)/.test(arg)) ? "quick" : "main";
+  if (args.some((arg) => /^(-w|--watch)(=|$)/.test(arg))) return "main";
+  const lists =
+    // Choosing tests takes seconds; running them does not.
+    (/^test:(affected|merge)$/.test(name) &&
+      args.some((arg) => /^--(list|why|help)(=|$)/.test(arg))) ||
+    // Loads every spec, which takes 1 GB, but starts no application.
+    (name === "test:electron:run" && args.includes("--list"));
+  if (lists) return "light";
+  return (name === "--" ? toolLanes.get(args[0]) : validationCommands[name]?.lane) ?? "main";
 }
 
 const modulePath = fileURLToPath(import.meta.url);
@@ -334,7 +333,6 @@ if (process.argv[1] === modulePath) {
       if (!command) throw new Error("Usage: pnpm validation:run -- <command> [args...]");
       process.exitCode = await runValidationCommand(command, childArgs, {
         lane: validationLane(name, args),
-        memoryHeavy: isMemoryHeavy(name, args),
         label: command,
       });
     } else {
@@ -362,7 +360,6 @@ if (process.argv[1] === modulePath) {
           [modulePath, name, ...args],
           {
             lane,
-            memoryHeavy: isMemoryHeavy(name, args),
             priority: validationPriority(name, args),
             label: `pnpm ${name}`,
           },

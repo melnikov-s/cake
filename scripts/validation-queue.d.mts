@@ -4,10 +4,9 @@ export function runValidationCommand(
   options?: {
     cwd?: string;
     env?: NodeJS.ProcessEnv;
-    lane?: "quick" | "focused" | "captureBuild";
+    lane?: "typecheck" | "light" | "focused" | "captureBuild";
     priority?: 0 | 1 | 2;
     label?: string;
-    memoryHeavy?: boolean;
   },
 ): Promise<number>;
 

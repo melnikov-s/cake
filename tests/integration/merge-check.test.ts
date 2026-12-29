@@ -70,6 +70,8 @@ function setup() {
         encoding: "utf8",
         env: {
           ...process.env,
+          // This suite can itself be part of a merge check.
+          CAKE_MERGE_CHECK: undefined,
           CAKE_MERGE_CHECK_FAILURE: note,
           CAKE_MERGE_CHECK_RETRY: retry ? "1" : "",
         },

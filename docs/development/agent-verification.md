@@ -56,11 +56,21 @@ planted errors.
 
 Cake's repository tooling runs at most **three tests, builds or measurements at
 once by default**, across this checkout and all linked worktrees on the same user
-account, plus **one quick check** (format, lint, Knip or typecheck) and **two
+account, plus **one typecheck**, **two light checks** (format, lint or Knip) and **two
 focused test runs**. These have their own slots so that they never wait behind a long
-run. [Screenshots](#screenshots-and-the-queue) don't wait at all. There is only one quick
-slot because a single typecheck can use over 4 GB of
-memory. A focused run is `pnpm test`, `pnpm test:integration` or
+run. [Screenshots](#screenshots-and-the-queue) don't wait at all. There is only one
+typecheck slot because one typecheck peaks at 5 GB and two at once at 10 GB
+([measurements](#the-merge-check-and-the-queue)). A light check peaks at 1 GB or less and
+takes seconds, so two slots add at most 2 GB to a typecheck and still empty quickly when
+many sessions finish together. Measured in December 2026 on the whole repository:
+
+| Check        | Peak memory | Time |
+| ------------ | ----------- | ---- |
+| `oxfmt .`    | 0.3 GB      | 3 s  |
+| `oxlint src` | 0.4 GB      | 10 s |
+| `knip`       | 0.8 GB      | 10 s |
+
+A focused run is `pnpm test`, `pnpm test:integration` or
 `pnpm validation:run -- vitest run` with the paths of up to 20 existing test files. Files
 that start the whole app count as four: those in `tests/integration` and
 `tests/full-app`, and `*workflow.test.*`. So at most five of them fit. A focused run
@@ -89,11 +99,14 @@ Capacity is a positive integer stored in SQLite under
 `/tmp/cake-validation-<uid>/<hash-of-real-git-common-directory>.sqlite`, outside
 all worktrees. Changing it affects all waiting callers within one admission tick,
 never interrupts running work, and leaves the other slots alone. Their
-registries are the `.quick.sqlite`, `.focused.sqlite` and `.captureBuild.sqlite` files
-beside it, and `status` reports them under those names.
+registries are the `.quick.sqlite` (typechecks), `.light.sqlite`, `.focused.sqlite` and
+`.captureBuild.sqlite` files beside it. `status` reports them as `typecheck`, `light`,
+`focused` and `captureBuild`.
 The [merge check](#the-merge-check-and-the-queue) has a `.merge.sqlite` file there too.
-Worktrees with older scripts use only the main registry, for every check, so both
-versions count its slots alike. Do not delete a live registry: removing it can split
+Worktrees with older scripts format, lint and typecheck in the one slot of
+`.quick.sqlite`. Typechecks still use that file, so an old and a new one never run at once.
+Scripts from before that slot use only the main registry, for every check, so all versions
+count its slots alike, but their typechecks don't share the typecheck slot. Do not delete a live registry: removing it can split
 admission between old and new database handles. OS temp cleanup resets capacity on
 next use. A shared filesystem across different hosts is not supported.
 
@@ -115,9 +128,10 @@ Playwright takes up to four, as far as the
 Within a lane, formatting/Oxlint and focused unit tests have priority zero,
 typecheck/Knip/custom commands and focused integration tests priority one, and
 full tests/builds/E2E/performance work priority two. Through `validation:run --`,
-`oxfmt`, `oxlint`, `knip` and `tsc` use the quick lane; anything else except a focused
-run, and any `--watch`, uses the main one. `pnpm test:electron:run --list` uses the quick
-lane: it starts no application, but loading every spec takes 1 GB. Priority is a 30-second
+`oxfmt`, `oxlint` and `knip` use the light lane and `tsc` the typecheck lane; anything else
+except a focused run, and any `--watch`, uses the main one. So does a wrapped script: run
+`pnpm typecheck` itself, not `pnpm validation:run -- pnpm typecheck`, which would escape the
+typecheck limit. `pnpm test:electron:run --list` uses the light lane: it starts no application, but loading every spec takes 1 GB. Priority is a 30-second
 arrival-time credit per tier: a heavy ticket older by 60 seconds outranks a new
 fast ticket. Equal scores use FIFO. This only reorders waiting work, never
 preempts a running job, and eventually admits older work even under a stream of
@@ -159,7 +173,7 @@ The check command of Cake's merge queue doesn't wait in the main lane, and never
 session's check. Each of its steps starts at once, even if every slot is taken, and its test runs get the
 workers of a run that is alone.
 
-The typecheck is the exception. It goes first in line in the quick lane, also before older
+The typecheck is the exception. It goes first in line in the typecheck lane, also before older
 scripts, so it waits for one running job at most. Measured in December 2026 on a Mac with
 16 GB, while other sessions ran tests:
 
@@ -189,7 +203,7 @@ within about five seconds. Older scripts count and free it like any other job.
 
 Cake's merge queue sets `CAKE_MERGE_CHECK` to the ID of that process when it runs the check
 command. The scripts believe it only if they run below that process, so a copied variable does
-nothing. A command that you run yourself, and a merge manager's diagnosis, wait like any other.
+nothing. A command that you run yourself, and a diagnosis with `worktrees.runMergeCommand`, wait like any other.
 
 In the [Electron run queue](electron-testing.md#shared-automated-run-queue) the check goes
 first in line, also before older scripts. There it still waits for a free slot and starts with
@@ -308,6 +322,9 @@ pnpm test:merge e2e --list              # print which tests of a suite it would 
 pnpm check:main                         # every check and test, and a new recording
 ```
 
+`check:merge` and `check:main` take no slot themselves. Each of their steps waits in its own
+[lane](#shared-local-validation-lane), so their typecheck never runs beside another one.
+
 `pnpm test:merge` is the part with the tests. It runs the suites one after the other, and
 prints a line for each: how many files it chose, of how many, and why if it runs all of them.
 In the project's check command, make each check and each suite a step of its own instead of
@@ -375,7 +392,7 @@ compares the worktree, including uncommitted and untracked files, with
 the point where the branch left local `main`. Pass `--base <ref>` for another target
 branch. A rebase moves that point, but is no reason to run it again. It says when
 `main` has newer commits. It runs through the validation queue, and `--list` and `--why`
-use the quick lane.
+use the light lane.
 
 - **Unit tests:** Vitest follows imports, including dynamic ones, `?raw` files and
   mocks. A change to the Vitest config, a setup file, `pnpm-lock.yaml`, `tsconfig.json`
