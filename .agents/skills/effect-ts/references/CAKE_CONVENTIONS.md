@@ -122,6 +122,26 @@ contract and all callers together.
 - Main runtime and renderer error boundaries report defects; ordinary domain
   code does not turn defects into generic user-facing failures.
 
+`pnpm typecheck` fails on every Effect warning. Fix the cause:
+
+- Never put `Error` or `unknown` in the error channel. Map in `catch` itself:
+  `Effect.tryPromise({ try, catch: piSdkError("login") })`, not
+  `catch: (cause) => cause` with a later `mapError`. Keep what was thrown in a
+  `cause: Schema.Defect()` field, because diagnostics tell a broken call from a
+  refusal by it. A refusal has no `cause`.
+- Reuse the error of the Service that fails. A new class needs a field or tag
+  that a caller or diagnostics uses.
+- If nobody reads the failure, omit `catch`. The result is `Cause.UnknownError`
+  with the original in `cause`.
+- If the failure is a bug that no caller can handle, use `Effect.promise` or
+  `Effect.die`, not `tryPromise` with `orDie`.
+- Provide layers once. Use `Layer.mergeAll` for independent layers and
+  `Effect.provide(A.pipe(Layer.provideMerge(B)))` when `A` needs `B`, or when `B`
+  (such as a Logger) must be there while `A` builds. `A` wins where both provide
+  the same Service.
+- Test fakes fail with the error of the contract they replace. A call that the
+  test does not expect is `Effect.die("Unexpected ...")`.
+
 ## Lifetimes, concurrency, and caching
 
 For every resource or repeated asynchronous intent, state:

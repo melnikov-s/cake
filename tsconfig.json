@@ -15,7 +15,7 @@
       {
         "name": "@effect/language-service",
         "includeSuggestionsInTsc": false,
-        "ignoreEffectWarningsInTscExitCode": true,
+        "ignoreEffectWarningsInTscExitCode": false,
         "diagnosticSeverity": {
           "unstableApiUsage": "off"
         }
