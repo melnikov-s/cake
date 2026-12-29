@@ -44,12 +44,14 @@ for (const theme of ["light", "dark"] as const)
         .contentFrame()
         .getByRole("button", { name: "Save count" })
         .click();
-      await expect(
-        page
-          .locator('[data-widget-attachment="dashboard-right"] iframe')
-          .contentFrame()
-          .getByText("Shared count: 1", { exact: true }),
-      ).toBeVisible();
+      // The copy that saved, then another one that has to hear of it.
+      for (const copy of ["dashboard-left", "dashboard-right"])
+        await expect(
+          page
+            .locator(`[data-widget-attachment="${copy}"] iframe`)
+            .contentFrame()
+            .getByText("Shared count: 1", { exact: true }),
+        ).toBeVisible();
       await page.getByRole("button", { name: "1 artifacts", exact: true }).click();
       await page
         .getByRole("navigation", { name: "Artifact list" })

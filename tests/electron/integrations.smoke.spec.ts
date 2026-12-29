@@ -221,6 +221,8 @@ test("scripted session streams, reconnects and stops; cold catalog and reinstall
       await send(page, "Second turn");
       await expect(page.getByText("Scripted answer: Second turn", { exact: true })).toBeVisible();
       await expect(stop).toHaveCount(0);
+      // Cake resumes the chat that was selected last. This session must stay unopened.
+      await openCakeChat(page);
       let start = 0;
       page = await restart(async () => {
         await seedColdMetadata(cakeHome, project);
@@ -531,6 +533,9 @@ test("permanent chats keep separate histories and can delegate to the scripted d
           "Project coordinator probe",
         );
       });
+      // Cake resumes the chat that was selected last.
+      await expect(page.getByText("Project Pi response", { exact: true })).toBeVisible();
+      await openCakeChat(page);
       await expect(page.getByText("Global Pi response", { exact: true })).toBeVisible();
       await openProjectChat(page, "Project");
       await expect(page.getByText("Project Pi response", { exact: true })).toBeVisible();

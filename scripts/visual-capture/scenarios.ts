@@ -598,7 +598,7 @@ const toastNotificationsScenario: VisualCaptureScenario = {
     const stack = page.locator('[aria-live="polite"]').filter({
       has: page.getByText("Provider authentication", { exact: true }),
     });
-    await expect(stack.getByRole("alert")).toContainText("Could not open session");
+    await expect(stack.getByRole("alert")).toContainText("Could not open link");
     for (const tone of ["info", "warning", "error"] as const) {
       await emitRendererEvent(application, {
         type: "extension-ui-intent",
