@@ -1,7 +1,8 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
+import { pointAt } from "./fixtures/pointer";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { windowState } from "../fixtures/window-state";
@@ -159,13 +160,25 @@ for (const theme of ["light", "dark"] as const) {
       expect(await page.evaluate(() => matchMedia("(hover: none)").matches)).toBe(true);
       await page.getByRole("combobox", { name: "Message Project Chat", exact: true }).focus();
       await page.mouse.move(500, 200);
-      await automations.hover();
+      // While the names still show, an icon has no tooltip to give.
+      await expect(rail).toHaveAttribute("data-labels-visible", "false");
+      // The larger touch targets make the rail scroll, and a scroll closes a tooltip. Let the one
+      // that brings the icon into view pass before pointing at it.
+      const pointAtInRail = async (target: Locator) => {
+        await target.scrollIntoViewIfNeeded();
+        await page.evaluate(
+          () =>
+            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        );
+        await pointAt(page, target);
+      };
+      await pointAtInRail(automations);
       await expect(rail).toHaveAttribute("data-labels-visible", "false");
       await expect(page.getByRole("tooltip")).toHaveText("Automations");
       await page.screenshot({
         path: resolve(repositoryRoot, `.visual-captures/collapsed-tooltip-${theme}.png`),
       });
-      await project.hover();
+      await pointAtInRail(project);
       await expect(page.getByRole("tooltip")).toHaveText("cake");
       await expect(project).toHaveAccessibleName("Open Project Chat for cake");
       // Re-enable hover while the project tooltip is open; labels appear and stale bubble closes.

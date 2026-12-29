@@ -135,6 +135,8 @@ test("native RPC streams retire with their document without disconnecting the wi
         ]);
       const [target, other] = application.windows();
       if (!target || !other) throw new Error("Fixture windows did not load");
+      // A window reports its address before its document replaces the empty one.
+      await Promise.all([target.waitForLoadState(), other.waitForLoadState()]);
       const targetWindow = await application.browserWindow(target);
       const otherWindow = await application.browserWindow(other);
       const nativeId = await targetWindow.evaluate((win) => win.webContents.id);
@@ -193,6 +195,12 @@ test("native RPC streams retire with their document without disconnecting the wi
       await ack(other, 0);
       await expect.poll(counts).toEqual({ target: 1, other: 1, turn: "idle" });
 
+      // The window has loaded before Playwright knows of the new document.
+      const reloadAndFollow = async () => {
+        const [, id] = await Promise.all([target.waitForEvent("load"), reload()]);
+        return id;
+      };
+
       await test.step("same-document navigation preserves an acknowledged stream", async () => {
         await target.evaluate(() => {
           location.hash = "in-page";
@@ -210,7 +218,7 @@ test("native RPC streams retire with their document without disconnecting the wi
         // Deliberately never Ack this Chunk.
         await request(target, 7, "fixture.turn");
         await expect.poll(counts).toEqual({ target: 1, other: 1, turn: "running" });
-        expect(await reload()).toBe(nativeId);
+        expect(await reloadAndFollow()).toBe(nativeId);
         await expect.poll(counts).toEqual({ target: 0, other: 1, turn: "running" });
         expect(await publish(targetId, 200)).toBe(0);
       });
@@ -269,7 +277,7 @@ test("native RPC streams retire with their document without disconnecting the wi
           });
           await expect(target).toHaveURL(/#browser-in-page$/);
           expect(await browserViews()).toEqual({ all: 2, attached: [keep] });
-          await reload();
+          await reloadAndFollow();
           await connect(target);
           await browserRequest(target, "open-b", "open-browser", {
             sessionId: "b",

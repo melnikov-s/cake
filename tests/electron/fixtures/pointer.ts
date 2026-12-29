@@ -9,7 +9,17 @@ import type { Locator, Page } from "@playwright/test";
 export async function pointAt(page: Page, target: Locator) {
   const box = await target.boundingBox();
   if (!box) throw new Error("pointAt: the target is not painted");
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 });
+  // The box around a link that wraps has its middle between the lines, outside the link.
+  const line = await target.evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    const first =
+      [...element.getClientRects()].find(({ width, height }) => width > 0 && height > 0) ?? bounds;
+    return {
+      x: first.x - bounds.x + first.width / 2,
+      y: first.y - bounds.y + first.height / 2,
+    };
+  });
+  await page.mouse.move(box.x + line.x, box.y + line.y, { steps: 4 });
 }
 
 /**

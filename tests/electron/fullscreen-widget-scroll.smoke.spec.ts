@@ -145,8 +145,14 @@ for (const kind of ["widget", "html"] as const) {
               .getBoundingClientRect();
             return rect.top >= 0 && rect.bottom <= innerHeight;
           });
-        await page.mouse.wheel(0, 10000);
-        await expect.poll(bottomInView).toBe(true);
+        // A wheel sends a stream of events. A single one can come before a frame that has just
+        // appeared takes input, and is then lost.
+        const wheelToBottom = () =>
+          expect(async () => {
+            await page.mouse.wheel(0, 10000);
+            await expect.poll(bottomInView, { timeout: 1_000 }).toBe(true);
+          }).toPass({ timeout: 10_000 });
+        await wheelToBottom();
         await content.evaluate(() => {
           window.scrollTo(0, 0);
           document.body.scrollTop = 0;
@@ -165,8 +171,7 @@ for (const kind of ["widget", "html"] as const) {
         const resized = (await iframe.boundingBox())!;
         expect(resized.y + resized.height).toBeLessThanOrEqual(650);
         await page.mouse.move(resized.x + resized.width / 2, resized.y + resized.height / 2);
-        await page.mouse.wheel(0, 10000);
-        await expect.poll(bottomInView).toBe(true);
+        await wheelToBottom();
         if (kind === "widget")
           await expect(frame.getByRole("button", { name: "Hide detail" })).toBeVisible();
         await surface.getByRole("button", { name: "Exit fullscreen Inline visualization" }).click();

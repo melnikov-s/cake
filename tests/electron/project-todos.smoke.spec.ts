@@ -9,6 +9,7 @@ import { projectChatSessionId } from "../../src/domain/cake-chats/cakeChatLocati
 import { shortId } from "../../src/contracts/project-sessions/session-reference";
 import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
+import { pointAt } from "./fixtures/pointer";
 import { openProjectChat, showTodos } from "./fixtures/workspace-navigation";
 import { readStateDocument } from "../helpers/state-document";
 
@@ -420,11 +421,16 @@ test("Project Chat side pane, context, titled links and tool-resolved linked wor
     await send("INPUT_DIRECT");
     // Replying to the to-do's response assigns the turn to the to-do as well.
     const direct = transcript.getByText("Finished INPUT_DIRECT", { exact: true });
-    await direct.hover();
-    await direct
+    const reply = direct
       .locator('xpath=ancestor::*[@data-slot="transcript-item"]')
-      .getByRole("button", { name: "Reply to message" })
-      .click();
+      .getByRole("button", { name: "Reply to message" });
+    // A retried `hover` scrolls the message to the transcript's bottom edge, under the composer,
+    // where its actions are hidden.
+    await expect(async () => {
+      await pointAt(page, direct);
+      await expect(reply).toBeVisible({ timeout: 500 });
+    }).toPass({ timeout: 10_000 });
+    await reply.click();
     await send("INPUT_QUOTE");
     await reviewFocus.press("Enter");
     await expect(selected).toBeVisible();
