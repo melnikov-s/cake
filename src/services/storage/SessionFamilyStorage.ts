@@ -1669,6 +1669,18 @@ export const makeSessionFamilyStorageLive = (
               (item) =>
                 item.sessionId === owner.sessionId && item.projectPath === owner.projectPath,
             );
+          // One answer can settle several messages, and the readiness is bound to one of them. The
+          // others then don't lack it. That one's own settlement decides whether it holds.
+          const declaredTogether =
+            ready &&
+            document.autoMergeRequests?.some(
+              (item) =>
+                item.id !== turnId &&
+                answeredTurnIds?.includes(item.id) &&
+                item.sessionId === projectTask.sessionId &&
+                item.workspacePath === projectTask.workspacePath &&
+                item.readyToMerge,
+            );
           // A response obligation isn't itself an assignment. Only the original launch or
           // work explicitly adopted in flight owns implicit non-mergeable task completion.
           const finalResult =
@@ -1689,6 +1701,7 @@ export const makeSessionFamilyStorageLive = (
             // Lost work is no finished work that waits. It needs somebody now.
             !(hold && outcome === "complete") &&
             !projectTask?.followed &&
+            !declaredTogether &&
             (!request || !ready) &&
             projectTask &&
             settledAt &&
@@ -1725,6 +1738,10 @@ export const makeSessionFamilyStorageLive = (
                             state: "canceled" as const,
                             readyToMerge: false,
                             message: "Task turn did not complete successfully",
+                            // The other messages of its answer relied on it, so it needs a review.
+                            ...(settledAt && answeredTurnIds && answeredTurnIds.length > 1
+                              ? { settledAt }
+                              : null),
                           },
                   ),
                 }

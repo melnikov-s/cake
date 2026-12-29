@@ -23,7 +23,7 @@ const shares = [
 const queueShares = [
   ["resumed", "late", "lost", "silent", "failing", "revoked"],
   ["chained", "served", "vanished", "returned", "cut"],
-  ["managed", "unsaid", "unheard", "restarted"],
+  ["managed", "steered", "unsaid", "unheard", "restarted"],
 ];
 
 let directory = "";
@@ -124,6 +124,8 @@ describe("such a task in a project with a merge queue", () => {
     ["failing", "never joins if the turn that resumes it fails"],
     ["lost", "never joins if Claude Code crashes"],
     ["served", "joins only after the turn that follows a time limit"],
+    ["steered", "joins and merges if another message joined its first turn"],
+    ["unasked", "asks the user for nothing while the queue checks it"],
     ["unsaid", "joins after a late turn also if Claude Code doesn't tell its state"],
     ["silent", "never joins on a guess after a time limit, and merges once it is declared again"],
     [

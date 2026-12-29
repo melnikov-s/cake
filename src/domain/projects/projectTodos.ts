@@ -858,6 +858,54 @@ export const settleHeldResult = Effect.fn("ProjectTodos.settleHeldResult")(funct
       yield* settleShownResult(scope, item.id);
 });
 
+/** The open to-dos that ask the user to look at a session because Cake itself says so. */
+export function automaticReviews(state: ApplicationStateValue) {
+  return todoLists(state).flatMap(({ scope, todos }) =>
+    (todos?.items ?? []).flatMap((item) => {
+      const { attentionRequestId, completionReviews } = item;
+      if (item.state !== "open" || !item.needsAttention || !attentionRequestId) return [];
+      const [key] =
+        Object.entries(completionReviews ?? {}).find(([, id]) => id === attentionRequestId) ?? [];
+      return key
+        ? [
+            {
+              scope,
+              id: item.id,
+              sessionId: key.replace(stallReviewKey(""), ""),
+              attentionRequestId,
+            },
+          ]
+        : [];
+    }),
+  );
+}
+
+/** Cake lands the work after all. The same request can come back if that fails. */
+export const withdrawReview = Effect.fn("ProjectTodos.withdrawReview")(function* ({
+  scope,
+  id,
+  sessionId,
+  attentionRequestId,
+}: ReturnType<typeof automaticReviews>[number]) {
+  yield* change(scope, [id], (value) =>
+    Effect.succeed({
+      ...value,
+      items: value.items.map((item) => {
+        if (
+          item.id !== id ||
+          !item.needsAttention ||
+          item.attentionRequestId !== attentionRequestId
+        )
+          return item;
+        const completionReviews = { ...item.completionReviews };
+        if (completionReviews[sessionId] === attentionRequestId)
+          delete completionReviews[sessionId];
+        return commit(item, { needsAttention: false, completionReviews }, "agent");
+      }),
+    }),
+  );
+});
+
 interface DelegatedResult {
   readonly sessionId: string;
   readonly id: string;

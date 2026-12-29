@@ -24,9 +24,15 @@ import {
 } from "../../services/worktrees/WorktreeLandingCoordinator";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { resolutionNamespace } from "../project-sessions/projectSessionResolution";
-import { planDelegatedReviews, reviewDelegatedResult } from "../projects/projectTodos";
+import {
+  automaticReviews,
+  planDelegatedReviews,
+  reviewDelegatedResult,
+  withdrawReview,
+} from "../projects/projectTodos";
 import { projectAutoMergeBlock } from "./autoMergeHandoff";
 import { hasMergeQueue } from "./mergeQueuePolicy";
+import { landingPending } from "./sessionLandings";
 
 // Give the source session and landing admission room to settle before flagging a delay.
 const LANDING_GRACE_MS = 60_000;
@@ -65,6 +71,7 @@ function decision(
   if (taskCompletion) {
     // It never had a worktree, so there is nothing to land. Its owner gets the result as usual.
     if (taskCompletion.workspacePath === projectPath) return;
+    if (landingPending(sessionId, { document, landing })) return;
     const declaration = requests.find((item) => item.id === taskCompletion.turnId);
     const block =
       projectAutoMergeBlock(project) ??
@@ -212,6 +219,7 @@ function sameInputs(a: ReviewInputs, b: ReviewInputs) {
     a.application.cakeChatTodos === b.application.cakeChatTodos &&
     a.landing.operations === b.landing.operations &&
     a.landing.autoMergeProjects === b.landing.autoMergeProjects &&
+    a.landing.stoppedWork === b.landing.stoppedWork &&
     a.landing.autoMergeRunId === b.landing.autoMergeRunId
   );
 }
@@ -240,6 +248,21 @@ function planReviews({ document, application, landing }: ReviewInputs) {
   });
 }
 
+/** Requests about work whose readiness was accepted since, so that Cake lands it. */
+function planWithdrawals({ document, application, landing }: ReviewInputs, now: number) {
+  return automaticReviews(application).filter(({ sessionId }) => {
+    const requests = (document.autoMergeRequests ?? []).filter(
+      (item) => item.sessionId === sessionId,
+    );
+    // Any other landing, such as a rebase, leaves the request as true as it was.
+    if (!requests.at(-1)?.readyToMerge || !landingPending(sessionId, { document, landing }))
+      return false;
+    const owner = document.sessionPurposes?.find((item) => item.sessionId === sessionId);
+    const review = owner && decision(owner, document, requests, application, landing);
+    return !review || (review.availableAt !== undefined && now < review.availableAt);
+  });
+}
+
 /** The serial recovery worker owns one in-memory plan. Snapshots invalidate it; the clock
  * only wakes pending work. No result is persisted here except through to-do authority. */
 export function makeReconciler() {
@@ -252,7 +275,7 @@ export function makeReconciler() {
     const application = yield* ApplicationState;
     // Keep reading the file identity even when idle, including out-of-band changes.
     const document = yield* storage.state();
-    const inputs = {
+    let inputs = {
       document,
       application: application.snapshot(),
       landing: yield* landingState(),
@@ -260,6 +283,18 @@ export function makeReconciler() {
     const now = yield* Clock.currentTimeMillis;
     const unchanged = previous !== undefined && sameInputs(previous, inputs);
     if (unchanged && now < nextPassAt) return;
+
+    let withdrawn = true;
+    if (!unchanged)
+      for (const review of planWithdrawals(inputs, now)) {
+        yield* withdrawReview(review).pipe(
+          Effect.catch((error) => {
+            withdrawn = false;
+            return Effect.logWarning("Could not withdraw a review of work that lands", error);
+          }),
+        );
+        inputs = { ...inputs, application: application.snapshot() };
+      }
 
     const remaining: typeof pending = [];
     let next = Infinity;
@@ -344,7 +379,8 @@ export function makeReconciler() {
         remaining.push(candidate);
       }
     }
-    previous = inputs;
+    // The next pass plans again what could not be withdrawn.
+    previous = withdrawn ? inputs : undefined;
     pending = remaining;
     nextPassAt = next;
   })();

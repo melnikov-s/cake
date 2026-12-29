@@ -285,8 +285,9 @@ export const report = Effect.fn("AutoMerge.reportReadiness")(function* (
       message: `Only the root of this Session Family, session ${family.parentSessionId}, can declare readiness, for the work of the whole family. Commit your work and report it to your parent.`,
     });
   const ids = yield* (yield* CakeSessionRuntimes).executingTurnIds(target);
-  // Pi consumes steering and coordination inputs into one run. The oldest accepted
-  // consumed input anchors that run; the rest are not competing task executions.
+  // Steering and coordination inputs are consumed into one run, and one of them anchors it: the
+  // oldest, or the latest where the run continues turns that waited for the background. Whatever
+  // settles with it shares the declaration.
   const id = ids[0];
   if (!id)
     return yield* new WorktreeLandingError({

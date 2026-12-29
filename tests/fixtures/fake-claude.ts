@@ -1307,6 +1307,8 @@ let ownTurn: AbortController | undefined;
 async function finishTask(current: Turn) {
   const { execFileSync } = await import("node:child_process");
   const git = (...command: string[]) => execFileSync("git", command, { cwd, encoding: "utf8" });
+  const steered = Promise.withResolvers<string>();
+  if (current.text.includes("LEAVE THE STEERED TESTS")) current.steered = steered.resolve;
   const [, agent] = /LEAVE THE AGENT (\w+)/.exec(current.text) ?? [];
   if (agent) {
     await signal(`${agent}-start`);
@@ -1325,7 +1327,8 @@ async function finishTask(current: Turn) {
   const ready = { readyToMerge: true, taskCompleted: true, ...claim };
   const declare = (by: Turn) => cake("worktrees.reportReadiness", ready, by);
   const [, pace, tests] =
-    /LEAVE THE (SLOW|LATE|QUICK|SETTLING|CHAINED|FIXED) TESTS (\w+)/.exec(current.text) ?? [];
+    /LEAVE THE (SLOW|STEERED|LATE|QUICK|SETTLING|CHAINED|FIXED) TESTS (\w+)/.exec(current.text) ??
+    [];
   if (tests) {
     const readReport = async (own: Turn) => {
       try {
@@ -1357,7 +1360,9 @@ async function finishTask(current: Turn) {
       await say(text(`The ${tests} tests passed; more of them are running.`));
     };
     const more = pace === "CHAINED" || pace === "FIXED";
-    const late = pace !== "SLOW" && !more;
+    const late = pace !== "SLOW" && pace !== "STEERED" && !more;
+    // Another message joins the turn before it ends.
+    if (pace === "STEERED") await steered.promise;
     void backgroundTask(tests, "local_bash", more ? runMore : readReport, late);
     await say(text(`The ${tests} tests are running; I’ll continue when they finish.`));
     const reported = async () => {

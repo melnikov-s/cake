@@ -1027,6 +1027,146 @@ it.effect.each(["clean", "dirty", "merging", "rebasing", "error"] as const)(
   },
 );
 
+it.effect.each(["completes", "is blocked"] as const)(
+  "asks for no review if the readiness is bound to another message of the same answer, and that one %s",
+  (outcome) => {
+    // A message was steered into the launch turn. Background work then resumed both, latest first.
+    const test = fixture({ executingTurns: ["steered", "turn"] });
+    const answer = {
+      ...taskAnswer,
+      result: { ...taskAnswer.result, answeredTurnIds: ["turn", "steered"] },
+    };
+    return Effect.gen(function* () {
+      yield* trackOwner;
+      yield* setEnabled("/project", true);
+      const storage = yield* SessionFamilyStorage;
+      yield* storage.recordTurn(launchTurn);
+      yield* storage.recordTurn({
+        ...launchTurn,
+        turnId: "steered",
+        requestMessageId: "steered",
+        threadId: "steered",
+      });
+      if (outcome === "is blocked")
+        yield* storage.recordReport("steered", { outcome: "blocked", text: "Which layout?" });
+      expect(yield* report(target, readiness)).toEqual({ eligible: true });
+      expect((yield* requests)[0]?.id).toBe("steered");
+      const hooks = yield* ownerTurnHooks();
+      yield* hooks.onTurnSettled(answer);
+      yield* test.reconcile;
+      expect(yield* tracked).not.toHaveProperty("completionReviews");
+      yield* hooks.onTurnSettled({ ...answer, turnId: "steered" });
+      yield* test.reconcile;
+      const blocked = outcome === "is blocked";
+      expect((yield* requests)[0]?.state).toBe(blocked ? "canceled" : "ready");
+      expect((yield* tracked).needsAttention).toBe(blocked);
+    }).pipe(Effect.provide(test.layer));
+  },
+);
+
+/** The launch turn ended without readiness, and Cake asked the user to look at it. */
+const reviewLaunch = (test: ReturnType<typeof fixture>) =>
+  Effect.gen(function* () {
+    yield* trackOwner;
+    yield* setEnabled("/project", true);
+    yield* (yield* SessionFamilyStorage).recordTurn(launchTurn);
+    yield* (yield* ownerTurnHooks()).onTurnSettled(taskAnswer);
+    yield* test.reconcile;
+    expect(yield* tracked).toMatchObject({
+      needsAttention: true,
+      attentionReason: expect.stringContaining("No validated merge readiness"),
+    });
+    yield* admitNewInput;
+    test.setExecutingTurns(["next-input"]);
+  });
+
+it.effect(
+  "withdraws its request once readiness is accepted, and asks again if landing fails",
+  () => {
+    const test = fixture({ failure: true });
+    return Effect.gen(function* () {
+      yield* reviewLaunch(test);
+      const coordinator = yield* WorktreeLandingCoordinator;
+      const stopQueue = (stoppedWork: ReadonlyMap<string, string>) =>
+        SubscriptionRef.update(coordinator.state, (state) => ({ ...state, stoppedWork }));
+      yield* report(target, readiness);
+      yield* test.reconcile;
+      expect((yield* tracked).needsAttention, "its turn can still fail").toBe(true);
+      yield* stopQueue(new Map([["owner", "the check fails on main"]]));
+      yield* settleOwnerTurn("next-input");
+      yield* test.reconcile;
+      expect((yield* tracked).needsAttention, "nothing lands it").toBe(true);
+      yield* stopQueue(new Map());
+      yield* test.reconcile;
+      expect((yield* tracked).needsAttention).toBe(false);
+
+      yield* runPass();
+      yield* terminal;
+      yield* runPass();
+      yield* test.reconcile;
+      expect(yield* tracked).toMatchObject({
+        needsAttention: true,
+        attentionReason: expect.stringContaining("Target dirty"),
+      });
+    }).pipe(Effect.provide(test.layer));
+  },
+);
+
+it.effect("asks again with the same request if the repair of a failed landing fails too", () => {
+  const test = fixture();
+  return Effect.gen(function* () {
+    yield* trackOwner;
+    yield* setEnabled("/project", true);
+    const storage = yield* SessionFamilyStorage;
+    yield* report(target, readiness);
+    yield* settleOwnerTurn("turn");
+    yield* storage.updateAutoMerge("turn", "failed", "Merge conflict in the toolbar");
+    yield* test.reconcile;
+    const { attentionRequestId } = yield* tracked;
+    expect(yield* tracked).toMatchObject({ needsAttention: true });
+
+    const [failed] = yield* requests;
+    const { settledAt: _settledAt, ...declaration } = failed!;
+    yield* storage.recordAutoMerge({
+      ...declaration,
+      id: "repair",
+      state: "pending",
+      readyToMerge: true,
+      repairAttempt: 1,
+      repairOfRequestId: "turn",
+    });
+    yield* settleOwnerTurn("repair");
+    yield* test.reconcile;
+    expect((yield* tracked).needsAttention).toBe(false);
+    yield* storage.updateAutoMerge("repair", "failed", "Merge conflict in the sidebar");
+    yield* test.reconcile;
+    expect(yield* tracked).toMatchObject({
+      needsAttention: true,
+      attentionRequestId,
+      attentionReason: expect.stringContaining("sidebar"),
+    });
+  }).pipe(Effect.provide(test.layer));
+});
+
+it.effect("leaves what an agent asks the user when the work becomes ready", () => {
+  const test = fixture();
+  return Effect.gen(function* () {
+    yield* reviewLaunch(test);
+    const { id, revision } = yield* tracked;
+    yield* projectTodos.update("/project", {
+      id,
+      expectedRevision: revision,
+      needsAttention: true,
+      attentionReason: "Which of the two layouts do you want?",
+      attentionRequestId: "layout",
+    });
+    yield* report(target, readiness);
+    yield* settleOwnerTurn("next-input");
+    yield* test.reconcile;
+    expect(yield* tracked).toMatchObject({ needsAttention: true, attentionRequestId: "layout" });
+  }).pipe(Effect.provide(test.layer));
+});
+
 it.effect("skips a manual merge prompt for a clean declaration while auto-merge is off", () => {
   const test = fixture({ checkout: "clean" });
   return Effect.gen(function* () {

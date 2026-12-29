@@ -18,23 +18,31 @@ import { startDelegation } from "./claude-delegation";
 // named after what then happens, and reports by itself, so that one failure hides no other.
 const servers = ["served", "silent", "vanished", "cut", "unheard", "lost", "restarted", "doubtful"];
 const latePaces = { quick: "QUICK", settling: "SETTLING", late: "LATE", unsaid: "LATE" };
-const paces: Record<string, string> = { ...latePaces, chained: "CHAINED", fixed: "FIXED" };
+const paces: Record<string, string> = {
+  ...latePaces,
+  chained: "CHAINED",
+  fixed: "FIXED",
+  steered: "STEERED",
+};
 /** Their Claude Code never says whether it is idle. */
 const silent = ["silent", "vanished", "unsaid"];
 /**
  * In a project with a check command, finished work goes through the merge queue. Every check adds a
- * line to `checks`, and fails with the words in `refuse`, except for what `main` already has.
+ * line to `checks`, waits while `hold` exists, and fails with the words in `refuse`, except for what
+ * `main` already has.
  */
 const queued = process.env.CAKE_TEST_MERGE_QUEUE === "1";
 const home = process.env.CAKE_HOME ?? "";
 const checks = join(home, "checks");
 const refuse = join(home, "refuse");
+const hold = join(home, "hold");
 const checked = () => (existsSync(checks) ? readFileSync(checks, "utf8").length : 0);
 const finishTask = queued ? "FINISH THE TASK, CHECKED BY CAKE" : "FINISH THE TASK";
 if (queued)
   writeFileSync(
     join(home, "check.sh"),
     `echo checked >> '${checks}'
+while [ -e '${hold}' ]; do sleep 0.05; done
 [ ! -e '${refuse}' ] || [ "$(git rev-parse HEAD)" = "$(git rev-parse main)" ] || { cat '${refuse}'; exit 1; }
 `,
   );
@@ -552,6 +560,40 @@ const scenarios = {
   }),
 };
 
+/**
+ * Project Chat sends a message while the task works, and both settle together after the tests. The
+ * readiness is then bound to that message, not to the one that started the task.
+ */
+const steered = Effect.gen(function* () {
+  const before = checked();
+  const task = yield* delegate("steered");
+  checkedBefore.set(task.sessionId, before);
+  yield* answers(task, /Claude's change/);
+  yield* agentControl.invoke(
+    "sessions.send",
+    {
+      sessionId: task.sessionId,
+      text: "Only so that you know",
+      delivery: "steer",
+      resultDelivery: "ignore",
+    },
+    chat,
+  );
+  yield* answerOf(task, running("steered"));
+  yield* assertUnfinished(task, "steered");
+  writeFileSync(hold, "");
+  yield* resume(task, "steered");
+  yield* answers(task, /and the change is ready/);
+  const declared = yield* requestOf(task.sessionId);
+  assert.notEqual(declared?.id, task.sessionId, "The readiness is bound to the first message");
+  fake.signal("steered-end", "now");
+  yield* until(Effect.sync(checked), (count) => count > before);
+  yield* settle;
+  yield* attempt("unasked", assertUnasked(task));
+  rmSync(hold);
+  yield* landed(task);
+  yield* reported(passed("steered"));
+});
 /** The queue gives work back, and the turn that repairs it leaves its tests running too. */
 const returned = Effect.gen(function* () {
   writeFileSync(refuse, `${finishTask}, LEAVE THE SLOW TESTS returnedAgain`);
@@ -650,8 +692,8 @@ const managed = Effect.gen(function* () {
 });
 const available: Record<
   string,
-  (typeof scenarios)[keyof typeof scenarios] | typeof returned | typeof managed
-> = { ...scenarios, returned, managed };
+  (typeof scenarios)[keyof typeof scenarios] | typeof steered | typeof returned | typeof managed
+> = { ...scenarios, steered, returned, managed };
 /** The scenarios for this backend. `restarted` is the one that outlives a restart of Cake. */
 const chosen = (process.env.CAKE_TEST_SCENARIOS ?? "").split(",");
 const selected = chosen
