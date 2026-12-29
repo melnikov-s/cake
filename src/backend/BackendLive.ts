@@ -108,6 +108,7 @@ import {
   revokeInlineWidget,
 } from "../services/widgets/inline-widget-document-registry";
 import { ManagedWorktreesLive } from "../services/worktrees/ManagedWorktreesLive";
+import { makeMergeCheckProcessesLive } from "../services/worktrees/MergeCheckProcessesLive";
 import { makeWorktreeCommandsLive } from "../services/worktrees/WorktreeCommandsLive";
 import { WorktreeLandingCoordinatorLive } from "../services/worktrees/WorktreeLandingCoordinator";
 import { loadReviewSessionProjection } from "../services/pi/runtime/sidecar-runtime";
@@ -349,6 +350,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
         GitLive,
         StorageLive,
         makeWorktreeCommandsLive(paths.worktreeLogs).pipe(Layer.provide(BootstrapLive)),
+        makeMergeCheckProcessesLive(paths.worktreeLogs).pipe(Layer.provide(BootstrapLive)),
       ),
     ),
   );

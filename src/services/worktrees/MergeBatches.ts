@@ -1,4 +1,4 @@
-import { Deferred, Effect, FileSystem, Option, Path, Ref, Schedule } from "effect";
+import { Clock, Effect, FileSystem, Path, Ref, Schedule } from "effect";
 import type {
   MergePublication,
   WorktreeRecord,
@@ -7,15 +7,17 @@ import { Git } from "../git/Git";
 import type { WorktreeStorageError } from "../storage/WorktreeStorage";
 import type {
   BranchReplay,
-  ManagedWorktreesService,
   MergeAuthorization,
+  MergeCheckCommand,
   MergeCheckObserver,
   MergeCheckResult,
+  ManagedWorktreesService,
   PublishResult,
 } from "./ManagedWorktrees";
 import { checkStepsOf } from "./check-steps";
 import { checkFailureIn } from "./check-failure";
-import { readLogTail } from "./log-tail";
+import { commandFailureMessage, crashSummary, readLogTail } from "./log-tail";
+import { MergeCheckProcesses, type MergeCheckProcess } from "./MergeCheckProcesses";
 import { matchesMerge, mergeCommitsIn } from "./merge-commit-changes";
 import { WorktreeCommands } from "./WorktreeCommands";
 import { outstandingStats } from "./worktree-branch-diff";
@@ -25,6 +27,8 @@ import { internalError } from "./WorktreeRefused";
 import type { WorktreeRepository } from "./WorktreeRepository";
 
 const FAILURE_TAIL_BYTES = 512 * 1_024;
+const OUTPUT_TAIL_BYTES = 16 * 1_024;
+const FAILURE_NOTE = "failure";
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 const cwdOf = (record: WorktreeRecord) => record.checkoutPath ?? record.worktreePath;
 const named = (files: ReadonlyArray<string>) =>
@@ -50,9 +54,8 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const commands = yield* WorktreeCommands;
+  const processes = yield* MergeCheckProcesses;
   const { git, gitMutation, gitOptional } = repository;
-  /** Files that setup left untracked in a batch checkout, as patterns that `git clean` keeps. */
-  const setupFiles = yield* Ref.make(new Map<string, ReadonlyArray<string>>());
 
   const find = Effect.fn("MergeBatches.find")(function* (worktreePath: string) {
     const record = (yield* Ref.get(recordsRef)).find((item) => item.worktreePath === worktreePath);
@@ -127,18 +130,28 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     return changes;
   });
 
+  /** Git's own folder of a checkout. It goes away together with the checkout. */
+  const gitDirectory = (cwd: string) =>
+    git(cwd, "rev-parse", "--absolute-git-dir").pipe(Effect.map((value) => value.trim()));
+  /**
+   * Files that setup left untracked, as patterns that `git clean` keeps. The first look decides,
+   * also for a Cake that finds the checkout after a restart, because a check leaves files as well.
+   */
+  const setupFiles = Effect.fn("MergeBatches.setupFiles")(function* (cwd: string) {
+    const list = path.join(yield* gitDirectory(cwd), "cake-setup-files");
+    if (!(yield* fileSystem.exists(list))) {
+      const untracked = yield* git(cwd, "ls-files", "-z", "--others", "--exclude-standard");
+      yield* fileSystem.writeFileString(`${list}.new`, untracked);
+      yield* fileSystem.rename(`${list}.new`, list);
+    }
+    return (yield* fileSystem.readFileString(list))
+      .split("\0")
+      .filter(Boolean)
+      .flatMap((file) => ["-e", `/${file.replace(/[\\*?[\]!# ]/g, "\\$&")}`]);
+  });
   /** Puts a batch checkout on a commit, without what an earlier check or branch left behind. */
   const checkOut = Effect.fn("MergeBatches.checkOut")(function* (cwd: string, commit: string) {
-    let kept = (yield* Ref.get(setupFiles)).get(cwd);
-    if (!kept) {
-      const untracked = yield* git(cwd, "ls-files", "-z", "--others", "--exclude-standard");
-      kept = untracked
-        .split("\0")
-        .filter(Boolean)
-        .flatMap((file) => ["-e", `/${file.replace(/[\\*?[\]!# ]/g, "\\$&")}`]);
-      const next = kept;
-      yield* Ref.update(setupFiles, (files) => new Map(files).set(cwd, next));
-    }
+    const kept = yield* setupFiles(cwd);
     if (yield* repository.rebaseInProgress(cwd)) yield* gitMutation(cwd, "rebase", "--abort");
     yield* gitMutation(cwd, "reset", "--hard", "--quiet");
     yield* gitMutation(cwd, "clean", "-ffdq", ...kept);
@@ -249,132 +262,173 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     return (yield* git(cwd, "diff", "--stat=120,80,12", from, to, "--")).trim();
   });
 
+  /** Undefined if Cake cannot take the command apart. */
+  const chosenSteps = ({ script, parts }: MergeCheckCommand) => {
+    const steps = checkStepsOf(script);
+    return steps?.only(parts ?? steps.commands.map((_, step) => ({ step })));
+  };
+  const failed = Effect.fn("MergeBatches.failed")(function* (
+    logPath: string,
+    reason: Extract<MergeCheckResult, { passed: false }>["reason"],
+    summary: string,
+  ) {
+    const message = yield* commandFailureMessage(fileSystem, { label: "check", summary, logPath });
+    return { passed: false as const, reason, message, logPath };
+  });
+
+  /** Reports the steps of a check until it has ended, and tells how it did. */
+  const follow = Effect.fn("MergeBatches.follow")(function* (
+    check: MergeCheckProcess,
+    command: MergeCheckCommand,
+    observer: MergeCheckObserver,
+  ): Effect.fn.Return<MergeCheckResult | undefined, unknown> {
+    const { logPath } = check;
+    /** The commands after the first, by position, each with the second in which it started. */
+    const marksFile = path.join(check.directory, "steps");
+    const marks = fileSystem.readFileString(marksFile).pipe(
+      Effect.orElseSucceed(() => ""),
+      Effect.map((text) =>
+        text
+          .split("\n")
+          .slice(0, -1)
+          .map((line) => line.split(" ").map(Number)),
+      ),
+    );
+    let seen = 0;
+    const look = Effect.gen(function* () {
+      const started = (yield* marks).slice(seen);
+      const now = yield* Clock.currentTimeMillis;
+      for (const [position = 0, second = NaN] of started) {
+        seen += 1;
+        // The end of that second, so that no step seems to start before the one before it did.
+        yield* observer.stepStarted(position, second ? Math.min(second * 1_000 + 999, now) : now);
+      }
+    });
+    const end = yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* look.pipe(Effect.repeat(Schedule.spaced("500 millis")), Effect.forkScoped);
+        return yield* processes.awaitEnd(check, observer.whenUncertain);
+      }),
+    );
+    yield* look;
+    if (!end) return undefined;
+    const { endedAt, exitCode } = end;
+    if (end.reason === "exit" && exitCode === 0) {
+      // Only the output of failed checks is worth keeping.
+      yield* fileSystem.remove(logPath, { force: true }).pipe(Effect.ignore);
+      return { passed: true, endedAt };
+    }
+    const crash = crashSummary(exitCode);
+    const [reason, summary] =
+      end.reason === "timeout"
+        ? (["timeout", "timed out and was stopped"] as const)
+        : crash
+          ? (["crash", crash] as const)
+          : (["exit", `failed with exit code ${exitCode}`] as const);
+    // A sleep makes tests and connections time out, so it can be the cause of any failure.
+    const failure = yield* end.slept
+      ? failed(logPath, "sleep", `${summary}, and the computer slept while it ran`)
+      : failed(logPath, reason, summary);
+    const output = yield* readLogTail(fileSystem, logPath, FAILURE_TAIL_BYTES).pipe(
+      Effect.orElseSucceed(() => ({ text: "", truncated: false })),
+    );
+    // After a sleep it says nothing about the commit.
+    const found = end.slept ? { slept: end.slept } : checkFailureIn(output.text, output.truncated);
+    const started = yield* marks;
+    // Naming a step that passed would search for the wrong failure, so a gap names none.
+    const failedStep =
+      (yield* repository.exists(marksFile)) &&
+      started.every(([position], index) => position === index + 1)
+        ? chosenSteps(command)?.steps[started.length]
+        : undefined;
+    const failureNote =
+      command.failureNote === undefined
+        ? undefined
+        : yield* fileSystem
+            .readFileString(path.join(check.directory, FAILURE_NOTE))
+            .pipe(Effect.orElseSucceed(() => undefined));
+    return {
+      ...failure,
+      endedAt,
+      ...found,
+      ...(failedStep === undefined ? null : { failedStep }),
+      ...(failureNote === undefined ? null : { failureNote }),
+    };
+  });
+
   const check = Effect.fn("MergeBatches.check")(function* (
     batchPath: string,
     commit: string,
-    command: Parameters<ManagedWorktreesService["checkBatch"]>[2],
-    observer?: MergeCheckObserver,
-    captureOutput = false,
+    command: MergeCheckCommand,
+    observer: MergeCheckObserver,
   ): Effect.fn.Return<MergeCheckResult, unknown> {
     const record = yield* find(batchPath);
     yield* checkOut(cwdOf(record), commit);
-    const steps = checkStepsOf(command.script);
-    const chosen = steps?.only(command.parts ?? steps.commands.map((_, step) => ({ step })));
-    const script = chosen?.script ?? command.parts?.[0]?.command ?? command.script;
-    let failedStep: number | undefined;
-    let failureNote: string | undefined;
-    let environment: Record<string, string> | undefined;
-    const run = (script: string, watch?: Effect.Effect<void>) =>
-      commands.run({
+    const chosen = chosenSteps(command);
+    const id = crypto.randomUUID();
+    const directory = path.join(yield* gitDirectory(cwdOf(record)), `cake-check-${id}`);
+    yield* fileSystem.makeDirectory(directory);
+    yield* fileSystem.writeFileString(path.join(directory, "steps"), "");
+    const note = path.join(directory, FAILURE_NOTE);
+    if (command.failureNote !== undefined)
+      yield* fileSystem.writeFileString(note, command.failureNote);
+    const started = yield* processes
+      .start({
+        script:
+          chosen?.marked(path.join(directory, "steps")) ??
+          command.parts?.[0]?.command ??
+          command.script,
+        workingDirectory: record.worktreePath,
+        directory,
+        logName: `merge-check-${commit.slice(0, 12)}-${id.slice(0, 8)}`,
+        timeoutSeconds: command.timeoutSeconds,
+        environment:
+          command.failureNote === undefined
+            ? {}
+            : {
+                CAKE_MERGE_CHECK_FAILURE: note,
+                // Always set, because a check can itself run a Cake that checks something.
+                CAKE_MERGE_CHECK_RETRY: command.retry ? "1" : "",
+              },
+        save: (check) =>
+          observer
+            .started(check.logPath, chosen?.commands)
+            .pipe(Effect.andThen(observer.save(check))),
+      })
+      .pipe(Effect.result);
+    if (started._tag === "Failure") {
+      const { logPath, message } = started.failure;
+      return yield* failed(logPath, "start", `could not start: ${message}`);
+    }
+    const { logPath } = started.success;
+    return (
+      (yield* follow(started.success, command, observer)) ??
+      // It ran a moment ago, so something ended it, and another run could end the same way.
+      (yield* failed(logPath, "crash", "was ended by a signal"))
+    );
+  });
+
+  const runInBatch = Effect.fn("MergeBatches.runInBatch")(function* (
+    batchPath: string,
+    commit: string,
+    command: MergeCheckCommand,
+  ) {
+    const record = yield* find(batchPath);
+    yield* checkOut(cwdOf(record), commit);
+    const result = yield* commands
+      .run({
         label: "check",
-        script,
+        script: command.script,
         workingDirectory: record.worktreePath,
         logName: `merge-check-${commit.slice(0, 12)}-${crypto.randomUUID().slice(0, 8)}`,
         timeout: `${command.timeoutSeconds} seconds`,
-        ...(environment ? { environment } : null),
-        // Tells the project's scripts that they run for the merge queue, and in which process. A
-        // diagnosis by whoever decides has no observer and is not the project's check.
-        ...(observer ? { processVariable: "CAKE_MERGE_CHECK" } : null),
-        onStart: (logPath) =>
-          Effect.gen(function* () {
-            yield* observer?.started(logPath, chosen?.commands) ?? Effect.void;
-            yield* watch ?? Effect.void;
-          }),
-      });
-    const runWatched = Effect.scoped(
-      Effect.gen(function* () {
-        if (!observer || !chosen) return yield* run(script).pipe(Effect.result);
-        // Without a place for its marks, the check runs as it is and shows no steps.
-        const marks = yield* fileSystem
-          .makeTempFileScoped({ prefix: "cake-merge-check-" })
-          .pipe(Effect.option);
-        if (Option.isNone(marks)) return yield* run(script).pipe(Effect.result);
-        let seen = 0;
-        const look = fileSystem.readFileString(marks.value).pipe(
-          Effect.orElseSucceed(() => ""),
-          Effect.flatMap((text) => {
-            const started = text.split("\n").filter(Boolean).map(Number).slice(seen);
-            seen += started.length;
-            return Effect.forEach(started, observer.stepStarted, { discard: true });
-          }),
-        );
-        const watching = yield* Deferred.make<void>();
-        yield* Deferred.await(watching).pipe(
-          Effect.andThen(look.pipe(Effect.repeat(Schedule.spaced("500 millis")))),
-          Effect.forkScoped,
-        );
-        const result = yield* run(
-          chosen.marked(marks.value),
-          Deferred.succeed(watching, undefined).pipe(Effect.asVoid),
-        ).pipe(Effect.result);
-        yield* look;
-        // A mark can be missing, for example because the check cleaned up temporary files. Naming a
-        // step that passed would search for the wrong failure, so then no step is named.
-        failedStep = yield* fileSystem.readFileString(marks.value).pipe(
-          Effect.map((text) => {
-            const started = text.split("\n").filter(Boolean).map(Number);
-            return started.every((position, index) => position === index + 1)
-              ? chosen.steps[started.length]
-              : undefined;
-          }),
-          Effect.orElseSucceed(() => undefined),
-        );
-        return result;
-      }),
+      })
+      .pipe(Effect.result);
+    if (result._tag === "Failure") return result.failure.message;
+    const { text } = yield* readLogTail(fileSystem, result.success, OUTPUT_TAIL_BYTES).pipe(
+      Effect.orElseSucceed(() => ({ text: "Output unavailable" })),
     );
-    const givenNote = command.failureNote;
-    const result =
-      givenNote === undefined
-        ? yield* runWatched
-        : yield* Effect.scoped(
-            Effect.gen(function* () {
-              // Without this file, the command has to check a commit as if nothing was known.
-              const note = yield* fileSystem
-                .makeTempFileScoped({ prefix: "cake-merge-failure-" })
-                .pipe(
-                  Effect.tap((file) => fileSystem.writeFileString(file, givenNote)),
-                  Effect.option,
-                );
-              if (Option.isNone(note)) return yield* runWatched;
-              environment = {
-                CAKE_MERGE_CHECK_FAILURE: note.value,
-                // Always set, because a check can itself run a Cake that checks something.
-                CAKE_MERGE_CHECK_RETRY: command.retry ? "1" : "",
-              };
-              const result = yield* runWatched;
-              failureNote = yield* fileSystem
-                .readFileString(note.value)
-                .pipe(Effect.orElseSucceed(() => undefined));
-              return result;
-            }),
-          );
-    if (result._tag === "Failure") {
-      const { reason, message, logPath, slept } = result.failure;
-      const output = yield* readLogTail(fileSystem, logPath, FAILURE_TAIL_BYTES).pipe(
-        Effect.orElseSucceed(() => ({ text: "", truncated: false })),
-      );
-      // After a sleep it says nothing about the commit.
-      const failure = reason === "sleep" ? {} : checkFailureIn(output.text, output.truncated);
-      return {
-        passed: false,
-        reason,
-        message,
-        logPath,
-        ...failure,
-        ...(slept === undefined ? null : { slept }),
-        ...(failedStep === undefined ? null : { failedStep }),
-        ...(failureNote === undefined ? null : { failureNote }),
-      };
-    }
-    if (captureOutput) {
-      const tail = yield* readLogTail(fileSystem, result.success, 16384).pipe(
-        Effect.orElseSucceed(() => ({ text: "Output unavailable", truncated: false })),
-      );
-      return { passed: true, output: tail.text + "\nFull log: " + result.success };
-    }
-    // Only the output of failed checks is worth keeping.
-    yield* fileSystem.remove(result.success, { force: true }).pipe(Effect.ignore);
-    return { passed: true };
+    return `Passed.\n${text}\nFull log: ${result.success}`;
   });
 
   const writeReceipts = Effect.fn("MergeBatches.writeReceipts")(function* (
@@ -678,17 +732,12 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     recordCombinedCommit,
     batchChanges,
     checkBatch: check,
+    resumeCheck: follow,
+    stopCheck: processes.stop,
+    runInBatch,
     publishBatch: publish,
     recoverBatch: recover,
     forget: (batchPath: string) =>
-      Ref.update(setupFiles, (files) => {
-        const next = new Map(files);
-        next.delete(batchPath);
-        return next;
-      }).pipe(
-        Effect.andThen(
-          mutateRecords((records) => records.filter((item) => item.worktreePath !== batchPath)),
-        ),
-      ),
+      mutateRecords((records) => records.filter((item) => item.worktreePath !== batchPath)),
   };
 });

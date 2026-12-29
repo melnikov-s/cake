@@ -9,12 +9,102 @@ import {
   Semaphore,
   SubscriptionRef,
 } from "effect";
+import { MergeFinding, MergeRepair } from "../../contracts/worktrees/merge-manager";
 import {
+  FailedTests,
   MERGE_HISTORY_LIMIT,
   MergeBatchRecord,
+  MergeCheckRun,
 } from "../../contracts/worktrees/merge-queue-history";
 import { MergeQueueWorker } from "../../contracts/worktrees/merge-queue-work";
+import { MergeCheckProcess } from "../worktrees/MergeCheckProcesses";
 import { atomicWriteFile } from "./internal/atomicFile";
+
+const FailedMergeCheck = Schema.Struct({
+  passed: Schema.Literal(false),
+  reason: Schema.Literals(["exit", "crash", "timeout", "sleep", "start"]),
+  message: Schema.String,
+  logPath: Schema.String,
+  failedTests: Schema.optional(FailedTests),
+  error: Schema.optional(Schema.String),
+  lastLine: Schema.optional(Schema.String),
+  slept: Schema.optional(Schema.Number),
+  failedStep: Schema.optional(Schema.Int),
+  failureNote: Schema.optional(Schema.String),
+  endedAt: Schema.optional(Schema.Number),
+  run: Schema.optional(MergeCheckRun),
+  /** The step that it failed in. Undefined if Cake cannot tell. */
+  step: Schema.optional(Schema.Int),
+  /** What failed before Cake ran only these tests again. */
+  first: Schema.optionalKey(Schema.Struct({ failedTests: FailedTests, logPath: Schema.String })),
+});
+export interface FailedMergeCheck extends Schema.Schema.Type<typeof FailedMergeCheck> {}
+
+/** What finished runs showed about one commit, for one project's command. */
+const KnownMergeCheck = Schema.Struct({
+  projectPath: Schema.String,
+  script: Schema.String,
+  commit: Schema.String,
+  /** Where the target was. */
+  target: Schema.String,
+  /** One for each step of the command. */
+  results: Schema.Array(Schema.Literals(["passed", "failed", "not-run", "decided"])),
+  /** What failed in a step on this commit, by name. */
+  failures: Schema.Array(Schema.Tuple([Schema.Int, Schema.Array(Schema.String)])),
+  /** The last run failed, and nothing has followed from that yet. */
+  open: Schema.optionalKey(FailedMergeCheck),
+  /** The last word on this commit, unless somebody decides to check it again. */
+  verdict: Schema.optionalKey(FailedMergeCheck),
+});
+export interface KnownMergeCheck extends Schema.Schema.Type<typeof KnownMergeCheck> {}
+
+const RunningMergeCheck = Schema.Struct({
+  /** Its run in the history. */
+  runId: Schema.String,
+  projectPath: Schema.String,
+  worktreePath: Schema.String,
+  /** The result counts only for this commit and these steps of this command. */
+  commit: Schema.String,
+  script: Schema.String,
+  parts: Schema.Array(Schema.Struct({ step: Schema.Int, command: Schema.optional(Schema.String) })),
+  target: Schema.String,
+  timeoutSeconds: Schema.Number,
+  /** Only the tests that this names run, for the second time on this commit. */
+  retryNote: Schema.optionalKey(Schema.String),
+  /** The declarations it is for, with their commands. */
+  members: Schema.Array(Schema.Struct({ operationId: Schema.String, check: Schema.String })),
+  process: MergeCheckProcess,
+});
+export interface RunningMergeCheck extends Schema.Schema.Type<typeof RunningMergeCheck> {}
+
+/** A batch that has not ended, with everything that another run of Cake needs to go on with it. */
+const RunningMergeBatch = Schema.Struct({
+  batchId: Schema.String,
+  repository: Schema.String,
+  startedBy: Schema.Union([
+    Schema.Struct({ by: Schema.Literals(["timer", "user", "project-chat"]) }),
+    Schema.Struct({
+      by: Schema.Literal("manager"),
+      projectPath: Schema.String,
+      managerSessionId: Schema.String,
+      repair: Schema.optionalKey(MergeRepair),
+    }),
+  ]),
+  /** The declarations it started with, and those that are still in it. */
+  chosen: Schema.Array(Schema.String),
+  requestIds: Schema.Array(Schema.String),
+  stoppedBy: Schema.optionalKey(Schema.Literals(["user", "agent"])),
+  /** The next three are the maps of `mergeBatch`, by the same keys. */
+  checkouts: Schema.Array(Schema.Tuple([Schema.String, Schema.String])),
+  tips: Schema.Array(Schema.Tuple([Schema.String, Schema.String])),
+  findings: Schema.Array(Schema.Tuple([Schema.String, MergeFinding])),
+  /** The commit of the manager's repair, and the combined commit that it is on. */
+  repaired: Schema.optionalKey(Schema.Struct({ onto: Schema.String, commit: Schema.String })),
+  checked: Schema.Array(KnownMergeCheck),
+  /** Saved before the check starts and removed together with saving its result. */
+  check: Schema.optionalKey(RunningMergeCheck),
+});
+export interface RunningMergeBatch extends Schema.Schema.Type<typeof RunningMergeBatch> {}
 
 const MergeQueueDocument = Schema.Struct({
   /** Newest first. */
@@ -29,6 +119,8 @@ const MergeQueueDocument = Schema.Struct({
   ),
   /** Sessions that were told to repair what stopped a queue. */
   repairs: Schema.Array(MergeQueueWorker),
+  /** Absent in files of older versions, whose batches ended with Cake. */
+  running: Schema.Array(RunningMergeBatch).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 });
 export interface MergeQueueDocument extends Schema.Schema.Type<typeof MergeQueueDocument> {}
 
@@ -67,8 +159,8 @@ const bounded = (document: MergeQueueDocument): MergeQueueDocument => {
   return batches.length === document.batches.length ? document : { ...document, batches };
 };
 
-/** A batch does not survive the app. What it had merged is in its record already. */
-const interrupted = (batch: MergeBatchRecord, now: number): MergeBatchRecord =>
+/** No run of Cake goes on with this batch. What it had merged is in its record already. */
+export const interruptedBatch = (batch: MergeBatchRecord, now: number): MergeBatchRecord =>
   batch.endedAt !== undefined
     ? batch
     : {
@@ -113,10 +205,17 @@ export const makeMergeQueueStorageLive = (stateDirectory: string) =>
         ),
       );
       const now = yield* Clock.currentTimeMillis;
+      const running = stored?.running ?? [];
       const state = yield* SubscriptionRef.make<MergeQueueDocument>({
-        batches: stored?.batches.map((batch) => interrupted(batch, now)) ?? [],
+        batches:
+          stored?.batches.map((batch) =>
+            running.some(({ batchId }) => batchId === batch.id)
+              ? batch
+              : interruptedBatch(batch, now),
+          ) ?? [],
         holds: stored?.holds ?? [],
         repairs: stored?.repairs ?? [],
+        running,
       });
       const save = Effect.gen(function* () {
         const content = yield* Schema.encodeEffect(StoredDocument)({

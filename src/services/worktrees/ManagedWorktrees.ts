@@ -23,6 +23,7 @@ import type {
 import type { FailedTests } from "../../contracts/worktrees/merge-queue-history";
 import type { CheckPart } from "./check-steps";
 import type { ManagedWorktreeError } from "../../contracts/worktrees/managed-worktrees-errors";
+import type { MergeCheckProcess, WhenUncertain } from "./MergeCheckProcesses";
 
 /** Why a checkout is being removed; configured remove commands receive it as `{removeReason}`. */
 export type WorktreeRemoveReason = "discard" | "resolve" | "rollback";
@@ -65,7 +66,7 @@ export type BranchReplay =
   | { readonly tip?: undefined; readonly conflicts?: undefined };
 
 export type MergeCheckResult =
-  | { readonly passed: true; readonly output?: string }
+  | { readonly passed: true; readonly endedAt?: number | undefined }
   | {
       readonly passed: false;
       /** Only `exit` is a verdict on the commit. */
@@ -84,16 +85,37 @@ export type MergeCheckResult =
       readonly failedStep?: number | undefined;
       /** What the command wrote into its failure note. */
       readonly failureNote?: string | undefined;
+      readonly endedAt?: number | undefined;
     };
+
+export interface MergeCheckCommand {
+  readonly script: string;
+  readonly timeoutSeconds: number;
+  /** Only these steps. A command without steps has one. */
+  readonly parts?: ReadonlyArray<CheckPart> | undefined;
+  /**
+   * Gives the command a file, `CAKE_MERGE_CHECK_FAILURE`, that starts with this text. A command
+   * that runs only some tests notes there which ones failed.
+   */
+  readonly failureNote?: string | undefined;
+  /**
+   * Sets `CAKE_MERGE_CHECK_RETRY` to 1: the rest passed on this commit, so the command runs only
+   * what the note names. A command that ignores it runs everything, which is slower but as good.
+   */
+  readonly retry?: boolean | undefined;
+}
 
 /** What a running check reports about itself. */
 export interface MergeCheckObserver {
+  /** The check only starts if this succeeds. */
+  readonly save: (process: MergeCheckProcess) => Effect.Effect<void, { readonly message: string }>;
   /** `commands` are its steps, if Cake can tell them apart. The first one starts at once. */
   readonly started: (
     logPath: string,
     commands: ReadonlyArray<string> | undefined,
   ) => Effect.Effect<void>;
-  readonly stepStarted: (index: number) => Effect.Effect<void>;
+  readonly stepStarted: (index: number, at: number) => Effect.Effect<void>;
+  readonly whenUncertain: WhenUncertain;
 }
 
 export type PublishResult =
@@ -155,28 +177,29 @@ interface MergeBatchesService {
     from: string,
     to: string,
   ) => Effect.Effect<string, ManagedWorktreeError>;
+  /** The check goes on if this is interrupted. Only `stopCheck` ends it. */
   readonly checkBatch: (
     batchPath: string,
     commit: string,
-    command: {
-      readonly script: string;
-      readonly timeoutSeconds: number;
-      /** Only these steps. A command without steps has one. */
-      readonly parts?: ReadonlyArray<CheckPart>;
-      /**
-       * Gives the command a file, `CAKE_MERGE_CHECK_FAILURE`, that starts with this text. A command
-       * that runs only some tests notes there which ones failed.
-       */
-      readonly failureNote?: string;
-      /**
-       * Sets `CAKE_MERGE_CHECK_RETRY` to 1: the rest passed on this commit, so the command runs only
-       * what the note names. A command that ignores it runs everything, which is slower but as good.
-       */
-      readonly retry?: boolean;
-    },
-    observer?: MergeCheckObserver,
-    captureOutput?: boolean,
+    command: MergeCheckCommand,
+    observer: MergeCheckObserver,
   ) => Effect.Effect<MergeCheckResult, ManagedWorktreeError>;
+  /** The same for a check that an earlier Cake started. Undefined if it has no certain result. */
+  readonly resumeCheck: (
+    process: MergeCheckProcess,
+    command: MergeCheckCommand,
+    observer: MergeCheckObserver,
+  ) => Effect.Effect<MergeCheckResult | undefined, ManagedWorktreeError>;
+  readonly stopCheck: (
+    process: MergeCheckProcess,
+    whenUncertain: WhenUncertain,
+  ) => Effect.Effect<void>;
+  /** Runs a command that counts for no batch, and returns its output. It ends together with this. */
+  readonly runInBatch: (
+    batchPath: string,
+    commit: string,
+    command: MergeCheckCommand,
+  ) => Effect.Effect<string, ManagedWorktreeError>;
   /** Moves the target to exactly the checked commit and writes every receipt at once.
    * A failure keeps the publication for `recoverBatch`. */
   readonly publishBatch: (

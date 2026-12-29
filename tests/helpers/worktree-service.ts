@@ -9,6 +9,7 @@ import { makeGitLive } from "../../src/services/git/GitLive";
 import { makeWorktreeStorageLive } from "../../src/services/storage/WorktreeStorageLive";
 import { ManagedWorktrees } from "../../src/services/worktrees/ManagedWorktrees";
 import { ManagedWorktreesLive } from "../../src/services/worktrees/ManagedWorktreesLive";
+import { makeMergeCheckProcessesLive } from "../../src/services/worktrees/MergeCheckProcessesLive";
 import { makeWorktreeCommandsLive } from "../../src/services/worktrees/WorktreeCommandsLive";
 import { lifecycleFromSettings } from "../../src/domain/worktrees/worktreeLifecycle";
 import { Effect, Layer } from "effect";
@@ -26,6 +27,7 @@ export const makeTestWorktreeService = (
     makeGitLive(gitRunner),
     makeWorktreeStorageLive(storagePath),
     makeWorktreeCommandsLive(join(dirname(storagePath), "worktree-logs")),
+    makeMergeCheckProcessesLive(join(dirname(storagePath), "worktree-logs")),
   ).pipe(Layer.provideMerge(BootstrapLive));
   const runtime = ManagedRuntime.make(ManagedWorktreesLive.pipe(Layer.provide(dependencies)));
   const run = <A, E>(effect: Effect.Effect<A, E, ManagedWorktrees>) => runtime.runPromise(effect);

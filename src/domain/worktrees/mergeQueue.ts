@@ -43,7 +43,10 @@ import {
 } from "../../contracts/session-families/session-family-document";
 import { recordActivity } from "../../services/storage/ActivityHistory";
 import { ApplicationState } from "../../services/storage/ApplicationState";
-import { MergeQueueStorage } from "../../services/storage/MergeQueueStorage";
+import {
+  MergeQueueStorage,
+  type RunningMergeBatch,
+} from "../../services/storage/MergeQueueStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import {
   ManagedWorktrees,
@@ -63,6 +66,7 @@ import {
   heldProblem,
   repairProblem,
   stoppedProblem,
+  uncertainProblem,
   unexpectedProblem,
   unfinishedProblem,
 } from "./mergeQueueProblems";
@@ -322,7 +326,7 @@ const checkedOf = ({ request, check }: Member, landed: string): Checked => ({
 });
 /** Whether a batch may still take all of these, with the command they are checked with. */
 const stillEligible = (
-  checked: ReadonlyArray<Checked>,
+  checked: ReadonlyArray<Pick<Checked, "operationId" | "check">>,
   starter: MergeStarter | undefined,
   permits: typeof mayStartWith,
 ) => {
@@ -566,6 +570,24 @@ const reportStops = Effect.fn("MergeQueue.reportStops")(function* (stops: Readon
   }
 });
 
+const uncertaintyOf = Effect.fn("MergeQueue.uncertaintyOf")(function* (
+  repository: string,
+  batchId: string,
+) {
+  const services = yield* Effect.context<WorktreeLandingCoordinator | MergeQueueStorage>();
+  return (processGroup: number) =>
+    Effect.gen(function* () {
+      const blocked = {
+        ...uncertainProblem(processGroup),
+        merged: yield* history.mergedIn(batchId),
+      };
+      yield* updateBatch(repository, ({ running, ...state }) => ({
+        ...state,
+        ...(running ? { running: { ...running, activity: "checking", blocked } } : null),
+      }));
+    }).pipe(Effect.provideContext(services));
+});
+
 interface LineItem {
   readonly member: Member;
   readonly tip: string;
@@ -598,24 +620,35 @@ interface BatchEnd {
  * for which every step of the check counts reaches the target. If the check fails, an agent decides
  * how the batch goes on, and a new one for each new failure; in a merge manager's batch, the manager
  * does after it ended.
+ *
+ * `saved` is where an earlier run of Cake was with it, or an empty beginning.
  */
 const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
   repository: string,
-  requestIds: ReadonlySet<string>,
+  saved: RunningMergeBatch,
   starter: BatchStarter & { readonly batchId: string },
 ) {
   const worktrees = yield* ManagedWorktrees;
   const application = yield* ApplicationState;
   const { batchId } = starter;
-  let ids = requestIds;
-  const checkouts = new Map<string, string>();
-  const replays = new Map<string, BranchReplay>();
+  let ids: ReadonlySet<string> = new Set(saved.requestIds);
+  const checkouts = new Map(saved.checkouts);
+  const replays = new Map<string, BranchReplay>(saved.tips.map(([key, tip]) => [key, { tip }]));
+  const findings = new Map(saved.findings);
   const managerRepair = starter.by === "manager" ? starter.repair : undefined;
   /** Work can also leave between the manager's choice and the start. */
   const repairedCount = starter.by === "manager" ? starter.requestIds.size : 0;
   let plan: Plan | undefined;
   /** The same line and repair have to give the same commit, because results belong to a commit. */
-  let repaired: (Repaired & { readonly repair: MergeRepair }) | undefined;
+  let repaired: (Repaired & { readonly repair: MergeRepair }) | undefined =
+    starter.by === "manager" && starter.repair && saved.repaired
+      ? {
+          ...saved.repaired,
+          repair: starter.repair,
+          sessionId: starter.managerSessionId,
+          reason: starter.repair.reason,
+        }
+      : undefined;
   /** What earlier agents repaired. It stays under everything that the current one decides. */
   let earlierRepairs: ReadonlyArray<Repaired> = [];
   /** What the agent of the batch has to repair, and where the target was. */
@@ -637,7 +670,25 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
         ...(blocked ? { blocked } : null),
       },
     }));
-  const checks = yield* makeBatchChecks(batchId, running("checking"));
+  /** What is not saved is only done again after a restart. */
+  const keep = Effect.suspend(() =>
+    history.saveRunning(batchId, (batch) => ({
+      ...batch,
+      requestIds: [...ids],
+      checkouts: [...checkouts],
+      tips: [...replays].flatMap(([key, { tip }]) =>
+        tip === undefined ? [] : [[key, tip] as const],
+      ),
+      findings: [...findings],
+      ...(managerRepair && repaired
+        ? { repaired: Struct.pick(repaired, ["onto", "commit"]) }
+        : null),
+    })),
+  ).pipe(Effect.ignore({ log: "Warn" }));
+  const checks = yield* makeBatchChecks(batchId, saved, {
+    onStart: running("checking").pipe(Effect.andThen(keep)),
+    whenUncertain: yield* uncertaintyOf(repository, batchId),
+  });
   /** A merge manager decides about blamed work itself; it only leaves the batch. */
   const blame = Effect.fn("MergeQueue.blame")(function* (
     member: Member,
@@ -656,10 +707,12 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
     yield* history.settle(batchId, member.request.sessionId, { outcome: "left", reason: problem });
     const operationId = operationIdOf(member.request);
     ids = new Set([...ids].filter((id) => id !== operationId));
+    findings.set(operationId, { problem, evidence });
     yield* updateBatch(repository, (state) => ({
       ...state,
       findings: new Map(state.findings).set(operationId, { problem, evidence }),
     }));
+    yield* keep;
   });
   /** Each project checks in its own checkout, where its setup command ran. */
   const checkoutFor = Effect.fn("MergeQueue.checkoutFor")(function* ({
@@ -739,6 +792,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
           commit,
           target,
           sessionIds,
+          members: checked,
         },
         plan,
         wanted,
@@ -941,6 +995,11 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
   });
 
   const rounds = Effect.fn("MergeQueue.rounds")(function* () {
+    if (saved.check) {
+      // Before anything else, because the rest would use the checkout in which it runs.
+      yield* checks.settle(stillEligible(saved.check.members, starter, mayGoOnWith));
+      yield* running("combining");
+    }
     while (true) {
       const lost = yield* agent.problem;
       if (lost)
@@ -1254,8 +1313,27 @@ const discardCheckout = Effect.fn("MergeQueue.discardCheckout")(function* (
     (yield* worktreeLifecycle.forProject(projectPath)).lifecycle,
   );
 });
+/**
+ * Checkouts in which a check from before a restart may run, or just ended. Without one, Git may
+ * have been interrupted in a checkout, and a new one is safer.
+ */
+const checkoutsInUse = Effect.fn("MergeQueue.checkoutsInUse")(function* () {
+  const { running } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
+  return new Set(
+    running.flatMap(({ check, checkouts }) =>
+      check ? [check.worktreePath, ...checkouts.map(([, path]) => path)] : [],
+    ),
+  );
+});
+/** What nothing of a batch needs any more, or a merge that has to be settled first. */
+const leftoversOf = Effect.fn("MergeQueue.leftoversOf")(function* (repository: string) {
+  const inUse = yield* checkoutsInUse();
+  return (yield* batchRecordsOf(repository)).filter(
+    ({ worktreePath, mergeBatch }) => mergeBatch?.publishing || !inUse.has(worktreePath),
+  );
+});
 const discardCheckouts = Effect.fn("MergeQueue.discardCheckouts")(function* (repository: string) {
-  for (const { worktreePath, projectPath } of yield* batchRecordsOf(repository))
+  for (const { worktreePath, projectPath } of yield* leftoversOf(repository))
     yield* discardCheckout(worktreePath, projectPath);
 });
 
@@ -1278,7 +1356,7 @@ const batchRecordsOf = Effect.fn("MergeQueue.batchRecordsOf")(function* (reposit
 
 /**
  * An app that quit or crashed during a batch leaves its checkout, and maybe a half-made merge. So
- * does a merge whose end could not be saved.
+ * does a merge whose end could not be saved. A checkout whose check may still run stays.
  */
 const recoverLeftovers = Effect.fn("MergeQueue.recoverLeftovers")(function* (repository: string) {
   const worktrees = yield* ManagedWorktrees;
@@ -1363,17 +1441,14 @@ const runInOwnCheckout = Effect.fn("MergeQueue.runInOwnCheckout")(function* <E, 
       tip = replay.tip;
     }
     if (!(yield* allowed)) return stopped;
-    const result = yield* worktrees.checkBatch(
-      worktreePath,
-      tip,
-      { script: command, timeoutSeconds: settings.mergeCheckTimeoutSeconds },
-      undefined,
-      true,
-    );
+    const output = yield* worktrees.runInBatch(worktreePath, tip, {
+      script: command,
+      timeoutSeconds: settings.mergeCheckTimeoutSeconds,
+    });
     return [
       `${branch} at ${target.commit}, checkout ${tip}`,
       ...members.map(({ request }) => request.sessionId + " " + request.commit),
-      result.passed ? "Passed.\n" + result.output : result.message,
+      output,
     ].join("\n");
   });
   return yield* Effect.raceFirst(
@@ -1451,7 +1526,44 @@ const runBatch = Effect.fn("MergeQueue.runBatch")(function* (
     }),
   );
   if (!members.length && starter.by === "timer") return;
-  const ids = new Set(members.map((member) => operationIdOf(member.request)));
+  const requestIds = members.map((member) => operationIdOf(member.request));
+  const ids = new Set(requestIds);
+  const saved: RunningMergeBatch = {
+    batchId,
+    repository,
+    startedBy:
+      starter.by === "manager"
+        ? Struct.pick(starter, ["by", "projectPath", "managerSessionId", "repair"])
+        : { by: starter.by },
+    chosen: "requestIds" in starter ? [...starter.requestIds] : requestIds,
+    requestIds,
+    checkouts: [],
+    tips: [],
+    checked: [],
+    findings: [],
+  };
+  const [first] = members;
+  if (first) {
+    const { spawnedSessions } = yield* (yield* SessionFamilyStorage).state();
+    yield* history.begin(
+      {
+        id: batchId,
+        repository,
+        projectPaths: [...new Set(members.map((member) => member.projectPath))],
+        targetBranch: first.record.baseBranch,
+        startedBy: starter.by,
+        startedAt: yield* Clock.currentTimeMillis,
+        sessions: members.map(({ request: { sessionId, commit }, projectPath }) => ({
+          sessionId,
+          projectPath,
+          commit,
+          title: spawnedSessions.find((item) => item.sessionId === sessionId)?.title ?? "Session",
+        })),
+        checks: [],
+      },
+      saved,
+    );
+  }
   yield* updateBatch(repository, (state) => ({
     // The user's start and a manager's choice can both come in while another batch starts.
     ...(state.startNow && "requestIds" in startedAs ? { startNow: true } : null),
@@ -1460,31 +1572,99 @@ const runBatch = Effect.fn("MergeQueue.runBatch")(function* (
     findings: new Map([...(state.findings ?? [])].filter(([id]) => !ids.has(id))),
     running: { batchId, requestIds: ids, activity: "combining" },
   }));
-  const [first] = members;
-  if (first) {
-    const { spawnedSessions } = yield* (yield* SessionFamilyStorage).state();
-    yield* history.begin({
-      id: batchId,
-      repository,
-      projectPaths: [...new Set(members.map((member) => member.projectPath))],
-      targetBranch: first.record.baseBranch,
-      startedBy: starter.by,
-      startedAt: yield* Clock.currentTimeMillis,
-      sessions: members.map(({ request: { sessionId, commit }, projectPath }) => ({
-        sessionId,
-        projectPath,
-        commit,
-        title: spawnedSessions.find((item) => item.sessionId === sessionId)?.title ?? "Session",
-      })),
-      checks: [],
-    });
-  }
   yield* Effect.logInfo("Merge queue batch started", {
     repository,
     starter: starter.by === "manager" ? starter.managerSessionId : starter.by,
     sessionIds: members.map((member) => member.request.sessionId),
   });
-  const end: BatchEnd = yield* mergeBatch(repository, ids, starter).pipe(
+  yield* finishBatch(repository, saved, starter);
+});
+
+/** Goes on with a batch that ran when Cake ended. */
+const resumeBatch = Effect.fn("MergeQueue.resumeBatch")(function* (
+  repository: string,
+  saved: RunningMergeBatch,
+) {
+  const { batchId, startedBy, stoppedBy, check } = saved;
+  const requestIds = new Set(saved.chosen);
+  yield* updateBatch(repository, (state) => ({
+    ...Struct.omit(state, ["stopped"]),
+    findings: new Map([...(state.findings ?? []), ...saved.findings]),
+    running: {
+      batchId,
+      requestIds: new Set(saved.requestIds),
+      activity: "combining",
+      ...(stoppedBy ? { stoppedBy } : null),
+    },
+  }));
+  yield* Effect.logInfo("Merge queue batch resumed", {
+    repository,
+    batchId,
+    check: check && {
+      commit: check.commit,
+      pid: check.process.pid,
+      logPath: check.process.logPath,
+    },
+  });
+  // Recovery just finished the merge that the end of Cake interrupted.
+  const records = yield* (yield* ManagedWorktrees).records();
+  const requests = (yield* (yield* SessionFamilyStorage).state()).autoMergeRequests ?? [];
+  for (const request of requests) {
+    if (!isQueued(request) || !saved.requestIds.includes(operationIdOf(request))) continue;
+    const record = records.find((item) => item.worktreePath === request.workspacePath);
+    if (!record || !receiptIn(record, request)) continue;
+    yield* endRepairs(repository);
+    yield* history.settle(batchId, request.sessionId, {
+      outcome: "merged",
+      ...(record.landedTargetCommit ? { landedCommit: record.landedTargetCommit } : null),
+    });
+    yield* settleMerged(request);
+    yield* announceMerged(request, record.projectPath);
+  }
+  const { batches } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
+  const record = batches.find((batch) => batch.id === batchId);
+  if (!stoppedBy && record && agentsOf(record).length) {
+    // What its agents decided and repaired is lost. The work starts from the beginning.
+    if (check)
+      yield* (yield* ManagedWorktrees).stopCheck(
+        check.process,
+        yield* uncertaintyOf(repository, batchId),
+      );
+    yield* history.interrupt(batchId);
+    yield* discardCheckouts(repository);
+    return yield* updateBatch(repository, ({ running: _, ...state }) => state);
+  }
+  yield* finishBatch(
+    repository,
+    { ...saved, checkouts: check ? saved.checkouts : [] },
+    startedBy.by === "timer"
+      ? { by: "timer", batchId }
+      : startedBy.by === "manager"
+        ? { ...startedBy, batchId, requestIds }
+        : { by: startedBy.by, batchId, requestIds },
+  );
+});
+
+/** What the agent of a batch from before a restart had to repair. */
+const repairingBefore = Effect.fn("MergeQueue.repairingBefore")(function* ({
+  batchId,
+  checked,
+}: RunningMergeBatch) {
+  const { batches } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
+  const batch = batches.find((item) => item.id === batchId);
+  return batch && agentsOf(batch).length
+    ? checked.findLast(({ verdict }) => verdict)?.verdict
+    : undefined;
+});
+
+const finishBatch = Effect.fn("MergeQueue.finishBatch")(function* (
+  repository: string,
+  saved: RunningMergeBatch,
+  starter: BatchStarter & { readonly batchId: string },
+) {
+  const { batchId } = starter;
+  const ids = new Set(saved.chosen);
+  const end: BatchEnd = yield* mergeBatch(repository, saved, starter).pipe(
     Effect.catchCause((cause) =>
       Cause.hasInterruptsOnly(cause)
         ? Effect.failCause(cause)
@@ -1517,15 +1697,20 @@ const runBatch = Effect.fn("MergeQueue.runBatch")(function* (
         requestIds: ids,
         by: stoppedBy,
         problem: {
-          ...stoppedProblem(stoppedBy, yield* history.stoppedCheckIn(batchId), end.repairing),
+          ...stoppedProblem(
+            stoppedBy,
+            yield* history.stoppedCheckIn(batchId),
+            end.repairing ?? (yield* repairingBefore(saved)),
+          ),
           ...merged,
         },
       };
   const problem = stopped?.problem;
-  // After an interruption the next start removes the checkouts.
-  yield* discardCheckouts(repository);
+  // First, so that no other run of Cake looks for the checkouts. It removes them if this does not.
   yield* history.end(batchId, problem);
-  if (failed)
+  yield* discardCheckouts(repository);
+  if (failed) {
+    const { batches } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
     yield* recordActivity({
       id: `merge-queue:${crypto.randomUUID()}`,
       kind: "automation",
@@ -1533,8 +1718,10 @@ const runBatch = Effect.fn("MergeQueue.runBatch")(function* (
       trigger: "Finished sessions",
       outcome: "Failed",
       detail: failed.detail,
-      projectPath: members[0]?.projectPath ?? repository,
+      projectPath:
+        batches.find((batch) => batch.id === batchId)?.sessions[0]?.projectPath ?? repository,
     });
+  }
   let result: MergeBatchResult | undefined;
   if (starter.by === "manager") {
     result = yield* mergeBatchResults.resultOf(
@@ -1629,12 +1816,15 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
       repositories.set(repository, [...(repositories.get(repository) ?? []), request]);
     }
   }
+  const { state: queueState } = yield* MergeQueueStorage;
+  const { holds, running: unfinishedBatches } = yield* SubscriptionRef.get(queueState);
+  for (const { repository } of unfinishedBatches)
+    if (!repositories.has(repository)) repositories.set(repository, []);
   // A manager's choice is answered even if everything in it left the queue meanwhile.
   for (const [repository, { selected }] of (yield* SubscriptionRef.get(coordinator.state))
     .mergeBatches ?? [])
     if (selected && !repositories.has(repository)) repositories.set(repository, []);
   const now = yield* Clock.currentTimeMillis;
-  const { holds } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
   const queues: MergeQueue[] = [];
   const stops: Stop[] = [];
   const stoppedWork = new Map<string, string>();
@@ -1692,23 +1882,29 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
     const { startsAt } = next;
     let working = active;
     if (!active) {
-      const work = (yield* batchRecordsOf(repository)).length
+      // Read now, because the batch can have ended since this pass began.
+      const saved = (yield* SubscriptionRef.get(queueState)).running.find(
+        (item) => item.repository === repository,
+      );
+      const work = (yield* leftoversOf(repository)).length
         ? recoverLeftovers(repository)
-        : merged.length
-          ? Effect.forEach(merged, settleMerged, { discard: true })
-          : batch?.selected
-            ? runBatch(
-                repository,
-                waiting.filter(({ request }) =>
-                  batch.selected?.requestIds.has(operationIdOf(request)),
-                ),
-                batch.selected,
-              )
-            : waiting.length && batch?.startNow
-              ? runBatch(repository, waiting, { by: "user" })
-              : startsAt !== undefined && startsAt <= now
-                ? runBatch(repository, unmanaged, { by: "timer" })
-                : undefined;
+        : saved
+          ? resumeBatch(repository, saved)
+          : merged.length
+            ? Effect.forEach(merged, settleMerged, { discard: true })
+            : batch?.selected
+              ? runBatch(
+                  repository,
+                  waiting.filter(({ request }) =>
+                    batch.selected?.requestIds.has(operationIdOf(request)),
+                  ),
+                  batch.selected,
+                )
+              : waiting.length && batch?.startNow
+                ? runBatch(repository, waiting, { by: "user" })
+                : startsAt !== undefined && startsAt <= now
+                  ? runBatch(repository, unmanaged, { by: "timer" })
+                  : undefined;
       working = work !== undefined;
       if (work)
         yield* FiberMap.run(

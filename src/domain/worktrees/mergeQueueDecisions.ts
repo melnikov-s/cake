@@ -541,6 +541,17 @@ export const stopBatch = Effect.fn("MergeQueue.stopBatch")(function* (
   // Confirmed only when no merge of it can start any more, and one that did has ended.
   const problem = yield* whileSwitchHeld(projectPaths, stop);
   if (problem) return yield* refuse(`Nothing was stopped: ${problem}.`);
+  // Another run of Cake must not go on with it either.
+  yield* (yield* MergeQueueStorage)
+    .update((document) => ({
+      ...document,
+      running: document.running.map((batch) =>
+        batch.batchId === before?.running?.batchId
+          ? { ...batch, stoppedBy: originOf(decider) }
+          : batch,
+      ),
+    }))
+    .pipe(Effect.ignore({ log: "Warn" }));
   yield* Effect.logInfo("Merge batch stopped", { repository, by: decider.by });
 });
 

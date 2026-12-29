@@ -20,6 +20,7 @@ import {
 } from "../../../../src/services/storage/WorktreeStorage";
 import { ManagedWorktrees } from "../../../../src/services/worktrees/ManagedWorktrees";
 import { ManagedWorktreesLive } from "../../../../src/services/worktrees/ManagedWorktreesLive";
+import { MergeCheckProcesses } from "../../../../src/services/worktrees/MergeCheckProcesses";
 import { createCheckout } from "../../../../src/domain/worktrees/worktreeCreation";
 import {
   WorktreeCommandError,
@@ -66,9 +67,12 @@ const makeCommandsLayer = (
   run: (request: WorktreeCommandRequest) => Effect.Effect<unknown, WorktreeCommandError> = () =>
     Effect.void,
 ) =>
-  Layer.succeed(WorktreeCommands, {
-    run: (request) => Effect.as(run(request), "/logs/worktree.log"),
-  });
+  Layer.merge(
+    Layer.succeed(WorktreeCommands, {
+      run: (request) => Effect.as(run(request), "/logs/worktree.log"),
+    }),
+    Layer.mock(MergeCheckProcesses, {}),
+  );
 
 const makeLiveLayer = (initial: ReadonlyArray<WorktreeRecord>, runner: GitRunner) =>
   Layer.mergeAll(

@@ -9,6 +9,13 @@ export interface ProcessIdentity {
   readonly memoryBytes: number;
 }
 
+/** Linux derives start times from a clock that is adjusted, so they can differ by a second. */
+const SAME_START_MS = 2_000;
+export const isSameProcess = (
+  saved: Pick<ProcessIdentity, "pid" | "startedAt">,
+  { pid, startedAt }: ProcessIdentity,
+) => saved.pid === pid && Math.abs(saved.startedAt - startedAt) <= SAME_START_MS;
+
 /** `ps` prints a start time in the C locale's fixed form, here in UTC. */
 export function parseProcesses(output: string): readonly ProcessIdentity[] {
   return output.split("\n").flatMap((line) => {

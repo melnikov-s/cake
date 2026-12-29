@@ -365,7 +365,8 @@ mv '${at("copying")}' '${at("disk")}'
     crash: async (whileClosed: () => void) => {
       await cake.restart(async () => {
         for (const name of await readdir(root))
-          await rm(join(root, name), { recursive: true, force: true });
+          // A check outlives Cake, so it can still write here for a moment.
+          await rm(join(root, name), { recursive: true, force: true, maxRetries: 10 });
         await cp(at("disk"), root, {
           recursive: true,
           preserveTimestamps: true,
@@ -693,33 +694,46 @@ it(
   limit,
 );
 
-it.each(["running out of time", "quitting Cake"])(
-  "ends every process of a check and merges nothing after %s",
-  async (cause) => {
-    const project = await startProject({ mergeCheckTimeoutSeconds: 60 });
+it(
+  "ends every process of a check that runs out of time, and merges nothing",
+  async () => {
+    // The check itself measures this, in real time.
+    const project = await startProject({ mergeCheckTimeoutSeconds: 5 });
     await project.configure();
     project.hold();
     await project.enqueue({ Alpha: [commit("alpha", "alpha")] });
     project.advance(10);
     await eventually(() => expect(project.processes()).toHaveLength(2));
     const processes = project.processes();
-    expect(processes.filter(alive)).toEqual(processes);
-    if (cause === "running out of time") {
-      project.advance(1);
-      await eventually(() => expect(processes.filter(alive)).toEqual([]));
-      await project.settle();
-      expect(project.tip()).toBe(project.base);
-      return;
-    }
+    await eventually(async () => expect(await project.queue()).toContain("ran out of time"));
+    expect(processes.filter(alive)).toEqual([]);
+    await project.settle();
+    expect(project.tip()).toBe(project.base);
+  },
+  limit,
+);
+
+it(
+  "keeps a check running while Cake is closed, and merges what it passed",
+  async () => {
+    const project = await startProject();
+    await project.configure();
+    project.hold();
+    await project.enqueue({ Alpha: [commit("alpha", "alpha")] });
+    project.advance(10);
+    await eventually(() => expect(project.processes()).toHaveLength(2));
+    const processes = project.processes();
     await project.cake.restart(async () => {
-      expect(processes.filter(alive)).toEqual([]);
+      expect(processes.filter(alive)).toEqual(processes);
       expect(project.tip()).toBe(project.base);
-      await project.release();
     });
     await project.open();
-    project.advance(10);
+    await eventually(async () => expect(await project.queue()).toMatch(/checking/i));
+    expect(processes.filter(alive)).toEqual(processes);
+    await project.release();
     await project.resolved("Alpha");
-    expect(project.passed()).toContain(project.tip());
+    expect(project.checks()).toHaveLength(1);
+    expect(project.passed()).toEqual([project.tip()]);
   },
   limit,
 );

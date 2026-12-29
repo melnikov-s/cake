@@ -8,6 +8,7 @@ import { WorktreeStorage } from "../../../../src/services/storage/WorktreeStorag
 import { makeWorktreeStorageLive } from "../../../../src/services/storage/WorktreeStorageLive";
 import { createCheckout } from "../../../../src/domain/worktrees/worktreeCreation";
 import { ManagedWorktreesLive } from "../../../../src/services/worktrees/ManagedWorktreesLive";
+import { MergeCheckProcesses } from "../../../../src/services/worktrees/MergeCheckProcesses";
 import { WorktreeCommands } from "../../../../src/services/worktrees/WorktreeCommands";
 
 const record = (index: number): WorktreeRecord => ({
@@ -123,6 +124,7 @@ describe("WorktreeStorage", () => {
                   run: () => Ref.update(gitCalls, (count) => count + 1).pipe(Effect.as("")),
                 }),
                 Layer.mock(WorktreeCommands, {}),
+                Layer.mock(MergeCheckProcesses, {}),
               ),
             ),
           );

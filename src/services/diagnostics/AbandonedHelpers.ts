@@ -8,10 +8,8 @@ import {
 import { formatMemory } from "../../contracts/application/process-use";
 import { makeWarnings, openMonitorState, SavedWarnings } from "./monitor-state";
 import { trackedHelpers } from "./native-helpers";
-import { readProcesses, type ProcessIdentity } from "./process-identity";
+import { isSameProcess, readProcesses } from "./process-identity";
 
-/** Linux derives start times from a clock that is adjusted, so they can differ by a second. */
-const SAME_START_MS = 2_000;
 const MAX_SAVED = 64;
 
 const SavedHelper = Schema.Struct({
@@ -28,8 +26,6 @@ const SavedHelpers = Schema.Struct({
   warned: SavedWarnings,
 });
 
-const isSame = (helper: SavedHelper, { pid, startedAt }: ProcessIdentity) =>
-  helper.pid === pid && Math.abs(helper.startedAt - startedAt) <= SAME_START_MS;
 const keyOf = ({ pid, startedAt }: Pick<SavedHelper, "pid" | "startedAt">) => `${pid}:${startedAt}`;
 
 function warningText(abandoned: readonly AbandonedHelper[]) {
@@ -123,7 +119,7 @@ export const makeAbandonedHelpersLive = (options: {
             : [];
         });
         const others = known.flatMap((helper) => {
-          const found = running.find((entry) => isSame(helper, entry));
+          const found = running.find((entry) => isSameProcess(helper, entry));
           if (!found || mine.some(({ pid }) => pid === found.pid)) return [];
           // The system gives a process a new parent when the old one ends.
           const left = found.parentPid !== helper.owner;

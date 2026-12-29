@@ -4,17 +4,13 @@ import {
   type MergeCheckRun,
   type MergeQueueProblem,
 } from "../../contracts/worktrees/merge-queue-history";
-import type { MergeCheckResult } from "../../services/worktrees/ManagedWorktrees";
+import type { FailedMergeCheck as Failure } from "../../services/storage/MergeQueueStorage";
 
 /**
  * Why the merge queue stopped, in words for somebody who does not open a log. The first paragraph
  * says why, the next ones how it happened. They name a cause only if Cake has evidence for it.
  * `mergeStopText` adds what that means for the work, and what happens next.
  */
-
-type Failure = Extract<MergeCheckResult, { passed: false }> & {
-  readonly run: MergeCheckRun | undefined;
-};
 
 const durationText = (ms: number) => {
   const seconds = Math.max(1, Math.round(ms / 1_000));
@@ -205,6 +201,17 @@ export const repairProblem = (reason: string): MergeQueueProblem => ({
   detail: `The merge manager’s repair was not applied. ${reason}`,
   fix: "The merge manager has to review the work again.",
   cause: "batch",
+});
+
+/** Something runs in the process group of a check from before a restart, and maybe belongs to it. */
+export const uncertainProblem = (processGroup: number): MergeQueueProblem => ({
+  summary: "An earlier check may still run",
+  detail: paragraphs(
+    "Cake was closed while a check was running. Some processes may be left of it, but Cake cannot tell whether they belong to the check, so it does not stop them. It starts no second check beside them.",
+    `They are in process group ${processGroup}. To see them: ps -A -o pgid,pid,command | grep ${processGroup}`,
+  ),
+  fix: "These processes have to end.",
+  resumes: true,
 });
 
 export const unfinishedProblem = (message: string): MergeQueueProblem => ({

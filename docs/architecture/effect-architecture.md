@@ -991,8 +991,8 @@ Every pass asks it again and nothing stores the answer, so a changed setting and
 code of their own.
 
 `mergeQueue.runPass` starts at most one worker per repository identity in the landing coordinator's
-fibers. A worker does one thing: it clears what an earlier app run left, resolves merged sessions, or
-runs a batch. A batch recomputes its line of branches in every round from what is still eligible and
+fibers. A worker does one thing: it clears what an earlier app run left, goes on with its batch,
+resolves merged sessions, or runs a batch. A batch recomputes its line of branches in every round from what is still eligible and
 where the target is. A running check ends only when a session that it includes leaves, or when the
 agent of the batch ends. Replays are remembered within a batch, and so is each step that passed, for
 the exact commit it ran on. [`mergeBatchChecks`](../../src/domain/worktrees/mergeBatchChecks.ts) owns
@@ -1072,6 +1072,40 @@ its index entry goes back. If the index has something else than the old or the c
 user staged it, and Cake undoes nothing until that is committed or unstaged. The same holds while the
 checkout is on another branch. The publication then stays, the queue shows why, and every pass tries
 again before anything else merges.
+
+#### Checks that outlive Cake
+
+[`MergeCheckProcesses`](../../src/services/worktrees/MergeCheckProcesses.ts) runs only the checks of
+batches. Setup commands, the commands that a merge manager or a batch's agent runs to look into a
+failure, and everything in sessions still end with Cake.
+It starts [a small shell script](../../src/services/worktrees/merge-check-supervisor.ts) as the leader
+of a process group, which runs the check, enforces the time limit, notices sleep and writes the exit
+code to `end` in one step. The script waits until Cake has saved its process ID and start time in
+`merge-queue.json`, and starts nothing if Cake ends before that. So a check that runs is always saved.
+
+After a restart, `runPass` keeps the checkouts of a batch with a saved check, and `resumeBatch` settles
+that check in `mergeBatchChecks` before anything else:
+
+- The same process ID with the same start time still runs: it waits, and can stop the group.
+- It is gone and `end` exists: that is the result, for the saved commit and command only. If the
+  computer started after that time, the result does not count, because a shutdown ends the programs
+  of a check one by one.
+- It is gone without `end`, or the process ID belongs to another process: the check runs again.
+- Only the group still exists: the time limit of the script ends it if it is alive. Otherwise nothing
+  proves whose group it is. Cake then signals nobody, starts no second check and shows a problem until
+  the group is gone.
+
+A failed run that nothing has followed from yet is saved as `open`. So the second run of only the
+failed tests also goes on, or starts if Cake closed before it. A batch without a saved check gets new
+checkouts, because Git may have been interrupted in the old ones. What its checks showed still counts.
+
+A batch whose history record names an agent, also an earlier one, does not go on. The agent's decision
+and the repairs under it are not saved, and a decision only holds while Cake can tell that the agent and
+the turn that decided are in order. `resumeBatch`
+stops its check, marks the batch as interrupted and leaves the work to the next batch.
+
+A batch that goes on looks at its sessions, command, target and permission as it does without a
+restart.
 
 #### Merge manager
 

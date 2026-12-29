@@ -7,6 +7,7 @@ import { makeWorktreeStorageLive } from "../../../src/services/storage/WorktreeS
 import { WorktreeStorage } from "../../../src/services/storage/WorktreeStorage";
 import { ManagedWorktreesLive } from "../../../src/services/worktrees/ManagedWorktreesLive";
 import { ManagedWorktrees } from "../../../src/services/worktrees/ManagedWorktrees";
+import { MergeCheckProcesses } from "../../../src/services/worktrees/MergeCheckProcesses";
 import { WorktreeCommands } from "../../../src/services/worktrees/WorktreeCommands";
 import type { WorktreeLandingOperation } from "../../../src/contracts/worktrees/worktree-landing-data";
 import { CAKE_CHAT_TODO_SCOPE } from "../../../src/contracts/projects/project-todos";
@@ -270,8 +271,9 @@ it.effect.each(["failed", "acknowledged"])(
           Layer.mergeAll(
             ManagedWorktreesLive.pipe(
               Layer.provide(
-                Layer.merge(
+                Layer.mergeAll(
                   makeGitLive(),
+                  Layer.mock(MergeCheckProcesses, {}),
                   Layer.succeed(WorktreeCommands, { run: () => Effect.die("unexpected command") }),
                 ),
               ),

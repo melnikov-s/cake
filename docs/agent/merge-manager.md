@@ -28,7 +28,8 @@ To stop, choose "None" and cancel the check-in. The timer then starts batches ag
 ## After a restart
 
 - The queue, the choice of merge manager and its check-ins are saved.
-- Findings, the last result and a running batch are not. Work that was in a batch waits again as `waiting`, without a finding, and no message comes for that batch. The merge manager has to start it again.
+- A running batch goes on, with its findings, [and so does its check](auto-merge.md#merge-queue). Its result comes as usual. A repair stays part of it.
+- Findings and results of earlier batches are not saved.
 - If Cake stopped while it moved the target, it first finishes the record of a merge that reached the target. A merge that did not reach it is finished only if the one who started it may still decide: the same merge manager, the timer in a project without one, or the user. Otherwise Cake takes it back and the work waits.
 - Work that was being corrected shows as `failed`. Its session has to declare readiness again.
 
@@ -64,7 +65,7 @@ Now: schedule the text between the lines to yourself with sessions.schedule, rep
 Merge manager check-in.
 
 1. Call worktrees.mergeQueue. If it refuses, tell me once and cancel this check-in. If a batch is running, or nothing is waiting or failed, end the turn.
-   If you started a batch and got no result, and lastBatch does not show its batchId, Cake restarted. That batch is over. For each of its sessions: gone from the list means merged, or withdrawn, so check with sessions.read; waiting at the same commit means not merged, so your review still counts and you can start it once more; failed means that it needs new readiness, so tell me. Findings from before the restart are lost. If the same work fails again, you get a new one.
+   A batch goes on after a restart of Cake. If one that you started no longer runs, you got no result, and lastBatch does not show its batchId, Cake closed just as it began or ended. That batch is over. For each of its sessions: gone from the list means merged, or withdrawn, so check with sessions.read; waiting at the same commit means not merged, so your review still counts and you can start it once more; failed means that it needs new readiness, so tell me. Findings from before the restart are lost. If the same work fails again, you get a new one.
 2. Review each waiting session that you have not reviewed at this commit:
    - Read what it was asked to do and its final report with sessions.read.
    - Read its changes in worktreePath with git diff <baseBranch>...<commit>. Only read there.

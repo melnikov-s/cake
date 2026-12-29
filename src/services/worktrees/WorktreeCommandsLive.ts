@@ -1,20 +1,11 @@
-import { constants } from "node:os";
 import { Clock, DateTime, Duration, Effect, FileSystem, Layer, Option, Path } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { readLogTail, withoutSqliteWarning } from "./log-tail";
+import { commandFailureMessage, crashSummary } from "./log-tail";
 import {
   WorktreeCommandError,
   WorktreeCommands,
   type WorktreeCommandRequest,
 } from "./WorktreeCommands";
-
-/** Far more than the message shows, because warnings that it leaves out can fill the end. */
-const TAIL_BYTES = 64 * 1_024;
-const MESSAGE_TAIL_CHARACTERS = 2_000;
-/** A shell reports a program that signal N ended as 128 + N. */
-const endedBySignal = (exitCode: number) => exitCode > 128 && exitCode <= 128 + 64;
-const signalName = (exitCode: number) =>
-  Object.entries(constants.signals).find(([, number]) => number === exitCode - 128)?.[0];
 
 const AWAKE_STEP_MS = 5_000;
 /**
@@ -71,27 +62,19 @@ export const makeWorktreeCommandsLive = (
       const run = Effect.fn("WorktreeCommands.run")(function* (request: WorktreeCommandRequest) {
         const logPath = path.join(logDirectory, logFileName(request.logName));
         const fail = (reason: WorktreeCommandError["reason"], summary: string, slept?: number) =>
-          Effect.gen(function* () {
-            const output = yield* readLogTail(fileSystem, logPath, TAIL_BYTES).pipe(
-              Effect.map(({ text }) =>
-                withoutSqliteWarning(text).trim().slice(-MESSAGE_TAIL_CHARACTERS),
+          commandFailureMessage(fileSystem, { label: request.label, summary, logPath }).pipe(
+            Effect.flatMap((message) =>
+              Effect.fail(
+                new WorktreeCommandError({
+                  label: request.label,
+                  reason,
+                  ...(slept === undefined ? null : { slept }),
+                  logPath,
+                  message,
+                }),
               ),
-              Effect.orElseSucceed(() => ""),
-            );
-            return yield* new WorktreeCommandError({
-              label: request.label,
-              reason,
-              ...(slept === undefined ? null : { slept }),
-              logPath,
-              message: [
-                `The worktree ${request.label} command ${summary}.`,
-                output && `Last output:\n${output}`,
-                `Full log: ${logPath}`,
-              ]
-                .filter(Boolean)
-                .join("\n"),
-            });
-          });
+            ),
+          );
         const note = (line: string) =>
           fileSystem
             .writeFileString(logPath, `${line}\n`, { flag: "a" })
@@ -105,12 +88,7 @@ export const makeWorktreeCommandsLive = (
         yield* request.onStart?.(logPath) ?? Effect.void;
         // The shell redirects its own output into the log, so no pipe can fill and stall the
         // script, and stdin is /dev/null so a prompting tool fails instead of waiting forever.
-        const script = [
-          `exec >>${shellQuote(logPath)} 2>&1`,
-          ...(request.processVariable ? [`export ${request.processVariable}=$$`] : []),
-          "set -e",
-          request.script,
-        ].join("\n");
+        const script = [`exec >>${shellQuote(logPath)} 2>&1`, "set -e", request.script].join("\n");
         const awake = yield* watchAwake();
         /** A sleep makes tests and connections time out, so it can be the cause of any failure. */
         const failed = (reason: WorktreeCommandError["reason"], summary: string) =>
@@ -125,9 +103,6 @@ export const makeWorktreeCommandsLive = (
             const handle = yield* spawner.spawn(
               ChildProcess.make("/bin/sh", ["-c", script], {
                 cwd: request.workingDirectory,
-                ...(request.environment
-                  ? { env: { ...request.environment }, extendEnv: true }
-                  : null),
                 stdin: "ignore",
                 stdout: "ignore",
                 stderr: "ignore",
@@ -165,11 +140,8 @@ export const makeWorktreeCommandsLive = (
           return yield* failed("timeout", "timed out and was stopped");
         }
         yield* note(`# ${request.label} exited with ${exit.value}`);
-        if (endedBySignal(exit.value))
-          return yield* failed(
-            "crash",
-            `crashed with exit code ${[exit.value, signalName(exit.value)].filter(Boolean).join(", ")}`,
-          );
+        const crash = crashSummary(exit.value);
+        if (crash) return yield* failed("crash", crash);
         if (exit.value !== 0) return yield* failed("exit", `failed with exit code ${exit.value}`);
         return logPath;
       });

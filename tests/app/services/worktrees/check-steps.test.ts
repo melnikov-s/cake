@@ -14,6 +14,13 @@ const sh = (script: string) => {
   return { status, stdout };
 };
 
+/** The steps that a check marked, without their times. */
+const marksIn = (file: string) => {
+  const marks = readFileSync(file, "utf8");
+  expect(marks).toMatch(/^(\d+ \d{10}\n)*$/);
+  return marks.replace(/ \d+/g, "");
+};
+
 const marked = (script: string, file: string) => {
   const steps = checkStepsOf(script)!;
   return steps.only(steps.commands.map((_, step) => ({ step }))).marked(file);
@@ -76,7 +83,7 @@ describe("the steps of a check command", () => {
   ])("mark %j without changing its output or exit code", (script, marks) => {
     const file = join(mkdtempSync(join(directory, "it's ")), "marks");
     expect(sh(marked(script, file))).toEqual(sh(script));
-    expect(existsSync(file) ? readFileSync(file, "utf8") : undefined).toBe(marks);
+    expect(existsSync(file) ? marksIn(file) : undefined).toBe(marks);
   });
 
   it.each(["echo one && { echo two; } && echo three ;", "echo one\n{ echo two; }\necho three\n"])(
@@ -88,7 +95,7 @@ describe("the steps of a check command", () => {
       expect(some).toMatchObject({ commands: ["{ echo two; }", "echo three"], steps: [1, 2] });
       expect(sh(some.script)).toEqual({ status: 0, stdout: "two\nthree\n" });
       expect(sh(some.marked(file))).toEqual(sh(some.script));
-      expect(readFileSync(file, "utf8")).toBe("1\n");
+      expect(marksIn(file)).toBe("1\n");
       expect(steps.only([{ step: 0 }, { step: 1 }, { step: 2 }]).script).toBe(script);
     },
   );

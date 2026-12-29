@@ -18,6 +18,7 @@ import {
   type WorktreeCheckoutPlan,
   type WorktreeLifecycle,
 } from "./ManagedWorktrees";
+import type { MergeCheckProcesses } from "./MergeCheckProcesses";
 import type { WorktreeCommands } from "./WorktreeCommands";
 import { internalError } from "./WorktreeRefused";
 import { makeWorktreeRepository } from "./WorktreeRepository";
@@ -37,7 +38,7 @@ const resolveNormalized = (path: string) => path.replace(/\/+$/, "");
 export const ManagedWorktreesLive: Layer.Layer<
   ManagedWorktrees,
   WorktreeStorageError,
-  Git | WorktreeStorage | FileSystem.FileSystem | Path.Path | WorktreeCommands
+  Git | WorktreeStorage | FileSystem.FileSystem | Path.Path | WorktreeCommands | MergeCheckProcesses
 > = Layer.effect(
   ManagedWorktrees,
   Effect.gen(function* () {
@@ -954,6 +955,11 @@ export const ManagedWorktreesLive: Layer.Layer<
         mapError("ManagedWorktrees.batchChanges", mergeBatches.batchChanges(...input)),
       checkBatch: (...input) =>
         mapError("ManagedWorktrees.checkBatch", mergeBatches.checkBatch(...input)),
+      resumeCheck: (...input) =>
+        mapError("ManagedWorktrees.resumeCheck", mergeBatches.resumeCheck(...input)),
+      stopCheck: mergeBatches.stopCheck,
+      runInBatch: (...input) =>
+        mapError("ManagedWorktrees.runInBatch", mergeBatches.runInBatch(...input)),
       publishBatch: (...input) =>
         mapError("ManagedWorktrees.publishBatch", mergeBatches.publishBatch(...input)),
       recoverBatch: (...input) =>

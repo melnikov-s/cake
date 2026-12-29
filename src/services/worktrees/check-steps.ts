@@ -21,7 +21,8 @@ interface CheckScript {
   readonly commands: ReadonlyArray<string>;
   readonly steps: ReadonlyArray<number>;
   readonly script: string;
-  /** The same, which also adds the position of each later command to a file when it starts. */
+  /** The same, which also adds the position of each later command, and the second, to a file when
+   * it starts. */
   readonly marked: (file: string) => string;
 }
 export interface CheckSteps {
@@ -161,7 +162,7 @@ export function checkStepsOf(script: string): CheckSteps | undefined {
           // Always succeeds, so it neither ends the script nor lets a failed step pass.
           join(
             (position) =>
-              ` { echo ${position} >>${shellQuote(file)} || :; } 2>/dev/null${separator}`,
+              ` { echo ${position} $(date +%s) >>${shellQuote(file)} || :; } 2>/dev/null${separator}`,
           ),
       };
     },

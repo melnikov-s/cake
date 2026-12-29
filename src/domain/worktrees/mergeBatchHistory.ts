@@ -8,7 +8,12 @@ import {
   type MergeCheckRun,
 } from "../../contracts/worktrees/merge-queue-history";
 import { readLogTail, withoutSqliteWarning } from "../../services/worktrees/log-tail";
-import { MergeQueueStorage } from "../../services/storage/MergeQueueStorage";
+import {
+  interruptedBatch,
+  MergeQueueStorage,
+  type MergeQueueDocument,
+  type RunningMergeBatch,
+} from "../../services/storage/MergeQueueStorage";
 import { repositoryOf } from "./mergeQueueRepository";
 
 /** Keeps what each batch did. A failed save never changes what the queue merges. */
@@ -70,21 +75,53 @@ type Session = MergeBatchRecord["sessions"][number];
 const DETAIL_LIMIT = 4_000;
 const ESTIMATE_RUNS = 5;
 
-const save = Effect.fn("MergeBatchHistory.save")(function* (
-  change: (batches: ReadonlyArray<MergeBatchRecord>) => ReadonlyArray<MergeBatchRecord>,
+const update = Effect.fn("MergeBatchHistory.update")(function* (
+  change: (document: MergeQueueDocument) => MergeQueueDocument,
 ) {
   yield* (yield* MergeQueueStorage)
-    .update((document) => ({ ...document, batches: change(document.batches) }))
+    .update(change)
     .pipe(
       Effect.catch((error) =>
         Effect.logWarning("Merge queue history was not saved", { message: error.message }),
       ),
     );
 });
+const save = (
+  change: (batches: ReadonlyArray<MergeBatchRecord>) => ReadonlyArray<MergeBatchRecord>,
+) => update((document) => ({ ...document, batches: change(document.batches) }));
 const change = (id: string, next: (batch: MergeBatchRecord) => MergeBatchRecord) =>
   save((batches) => batches.map((batch) => (batch.id === id ? next(batch) : batch)));
 
-export const begin = (record: MergeBatchRecord) => save((batches) => [record, ...batches]);
+/** From here until `end`, another run of Cake goes on with the batch. */
+export const begin = (record: MergeBatchRecord, running: RunningMergeBatch) =>
+  update((document) => ({
+    ...document,
+    batches: [record, ...document.batches],
+    running: [...document.running, running],
+  }));
+
+/** Keeps what another run of Cake needs to go on with a batch. */
+export const saveRunning = Effect.fn("MergeBatchHistory.saveRunning")(function* (
+  batchId: string,
+  next: (batch: RunningMergeBatch) => RunningMergeBatch,
+) {
+  yield* (yield* MergeQueueStorage).update((document) => ({
+    ...document,
+    running: document.running.map((batch) => (batch.batchId === batchId ? next(batch) : batch)),
+  }));
+});
+
+/** Ends a batch that another run of Cake had begun and this one does not go on with. */
+export const interrupt = Effect.fn("MergeBatchHistory.interrupt")(function* (batchId: string) {
+  const now = yield* Clock.currentTimeMillis;
+  yield* update((document) => ({
+    ...document,
+    batches: document.batches.map((batch) =>
+      batch.id === batchId ? interruptedBatch(batch, now) : batch,
+    ),
+    running: document.running.filter((batch) => batch.batchId !== batchId),
+  }));
+});
 
 /** Undefined if the batch goes on without the one before. */
 export const recordRepair = (id: string, repair: MergeBatchRecord["repair"] | undefined) =>
@@ -220,7 +257,7 @@ export const end = Effect.fn("MergeBatchHistory.end")(function* (
   problem: MergeBatchRecord["problem"],
 ) {
   const endedAt = yield* Clock.currentTimeMillis;
-  yield* change(batchId, (batch) => ({
+  const ended = (batch: MergeBatchRecord): MergeBatchRecord => ({
     ...batch,
     endedAt,
     sessions: batch.sessions.map((session) =>
@@ -235,6 +272,11 @@ export const end = Effect.fn("MergeBatchHistory.end")(function* (
           },
         }
       : null),
+  });
+  yield* update((document) => ({
+    ...document,
+    batches: document.batches.map((batch) => (batch.id === batchId ? ended(batch) : batch)),
+    running: document.running.filter((batch) => batch.batchId !== batchId),
   }));
 });
 
@@ -268,8 +310,8 @@ function estimateOf(
   return duration === undefined ? undefined : { duration, runs: durations.length };
 }
 
-/** Follows one check. `finish` returns the run as the history has it. */
-export const watchCheck = Effect.fn("MergeBatchHistory.watchCheck")(function* (
+/** Returns the ID of the new run. */
+export const beginCheck = Effect.fn("MergeBatchHistory.beginCheck")(function* (
   batchId: string,
   check: Omit<MergeCheckRun, "id" | "startedAt">,
 ) {
@@ -287,13 +329,22 @@ export const watchCheck = Effect.fn("MergeBatchHistory.watchCheck")(function* (
     ...batch,
     checks: [...batch.checks, run].slice(-MERGE_BATCH_CHECK_LIMIT),
   }));
+  return run.id;
+});
+
+/** Follows one check. `finish` returns the run as the history has it. */
+export const followCheck = Effect.fn("MergeBatchHistory.followCheck")(function* (
+  batchId: string,
+  runId: string,
+) {
+  const { state } = yield* MergeQueueStorage;
   const services = yield* Effect.context<MergeQueueStorage>();
   return {
     observer: {
       started: (logPath: string, commands: ReadonlyArray<string> | undefined) =>
         Effect.gen(function* () {
           const startedAt = yield* Clock.currentTimeMillis;
-          yield* changeRun(batchId, run.id, (current) => ({
+          yield* changeRun(batchId, runId, (current) => ({
             ...current,
             startedAt,
             logPath,
@@ -306,27 +357,27 @@ export const watchCheck = Effect.fn("MergeBatchHistory.watchCheck")(function* (
               : null),
           }));
         }).pipe(Effect.provideContext(services)),
-      stepStarted: (index: number) =>
-        Effect.gen(function* () {
-          const startedAt = yield* Clock.currentTimeMillis;
-          yield* changeRun(batchId, run.id, (current) => ({
-            ...current,
-            ...(current.steps
-              ? {
-                  steps: current.steps.map((step, position) =>
-                    position === index ? { ...step, startedAt } : step,
-                  ),
-                }
-              : null),
-          }));
-        }).pipe(Effect.provideContext(services)),
+      stepStarted: (index: number, startedAt: number) =>
+        changeRun(batchId, runId, (current) => ({
+          ...current,
+          ...(current.steps
+            ? {
+                steps: current.steps.map((step, position) =>
+                  position === index ? { ...step, startedAt } : step,
+                ),
+              }
+            : null),
+        })).pipe(Effect.provideContext(services)),
     },
     finish: Effect.fn("MergeBatchHistory.finishCheck")(function* (
       result: NonNullable<MergeCheckRun["result"]>,
       found: Pick<MergeCheckRun, "failedTests" | "error" | "slept"> = {},
+      /** It can have ended while Cake was closed. */
+      ended?: number,
     ) {
-      const endedAt = yield* Clock.currentTimeMillis;
-      yield* changeRun(batchId, run.id, ({ logPath, ...current }) => ({
+      const now = yield* Clock.currentTimeMillis;
+      const endedAt = ended === undefined ? now : Math.min(ended + 999, now);
+      yield* changeRun(batchId, runId, ({ logPath, ...current }) => ({
         ...current,
         endedAt,
         result,
@@ -335,7 +386,7 @@ export const watchCheck = Effect.fn("MergeBatchHistory.watchCheck")(function* (
       }));
       return (yield* SubscriptionRef.get(state)).batches
         .find((batch) => batch.id === batchId)
-        ?.checks.find((item) => item.id === run.id);
+        ?.checks.find((item) => item.id === runId);
     }),
   };
 });
