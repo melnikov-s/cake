@@ -5,6 +5,8 @@ node_modules
 dist/
 out/
 *.tsbuildinfo
+# electron-vite bundles its config here and leaves the file behind when a build is interrupted.
+/electron.vite.config.ts.[0-9]*-*.mjs
 coverage/
 .vitest-cache/
 playwright-report/
