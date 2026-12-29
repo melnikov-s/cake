@@ -407,4 +407,6 @@ it("keeps delegated dialogue and public progress without duplicating the assignm
     expect(subjectOf(found, text)).toBe(heading);
   }
   await finish(rows);
-});
+  // This longest test here takes 5 seconds alone, nearly all of it CPU time, and took over
+  // 60 on a busy Mac. A wait that hangs still fails after ten seconds.
+}, 180_000);

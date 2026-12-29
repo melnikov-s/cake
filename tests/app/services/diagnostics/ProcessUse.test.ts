@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { createInterface } from "node:readline";
 import { NodeChildProcessSpawner, NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { it } from "@effect/vitest";
 import { Effect, FileSystem, Layer, Logger } from "effect";
@@ -348,13 +349,25 @@ it.live("keeps the newest incidents only, each of bounded size", () =>
   }).pipe(Effect.scoped, Effect.provide(files)),
 );
 
-/** A process that keeps a core busy and holds 300 MB. */
+/**
+ * A process that keeps a core busy and holds 300 MB. It writes the CPU time that it has used by
+ * its own count, after the time at which it started to count.
+ */
 const hog = () =>
   spawn(
     process.execPath,
     [
       "-e",
-      "const held = Buffer.alloc(300 * 1024 * 1024, 1); console.log('ready'); while (held) {}",
+      `const { writeSync } = require("node:fs");
+      const held = Buffer.alloc(300 * 1024 * 1024, 1);
+      for (let next = 0; held; ) {
+        const at = Date.now();
+        const { user, system } = process.cpuUsage();
+        const cpuMs = (user + system) / 1_000;
+        if (cpuMs < next) continue;
+        writeSync(1, at + " " + cpuMs + "\\n");
+        next = cpuMs + 10;
+      }`,
     ],
     { stdio: ["ignore", "pipe", "ignore"] },
   );
@@ -364,22 +377,41 @@ const measurable = process.platform === "darwin" || process.platform === "linux"
 test.runIf(measurable)("reads real memory and CPU time for the named processes only", async () => {
   const child = hog();
   try {
-    await once(child.stdout, "data");
+    let report = { at: 0, cpuMs: 0 };
+    const reports = createInterface({ input: child.stdout }).on("line", (line) => {
+      const [at, cpuMs] = line.split(" ").map(Number);
+      report = { at: at!, cpuMs: cpuMs! };
+    });
+    await once(reports, "line");
     const read = (pids: number[]) =>
       Effect.runPromise(readProcessUsage(pids).pipe(Effect.provide(platform)));
-    const first = await read([process.pid, child.pid!]);
+    // Linux rounds user and system time down to 10 ms each, and Cake its clock to 1 ms.
+    const rounding = process.platform === "linux" ? 20 : 0;
+    /** A reading, and what the process itself and Node's clock said before and after it. */
+    const readBetweenReports = async () => {
+      const from = { cpuMs: report.cpuMs, clock: performance.now() };
+      const usage = (await read([process.pid, child.pid!]))!;
+      const clock = performance.now();
+      const end = Date.now();
+      while (report.at <= end) await once(reports, "line");
+      const to = { cpuMs: report.cpuMs, clock };
+      const own = usage.processes.find(({ pid }) => pid === child.pid)!;
+      // How much CPU time the process gets depends on what else runs. Mach ticks taken for
+      // nanoseconds would be 42 times off.
+      expect(own.cpuMs).toBeGreaterThanOrEqual(from.cpuMs - rounding);
+      expect(own.cpuMs).toBeLessThanOrEqual(to.cpuMs);
+      return { from, to, own, awakeMs: usage.awakeMs };
+    };
+    const first = await readBetweenReports();
     await new Promise((resolve) => setTimeout(resolve, 1_000));
-    const second = await read([process.pid, child.pid!]);
-    const [before, after] = [first, second].map((reading) =>
-      reading!.processes.find(({ pid }) => pid === child.pid)!,
-    );
-    const elapsed = second!.awakeMs - first!.awakeMs;
+    const second = await readBetweenReports();
+    const [before, after] = [first.own, second.own];
+    const elapsed = second.awakeMs - first.awakeMs;
     expect(elapsed).toBeGreaterThan(900);
-    // Mach ticks taken for nanoseconds would be 42 times off.
-    expect((after!.cpuMs - before!.cpuMs) / elapsed).toBeGreaterThan(0.5);
-    expect((after!.cpuMs - before!.cpuMs) / elapsed).toBeLessThan(1.5);
-    expect(after!.memoryBytes).toBeGreaterThan(300 * MB);
-    expect(after!.startedAt).toBe(before!.startedAt);
+    expect(elapsed).toBeLessThanOrEqual(second.to.clock - first.from.clock + rounding);
+    expect(after.cpuMs).toBeGreaterThan(before.cpuMs);
+    expect(after.memoryBytes).toBeGreaterThan(300 * MB);
+    expect(after.startedAt).toBe(before.startedAt);
     expect((await read([process.pid]))!.processes).toHaveLength(1);
   } finally {
     child.kill("SIGKILL");
