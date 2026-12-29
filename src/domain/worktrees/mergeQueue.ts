@@ -209,6 +209,11 @@ export const standingOf = Effect.fn("MergeQueue.standingOf")(function* (
   };
 });
 
+/** Whether work of a running batch still belongs to it, also if its session is busy for a moment. */
+export const staysInBatch = (standing: Standing) =>
+  standing.status === "eligible" ||
+  (standing.status === "held" && !standing.onPurpose && !standing.stuck);
+
 export const isQueued = (request: AutoMergeRequest) =>
   request.queuedAt !== undefined && request.state === "ready" && request.readyToMerge;
 const inJoinOrder = (requests: ReadonlyArray<AutoMergeRequest>) =>
@@ -495,8 +500,6 @@ interface BatchEnd {
   readonly problem?: MergeQueueProblem;
   /** Where the target was. */
   readonly target?: string;
-  /** What the agent of the batch went on without, by declaration. */
-  readonly leftOut?: ReadonlyMap<string, string>;
   readonly agent?: { readonly sessionId: string; readonly workingDirectory: string };
 }
 
@@ -517,7 +520,6 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
   let ids = requestIds;
   const checkouts = new Map<string, string>();
   const replays = new Map<string, BranchReplay>();
-  const leftOut = new Map<string, string>();
   let mergedCount = 0;
   const managerRepair = starter.by === "manager" ? starter.repair : undefined;
   /** Work can also leave between the manager's choice and the start. */
@@ -712,18 +714,26 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
     plan = undefined;
     const { spawnedSessions } = yield* (yield* SessionFamilyStorage).state();
     const checked = checks.checked();
+    const { promptContext } = yield* WorktreeLandingAgent;
     const told = new Set(line.map(({ member }) => operationIdOf(member.request)));
-    const sessions = (yield* changesOf(line, target)).map(
-      ({ member: { request, projectPath }, stat }) => ({
-        sessionId: request.sessionId,
-        title:
-          spawnedSessions.find((item) => item.sessionId === request.sessionId)?.title ??
-          request.sessionId,
-        commit: request.commit,
-        worktreePath: request.workspacePath,
-        projectPath,
-        changes: stat,
-      }),
+    const sessions = yield* Effect.forEach(
+      yield* changesOf(line, target),
+      ({ member: { request, projectPath }, stat }) =>
+        promptContext(request.sessionId).pipe(
+          Effect.option,
+          Effect.map((context) => ({
+            sessionId: request.sessionId,
+            title:
+              spawnedSessions.find((item) => item.sessionId === request.sessionId)?.title ??
+              request.sessionId,
+            commit: request.commit,
+            worktreePath: request.workspacePath,
+            projectPath,
+            changes: stat,
+            context: Option.getOrUndefined(context),
+          })),
+        ),
+      { concurrency: 8 },
     );
     yield* agent.ask({
       ...about,
@@ -745,9 +755,19 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
       requestIds: told,
       checked,
     });
-    const wanted = eligibleAmong(told, starter, mayGoOnWith).pipe(
-      Effect.map((members) => members.length > 0),
-    );
+    // The agent can prune a session of the batch, which keeps that one busy for a moment.
+    const wanted = Effect.gen(function* () {
+      if ((yield* batchOf(repository))?.running?.stoppedBy) return false;
+      const requests = (yield* (yield* SessionFamilyStorage).state()).autoMergeRequests ?? [];
+      for (const request of requests)
+        if (
+          told.has(operationIdOf(request)) &&
+          isQueued(request) &&
+          staysInBatch(yield* standingOf(request))
+        )
+          return true;
+      return false;
+    });
     while (true) {
       const decision = yield* agent.decision(wanted);
       if (!decision) return;
@@ -768,15 +788,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
         );
         continue;
       }
-      const reason = decision.leftOutReason ?? "The agent of the batch went on without it.";
       const session = Option.getOrUndefined(agent.session());
-      for (const { member } of line) {
-        const id = operationIdOf(member.request);
-        if (decision.requestIds.has(id)) continue;
-        ids = new Set([...ids].filter((item) => item !== id));
-        leftOut.set(id, reason);
-        yield* history.leave(repository, member.request.sessionId, { outcome: "left", reason });
-      }
       plan = {
         ...(decision.recheck ?? { commit: combined, steps: [] }),
         projectPath: session?.projectPath ?? about.projectPath,
@@ -1063,7 +1075,6 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
   const session = Option.getOrUndefined(agent.session());
   return {
     ...end,
-    ...(leftOut.size ? { leftOut } : null),
     ...(session ? { agent: session } : null),
   } satisfies BatchEnd;
 }, Effect.scoped);
@@ -1149,23 +1160,21 @@ const recoverLeftovers = Effect.fn("MergeQueue.recoverLeftovers")(function* (rep
  * Runs a command on the target, or on it with some sessions, and returns what it printed. It has no
  * publication path, and what it shows counts for no batch.
  */
-const runInOwnCheckout = Effect.fn("MergeQueue.runInOwnCheckout")(function* <E, R>(
-  {
-    projectPath,
-    branch,
-    command,
-    requestIds,
-    starter,
-    allowed,
-  }: {
-    readonly projectPath: string;
-    readonly branch: string;
-    readonly command: string;
-    readonly requestIds: ReadonlySet<string>;
-    readonly starter: MergeStarter;
-    readonly allowed: Effect.Effect<boolean, E, R>;
-  },
-) {
+const runInOwnCheckout = Effect.fn("MergeQueue.runInOwnCheckout")(function* <E, R>({
+  projectPath,
+  branch,
+  command,
+  requestIds,
+  starter,
+  allowed,
+}: {
+  readonly projectPath: string;
+  readonly branch: string;
+  readonly command: string;
+  readonly requestIds: ReadonlySet<string>;
+  readonly starter: MergeStarter;
+  readonly allowed: Effect.Effect<boolean, E, R>;
+}) {
   const application = yield* ApplicationState;
   const worktrees = yield* ManagedWorktrees;
   const stopped = "The command was stopped.";
@@ -1177,10 +1186,7 @@ const runInOwnCheckout = Effect.fn("MergeQueue.runInOwnCheckout")(function* <E, 
     if (!settings || !(yield* allowed)) return stopped;
     const members = yield* eligibleAmong(requestIds, starter, mayGoOnWith);
     const checked = members.map((member) => checkedOf(member, member.request.commit));
-    if (
-      members.length !== requestIds.size ||
-      !(yield* stillStands(checked, starter, mayGoOnWith))
-    )
+    if (members.length !== requestIds.size || !(yield* stillStands(checked, starter, mayGoOnWith)))
       return "Selected work changed. Review it again.";
     const { worktreePath } = yield* createCheckout(
       projectPath,
@@ -1355,9 +1361,9 @@ const runBatch = Effect.fn("MergeQueue.runBatch")(function* (
           ),
     ),
   );
-  const { problem: failed, leftOut } = end;
+  const failed = end.problem;
   const stoppedBy = (yield* batchOf(repository))?.running?.stoppedBy;
-  const ended: MergeBatchState["stopped"] = failed
+  const stopped: MergeBatchState["stopped"] = failed
     ? {
         requestIds: ids,
         problem: failed,
@@ -1372,17 +1378,7 @@ const runBatch = Effect.fn("MergeQueue.runBatch")(function* (
           detail: `${stoppedBy === "user" ? "The user" : "An agent"} stopped this batch. What had not merged keeps its place and waits for the next batch.`,
         },
       };
-  // The rest merged, so the batch has no problem. Only this work waits for somebody.
-  const stopped = ended ??
-    (leftOut && {
-      requestIds: new Set(leftOut.keys()),
-      problem: {
-        summary: "Left out of its batch",
-        detail: `The check of a batch failed, and its agent went on without this work: ${[...new Set(leftOut.values())].join(" ")}`,
-        cause: "batch" as const,
-      },
-    });
-  const problem = ended?.problem;
+  const problem = stopped?.problem;
   // After an interruption the next start removes the checkouts.
   yield* discardCheckouts(repository);
   yield* history.end(batchId, problem);
@@ -1417,7 +1413,7 @@ const runBatch = Effect.fn("MergeQueue.runBatch")(function* (
       ? { results: new Map(state.results).set(starter.projectPath, result) }
       : null),
   }));
-  if (end.agent && !ended) yield* closeAgentSession(end.agent);
+  if (end.agent && !stopped) yield* closeAgentSession(end.agent);
   // Last, so that the manager can start the next batch as soon as it reads this.
   if (result && starter.by === "manager") yield* mergeBatchResults.report(starter, result);
 });

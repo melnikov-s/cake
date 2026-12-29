@@ -28,6 +28,14 @@ export const observeBatches = Effect.fn("MergeBatchHistory.observeBatches")(func
   );
 });
 
+/** The batch that Cake gave this session, running or ended. */
+export const batchOfAgent = Effect.fn("MergeBatchHistory.batchOfAgent")(function* (
+  sessionId: string,
+) {
+  const { batches } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
+  return batches.find((batch) => batch.agent?.sessionId === sessionId);
+});
+
 /** Read from the check's own log, whose path only the history knows. */
 export const observeOutput = Effect.fn("MergeBatchHistory.observeOutput")(function* (
   checkId: string,
@@ -80,8 +88,9 @@ export const begin = (record: MergeBatchRecord) => save((batches) => [record, ..
 export const recordRepair = (id: string, repair: NonNullable<MergeBatchRecord["repair"]>) =>
   change(id, (batch) => ({ ...batch, repair }));
 
-export const recordAgent = (id: string, agent: NonNullable<MergeBatchRecord["agent"]>) =>
-  change(id, (batch) => ({ ...batch, agent }));
+/** Undefined takes back one that could not start. */
+export const recordAgent = (id: string, agent: MergeBatchRecord["agent"] | undefined) =>
+  change(id, ({ agent: _previous, ...batch }) => ({ ...batch, ...(agent ? { agent } : null) }));
 
 /** Failures that went away on the same commit. */
 export const recordUnreliable = (id: string, names: ReadonlyArray<string>) =>

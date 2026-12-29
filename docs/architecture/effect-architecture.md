@@ -988,14 +988,25 @@ the moved target like after any other merge.
 `mergeQueue.runPass` starts at most one worker per repository identity in the landing coordinator's
 fibers. A worker does one thing: it clears what an earlier app run left, resolves merged sessions, or
 runs a batch. A batch recomputes its line of branches in every round from what is still eligible and
-where the target is. A running check ends only when a session that it includes leaves, or, for the
-target alone, when the project has none left. Replays and what each check showed about its commit are
-remembered within a batch, so another round only repeats what changed. After a failure it checks the
-target alone, then searches the prefixes of the line for the first one that fails. These checks leave
-out the steps after the one that failed, if `checkStepsOf` can take the command apart. For each commit
-the batch keeps the last step that passed, and only a run of the whole command counts for the last
-one. The first prefix that passed it for all its projects merges at once, except in a merge manager's
-batch. The rest then replays to the same commits, so what is known about them still counts. A failure or
+where the target is. A running check ends only when a session that it includes leaves, or when the
+agent of the batch ends. Replays are remembered within a batch, and so is each step that passed, for
+the exact commit it ran on. [`mergeBatchChecks`](../../src/domain/worktrees/mergeBatchChecks.ts) owns
+those results: it runs a failed step once more for only the tests that the command named, and then
+only what is still missing for that commit.
+
+[`mergeBatchAgent`](../../src/domain/worktrees/mergeBatchAgent.ts) starts one session for a batch
+whose check failed, except in a merge manager's batch. It only decides, through
+`mergeQueueDecisions`; the batch keeps combining, checking and publishing. A decision is data in the
+coordinator state: which sessions go on, a repair commit, and for each step what runs or which earlier
+result counts. It is bound to the combined commit and target that the agent was told of. `decided`
+marks a step that counts only by such a decision, so no later decision can build on it. Once a turn of
+the agent fails or is stopped, `problem` stays set and `publishBatch` is refused, also after a check
+that passed. The batch waits for the end of the turn that decided. `mergeQueueDecisions.rejectWork`
+ends a declaration, so nothing but new readiness brings the work back. The history record names the
+agent, which is how `mergeManager.deciderOf` and `sessionCompaction` know its session, and why its
+worktree cannot merge in another way.
+
+A failure or
 conflict only counts if the target has not moved since the round started and every session, its
 source worktree and its command are still the ones that were checked. Otherwise the round starts
 over. The same is asked right before the target moves, because a commit or edit made by hand in a

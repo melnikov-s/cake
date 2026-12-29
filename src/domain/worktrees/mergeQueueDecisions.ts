@@ -3,6 +3,7 @@ import type { AutoMergeRequest, MergeBatchStart } from "../../contracts/worktree
 import type {
   HoldMergeWorkInput,
   MergeRecheck,
+  RejectMergeWorkInput,
   ReturnMergeWorkInput,
   ReviewedSession,
   RunMergeCommandInput,
@@ -26,7 +27,7 @@ import {
 } from "../../services/worktrees/WorktreeLandingCoordinator";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { setEnabled, whileSwitchHeld } from "./autoMergeReadiness";
-import { operationIdOf, receiptIn } from "./autoMergeSettlement";
+import { finish, operationIdOf, receiptIn } from "./autoMergeSettlement";
 import * as history from "./mergeBatchHistory";
 import { batchOf, updateBatch } from "./mergeBatchState";
 import { managerProblem } from "./mergeManagerStatus";
@@ -35,6 +36,7 @@ import {
   giveBack,
   isQueued,
   standingOf,
+  staysInBatch,
   type Member,
 } from "./mergeQueue";
 import { repositoryOf } from "./mergeQueueRepository";
@@ -69,9 +71,7 @@ const originOf = ({ by }: MergeQueueDecider) =>
   by === "user" ? ("user" as const) : ("agent" as const);
 
 /** The batch that Cake gave this session, while it runs and nobody stopped it. */
-const batchOfAgent = Effect.fn("MergeQueue.batchOfAgent")(function* (
-  decider: BatchAgentDecider,
-) {
+const batchOfAgent = Effect.fn("MergeQueue.batchOfAgent")(function* (decider: BatchAgentDecider) {
   const repository = yield* repositoryOf(decider.projectPath);
   const running = (yield* batchOf(repository))?.running;
   return running?.agent?.sessionId === decider.sessionId && !running.stoppedBy
@@ -119,7 +119,7 @@ const authorizeBeyondBatch = Effect.fn("MergeQueue.authorizeBeyondBatch")(functi
 ) {
   if (decider.by === "batch-agent")
     return yield* refuse(
-      "Nothing changed. You decide about the batch that Cake gave you, not about the rest of the queue. To go on without a session, leave it out in worktrees.startMergeBatch.",
+      "Nothing changed. You decide about the batch that Cake gave you, not about the rest of the queue. To go on without a session, send it back with worktrees.requestCorrection or reject it with worktrees.rejectMergeWork.",
     );
   return yield* authorize(decider);
 });
@@ -198,13 +198,13 @@ const reviewedMember = Effect.fn("MergeQueue.reviewedMember")(function* (
 /** Starts exactly what was looked at, or nothing. The user can also choose while a batch runs. */
 const select = Effect.fn("MergeQueue.select")(function* (
   decider: QueueDecider,
-  { sessions, repair, recheck, leftOutReason }: StartMergeBatchInput,
+  { sessions, repair, recheck }: StartMergeBatchInput,
   command?: string,
 ) {
   const project = yield* authorize(decider);
-  if (recheck || leftOutReason !== undefined)
+  if (recheck)
     return yield* refuse(
-      "Nothing started. Only the agent of a batch whose check failed can use recheck and leftOutReason. Every other batch runs the complete check.",
+      "Nothing started. Only the agent of a batch whose check failed can use recheck. Every other batch runs the complete check.",
     );
   if (repair && !("patch" in repair))
     return yield* refuse(
@@ -369,7 +369,7 @@ const recheckProblems = (
 /** The agent of a batch says how that same batch goes on. It starts no other one. */
 const decide = Effect.fn("MergeQueue.decide")(function* (
   decider: BatchAgentDecider,
-  { sessions, repair, recheck, leftOutReason }: StartMergeBatchInput,
+  { sessions, repair, recheck }: StartMergeBatchInput,
   command?: string,
 ) {
   yield* authorize(decider);
@@ -393,10 +393,12 @@ const decide = Effect.fn("MergeQueue.decide")(function* (
       const id = operationIdOf(request);
       if (!agent.requestIds.has(id) || requestIds.has(id) || !isQueued(request)) continue;
       const standing = yield* standingOf(request);
-      if (standing.status === "eligible") others.push(request.sessionId);
+      if (staysInBatch(standing)) others.push(request.sessionId);
     }
-    if (others.length && leftOutReason === undefined)
-      problems.push(`leftOutReason is missing. These would be left out: ${others.join(", ")}`);
+    if (others.length)
+      problems.push(
+        `these are still in the batch: ${others.join(", ")}. Name them too, or first send them back with worktrees.requestCorrection or reject them with worktrees.rejectMergeWork`,
+      );
     if (repair && repair.target !== agent.target)
       problems.push(`the repair has to name the current target, ${agent.target}`);
     if (!recheck) {
@@ -411,7 +413,6 @@ const decide = Effect.fn("MergeQueue.decide")(function* (
       requestIds,
       ...(recheck ? { recheck } : null),
       ...(repair ? { repair } : null),
-      ...(leftOutReason === undefined ? null : { leftOutReason }),
     };
   }
   if (problems.length)
@@ -425,7 +426,10 @@ const decide = Effect.fn("MergeQueue.decide")(function* (
       if (!now?.running || known?.sessionId !== decider.sessionId || now.running.stoppedBy)
         return ["the batch has ended", state];
       if (!known.deciding || known.decision)
-        return ["Cake still carries out your last decision. End your turn; it writes to you", state];
+        return [
+          "Cake still carries out your last decision. End your turn; it writes to you",
+          state,
+        ];
       if (known.combined !== agent.combined || known.target !== agent.target)
         return ["the batch changed. Read Cake's latest message", state];
       return [
@@ -461,7 +465,9 @@ const giveUp = Effect.fn("MergeQueue.giveUp")(function* (
 ) {
   yield* authorize(decider);
   if (reason === undefined)
-    return yield* refuse("Nothing was stopped: give the reason. The user and Project Chat read it.");
+    return yield* refuse(
+      "Nothing was stopped: give the reason. The user and Project Chat read it.",
+    );
   const batch = yield* batchOfAgent(decider);
   if (batch)
     yield* updateBatch(batch.repository, (state) =>
@@ -704,6 +710,46 @@ export const returnWork = Effect.fn("MergeQueue.returnWork")(function* (
     if (problem) problems.push(`Nothing was sent to ${reviewed.sessionId}: ${problem}.`);
   }
   if (problems.length) return yield* refuse(problems.join("\n"));
+});
+
+/**
+ * Takes work out of the agent's batch for good. Branch and session stay as they are, but only new
+ * readiness brings the work back, so no later batch takes it along unnoticed.
+ */
+export const rejectWork = Effect.fn("MergeQueue.rejectWork")(function* (
+  decider: MergeQueueDecider,
+  { reason, ...reviewed }: RejectMergeWorkInput,
+) {
+  yield* authorize(decider);
+  if (decider.by !== "batch-agent")
+    return yield* refuse(
+      "Nothing changed. Only the agent of a batch whose check failed can reject work. Keep it out of batches with worktrees.holdMergeWork, or send it back with worktrees.requestCorrection.",
+    );
+  const target = yield* requestOf(decider, reviewed.sessionId);
+  const problem = yield* whileSwitchHeld(
+    [target?.projectPath ?? decider.projectPath],
+    Effect.gen(function* () {
+      yield* authorize(decider);
+      const { work, problem } = yield* reviewedWork(decider, reviewed);
+      if (!work) return problem;
+      yield* finish(
+        work.request,
+        "failed",
+        `The agent of its merge batch rejected this work: ${reason}\n\nNothing of it was merged. Its branch and session are unchanged. No batch takes it until its session declares readiness again.`,
+        true,
+      );
+      yield* history.leave(yield* repositoryOf(decider.projectPath), reviewed.sessionId, {
+        outcome: "left",
+        reason: `Rejected: ${reason}`,
+      });
+      return undefined;
+    }),
+  );
+  if (problem) return yield* refuse(`Nothing changed: ${problem}.`);
+  yield* Effect.logInfo("Merge batch agent rejected work", {
+    ...reviewed,
+    agentSessionId: decider.sessionId,
+  });
 });
 
 /**

@@ -36,8 +36,11 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
   batchId: string,
 ) {
   const sessions = yield* WorktreeLandingAgent;
-  const { state } = yield* WorktreeLandingCoordinator;
-  let session: Pick<BatchAgent, "sessionId" | "workingDirectory" | "projectPath" | "since"> | undefined;
+  const coordinator = yield* WorktreeLandingCoordinator;
+  const { state } = coordinator;
+  let session:
+    | Pick<BatchAgent, "sessionId" | "workingDirectory" | "projectPath" | "since">
+    | undefined;
   let openTurns = 0;
   let ended: MergeQueueProblem | undefined;
 
@@ -96,25 +99,39 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
     yield* updateBatch(repository, (batch) =>
       batch.running ? { ...batch, running: { ...batch.running, activity: "repairing" } } : batch,
     );
+    const services =
+      yield* Effect.context<Effect.Services<ReturnType<typeof history.recordAgent>>>();
     const started = yield* sessions
-      .startSession({ projectPath: about.projectPath, title, text })
+      .startSession({
+        projectPath: about.projectPath,
+        title,
+        text,
+        beforeTurn: ({ sessionId, workingDirectory }) =>
+          Effect.gen(function* () {
+            const since = yield* Clock.currentTimeMillis;
+            session = { sessionId, workingDirectory, projectPath: about.projectPath, since };
+            yield* history.recordAgent(batchId, {
+              sessionId,
+              worktreePath: workingDirectory,
+              startedAt: since,
+            });
+            yield* publish({ ...about, ...session, deciding: true });
+          }).pipe(
+            Effect.provideContext(services),
+            Effect.provideService(WorktreeLandingCoordinator, coordinator),
+          ),
+      })
       .pipe(Effect.result);
     if (started._tag === "Failure") {
+      session = undefined;
+      yield* history.recordAgent(batchId, undefined);
       endWith(
         "No agent could start",
         `Cake could not start an agent for this batch: ${started.failure.message}`,
       );
       return;
     }
-    const { sessionId, workingDirectory, outcome } = started.success;
-    const since = yield* Clock.currentTimeMillis;
-    session = { sessionId, workingDirectory, projectPath: about.projectPath, since };
-    yield* history.recordAgent(batchId, {
-      sessionId,
-      worktreePath: workingDirectory,
-      startedAt: since,
-    });
-    yield* publish({ ...about, ...session, deciding: true });
+    const { sessionId, outcome } = started.success;
     yield* follow(outcome);
     yield* Effect.logInfo("Merge batch agent started", { repository, batchId, sessionId });
   });

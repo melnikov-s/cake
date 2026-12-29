@@ -77,6 +77,9 @@ export const WorktreeLandingAgentLive = Layer.effect(
           return {
             estimatedTokens: preview.contextMetadata?.estimatedTokens,
             cacheWarm: prediction?.state === "likely-warm",
+            ...(prediction?.remainingMs === undefined
+              ? null
+              : { cacheRemainingMs: prediction.remainingMs }),
             // Only other integrations name themselves in a preview.
             canToolPrune:
               preview.integration === undefined ||
@@ -124,13 +127,14 @@ export const WorktreeLandingAgentLive = Layer.effect(
         }).pipe(Effect.provide(dependencies), Effect.scoped);
       }),
       startSession: Effect.fn("WorktreeLandingAgent.startSession")(
-        function* ({ projectPath, title, text }) {
+        function* ({ projectPath, title, text, beforeTurn }) {
           const sessionId = crypto.randomUUID();
           const { worktreePath: workingDirectory } = yield* managedWorktrees.create({
             projectPath,
             worktreeName: "merge-repair",
             backgroundSetup: true,
           });
+          yield* beforeTurn({ sessionId, workingDirectory });
           const turnId = yield* projectSessionOperations.start(
             {
               sessionId,

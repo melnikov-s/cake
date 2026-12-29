@@ -58,7 +58,7 @@ export const sessionCompactionDefinitions = [
     topic: "sessions",
     summary: "Prune tool calls/results; preserve dialogue, no model call",
     guidance: [
-      "Only on a user request. Supply an explicit Project Session identity or discovered suffix, not a title. Targets the latest completed assistant text response on the active branch; no completed response is a failure.",
+      "Only on a user request, with one exception: the agent of a running merge batch may prune the sessions of that batch before it sends work back, and no others. Supply an explicit Project Session identity or discovered suffix, not a title. Targets the latest completed assistant text response on the active branch; no completed response is a failure.",
       "Deterministic, no model call or summary: replay user input/assistant text, omit tools/reasoning/reminders. ID and original history remain inspectable. sessions.compact and sessions.compact-batch generate model summaries; never substitute them for tool prune.",
       "Project callers stay in-project; global Cake Chat uses authorized projects. Trusted artifacts without a calling session may use explicit targets across registered, accessible projects for user-authorized unattended maintenance; no creator/parent is inferred. Resolved needs available checkout; missing worktrees unavailable. No restore/resolve.",
       "Pi and Claude sessions support it. An agent that cannot prune reports failed and is left unchanged; do not retry.",

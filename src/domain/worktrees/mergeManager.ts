@@ -10,6 +10,7 @@ import { WorktreeLandingCoordinator } from "../../services/worktrees/WorktreeLan
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { whileSwitchHeld } from "./autoMergeReadiness";
 import { operationIdOf, receiptIn } from "./autoMergeSettlement";
+import { batchOfAgent } from "./mergeBatchHistory";
 import { managerProblem } from "./mergeManagerStatus";
 import { isQueued, standingOf } from "./mergeQueue";
 import { repositoryOf } from "./mergeQueueRepository";
@@ -80,16 +81,11 @@ export const deciderOf = Effect.fn("MergeManager.deciderOf")(function* (
   const manages = (yield* ApplicationState)
     .snapshot()
     .projects.some(
-      (item) =>
-        item.path === caller.projectPath && item.mergeManagerSessionId === caller.sessionId,
+      (item) => item.path === caller.projectPath && item.mergeManagerSessionId === caller.sessionId,
     );
-  const { batches } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
   return {
     ...caller,
-    by:
-      !manages && batches.some((batch) => batch.agent?.sessionId === caller.sessionId)
-        ? "batch-agent"
-        : "manager",
+    by: !manages && (yield* batchOfAgent(caller.sessionId)) ? "batch-agent" : "manager",
   };
 });
 
@@ -192,6 +188,7 @@ type ManagerServices = Effect.Services<
     | typeof decisions.startBatch
     | typeof decisions.returnWork
     | typeof decisions.stopBatch
+    | typeof decisions.rejectWork
     | typeof decisions.holdWork
     | typeof decisions.setBatchStart
     | typeof decisions.assignRepair
@@ -214,6 +211,7 @@ export const makeMergeQueueControl = (
       decide((decider) =>
         decisions.returnWork(decider, { sessions: [reviewed], note: instructions }),
       ),
+    rejectWork: (input) => decide((decider) => decisions.rejectWork(decider, input)),
     stopBatch: (input) => decide((decider) => decisions.stopBatch(decider, input)),
     hold: (input) => decide((decider) => decisions.holdWork(decider, input)),
     setBatchStart: ({ start }) => decide((decider) => decisions.setBatchStart(decider, start)),

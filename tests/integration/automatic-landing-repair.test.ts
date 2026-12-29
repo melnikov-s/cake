@@ -226,6 +226,8 @@ it.each([
             promptContext: () =>
               Effect.succeed({ estimatedTokens: undefined, cacheWarm: false, canToolPrune: true }),
             toolPrune: () => Effect.succeed({ status: "compacted" }),
+            startSession: () => Effect.die("unused"),
+            stopSession: () => Effect.die("unused"),
             promptAndWait: ({ text }) =>
               Effect.gen(function* () {
                 events.push("repair-handoff");

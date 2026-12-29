@@ -167,6 +167,8 @@ function services(options: {
       Effect.sync(() => options.events.push("prune")).pipe(
         Effect.andThen(options.prune ?? Effect.succeed({ status: "compacted" as const })),
       ),
+    startSession: () => Effect.die("unused"),
+    stopSession: () => Effect.die("unused"),
     promptAndWait: ({ text }) =>
       Effect.sync(() => {
         options.events.push("prompt");
@@ -1028,6 +1030,8 @@ describe("WorktreeLandings", () => {
                   canToolPrune: true,
                 }),
               toolPrune: () => Effect.succeed({ status: "compacted" }),
+              startSession: () => Effect.die("unused"),
+              stopSession: () => Effect.die("unused"),
               promptAndWait: ({ sessionId }) =>
                 Deferred.succeed(
                   sessionId === "first" ? firstPrompt : secondPrompt,

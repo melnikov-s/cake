@@ -63,7 +63,6 @@ export type BatchAgentDecision =
       readonly repair?: MergeRepair;
       /** Without one, the complete check runs. */
       readonly recheck?: MergeRecheck;
-      readonly leftOutReason?: string;
     }
   | {
       readonly kind: "run";

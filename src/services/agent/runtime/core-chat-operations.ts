@@ -53,7 +53,7 @@ export function coreChatOperations(operations: CakeOperationRegistry): string {
     );
   if (add("sessions.tool-prune"))
     lines.push(
-      "Only when asked: tool prune deterministically strips tool calls/results, preserves dialogue, and makes no model call. sessions.compact/compact-batch generate model summaries; never substitute them for tool prune.",
+      "Only when asked, or as the agent of a merge batch for that batch's sessions: tool prune deterministically strips tool calls/results, preserves dialogue, and makes no model call. sessions.compact/compact-batch generate model summaries; never substitute them for tool prune.",
     );
   add("worktrees.merge-and-resolve");
   if (add("worktrees.merge"))

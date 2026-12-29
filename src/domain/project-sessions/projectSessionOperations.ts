@@ -469,9 +469,7 @@ const startSession = Effect.fn("ProjectSessions.startSession")(function* (
     // write between that runtime-owned event and the normal prompt receipt. Neither
     // observation alone nor a failed preparation reaches either success boundary.
     const task =
-      subject || withoutTodo
-        ? Effect.void
-        : ensureStartedSessionTodo(location.projectPath, input);
+      subject || withoutTodo ? Effect.void : ensureStartedSessionTodo(location.projectPath, input);
     const shareCreation = !subject && integration === "pi" && purpose === "user" && !input.todoId;
     const ensureTodo = shareCreation ? yield* Effect.cached(task) : task;
     const creation = shareCreation

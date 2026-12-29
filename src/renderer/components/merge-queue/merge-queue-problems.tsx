@@ -35,9 +35,7 @@ export const MergeQueueProblems = observer(function MergeQueueProblems({
         <Callout variant="error">
           <p className="font-medium">{problem.summary}</p>
           <p className="whitespace-pre-wrap wrap-anywhere">{detail}</p>
-          {check && (
-            <MergeCheckFailure tests={check.failedTests} command={failedCommand(check)} />
-          )}
+          {check && <MergeCheckFailure tests={check.failedTests} command={failedCommand(check)} />}
           {problem.cause && (
             <p>
               {repairs.length

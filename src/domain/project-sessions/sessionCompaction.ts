@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import type { AgentControlCaller } from "../application/agentControl";
 import type { SessionCompactionResult } from "../../contracts/project-sessions/session-compaction";
 import type { ProjectSessionLocation } from "../../contracts/project-sessions/project-session-data";
@@ -7,22 +7,37 @@ import {
   isCakeChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { ApplicationState } from "../../services/storage/ApplicationState";
+import { MergeQueueStorage } from "../../services/storage/MergeQueueStorage";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
+import { batchOfAgent } from "../worktrees/mergeBatchHistory";
 import * as references from "./sessionReferences";
 import * as metadata from "./projectSessionMetadata";
 import { acquireMaintenanceTarget } from "./projectSessionOperations";
 
+interface CompactionScope {
+  readonly global: boolean;
+  readonly projectPath?: string | undefined;
+  readonly callingSessionId?: string;
+  /** Limits the agent of a merge batch to the sessions of that batch, whatever their project. */
+  readonly batchSessionIds?: ReadonlySet<string>;
+}
+
 const compactOne = Effect.fn("SessionCompaction.compactOne")(function* (
   sessionId: string,
-  scope: string | undefined,
-  global: boolean,
+  { global, projectPath: scope, batchSessionIds }: CompactionScope,
   locations: readonly ProjectSessionLocation[],
   instructions: string | undefined,
   mode: "normal" | "tools",
 ) {
-  if (!global && !scope)
+  if (batchSessionIds && !batchSessionIds.has(sessionId))
+    return {
+      status: "unauthorized" as const,
+      message:
+        "Cake gave this session a merge batch, so it can only prune the sessions of that batch, and only while the batch runs.",
+    };
+  if (!global && !batchSessionIds && !scope)
     return {
       status: "unauthorized" as const,
       message: "The caller has no registered project scope.",
@@ -34,7 +49,7 @@ const compactOne = Effect.fn("SessionCompaction.compactOne")(function* (
     };
   const { session, location } = yield* metadata.lookupWithLocation({ sessionId });
   if (
-    (!global && session.projectPath !== scope) ||
+    (!global && !batchSessionIds && session.projectPath !== scope) ||
     !(yield* (yield* ProjectAccess).isAllowed(location.workingDirectory))
   )
     return {
@@ -70,12 +85,6 @@ const compactOne = Effect.fn("SessionCompaction.compactOne")(function* (
   return yield* mode === "tools" ? handle.toolPruneIfIdle() : handle.compactIfIdle(instructions);
 });
 
-interface CompactionScope {
-  readonly global: boolean;
-  readonly projectPath?: string;
-  readonly callingSessionId?: string;
-}
-
 /** Shared maintenance only. No lifecycle transition or message admission. */
 const compactInScope = Effect.fn("SessionCompaction.compactInScope")(function* (
   targets: readonly string[],
@@ -83,7 +92,6 @@ const compactInScope = Effect.fn("SessionCompaction.compactInScope")(function* (
   authority: CompactionScope,
   mode: "normal" | "tools",
 ) {
-  const { global, projectPath: scope } = authority;
   const roster = yield* references.discover();
   const results: SessionCompactionResult[] = [];
   const firstByIdentity = new Map<string, number>();
@@ -115,7 +123,7 @@ const compactInScope = Effect.fn("SessionCompaction.compactInScope")(function* (
       continue;
     }
     const outcome = yield* Effect.scoped(
-      compactOne(sessionId, scope, global, roster.locations, instructions, mode),
+      compactOne(sessionId, authority, roster.locations, instructions, mode),
     ).pipe(
       Effect.catch((error) =>
         Effect.succeed({
@@ -129,7 +137,10 @@ const compactInScope = Effect.fn("SessionCompaction.compactInScope")(function* (
   return results;
 });
 
-/** User-requested maintenance in the genuine invoking session's scope. */
+/**
+ * Maintenance in the genuine invoking session's scope. The user requested it, or it is the agent of
+ * a merge batch that prunes the sessions of its batch.
+ */
 export const compact = Effect.fn("SessionCompaction.compact")(function* (
   targets: readonly string[],
   instructions: string | undefined,
@@ -145,10 +156,29 @@ export const compact = Effect.fn("SessionCompaction.compact")(function* (
           .projects.find((project) => projectChatSessionId(project.path) === caller.sessionId)?.path
       : (caller.projectPath ??
         (yield* metadata.lookup({ sessionId: caller.sessionId })).projectPath);
+  // As for the queue's own operations, which a runtime without a merge queue does not have.
+  const mergeQueue = yield* Effect.serviceOption(MergeQueueStorage);
+  const batch =
+    mode === "tools" && Option.isSome(mergeQueue)
+      ? yield* batchOfAgent(caller.sessionId).pipe(
+          Effect.provideService(MergeQueueStorage, mergeQueue.value),
+        )
+      : undefined;
   return yield* compactInScope(
     targets,
     instructions,
-    { global, projectPath, callingSessionId: caller.sessionId },
+    {
+      global,
+      projectPath,
+      callingSessionId: caller.sessionId,
+      ...(batch
+        ? {
+            batchSessionIds: new Set(
+              batch.endedAt === undefined ? batch.sessions.map((item) => item.sessionId) : [],
+            ),
+          }
+        : null),
+    },
     mode,
   );
 });

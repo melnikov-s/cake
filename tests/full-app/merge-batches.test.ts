@@ -113,6 +113,12 @@ echo "pass $(git rev-parse HEAD) $PWD" >> '${at("checks")}'
 
   // The agent of every chat: it makes the calls of the plan in its last message, then ends.
   const received: { session: string; text: string }[] = [];
+  /** What the session does that Cake gives a batch whose check failed. By default it only ends. */
+  const agent: {
+    plan: (text: string) => Call[];
+    asked: string[];
+    results: string[];
+  } = { plan: () => [], asked: [], results: [] };
   const answers = new Map<string, (results: string[]) => void>();
   const textOf = (content: unknown) =>
     Array.isArray(content)
@@ -124,12 +130,17 @@ echo "pass $(git rev-parse HEAD) $PWD" >> '${at("checks")}'
       const last = turn.messages.findLastIndex(({ role }) => role === "user");
       const text = textOf(turn.messages[last]?.content);
       const results = turn.messages.slice(last + 1).filter(({ role }) => role === "tool");
-      const calls = JSON.parse(/^PLAN (.*)$/m.exec(text)?.[1] ?? "[]") as Call[];
+      const forAgent = text.includes("Cake gave you a merge batch whose check failed");
+      if (forAgent && !results.length) agent.asked.push(text);
+      const calls = forAgent
+        ? agent.plan(text)
+        : (JSON.parse(/^PLAN (.*)$/m.exec(text)?.[1] ?? "[]") as Call[]);
       const next = calls[results.length];
       if (next) turn.call(...next).end();
       else turn.say("I finished what this message asked for.").end();
       const task = turn.messages.map(({ content }) => textOf(content)).join("\n");
-      if (!calls.length)
+      if (forAgent) agent.results = results.map(({ content }) => textOf(content));
+      else if (!calls.length)
         received.push({ session: /^Task (\w+)$/m.exec(task)?.[1] ?? "Project Chat", text });
       if (!next)
         answers.get(/^Request \d+$/m.exec(text)?.[0] ?? "")?.(
@@ -267,6 +278,14 @@ echo "pass $(git rev-parse HEAD) $PWD" >> '${at("checks")}'
     base,
     batching,
     received,
+    agent,
+    /** A session of a batch as its agent names it, with the commit that Cake told it. */
+    reviewed: (name: string, text: string) => {
+      // Cake names full IDs in messages, and short ones in results.
+      const [, sessionId, commit] =
+        new RegExp(`session (\\S*${ids.get(name)}\\S*), commit (\\w+)`).exec(text) ?? [];
+      return { sessionId, commit };
+    },
     advance,
     ask,
     askSession,
@@ -475,7 +494,7 @@ it(
 );
 
 it(
-  "returns a conflicting and a failing branch with the evidence and merges the others",
+  "returns a conflicting branch, and its agent prunes and returns a failing one and merges the others",
   async () => {
     const project = await startProject();
     await project.configure();
@@ -485,18 +504,47 @@ it(
       Gamma: [commit("shared", "from gamma", "Change shared")],
       Delta: [commit("delta", "delta")],
     });
+    await project.delegate({ Outside: [] });
+    project.agent.plan = (text) => {
+      const combined = /without any repair: (\w+)/.exec(text)?.[1];
+      return [
+        cakeCall("sessions.tool-prune", { sessionId: project.id("Beta") }),
+        cakeCall("sessions.tool-prune", { sessionId: project.id("Outside") }),
+        cakeCall("worktrees.requestCorrection", {
+          ...project.reviewed("Beta", text),
+          instructions: "The check finds a word that it forbids.",
+        }),
+        cakeCall("worktrees.startMergeBatch", {
+          sessions: [project.reviewed("Alpha", text), project.reviewed("Delta", text)],
+          recheck: {
+            commit: combined,
+            steps: [{ step: project.batching.mergeCheckCommand, run: "all" }],
+          },
+        }),
+      ];
+    };
     const before = await project.commitToMain("shared.txt", "from main");
     project.advance(10);
     await project.resolved("Alpha", "Delta");
-    await eventually(() =>
-      expect(project.received.map(({ session }) => session).sort()).toEqual(["Beta", "Gamma"]),
-    );
+    await eventually(() => expect(project.received).toHaveLength(3));
     const evidence = (session: string) =>
       project.received.find((message) => message.session === session)!.text;
     expect(evidence("Gamma")).toContain("shared.txt");
-    expect(evidence("Beta")).toContain("Last line: this is BROKEN");
-    expect(evidence("Beta")).not.toContain("First line of the check");
-    const output = evidence("Beta")
+    // The pruned session does not show its first message in the form that names its task.
+    const corrections = project.received.filter(({ text }) =>
+      text.includes("The check finds a word that it forbids."),
+    );
+    expect(corrections).toHaveLength(1);
+    expect(corrections[0]?.text).toContain("Rebase onto the current main");
+    const [pruned, refused] = project.agent.results.map((result) => JSON.parse(result));
+    expect(pruned).toMatchObject({ ok: true, results: [{ status: "compacted" }] });
+    expect(refused).toMatchObject({ ok: false, results: [{ status: "unauthorized" }] });
+    expect(project.agent.asked).toHaveLength(1);
+    const [handover = ""] = project.agent.asked;
+    expect(handover).toContain("Last line: this is BROKEN");
+    expect(handover).not.toContain("First line of the check");
+    expect(handover).toContain("can be tool-pruned");
+    const output = handover
       .match(/\/[^\s`'")]+/g)!
       .map((path) => path.replace(/[.,:;]$/, ""))
       .find((path) => existsSync(path) && path.startsWith(project.cake.folders.home));
@@ -516,7 +564,7 @@ it(
 );
 
 it(
-  "wakes Project Chat when the check also fails on main alone, and goes on when it says so",
+  "wakes Project Chat when the agent of a batch gives up, and goes on when it says so",
   async () => {
     const project = await startProject({}, "BROKEN");
     await project.configure();
@@ -524,9 +572,14 @@ it(
       Alpha: [commit("alpha", "alpha")],
       Beta: [commit("beta", "beta")],
     });
+    project.agent.plan = () => [
+      cakeCall("worktrees.stopMergeBatch", { reason: "Main itself is BROKEN." }),
+    ];
     project.advance(10);
-    await eventually(async () => expect(await project.queue()).toMatch(/fails on main/i));
-    expect(project.checks().map((check) => check.commit)).toContain(project.base);
+    await eventually(async () =>
+      expect(await project.queue()).toContain("The agent stopped the batch"),
+    );
+    expect(project.checks()).toHaveLength(1);
     expect(project.tip()).toBe(project.base);
     expect(project.received).toEqual([]);
 
@@ -537,8 +590,8 @@ it(
     });
     const [{ session, text } = { session: "", text: "" }] = project.received;
     expect(session).toBe("Project Chat");
-    expect(text).toContain("The merge queue stopped: Check fails on main");
-    expect(text).toContain("Last line: this is BROKEN");
+    expect(text).toContain("The merge queue stopped: The agent stopped the batch");
+    expect(text).toContain("Main itself is BROKEN.");
     for (const name of ["Alpha", "Beta"]) expect(text).toContain(`${name} work`);
 
     await project.commitToMain("shared.txt", "repaired");
@@ -967,6 +1020,12 @@ it(
       "Its finished work waits in the merge queue, and only you start batches.",
     );
 
+    project.agent.plan = (text) => [
+      cakeCall("worktrees.requestCorrection", {
+        ...project.reviewed("Alpha", text),
+        instructions: "Use another word.",
+      }),
+    ];
     const view = await project.openQueue();
     await project.cake.user.click(view.getByRole("button", { name: "Check and merge all" }));
     await eventually(() => expect(project.received).toMatchObject([{ session: "Alpha" }]));

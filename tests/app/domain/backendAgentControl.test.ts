@@ -140,6 +140,8 @@ import {
 } from "../../../src/services/renderer-requests/RendererRequestCoordinator";
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
 import { ManagedWorktrees } from "../../../src/services/worktrees/ManagedWorktrees";
+import { MergeQueueStorage } from "../../../src/services/storage/MergeQueueStorage";
+import type { MergeBatchRecord } from "../../../src/contracts/worktrees/merge-queue-history";
 import { familyStorageHarness } from "../helpers/familyStorageHarness";
 import { shareRuns } from "../helpers/sharedRun";
 import { bob, carol } from "../../fixtures/shared-integration";
@@ -662,6 +664,7 @@ const fixture = Effect.fn("BackendAgentControlTest.fixture")(function* (withChat
     ).pipe(Layer.provide(NodeFileSystem.layer)),
   );
   const context = yield* Layer.build(dependencies);
+  const mergeQueue = Context.get(context, MergeQueueStorage);
   const requests: RendererRequestCoordinator["Service"] = Context.get(
     context,
     RendererRequestCoordinator,
@@ -707,6 +710,7 @@ const fixture = Effect.fn("BackendAgentControlTest.fixture")(function* (withChat
     storedSchedules: () => storedSchedules,
     compactions,
     toolPrunings,
+    mergeQueue,
     compactFailures,
     compactStarted,
     compactRelease,
@@ -1337,6 +1341,48 @@ it.effect("tool pruning routes from Project Session controls and awaits actual c
     expect(f.requestCalls).toEqual([]);
     expect(f.restored()).toBe(0);
     expect(f.saveCount()).toBe(0);
+  }),
+);
+
+it.effect("the agent of a merge batch prunes the sessions of that batch only, while it runs", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture();
+    const elsewhere = "00000000-0000-4000-8000-000000000044";
+    f.sessionsByDirectory.set("/project", [source, target, third]);
+    const batch: MergeBatchRecord = {
+      id: "batch",
+      repository: "/project/.git",
+      projectPaths: ["/project"],
+      targetBranch: "main",
+      startedBy: "user",
+      startedAt: 0,
+      sessions: [{ sessionId: target, projectPath: "/project", commit: "a", title: "Target" }],
+      checks: [],
+      agent: { sessionId: source, worktreePath: "/project", startedAt: 0 },
+    };
+    yield* f.mergeQueue.update((document) => ({ ...document, batches: [batch] }));
+    yield* Deferred.succeed(f.compactRelease, undefined);
+    const prune = (sessionId: string, sender?: agentControl.AgentControlCaller) =>
+      f.direct("sessions.tool-prune", { sessionId }, sender);
+
+    expect(yield* prune(target)).toMatchObject({ ok: true, results: [{ status: "compacted" }] });
+    expect(yield* prune(third)).toMatchObject({
+      ok: false,
+      results: [{ status: "unauthorized", message: expect.stringContaining("that batch") }],
+    });
+    // The batch can hold work of another project on the same repository. Nobody else gains that.
+    const otherProject = { ...caller, projectPath: "/another-project" };
+    expect(yield* prune(target, otherProject)).toMatchObject({ ok: true });
+    expect(yield* prune(target, { ...otherProject, sessionId: elsewhere })).toMatchObject({
+      results: [{ status: "unauthorized" }],
+    });
+
+    yield* f.mergeQueue.update((document) => ({
+      ...document,
+      batches: [{ ...batch, endedAt: 1 }],
+    }));
+    expect(yield* prune(target)).toMatchObject({ results: [{ status: "unauthorized" }] });
+    expect(f.toolPrunings).toEqual([target, target]);
   }),
 );
 

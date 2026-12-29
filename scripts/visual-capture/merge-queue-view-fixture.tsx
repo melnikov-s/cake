@@ -34,7 +34,7 @@ const titles = {
   retry: "Retry failed requests",
   libraries: "Update vulnerable libraries",
   editor: "Protect the editor server from websites",
-  repair: "Fix the sidebar counts",
+  repair: "Repair the merge batch of 2 sessions",
 };
 type Id = keyof typeof titles;
 const ids = Object.keys(titles) as Id[];
@@ -119,11 +119,58 @@ const rework: MergeQueueWork["workers"][number] = {
 const waiting = (...waitingIds: Id[]) =>
   waitingIds.map((sessionId) => ({ sessionId, inBatch: false }));
 const failure = {
-  summary: "Check fails on main and the batch",
-  detail: `The check fails with this batch, and also on main alone at ${"4".repeat(12)}. Nothing was merged. The causes can differ, so a session can be to blame as well as main. Compare both logs and get every cause fixed, then start the merge queue again.\n\nOutput`,
-  cause: "target" as const,
-  checkId: "main",
-  batchCheckId: "together",
+  summary: "The agent stopped the batch",
+  detail:
+    "Both tests also fail on main, since the last change to the sidebar. Somebody has to repair main first.\n\nNothing was merged.",
+  cause: "batch" as const,
+  checkId: "again",
+};
+const failedTests = {
+  names: [
+    "tests/app/renderer/sidebar.test.tsx > counts the delegated sessions",
+    "tests/app/renderer/sidebar.test.tsx > keeps the count when a session resolves",
+  ],
+};
+/** The check failed, and so did its failed tests alone. Then an agent got the batch. */
+const failedBatch = batch({
+  startedBy: "timer",
+  startedAt: ago(16),
+  sessions: [inBatch("passkey"), inBatch("usage")],
+  agent: { sessionId: "repair", worktreePath: "/worktrees/repair", startedAt: ago(4) },
+  checks: [
+    run({
+      id: "together",
+      sessionIds: ["passkey", "usage"],
+      commit: commit(12),
+      startedAt: ago(16),
+      endedAt: ago(5),
+      result: "exit",
+      steps: steps(16, 15.5, 15),
+      logPath: "/Users/me/.cake/logs/worktrees/merge-check-2c3fbd992ba6-eafa65aa.log",
+      failedTests,
+    }),
+    run({
+      id: "again",
+      retry: true,
+      command: "pnpm test:unit",
+      sessionIds: ["passkey", "usage"],
+      commit: commit(12),
+      startedAt: ago(5),
+      endedAt: ago(4),
+      result: "exit",
+      steps: [{ command: "pnpm test:unit", startedAt: ago(5) }],
+      logPath: "/Users/me/.cake/logs/worktrees/merge-check-2c3fbd992ba6-d6ca0b10.log",
+      failedTests,
+    }),
+  ],
+});
+const repairing: MergeQueueWork["workers"][number] = {
+  sessionId: "repair",
+  projectPath: path,
+  role: "repair-batch",
+  task: "Repairing the merge check: 2 failing tests",
+  since: ago(4),
+  checkId: "again",
 };
 
 interface Scene {
@@ -184,6 +231,69 @@ const scenes: Record<string, Scene> = {
       ...earlier,
     ],
   },
+  repairing: {
+    automatic: true,
+    queue: {
+      sessions: [
+        { sessionId: "passkey", inBatch: true },
+        { sessionId: "usage", inBatch: true },
+        ...waiting("scroll"),
+      ],
+      activity: "repairing",
+      agentSessionId: "repair",
+      startsAt: now + 21.5 * 60_000,
+    },
+    work: { workers: [repairing, rework], unfinished: ["retry"] },
+    batches: [failedBatch, ...earlier],
+  },
+  repaired: {
+    automatic: true,
+    batches: [
+      {
+        ...failedBatch,
+        endedAt: ago(1),
+        sessions: [
+          { ...inBatch("passkey"), outcome: "merged", landedCommit: commit(13) },
+          {
+            ...inBatch("usage"),
+            outcome: "left",
+            reason:
+              "Rejected: It counts sessions that the sidebar hides. The rule has to be agreed.",
+          },
+        ],
+        repair: {
+          managerSessionId: "repair",
+          reason: "Count a resolved session only once",
+          commit: commit(14),
+        },
+        checks: [
+          ...failedBatch.checks,
+          run({
+            id: "after",
+            sessionIds: ["passkey"],
+            commit: commit(14),
+            startedAt: ago(3),
+            endedAt: ago(1),
+            result: "passed",
+            decisions: [
+              {
+                step: "pnpm typecheck",
+                from: commit(12),
+                reason: "The fix changes one expression in a test helper",
+              },
+              {
+                step: "pnpm test:unit",
+                from: commit(12),
+                command: "pnpm test:unit tests/app/renderer/sidebar.test.tsx",
+                reason: "Nothing else uses the helper",
+              },
+            ],
+          }),
+        ],
+      },
+      ...earlier,
+    ],
+  },
   stopped: {
     automatic: true,
     queue: {
@@ -191,64 +301,24 @@ const scenes: Record<string, Scene> = {
       problem: failure,
       stopped: "problem",
     },
-    work: {
-      workers: [
-        {
-          sessionId: "repair",
-          projectPath: path,
-          role: "repair-target",
-          task: "Repairing main: 2 failing tests",
-          since: ago(4),
-          checkId: "main",
-        },
-        rework,
-      ],
-      unfinished: ["retry"],
-    },
+    work: { workers: [rework], unfinished: ["retry"] },
     batches: [
-      batch({
-        startedBy: "timer",
-        startedAt: ago(16),
-        endedAt: ago(4),
+      {
+        ...failedBatch,
+        endedAt: ago(1),
         sessions: [
           { ...inBatch("passkey"), outcome: "left" },
           { ...inBatch("usage"), outcome: "left" },
         ],
-        checks: [
-          run({
-            id: "together",
-            sessionIds: ["passkey", "usage"],
-            startedAt: ago(16),
-            endedAt: ago(9),
-            result: "exit",
-            steps: steps(16, 15.5),
-            logPath: "/Users/me/.cake/logs/worktrees/merge-check-2c3fbd992ba6-eafa65aa.log",
-          }),
-          run({
-            id: "main",
-            of: "target",
-            startedAt: ago(9),
-            endedAt: ago(4),
-            result: "exit",
-            steps: steps(9, 8.5, 8),
-            logPath: "/Users/me/.cake/logs/worktrees/merge-check-96f933d2e483-d6ca0b10.log",
-            failedTests: {
-              names: [
-                "tests/app/renderer/sidebar.test.tsx > counts the delegated sessions",
-                "tests/app/renderer/sidebar.test.tsx > keeps the count when a session resolves",
-              ],
-            },
-          }),
-        ],
         problem: failure,
-      }),
+      },
       ...earlier,
     ],
   },
   empty: { automatic: true, batches: [] },
 };
 const scene = scenes[state]!;
-const listed = ids.filter((id) => id !== "editor" && (id !== "repair" || state === "stopped"));
+const listed = ids.filter((id) => id !== "editor" && (id !== "repair" || state === "repairing"));
 const working = new Set<string>([
   ...(scene.work?.unfinished ?? []),
   ...(scene.work?.workers ?? []).map(({ sessionId }) => sessionId),

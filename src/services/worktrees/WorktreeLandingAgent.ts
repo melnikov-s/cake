@@ -13,17 +13,21 @@ export class WorktreeLandingAgentError extends Schema.TaggedError<WorktreeLandin
 /** Undefined when the runtime no longer knows it. */
 export type TurnOutcome = "complete" | "failed" | "aborted" | undefined;
 
+/** What another turn of a session would cost. */
+export interface PromptContext {
+  readonly estimatedTokens: number | undefined;
+  readonly cacheWarm: boolean;
+  /** How long a warm cache probably lasts. */
+  readonly cacheRemainingMs?: number;
+  readonly canToolPrune: boolean;
+}
+
 export class WorktreeLandingAgent extends Context.Service<
   WorktreeLandingAgent,
   {
-    readonly promptContext: (sessionId: string) => Effect.Effect<
-      {
-        readonly estimatedTokens: number | undefined;
-        readonly cacheWarm: boolean;
-        readonly canToolPrune: boolean;
-      },
-      WorktreeLandingAgentError
-    >;
+    readonly promptContext: (
+      sessionId: string,
+    ) => Effect.Effect<PromptContext, WorktreeLandingAgentError>;
     /** Deterministic dialogue-only pruning; never model compaction. */
     readonly toolPrune: (
       sessionId: string,
@@ -45,6 +49,11 @@ export class WorktreeLandingAgent extends Context.Service<
       readonly projectPath: string;
       readonly title: string;
       readonly text: string;
+      /** Runs before its first turn, which can use what this gives the session. */
+      readonly beforeTurn: (session: {
+        readonly sessionId: string;
+        readonly workingDirectory: string;
+      }) => Effect.Effect<void>;
     }) => Effect.Effect<
       {
         readonly sessionId: string;

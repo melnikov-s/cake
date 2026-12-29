@@ -165,6 +165,8 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
     return stdout;
   };
   let executing: string[] = [];
+  /** Worktrees in which something runs. */
+  const busy = new Set<string>();
   /** Sessions that are not open any more. */
   const closed = new Map<string, "resolved" | "missing" | "handed off">();
   const owners = new Map<string, string>();
@@ -189,7 +191,9 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
         let queueServices: Context.Context<QueueServices> | undefined;
         const inQueue = <A, E>(effect: Effect.Effect<A, E, QueueServices>) =>
           Effect.suspend(() =>
-            queueServices ? Effect.provideContext(effect, queueServices) : Effect.die("not started"),
+            queueServices
+              ? Effect.provideContext(effect, queueServices)
+              : Effect.die("not started"),
           ).pipe(Effect.orDie);
         const takeTurn = (text: string) =>
           Effect.suspend(() => {
@@ -213,7 +217,10 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
                 return application;
               }),
           }),
-          fakeCakeSessionRuntimes({ executingTurnIds: () => Effect.succeed(executing) }),
+          fakeCakeSessionRuntimes({
+            executingTurnIds: () => Effect.succeed(executing),
+            activeWorkingDirectories: () => Effect.sync(() => [...busy]),
+          }),
           fakeClientEvents(),
           fakeRendererRequestCoordinator(),
           fakeProjectAccess({ isAllowed: () => Effect.succeed(true) }),
@@ -261,15 +268,23 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
                   return "complete" as const;
                 });
               }),
-            startSession: ({ projectPath, text }) =>
+            promptContext: () =>
+              Effect.succeed({
+                estimatedTokens: 120_000,
+                cacheWarm: true,
+                cacheRemainingMs: 40 * 60_000,
+                canToolPrune: true,
+              }),
+            startSession: ({ projectPath, text, beforeTurn }) =>
               Effect.gen(function* () {
+                const { worktreePath } = yield* inQueue(createCheckout(projectPath));
+                agent.worktree = worktreePath;
+                yield* beforeTurn({ sessionId: "agent", workingDirectory: worktreePath });
                 if (agent.refuses)
                   return yield* new WorktreeLandingAgentError({
                     operation: "startSession",
                     message: "No model is signed in",
                   });
-                const { worktreePath } = yield* inQueue(createCheckout(projectPath));
-                agent.worktree = worktreePath;
                 return {
                   sessionId: "agent",
                   workingDirectory: worktreePath,
@@ -430,6 +445,8 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
             decide((decider) => decisions.startBatch(decider, input)),
           correct: (reviewed: ReviewedSession, note: string) =>
             decide((decider) => decisions.returnWork(decider, { sessions: [reviewed], note })),
+          reject: (reviewed: ReviewedSession, reason: string) =>
+            decide((decider) => decisions.rejectWork(decider, { ...reviewed, reason })),
           hold: (sessionIds: string[], held: boolean, reason?: string) =>
             decide((decider) =>
               decisions.holdWork(decider, { sessionIds, held, ...(reason ? { reason } : null) }),
@@ -544,6 +561,7 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
     during,
     closed,
     agent,
+    busy,
     executing: (turnIds: string[]) => {
       executing = turnIds;
     },
@@ -3205,9 +3223,7 @@ it("shows who repairs a stopped queue until a batch merges", async () => {
       const queue = yield* cake.until((item) => item?.stopped !== undefined);
       expect(queue).toMatchObject({ stopped: "problem", problem: { cause: "batch" } });
       const [batch] = yield* cake.batches;
-      expect(batch?.checks.map(({ of, result }) => [of, result])).toEqual([
-        ["batch", "exit"],
-      ]);
+      expect(batch?.checks.map(({ of, result }) => [of, result])).toEqual([["batch", "exit"]]);
       expect(batch?.checks[0]?.steps).toMatchObject([
         { command: "true", startedAt: expect.any(Number) },
         { command: `sh -c "! git grep -l BROKEN"`, startedAt: expect.any(Number) },
@@ -3281,6 +3297,7 @@ const readQueue = Effect.fn("readQueue")(function* (
       runCommand: unused,
       startBatch: unused,
       requestCorrection: unused,
+      rejectWork: unused,
       stopBatch: unused,
       hold: unused,
       setBatchStart: unused,
@@ -3543,13 +3560,13 @@ it.each(["timer", "manager"])(
           sessions: [{ outcome: "merged" }, { outcome: "merged" }],
         });
         expect(batch?.problem).toBeUndefined();
-        expect(batch?.checks.map(({ retry, result, steps }) => [retry, result, steps?.length])).toEqual(
-          [
-            [undefined, "exit", 3],
-            [true, "passed", 1],
-            [undefined, "passed", 1],
-          ],
-        );
+        expect(
+          batch?.checks.map(({ retry, result, steps }) => [retry, result, steps?.length]),
+        ).toEqual([
+          [undefined, "exit", 3],
+          [true, "passed", 1],
+          [undefined, "passed", 1],
+        ]);
       }),
     );
     const main = mainOf(project);
@@ -3588,6 +3605,7 @@ it("gives the batch to an agent when the failed tests fail again, and runs nothi
         `passed: ${project.steps.types}`,
         `failed: ${project.steps.tests}`,
         `not run: ${project.steps.build}`,
+        "context about 120k tokens, prompt cache probably warm for 40 more min, can be tool-pruned",
       ])
         expect(project.agent.asked[0]).toContain(part);
       expect(queue).toMatchObject({
@@ -3680,45 +3698,87 @@ it("merges the agent's fix after only the failed and the affected parts ran agai
   expect(readFileSync(join(project.root, "alpha.txt"), "utf8")).toBe("fixed\n");
 }, 60_000);
 
-it("goes on without the session that the agent leaves out, which then waits for somebody", async () => {
+it("goes on without the work that the agent rejects, and no later batch takes that along", async () => {
   const project = setupSteps();
+  let branch = "";
   await project.start((cake) =>
     Effect.gen(function* () {
-      yield* cake.join("alpha", { "alpha.txt": "FAILING\n" });
+      const work = yield* cake.join("alpha", { "alpha.txt": "FAILING\n" });
       yield* cake.join("beta", { "beta.txt": "beta\n" }, { minutesAgo: 50 });
+      const alpha = yield* cake.reviewed("alpha");
       project.agent.act = () =>
         Effect.gen(function* () {
+          const agent = cake.as("agent");
           const { commit } = yield* lastCheck(cake);
-          const input = { sessions: [yield* cake.reviewed("beta")], recheck: project.recheck(commit) };
-          expect(yield* why(cake.as("agent").goOn(input))).toContain(
-            "leftOutReason is missing. These would be left out: alpha",
-          );
-          yield* cake.as("agent").goOn({ ...input, leftOutReason: "Its test never passes." });
+          const rest = {
+            sessions: [yield* cake.reviewed("beta")],
+            recheck: project.recheck(commit),
+          };
+          expect(yield* why(agent.goOn(rest))).toContain("these are still in the batch: alpha");
+          yield* agent.reject(alpha, "Its test never passes.");
+          expect(yield* why(agent.reject(alpha, "Again."))).toContain("it is not in the queue");
+          yield* agent.goOn(rest);
           return "complete" as const;
         });
-      const queue = yield* cake.until((item) => item?.stopped !== undefined);
-      expect(queue).toMatchObject({
-        sessions: [{ sessionId: "alpha" }],
-        problem: {
-          summary: "Left out of its batch",
-          detail: expect.stringContaining("Its test never passes."),
-        },
-      });
+      yield* cake.until(settled);
       const [batch] = yield* cake.batches;
       expect(batch?.problem).toBeUndefined();
       expect(batch?.sessions).toMatchObject([
-        { sessionId: "alpha", outcome: "left", reason: "Its test never passes." },
+        { sessionId: "alpha", outcome: "left", reason: "Rejected: Its test never passes." },
         { sessionId: "beta", outcome: "merged" },
       ]);
-      expect(yield* cake.notices).toHaveLength(1);
-      yield* cake.pass;
-      yield* cake.pass;
-      expect(yield* cake.batches).toHaveLength(1);
-      expect(yield* cake.request("alpha")).toMatchObject({ state: "ready", readyToMerge: true });
+      expect(yield* cake.request("alpha")).toMatchObject({
+        state: "failed",
+        readyToMerge: false,
+        message: expect.stringContaining("rejected this work: Its test never passes."),
+        outcome: { merged: false },
+      });
+      expect(yield* cake.landing("alpha")).toBe("failed");
+      // Nothing of it is touched.
+      branch = git(work, "rev-parse", "HEAD");
+      expect(branch).toBe(alpha.commit);
+
+      yield* cake.join("later", { "later.txt": "later\n" });
+      yield* cake.startNow;
+      yield* cake.until(settled);
+      expect((yield* cake.batches)[0]?.sessions).toMatchObject([{ sessionId: "later" }]);
+    }),
+  );
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("after", { "after.txt": "after\n" });
+      yield* cake.until(settled);
+      expect((yield* cake.batches)[0]?.sessions).toMatchObject([{ sessionId: "after" }]);
+      expect(yield* cake.request("alpha")).toMatchObject({ state: "failed" });
     }),
   );
   expect(project.prompts).toEqual([]);
-  expect(project.subjects()).toEqual(["Work of beta", "Base"]);
+  expect(project.subjects()).toEqual(["Work of after", "Work of later", "Work of beta", "Base"]);
+}, 60_000);
+
+it("waits for a session of the batch that is briefly busy, and ends when the agent rejects all work", async () => {
+  const project = setupSteps();
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const work = yield* cake.join("alpha", { "alpha.txt": "FAILING\n" });
+      const alpha = yield* cake.reviewed("alpha");
+      project.agent.act = () =>
+        Effect.gen(function* () {
+          // As while the agent prunes it.
+          project.busy.add(work);
+          yield* Effect.sleep("2500 millis");
+          project.busy.delete(work);
+          yield* cake.as("agent").reject(alpha, "It has to be split.");
+          return "complete" as const;
+        });
+      yield* cake.until(settled);
+      const [batch] = yield* cake.batches;
+      expect(batch?.problem).toBeUndefined();
+      expect(batch?.sessions).toMatchObject([{ reason: "Rejected: It has to be split." }]);
+      expect(batch?.checks).toHaveLength(2);
+    }),
+  );
+  expect(project.subjects()).toEqual(["Base"]);
 }, 60_000);
 
 it("lets the agent look at main and send work back before the rest goes on", async () => {
@@ -3858,8 +3918,8 @@ it.each<{
           expect(yield* cake.notices).toHaveLength(1);
         }
         expect(yield* cake.request("alpha")).toMatchObject({ state: "ready" });
-        if (!refuses)
-          expect(yield* why(cake.as("agent").diagnose("true"))).toContain("has ended");
+        if (refuses) expect((yield* cake.batches)[0]?.agent).toBeUndefined();
+        else expect(yield* why(cake.as("agent").diagnose("true"))).toContain("has ended");
       }),
     );
     expect(project.subjects()).toEqual(["Base"]);
@@ -3960,12 +4020,13 @@ it.each([
             const sessions = yield* sessionsOf;
             if (project.agent.asked.length === 1) {
               first = (yield* lastCheck(cake)).commit;
+              if (!fix) yield* agent.reject(yield* cake.reviewed("alpha"), "It fails.");
               yield* agent.goOn({
                 sessions,
                 recheck: project.recheck(first),
                 ...(fix
                   ? { repair: { target, commit: fixTests(project, first), reason: "Fix" } }
-                  : { leftOutReason: "It fails." }),
+                  : null),
               });
               writeFileSync(join(project.root, "moved.txt"), "moved\n");
               git(project.root, "add", "-A");
@@ -4010,6 +4071,9 @@ it("gives the agent authority over its batch only", async () => {
       yield* cake.join("other", { "other.txt": "other\n" }, fresh);
       const other = yield* cake.reviewed("other");
       expect(yield* why(cake.as("other").diagnose("true"))).toContain("not the project's merge");
+      expect(
+        yield* why(cake.as(projectChatSessionId(project.root)).reject(other, "No.")),
+      ).toContain("Only the agent of a batch");
       project.agent.act = () =>
         Effect.gen(function* () {
           const { recheck } = yield* wayOut(cake, project);
@@ -4017,6 +4081,7 @@ it("gives the agent authority over its batch only", async () => {
             agent.goOn({ sessions: [other], recheck }),
             agent.diagnose("true", other),
             agent.correct(other, "Change it."),
+            agent.reject(other, "I do not like it."),
           ])
             expect(yield* why(call)).toContain("not in the batch that Cake gave you");
           for (const call of [
@@ -4167,14 +4232,12 @@ it("combines a batch again when other work merges directly during its check", as
       yield* cake.until(() => cake.request("urgent").pipe(Effect.map(isLanded)));
       rmSync(project.at("hold"));
       // It passed on the old main, but does not fit to what merged meanwhile.
-      yield* cake.until(() =>
-        cake.request("alpha").pipe(Effect.map((item) => item?.state === "failed")),
-      );
+      yield* cake.until((queue) => queue?.stopped !== undefined);
+      expect(yield* cake.request("alpha")).toMatchObject({ state: "ready" });
     }),
   );
-  expect(project.prompts).toMatchObject([
-    { sessionId: "alpha", text: expect.stringContaining("left and right do not fit") },
-  ]);
+  expect(project.checks()).toHaveLength(2);
+  expect(project.agent.asked).toMatchObject([expect.stringContaining("left and right do not fit")]);
   expect(project.subjects()).toEqual(["Work of urgent", "Base"]);
 }, 60_000);
 

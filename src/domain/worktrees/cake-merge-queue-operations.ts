@@ -4,6 +4,7 @@ import {
   AssignQueueRepairInput,
   HoldMergeWorkInput,
   ManagedMergeQueue,
+  RejectMergeWorkInput,
   type MergeQueueControl,
   RequestCorrectionInput,
   RunMergeCommandInput,
@@ -54,7 +55,7 @@ export function createCakeMergeQueueOperations(
         "Cake combines them on the current target, runs the project's check command, and merges only the exact commit that passed. If tests fail and the command supports it, Cake runs only the failed tests once more on the same commit. A manager's failed check then stops the batch without send-backs. Briefly explain your decision and why. Return individual sessions with notes, rerun a selection, or ask Project Chat for an independent target repair session. You cannot skip the check.",
         "Manager only: repair: {target, patch, reason} applies a repository-relative unified Git diff on top of exactly these sessions at the full target SHA, as a separate commit. Choose commits from one failed manager check. Use for a batch integration fix, not unrelated work. Return other sessions first. The repaired combination must pass the configured check.",
         orBatchAgent,
-        "Batch agent: this goes on with your batch, also while batchStart is manual. Name the sessions that stay in it. leftOutReason: why the others wait instead. repair: {target, reason, commit} takes a commit of your worktree that you built on the combined commit, or patch as above. Each repair is complete and replaces the one before. Only a merge of this batch contains it.",
+        "Batch agent: this goes on with your batch, also while batchStart is manual. Name every session that is still in it. To go on without one, first use worktrees.requestCorrection or worktrees.rejectMergeWork. repair: {target, reason, commit} takes a commit of your worktree that you built on the combined commit, or patch as above. Each repair is complete and replaces the one before. Only a merge of this batch contains it.",
         "Batch agent: recheck {commit, steps} lists every step of the check for a commit that this batch checked on the current target. run all: the whole step. run part: command in its place, with the reason why the rest still counts. run keep: nothing, only for a step that passed on that commit, with the reason why your change cannot affect it. The user sees every part and keep in the batch history. Steps that never ran need all.",
         "Refused while batchStart is manual: then only the user starts batches, and you say what is ready.",
         "One batch runs at a time in a repository. A second call is refused, not queued.",
@@ -121,6 +122,35 @@ export function createCakeMergeQueueOperations(
       execute: async (input) => {
         // SAFETY: CakeOperationRegistry parsed this input with RequestCorrectionInput.
         await control.requestCorrection(input as RequestCorrectionInput);
+        return { accepted: true };
+      },
+    },
+    {
+      command: "worktrees.rejectMergeWork",
+      topic: "worktrees",
+      summary: "Merge queue: take work out of your batch for good",
+      guidance: [
+        "Only for the agent that Cake started for a running batch whose check failed, for work of that batch.",
+        "The work leaves the queue and shows as failed with your reason, which Project Chat gets too. Branch, worktree and session stay as they are, and the session is not prompted. Only new readiness brings the work back into the queue. To have it corrected now, use worktrees.requestCorrection instead.",
+        "The batch goes on without it once you call worktrees.startMergeBatch for the rest. If nothing is left in it, it ends.",
+        "reason: what is wrong and what somebody would have to do.",
+      ],
+      inputSchema: RejectMergeWorkInput,
+      outputSchema: Accepted,
+      examples: [
+        {
+          input: {
+            sessionId: "reviewed-session-id",
+            commit: "2c77633c5a1f0d9b8e4a6f7c3b2d1e0f9a8b7c6d",
+            reason:
+              "It removes the export that three other sessions use. The API has to be agreed first.",
+          },
+        },
+      ],
+      result: "Confirmation that the work left the batch.",
+      execute: async (input) => {
+        // SAFETY: CakeOperationRegistry parsed this input with RejectMergeWorkInput.
+        await control.rejectWork(input as RejectMergeWorkInput);
         return { accepted: true };
       },
     },

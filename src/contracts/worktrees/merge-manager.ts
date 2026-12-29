@@ -59,8 +59,6 @@ export const StartMergeBatchInput = Schema.Struct({
   repair: Schema.optionalKey(MergeRepair),
   /** Only for the agent of a batch, which has to say what runs again. */
   recheck: Schema.optionalKey(MergeRecheck),
-  /** Only for the agent of a batch: why it goes on without some sessions. */
-  leftOutReason: Schema.optionalKey(Reason),
   sessions: Schema.Array(ReviewedSession).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
 });
 export interface StartMergeBatchInput extends Schema.Schema.Type<typeof StartMergeBatchInput> {}
@@ -75,6 +73,14 @@ export const RequestCorrectionInput = Schema.Struct({
   instructions: Note,
 });
 export interface RequestCorrectionInput extends Schema.Schema.Type<typeof RequestCorrectionInput> {}
+
+/** Only for the agent of a batch. */
+export const RejectMergeWorkInput = Schema.Struct({
+  sessionId: SessionId,
+  commit: ReviewedCommit,
+  reason: Reason,
+});
+export interface RejectMergeWorkInput extends Schema.Schema.Type<typeof RejectMergeWorkInput> {}
 
 /** The same note goes to every session. */
 export const ReturnMergeWorkInput = Schema.Struct({
@@ -185,6 +191,7 @@ export interface MergeQueueControl {
   runCommand(input: RunMergeCommandInput): Promise<StartMergeBatchResult>;
   startBatch(input: StartMergeBatchInput): Promise<StartMergeBatchResult>;
   requestCorrection(input: RequestCorrectionInput): Promise<void>;
+  rejectWork(input: RejectMergeWorkInput): Promise<void>;
   stopBatch(input: StopMergeBatchInput): Promise<void>;
   hold(input: HoldMergeWorkInput): Promise<void>;
   setBatchStart(input: SetMergeBatchStartInput): Promise<void>;

@@ -59,6 +59,6 @@ In a permanent chat, find past dialogue with `memory.search` or `memory.discusse
 
 ## Explicit compaction and tool prune
 
-Only when asked: sessions.compact/compact-batch generate model summaries. sessions.tool-prune (/toolprune) deterministically strips tool calls/results and preserves dialogue with no model call; never substitute compaction for tool prune.
+Only when asked, except that the agent of a running merge batch may tool-prune that batch's sessions: sessions.compact/compact-batch generate model summaries. sessions.tool-prune (/toolprune) deterministically strips tool calls/results and preserves dialogue with no model call; never substitute compaction for tool prune.
 Tool prune creates a continuation from settled human/assistant dialogue while keeping original history inspectable. Busy targets are not interrupted/queued. Inspect each outcome; no implicit retry/restore.
 [Compaction details](session-compaction.md): authorization, batch outcomes, tool-only branches, unavailable checkouts and to-do-associated requests.

@@ -14,6 +14,7 @@ import { WidgetPackages } from "../../../src/services/widgets/WidgetPackages";
 import { SessionCoordination } from "../../../src/services/session-catalogs/SessionCoordination";
 import { coordinationStorageHarness } from "./coordinationStorageHarness";
 import { noLinkedImages } from "../../helpers/fakes/linkedImages";
+import { emptyMergeQueueStorage } from "../../helpers/fakes/mergeQueueStorage";
 import { TriggerTestLive } from "./triggerTestLayer";
 import { modelPresetPromptsTestLayer } from "./modelPresetPrompts";
 
@@ -28,6 +29,7 @@ export const AgentControlTestLive = Layer.mergeAll(
     Layer.provide(Layer.suspend(() => coordinationStorageHarness().layer)),
   ),
   noLinkedImages(),
+  emptyMergeQueueStorage(),
   Layer.mock(PiSettings, {}),
   Layer.mock(McpSettings, {}),
   Layer.mock(WidgetPackages, { directory: "/test/widgets" }),

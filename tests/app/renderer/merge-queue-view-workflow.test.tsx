@@ -569,48 +569,83 @@ it("says that the queue stopped, what failed, who repairs it, and starts again",
   expect(view().queryByRole("region", { name: "Problems" })).toBeNull();
 });
 
-it("shows the failed check of the batch beside the one of main when both fail", async () => {
+it("shows the agent of a batch whose check failed, opens it, stops it and keeps what it decided", async () => {
   using fixture = setup();
-  const problem = {
-    summary: "Check fails on main and the batch",
-    detail: "The check fails with this batch, and also on main alone.\n\n12 lines of output",
-    cause: "target" as const,
-    checkId: "alone",
-    batchCheckId: "together",
-  };
-  const failed = (id: string, of: "batch" | "target", test: string) => ({
-    id,
+  const now = Date.now();
+  const failed = {
+    id: "failed",
     projectPath: cake,
-    command: "pnpm test",
-    of,
-    sessionIds: [],
-    startedAt: Date.now() - 60_000,
-    endedAt: Date.now(),
+    command: "pnpm lint && pnpm test",
+    of: "batch" as const,
+    sessionIds: ["first"],
+    commit: "a".repeat(40),
+    startedAt: now - 90_000,
+    endedAt: now - 60_000,
     result: "exit" as const,
-    logPath: `/logs/${id}.log`,
-    failedTests: { names: [test] },
+    logPath: "/logs/failed.log",
+    failedTests: { names: ["row.test.ts > names the row"] },
+  };
+  const batchRecord = record({
+    sessions: [{ sessionId: "first", projectPath: cake, title: "first", commit: commits.first }],
+    checks: [failed],
+    agent: { sessionId: "fixer", worktreePath: "/worktrees/fixer", startedAt: now },
   });
-  fixture.show({ sessions: waiting("first"), problem, stopped: "problem" });
-  fixture.showBatches(
-    record({
-      endedAt: Date.now(),
-      problem,
-      checks: [
-        failed("together", "batch", "row.test.ts > names the row"),
-        failed("alone", "target", "sidebar.test.ts > counts rows"),
+  fixture.show(
+    { sessions: batch("first"), activity: "repairing", agentSessionId: "fixer" },
+    {
+      workers: [
+        {
+          sessionId: "fixer",
+          projectPath: cake,
+          role: "repair-batch",
+          task: "Repairing the merge check: 1 failing test",
+          since: now,
+        },
       ],
-    }),
+    },
   );
+  fixture.showBatches(batchRecord);
   await fixture.open();
-  const problems = part("Problems");
-  const together = within(problems.getByRole("region", { name: "With the batch" }));
-  const alone = within(problems.getByRole("region", { name: "Without the batch" }));
-  expect(together.getByText("row.test.ts > names the row")).toBeTruthy();
-  expect(together.getByText("/logs/together.log")).toBeTruthy();
-  expect(alone.getByText("sidebar.test.ts > counts rows")).toBeTruthy();
-  expect(alone.getByText("/logs/alone.log")).toBeTruthy();
-  await fixture.user.click(together.getByRole("button", { name: "Show log" }));
-  expect(fixture.root.mergeQueueStore.openCheckId).toBe("together");
+  expect(headline()).toBe("An agent is repairing the batch of 1 session");
+  const running = part("Repairing now");
+  expect(running.getByText("Repairing the merge check: 1 failing test")).toBeTruthy();
+  expect(running.getByText("row.test.ts > names the row")).toBeTruthy();
+  await fixture.user.click(running.getByRole("button", { name: "Stop" }));
+  expect(fixture.stopMergeBatch.mock.calls).toEqual([[cake]]);
+  const agent = within(running.getByRole("list", { name: "Agent of this batch" }));
+  await fixture.user.click(agent.getByRole("button", { name: "fixer" }));
+  await waitFor(() =>
+    expect(fixture.root.appShellStore.activeConversation?.sessionId).toBe("fixer"),
+  );
+
+  fixture.show();
+  fixture.showBatches({
+    ...batchRecord,
+    endedAt: now,
+    sessions: [
+      { ...batchRecord.sessions[0]!, outcome: "left", reason: "Rejected: It has to be split." },
+    ],
+    unreliable: ["sidebar.test.ts > counts rows"],
+    repair: { managerSessionId: "fixer", reason: "Name the row", commit: "b".repeat(40) },
+    checks: [
+      failed,
+      {
+        ...failed,
+        id: "passed",
+        commit: "b".repeat(40),
+        result: "passed",
+        decisions: [{ step: "pnpm lint", from: failed.commit, reason: "Only a text changed" }],
+      },
+    ],
+  });
+  await fixture.user.click(queueRow());
+  const history = part("History");
+  await fixture.user.click(history.getAllByRole("button")[0]!);
+  expect(history.getByText("Rejected: It has to be split.")).toBeTruthy();
+  expect(history.getByText("sidebar.test.ts > counts rows")).toBeTruthy();
+  expect(history.getByRole("list", { name: "Not repeated completely" }).textContent).toBe(
+    "Kept pnpm lint, counted from aaaaaaaaa: Only a text changed",
+  );
 });
 
 it("lists a session that works for the queue only under the queue's row", async () => {

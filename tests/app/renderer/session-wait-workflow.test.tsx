@@ -268,7 +268,7 @@ it("follows the merge queue from its countdown to the merge", () => {
   for (const [activity, label] of [
     ["combining", "combining"],
     ["checking", "checking"],
-    ["searching", "checking"],
+    ["repairing", "repairing"],
     ["merging", "merging"],
   ] as const) {
     view.showQueue({ sessions: batch, activity });
