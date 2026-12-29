@@ -270,7 +270,7 @@ export function makeReconciler() {
   let pending: ReturnType<typeof planReviews> = [];
   let nextPassAt = Infinity;
 
-  return Effect.fn("DelegatedCompletionReviews.reconcile")(function* () {
+  return Effect.gen(function* () {
     const storage = yield* SessionFamilyStorage;
     const application = yield* ApplicationState;
     // Keep reading the file identity even when idle, including out-of-band changes.
@@ -383,5 +383,5 @@ export function makeReconciler() {
     previous = withdrawn ? inputs : undefined;
     pending = remaining;
     nextPassAt = next;
-  })();
+  }).pipe(Effect.withSpan("DelegatedCompletionReviews.reconcile"));
 }

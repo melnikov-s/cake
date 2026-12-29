@@ -12,6 +12,7 @@ import type {
 } from "./ManagedWorktrees";
 import { WorktreeCommands, type WorktreeCommandRequest } from "./WorktreeCommands";
 import { renderWorktreeCommand } from "./worktree-command-template";
+import { internalError } from "./WorktreeRefused";
 import type { WorktreeRepository } from "./WorktreeRepository";
 
 /** Where one checkout lives and what it checks out, as substituted into lifecycle commands. */
@@ -24,7 +25,6 @@ interface CheckoutFacts {
   readonly worktreePath: string;
 }
 
-const internalError = (message: string) => Effect.fail(new Error(message));
 const resolveNormalized = (path: string) => path.replace(/\/+$/, "");
 const worktreeNameOf = (branch: string) => branch.replace(/^agent\//, "");
 const checkoutOf = (record: WorktreeRecord) => record.checkoutPath ?? record.worktreePath;

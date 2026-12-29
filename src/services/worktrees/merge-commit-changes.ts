@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { squashOntoMergeBase } from "../../contracts/worktrees/worktree-merge-data";
 import type { WorktreeRepository } from "./WorktreeRepository";
 
@@ -47,11 +47,13 @@ export const hasOwnChanges = Effect.fn("ManagedWorktrees.hasOwnChanges")(functio
 });
 
 /** Replaying a branch would lose changes. The branch and its target are as they were. */
-export class MergeCommitChangesError extends Error {
-  constructor(merges: ReadonlyArray<string>, target: string) {
+export class MergeCommitChangesError extends Schema.TaggedError<MergeCommitChangesError>()(
+  "MergeCommitChangesError",
+  { merges: Schema.Array(Schema.String), target: Schema.String },
+) {
+  override get message() {
+    const { merges, target } = this;
     const commits = merges.map((merge) => merge.slice(0, 12)).join(", ");
-    super(
-      `Cake replays the commits of this branch onto ${target}, which drops merge commits. Some changes are only in a merge commit (${commits}) and would be lost, so Cake stopped. The branch and ${target} are unchanged.\n\nTo keep the changes, put the work of the branch into one ordinary commit in its worktree, then try again:\n${squashOntoMergeBase(target)}`,
-    );
+    return `Cake replays the commits of this branch onto ${target}, which drops merge commits. Some changes are only in a merge commit (${commits}) and would be lost, so Cake stopped. The branch and ${target} are unchanged.\n\nTo keep the changes, put the work of the branch into one ordinary commit in its worktree, then try again:\n${squashOntoMergeBase(target)}`;
   }
 }

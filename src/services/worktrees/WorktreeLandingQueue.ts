@@ -6,12 +6,13 @@ import {
   measureLanding,
 } from "../diagnostics/responsiveness-diagnostics";
 import type { WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
+import { internalError, type WorktreeRefused } from "./WorktreeRefused";
 import type { WorktreeRepository } from "./WorktreeRepository";
 
 interface LandingEntry {
   readonly operationId: string;
   readonly worktreePath: string;
-  readonly ready: Deferred.Deferred<void, Error>;
+  readonly ready: Deferred.Deferred<void, WorktreeRefused>;
   readonly reservedAt: number;
 }
 interface LandingQueue {
@@ -19,7 +20,6 @@ interface LandingQueue {
   readonly pending: ReadonlyArray<LandingEntry>;
 }
 
-const internalError = (message: string) => Effect.fail(new Error(message));
 const resolveNormalized = (path: string) => path.replace(/\/+$/, "");
 
 /** One repository-identity keyed FIFO authority, shared by prepare, resume, cancel and cleanup. */
@@ -94,7 +94,7 @@ export const makeWorktreeLandingQueue = Effect.fn("ManagedWorktrees.makeLandingQ
     onQueued?: Effect.Effect<void>,
     waitForTurn = true,
   ) {
-    const ready = yield* Deferred.make<void, Error>();
+    const ready = yield* Deferred.make<void, WorktreeRefused>();
     const entry: LandingEntry = {
       operationId,
       worktreePath: resolveNormalized(record.worktreePath),
@@ -105,7 +105,7 @@ export const makeWorktreeLandingQueue = Effect.fn("ManagedWorktrees.makeLandingQ
     const reservation = yield* SubscriptionRef.modify<
       Map<string, LandingQueue>,
       {
-        waiting: Deferred.Deferred<void, Error> | undefined;
+        waiting: Deferred.Deferred<void, WorktreeRefused> | undefined;
         inserted: boolean;
         blocker: string | undefined;
       }
@@ -180,7 +180,7 @@ export const makeWorktreeLandingQueue = Effect.fn("ManagedWorktrees.makeLandingQ
       if (onlyIfQueued)
         return yield* internalError("This merge has already started and cannot be canceled.");
     } else if (result.entry) {
-      yield* Deferred.fail(result.entry.ready, new Error("Worktree landing was canceled."));
+      yield* Deferred.fail(result.entry.ready, internalError("Worktree landing was canceled."));
       const now = yield* Clock.currentTimeMillis;
       yield* landingMark(operationId, "queue-canceled", {
         durationMs: Math.max(0, now - result.entry.reservedAt),

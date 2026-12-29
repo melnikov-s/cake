@@ -1,8 +1,8 @@
 import { Cache, Duration, Effect, Exit, FileSystem, Path, Ref, Semaphore } from "effect";
 import type { WorktreeRecord } from "../../contracts/worktrees/managed-worktree-data";
 import { Git } from "../git/Git";
+import { internalError } from "./WorktreeRefused";
 
-const internalError = (message: string) => Effect.fail(new Error(message));
 const resolveNormalized = (path: string) => path.replace(/\/+$/, "");
 
 /** Native Git facts and the mutation locks shared by checkout and landing operations. */

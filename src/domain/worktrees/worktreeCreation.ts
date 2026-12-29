@@ -19,7 +19,6 @@ const slugify = (value: string) =>
     .toLowerCase()
     .replace(/[^a-z0-9-_]+/g, "-")
     .replace(/^-+|-+$/g, "") || "worktree";
-const invalid = (message: string) => Effect.fail(new Error(message));
 
 /** Cake creation policy. The engine invokes planning under its repository lock, reserves the
  * planned branch, then owns checkout execution, persistence/rollback and deferred setup lifetime. */
@@ -33,6 +32,13 @@ export const createCheckout = Effect.fn("WorktreeCreation.createCheckout")(funct
   mergeTarget?: string,
 ) {
   const worktrees = yield* ManagedWorktrees;
+  const invalid = (message: string) =>
+    new ManagedWorktreeError({
+      operation: backgroundSetup
+        ? "ManagedWorktrees.createWithBackgroundSetup"
+        : "ManagedWorktrees.create",
+      message,
+    });
   const prepare = Effect.fn("WorktreeCreation.prepare")(
     function* (
       root: string,
@@ -135,15 +141,7 @@ export const createCheckout = Effect.fn("WorktreeCreation.createCheckout")(funct
       if (mergeTarget) Object.assign(plan, { mergeBatch: true });
       return plan;
     },
-    Effect.mapError(
-      (cause) =>
-        new ManagedWorktreeError({
-          operation: backgroundSetup
-            ? "ManagedWorktrees.createWithBackgroundSetup"
-            : "ManagedWorktrees.create",
-          message: cause instanceof Error ? cause.message : String(cause),
-        }),
-    ),
+    Effect.mapError((cause) => invalid(cause.message)),
   );
   return yield* worktrees.createCheckout(
     projectPath,

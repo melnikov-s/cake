@@ -21,10 +21,10 @@ import { WorktreeCommands } from "./WorktreeCommands";
 import { outstandingStats } from "./worktree-branch-diff";
 import { closedRecord, type makeWorktreeLanding } from "./WorktreeLanding";
 import type { makeWorktreeLandingQueue } from "./WorktreeLandingQueue";
+import { internalError } from "./WorktreeRefused";
 import type { WorktreeRepository } from "./WorktreeRepository";
 
 const FAILURE_TAIL_BYTES = 512 * 1_024;
-const internalError = (message: string) => Effect.fail(new Error(message));
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 const cwdOf = (record: WorktreeRecord) => record.checkoutPath ?? record.worktreePath;
 const named = (files: ReadonlyArray<string>) =>

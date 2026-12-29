@@ -13,6 +13,7 @@ import {
   mergeCommitsIn,
   MergeCommitChangesError,
 } from "./merge-commit-changes";
+import { internalError } from "./WorktreeRefused";
 import type { WorktreeRepository } from "./WorktreeRepository";
 import { outstandingStats } from "./worktree-branch-diff";
 
@@ -22,7 +23,6 @@ interface SquashProposal {
   readonly targetHead: string;
 }
 
-const internalError = (message: string) => Effect.fail(new Error(message));
 const resolveNormalized = (path: string) => path.replace(/\/+$/, "");
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
@@ -227,7 +227,7 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
             `The branch changed while Cake replayed it. Before that it was at ${source}.`,
           );
         yield* gitMutation(cwd, "reset", "--keep", source);
-        return yield* Effect.fail(new MergeCommitChangesError(merges, record.baseBranch));
+        return yield* new MergeCommitChangesError({ merges, target: record.baseBranch });
       }
     }
     // Whoever resolves these conflicts would not see what the replay drops.
@@ -235,7 +235,7 @@ export const makeWorktreeLanding = Effect.fn("ManagedWorktrees.makeLanding")(fun
       for (const merge of merges)
         if (yield* hasOwnChanges(repository, cwd, merge)) {
           yield* gitMutation(cwd, "rebase", "--abort");
-          return yield* Effect.fail(new MergeCommitChangesError(merges, record.baseBranch));
+          return yield* new MergeCommitChangesError({ merges, target: record.baseBranch });
         }
     if (current.landedSourceCommit && (result._tag === "Success" || resolving))
       yield* updateRecord(current, (entry) => {

@@ -19,6 +19,7 @@ import {
   type WorktreeLifecycle,
 } from "./ManagedWorktrees";
 import type { WorktreeCommands } from "./WorktreeCommands";
+import { internalError } from "./WorktreeRefused";
 import { makeWorktreeRepository } from "./WorktreeRepository";
 import { makeWorktreeCheckout } from "./WorktreeCheckout";
 import { makeMergeBatches } from "./MergeBatches";
@@ -29,7 +30,6 @@ import { measureLanding } from "../diagnostics/responsiveness-diagnostics";
 import { isChangeFeedResync, makeChangeFeed } from "../change-feeds/ChangeFeed";
 
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
-const internalError = (message: string) => Effect.fail(new Error(message));
 const resolveNormalized = (path: string) => path.replace(/\/+$/, "");
 /** Effect-native Managed Worktree capability. Mutable authority is held in Refs,
  * repository mutations use keyed Effect Semaphores, and landing reservations use

@@ -1,7 +1,7 @@
 import { ManagedRuntime } from "effect";
 import { createCheckout } from "../../src/domain/worktrees/worktreeCreation";
 import type { ProjectSettings } from "../../src/contracts/application/application-data";
-import type { ManagedWorktreeError } from "../../src/contracts/worktrees/managed-worktrees-errors";
+import { ManagedWorktreeError } from "../../src/contracts/worktrees/managed-worktrees-errors";
 import type { WorktreeLandRequest } from "../../src/contracts/worktrees/worktree-contract";
 import { BootstrapLive } from "../../src/main/BootstrapLive";
 import type { GitRunner } from "../../src/services/git/Git";
@@ -23,11 +23,10 @@ export const makeTestWorktreeService = (
 ) => {
   const lifecycle = settings ? lifecycleFromSettings(settings) : {};
   const dependencies = Layer.mergeAll(
-    BootstrapLive,
     makeGitLive(gitRunner),
     makeWorktreeStorageLive(storagePath),
     makeWorktreeCommandsLive(join(dirname(storagePath), "worktree-logs")),
-  ).pipe(Layer.provide(BootstrapLive));
+  ).pipe(Layer.provideMerge(BootstrapLive));
   const runtime = ManagedRuntime.make(ManagedWorktreesLive.pipe(Layer.provide(dependencies)));
   const run = <A, E>(effect: Effect.Effect<A, E, ManagedWorktrees>) => runtime.runPromise(effect);
   const withService = <A, E>(
@@ -51,7 +50,12 @@ export const makeTestWorktreeService = (
             const source = records.find((record) => record.worktreePath === worktreePath);
             return source
               ? createCheckout(source.projectPath, source.worktreePath, worktreeName)
-              : Effect.fail(new Error("Cake could not find that worktree"));
+              : Effect.fail(
+                  new ManagedWorktreeError({
+                    operation: "create",
+                    message: "Cake could not find that worktree",
+                  }),
+                );
           }),
         ),
       ),
