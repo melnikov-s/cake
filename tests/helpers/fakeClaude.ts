@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { FakeClaudeState } from "../fixtures/fake-claude";
-import { installFakeProgram } from "./fakeProgram";
+import { installFakeProgram, node } from "./fakeProgram";
 
 const source = resolve(import.meta.dirname, "../fixtures/fake-claude.ts");
 
@@ -50,7 +50,7 @@ export function installFakeClaude(
         `#!/bin/sh
 for arg in "$@"; do case "$arg" in --settings|--settings=*|--version) own=1;; esac; done
 [ -n "$own" ] || set -- --settings "${added}" "$@"
-exec "${process.execPath}" "${script}" "$@"
+exec "${node}" "${script}" "$@"
 `,
       );
     },

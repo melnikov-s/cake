@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { type ExecFileException, execFile } from "node:child_process";
 import { access, constants, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, delimiter, isAbsolute, join } from "node:path";
@@ -88,6 +88,28 @@ async function locate(env: NodeJS.ProcessEnv): Promise<string> {
 
 const run = promisify(execFile);
 const versions = new Map<string, string>();
+const versionTimeout = 20_000;
+
+/** How a program that was only asked for its version failed, with the end of what it said. */
+export function startFailure(error: ExecFileException, timeout = versionTimeout): string {
+  // Without an exit code or a signal the system could not run it, and the message says why.
+  const how =
+    error.killed && error.signal
+      ? `it didn’t answer within ${timeout / 1_000} seconds`
+      : error.signal
+        ? `it was stopped by ${error.signal}`
+        : Number.isInteger(error.code)
+          ? `it ended with exit code ${error.code}`
+          : error.message.split("\n")[0];
+  const said = error.stderr
+    ?.toString()
+    .trim()
+    .split(/\s*\n\s*/)
+    .slice(-3)
+    .join(" ")
+    .slice(-500);
+  return said ? `${how} and said: ${said}` : `${how}`;
+}
 
 function isOlder(version: string, than: string) {
   const [left, right] = [version, than].map((value) => value.split(".").map(Number));
@@ -108,10 +130,10 @@ export async function findClaude(env: NodeJS.ProcessEnv): Promise<string> {
   if (!version) {
     const { stdout } = await run(path, ["--version"], {
       env: claudeEnvironment(env),
-      timeout: 20_000,
-    }).catch((error: Error) => {
+      timeout: versionTimeout,
+    }).catch((error: ExecFileException) => {
       throw new ClaudeUnavailable(
-        `Claude Code could not start. Run claude in Terminal to see why. (${error.message.split("\n")[0]})`,
+        `Claude Code could not start. Run claude in Terminal to see why. (${startFailure(error)})`,
       );
     });
     version = /\d+\.\d+\.\d+/.exec(stdout)?.[0];

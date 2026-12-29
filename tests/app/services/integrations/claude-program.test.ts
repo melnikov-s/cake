@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { builtinIntegrations } from "../../../../src/services/integrations/builtin/builtinIntegrations";
 import claude from "../../../../src/services/integrations/builtin/claude/adapter";
@@ -9,6 +11,7 @@ import {
   billedToPlan,
   isSignedOut,
   minimumVersion,
+  startFailure,
 } from "../../../../src/services/integrations/builtin/claude/program";
 import { installFakeClaude } from "../../../helpers/fakeClaude";
 
@@ -118,6 +121,27 @@ describe("Claude Code on this computer", () => {
     await expect(catalog({ HOME: root, ...fake.env })).rejects.toThrow(
       "Claude Code could not start. It said: Your organization blocks this app",
     );
+  });
+
+  it("says how its version check failed, and what it said", async () => {
+    const fake = installFakeClaude(root);
+    const failsWith = async (script: string, reason: string) => {
+      writeFileSync(fake.executable, script);
+      await expect(catalog({ HOME: root, ...fake.env })).rejects.toThrow(
+        `Claude Code could not start. Run claude in Terminal to see why. (${reason})`,
+      );
+    };
+    await failsWith(
+      "#!/bin/sh\necho 'Missing X server or $DISPLAY' >&2\necho 'Exiting.' >&2\nexit 3\n",
+      "it ended with exit code 3 and said: Missing X server or $DISPLAY Exiting.",
+    );
+    await failsWith("#!/bin/sh\nkill -KILL $$\n", "it was stopped by SIGKILL");
+    await failsWith("#!/nowhere/sh\n", `spawn ${fake.executable} ENOENT`);
+    // The same check with a shorter limit.
+    const slow = await promisify(execFile)("sleep", ["30"], { timeout: 100 }).catch(
+      (error) => error,
+    );
+    expect(startFailure(slow, 100)).toBe("it didn’t answer within 0.1 seconds");
   });
 
   it("gives up on a start that never finishes, says so, and starts again when asked", async () => {
