@@ -35,6 +35,7 @@ const resultLabels = {
   exit: "Failed",
   crash: "Crashed",
   timeout: "Ran out of time",
+  sleep: "Failed while the Mac slept",
   start: "Could not start",
   stopped: "Stopped",
 } satisfies Record<NonNullable<MergeCheckRun["result"]>, string>;

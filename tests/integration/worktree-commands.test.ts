@@ -191,7 +191,32 @@ describe("WorktreeCommands", { timeout: 20_000 }, () => {
     expect(time.waiting()).toBe(true);
     expect(ended).toBe(false);
     await time.awake(1);
-    expect(await running).toMatchObject({ _tag: "Failure", failure: { reason: "timeout" } });
+    const result = await running;
+    expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "sleep" } });
+    if (result._tag === "Failure") expect(result.failure.message).toContain("timed out");
+  });
+
+  it("tells a failure after a sleep from one without, also right after the computer wakes", async () => {
+    const { run, directory } = await harness();
+    for (const [minutes, reason] of [
+      [0.1, "exit"],
+      [16, "sleep"],
+    ] as const) {
+      const time = controlledClock();
+      const running = run(
+        {
+          label: "check",
+          script: "while [ ! -e finish ]; do sleep 0.05; done; rm finish; exit 1",
+          timeout: "60 minutes",
+        },
+        time.clock,
+      );
+      await vi.waitFor(() => expect(time.waiting()).toBe(true));
+      await time.awake(5);
+      await time.asleep(minutes);
+      await writeFile(join(directory, "finish"), "");
+      expect(await running).toMatchObject({ _tag: "Failure", failure: { reason } });
+    }
   });
 
   it.each([

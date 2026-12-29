@@ -72,6 +72,8 @@ After a stop, the waiting sessions have no next step. If Project Chat does not g
 
 `worktrees.restartMergeQueue {}` lets the stopped work merge again, by the same rules and checks as before. Only Project Chat has it, for its own project. Remove the cause first. If the check failed by chance, crashed or ran out of time, it can be called at once. It is refused when only the user starts batches, in a project with a merge manager, and when no batch has stopped. If the queue then stops again, Cake wakes Project Chat again, also for the same reason.
 
+If a check fails and the Mac slept while it ran, the failure says nothing about the work, because tests time out during a sleep. Cake runs the same check again, up to three times in all. If the Mac slept each time, the queue stops with "Mac slept during the check" and blames no session. A restart only helps once the Mac stays awake, so ask the user to open the lid. A check that passes counts, also after a sleep, and time asleep does not count toward the time limit.
+
 A stopped batch also starts again when the user starts it in the merge queue, after a restart of Cake, or when the timer of a session that joined later runs out. So a repair that joins the queue is checked together with the work that waits for it.
 
 ### The merge queue view

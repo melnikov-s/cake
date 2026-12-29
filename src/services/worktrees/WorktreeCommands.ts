@@ -18,8 +18,12 @@ export class WorktreeCommandError extends Schema.TaggedError<WorktreeCommandErro
   "WorktreeCommandError",
   {
     label: Schema.String,
-    /** `crash`: a signal ended the script or the program that decided its exit status. */
-    reason: Schema.Literals(["exit", "crash", "timeout", "start"]),
+    /**
+     * `crash`: a signal ended the script or the program that decided its exit status.
+     * `sleep`: a command with a timeout failed in any of these ways, and the computer slept while
+     * it ran.
+     */
+    reason: Schema.Literals(["exit", "crash", "timeout", "sleep", "start"]),
     logPath: Schema.String,
     message: Schema.String,
   },

@@ -476,6 +476,8 @@ type FailedCheck = Extract<MergeCheckResult, { passed: false }> & {
   /** It fails in this step or, if Cake cannot tell, in one before. */
   readonly step: number;
 };
+/** How often a check runs if it fails each time while the computer sleeps. */
+const RUNS_WITH_SLEEP = 3;
 /** Steps are counted from 0. A command that Cake cannot take apart has one. */
 interface Known {
   /** The last step that passed, or -1. */
@@ -588,8 +590,9 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
     known.get(`${member.projectPath}\0${member.check.script}\0${commit}`);
   /**
    * Checks a commit up to and including step `through`, unless an earlier check already tells the
-   * result. Only a run of the whole command makes a commit pass its last step. Once `wanted` is
-   * false, a running check ends without a result.
+   * result. Only a run of the whole command makes a commit pass its last step. A failure while the
+   * computer slept says nothing about the commit, so the check runs again. Once `wanted` is false,
+   * a running check ends without a result.
    */
   const check = Effect.fn("MergeQueue.check")(function* (
     member: Member,
@@ -602,7 +605,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
     const before = knownOf(member, commit);
     if (before && before.passes >= through) return { passed: true as const };
     if (before?.failure && before.failure.step <= through) return before.failure;
-    const run = Effect.gen(function* () {
+    const runOnce = Effect.gen(function* () {
       yield* running(of === "batch" ? "checking" : "searching");
       const checkout = yield* checkoutFor(member);
       const watched = yield* history.watchCheck(batchId, {
@@ -636,6 +639,12 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
         known.set(key, { passes: (result.failedStep ?? 0) - 1, failure });
       return failure;
     });
+    const run = runOnce.pipe(
+      Effect.repeat({
+        times: RUNS_WITH_SLEEP - 1,
+        while: (result) => !result.passed && result.reason === "sleep",
+      }),
+    );
     const unwanted = wanted.pipe(
       Effect.repeat({ schedule: Schedule.spaced("1 second"), while: (still) => still }),
       Effect.as(undefined),
@@ -647,17 +656,24 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
     mergedCount
       ? `${mergedCount} ${mergedCount === 1 ? "session" : "sessions"} of this batch had already merged. Nothing else was merged.`
       : "Nothing was merged.";
-  const unfinished = (result: FailedCheck): MergeQueueProblem => ({
-    summary: {
-      exit: "Check failed",
-      crash: "Check crashed",
-      timeout: "Check ran out of time",
-      start: "Check could not start",
-    }[result.reason],
-    detail: `${result.message}\n\n${notMerged()}`,
-    cause: "batch",
-    ...checkIdOf(result),
-  });
+  const unfinished = (result: FailedCheck): MergeQueueProblem =>
+    result.reason === "sleep"
+      ? {
+          summary: "Mac slept during the check",
+          detail: `The check failed ${RUNS_WITH_SLEEP} times, and the Mac slept each time. That can make tests fail, so no session is to blame. ${notMerged()} Open the lid and keep the Mac awake until the check is over, then start the merge queue again.\n\n${result.message}`,
+          ...checkIdOf(result),
+        }
+      : {
+          summary: {
+            exit: "Check failed",
+            crash: "Check crashed",
+            timeout: "Check ran out of time",
+            start: "Check could not start",
+          }[result.reason],
+          detail: `${result.message}\n\n${notMerged()}`,
+          cause: "batch",
+          ...checkIdOf(result),
+        };
 
   /**
    * Checks a combined line of branches. Returns how many of them can merge now, counted from the

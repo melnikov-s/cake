@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { Effect, Fiber, Layer, Schema, SubscriptionRef } from "effect";
+import { Clock, Effect, Fiber, Layer, Schema, SubscriptionRef } from "effect";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { expect, it, onTestFinished } from "vitest";
 import {
@@ -588,6 +588,121 @@ it("stops without blame when the check runs out of time, and answers each restar
     }),
   );
   expect(project.prompts).toEqual([]);
+  expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+}, 60_000);
+
+/**
+ * A check whose runs with these numbers fail because the Mac sleeps during them. The clock jumps
+ * at that moment, as it does for a process that wakes up. Every other run only looks for BROKEN.
+ */
+function checkWithNaps(naps: ReadonlyArray<number>, failing = true) {
+  const project = setup();
+  const naptimes = project.at("naps");
+  writeFileSync(
+    project.at("check.sh"),
+    `git rev-parse HEAD | sed 's/^/run /' >> '${project.at("checks")}'
+run=$(grep -c . '${project.at("checks")}')
+case " ${naps.join(" ")} " in *" $run "*)
+  echo nap >> '${naptimes}'
+  ${failing ? 'echo "Test timed out"; exit 1' : ":"} ;;
+esac
+if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
+`,
+  );
+  const asleep = () =>
+    existsSync(naptimes) ? readFileSync(naptimes, "utf8").trim().split("\n").length * 20 : 0;
+  const withNaps = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Clock.clockWith((live) => {
+      const millis = () => live.currentTimeMillisUnsafe() + asleep() * minute;
+      const nanosAsleep = () => BigInt(asleep() * minute) * 1_000_000n;
+      const wall = () => live.currentTimeNanosUnsafe() + nanosAsleep();
+      const monotonic = () => live.monotonicTimeNanosUnsafe() + nanosAsleep();
+      return effect.pipe(
+        Effect.provideService(Clock.Clock, {
+          currentTimeMillisUnsafe: millis,
+          currentTimeMillis: Effect.sync(millis),
+          currentTimeNanosUnsafe: wall,
+          currentTimeNanos: Effect.sync(wall),
+          monotonicTimeNanosUnsafe: monotonic,
+          monotonicTimeNanos: Effect.sync(monotonic),
+          sleep: (duration) => live.sleep(duration),
+        }),
+      );
+    });
+  return { ...project, withNaps };
+}
+
+it("repeats a check that failed while the Mac slept, and then merges everything", async () => {
+  const project = checkWithNaps([1]);
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.join("beta", { "beta.txt": "beta\n" }, { minutesAgo: 50 });
+      yield* cake.until(settled);
+    }).pipe(project.withNaps),
+  );
+  expect(project.prompts).toEqual([]);
+  expect(project.subjects()).toEqual(["Work of beta", "Work of alpha", "Base"]);
+  const [first, second, ...others] = project.checks();
+  expect(second).toBe(first);
+  expect(others).toEqual([]);
+}, 60_000);
+
+it("counts a check that passed although the Mac slept", async () => {
+  const project = checkWithNaps([1], false);
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.until(settled);
+    }).pipe(project.withNaps),
+  );
+  expect(project.checks()).toHaveLength(1);
+  expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+}, 60_000);
+
+it("stops without blame when the Mac sleeps during every repeat, and merges after a restart", async () => {
+  const project = checkWithNaps([1, 2, 3]);
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.join("beta", { "beta.txt": "beta\n" }, { minutesAgo: 50 });
+      const queue = yield* cake.until((item) => item?.problem !== undefined);
+      expect(queue?.problem?.summary).toBe("Mac slept during the check");
+      expect(queue?.problem?.detail).toContain("Open the lid");
+      expect(project.checks()).toHaveLength(3);
+      expect(project.subjects()).toEqual(["Base"]);
+      for (const sessionId of ["alpha", "beta"])
+        expect(yield* cake.request(sessionId)).toMatchObject({
+          state: "ready",
+          readyToMerge: true,
+        });
+      expect(yield* cake.notices).toMatchObject([
+        { autoMergeOutcome: { message: expect.stringContaining("Open the lid") } },
+      ]);
+      yield* cake.restart;
+      yield* cake.until(settled);
+    }).pipe(project.withNaps),
+  );
+  expect(project.prompts).toEqual([]);
+  expect(project.checks()).toHaveLength(4);
+  expect(project.subjects()).toEqual(["Work of beta", "Work of alpha", "Base"]);
+}, 60_000);
+
+it("finds the session that fails, also when the Mac sleeps during the search", async () => {
+  // The batch fails awake. Then main alone and the part with only alpha each fail once asleep.
+  const project = checkWithNaps([2, 4]);
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.join("beta", { "beta.txt": "BROKEN\n" }, { minutesAgo: 50 });
+      yield* cake.until(() => project.prompts.length > 0);
+      expect(yield* cake.request("alpha")).toMatchObject({ state: "landed" });
+    }).pipe(project.withNaps),
+  );
+  expect(project.prompts).toMatchObject([
+    { sessionId: "beta", text: expect.stringContaining("this is BROKEN") },
+  ]);
+  expect(project.checks()).toHaveLength(5);
   expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
 }, 60_000);
 

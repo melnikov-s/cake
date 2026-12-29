@@ -1,4 +1,4 @@
-import { DateTime, Duration, Effect, FileSystem, Layer, Option, Path } from "effect";
+import { Clock, DateTime, Duration, Effect, FileSystem, Layer, Option, Path } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import {
   WorktreeCommandError,
@@ -13,14 +13,33 @@ const endedBySignal = (exitCode: number) => exitCode > 128 && exitCode <= 128 + 
 
 const AWAKE_STEP_MS = 5_000;
 /**
- * Waits until the computer was awake for this long. Timers on macOS also count the time asleep, so
- * one long sleep would end during it. Of many short ones, only the one under way does.
+ * Follows how long the computer is awake. The clock and the timers of a process on macOS also count
+ * the time asleep, so one long timer would end during it. Of many short ones, only the one under
+ * way does, and it ends much too late.
  */
-const sleepWhileAwake = Effect.fn("WorktreeCommands.sleepWhileAwake")(function* (
-  duration: Duration.Input,
-) {
-  for (let left = Duration.toMillis(duration); left > 0; left -= AWAKE_STEP_MS)
-    yield* Effect.sleep(Math.min(left, AWAKE_STEP_MS));
+const watchAwake = Effect.fn("WorktreeCommands.watchAwake")(function* () {
+  const clock = yield* Clock.clockWith(Effect.succeed);
+  let slept = false;
+  let looked = clock.monotonicTimeNanosUnsafe();
+  const look = () => {
+    const now = clock.monotonicTimeNanosUnsafe();
+    if (now - looked >= BigInt(AWAKE_STEP_MS * 2) * 1_000_000n) slept = true;
+    looked = now;
+  };
+  return {
+    /** Waits until the computer was awake for this long. */
+    sleep: Effect.fn("WorktreeCommands.sleepWhileAwake")(function* (duration: Duration.Input) {
+      for (let left = Duration.toMillis(duration); left > 0; left -= AWAKE_STEP_MS) {
+        yield* Effect.sleep(Math.min(left, AWAKE_STEP_MS));
+        look();
+      }
+    }),
+    /** Whether the computer slept while `sleep` ran. The last step can be unfinished. */
+    slept: () => {
+      look();
+      return slept;
+    },
+  };
 });
 
 const shellQuote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
@@ -90,6 +109,14 @@ export const makeWorktreeCommandsLive = (
         // The shell redirects its own output into the log, so no pipe can fill and stall the
         // script, and stdin is /dev/null so a prompting tool fails instead of waiting forever.
         const script = [`exec >>${shellQuote(logPath)} 2>&1`, "set -e", request.script].join("\n");
+        const awake = yield* watchAwake();
+        /** A sleep makes tests and connections time out, so it can be the cause of any failure. */
+        const failed = (reason: WorktreeCommandError["reason"], summary: string) =>
+          Effect.suspend(() =>
+            request.timeout !== undefined && awake.slept()
+              ? fail("sleep", `${summary}, and the computer slept while it ran`)
+              : fail(reason, summary),
+          );
         const exit = yield* Effect.scoped(
           Effect.gen(function* () {
             const handle = yield* spawner.spawn(
@@ -103,14 +130,14 @@ export const makeWorktreeCommandsLive = (
             );
             // The script started, so without an exit code a signal ended the shell itself.
             const exitCode = handle.exitCode.pipe(
-              Effect.catch((cause) => fail("crash", `crashed: ${messageOf(cause)}`)),
+              Effect.catch((cause) => failed("crash", `crashed: ${messageOf(cause)}`)),
             );
             // Closing this scope on timeout terminates the script's whole process group.
             return request.timeout === undefined
               ? Option.some(yield* exitCode)
               : yield* Effect.raceFirst(
                   exitCode.pipe(Effect.map(Option.some)),
-                  sleepWhileAwake(request.timeout).pipe(Effect.as(Option.none<number>())),
+                  awake.sleep(request.timeout).pipe(Effect.as(Option.none<number>())),
                 );
           }),
         ).pipe(
@@ -122,12 +149,12 @@ export const makeWorktreeCommandsLive = (
         );
         if (Option.isNone(exit)) {
           yield* note(`# ${request.label} timed out`);
-          return yield* fail("timeout", "timed out and was stopped");
+          return yield* failed("timeout", "timed out and was stopped");
         }
         yield* note(`# ${request.label} exited with ${exit.value}`);
         if (endedBySignal(exit.value))
-          return yield* fail("crash", `crashed with exit code ${exit.value}`);
-        if (exit.value !== 0) return yield* fail("exit", `failed with exit code ${exit.value}`);
+          return yield* failed("crash", `crashed with exit code ${exit.value}`);
+        if (exit.value !== 0) return yield* failed("exit", `failed with exit code ${exit.value}`);
         return logPath;
       });
 

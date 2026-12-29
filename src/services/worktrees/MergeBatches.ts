@@ -285,7 +285,9 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
       const output = yield* readLogTail(fileSystem, logPath, FAILURE_TAIL_BYTES).pipe(
         Effect.orElseSucceed(() => ({ text: "", truncated: false })),
       );
-      const failedTests = failedTestsIn(output.text, output.truncated);
+      // After a sleep they say nothing about the commit.
+      const failedTests =
+        reason === "sleep" ? undefined : failedTestsIn(output.text, output.truncated);
       return {
         passed: false,
         reason,

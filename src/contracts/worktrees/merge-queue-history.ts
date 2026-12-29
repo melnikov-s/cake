@@ -27,8 +27,9 @@ export const MergeCheckRun = Schema.Struct({
   sessionIds: Schema.Array(Schema.String),
   startedAt: Milliseconds,
   endedAt: Schema.optionalKey(Milliseconds),
+  /** `sleep`: it failed, and the computer slept while it ran. */
   result: Schema.optionalKey(
-    Schema.Literals(["passed", "exit", "crash", "timeout", "start", "stopped"]),
+    Schema.Literals(["passed", "exit", "crash", "timeout", "sleep", "start", "stopped"]),
   ),
   /** From earlier runs of the same command. */
   estimate: Schema.optionalKey(Schema.Struct({ duration: Milliseconds, runs: Schema.Int })),
