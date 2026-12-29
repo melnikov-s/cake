@@ -108,16 +108,24 @@ function describeMessages(
   });
   return {
     ...(total ? { all: summary(total) } : null),
-    byContext: ranges.map(({ from, to, ...costs }) => ({
-      fromTokens: from,
-      ...(to === undefined ? null : { toTokens: to }),
-      ...summary(costs),
-    })),
-    averageCostParts: parts.map(({ part, costUsd, share }) => ({
-      part,
-      costUsd: rounded(costUsd, 4),
-      share: rounded(share, 4),
-    })),
+    byContext: ranges.flatMap(({ from, to, costs }) =>
+      costs
+        ? [
+            {
+              fromTokens: from,
+              ...(to === undefined ? null : { toTokens: to }),
+              ...summary(costs),
+            },
+          ]
+        : [],
+    ),
+    averageCostParts: parts
+      .flatMap(({ part, average }) =>
+        average && average.share >= 0.005
+          ? [{ part, costUsd: rounded(average.costUsd, 4), share: rounded(average.share, 4) }]
+          : [],
+      )
+      .toSorted((left, right) => right.share - left.share),
     ...(first ? { firstMessages: exception(first) } : null),
     ...(expiredCache ? { expiredCache: exception(expiredCache) } : null),
     ...(withoutMessages.length ? { notIncluded: withoutMessages } : null),

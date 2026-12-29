@@ -333,12 +333,14 @@ const rows = (dialog: Dialog) =>
   within(dialog.getByRole("list", { name: /^By / }))
     .getAllByRole("listitem")
     .map((row) => {
-      const [name, facts, cost, share, ...more] = Array.from(row.firstElementChild?.children ?? []);
+      const [name, facts, cost, share, ...more] = Array.from(
+        row.firstElementChild?.children ?? [],
+      ).filter((cell) => !cell.querySelector("[data-slot=meter]"));
       return [name, cost, facts?.firstElementChild, share, ...more].map(
         (cell) => cell?.textContent,
       );
     });
-/** The text of each row of the tables with costs per message. */
+/** The text of each row of the table with costs per message. */
 const costRows = (dialog: Dialog) =>
   within(dialog.getByRole("region", { name: "Cost per message" }))
     .getAllByRole("row")
@@ -350,7 +352,7 @@ it("shows where tokens went, counts each response once, and narrows without a se
   const dialog = await openPlanUsage(cake);
   // Nothing is scanned until the user asks for it.
   expect(existsSync(scans(folders))).toBe(false);
-  await user.click(dialog.getByRole("button", { name: "Tokens" }));
+  await user.click(dialog.getByRole("tab", { name: "Token usage" }));
   await dialog.findByText("$30.00", { selector: "dd" }, { timeout: 10_000 });
   expect(dialog.getByText(/estimate at API prices, not what you paid/)).toBeTruthy();
   expect(dialog.getByText("11")).toBeTruthy();
@@ -426,7 +428,7 @@ it("stops the scan when the view closes, and gives agents the same numbers", asy
   const { user, folders, model } = cake;
   await writeFile(holds(folders), "");
   const dialog = await openPlanUsage(cake);
-  await user.click(dialog.getByRole("button", { name: "Tokens" }));
+  await user.click(dialog.getByRole("tab", { name: "Token usage" }));
   expect(
     await dialog.findByRole("status", { name: "Reading saved sessions in progress" }),
   ).toBeTruthy();
@@ -530,35 +532,36 @@ it("shows what a message costs by context size, and gives agents the same number
   });
   const { user, model } = cake;
   const dialog = await openPlanUsage(cake);
-  await user.click(dialog.getByRole("button", { name: "Tokens" }));
-  await dialog.findByRole("heading", { name: "Cost per message" }, { timeout: 10_000 });
-  const header = ["Context", "Typical", "Average", "1 in 10 costs over", "Steps", "Messages"];
-  const under50 = ["Under 50K2 messages, 1.5 steps", "$0.16", "$0.16", "$0.20", "1.5", "2"];
-  const over50 = ["50–100K1 message, 1 step", "$0.42", "$0.42", "$0.42", "1", "1"];
-  expect(costRows(dialog)).toEqual([
-    header,
-    under50,
-    over50,
-    ["First message of a session2 messages", "$2.66", "", "", "", "2"],
-    ["Cache expired1 message", "$0.80", "", "", "", "1"],
-  ]);
-  const section = within(dialog.getByRole("region", { name: "Cost per message" }));
-  expect(section.getByText(/^Without Counter, /)).toBeTruthy();
-  expect(
-    within(section.getByRole("list", { name: "What the average message pays for" }))
+  await user.click(dialog.getByRole("tab", { name: "Token usage" }));
+  await dialog.findByText(/^Without Counter, /, undefined, { timeout: 10_000 });
+  const header = ["Context", "", "Typical", "Average", "1 in 10 costs over", "Steps", "Messages"];
+  const under50 = ["Under 50K2 messages, 1.5 steps", "", "$0.16", "$0.16", "$0.20", "1.5", "2"];
+  const over50 = ["50–100K1 message, 1 step", "", "$0.42", "$0.42", "$0.42", "1", "1"];
+  const none = (range: string) => [`${range}0 messages`, "", "", "", "", "", "0"];
+  const larger = ["100–200K", "200–400K", "Over 400K"].map(none);
+  expect(costRows(dialog)).toEqual([header, under50, over50, ...larger]);
+  const items = (name: string) =>
+    within(dialog.getByRole("list", { name }))
       .getAllByRole("listitem")
-      .map((item) => item.textContent),
-  ).toEqual([
-    "Writing answers and tool calls$0.2184%",
-    "Saving new text to the cache$0.0311%",
+      .map((item) => item.textContent);
+  expect(items("What the average message pays for")).toEqual([
     "Rereading the conversation from the cache$0.015%",
+    "Saving new text to the cache$0.0311%",
+    "Writing answers and tool calls$0.2184%",
+    "Reading text that isn’t in the cache$0.000%",
+  ]);
+  expect(items("Typical cost, counted apart")).toEqual([
+    "First message of a session2 messages$2.66",
+    "Cache expired1 message$0.80",
   ]);
 
   // The filters apply here too. Pi's only message with a price starts its session.
   await user.click(dialog.getByRole("button", { name: "Model" }));
   await user.click(dialog.getByRole("button", { name: /^gpt-fixture/ }));
-  expect(costRows(dialog)).toEqual([
-    ["First message of a session1 message", "$5.00", "", "", "", "1"],
+  expect(costRows(dialog)).toEqual([header, ...["Under 50K", "50–100K"].map(none), ...larger]);
+  expect(items("Typical cost, counted apart")).toEqual([
+    "First message of a session1 message$5.00",
+    "Cache expired0 messages",
   ]);
   await user.click(screen.getByRole("button", { name: "Back to chat" }));
 

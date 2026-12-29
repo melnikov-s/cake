@@ -6,10 +6,12 @@ import type {
 } from "../../contracts/models/token-usage";
 import { type TokenUsageFilter, tokenUsageBreakdown } from "../../utils/token-usage-breakdown";
 import { messageCosts } from "../../utils/message-costs";
+import { startOfPeriod } from "../../utils/token-usage-period";
 import type { Client } from "../client/Client";
 import { describeError } from "../lib/error-details";
 
 export const tokenUsageDimensions = ["project", "kind", "model"] as const;
+export type UsageMetric = "cost" | "tokens";
 
 /** One scan answers every breakdown of a period, so only the period and Refresh ask again. */
 export class TokenUsageStore extends Store<{ client: Client["tokenUsage"] }> {
@@ -17,13 +19,22 @@ export class TokenUsageStore extends Store<{ client: Client["tokenUsage"] }> {
   by: TokenUsageDimension = "project";
   filter: TokenUsageFilter = {};
   showsTokens = false;
-  metric: "cost" | "tokens" = "cost";
+  metric: UsageMetric = "cost";
   loading = false;
   error: string | undefined;
   report: TokenUsageReport | undefined;
   /** What the report covers. Differs from `period` while another one is being read. */
   reportPeriod: TokenUsagePeriod | undefined;
+  private askedAt = Date.now();
   private request: AbortController | undefined;
+
+  /** What the view covers. Known before the report is, so that its axes can be drawn. */
+  get range() {
+    if (this.report && this.reportPeriod)
+      return { period: this.reportPeriod, since: this.report.since, until: this.report.until };
+    const { period, askedAt } = this;
+    return { period, since: startOfPeriod(period, askedAt), until: askedAt };
+  }
 
   get messageCosts() {
     return messageCosts(this.breakdown?.shown ?? []);
@@ -31,6 +42,12 @@ export class TokenUsageStore extends Store<{ client: Client["tokenUsage"] }> {
 
   get breakdown() {
     return this.report && tokenUsageBreakdown(this.report.cells, [this.by], this.filter);
+  }
+
+  /** Without a known price, only tokens can be compared. */
+  get shownMetric(): UsageMetric {
+    const { breakdown } = this;
+    return breakdown?.rows.length && breakdown.total.costUsd === undefined ? "tokens" : this.metric;
   }
 
   /** Whether a row can be opened: something else must be left to break it down by. */
@@ -42,7 +59,7 @@ export class TokenUsageStore extends Store<{ client: Client["tokenUsage"] }> {
     return new Map(this.report?.projects.map(({ id, name }) => [id, name]));
   }
 
-  setMetric(metric: "cost" | "tokens") {
+  setMetric(metric: UsageMetric) {
     this.metric = metric;
   }
 
@@ -89,6 +106,7 @@ export class TokenUsageStore extends Store<{ client: Client["tokenUsage"] }> {
     const request = new AbortController();
     this.request = request;
     const signal = AbortSignal.any([request.signal, this.signal]);
+    this.askedAt = Date.now();
     this.loading = true;
     try {
       const report = await this.props.client.read({ period, refresh }, { signal });

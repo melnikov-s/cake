@@ -56,6 +56,8 @@ See `AGENTS.md` for renderer implementation rules.
 
 [`FilterBar`](../../src/renderer/components/ui/filter-bar.tsx) switches a list between filters and can show how many rows each has. [`ShortTime`](../../src/renderer/components/ui/short-time.tsx) shows a compact date and time in a list and keeps the exact one in its tooltip. [`HistoryEdge`](../../src/renderer/components/history-edge.tsx) loads the next page of a long list as the user nears its end; name the page with `what`, and pass the list's scroll container.
 
+[`PendingValue`](../../src/renderer/components/ui/pending-value.tsx) stands in for one value that is still loading, in the line where it will be: pass `undefined` until it is there. [`Meter`](../../src/renderer/components/ui/meter.tsx) shows how much of something is used. It is an empty track until its value is known, then fills up, and moves on from there to each later value. Use `ProgressBar` for an operation that is running.
+
 [`MetaList`](../../src/renderer/components/ui/meta-list.tsx) lays out short facts separated by space and skips empty items. Join facts with commas in tooltips, native options and accessible names.
 
 [`SettingsSection` and `SettingsGroup`](../../src/renderer/components/settings/settings-section.tsx) own a settings heading and its one bordered surface. [`SettingsRow`](../../src/renderer/components/settings/settings-row.tsx) connects a label, description, help and error to a control, and stacks the control when the row is narrow. `SettingsToggle`, `SettingsTextField`, `SettingsLinesField` and `SettingsPromptField` build on it.
@@ -215,7 +217,7 @@ counts move below both labels rather than widening Sessions or truncating either
 The tab tooltip gives exact running, unread and total counts. No new observations,
 polling or transcript/history reads are introduced.
 
-[`PaneTabs`](../../src/renderer/components/ui/pane-tabs.tsx) presents manually activated tabs for a single pane. The strip scrolls within its pane, truncates long labels, and reveals focused/selected tabs without scrolling the workspace. Arrow keys and Home/End move focus; Enter/Space activate. Callers own selection and the associated tabpanel. Side Chat omits the strip for a single conversation and keeps dismissal separate from resolution.
+[`PaneTabs`](../../src/renderer/components/ui/pane-tabs.tsx) presents manually activated tabs for a single pane. The strip scrolls within its pane, truncates long labels, and reveals focused/selected tabs without scrolling the workspace. Arrow keys and Home/End move focus; Enter/Space activate. Callers own selection and the associated tabpanel. Pass `className` to drop the strip's own surface where the tabs share a bar with other controls, as on the usage page. Side Chat omits the strip for a single conversation and keeps dismissal separate from resolution.
 
 Workspace mode controls use borderless `IconButton`s with a subtle selected fill; a single hairline separates the Terminal action from the three modes.
 

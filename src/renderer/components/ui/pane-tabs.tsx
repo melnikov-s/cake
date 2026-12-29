@@ -11,6 +11,7 @@ export function PaneTabs({
   value,
   panelId,
   onValueChange,
+  className,
 }: {
   id: string;
   label: string;
@@ -18,6 +19,8 @@ export function PaneTabs({
   value: string;
   panelId: string;
   onValueChange(value: string): void;
+  /** Without the strip's own surface, for tabs that share a bar with other controls. */
+  className?: string;
 }) {
   const stripRef = useRef<HTMLDivElement>(null);
   const reveal = (tab: HTMLElement) => {
@@ -39,7 +42,10 @@ export function PaneTabs({
       role="tablist"
       aria-label={label}
       aria-orientation="horizontal"
-      className="flex w-full min-w-0 max-w-full shrink-0 gap-1.5 overflow-x-auto overflow-y-hidden border-b border-hairline-subtle bg-inspector px-3.5 py-2"
+      className={cn(
+        "flex w-full min-w-0 max-w-full shrink-0 gap-1.5 overflow-x-auto overflow-y-hidden border-b border-hairline-subtle bg-inspector px-3.5 py-2",
+        className,
+      )}
       onKeyDown={(event) => {
         const tabs = Array.from(
           event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'),

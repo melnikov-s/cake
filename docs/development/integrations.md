@@ -284,6 +284,7 @@ Cake looks for `agy` on `PATH`, then in `~/.local/bin`. To use one exact program
 | Codex       | `account/read` and `account/rateLimits/read` of [`codex app-server`](https://developers.openai.com/codex/app-server), see [below](#codex) |
 
 - **Cake reads when the user opens the view or refreshes it, or when an agent asks**, never in the background. For two minutes every window and agent gets the same answer, also when it was a failure. Only the user's refresh asks sooner. The view says how old the answer is.
+- **The page is drawn before the answers.** Each window remembers the agents and the names of their limits from last time, never numbers or accounts, so that every bar has its place before it fills.
 - **Each provider answers on its own.** A slow one doesn't hold up another, a chat or a session. After 90 seconds Cake gives up and stops the program.
 - **Nothing is guessed.** A failed read replaces the old numbers with the reason. An integration that is off, Claude with an API key and a plan without limits show nothing.
 
@@ -295,10 +296,10 @@ To check the real numbers, use `scripts/guarded-claude` in an isolated Cake, onc
 
 ### Token usage
 
-**Tokens** in the same view shows where the user's tokens went today, or in the last 7 or 30 days: by project, by kind of chat and by model. Choosing a row narrows the view to it.
+The **Token usage** tab of the same view shows where the user's tokens went today, or in the last 7 or 30 days: by project, by kind of chat and by model. Choosing a row narrows the view to it.
 
 - **The cost is an estimate** at public API prices, not what the user paid. A model without a known price shows its tokens and "Cost unknown". It never counts as zero.
-- **Nothing is saved.** Cake adds up the transcripts of Pi and Claude Code each time. It does so only when the user opens **Tokens**, picks a period or refreshes, or when an agent runs `models.token-usage`. One answer serves every breakdown, and is reused for two minutes.
+- **Nothing is saved.** Cake adds up the transcripts of Pi and Claude Code each time. It does so only when the user opens **Token usage**, picks a period or refreshes, or when an agent runs `models.token-usage`. One answer serves every breakdown, and is reused for two minutes.
 - **A separate process reads the files**, because they can be more than a gigabyte. Closing the view ends it. It returns numbers, models, IDs, times and folders, never text of a conversation.
 - **A kind is what a session was created as**, even if the user takes it over later. It comes from Cake's records of chats, delegations, subagents and automations.
 - **Periods.** Today starts at midnight on this computer. The others end now.

@@ -32,3 +32,12 @@ export function tokenUsageSeries(cells: readonly TokenUsageCell[], since: number
   }
   return { days: [...dates.values()], hours, undated };
 }
+
+/** A rounded step for four equal parts of an axis that reaches at least `peak`. */
+export function axisStep(peak: number, smallest = 0) {
+  const least = Math.max(peak / 4, smallest);
+  if (least <= 0) return 0;
+  const unit = 10 ** Math.floor(Math.log10(least));
+  const factor = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8].find((size) => size * unit >= least);
+  return (factor ?? 10) * unit;
+}

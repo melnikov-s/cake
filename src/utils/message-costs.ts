@@ -11,12 +11,19 @@ export interface MessageCostSummary {
   readonly highUsd: number;
   readonly typicalSteps: number;
 }
-export interface MessageCostRange extends MessageCostSummary {
+export interface MessageCostRange {
   /** Context of the first step, in tokens: from `from`, up to but not including `to`. */
   readonly from: number;
   readonly to?: number;
+  /** Absent when no message has such a context. */
+  readonly costs?: MessageCostSummary;
 }
 export type MessageCostPart = keyof MessageUsage["costs"] | "other";
+export interface MessageCostShare {
+  readonly part: MessageCostPart;
+  /** Of the average message. Absent when there is none. */
+  readonly average?: { readonly costUsd: number; readonly share: number };
+}
 
 /** The value below which a share of the sorted values lies, between two values if needed. */
 function quantile(sorted: readonly number[], share: number) {
@@ -40,35 +47,46 @@ function summary(messages: readonly MessageUsage[]): MessageCostSummary | undefi
   };
 }
 
-/** What the average message spends on each kind of token, most expensive first. */
-function averageParts(messages: readonly MessageUsage[], averageUsd: number) {
-  const average = (part: keyof MessageUsage["costs"]) => ({
+const knownParts = ["cacheRead", "cacheWrite", "output", "input"] as const;
+
+/** What the average message spends on each kind of token, always in the same order. */
+function averageParts(
+  messages: readonly MessageUsage[],
+  averageUsd: number | undefined,
+): MessageCostShare[] {
+  if (averageUsd === undefined) return knownParts.map((part) => ({ part }));
+  const spent = (part: MessageCostPart, costUsd: number) => ({
     part,
-    costUsd: sumOf(messages.map(({ costs }) => costs[part])) / messages.length,
+    average: { costUsd, share: averageUsd > 0 ? costUsd / averageUsd : 0 },
   });
-  const known = [average("cacheRead"), average("cacheWrite"), average("output"), average("input")];
+  const known = knownParts.map((part) =>
+    spent(part, sumOf(messages.map(({ costs }) => costs[part])) / messages.length),
+  );
   // Such as web searches, which are no tokens.
-  const other = averageUsd - sumOf(known.map(({ costUsd }) => costUsd));
-  return [...known, { part: "other" as const, costUsd: Math.max(0, other) }]
-    .map((entry) => ({ ...entry, share: averageUsd > 0 ? entry.costUsd / averageUsd : 0 }))
-    .filter(({ share }) => share >= 0.005)
-    .toSorted((left, right) => right.share - left.share);
+  const other = spent(
+    "other",
+    Math.max(0, averageUsd - sumOf(known.map(({ average }) => average.costUsd))),
+  );
+  return other.average.share >= 0.005 ? [...known, other] : known;
 }
 
-/** What messages cost, by the size of their context. First messages and expired caches are apart. */
+/**
+ * What messages cost, by the size of their context. First messages and expired caches are apart.
+ * The ranges and parts are the same with and without messages, so a view can draw them beforehand.
+ */
 export function messageCosts(cells: readonly TokenUsageCell[]) {
   const all = cells.flatMap(({ messages }) => messages ?? []);
   const ordinary = all.filter(({ exception }) => exception === undefined);
   const total = summary(ordinary);
   return {
     total,
-    parts: total ? averageParts(ordinary, total.averageUsd) : [],
-    ranges: rangeStarts.flatMap((from, index): MessageCostRange[] => {
+    parts: averageParts(ordinary, total?.averageUsd),
+    ranges: rangeStarts.map((from, index): MessageCostRange => {
       const to = rangeStarts[index + 1];
-      const inRange = summary(
+      const costs = summary(
         ordinary.filter(({ context }) => context >= from && (to === undefined || context < to)),
       );
-      return inRange ? [{ from, ...(to === undefined ? null : { to }), ...inRange }] : [];
+      return { from, ...(to === undefined ? null : { to }), ...(costs ? { costs } : null) };
     }),
     first: summary(all.filter(({ exception }) => exception === "first")),
     expiredCache: summary(all.filter(({ exception }) => exception === "expired-cache")),

@@ -62,7 +62,9 @@ lists: long titles, every state, failures and a second page. Use them to compare
 
 `plan-usage`, and `browser-plan-usage` for the browser app and phones, show the limits of two offline
 integrations and a fake Codex. `unavailable` refreshes them. One integration then fails, and Codex is signed out.
-`tokens` shows estimated cost over time for made-up sessions. `project` selects one project, switches to token counts and inspects a day.
+`tokens` shows estimated cost over time for made-up sessions, and `loading` the same page before its numbers.
+`browser-plan-usage` also has `limits-loading`, `limits-partial` with one agent that has answered, and
+`limits-filling` and `tokens-filling`, which stop the bars `CAKE_VISUAL_FILL_MS` (200) after they start. `project` selects one project, switches to token counts and inspects a day.
 
 `browser-message-triggers` shows what waits for a time or an event in a chat (`default`, `opened`, a failing
 `check`, one `given-up`, the `dialog`, and in `switch` the question before another model stops background

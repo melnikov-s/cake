@@ -327,8 +327,11 @@ focus-visible:ring-ring/25`). `SegmentedControl` uses a recessed track with a
   `SettingsRow`. A group owns the only border; rows inside it use hairline
   dividers, and an expanded editor uses a muted fill instead of a second border.
 - **Feedback:** Use `Callout` for a message the user must notice and
-  `LoadingState` for pending work. Where the layout is known, `Skeleton` holds its place
-  after a 300 ms delay; numbers that are already there stay while newer ones load. Callouts use a tinted fill and an icon, with no
+  `LoadingState` for pending work. Where the layout is known, draw the real page
+  before its data: titles, labels, axes and empty tracks, with `PendingValue` for each unknown value
+  and `Meter` for a bar that fills up. Never show a made-up number or a 0 meanwhile. One component
+  has both states, so nothing moves when the data arrives. `Skeleton` holds other places after a
+  300 ms delay. Numbers that are already there stay while newer ones load. Callouts use a tinted fill and an icon, with no
   accent bar. Keep `Badge` for an exception such as an error or an override; show
   ordinary facts as muted text in a `MetaList`. Use `StatusDot` for live state; it
   pulses only while work is running.
