@@ -322,6 +322,36 @@ describe("SlashCommandCombobox", () => {
     expect(document.activeElement).toBe(input);
   });
 
+  it("leaves text alone that the user selected while the submission was on its way", async () => {
+    const submitted = Promise.withResolvers<void>();
+    act(() =>
+      root.render(
+        <>
+          <p>Earlier answer</p>
+          <SlashCommandCombobox
+            commands={[]}
+            value="Continue"
+            onValueChange={vi.fn()}
+            onSubmit={() => submitted.promise}
+          />
+        </>,
+      ),
+    );
+    const input = container.querySelector<HTMLTextAreaElement>('[role="combobox"]')!;
+    act(() => {
+      input.focus();
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    act(() => {
+      input.blur();
+      window.getSelection()!.selectAllChildren(container.querySelector("p")!);
+    });
+    await act(async () => submitted.resolve());
+    expect(document.activeElement).not.toBe(input);
+    expect(String(window.getSelection())).toBe("Earlier answer");
+    window.getSelection()!.removeAllRanges();
+  });
+
   it("focuses again when the composer workflow requests it", () => {
     act(() =>
       root.render(

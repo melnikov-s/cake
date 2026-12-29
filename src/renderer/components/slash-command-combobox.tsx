@@ -172,6 +172,9 @@ export function findFileMention(text: string, cursor: number): FileMention | und
   return { start, end: cursor, token, prefix: token.slice(1), key: `${start}:${token}` };
 }
 
+/** Text on the page. A selection inside a text field counts as collapsed here. */
+const hasSelectedText = () => window.getSelection()?.isCollapsed === false;
+
 export function SlashCommandCombobox({
   commands,
   focusEnabled = true,
@@ -387,6 +390,7 @@ export function SlashCommandCombobox({
 
   const restoreFocusAfterSubmit = async (submittedValue: string, origin: ComposerSubmitOrigin) => {
     const focusAtSubmit = document.activeElement;
+    const selectingAtSubmit = hasSelectedText();
     try {
       await onSubmit(submittedValue, origin);
     } finally {
@@ -409,6 +413,8 @@ export function SlashCommandCombobox({
         requestAnimationFrame(() => {
           if (dictation?.suppressAutomaticRefocus && document.activeElement !== focusAtSubmit)
             return;
+          // Focus in a text field clears the selection the user made in the meantime.
+          if (!selectingAtSubmit && hasSelectedText()) return;
           requestFocus();
         });
     }
