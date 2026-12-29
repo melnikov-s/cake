@@ -1001,7 +1001,8 @@ again, so a pause, a merge manager and every check still apply.
 A landing hold is `landingHold` of the launch in `SessionFamilyStorage`, and nothing else stores it.
 `autoMerge.runPass` leaves a held declaration `ready`, or lets it join the merge queue, where
 `standingOf` reports it as held. The same store refuses a hold on a landing that started and the start
-of a landing that is held, so neither can overtake the other. `delegatedCompletionReviews` plans no
+of a landing that is held, so neither can overtake the other. `mergeQueueDecisions.holdWork` also releases it, only for the user, and
+leaves its Project Chat a passive notice. `delegatedCompletionReviews` plans no
 review for held work. `delegatedStalls` counts the hold as a next step only while something will bring
 Project Chat back.
 

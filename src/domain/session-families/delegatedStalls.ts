@@ -173,7 +173,7 @@ function landingPending(
       (operation.phase !== "stalled" || operation.automatic)
     )
       return true;
-  // Only Project Chat ends its own hold, so the readiness beneath it is no next step.
+  // Nothing ends the hold by itself, so the readiness beneath it is no next step.
   if (landingHoldReason(document, sessionId) !== undefined) return false;
   // Its merge queue stopped, and nothing starts it again.
   if (landing.stoppedWork?.has(sessionId)) return false;

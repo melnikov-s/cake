@@ -220,7 +220,7 @@ const definitions = [
         "Release it yourself as soon as the reason is over. While you have nothing running, owed or scheduled that brings you back, Cake reminds you once and then asks the user.",
         "reason: null also ends an agent review hold, only after completing the review. That one always needs fresh readiness.",
         "freshReadinessRequired: true in the result means nothing lands by itself: ask the session for it with sessions.send. Unchanged, already validated work needs no repeated checks.",
-        "Refused while Cake is landing the work.",
+        "Refused while Cake is landing the work. The user can release a hold in the merge queue; a passive notice then tells you. Do not set it again unless the user asks.",
       ],
       examples: [
         { input: { sessionId: "session-id", reason: "Waiting for the full check of main" } },

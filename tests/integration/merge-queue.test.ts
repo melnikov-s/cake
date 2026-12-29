@@ -2838,9 +2838,6 @@ it("keeps work that Project Chat holds in its place, also after a restart, until
         sessions: [{ sessionId: "alpha", inBatch: false, held: true }],
       });
       expect((yield* cake.request("alpha"))?.message).toContain(reason);
-      expect(yield* why(cake.user.hold(["alpha"], false))).toContain(
-        "only Project Chat can release it",
-      );
     }),
   );
   await project.start((cake) =>
@@ -2856,6 +2853,53 @@ it("keeps work that Project Chat holds in its place, also after a restart, until
   );
   expect(project.prompts).toEqual([]);
   expect(project.subjects()).toEqual(["Work of alpha", "Work of beta", "Base"]);
+}, 60_000);
+
+it("lets the user release what Project Chat holds and tells that chat, but refuses other agents", async () => {
+  const project = setup();
+  const chat = projectChatSessionId(project.root);
+  const reason = "Waiting for the full check of main";
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      expect(yield* cake.storage.holdLanding("alpha", chat, reason)).toBeUndefined();
+      yield* cake.startNow;
+      for (let round = 0; round < 3; round += 1) yield* cake.pass;
+      const alpha = yield* cake.reviewed("alpha");
+
+      // The user cannot start it either while it is held, like work that a merge manager holds.
+      expect(yield* why(cake.user.start(alpha))).toContain(reason);
+      expect(yield* why(cake.as(chat).hold(["alpha"], false))).toContain(
+        "sessions.set-landing-hold",
+      );
+      yield* cake.choose("manager");
+      expect(yield* why(cake.as("manager").hold(["alpha"], false))).toContain(
+        "only the user, or Project Chat with sessions.set-landing-hold, can release it",
+      );
+      expect(yield* why(cake.as("alpha").hold(["alpha"], false))).toContain("not the project's");
+      expect(yield* cake.storage.releaseLanding("alpha", "manager")).toBeUndefined();
+      yield* cake.choose(null);
+      yield* cake.pass;
+      expect(project.subjects()).toEqual(["Base"]);
+      expect((yield* cake.storage.state()).passiveNotices ?? []).toEqual([]);
+
+      yield* cake.user.hold(["alpha"], false);
+      const { passiveNotices = [], coordinatorDigest = [] } = yield* cake.storage.state();
+      expect(passiveNotices).toHaveLength(1);
+      expect(passiveNotices[0]).toMatchObject({
+        recipientSessionId: chat,
+        title: "Landing hold released",
+        text: expect.stringContaining(reason),
+      });
+      // Nothing that would wake the chat.
+      expect(coordinatorDigest).toEqual([]);
+      expect((yield* cake.request("alpha"))?.commit).toBe(alpha.commit);
+      yield* cake.user.start(alpha);
+      yield* cake.until(settled);
+    }),
+  );
+  expect(project.prompts).toEqual([]);
+  expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
 }, 60_000);
 
 it("stops a batch on request, blames nobody, and merges the work in the next one", async () => {

@@ -326,7 +326,30 @@ export const stopBatch = Effect.fn("MergeQueue.stopBatch")(function* (decider: M
   yield* Effect.logInfo("Merge batch stopped", { repository, by: decider.by });
 });
 
-/** Keeps finished work out of batches, or lets it in again. It keeps its place. */
+/** The user overrules Project Chat, which hears about it beside its next user message. */
+const releaseLandingHold = Effect.fn("MergeQueue.releaseLandingHold")(function* (
+  sessionId: string,
+) {
+  const storage = yield* SessionFamilyStorage;
+  const document = yield* storage.state();
+  const reason = landingHoldReason(document, sessionId);
+  const spawn = document.spawnedSessions.find((item) => item.sessionId === sessionId);
+  if (reason === undefined || !spawn) return;
+  const owner = spawn.requester.sessionId;
+  if (!(yield* storage.releaseLanding(sessionId, owner))) return;
+  yield* storage.deferPassiveNotice({
+    id: crypto.randomUUID(),
+    recipientSessionId: owner,
+    title: "Landing hold released",
+    text: `The user released your landing hold on ${spawn.title ? `“${spawn.title}” (${sessionId})` : sessionId} in the merge queue. Its reason was: ${reason}. The work can merge now if it is ready. Do not hold it again unless the user asks for that.`,
+  });
+  yield* Effect.logInfo("Landing hold released by the user", { sessionId, owner });
+});
+
+/**
+ * Keeps finished work out of batches, or lets it in again. It keeps its place. The user also
+ * releases what Project Chat holds.
+ */
 export const holdWork = Effect.fn("MergeQueue.holdWork")(function* (
   decider: MergeQueueDecider,
   { sessionIds, held }: HoldMergeWorkInput,
@@ -348,11 +371,12 @@ export const holdWork = Effect.fn("MergeQueue.holdWork")(function* (
       problems.push(`${sessionId}: the user holds it, so only the user can release it`);
     else if (
       !held &&
+      decider.by !== "user" &&
       landingHoldReason(document, sessionId) !== undefined &&
       !holds.some((hold) => hold.sessionId === sessionId)
     )
       problems.push(
-        `${sessionId}: Project Chat holds it (${landingHoldReason(document, sessionId)}), so only Project Chat can release it, with sessions.set-landing-hold`,
+        `${sessionId}: Project Chat holds it (${landingHoldReason(document, sessionId)}), so only the user, or Project Chat with sessions.set-landing-hold, can release it`,
       );
     else projectPaths.push(request.projectPath);
   }
@@ -380,6 +404,8 @@ export const holdWork = Effect.fn("MergeQueue.holdWork")(function* (
       })
       .pipe(asRefusal),
   );
+  if (!held && decider.by === "user")
+    yield* Effect.forEach(sessionIds, releaseLandingHold, { discard: true }).pipe(asRefusal);
   if (held) {
     const repository = yield* repositoryOf(decider.projectPath);
     for (const sessionId of sessionIds)

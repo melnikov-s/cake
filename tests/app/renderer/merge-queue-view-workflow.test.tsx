@@ -38,6 +38,7 @@ type Commands = Client["managedWorktrees"];
 function setup(settings: Partial<ProjectSettings> = {}) {
   let enabled = false;
   let latest: { queue?: MergeQueue; work?: MergeQueueWork } = {};
+  let landingHolds: { sessionId: string; reason: string }[] = [];
   const setAutoMerge = vi.fn<Commands["setAutoMerge"]>(async (_path, next) => {
     enabled = next;
     act(publish);
@@ -96,6 +97,7 @@ function setup(settings: Partial<ProjectSettings> = {}) {
         state: "ready",
         queuedAt: Date.parse(fixtureTimestamp),
       })),
+      landingHolds,
       mergeQueues: latest.queue ? [latest.queue] : [],
       mergeQueueWork: latest.work ? [latest.work] : [],
     });
@@ -149,6 +151,10 @@ function setup(settings: Partial<ProjectSettings> = {}) {
           ? { work: { projectPath: cake, unfinished: [], workers: [], abandoned: [], ...work } }
           : null),
       };
+      act(publish);
+    },
+    holdLanding: (...holds: typeof landingHolds) => {
+      landingHolds = holds;
       act(publish);
     },
     showBatches: (...batches: MergeBatchRecord[]) =>
@@ -266,6 +272,16 @@ it("holds, releases and sends back what the user selected", async () => {
   expect(fixture.holdMergeWork.mock.calls).toEqual([
     [cake, { sessionIds: ["first"], held: true }],
     [cake, { sessionIds: ["second"], held: false }],
+  ]);
+
+  // The user releases what Project Chat holds the same way.
+  fixture.holdLanding({ sessionId: "second", reason: "Waiting for the full check of main" });
+  expect(next.getByText("On hold: Waiting for the full check of main")).toBeTruthy();
+  await fixture.user.click(next.getByRole("checkbox", { name: "Select second" }));
+  await fixture.user.click(button("Release"));
+  expect(fixture.holdMergeWork.mock.calls[2]).toEqual([
+    cake,
+    { sessionIds: ["second"], held: false },
   ]);
 
   await fixture.user.click(next.getByRole("checkbox", { name: "Select all" }));

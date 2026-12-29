@@ -22,10 +22,7 @@ export const MergeQueueNextBatch = observer(function MergeQueueNextBatch({
   const queue = store.queue(projectPath);
   const waiting = store.waiting(projectPath);
   const selection = store.selection(projectPath);
-  // Only Project Chat releases what it holds.
-  const held = selection.filter(
-    ({ sessionId, held }) => held && root.sessionMetadataStore.landingHold(sessionId) === undefined,
-  );
+  const held = selection.filter((session) => session.held);
   const ready = selection.filter((session) => !session.held);
   const running = queue.activity !== undefined;
   const shared = queue.projectPaths.length > 1;

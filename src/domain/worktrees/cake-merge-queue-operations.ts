@@ -141,7 +141,7 @@ export function createCakeMergeQueueOperations(
       guidance: [
         deciderOnly,
         "Held work keeps its place, and no batch takes it. A running batch goes on without it. Its session is not asked for anything; to have it changed, use worktrees.requestCorrection.",
-        "A hold stays when the session declares newer readiness, until it is released. Only the user can release what the user holds.",
+        "A hold stays when the session declares newer readiness, until it is released. Only the user can release what the user holds. Only the user and Project Chat, with sessions.set-landing-hold, can release a landing hold of Project Chat.",
       ],
       inputSchema: HoldMergeWorkInput,
       outputSchema: Accepted,
