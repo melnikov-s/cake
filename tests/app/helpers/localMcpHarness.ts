@@ -19,6 +19,7 @@ import { fakeRuntime, makeRuntimeRecoveryStorageTestLayer, snapshot } from "./pi
 import { makeProjectSessionRuntimeTestLayer } from "../domain/projectSessionRuntimeTestLayer";
 import { makeSubagentStorageTestLayer } from "./subagentStorageFixture";
 import type { JsonObject, JsonValue } from "../../../src/contracts/serialization/json-contract";
+import { unusedTemplate } from "./unusedTemplate";
 
 export const localMcpTarget = "00000000-0000-4000-8000-000000000022";
 
@@ -70,6 +71,7 @@ export const localMcpFixture = Effect.fn("LocalMcpTest.fixture")(function* (
                     info: async () => ({}),
                     usage: async () => ({}),
                     contextStatus: async () => ({}),
+                    resolveWidgetTemplate: unusedTemplate,
                     setModel: async () => {},
                   },
                   access,

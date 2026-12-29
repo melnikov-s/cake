@@ -26,6 +26,7 @@ import {
   withPermanentChats,
 } from "../helpers/permanentChatFixture";
 import { shortId } from "../../../src/contracts/project-sessions/session-reference";
+import { unusedTemplate } from "../helpers/unusedTemplate";
 
 const signal = new AbortController().signal;
 const model = { provider: "p", modelId: "m", thinkingLevel: "off", fastMode: false } as const;
@@ -46,6 +47,7 @@ const agents: Record<string, (options: CakeOperationOptions) => Invoke> = {
         info: unused,
         usage: unused,
         contextStatus: unused,
+        resolveWidgetTemplate: unusedTemplate,
       }),
     );
     return async (command, input) =>
@@ -66,7 +68,7 @@ const agents: Record<string, (options: CakeOperationOptions) => Invoke> = {
       lifetime: signal,
       selectionNow: () => undefined,
       session: () => undefined,
-      skills: async () => [],
+      templateSkills: async () => [],
       execute: unused,
     });
     const cake = tools.find(({ name }) => name === "cake");

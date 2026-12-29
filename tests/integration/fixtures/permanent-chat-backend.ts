@@ -69,6 +69,7 @@ import {
   ChatMemoryStorage,
 } from "../../../src/services/storage/ChatMemoryStorage";
 import { TaskInputStorage } from "../../../src/services/storage/TaskInputStorage";
+import { RenderedWidgetCapture } from "../../../src/services/widgets/RenderedWidgetCapture";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 import {
   fixtureCakeCall,
@@ -4343,6 +4344,101 @@ const presentedAfterRestart = Effect.gen(function* () {
   step("shows artifacts after a restart");
 });
 
+const template = (name: string) => ({
+  "SKILL.md": `---\nname: ${name}\ndescription: Draws a ${name}\n---\nDraw.\n`,
+  "widget.json": JSON.stringify({ language: "html", source: "editor.html" }),
+  "editor.html": `<h1>${name}</h1>`,
+});
+/** One skill with a widget template in the project, one in the home folder and one in neither. */
+const writeTemplates = async () => {
+  for (const [folder, name] of [
+    [project, "project-board"],
+    [home, "home-board"],
+    [join(home, "another-project"), "foreign-board"],
+  ] as const) {
+    const directory = join(folder, ".agents", "skills", name);
+    await mkdir(directory, { recursive: true });
+    for (const [file, text] of Object.entries(template(name)))
+      await writeFile(join(directory, file), text);
+  }
+};
+/** Stands in for the desktop window that takes a widget's picture. */
+const captureLayer = Layer.succeed(RenderedWidgetCapture, {
+  capture: () => Effect.succeed({ pngBase64: "cG5n", diagnostics: [] }),
+});
+const compiledTemplates = Effect.promise(async () => {
+  const directory = join(paths.artifacts, "browser-outputs");
+  return existsSync(directory) ? (await readdir(directory, { recursive: true })).length : 0;
+});
+/** A chat's agent creates a document from the template of a skill in the chat's own folder. */
+const usesTemplates = Effect.gen(function* () {
+  for (const [place, id, own] of [
+    ["project", chatId, "project-board"],
+    ["global", CAKE_CHAT_SESSION_ID, "home-board"],
+  ] as const) {
+    const chat = yield* acquireAvailable(id);
+    for (const [name, configuration] of [
+      ["pi", first],
+      ["claude", claude],
+    ] as const) {
+      yield* chat.applyConfiguration(choose(configuration));
+      const before = yield* compiledTemplates;
+      const instantiate = Effect.fnUntraced(function* (skill: string) {
+        const input = {
+          id: `${skill}-${place}-${name}`,
+          title: "Board",
+          template: skill,
+          initialState: { items: [] },
+          fallback: { markdown: "Board" },
+        };
+        const invocation = { command: "widgets.instantiate", input };
+        if (name === "pi") script.push({ reply: fixtureCakeCall(`call-${skill}`, invocation) });
+        const words = name === "pi" ? `Draw a ${skill}` : `Call ${JSON.stringify(invocation)}`;
+        yield* chat.prompt(words);
+        yield* until(
+          `${place} ${name}: the reply`,
+          chat.snapshot(),
+          ({ parts, streaming }) =>
+            !streaming && parts.some((part) => part.kind === "text" && part.text === words),
+          20,
+        );
+        const row = (yield* chat.snapshot()).parts.findLast((part) => part.kind === "tool");
+        assert.ok(row?.kind === "tool");
+        return row;
+      });
+      yield* chat.prompt("Hello");
+      yield* until(
+        "the first reply",
+        chat.snapshot(),
+        ({ parts, streaming }) =>
+          !streaming && parts.some((part) => part.kind === "text" && part.role === "assistant"),
+        20,
+      );
+      assert.equal(yield* compiledTemplates, before, "Opening a chat compiles nothing");
+      const shown = yield* instantiate(own);
+      assert.equal(shown.artifactId, `${own}-${place}-${name}`, JSON.stringify(shown));
+      const refused = yield* instantiate("foreign-board");
+      assert.equal(refused.artifactId, undefined);
+      assert.match(JSON.stringify(refused), /foreign-board.*not loaded.*widgets\.present/);
+      step(`${place} chat on ${name} uses a skill's template`);
+    }
+    // Cake's MCP server and widgets call without an agent.
+    const input = {
+      id: `${own}-${place}-direct`,
+      title: "Board",
+      template: own,
+      initialState: {},
+      fallback: { markdown: "Board" },
+    };
+    const direct = yield* chat.callCakeTool("widgets.instantiate", input);
+    assert.match(direct.text, new RegExp(input.id));
+    const foreign = { ...input, id: "foreign", template: "foreign-board" };
+    const failure = yield* Effect.flip(chat.callCakeTool("widgets.instantiate", foreign));
+    assert.match(failure.message, /not loaded/);
+    step(`${place} chat: a direct call uses a skill's template`);
+  }
+});
+
 /** The owner's own case: Claude is the main model, and GPT takes over until Claude is back. */
 const minute = 60_000;
 const gptGoesOn = "GPT goes on.";
@@ -4846,11 +4942,13 @@ type Needs = Effect.Services<
   | typeof looksUp
   | typeof limitsCommands
   | typeof presentsArtifacts
+  | typeof usesTemplates
   | ReturnType<typeof importedChat>
 >;
 const backend = <A, E>(
   run: Effect.Effect<A, E, Needs>,
   options?: Pick<BackendLiveOptions, "chatCommandSeconds">,
+  host: Layer.Layer<never> = Layer.empty,
 ) =>
   Effect.runPromise(
     Effect.gen(function* () {
@@ -4861,9 +4959,7 @@ const backend = <A, E>(
       return yield* run;
     }).pipe(
       Effect.scoped,
-      Effect.provide(
-        makeBackendLive({ paths, homeDirectory: home, ...options }, () => Layer.empty),
-      ),
+      Effect.provide(makeBackendLive({ paths, homeDirectory: home, ...options }, () => host)),
     ),
   );
 
@@ -5004,6 +5100,9 @@ try {
   } else if (process.env.CAKE_TEST_PART === "artifacts") {
     await backend(presentsArtifacts);
     await backend(presentedAfterRestart);
+  } else if (process.env.CAKE_TEST_PART === "widget templates") {
+    await writeTemplates();
+    await backend(usesTemplates, {}, captureLayer);
   } else if (process.env.CAKE_TEST_PART === "spoken") {
     await backend(spoken);
   } else if (process.env.CAKE_TEST_PART === "agents") {

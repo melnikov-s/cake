@@ -706,6 +706,8 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
         withWidgetHost(input.signal, (host) => host.renderAuthoredWidget?.(input)),
       captureWidgetInstance: (input) =>
         withWidgetHost(input.signal, (host) => host.captureWidgetInstance?.(input)),
+      compileArtifactBrowser: (language, source) =>
+        withWidgetHost(undefined, (host) => host.compileArtifactBrowser?.(language, source)),
       onCakeChatInputConsumed: (text, signal) => {
         const receipt = projectTodoReceipt(splitSessionDigestReminder(text).text);
         return receipt === undefined

@@ -75,7 +75,7 @@ export interface RuntimeOperationApi {
 /** Optional native transcript hooks are granted only by supporting integrations. */
 export type ProjectCakeOperations = (bridge: {
   host?: CakeOperationHost;
-  resolveWidgetTemplate?: LoadWidgetTemplate;
+  resolveWidgetTemplate: LoadWidgetTemplate;
   api(): RuntimeOperationApi;
   sessionId(): string | undefined;
   getAvailableOfType?(
@@ -89,6 +89,7 @@ export type ProjectCakeOperations = (bridge: {
 export type CoordinatorCakeOperations = (
   bridge: {
     host?: CakeOperationHost;
+    resolveWidgetTemplate: LoadWidgetTemplate;
     publishSnapshot?(): Promise<void>;
     sessionId: string;
     resolveModel(

@@ -20,6 +20,7 @@ import type {
 } from "../../../src/contracts/agent/cake-operation-api";
 import { CakeOperationRegistry } from "../../../src/services/agent/runtime/cake-operation-registry";
 import { globalArtifactOperationContracts } from "../../../src/contracts/artifacts/global-artifact-control";
+import { unusedTemplate } from "../helpers/unusedTemplate";
 
 const directories: string[] = [];
 const runtimes: CakeSessionRuntime[] = [];
@@ -46,9 +47,7 @@ const options = (cwd: string): CakeSessionRuntimeOptions => ({
   onEvent: () => undefined,
 });
 
-const bridge = (): Required<
-  Omit<Parameters<ProjectCakeOperations>[0], "resolveWidgetTemplate">
-> => ({
+const bridge = (): Required<Parameters<ProjectCakeOperations>[0]> => ({
   host: { appendEntry: vi.fn() },
   api: vi.fn(() => {
     throw new Error("The session is not ready");
@@ -56,6 +55,7 @@ const bridge = (): Required<
   sessionId: () => undefined,
   publishSnapshot: async () => undefined,
   getAvailableOfType: async () => [],
+  resolveWidgetTemplate: unusedTemplate,
 });
 
 const context = {
@@ -108,6 +108,7 @@ describe("Backend-owned Cake operation composition", () => {
         info: async () => ({}),
         usage: async () => ({}),
         contextStatus: async () => ({}),
+        resolveWidgetTemplate: unusedTemplate,
       }),
     );
     for (const command of expected) {
@@ -155,6 +156,7 @@ describe("Backend-owned Cake operation composition", () => {
       info: async () => ({}),
       usage: async () => ({}),
       contextStatus: async () => ({}),
+      resolveWidgetTemplate: unusedTemplate,
     });
     for (const operations of [session, chat]) {
       const result = await new CakeOperationRegistry(operations).invoke(
@@ -298,6 +300,7 @@ describe("Backend-owned Cake operation composition", () => {
         info: async () => ({}),
         usage: async () => ({}),
         contextStatus: async () => ({}),
+        resolveWidgetTemplate: unusedTemplate,
       }),
     );
     expect(registry.definitions().map((operation) => operation.command)).toEqual([
@@ -346,6 +349,7 @@ describe("Backend-owned Cake operation composition", () => {
         info: async () => ({}),
         usage: async () => ({}),
         contextStatus: async () => ({}),
+        resolveWidgetTemplate: unusedTemplate,
       }),
     );
     await registry.invoke({ command: "subagents.start", input: { task: "Investigate" } }, context);
@@ -391,6 +395,7 @@ describe("Backend-owned Cake operation composition", () => {
         info: async () => ({}),
         usage: async () => ({}),
         contextStatus: async () => ({}),
+        resolveWidgetTemplate: unusedTemplate,
       }),
     );
     expect(registry.definitions().map((operation) => operation.command)).toEqual([
@@ -456,6 +461,7 @@ describe("Backend-owned Cake operation composition", () => {
       info: async () => ({}),
       usage: async () => ({}),
       contextStatus: async () => ({}),
+      resolveWidgetTemplate: unusedTemplate,
     };
     const model = new CakeOperationRegistry(operations(host));
     const full = new CakeOperationRegistry(operations(host, { fullControl: true }));
@@ -506,6 +512,7 @@ describe("Backend-owned Cake operation composition", () => {
         info: async () => ({}),
         usage: async () => ({}),
         contextStatus: async () => ({}),
+        resolveWidgetTemplate: unusedTemplate,
       }),
     );
     const input = {
@@ -598,6 +605,7 @@ describe("Backend-owned Cake operation composition", () => {
         info: async () => ({}),
         usage: async () => ({}),
         contextStatus: async () => ({}),
+        resolveWidgetTemplate: unusedTemplate,
       }),
     );
     expect(registry.definitions().map((operation) => operation.command)).toEqual([
@@ -684,6 +692,7 @@ describe("Backend-owned Cake operation composition", () => {
         info: async () => ({}),
         usage: async () => ({}),
         contextStatus: async () => ({}),
+        resolveWidgetTemplate: unusedTemplate,
       }),
     );
     expect(registry.definitions().map((operation) => operation.command)).toEqual(commands);
@@ -822,6 +831,7 @@ describe("Backend-owned Cake operation composition", () => {
         info: async () => ({}),
         usage: async () => ({}),
         contextStatus: async () => ({}),
+        resolveWidgetTemplate: unusedTemplate,
       });
     expect(operations(false).map(({ command }) => command)).toEqual(["session.info"]);
     const definitions = operations(true);

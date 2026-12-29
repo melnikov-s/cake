@@ -171,6 +171,7 @@ import { fakePiModels } from "../../helpers/fakes/piModels";
 import { fakeProjectAccess } from "../../helpers/fakes/projectAccess";
 import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveStorage";
 import { fakeTaskInputStorage } from "../../helpers/fakes/taskInputStorage";
+import { unusedTemplate } from "../helpers/unusedTemplate";
 
 const caller = {
   kind: "project-session" as const,
@@ -2328,6 +2329,7 @@ it.effect(
           sessionId: () => source,
           publishSnapshot: async () => undefined,
           getAvailableOfType: async () => [],
+          resolveWidgetTemplate: unusedTemplate,
         }),
       );
       const context = {
@@ -3072,6 +3074,7 @@ it.effect(
             info: async () => ({}),
             usage: async () => ({}),
             contextStatus: async () => ({}),
+            resolveWidgetTemplate: unusedTemplate,
           }),
         );
         expect(registry.topicHelp("automations")).toContain("automations.create");
@@ -3163,6 +3166,7 @@ it.effect("permanent Project Chat and global Cake Chat discover and execute tool
           info: async () => ({}),
           usage: async () => ({}),
           contextStatus: async () => ({}),
+          resolveWidgetTemplate: unusedTemplate,
         }),
       );
       expect(registry.topicHelp("sessions")).toContain("sessions.tool-prune");

@@ -1,4 +1,4 @@
-import type { WidgetTemplate } from "../../contracts/widgets/widget-template";
+import { withoutTemplate, type WidgetTemplate } from "../../contracts/widgets/widget-template";
 import type { CakeArtifactOperationOptions } from "../../contracts/artifacts/artifact-agent-control";
 import type {
   CakeCardOrigin,
@@ -941,7 +941,7 @@ export function createCakeArtifactOperations(
         },
       ],
       result:
-        "New revision-one widget reference and fresh initial-state PNG, with explicit reuse execution facts. No request-time generation, compilation or model review; skill templates are prepared at session startup.",
+        "New revision-one widget reference and fresh initial-state PNG, with explicit reuse execution facts. No generation or model review. A skill template is compiled once per session, at startup or on first use.",
       async execute(input, context) {
         // SAFETY: CakeOperationRegistry parsed input with widgetInstantiateSchema.
         const instance = input as typeof widgetInstantiateSchema.Type;
@@ -962,7 +962,9 @@ export function createCakeArtifactOperations(
           implementation = template.payload;
         } else {
           if (!options.resolveWidgetTemplate)
-            throw new Error("Skill widget templates are unavailable in this session");
+            throw new Error(
+              `Skill widget templates are unavailable in this session. ${withoutTemplate}`,
+            );
           implementation = await options.resolveWidgetTemplate(instance.template);
         }
         const preview = await captureWidgetInstance({

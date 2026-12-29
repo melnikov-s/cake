@@ -73,6 +73,7 @@ import { fakeRendererRequestCoordinator } from "../../helpers/fakes/rendererRequ
 import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveStorage";
 import { shortId } from "../../../src/contracts/project-sessions/session-reference";
 import { fakeSessionFamilyStorage } from "../../helpers/fakes/sessionFamilyStorage";
+import { unusedTemplate } from "../helpers/unusedTemplate";
 
 const location = {
   workingDirectory: "/home/user",
@@ -550,6 +551,7 @@ describe("permanent Cake Chat", () => {
             info: async () => ({}),
             usage: async () => ({}),
             contextStatus: async () => ({}),
+            resolveWidgetTemplate: unusedTemplate,
           }),
         );
         expect(operations.help()).toContain("vscode —");
@@ -693,6 +695,7 @@ describe("permanent Cake Chat", () => {
         info: async () => ({}),
         usage: async () => ({}),
         contextStatus: async () => ({}),
+        resolveWidgetTemplate: unusedTemplate,
       });
       const prompt = [
         coreChatOperations(new CakeOperationRegistry(operations ?? [])),
@@ -740,6 +743,7 @@ describe("permanent Cake Chat", () => {
         info: async () => ({}),
         usage: async () => ({}),
         contextStatus: async () => ({}),
+        resolveWidgetTemplate: unusedTemplate,
       };
       const definitions = configured.coordinator?.operations(bridge) ?? [];
       const commands = definitions.map((definition) => definition.command);
@@ -841,6 +845,7 @@ describe("permanent Cake Chat", () => {
             info: async () => ({}),
             usage: async () => ({}),
             contextStatus: async () => ({}),
+            resolveWidgetTemplate: unusedTemplate,
           })
           .map((definition) => definition.command);
         expect(commands?.filter((command) => command.startsWith("todos."))).toEqual([
@@ -1292,6 +1297,7 @@ describe("permanent Cake Chat", () => {
               info: async () => ({}),
               usage: async () => ({}),
               contextStatus: async () => ({}),
+              resolveWidgetTemplate: unusedTemplate,
             }),
           );
           const context = {

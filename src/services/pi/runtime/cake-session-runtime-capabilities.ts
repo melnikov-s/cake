@@ -34,8 +34,8 @@ import type { RuntimeOperationApi } from "../../../contracts/agent/cake-operatio
 import { loadCakeSessionRuntimeResourceLoader } from "./cake-session-runtime-resources";
 import { prepareAgentResources, PreparedAgentHost } from "../../agent/runtime/agent-resources";
 import { cakeBuiltinSkillsOverride } from "./cake-builtin-skills";
-import { prepareSkillWidgetTemplates } from "./skill-widget-templates";
-import type { ResolveWidgetTemplate } from "../../../contracts/widgets/widget-template";
+import { loadSkillWidgetTemplates, prepareSkillWidgetTemplates } from "./skill-widget-templates";
+import type { LoadWidgetTemplate } from "../../../contracts/widgets/widget-template";
 import { afterToolExtension } from "./after-tool-extension";
 import { readOnlyForkExtension, refusalExtension } from "./fork-continuation";
 import { createCakeSystemPromptExtension } from "./cake-system-prompt-extension";
@@ -234,9 +234,10 @@ export async function createCakeSessionRuntimeCapabilities(input: {
   const runtimeIdentity: RuntimeIdentity = {};
   const resources = await (PreparedAgentHost.access(options.integrationHost)?.fragments() ??
     prepareAgentResources({ ...options, agentDir }));
-  let resolveWidgetTemplate: ResolveWidgetTemplate = () => {
+  let widgetTemplates: LoadWidgetTemplate = () => {
     throw new Error("Widget templates are not ready");
   };
+  const resolveWidgetTemplate: LoadWidgetTemplate = (skill) => widgetTemplates(skill);
   const currentApi = () => {
     if (!operationApi.current) throw new Error("The Cake session is not ready");
     return operationApi.current;
@@ -247,6 +248,7 @@ export async function createCakeSessionRuntimeCapabilities(input: {
     chatSource &&
     options.coordinator?.operations({
       host,
+      resolveWidgetTemplate,
       publishSnapshot: input.publishSnapshot,
       sessionId: chatSource.address,
       resolveModel: (selection, launch) => currentApi().resolveModelSelection(selection, launch),
@@ -260,7 +262,7 @@ export async function createCakeSessionRuntimeCapabilities(input: {
       chatOperations(pi) ??
       options.operations?.({
         host: pi,
-        resolveWidgetTemplate: (skill) => resolveWidgetTemplate(skill),
+        resolveWidgetTemplate,
         publishSnapshot: input.publishSnapshot,
         api: currentApi,
         sessionId: () => runtimeIdentity.sessionId,
@@ -356,10 +358,10 @@ export async function createCakeSessionRuntimeCapabilities(input: {
             ],
           }),
   });
-  resolveWidgetTemplate = await prepareSkillWidgetTemplates(
-    resourceLoader.getSkills().skills,
-    options.compileArtifactBrowser,
-  );
+  const { compileArtifactBrowser: compile } = options;
+  widgetTemplates = chatSource
+    ? loadSkillWidgetTemplates(() => resourceLoader.getSkills().skills, compile)
+    : await prepareSkillWidgetTemplates(resourceLoader.getSkills().skills, compile);
   return {
     resourceLoader,
     fixedPrompt: savedInstructions,

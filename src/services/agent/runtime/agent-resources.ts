@@ -206,3 +206,6 @@ export async function skillIndex(
   }
   return skills;
 }
+
+/** The skills that belong to this folder. */
+export const folderSkills = (cwd: string) => skillIndex(join(cwd, ".agents", "skills"), false);

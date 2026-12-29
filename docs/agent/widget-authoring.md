@@ -37,6 +37,6 @@ Only one speaker runs; unmount/close stops it. Missing output configuration give
 
 ## Prepared skill templates
 
-A loaded skill may supply widget.json with language and skill-relative source. Cake prepares its renderer at fresh-session startup from already-added widget libraries; ordinary creation reuses retained output.
+A loaded skill may supply widget.json with language and skill-relative source. Cake prepares its renderer once per session, at startup or on first use, from already-added widget libraries; ordinary creation reuses retained output. If Cake refuses the template, use widgets.present.
 Use the skill's complete `widgets.instantiate({template,id,title,initialState,fallback})` call and data instructions directly. Each instance is an independent document.
 No artifact/editor search, extra renderer reads, codemode generation, package/settings discovery or silent install/substitute. Setup failures remain explicit. This is generic skill/library support, not a built-in drawing-library integration.

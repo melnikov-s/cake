@@ -363,7 +363,7 @@ Choose widget operations by what changes, not by whether the user says "edit":
   prepared widget template (`template: <skill name>`) or a linked exact widget
   revision (`reference: <exact ref>`), plus explicit new JSON state. It reuses
   retained source/browser output and captures that new initial state without
-  request-time generation or compilation. A skill template needs no prior artifact
+  request-time generation. A skill template is compiled at most once per session. It needs no prior artifact
   or editor link.
 - `widgets.present` generates a new implementation from a semantic brief with
   audience, verified facts, bounded data, and readable fallback.
@@ -390,14 +390,17 @@ A portable Pi skill may include `widget.json` next to `SKILL.md`:
 { "language": "react", "source": "assets/editor.tsx" }
 ```
 
-The generic session resource loader prepares these opt-in renderers before the
-session accepts requests. Source must resolve inside the discovered skill's
+A Project Session on Pi prepares these opt-in renderers before it accepts
+requests. Integration sessions and permanent chats prepare one when it is first
+used. A Project Chat can use the templates in its project's `.agents/skills`, and
+global Cake Chat those in the home folder's. On Pi, both can also use the other
+skills that Pi loads there. Source must resolve inside the discovered skill's
 canonical directory and fit the normal 1 MiB source bound. Preparation uses the
 existing compiler and authorized widget package environment, retaining browser
 output through the same content-addressed store as generated widgets. Missing
 libraries or invalid templates produce an explicit error when requested; Cake
 never installs packages, changes settings, or generates a substitute. Preparation
-is internal bootstrap compilation, not a no-compilation-ever guarantee. Start a
+is internal compilation, not a no-compilation-ever guarantee. Start a
 fresh session after adding/changing a skill or its widget libraries.
 
 The loaded skill name is the template key. Its instructions should include the

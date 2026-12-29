@@ -24,6 +24,7 @@ import { AttachmentUploads } from "../../../src/services/filesystem/AttachmentUp
 import { RendererConnection } from "../../../src/ipc/protocol/RendererConnectionMiddleware";
 import { AutomationTriggerResult } from "../../../src/contracts/automations/automation-control";
 import type { JsonObject } from "../../../src/contracts/serialization/json-contract";
+import { unusedTemplate } from "../helpers/unusedTemplate";
 
 const execution = {
   signal: new AbortController().signal,
@@ -342,6 +343,7 @@ describe("automation Cake tools parity", () => {
             sessionId: () => automated.sessionId,
             publishSnapshot: async () => undefined,
             getAvailableOfType: async () => [],
+            resolveWidgetTemplate: unusedTemplate,
           });
           const names = operations.map((item) => item.command);
           expect(names).toEqual(

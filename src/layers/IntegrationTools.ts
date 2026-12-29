@@ -32,7 +32,7 @@ import type { AgentHostSession } from "../services/agent/runtime/agent-resources
 import { CakeOperationRegistry } from "../services/agent/runtime/cake-operation-registry";
 import { sessionOperationControls } from "../services/agent/runtime/session-operation-controls";
 import type { OpenSessionCards } from "../services/integrations/cards";
-import { prepareSkillWidgetTemplates } from "../services/pi/runtime/skill-widget-templates";
+import { loadSkillWidgetTemplates } from "../services/pi/runtime/skill-widget-templates";
 import { coordinatorCakeOperations, projectCakeOperations } from "./AgentOperations";
 
 export interface IntegrationToolOptions extends CakeOperationOptions {
@@ -112,28 +112,14 @@ const parentInput = Schema.Struct({
   blocked: Schema.optionalKey(Schema.Boolean.annotate({ description: parentMessageBlocked })),
 });
 
-/** Skill renderers are compiled on first use, so opening a session costs nothing extra. */
-function widgetTemplates(
+export const widgetTemplates = (
   skills: () => Promise<NonNullable<IntegrationResources["skills"]>>,
   compile: IntegrationToolOptions["compileArtifactBrowser"],
-) {
-  const prepared = new Map<string, Promise<WidgetTemplate>>();
-  return (name: string) => {
-    const existing = prepared.get(name);
-    if (existing) return existing;
-    const template = (async () => {
-      const skill = (await skills()).find((candidate) => candidate.name === name);
-      const resolve = await prepareSkillWidgetTemplates(
-        skill ? [{ name, baseDir: dirname(skill.path) }] : [],
-        compile,
-      );
-      return resolve(name);
-    })();
-    prepared.set(name, template);
-    template.catch(() => prepared.delete(name));
-    return template;
-  };
-}
+) =>
+  loadSkillWidgetTemplates(
+    async () => (await skills()).map(({ name, path }) => ({ name, baseDir: dirname(path) })),
+    compile,
+  );
 
 interface RunningCall {
   readonly controller: AbortController;
@@ -162,7 +148,8 @@ export function createIntegrationTools(input: {
   readonly lifetime: AbortSignal;
   readonly selectionNow: () => ChatConfiguration | undefined;
   readonly session: () => AgentHostSession | undefined;
-  readonly skills: () => Promise<NonNullable<IntegrationResources["skills"]>>;
+  /** Skills whose widget templates the agent may use. */
+  readonly templateSkills: () => Promise<NonNullable<IntegrationResources["skills"]>>;
   readonly cards?: OpenSessionCards;
   readonly execute: <A>(effect: Effect.Effect<A, unknown>) => Promise<A>;
 }): IntegrationToolGrant {
@@ -247,9 +234,14 @@ export function createIntegrationTools(input: {
     },
   };
   const api = sessionApi(options, sessionId, selectionNow);
+  const resolveWidgetTemplate = widgetTemplates(
+    input.templateSkills,
+    options.compileArtifactBrowser,
+  );
   const granted = options.globalControl
     ? coordinatorCakeOperations(owned)({
         host,
+        resolveWidgetTemplate,
         sessionId,
         resolveModel: api.resolveModelSelection,
         info: api.info,
@@ -261,7 +253,7 @@ export function createIntegrationTools(input: {
         host,
         api: () => api,
         sessionId: () => sessionId,
-        resolveWidgetTemplate: widgetTemplates(input.skills, options.compileArtifactBrowser),
+        resolveWidgetTemplate,
       });
   const definitions = granted.filter(
     ({ command }) =>

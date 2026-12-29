@@ -10,6 +10,7 @@ import * as projectSessionOperations from "../../../src/domain/project-sessions/
 import { createConversationOperations } from "../../../src/domain/conversations/cake-conversation-operations";
 import type { CakeOperationOptions } from "../../../src/contracts/agent/cake-operation-options";
 import type { ProjectCakeOperations } from "../../../src/contracts/agent/cake-operation-api";
+import { unusedTemplate } from "../helpers/unusedTemplate";
 
 type CurrentSessionControl = NonNullable<CakeOperationOptions["currentSessionControl"]>;
 
@@ -21,6 +22,7 @@ const bridge: Parameters<ProjectCakeOperations>[0] = {
   sessionId: () => "session-1",
   publishSnapshot: async () => undefined,
   getAvailableOfType: async () => [],
+  resolveWidgetTemplate: unusedTemplate,
 };
 
 function control(overrides: Partial<CurrentSessionControl> = {}): CurrentSessionControl {

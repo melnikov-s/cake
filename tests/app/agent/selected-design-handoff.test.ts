@@ -24,6 +24,7 @@ import { globalArtifactOperationContracts } from "../../../src/contracts/artifac
 import { encodePrototype, prototypeFixture } from "../../fixtures/prototype-source";
 import { fakeClientEvents } from "../../helpers/fakes/clientEvents";
 import { fakeSessionFamilyStorage } from "../../helpers/fakes/sessionFamilyStorage";
+import { unusedTemplate } from "../helpers/unusedTemplate";
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -124,6 +125,7 @@ async function fixture(source = encodePrototype(prototypeFixture())) {
             info: async () => ({}),
             usage: async () => ({}),
             contextStatus: async () => ({}),
+            resolveWidgetTemplate: unusedTemplate,
           })
         : createCakeArtifactOperations(
             {

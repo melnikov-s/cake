@@ -32,7 +32,11 @@ import type { IntegrationCapabilities, IntegrationHost } from "../integration-sd
 import { cakeAgentDocumentationDirectory } from "../services/agent/runtime/cake-agent-documentation";
 import { CakeOperationRegistry } from "../services/agent/runtime/cake-operation-registry";
 import { readSkillFile } from "../services/agent/runtime/skill-file";
-import { prepareAgentResources, skillIndex } from "../services/agent/runtime/agent-resources";
+import {
+  folderSkills,
+  prepareAgentResources,
+  skillIndex,
+} from "../services/agent/runtime/agent-resources";
 import { makeChangeSignal } from "../services/change-feeds/ChangeSignal";
 import { runtimeError } from "../services/integrations/commands";
 import {
@@ -63,7 +67,7 @@ import { RuntimeRecoveryStorage } from "../services/storage/RuntimeRecoveryStora
 import { SessionBindingStorage } from "../services/storage/SessionBindingStorage";
 import { toJsonValue } from "../utils/to-json-value";
 import { coordinatorCakeOperations } from "./AgentOperations";
-import { nativeOnly } from "./IntegrationTools";
+import { nativeOnly, widgetTemplates } from "./IntegrationTools";
 import { runInOperationWith } from "../utils/promise-operation";
 
 /** The chat keeps the queue, so it works the same on every integration. */
@@ -284,6 +288,10 @@ export const PermanentChatsLive = Layer.effect(
       const operations = coordinatorCakeOperations(runtime);
       const bridge: Parameters<typeof operations>[0] = {
         sessionId: address,
+        resolveWidgetTemplate: widgetTemplates(
+          () => folderSkills(runtime.cwd),
+          runtime.compileArtifactBrowser,
+        ),
         resolveModel: (selected, launch) => {
           if (!runtime.resolveModelSelection) throw new Error("Model selection is unavailable");
           return runtime.resolveModelSelection(selected, undefined, launch);

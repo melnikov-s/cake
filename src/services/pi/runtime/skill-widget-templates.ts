@@ -1,9 +1,11 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Result, Schema } from "effect";
-import type {
-  ResolveWidgetTemplate,
-  WidgetTemplate,
+import {
+  withoutTemplate,
+  type LoadWidgetTemplate,
+  type ResolveWidgetTemplate,
+  type WidgetTemplate,
 } from "../../../contracts/widgets/widget-template";
 import { inlineWidgetLanguageSchema } from "../../../contracts/widgets/inline-widget-contract";
 import type { WidgetBrowserOutput } from "../../../contracts/widgets/widget-browser-output";
@@ -15,15 +17,22 @@ const Manifest = Schema.Struct({
 });
 const FsError = Schema.Struct({ code: Schema.String });
 
+interface TemplateSkill {
+  readonly name: string;
+  readonly baseDir: string;
+}
+type CompileTemplate = (
+  language: WidgetTemplate["language"],
+  source: string,
+) => Promise<WidgetBrowserOutput>;
+
 /** Prepare opted-in skill renderers at session startup, not on the document request path.
  * Uses the existing compiler/package environment; never installs dependencies or changes settings.
  * The resulting map is a session resource snapshot, not another artifact or mutable document.
  */
 export async function prepareSkillWidgetTemplates(
-  skills: ReadonlyArray<{ name: string; baseDir: string }>,
-  compile:
-    | ((language: WidgetTemplate["language"], source: string) => Promise<WidgetBrowserOutput>)
-    | undefined,
+  skills: ReadonlyArray<TemplateSkill>,
+  compile: CompileTemplate | undefined,
 ): Promise<ResolveWidgetTemplate> {
   const prepared = await Promise.allSettled(
     skills.map(async (skill) => {
@@ -59,13 +68,35 @@ export async function prepareSkillWidgetTemplates(
     const entry = entries.get(skill);
     if (!entry)
       throw new Error(
-        `Widget template skill ${JSON.stringify(skill)} is not loaded in this session`,
+        `Widget template skill ${JSON.stringify(skill)} is not loaded in this session. ${withoutTemplate}`,
       );
     if (entry.status === "rejected")
       throw new Error(
         `Widget template ${JSON.stringify(skill)} could not be prepared: ${String(entry.reason)}`,
       );
-    if (!entry.value) throw new Error(`Skill ${JSON.stringify(skill)} does not supply widget.json`);
+    if (!entry.value)
+      throw new Error(
+        `Skill ${JSON.stringify(skill)} does not supply widget.json. ${withoutTemplate}`,
+      );
     return entry.value;
+  };
+}
+
+/** Prepares a skill's template when it is first used, so opening a session costs nothing extra. */
+export function loadSkillWidgetTemplates(
+  skills: () => ReadonlyArray<TemplateSkill> | Promise<ReadonlyArray<TemplateSkill>>,
+  compile: CompileTemplate | undefined,
+): LoadWidgetTemplate {
+  const prepared = new Map<string, Promise<WidgetTemplate>>();
+  return (name) => {
+    const existing = prepared.get(name);
+    if (existing) return existing;
+    const template = (async () => {
+      const skill = (await skills()).find((candidate) => candidate.name === name);
+      return (await prepareSkillWidgetTemplates(skill ? [skill] : [], compile))(name);
+    })();
+    prepared.set(name, template);
+    template.catch(() => prepared.delete(name));
+    return template;
   };
 }

@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import { Effect, Option } from "effect";
 import type { CakeIntegration, IntegrationWorkspace } from "../integration-sdk";
 import type { ChatConfiguration } from "../contracts/conversations/session-contract";
@@ -7,6 +6,7 @@ import {
   PreparedAgentHost,
   type AgentHostAccess,
   type AgentHostSession,
+  folderSkills,
   prepareAgentResources,
   projectContext,
   section,
@@ -87,11 +87,13 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
     if (!skillDirectory || remote) return [];
     const local = !isolated && !runtime.globalControl;
     return (
-      await Promise.all([
-        skillIndex(skillDirectory, true),
-        local ? skillIndex(join(runtime.cwd, ".agents", "skills"), false) : [],
-      ])
+      await Promise.all([skillIndex(skillDirectory, true), local ? folderSkills(runtime.cwd) : []])
     ).flat();
+  };
+  // A permanent chat's prompt names no skills, but its agent may use the templates of its folder's.
+  const templateSkills = async () => {
+    if (!runtime.globalControl) return skills();
+    return remote ? [] : folderSkills(runtime.cwd);
   };
   const access: AgentHostAccess = {
     connect: (opened) => {
@@ -122,7 +124,7 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
         lifetime,
         selectionNow: () => current,
         session: () => session,
-        skills,
+        templateSkills,
         execute,
         ...(cards ? { cards } : null),
       });

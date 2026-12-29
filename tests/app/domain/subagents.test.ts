@@ -122,6 +122,7 @@ import { fakePiModels } from "../../helpers/fakes/piModels";
 import { fakeProjectAccess } from "../../helpers/fakes/projectAccess";
 import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveStorage";
 import { fakeTaskInputStorage } from "../../helpers/fakes/taskInputStorage";
+import { unusedTemplate } from "../helpers/unusedTemplate";
 
 const applicationValue: ApplicationStateValue = {
   ...defaultApplicationState(),
@@ -649,6 +650,7 @@ const workerRegistry = (options: CakeSessionRuntimeSetup) => {
       },
       sessionId: () => options.sessionId,
       getAvailableOfType: async () => [],
+      resolveWidgetTemplate: unusedTemplate,
       publishSnapshot: async () => undefined,
     }),
   );
