@@ -14,7 +14,7 @@ import { openedSkillFile } from "../../../src/domain/cake-chats/openedSkillFile"
 
 const now = 1_000;
 const skill = (name: string, items: Items = [], text = `Text of ${name}`) =>
-  withSkill(items, { name, text, by: "user" }, "source");
+  withSkill(items, { name, text, by: "user" }, "source", now);
 const idOf = (items: Items, name: string) => items.find((item) => item.name === name)!.id;
 
 describe("the skills and temporary instructions of a chat", () => {

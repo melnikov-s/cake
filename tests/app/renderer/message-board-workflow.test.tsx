@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { StoreProvider } from "r-state-tree/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Effect, Layer, ManagedRuntime } from "effect";
 import * as boards from "../../../src/domain/artifacts/messageBoards";
@@ -89,12 +90,14 @@ describe("message-board artifact workflow", () => {
         const stopEvents = events.observe(fixture.root);
         fixture.root.artifactLibraryStore.open(activeSessionId);
         const view = render(
-          <ArtifactLibrary
-            store={fixture.root.artifactLibraryStore}
-            referencePreviews={fixture.root.artifactReferencePreviewStore}
-            sessions={fixture.root.sessionCatalogStore}
-            inlineWidgets={fixture.root.inlineWidgetStore}
-          />,
+          <StoreProvider store={fixture.root}>
+            <ArtifactLibrary
+              store={fixture.root.artifactLibraryStore}
+              referencePreviews={fixture.root.artifactReferencePreviewStore}
+              sessions={fixture.root.sessionCatalogStore}
+              inlineWidgets={fixture.root.inlineWidgetStore}
+            />
+          </StoreProvider>,
         );
         try {
           const user = userEvent.setup();

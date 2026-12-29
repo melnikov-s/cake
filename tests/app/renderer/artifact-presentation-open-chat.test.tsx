@@ -32,6 +32,7 @@ it("opens the fullscreen artifact's chat on the Chat tab even after To-dos was t
         <ArtifactPresentationSurface
           record={record}
           sessionId={CAKE_CHAT_SESSION_ID}
+          openedFrom={CAKE_CHAT_SESSION_ID}
           onClose={() => undefined}
         >
           <p>Artifact body</p>

@@ -522,12 +522,13 @@ describe("artifact states in their own files", () => {
       ]) {
         yield* damage;
         const before = yield* Effect.result(fs.readFileString(file));
-        for (const attempt of [
+        const attempts: Effect.Effect<unknown, { _tag: string; message: string }>[] = [
           storage.readState(id("drawing")),
           save(storage, "drawing", 106, "new"),
           save(storage, "drawing", 0, "new"),
           publish(storage, 2, { version: 0, value: "new" }),
-        ]) {
+        ];
+        for (const attempt of attempts) {
           const error = yield* Effect.flip(attempt);
           assert.equal(error._tag, "ArtifactStorageError");
           assert.match(error.message, /saved state of artifact "drawing" is missing or damaged/);

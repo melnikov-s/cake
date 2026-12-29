@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { StoreProvider } from "r-state-tree/react";
 import { Effect, Layer, ManagedRuntime } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 import * as boards from "../../../src/domain/artifacts/messageBoards";
@@ -96,12 +97,14 @@ async function setup(
   });
   const stopEvents = events.observe(fixture.root);
   const view = render(
-    <ArtifactLibrary
-      store={fixture.root.artifactLibraryStore}
-      referencePreviews={fixture.root.artifactReferencePreviewStore}
-      sessions={fixture.root.sessionCatalogStore}
-      inlineWidgets={fixture.root.inlineWidgetStore}
-    />,
+    <StoreProvider store={fixture.root}>
+      <ArtifactLibrary
+        store={fixture.root.artifactLibraryStore}
+        referencePreviews={fixture.root.artifactReferencePreviewStore}
+        sessions={fixture.root.sessionCatalogStore}
+        inlineWidgets={fixture.root.inlineWidgetStore}
+      />
+    </StoreProvider>,
   );
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: /First board/ }));

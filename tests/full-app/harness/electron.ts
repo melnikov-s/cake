@@ -70,10 +70,13 @@ class WebContents extends EventEmitter {
     detached: false,
     osProcessId: process.pid,
     framesInSubtree: [] as never[],
+    /** Cake only asks whether the window still responds. */
+    executeJavaScript: async (_code: string) => undefined,
   };
   destroyed = false;
   isDestroyed = () => this.destroyed;
   isCrashed = () => false;
+  isDevToolsOpened = () => false;
   getURL = () => this.mainFrame.url;
   getOSProcessId = () => process.pid;
   setWindowOpenHandler() {}

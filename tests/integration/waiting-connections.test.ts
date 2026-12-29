@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { connect, type Socket } from "node:net";
@@ -21,6 +22,12 @@ const session = "signed-in-browser";
 const cookie = `__Host-cake-session=${session}`;
 /** More than socket buffers hold, so the sender depends on the reader. */
 const largeAsset = randomBytes(24 * 1024 * 1024);
+
+/**
+ * macOS queues 128 connections that a server has not accepted yet and resets the rest, before
+ * Cake sees them. So no more than this many arrive at once. All of them stay open.
+ */
+const ARRIVING = 50;
 
 const setup = Effect.fn("WaitingConnectionsTest.setup")(function* () {
   const directory = yield* Effect.acquireRelease(
@@ -67,6 +74,14 @@ const setup = Effect.fn("WaitingConnectionsTest.setup")(function* () {
   ).pipe(Effect.provideContext(backend.context));
   assert.equal(listener.address._tag, "InetAddressV4");
   const { port } = listener.address;
+  let accepted = 0;
+  const onAccepted = (message: unknown) => {
+    if ((message as { socket: Socket }).socket.localPort === port) accepted += 1;
+  };
+  yield* Effect.acquireRelease(
+    Effect.sync(() => subscribe("net.server.socket", onAccepted)),
+    () => Effect.sync(() => unsubscribe("net.server.socket", onAccepted)),
+  );
   const sockets = new Set<Socket>();
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
@@ -78,9 +93,14 @@ const setup = Effect.fn("WaitingConnectionsTest.setup")(function* () {
     /** A stranger's connection. `closed` is how long the listener kept it, in milliseconds. */
     stranger: (text: string) => {
       const opened = Date.now();
-      const socket = connect(port, "127.0.0.1", () => socket.write(text));
+      const connected = Promise.withResolvers<void>();
+      const socket = connect(port, "127.0.0.1", () => {
+        socket.write(text);
+        connected.resolve();
+      });
       sockets.add(socket);
-      socket.on("error", () => {});
+      // Reset by the limit later on. Before that, it must have reached the listener.
+      socket.on("error", connected.reject);
       socket.resume();
       const closed = new Promise<number>((resolve) =>
         socket.once("close", () => {
@@ -88,13 +108,37 @@ const setup = Effect.fn("WaitingConnectionsTest.setup")(function* () {
           resolve(Date.now() - opened);
         }),
       );
-      return { socket, closed };
+      return { socket, closed, connected: connected.promise };
     },
     open: () => sockets.size,
-    get: (path: string, headers: Record<string, string> = {}) =>
+    connectAll: async <T>(count: number, connectOne: () => Promise<T>) => {
+      const connected: T[] = [];
+      while (connected.length < count) {
+        const size = Math.min(ARRIVING, count - connected.length);
+        const expected = accepted + size;
+        connected.push(...(await Promise.all(Array.from({ length: size }, connectOne))));
+        await expect.poll(() => accepted, { interval: 1 }).toBeGreaterThanOrEqual(expected);
+      }
+      return connected;
+    },
+    connect: () =>
+      new Promise<Socket>((resolve, reject) => {
+        const socket = connect(port, "127.0.0.1", () => resolve(socket));
+        sockets.add(socket);
+        socket.once("error", reject);
+        socket.once("close", () => sockets.delete(socket));
+      }),
+    get: (path: string, headers: Record<string, string> = {}, socket?: Socket) =>
       new Promise<number>((resolve, reject) => {
         httpRequest(
-          { hostname: "127.0.0.1", port, path, agent: false, headers: { Host: host, ...headers } },
+          {
+            hostname: "127.0.0.1",
+            port,
+            path,
+            headers: { Host: host, ...headers },
+            // Node ignores createConnection when an agent is set, also with `false`.
+            ...(socket ? { createConnection: () => socket } : { agent: false }),
+          },
           (response) => {
             response.resume();
             response.once("end", () => resolve(response.statusCode ?? 0));
@@ -118,15 +162,18 @@ it.live("strangers holding connections open can't fill the listener or keep the 
   Effect.gen(function* () {
     const f = yield* setup();
     const signedIn = yield* f.socket();
-    for (let index = 0; index < 2 * MAX_WAITING; index++) f.stranger("GET / HTTP/1.1\r\n");
+    yield* Effect.promise(() =>
+      f.connectAll(2 * MAX_WAITING, () => f.stranger("GET / HTTP/1.1\r\n").connected),
+    );
     yield* Effect.promise(() =>
       expect.poll(() => f.open(), { timeout: 5_000 }).toBeLessThanOrEqual(MAX_WAITING),
     );
     yield* ping(signedIn);
     expect(yield* Effect.promise(() => f.get("/auth/login"))).toBe(200);
     // A page opens many connections at once: HTTP/2 allows a browser 250 requests.
+    const page = yield* Effect.promise(() => f.connectAll(250, f.connect));
     const replies = yield* Effect.promise(() =>
-      Promise.all(Array.from({ length: 250 }, () => f.get("/", { Cookie: cookie }))),
+      Promise.all(page.map((socket) => f.get("/", { Cookie: cookie }, socket))),
     );
     expect(new Set(replies)).toEqual(new Set([200]));
     yield* ping(yield* f.socket());

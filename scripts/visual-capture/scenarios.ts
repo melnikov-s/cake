@@ -592,8 +592,8 @@ const toastNotificationsScenario: VisualCaptureScenario = {
       notice: { type: "auth_url", url: "https://example.com/auth" },
     });
     await emitRendererEvent(application, {
-      type: "session-open-requested",
-      sessionId: "visual-missing-session",
+      type: "cake-link-open-requested",
+      link: "cake://session/visual-missing-session",
     });
     const stack = page.locator('[aria-live="polite"]').filter({
       has: page.getByText("Provider authentication", { exact: true }),
@@ -9561,8 +9561,8 @@ export default function Dashboard() {
         .first()
         .waitFor();
       await emitRendererEvent(application, {
-        type: "session-open-requested",
-        sessionId: "visual-widget-attachments",
+        type: "cake-link-open-requested",
+        link: "cake://session/visual-widget-attachments",
       });
     }
     await expect(page.locator("[data-widget-attachment] iframe")).toHaveCount(4);
@@ -9907,8 +9907,8 @@ document.getElementById("stop").onclick = () => speech.stop();
         .first()
         .waitFor();
       await emitRendererEvent(application, {
-        type: "session-open-requested",
-        sessionId: "visual-widget-speech",
+        type: "cake-link-open-requested",
+        link: "cake://session/visual-widget-speech",
       });
     }
     await expect(

@@ -104,6 +104,9 @@ function setup(initial: WidgetAttachment[] = []) {
   };
 }
 
+/** Has no name, unlike the loading indicator of the widget that is shown beside the menu. */
+const placementStatus = { name: "" };
+
 it("offers all five destinations in the side-panel header and reuses the instance and placement ID", async () => {
   using f = setup();
   const user = userEvent.setup();
@@ -262,7 +265,7 @@ it("shows pending and failure feedback, blocks duplicate requests and allows ret
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Attach Fixture widget to" }));
   await user.click(screen.getByRole("menuitem", { name: "Top" }));
-  expect(screen.getByRole("status").textContent).toBe("Attaching…");
+  expect(screen.getByRole("status", placementStatus).textContent).toBe("Attaching…");
   expect(screen.getByRole("menuitem", { name: "Workspace tab" }).hasAttribute("disabled")).toBe(
     true,
   );
@@ -316,14 +319,14 @@ it.each(["left", "tab"] as const)(
       }),
     );
     await user.click(screen.getByRole("button", { name: "Attach Fixture widget to" }));
-    expect(screen.getByRole("status").textContent).toBe("Attached to Left.");
+    expect(screen.getByRole("status", placementStatus).textContent).toBe("Attached to Left.");
     await user.click(screen.getByRole("menuitem", { name: "Workspace tab" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Widget scope conflict");
     expect(f.attach).not.toHaveBeenCalled();
     expect(f.hide).not.toHaveBeenCalled();
     expect(f.stateReplace).not.toHaveBeenCalled();
     expect(f.fixture.root.widgetAttachmentStore.attachments).toEqual(initial);
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("status", placementStatus)).toBeNull();
     expect(
       f.fixture.root.widgetAttachmentStore.placementRequests.get(widget.revision.lineageId),
     ).toEqual({ pending: false, error: expect.stringContaining("Nothing was changed") });
@@ -358,7 +361,7 @@ it.each(["project-chats", "project-sessions"] as const)(
     expect(f.hide).not.toHaveBeenCalled();
     expect(f.stateReplace).not.toHaveBeenCalled();
     expect(f.fixture.root.widgetAttachmentStore.attachments).toEqual(initial);
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("status", placementStatus)).toBeNull();
   },
 );
 
@@ -385,7 +388,9 @@ it.each(["session", "global"] as const)(
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Attach Fixture widget to" }));
     await user.click(screen.getByRole("menuitem", { name: "Left" }));
-    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Attached to Left."));
+    await waitFor(() =>
+      expect(screen.getByRole("status", placementStatus).textContent).toBe("Attached to Left."),
+    );
     expect(f.attach).toHaveBeenCalledTimes(1);
     expect(f.attach.mock.calls[0]?.[0]).toMatchObject({
       id: compatible.id,
@@ -425,7 +430,9 @@ it("moves only the compatible exact-session placement to Workspace among mixed s
   await user.click(screen.getByRole("button", { name: "Attach Fixture widget to" }));
   await user.click(screen.getByRole("menuitem", { name: "Workspace tab" }));
   await waitFor(() =>
-    expect(screen.getByRole("status").textContent).toBe("Attached to Workspace tab."),
+    expect(screen.getByRole("status", placementStatus).textContent).toBe(
+      "Attached to Workspace tab.",
+    ),
   );
   expect(f.attach.mock.calls[0]?.[0]).toMatchObject({
     id: compatible.id,
@@ -474,7 +481,9 @@ it("reuses an applicable category without globalizing it or reusing another sess
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Attach Fixture widget to" }));
   await user.click(screen.getByRole("menuitem", { name: "Top" }));
-  await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Attached to Top."));
+  await waitFor(() =>
+    expect(screen.getByRole("status", placementStatus).textContent).toBe("Attached to Top."),
+  );
   expect(f.attach.mock.calls[0]?.[0]).toMatchObject({
     id: compatible.id,
     lineageId: compatible.lineageId,

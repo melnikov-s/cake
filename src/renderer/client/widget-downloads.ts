@@ -4,7 +4,7 @@ import { silenceLimit } from "../lib/silence-limit";
 const STALLED_AFTER_SECONDS = 15;
 
 /** The widget's files did not arrive. Its code is not at fault. */
-export class WidgetDownloadError extends Error {
+class WidgetDownloadError extends Error {
   override readonly name = "WidgetDownloadError";
   constructor(
     readonly code: "Stalled" | "Refused" | "Interrupted",

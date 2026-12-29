@@ -63,6 +63,7 @@ async function fixture() {
     startup: Promise.resolve(),
     stopped: stopped.promise,
     secretDirectory: join(root, "secret"),
+    tracked: { used: () => {}, stopping: () => {} },
     closed: false,
     exitHandler: () => undefined,
   };

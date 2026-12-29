@@ -25,6 +25,9 @@ import * as backendSettings from "../../../src/domain/application/agentSettings"
 import { piModelRegistry } from "../../helpers/fakes/piModels";
 import { PiModels } from "../../../src/services/pi/PiModels";
 import { DiskWrites } from "../../../src/services/diagnostics/DiskWrites";
+import { AbandonedHelpers } from "../../../src/services/diagnostics/AbandonedHelpers";
+import { Freezes } from "../../../src/services/diagnostics/Freezes";
+import { NetworkUse } from "../../../src/services/diagnostics/NetworkUse";
 import { ProcessUse } from "../../../src/services/diagnostics/ProcessUse";
 import { ResourceIncidents } from "../../../src/services/diagnostics/ResourceIncidents";
 import { WidgetPackages } from "../../../src/services/widgets/WidgetPackages";
@@ -332,6 +335,9 @@ async function fixture(
             Effect.provide(
               Layer.mergeAll(
                 Layer.mock(DiskWrites, {}),
+                Layer.mock(AbandonedHelpers, {}),
+                Layer.mock(Freezes, {}),
+                Layer.mock(NetworkUse, {}),
                 Layer.mock(ProcessUse, {}),
                 Layer.mock(ResourceIncidents, {}),
               ),

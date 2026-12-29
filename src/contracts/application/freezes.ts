@@ -20,7 +20,6 @@ export const Freeze = Schema.Struct({
 export interface Freeze extends Schema.Schema.Type<typeof Freeze> {}
 
 const FreezePeriod = Schema.Struct({ count: Amount, longestSeconds: Amount });
-export interface FreezePeriod extends Schema.Schema.Type<typeof FreezePeriod> {}
 
 export const FreezeReading = Schema.Struct({
   /** False when the main process cannot be watched, for example without worker threads. */
