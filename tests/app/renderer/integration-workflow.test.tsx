@@ -90,7 +90,7 @@ async function defaultDraft(client: Parameters<typeof createRendererStoreFixture
   conversation.chatStore.setDraft("hello");
   const view = render(
     <StoreProvider store={root}>
-      <ProjectConversationSurface browserMode={false} />
+      <ProjectConversationSurface />
     </StoreProvider>,
   );
   await waitFor(() => expect(root.modelCatalogStore.integrations.loaded).toBe(true));
@@ -294,7 +294,7 @@ describe("Integration settings and project sessions", () => {
     using _view = unmountOnDispose(
       render(
         <StoreProvider store={root}>
-          <ProjectConversationSurface browserMode={false} />
+          <ProjectConversationSurface />
         </StoreProvider>,
       ),
     );
@@ -544,7 +544,7 @@ describe("Integration settings and project sessions", () => {
     using _view = unmountOnDispose(
       render(
         <StoreProvider store={root}>
-          <ProjectConversationSurface browserMode={false} />
+          <ProjectConversationSurface />
         </StoreProvider>,
       ),
     );

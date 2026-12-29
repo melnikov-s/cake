@@ -205,12 +205,18 @@ export function createSessionHeaderTitleScenario(
             const header = document.querySelector('[data-slot="workspace-native-header"]')!;
             const rect = (element: Element) => element.getBoundingClientRect();
             const modes = rect(header.querySelector('[data-slot="workspace-mode"]')!);
-            const actions = rect(header.querySelector('[data-slot="workspace-actions"]')!);
+            const toggle = rect(document.querySelector('[data-slot="shell-workspace-toggle"]')!);
+            const actions = rect(
+              nav
+                .closest('[data-slot="chat-header"]')!
+                .querySelector('[data-slot="chat-actions"]')!,
+            );
             const drag = rect(document.querySelector('[data-slot="window-controls-drag-region"]')!);
             const title = rect(nav);
             return Math.min(
               modes.left - drag.right,
-              actions.left - modes.right,
+              toggle.left - modes.right,
+              actions.left - title.right,
               title.top - rect(header).bottom,
             );
           }),

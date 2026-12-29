@@ -139,10 +139,17 @@ breadcrumbs show the conversation's full ownership path and a direct route home.
 The shared [app shell](src/renderer/components/app-shell-layout.tsx) owns the macOS
 arrangement: traffic-light-safe titlebar drag regions, project rail, central work
 surface, and resizable Workspace accessory. Center the mode switcher on the window,
-moving it over only when a side needs the room; the title bar holds no title. Each
+moving it over only when a side needs the room. The title bar holds only what is for the
+whole window: no title and no button of one chat. Each
 desktop chat has one compact header row at the top of its reading column. It starts
 with the project icon and name, which open Project Chat, then the session title and
-any other steps of its ownership path. In Project Chat the pinned topic or to-do
+any other steps of its ownership path. A session has Back before the path. The row ends
+with the chat's own buttons, in this order: Review changes, Artifacts, Terminal and Side
+chats. Permanent chats have no Artifacts button, because they collect too many; the
+library in the left rail has them all. In a narrow chat the title shortens first, then the
+row extends into the empty gutter, then the buttons drop their counts. No button
+disappears, except Terminal on a phone. A setting for all chats goes in Settings, not in
+this row. In Project Chat the pinned topic or to-do
 heading joins that row after the project, keeping its checkbox and actions. It moves
 there in one short step before it would reach the project name, so it rests either below
 the row or in line with the name; without a heading the project stands alone, and while
@@ -150,8 +157,8 @@ the chat shows one to-do its bar names the project instead. The row stays while
 the transcript scrolls or loads. Headings and titles keep to one line and truncate, shortening the project name before a session
 title, with the full text in the tooltip. This is the only place the title appears:
 tool companions and the composer do not repeat it. While Code or
-Browser hides the chat, the tool pane's header shows the path; when a side chat or
-artifact replaces a narrow chat, the path stays above it. Center the Workspace strip within
+Browser hides the chat, the tool pane's header shows the path and the chat's buttons; when
+a side chat or artifact replaces a narrow chat, they stay above it. Center the Workspace strip within
 the right pane. The shared
 [workspace chat layout](src/renderer/components/workspace-chat-layout.tsx) can keep
 the same focused conversation beside its tool surface; it is not an arbitrary
@@ -242,7 +249,7 @@ breakpoints for phones.
   sizes equal to the tokens. A list that is still loading never says it is empty.
 - The page never scrolls sideways. Wide tables scroll inside themselves.
 - The composer and Send stay above the keyboard. When little height is left, the
-  conversation title moves into the title bar.
+  conversation title and its buttons move into the title bar.
 - Opened from the Home Screen, surfaces and scrolling content reach the screen's edges.
   Only controls and the last line of a list stay clear of the home indicator and cutout,
   with `pb-safe-*`, `safe-x` and the `--safe-*` variables in

@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
@@ -94,9 +94,11 @@ describe("Shared Chat surface workflows", () => {
         changedFile,
       ],
     });
-    await fixture.user.click(screen.getByRole("button", { name: "Conversation options" }));
-    await fixture.user.click(screen.getByRole("button", { name: "Diff view mode" }));
-    await fixture.user.click(screen.getByRole("button", { name: "Compact work logs" }));
+    const appearance = fixture.root.settingsStore.appearance;
+    act(() => {
+      appearance.setWorkLogViewMode("diff");
+      appearance.setWorkLogsExpansion("expanded");
+    });
     const groups = ["Reasoning", "Work log"].map((title) => {
       const details = screen.getByText(title, { exact: true }).closest("details");
       if (!details) throw new Error("Missing work log disclosure");
@@ -104,15 +106,13 @@ describe("Shared Chat surface workflows", () => {
     });
     expect(groups.map((group) => group.open)).toEqual([false, true]);
     expect(screen.getByRole("region", { name: "File changes to src/one.ts" })).toBeDefined();
-    await fixture.user.keyboard("{Escape}");
     const summary = groups[0]!.querySelector("summary");
     if (!summary) throw new Error("Missing reasoning work log summary");
     await fixture.user.click(summary);
     expect(groups.map((group) => group.open)).toEqual([true, true]);
-    await fixture.user.click(screen.getByRole("button", { name: "Conversation options" }));
-    await fixture.user.click(screen.getByRole("button", { name: "Collapsed work logs" }));
+    act(() => appearance.setWorkLogsExpansion("collapsed"));
     expect(groups.map((group) => group.open)).toEqual([false, false]);
-    await fixture.user.click(screen.getByRole("button", { name: "Compact work logs" }));
+    act(() => appearance.setWorkLogsExpansion("expanded"));
     expect(groups.map((group) => group.open)).toEqual([false, true]);
   });
 

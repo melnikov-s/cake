@@ -2,7 +2,7 @@ import { useContext, type ReactNode } from "react";
 import { observer } from "r-state-tree/react";
 import { LoadingState } from "@/components/ui/loading-state";
 import { SessionChatHomeButton } from "./session-chat-home-button";
-import { WorkspaceActions, WorkspaceChromeContext, WorkspaceHeader } from "./ui/workspace-header";
+import { ChatActionsContext, WorkspaceChromeContext, WorkspaceHeader } from "./ui/workspace-header";
 import { cn } from "@/lib/utils";
 import { ConversationErrorBoundary } from "./conversation-error-boundary";
 import { ConversationViewError } from "./conversation-view-error";
@@ -86,7 +86,7 @@ const FocusedConversationView = observer(function FocusedConversationView<
       onKeyDownCapture={() => onInteract?.(sessionId, true)}
       onPointerDownCapture={() => onInteract?.(sessionId, false)}
     >
-      {showPaneHeader ? (
+      {showPaneHeader && (
         <WorkspaceHeader
           compact={compactHeader}
           titleLeading={compactHeader ? titleLeading?.(sessionId) : <SessionChatHomeButton />}
@@ -102,20 +102,17 @@ const FocusedConversationView = observer(function FocusedConversationView<
         >
           {actions}
         </WorkspaceHeader>
-      ) : (
-        <WorkspaceActions>
-          <SessionChatHomeButton />
-          {actions}
-        </WorkspaceActions>
       )}
       <div className="h-full min-h-0 min-w-0 overflow-hidden">
         {session ? (
-          <FocusedConversationPane
-            key={sessionId}
-            session={session}
-            chatProps={chatProps}
-            wrapPane={wrapPane}
-          />
+          <ChatActionsContext value={showPaneHeader ? undefined : actions}>
+            <FocusedConversationPane
+              key={sessionId}
+              session={session}
+              chatProps={chatProps}
+              wrapPane={wrapPane}
+            />
+          </ChatActionsContext>
         ) : (
           <LoadingState label={loadingLabel} />
         )}

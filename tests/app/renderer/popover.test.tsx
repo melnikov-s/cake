@@ -155,7 +155,7 @@ describe("Cake Popover", () => {
     );
     act(() =>
       root.render(
-        <PopoverBoundaryContext.Provider value={{ current: pane }}>
+        <PopoverBoundaryContext.Provider value={{ pane: { current: pane } }}>
           <Popover defaultOpen>
             <PopoverTrigger>Side chats</PopoverTrigger>
             <PopoverContent boundary="nearest-ancestor" align="end" aria-label="Picker">
@@ -177,11 +177,34 @@ describe("Cake Popover", () => {
     expect(popup.style.left).toBe("588px");
   });
 
+  it("reports how far it covers the native view only while it has no pane to stay in", () => {
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(200);
+    const onCoverNativeView = vi.fn<(bottom: number) => void>();
+    const view = (pane: HTMLElement | null, open: boolean) => (
+      <PopoverBoundaryContext.Provider value={{ pane: { current: pane }, onCoverNativeView }}>
+        <Popover open={open} onOpenChange={() => {}}>
+          <PopoverTrigger>Side chats</PopoverTrigger>
+          <PopoverContent boundary="nearest-ancestor" aria-label="Picker">
+            <button>Entry</button>
+          </PopoverContent>
+        </Popover>
+      </PopoverBoundaryContext.Provider>
+    );
+    act(() => root.render(view(null, false)));
+    expect(onCoverNativeView.mock.lastCall).toEqual([0]);
+    act(() => root.render(view(null, true)));
+    expect(onCoverNativeView.mock.lastCall![0]).toBeGreaterThanOrEqual(200);
+    act(() => root.render(view(null, false)));
+    expect(onCoverNativeView.mock.lastCall).toEqual([0]);
+    act(() => root.render(view(document.createElement("aside"), true)));
+    expect(onCoverNativeView.mock.lastCall).toEqual([0]);
+  });
+
   it("leaves viewport popovers unconstrained even when a pane is supplied", () => {
     const pane = document.createElement("aside");
     act(() =>
       root.render(
-        <PopoverBoundaryContext.Provider value={{ current: pane }}>
+        <PopoverBoundaryContext.Provider value={{ pane: { current: pane } }}>
           <Popover defaultOpen>
             <PopoverTrigger>Details</PopoverTrigger>
             <PopoverContent aria-label="Unbounded">Details</PopoverContent>

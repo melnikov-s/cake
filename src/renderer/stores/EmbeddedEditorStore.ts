@@ -7,7 +7,7 @@ import type { Attachment } from "../../contracts/conversations/session-contract"
 import type { EmbeddedEditorStateSnapshot, EmbeddedEditorStatus } from "../client/Client";
 import { ClientContext } from "./context/ClientContext";
 import { ProjectRailInsetContext } from "./context/ProjectRailInsetContext";
-import { TerminalTopInsetContext } from "./context/TerminalTopInsetContext";
+import { NativeViewTopInsetContext } from "./context/NativeViewTopInsetContext";
 import type { StoreEvent } from "../events/StoreEvent";
 import { describeError } from "../lib/error-details";
 import type { ProjectSessionPresentationMode } from "./ProjectSessionStore";
@@ -115,7 +115,7 @@ export class EmbeddedEditorStore extends Store<EmbeddedEditorStoreProps> {
     // below the floating terminal instead, retaining the workspace and lease.
     const coveredHeight = Math.min(
       rect.height,
-      Math.max(0, TerminalTopInsetContext.consume(this) - rect.y),
+      Math.max(0, NativeViewTopInsetContext.consume(this) - rect.y),
     );
     const height = rect.height - coveredHeight;
     const coveredWidth = Math.min(

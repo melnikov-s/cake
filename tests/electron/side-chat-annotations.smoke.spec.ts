@@ -263,11 +263,9 @@ for (const parent of ["Cake Chat", "Project Chat"] as const) {
         await page
           .getByRole("button", { name: "Open Project Chat for Project", exact: true })
           .click();
+      await page.getByRole("button", { name: "Side chats, 1 open", exact: true }).click();
       await page
-        .getByRole("button", { name: "Conversation options (1 side chat)", exact: true })
-        .click();
-      await page
-        .getByRole("dialog", { name: "Conversation options" })
+        .getByRole("dialog", { name: "Open side chats" })
         .getByRole("region", { name: "Side chats" })
         .getByRole("button")
         .filter({ hasText: "migration" })

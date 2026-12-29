@@ -33,10 +33,11 @@ following latest unless the effective session/family link is pinned. It is expan
 by default, with a Collapse/Expand control and no separate
 `Open artifact` action. All artifact kinds use their existing `ArtifactHost` renderer.
 Creating or updating an artifact refreshes the catalog without opening a browsing
-surface. Cake Chat and Project Session headers use the same `ArtifactCatalogMenu`
-popover. Both headers show their linked-artifact count and effective session/family
-list. Selecting a list item or opening a prose artifact link opens only that artifact
-in the conversation’s shared resizable accessory pane, replacing to-dos or side chat
+surface. A Project Session's header has the `ArtifactCatalogMenu` popover with its
+linked-artifact count and effective session/family list. Cake Chat and Project Chats
+have no such button, because permanent chats collect too many artifacts; the library in
+the left rail lists them. Selecting a list item or opening a prose artifact link opens
+only that artifact in the conversation’s shared resizable accessory pane, replacing to-dos or side chat
 without opening the library. Pinned/exact references retain their revision; stable
 references follow latest. The pane header’s fullscreen action expands the same live
 content, preserving scroll and iframe/editor state; exiting fullscreen returns it to

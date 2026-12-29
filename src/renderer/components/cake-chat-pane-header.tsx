@@ -4,11 +4,9 @@ import { CloseIcon, CameraIcon } from "@/components/ui/icons";
 import { RootStore } from "../stores/RootStore";
 import type { CakeChatSessionStore } from "../stores/CakeChatSessionStore";
 import { SessionToolsGroup } from "./session-tools-group";
-import { SessionArtifactMenu } from "./session-artifact-menu";
 import { SideChatsMenu } from "./side-chats-menu";
-import { SessionMoreMenu } from "./session-more-menu";
 import { ConversationActivity } from "./conversation-activity";
-import { WorkspaceModeControls } from "./workspace-mode-controls";
+import { TerminalButton } from "./terminal-button";
 
 export interface CakeChatOverlayChrome {
   /** Puts the drop-down overlay away. */
@@ -26,8 +24,6 @@ export const CakeChatPaneHeader = observer(function CakeChatPaneHeader({
   overlay?: CakeChatOverlayChrome;
 }) {
   const root = useStore(RootStore);
-  const cakeChatCollection = root.cakeChatCollectionStore;
-  const terminal = root.terminalStore;
   const queueShown = root.mergeQueueStore.shownProject !== undefined;
   return (
     <>
@@ -54,25 +50,8 @@ export const CakeChatPaneHeader = observer(function CakeChatPaneHeader({
         </>
       ) : (
         <SessionToolsGroup>
-          {!queueShown && <SessionArtifactMenu session={paneSession} />}
-          <WorkspaceModeControls
-            mode={queueShown ? undefined : "normal"}
-            terminalAvailable={terminal.available}
-            terminalOpen={paneSession.sessionId === cakeChatCollection.sessionId && terminal.open}
-            ideAvailable={cakeChatCollection.summaries.some(
-              (chat) => chat.sessionId === paneSession.sessionId && chat.projectPath,
-            )}
-            onBackToAgent={() => void root.projectWorkbenchStore.presentationStore.backToAgent()}
-            onOpenBrowser={() => void root.projectWorkbenchStore.presentationStore.openBrowser()}
-            onOpenIde={() => void root.projectWorkbenchStore.presentationStore.openIde()}
-            onToggleTerminal={() => void terminal.toggle()}
-          />
-          {!queueShown && (
-            <SessionMoreMenu
-              session={paneSession}
-              chatStore={paneSession.conversationSessionStore.chatStore}
-            />
-          )}
+          <TerminalButton />
+          {!queueShown && <SideChatsMenu store={paneSession} countPlacement="inline" />}
         </SessionToolsGroup>
       )}
     </>

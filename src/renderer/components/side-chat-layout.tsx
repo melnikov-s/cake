@@ -1,10 +1,12 @@
 import { useCallback, useContext, useId, type ReactNode } from "react";
 import { ConversationFocusContext } from "../lib/conversation-focus-context";
-import { observer } from "r-state-tree/react";
+import { observer, useOptionalStore } from "r-state-tree/react";
 import { AccessoryPanelLayout } from "@/components/ui/accessory-panel-layout";
 import { SidePanel } from "@/components/ui/side-panel";
 import { PaneTabs } from "@/components/ui/pane-tabs";
 import { Button } from "@/components/ui/button";
+import { RootStore } from "../stores/RootStore";
+import { CakeChatSessionStore } from "../stores/CakeChatSessionStore";
 import type { ChatStore } from "../stores/ChatStore";
 import type { SideChatStore } from "../stores/SideChatStore";
 import { SideChatContext } from "./side-chat-context";
@@ -30,7 +32,11 @@ export const SideChatLayout = observer(function SideChatLayout({
   hideArtifact?: boolean;
 }) {
   const focusConversation = useContext(ConversationFocusContext);
+  const root = useOptionalStore(RootStore);
   const chatTitle = useChatTitle();
+  const owner = root?.workspaceSession;
+  // The to-do bar above this layout already names the chat and has its buttons.
+  const todoBar = owner instanceof CakeChatSessionStore && owner.todos.focusedItems.length > 0;
   const target = hideArtifact && store.target?.artifact ? undefined : store.target;
   const parentChatStore = target?.chatStore ? target.parentChatStore : undefined;
   const registerPrimaryVisibility = useCallback(
@@ -112,7 +118,7 @@ export const SideChatLayout = observer(function SideChatLayout({
     <SideChatContext.Provider value={store}>
       <AccessoryPanelLayout
         dataSlot="side-chat-layout"
-        replacementHeader={hideArtifact ? undefined : chatTitle}
+        replacementHeader={hideArtifact || todoBar ? undefined : chatTitle}
         open={Boolean(target)}
         registerPrimaryVisibility={registerPrimaryVisibility}
         width={target?.changes?.width ?? store.width}

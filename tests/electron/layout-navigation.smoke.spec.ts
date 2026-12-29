@@ -80,35 +80,12 @@ test("narrow navigation overlays labels, keeps overflowing projects reachable an
   await page.mouse.move(500, 220);
   await expect.poll(async () => (await rail.boundingBox())!.width).toBe(54);
   await expectTitlebarAlignment(application, page);
-  const workspaceControlBounds = async () => {
-    const tools = page.getByRole("group", { name: "Workspace tools", exact: true });
-    const titleBarHeight = await tools.evaluate((element) =>
-      Number.parseFloat(
-        getComputedStyle(element.closest('[data-slot="workspace-native-header"]')!).height,
+  const workspaceControlBounds = () =>
+    Promise.all(
+      ["Main", "VS Code", "Browser"].map((name) =>
+        page.getByRole("button", { name, exact: true }).boundingBox(),
       ),
     );
-    return Promise.all(
-      [
-        tools,
-        page.getByRole("button", { name: "Main", exact: true }),
-        page.getByRole("button", { name: "VS Code", exact: true }),
-        page.getByRole("button", { name: "Browser", exact: true }),
-        tools.getByRole("button", { name: "Terminal", exact: true }),
-      ].map(async (control) => {
-        const box = await control.boundingBox();
-        return box && { ...box, y: box.y - titleBarHeight / 2 };
-      }),
-    );
-  };
-  // The options button shows its side-chat count inline, so the tools to its left shift with
-  // the count. Measure them from that button; its own right edge is the fixed anchor.
-  const optionsBounds = async () =>
-    (await page.getByRole("button", { name: /^Conversation options/ }).boundingBox())!;
-  const fromOptions = (
-    box: { x: number; y: number; width: number; height: number } | null | undefined,
-    options: { x: number },
-  ) => ({ ...box!, x: box!.x - options.x });
-  const chatOptions = await optionsBounds();
   const chatControlBounds = await workspaceControlBounds();
   expect(chatControlBounds.every(Boolean)).toBe(true);
   const workspace = page.locator('[data-slot="workspace"]');
@@ -198,13 +175,8 @@ test("narrow navigation overlays labels, keeps overflowing projects reachable an
   await scenario.prepare(page, "browser", application);
   await expectTitlebarAlignment(application, page);
   const browserControlBounds = await workspaceControlBounds();
-  // The outer group and terminal retain their anchors.
-  const browserOptions = await optionsBounds();
-  expect(browserOptions.x + browserOptions.width).toBe(chatOptions.x + chatOptions.width);
-  for (const index of [0, -1])
-    expect(fromOptions(browserControlBounds.at(index), browserOptions)).toEqual(
-      fromOptions(chatControlBounds.at(index), chatOptions),
-    );
+  // No conversation puts its own buttons beside the tabs, so they never move.
+  expect(browserControlBounds).toEqual(chatControlBounds);
   const mainMode = page.getByRole("button", { name: "Main", exact: true });
   await mainMode.click();
   await expect(mainMode).toHaveAttribute("aria-pressed", "true");
@@ -418,7 +390,7 @@ for (const theme of ["light", "dark"] as const) {
     expect(titleContrast.contrast).toBeGreaterThanOrEqual(4.5);
     await expect(page.locator('[data-slot="context-group"]').first()).toBeVisible();
     await mkdir(join(repository, ".visual-captures"), { recursive: true });
-    const header = page.locator('[data-slot="workspace-native-header"]');
+    const header = page.locator('[data-slot="chat-header"]');
     await expect(header.getByRole("navigation", { name: "Session home" })).toBeVisible();
     await header.screenshot({
       path: join(repository, `.visual-captures/session-title-${theme}.png`),
@@ -429,10 +401,17 @@ for (const theme of ["light", "dark"] as const) {
     const button = (await back.boundingBox())!;
     const identityBounds = (await breadcrumb.boundingBox())!;
     await expect(back).toHaveCount(1);
-    // Back stays in the title bar; the path heads the chat below it.
-    expect(identityBounds.y).toBeGreaterThan(button.y + button.height);
-    const transcript = page.locator(".transcript").first();
-    expect((await transcript.boundingBox())!.y).toBeGreaterThan(button.y + button.height);
+    // Back leads the path, on the row below the title bar.
+    expect(identityBounds.x).toBeGreaterThanOrEqual(button.x + button.width);
+    expect(
+      Math.abs(identityBounds.y + identityBounds.height / 2 - (button.y + button.height / 2)),
+    ).toBeLessThanOrEqual(1);
+    const titleBar = page.locator('[data-slot="workspace-native-header"]');
+    const belowTitleBar = async (y: number) => {
+      const bounds = (await titleBar.boundingBox())!;
+      return y >= bounds.y + bounds.height;
+    };
+    expect(await belowTitleBar(button.y)).toBe(true);
     const layoutWithAndWithoutButton = await back.evaluate((element) => {
       const nav = element.closest("nav")!;
       const workspace = document.querySelector('[data-slot="workspace"]')!;
@@ -462,8 +441,8 @@ for (const theme of ["light", "dark"] as const) {
       page.getByRole("tooltip", { name: "Back to Project Chat for Home fixture", exact: true }),
     ).toBeVisible();
     await page.mouse.move(600, 500);
-    // The direct Home action remains in keyboard order alongside the title-bar controls.
-    await header.locator('[data-slot="workspace-actions"] button:enabled').nth(1).focus();
+    // The direct Home action comes just before the path in keyboard order.
+    await projectButton.focus();
     await page.keyboard.press("Shift+Tab");
     await expect(back).toBeFocused();
     expect(await back.evaluate((element) => getComputedStyle(element).outlineStyle)).not.toBe(
@@ -493,9 +472,9 @@ for (const theme of ["light", "dark"] as const) {
     const narrow = (await back.boundingBox())!;
     const workspace = page.locator('[data-slot="workspace"]');
     const narrowWorkspace = await workspace.boundingBox();
-    expect((await transcript.boundingBox())!.y).toBeGreaterThan(narrow.y + narrow.height);
+    expect(await belowTitleBar(narrow.y)).toBe(true);
     const narrowTitle = (await breadcrumb.boundingBox())!;
-    expect(narrowTitle.y).toBeGreaterThan(narrow.y + narrow.height);
+    expect(narrowTitle.x).toBeGreaterThanOrEqual(narrow.x + narrow.width);
     expect(narrow.x + narrow.width).toBeLessThan(480);
     expect(
       await back.evaluate((element) => {
@@ -687,8 +666,9 @@ for (const theme of ["dark", "light"] as const) {
             const modes = header
               .querySelector('[data-slot="workspace-mode"]')!
               .getBoundingClientRect();
-            const actions = header
-              .querySelector('[data-slot="workspace-actions"]')!
+            const actions = button
+              .closest('[data-slot="chat-header"]')!
+              .querySelector('[data-slot="chat-actions"]')!
               .getBoundingClientRect();
             const controls = document
               .querySelector('[data-slot="window-controls-drag-region"]')!
@@ -703,11 +683,11 @@ for (const theme of ["dark", "light"] as const) {
               separated:
                 controls.right <= safeInset.right &&
                 safeInset.right <= modes.left &&
-                modes.right <= actions.left &&
-                actions.right <= shell.left,
+                modes.right <= shell.left,
               modesCentered: Math.abs(modes.left + modes.width / 2 - innerWidth / 2) <= 1,
               belowTitleBar: column.top >= header.getBoundingClientRect().bottom,
-              insideChat: bounds.left >= column.left && bounds.right <= column.right,
+              insideChat: bounds.left >= column.left && actions.right <= column.right,
+              besideActions: bounds.right <= actions.left,
               avatarFits: artwork.left >= bounds.left && artwork.right <= bounds.right,
               hasEllipsis:
                 getComputedStyle(label).textOverflow === "ellipsis" &&
@@ -720,6 +700,7 @@ for (const theme of ["dark", "light"] as const) {
           modesCentered: true,
           belowTitleBar: true,
           insideChat: true,
+          besideActions: true,
           avatarFits: true,
           ...(width === 680 && { hasEllipsis: true }),
         });

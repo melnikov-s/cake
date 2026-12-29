@@ -9,7 +9,7 @@ import { SideChatLayout } from "./side-chat-layout";
 import { NestedChat } from "./nested-chat";
 import { WorkspaceChatLayout } from "./workspace-chat-layout";
 import { useChatTitle } from "./conversation-title";
-import { WorkspaceHeader } from "./ui/workspace-header";
+import { ChatActionsContext, WorkspaceHeader } from "./ui/workspace-header";
 import { Button } from "./ui/button";
 import { IconButton } from "./ui/icon-button";
 import { Input } from "./ui/input";
@@ -41,6 +41,7 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
   projectComposerLeadingAccessory,
   sessionTitle,
   terminalDock,
+  onHeaderMenu,
   transcriptBehavior,
 }: {
   browser: BrowserStore;
@@ -57,9 +58,12 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
   projectComposerLeadingAccessory?: ComponentProps<typeof Chat>["composerLeadingAccessory"];
   sessionTitle: string;
   terminalDock?: ReactNode;
+  onHeaderMenu?(bottom: number): void;
   transcriptBehavior: ChatTranscriptBehavior;
 }) {
   const chatTitle = useChatTitle();
+  // The companion chat's own row names the conversation and has its buttons.
+  const chatHasHeader = Boolean(chatTitle) && chatShown;
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [confirmClose, setConfirmClose] = useState<string>();
   const confirming = confirmClose !== undefined && confirmClose === browser.sessionId;
@@ -247,7 +251,7 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
     <WorkspaceChatLayout
       workspace={workspace}
       workspaceHeader={
-        <WorkspaceHeader title={headerLeading} titleHidden={Boolean(chatTitle) && chatShown}>
+        <WorkspaceHeader title={headerLeading} hidden={chatHasHeader}>
           {headerActions}
         </WorkspaceHeader>
       }
@@ -256,8 +260,9 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
       chatSidebarWidth={browser.chatSidebarWidth}
       onChatSidebarWidthChange={(width) => browser.setChatSidebarWidth(width)}
       terminalDock={terminalDock}
+      onHeaderMenu={onHeaderMenu}
       chatSidebar={
-        <>
+        <ChatActionsContext value={chatHasHeader ? headerActions : undefined}>
           {!chatTitle && (
             <header className="box-content flex h-title-bar shrink-0 select-none items-center justify-between gap-3 border-b border-border/65 bg-sidebar/30 px-4 [-webkit-app-region:drag]">
               <strong className="block min-w-0 flex-1 truncate text-xs font-semibold text-foreground">
@@ -267,7 +272,7 @@ export const BrowserWorkspace = observer(function BrowserWorkspace({
           )}
           {conversationHeader}
           <div className="min-h-0 flex-1">{conversation}</div>
-        </>
+        </ChatActionsContext>
       }
     />
   );

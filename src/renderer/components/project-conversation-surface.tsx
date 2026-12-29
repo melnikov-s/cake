@@ -23,11 +23,7 @@ import { ProjectTodoSelectionBar } from "./project-todo-selection-bar";
 import { chatWidgetsFor } from "../lib/chat-widgets";
 import { cakeChatPropsFor } from "../lib/cake-chat-props";
 
-export const ProjectConversationSurface = observer(function ProjectConversationSurface({
-  browserMode,
-}: {
-  browserMode: boolean;
-}) {
+export const ProjectConversationSurface = observer(function ProjectConversationSurface() {
   const root = useStore(RootStore);
   const chatTitle = useChatTitle();
   const mergeQueueProject = root.mergeQueueStore.shownProject;
@@ -162,7 +158,7 @@ export const ProjectConversationSurface = observer(function ProjectConversationS
         session instanceof CakeChatSessionStore ? (
           <CakeChatPaneHeader session={session} />
         ) : (
-          <ProjectPaneHeader session={session} browserMode={browserMode} />
+          <ProjectPaneHeader session={session} />
         )
       }
       onInteract={(sessionId, passive) =>

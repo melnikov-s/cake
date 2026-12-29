@@ -569,12 +569,12 @@ async function verifyMessageSelection(highlightsOnly: boolean, pillOnly = false)
     await expect(page.getByRole("combobox", { name: "Message", exact: true })).toBeVisible();
 
     const sideChatsButton = page.getByRole("button", {
-      name: "Conversation options (1 side chat)",
+      name: "Side chats, 1 open",
       exact: true,
     });
     await sideChatsButton.click();
     const sideChatsList = page
-      .getByRole("dialog", { name: "Conversation options" })
+      .getByRole("dialog", { name: "Open side chats" })
       .getByRole("region", { name: "Side chats" });
     // Discussion catalogs carry thread metadata; the live sidecar owns its transcript. Untitled
     // side chats are listed as "Side chat" until named asynchronously (0c5a68ab); the saved

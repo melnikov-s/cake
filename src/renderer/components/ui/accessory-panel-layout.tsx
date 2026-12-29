@@ -9,6 +9,7 @@ import {
 import { ResizeHandle } from "@/components/ui/resize-handle";
 import { cn } from "@/lib/utils";
 import { TranscriptVisibilityContext } from "../transcript-visibility-context";
+import { ChatActionsContext } from "./workspace-header";
 
 const SIDE_BY_SIDE_MIN_WIDTH = 860;
 const MIN_PANEL_WIDTH = 320;
@@ -30,7 +31,10 @@ export function AccessoryPanelLayout({
   resizeLabel: string;
   children: ReactNode;
   panel: ReactNode;
-  /** Shown above the panel while it replaces the parent surface and that surface's own header. */
+  /**
+   * Shown above the panel, with the chat's actions, while it replaces the parent surface and that
+   * surface's own header.
+   */
   replacementHeader?: ReactNode;
   onWidthChange(width: number): void;
   registerPrimaryVisibility?(isVisible: () => boolean): () => void;
@@ -49,6 +53,7 @@ export function AccessoryPanelLayout({
     return () => resizeObserver.disconnect();
   }, []);
 
+  const chatActions = useContext(ChatActionsContext);
   const ancestorVisible = useContext(TranscriptVisibilityContext);
   const sideBySide = open && availableWidth >= SIDE_BY_SIDE_MIN_WIDTH;
   useLayoutEffect(
@@ -94,7 +99,9 @@ export function AccessoryPanelLayout({
         }
       >
         <TranscriptVisibilityContext value={ancestorVisible && (!open || sideBySide)}>
-          {children}
+          <ChatActionsContext value={open && !sideBySide ? undefined : chatActions}>
+            {children}
+          </ChatActionsContext>
         </TranscriptVisibilityContext>
       </div>
       {open && sideBySide && (
@@ -121,8 +128,16 @@ export function AccessoryPanelLayout({
           {/* One wrapper in both presentations, so a resize never remounts the panel. */}
           <div className="flex h-full min-h-0 min-w-0 flex-col">
             {replacementHeader && !sideBySide && (
-              <div className="flex h-[calc(2.25rem+1px)] shrink-0 items-center border-b border-hairline bg-background px-3">
-                {replacementHeader}
+              <div className="flex h-[calc(2.25rem+1px)] shrink-0 items-center gap-2 border-b border-hairline bg-background px-3">
+                <div className="min-w-0 flex-1">{replacementHeader}</div>
+                {chatActions && (
+                  <div
+                    data-slot="chat-actions"
+                    className="flex shrink-0 items-center gap-0.5 [app-region:no-drag]"
+                  >
+                    {chatActions}
+                  </div>
+                )}
               </div>
             )}
             <div className="min-h-0 min-w-0 flex-1">{panel}</div>

@@ -60,13 +60,9 @@ export const App = observer(function App({ browserMode = false }: { browserMode?
       >
         {mode && session ? (
           cakeChat ? (
-            <CakeChatWorkspaceSurface session={cakeChat} mode={mode} browserMode={browserMode} />
+            <CakeChatWorkspaceSurface session={cakeChat} mode={mode} />
           ) : (
-            <ProjectWorkspaceSurface
-              session={workbench.activeSession!}
-              mode={mode}
-              browserMode={browserMode}
-            />
+            <ProjectWorkspaceSurface session={workbench.activeSession!} mode={mode} />
           )
         ) : (
           <AppSurface browserMode={browserMode} />

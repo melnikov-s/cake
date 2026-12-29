@@ -307,12 +307,10 @@ async function verifySideChat(
       sendText(responses[1]!, "The parent is still working.");
       await expect(page.getByText("The parent is still working.")).toBeVisible();
       await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
-      await page
-        .getByRole("button", { name: "Conversation options (1 side chat)", exact: true })
-        .click();
+      await page.getByRole("button", { name: "Side chats, 1 open", exact: true }).click();
       // Reopen the existing chat by title from the consolidated options popover.
       await page
-        .getByRole("dialog", { name: "Conversation options" })
+        .getByRole("dialog", { name: "Open side chats" })
         .getByRole("button", { name: "Side chat", exact: true })
         .click();
       await expect(sideChatInput).toBeVisible();

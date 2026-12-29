@@ -5,7 +5,7 @@ import { IconSizeProvider } from "./ui/icon-size";
 import { IconButton } from "./ui/icon-button";
 import { SelectionBar } from "./ui/selection-bar";
 import { cn } from "@/lib/utils";
-import { useChatTitle } from "./conversation-title";
+import { PrimaryChatActions, useChatTitle } from "./conversation-title";
 
 export const ProjectTodoSelectionBar = observer(function ProjectTodoSelectionBar({
   todos,
@@ -21,11 +21,14 @@ export const ProjectTodoSelectionBar = observer(function ProjectTodoSelectionBar
     <SelectionBar
       leading={title && <div className="max-w-2/5 min-w-0">{title}</div>}
       action={
-        openSubject && (
-          <IconButton tooltip="Continue in a new session" onClick={() => openSubject("continue")}>
-            <NewSessionIcon />
-          </IconButton>
-        )
+        <>
+          {openSubject && (
+            <IconButton tooltip="Continue in a new session" onClick={() => openSubject("continue")}>
+              <NewSessionIcon />
+            </IconButton>
+          )}
+          {title && <PrimaryChatActions />}
+        </>
       }
       label="To-do:"
       status={

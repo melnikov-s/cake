@@ -182,6 +182,22 @@ const openMenu = async (fixture: ReturnType<typeof renderArtifacts>, ownerLabel?
   });
 };
 
+/** Sessions list their artifacts in the header; a permanent chat opens one from its messages. */
+const openReport = async (fixture: ReturnType<typeof renderArtifacts>, id: string) => {
+  if (id.startsWith("cake")) {
+    expect(screen.queryByRole("button", { name: /\d+ artifacts/ })).toBeNull();
+    await act(async () => {
+      await fixture.root.navigationStore.openArtifact(CAKE_CHAT_SESSION_ID, id, 1);
+    });
+    return;
+  }
+  const menu = await openMenu(fixture);
+  expect(within(menu).getAllByRole("button")).toHaveLength(3);
+  await fixture.user.click(
+    within(menu).getByRole("button", { name: new RegExp(`^Report ${id} markdown`) }),
+  );
+};
+
 const capturePng =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
 
@@ -285,11 +301,7 @@ describe("Artifact accessory workflow", () => {
       using fixture = renderArtifacts({ sessionChats: { prompt } });
       const sessionId = id === "cake" ? CAKE_CHAT_SESSION_ID : "alpha";
       await chooseConversation(fixture, id);
-      const menu = await openMenu(fixture);
-      expect(within(menu).getAllByRole("button")).toHaveLength(3);
-      await fixture.user.click(
-        within(menu).getByRole("button", { name: new RegExp(`Report ${id} markdown`) }),
-      );
+      await openReport(fixture, id);
       const pane = await screen.findByRole("complementary", { name: `Report ${id}` });
       expect(await within(pane).findByText(`${id} body revision 1`)).toBeDefined();
       expect(screen.queryByRole("dialog", { name: `Report ${id}` })).toBeNull();
@@ -330,10 +342,7 @@ describe("Artifact accessory workflow", () => {
       expect(within(pane).getByText(`${id} body revision 1`)).toBeDefined();
       // Expanding/returning and selecting another artifact never sends by itself.
       expect(prompt).toHaveBeenCalledTimes(2);
-      const secondMenu = await openMenu(fixture);
-      await fixture.user.click(
-        within(secondMenu).getByRole("button", { name: new RegExp(`Report ${id}-second`) }),
-      );
+      await openReport(fixture, `${id}-second`);
       const second = await screen.findByRole("complementary", { name: `Report ${id}-second` });
       expect(await within(second).findByText(`${id}-second body revision 1`)).toBeDefined();
       expect(prompt).toHaveBeenCalledTimes(2);
@@ -422,9 +431,7 @@ describe("Artifact accessory workflow", () => {
       });
     });
     const openSideChat = async () => {
-      await fixture.user.click(
-        screen.getByRole("button", { name: "Conversation options (1 side chat)" }),
-      );
+      await fixture.user.click(screen.getByRole("button", { name: "Side chats, 1 open" }));
       await fixture.user.click(screen.getByRole("button", { name: /Review the report/ }));
       return screen.getByRole("combobox", { name: "Reply to side chat" });
     };
@@ -441,9 +448,9 @@ describe("Artifact accessory workflow", () => {
     expect(screen.queryByRole("complementary", { name: "Report alpha" })).toBeNull();
   });
 
-  it.each(["alpha", "cake"])("keeps %s's explicit library-browsing action", async (id) => {
+  it("keeps the session menu's explicit library-browsing action", async () => {
     using fixture = renderArtifacts();
-    await chooseConversation(fixture, id);
+    await chooseConversation(fixture, "alpha");
     const menu = await openMenu(fixture);
     await fixture.user.click(within(menu).getByRole("button", { name: "Browse all artifacts" }));
     expect(await screen.findByRole("searchbox", { name: "Search artifact library" })).toBeDefined();
@@ -461,10 +468,7 @@ describe("Artifact accessory workflow", () => {
       using fixture = renderArtifacts({ sessionChats: { prompt } });
       const sessionId = id === "cake" ? CAKE_CHAT_SESSION_ID : "alpha";
       await chooseConversation(fixture, id);
-      const menu = await openMenu(fixture);
-      await fixture.user.click(
-        within(menu).getByRole("button", { name: new RegExp(`Report ${id} markdown`) }),
-      );
+      await openReport(fixture, id);
       const surface = await screen.findByRole("complementary", { name: `Report ${id}` });
       await fixture.user.click(within(surface).getByRole("button", { name: `Close Report ${id}` }));
       expect(prompt).not.toHaveBeenCalled();
@@ -534,7 +538,10 @@ describe("Artifact accessory workflow", () => {
     expect(await within(surface).findByText("alpha body revision 1")).toBeDefined();
     // Cross-conversation navigation can also originate in fullscreen side chat.
     await fixture.user.click(screen.getByRole("button", { name: "Open Cake Chat" }));
-    expect(await screen.findByRole("button", { name: "2 artifacts" })).toBeDefined();
-    expect(screen.queryByRole("complementary", { name: "Report alpha" })).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByRole("complementary", { name: "Report alpha" })).toBeNull(),
+    );
+    // A permanent chat collects too many artifacts for a menu; the library in the left bar has them.
+    expect(screen.queryByRole("button", { name: /\d+ artifacts/ })).toBeNull();
   });
 });

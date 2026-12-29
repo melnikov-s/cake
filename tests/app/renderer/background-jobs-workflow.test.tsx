@@ -83,7 +83,7 @@ function setup(jobs: readonly BackgroundJob[]) {
   const view = render(
     <StoreProvider store={fixture.root}>
       <ConversationNavigator projectPath={projectPath} />
-      <ProjectConversationSurface browserMode={false} />
+      <ProjectConversationSurface />
     </StoreProvider>,
   );
   const row = () =>

@@ -36,7 +36,11 @@ interface PopoverContextValue {
 const PopoverContext = createContext<PopoverContextValue | null>(null);
 
 /** A tool workspace's toolbar can anchor popovers outside its visible Cake pane. */
-export const PopoverBoundaryContext = createContext<RefObject<HTMLElement | null> | null>(null);
+export const PopoverBoundaryContext = createContext<{
+  pane: RefObject<HTMLElement | null>;
+  /** Without that pane a popover opens over the native view. Its bottom edge, or 0 once closed. */
+  onCoverNativeView?(bottom: number): void;
+} | null>(null);
 
 function usePopoverContext(component: string) {
   const context = useContext(PopoverContext);
@@ -191,7 +195,9 @@ export function PopoverContent({
 }: PopoverContentProps) {
   const { contentId, open, setOpen, triggerRef } = usePopoverContext("PopoverContent");
   const effectiveAnchorRef = anchorRef ?? triggerRef;
-  const inheritedBoundaryRef = useContext(PopoverBoundaryContext);
+  const inheritedBoundary = useContext(PopoverBoundaryContext);
+  const inheritedBoundaryRef = inheritedBoundary?.pane;
+  const onCoverNativeView = inheritedBoundary?.onCoverNativeView;
   const contentRef = useRef<HTMLDivElement>(null);
   // DOM presence only: dismissal remains immediate while the visual shell collapses.
   const [exiting, setExiting] = useState(false);
@@ -201,10 +207,12 @@ export function PopoverContent({
     top: number;
     originX: number;
     originY: number;
+    bottom: number;
+    bounded: boolean;
     ready: boolean;
     maxWidth?: number;
     maxHeight?: number;
-  }>({ left: 0, top: 0, originX: 0, originY: 0, ready: false });
+  }>({ left: 0, top: 0, originX: 0, originY: 0, bottom: 0, bounded: false, ready: false });
   const updatePosition = useCallback(() => {
     const anchor = effectiveAnchorRef.current;
     const content = contentRef.current;
@@ -252,6 +260,8 @@ export function PopoverContent({
         0,
         Math.min(content.offsetHeight, anchorRect.top + anchorRect.height / 2 - next.top),
       ),
+      bottom: next.top + content.offsetHeight,
+      bounded: boundaryElement !== null && boundaryElement !== undefined,
       ready: true,
       maxWidth: boundaryElement ? Math.max(0, bounds.right - bounds.left - 16) : undefined,
       maxHeight:
@@ -264,6 +274,13 @@ export function PopoverContent({
     if (!open) return;
     updatePosition();
   }, [open, updatePosition, children, position.maxWidth, position.maxHeight]);
+
+  const coveredBottom =
+    open && position.ready && boundary === "nearest-ancestor" && !position.bounded
+      ? position.bottom
+      : 0;
+  useLayoutEffect(() => onCoverNativeView?.(coveredBottom), [coveredBottom, onCoverNativeView]);
+  useLayoutEffect(() => () => onCoverNativeView?.(0), [onCoverNativeView]);
 
   useLayoutEffect(() => {
     const content = contentRef.current;

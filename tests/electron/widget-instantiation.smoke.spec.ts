@@ -7,6 +7,7 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test, type ElectronApplication } from "@playwright/test";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
 import { asked, seedPermanentChat } from "../helpers/permanentChat";
+import { openArtifactLink } from "./main-harness";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 const pictures = join(repositoryRoot, ".visual-captures/artifact-capture");
@@ -132,11 +133,7 @@ for (const language of ["html", "react"] as const) {
         fallback: { markdown: "Independent editable checklist." },
       });
       const openInstance = async () => {
-        await page.getByRole("button", { name: "2 artifacts", exact: true }).click();
-        await page
-          .getByRole("dialog", { name: "Artifacts", exact: true })
-          .getByRole("button", { name: /Reusable checklist copy/ })
-          .click();
+        await openArtifactLink(app!, instanceId);
         return page
           .getByRole("complementary", { name: "Reusable checklist copy", exact: true })
           .locator(`[data-artifact-id="${instanceId}"] iframe`)

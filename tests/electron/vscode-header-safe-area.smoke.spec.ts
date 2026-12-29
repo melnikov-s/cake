@@ -18,13 +18,13 @@ async function headerGeometry(page: Page) {
       .querySelector('[data-slot="window-controls-drag-region"]')!
       .getBoundingClientRect();
     const buttons = [...header.querySelectorAll<HTMLButtonElement>("button")];
-    const actions = header
-      .querySelector('[data-slot="workspace-actions"]')!
+    const toggle = document
+      .querySelector('[data-slot="shell-workspace-toggle"]')!
       .getBoundingClientRect();
     return {
       modesLeft: mode.left,
       modesCentered: Math.abs(mode.left + mode.width / 2 - innerWidth / 2) <= 1,
-      modesFit: mode.right <= actions.left,
+      modesFit: mode.right <= toggle.left,
       titleOnce: titles.length === 1,
       titleFits: titles.every((title) => {
         const bounds = title.getBoundingClientRect();

@@ -12,11 +12,9 @@ import { ConversationBreadcrumb } from "./conversation-breadcrumb";
 export const ProjectWorkspaceSurface = observer(function ProjectWorkspaceSurface({
   session,
   mode,
-  browserMode,
 }: {
   session: ProjectSessionStore;
   mode: "browser" | "vscode";
-  browserMode: boolean;
 }) {
   const root = useStore(RootStore);
   return (
@@ -25,9 +23,7 @@ export const ProjectWorkspaceSurface = observer(function ProjectWorkspaceSurface
         session={session}
         mode={mode}
         headerLeading={<ConversationBreadcrumb sessionId={session.sessionId} />}
-        headerActions={
-          <ProjectWorkspaceControls session={session} mode={mode} browserMode={browserMode} />
-        }
+        headerActions={<ProjectWorkspaceControls session={session} />}
         projectComposerHeader={<ProjectComposerHeader session={session} />}
         projectComposerContent={
           <BlockingInterviews

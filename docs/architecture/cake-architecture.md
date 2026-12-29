@@ -741,9 +741,9 @@ is a refactoring signal, not precedent.
   the former direct-home behavior.
   `ConversationNavigatorStore` projects real Project Session grouping and family
   ancestry into the scoped Sessions source list. Independently launched task/worktree
-  sessions remain there, including context forks. Each conversation's speech-bubble
-  header menu lists its direct Side chats first and private Subagents second; neither
-  is duplicated in Sessions. Released worker history remains navigable in that menu.
+  sessions remain there, including context forks. The Side chats button in each
+  conversation's header lists its direct Side chats, and Activity lists its private
+  Subagents; neither is duplicated in Sessions.
   Metadata-only catalog observation discovers cold ownership without hydrating transcripts.
   `DiscussionNavigationStore` retains visited public Discussion identities and reuses
   existing keyed Discussion/worker Stores and canonical conversation Models for actual

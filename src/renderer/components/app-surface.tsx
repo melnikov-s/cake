@@ -28,13 +28,13 @@ export const AppSurface = observer(function AppSurface({ browserMode }: { browse
       return <ArtifactLibrarySurface />;
     case "cake-chat":
       return root.appShellStore.workspace === "project-sessions" ? (
-        <ProjectConversationSurface browserMode={browserMode} />
+        <ProjectConversationSurface />
       ) : (
         <CakeChatSurface />
       );
     case "workbench":
       return root.projectWorkbenchStore.activeSession ? (
-        <ProjectConversationSurface browserMode={browserMode} />
+        <ProjectConversationSurface />
       ) : (
         <WorkbenchLanding />
       );

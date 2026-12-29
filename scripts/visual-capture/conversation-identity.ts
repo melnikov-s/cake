@@ -19,6 +19,7 @@ export function createConversationIdentityScenario(
       "short-title",
       "subagent",
       "browser",
+      "browser-menu",
       "global-chat",
       "staged",
       "staged-browser",
@@ -121,6 +122,27 @@ export function createConversationIdentityScenario(
         );
         return;
       }
+      if (state === "browser-menu") {
+        if (!application) throw new Error("The native Browser page requires Electron");
+        await page.getByRole("button", { name: "Browser", exact: true }).click();
+        await page.getByRole("button", { name: "Close Workspace", exact: true }).click();
+        // Without the chat beside it, the menu opens where the native page would cover it.
+        await page.getByRole("button", { name: "Side chats", exact: true }).click();
+        const menu = page.getByRole("dialog", { name: "Open side chats", exact: true });
+        await expect(menu).toBeVisible();
+        const nativePage = () =>
+          application.evaluate(({ BrowserWindow }) =>
+            BrowserWindow.getAllWindows()[0]!
+              .contentView.children.filter((view) => view.getVisible())
+              .map((view) => view.getBounds())
+              .filter((bounds) => bounds.x > 0 && bounds.width > 0),
+          );
+        const box = (await menu.boundingBox())!;
+        const bottom = Math.floor(box.y + box.height);
+        await expect.poll(async () => (await nativePage())[0]?.y).toBeGreaterThanOrEqual(bottom);
+        console.log("BROWSER_MENU_GEOMETRY", JSON.stringify({ bottom, page: await nativePage() }));
+        return;
+      }
       if (state === "resolved") {
         await expect(identity).toBeVisible();
         const title = await identity.locator('[aria-current="page"]').getAttribute("title");
@@ -171,13 +193,17 @@ export function createConversationIdentityScenario(
         const rect = (element: Element) => element.getBoundingClientRect();
         const bounds = rect(nav);
         const modes = rect(titleBar.querySelector('[data-slot="workspace-mode"]')!);
-        const actions = rect(titleBar.querySelector('[data-slot="workspace-actions"]')!);
+        const toggle = rect(document.querySelector('[data-slot="shell-workspace-toggle"]')!);
+        const actions = rect(header.querySelector('[data-slot="chat-actions"]')!);
         const drag = rect(document.querySelector('[data-slot="window-controls-drag-region"]')!);
         const labels = Array.from(nav.querySelectorAll("button > span:last-child"));
         return {
           modesCenterDelta: modes.left + modes.width / 2 - innerWidth / 2,
           leftGap: modes.left - drag.right,
-          rightGap: actions.left - modes.right,
+          rightGap: toggle.left - modes.right,
+          actionsGap: actions.left - bounds.right,
+          actionsInside:
+            actions.right <= rect(header).right && actions.bottom <= rect(header).bottom,
           belowTitleBar: bounds.top >= rect(titleBar).bottom,
           insideHeader: bounds.top >= rect(header).top && bounds.bottom <= rect(header).bottom,
           truncated: labels.some((label) => label.scrollWidth > label.clientWidth),
@@ -190,6 +216,8 @@ export function createConversationIdentityScenario(
       // The gaps keep room to drag the window on both sides of the modes.
       expect(geometry.leftGap).toBeGreaterThanOrEqual(15);
       expect(geometry.rightGap).toBeGreaterThanOrEqual(15);
+      expect(geometry.actionsGap, JSON.stringify(geometry)).toBeGreaterThanOrEqual(0);
+      expect(geometry.actionsInside).toBe(true);
       expect(geometry.navOverflow).toBeLessThanOrEqual(1);
       if (
         !["long-title", "browser"].includes(state) &&

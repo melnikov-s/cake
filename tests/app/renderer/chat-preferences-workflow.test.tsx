@@ -7,7 +7,6 @@ import type { DiscussionThread } from "../../../src/contracts/discussion-session
 import type { PiSettings, UiPart } from "../../../src/contracts/conversations/session-contract";
 import { Chat } from "../../../src/renderer/components/chat";
 import { SettingsPage } from "../../../src/renderer/components/settings-page";
-import { ProjectPaneHeader } from "../../../src/renderer/components/project-pane-header";
 import {
   applyConversationSnapshot,
   applyDiscussionSessionUpdate,
@@ -61,13 +60,9 @@ it("shares work-log choices and disclosure resets across parent, compact side ch
   const worker = within(screen.getByRole("region", { name: "Worker" }));
   const groups = () =>
     screen.getAllByText("Work log", { exact: true }).map((node) => node.closest("details")!);
-  const choose = async (name: string) => {
-    await fixture.user.click(screen.getByRole("button", { name: /^Conversation options/ }));
-    await fixture.user.click(screen.getByRole("button", { name }));
-    await fixture.user.keyboard("{Escape}");
-  };
+  const choose = (detail: string) => fixture.chooseWorkLogDetail(detail);
   expect(groups().map((group) => group.open)).toEqual([false, false, false]);
-  await choose("Full work logs");
+  await choose("Full");
   expect(groups().map((group) => group.open)).toEqual([true, true, true]);
   for (const pane of [parent, side, worker]) {
     expect(pane.getByRole("button", { name: "read shared.ts" }).getAttribute("aria-expanded")).toBe(
@@ -89,26 +84,18 @@ it("shares work-log choices and disclosure resets across parent, compact side ch
   );
   // Group overrides also reset when another chat changes the global expansion choice.
   await fixture.user.click(parent.getByText("Work log", { exact: true }));
-  await choose("Collapsed work logs");
+  await choose("Collapsed");
   expect(groups().map((group) => group.open)).toEqual([false, false, false]);
-  await choose("Full work logs");
+  await choose("Full");
   expect(groups().map((group) => group.open)).toEqual([true, true, true]);
   expect(side.getByRole("button", { name: "read shared.ts" }).getAttribute("aria-expanded")).toBe(
-    "true",
-  );
-  await choose("Log view mode");
-  await fixture.user.click(screen.getByRole("button", { name: /^Conversation options/ }));
-  expect(screen.getByRole("button", { name: "Log view mode" }).getAttribute("aria-pressed")).toBe(
     "true",
   );
 });
 
 it("applies Hide thinking to nested workers while respecting each Pi conversation's explicit setting", async () => {
   using fixture = await renderPreferences();
-  // Expansion uses the real toolbar control, not a synthetic Store mutation.
-  await fixture.user.click(screen.getByRole("button", { name: /^Conversation options/ }));
-  await fixture.user.click(screen.getByRole("button", { name: "Full work logs" }));
-  await fixture.user.keyboard("{Escape}");
+  await fixture.chooseWorkLogDetail("Full");
   expect(screen.getAllByText("Shared reasoning")).toHaveLength(3);
   await fixture.user.click(screen.getByRole("switch", { name: "Hide thinking" }));
   expect(screen.queryByText("Shared reasoning")).toBeNull();
@@ -228,7 +215,6 @@ async function renderPreferences() {
   const view = render(
     <StoreProvider store={fixture.root}>
       <SettingsPage settings={fixture.root.settingsStore} />
-      <ProjectPaneHeader session={session} browserMode={false} />
       <>
         {chats.map((chat, index) => (
           <section key={chat.id} aria-label={["Parent", "Side chat", "Worker"][index]}>
@@ -238,8 +224,19 @@ async function renderPreferences() {
       </>
     </StoreProvider>,
   );
+  const user = userEvent.setup();
   return {
-    user: userEvent.setup(),
+    user,
+    /** Uses the real Settings control, then returns to the page with Hide thinking. */
+    async chooseWorkLogDetail(detail: string) {
+      act(() => {
+        fixture.root.settingsStore.activePage = "appearance";
+      });
+      await user.selectOptions(screen.getByRole("combobox", { name: "Work log detail" }), detail);
+      act(() => {
+        fixture.root.settingsStore.activePage = "agent";
+      });
+    },
     publish(parentHideThinking?: boolean) {
       act(() => publish(parentHideThinking));
     },

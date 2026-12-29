@@ -3,7 +3,28 @@ import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
 import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
 import { ConversationBreadcrumb } from "./conversation-breadcrumb";
-import { WorkspaceChromeContext } from "./ui/workspace-header";
+import { SessionChatHomeButton } from "./session-chat-home-button";
+import { ChatActionsContext, WorkspaceChromeContext } from "./ui/workspace-header";
+
+/** The subagent that covers the main chat and names itself there. */
+function shownWorker(root: RootStore) {
+  const target = root.workspaceSession?.conversationSessionStore.sideChatStore.target;
+  return target?.chatStore && target.navigationTarget?.kind === "subagent"
+    ? target.navigationTarget
+    : undefined;
+}
+
+/** The chat's buttons beside a `primaryOnly` title. A subagent's own header has them instead. */
+export const PrimaryChatActions = observer(function PrimaryChatActions() {
+  const actions = useContext(ChatActionsContext);
+  const worker = shownWorker(useStore(RootStore));
+  if (!actions || worker) return null;
+  return (
+    <div data-slot="chat-actions" className="ms-auto flex shrink-0 items-center gap-0.5">
+      {actions}
+    </div>
+  );
+});
 
 /** Path to the displayed conversation, or to the subagent shown in its place. */
 const ConversationTitle = observer(function ConversationTitle({
@@ -14,24 +35,25 @@ const ConversationTitle = observer(function ConversationTitle({
   const root = useStore(RootStore);
   const session = root.workspaceSession;
   if (!session) return null;
-  const target = session.conversationSessionStore.sideChatStore.target;
-  const worker =
-    target?.chatStore && target.navigationTarget?.kind === "subagent"
-      ? target.navigationTarget
-      : undefined;
+  const worker = shownWorker(root);
   if (worker && primaryOnly) return null;
   return (
-    <ConversationBreadcrumb
-      sessionId={worker?.sessionId ?? session.sessionId}
-      target={
-        worker ?? {
-          kind: isCakeChatSessionId(session.sessionId) ? "cake-chat" : "project-session",
-          sessionId: session.sessionId,
-        }
-      }
-      // A worker opened from a nested discussion belongs to that owner, not the primary session.
-      owningProjectPath={worker ? root.workspaceProjectPath : undefined}
-    />
+    <div className="flex h-full min-w-0 items-center gap-1">
+      {!root.workspaceNavigatorStore.inCompanion && <SessionChatHomeButton />}
+      <div className="h-full min-w-0 flex-1">
+        <ConversationBreadcrumb
+          sessionId={worker?.sessionId ?? session.sessionId}
+          target={
+            worker ?? {
+              kind: isCakeChatSessionId(session.sessionId) ? "cake-chat" : "project-session",
+              sessionId: session.sessionId,
+            }
+          }
+          // A worker opened from a nested discussion belongs to that owner, not the primary session.
+          owningProjectPath={worker ? root.workspaceProjectPath : undefined}
+        />
+      </div>
+    </div>
   );
 });
 

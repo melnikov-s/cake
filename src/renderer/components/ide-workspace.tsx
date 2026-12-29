@@ -15,7 +15,7 @@ import { SideChatLayout } from "./side-chat-layout";
 import { NestedChat } from "./nested-chat";
 import { WorkspaceChatLayout } from "./workspace-chat-layout";
 import { useChatTitle } from "./conversation-title";
-import { WorkspaceHeader } from "./ui/workspace-header";
+import { ChatActionsContext, WorkspaceHeader } from "./ui/workspace-header";
 import { SidePanel } from "./ui/side-panel";
 import { IconButton } from "./ui/icon-button";
 import { ReloadIcon } from "./ui/icons";
@@ -44,6 +44,7 @@ export const IdeWorkspace = observer(function IdeWorkspace({
   projectComposerLeadingAccessory,
   sessionTitle,
   terminalDock,
+  onHeaderMenu,
   transcriptBehavior,
 }: {
   editor: EmbeddedEditorStore;
@@ -54,7 +55,7 @@ export const IdeWorkspace = observer(function IdeWorkspace({
   chatShown?: boolean;
   sideChat: SideChatStore;
   headerLeading?: ReactNode;
-  /** Session-scoped controls shown in the chat sidebar header, such as the side chats menu. */
+  /** The conversation's buttons, for the row that names it. */
   headerActions?: ReactNode;
   conversationHeader?: ReactNode;
   projectComposerHeader?: ReactNode;
@@ -63,6 +64,7 @@ export const IdeWorkspace = observer(function IdeWorkspace({
   projectComposerLeadingAccessory?: ComponentProps<typeof Chat>["composerLeadingAccessory"];
   sessionTitle: string;
   terminalDock?: ReactNode;
+  onHeaderMenu?(bottom: number): void;
   transcriptBehavior: ChatTranscriptBehavior;
 }) {
   const chatTitle = useChatTitle();
@@ -76,6 +78,8 @@ export const IdeWorkspace = observer(function IdeWorkspace({
     };
   }, [vsCodeTitleBar]);
   const changes = sideChat.target?.changes;
+  // The companion chat's own row names the conversation and has its buttons.
+  const chatHasHeader = Boolean(chatTitle) && chatShown && !changes;
   const draftAnchor = reviews.draftAnchor;
   const activeThread = reviews.activeThreadId
     ? reviews.threads.find(
@@ -178,10 +182,7 @@ export const IdeWorkspace = observer(function IdeWorkspace({
         </div>
       }
       workspaceHeader={
-        <WorkspaceHeader
-          title={headerLeading}
-          titleHidden={Boolean(chatTitle) && chatShown && !changes}
-        >
+        <WorkspaceHeader title={headerLeading} hidden={chatHasHeader}>
           {headerActions}
         </WorkspaceHeader>
       }
@@ -209,12 +210,13 @@ export const IdeWorkspace = observer(function IdeWorkspace({
       chatSidebarWidth={editor.chatSidebarWidth}
       onChatSidebarWidthChange={(width) => editor.setChatSidebarWidth(width)}
       terminalDock={terminalDock}
+      onHeaderMenu={onHeaderMenu}
       chatSidebar={
-        <>
+        <ChatActionsContext value={chatHasHeader ? headerActions : undefined}>
           {(contextualAnchor || !chatTitle) && header}
           {!contextualAnchor && conversationHeader}
           <div className="min-h-0 flex-1">{conversation}</div>
-        </>
+        </ChatActionsContext>
       }
     />
   );

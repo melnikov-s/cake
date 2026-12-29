@@ -23,7 +23,7 @@ import type { StoreEvent } from "../events/StoreEvent";
 import { describeError } from "../lib/error-details";
 import { ClientContext } from "./context/ClientContext";
 import { ProjectRailInsetContext } from "./context/ProjectRailInsetContext";
-import { TerminalTopInsetContext } from "./context/TerminalTopInsetContext";
+import { NativeViewTopInsetContext } from "./context/NativeViewTopInsetContext";
 
 export interface BrowserStoreProps {
   sessionId(): string | undefined;
@@ -151,7 +151,7 @@ export class BrowserStore extends Store<BrowserStoreProps> {
     // terminal's region clear without navigating or recreating the browser.
     const coveredHeight = Math.min(
       rect.height,
-      Math.max(0, TerminalTopInsetContext.consume(this) - rect.y),
+      Math.max(0, NativeViewTopInsetContext.consume(this) - rect.y),
     );
     const height = rect.height - coveredHeight;
     const coveredWidth = Math.min(

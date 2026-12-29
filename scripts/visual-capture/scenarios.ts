@@ -2992,39 +2992,24 @@ const browserSharingQrScenario: VisualCaptureScenario = {
 
 const workLogControlsScenario: VisualCaptureScenario = {
   name: "work-log-controls",
-  description: "Work-log display settings in the conversation options",
-  states: ["default", "open", "diff-full"],
+  description: "Work log view and detail in Appearance settings",
+  states: ["default", "diff-full"],
   seed: assistantMarkdownCode.seed,
   async prepare(page, state) {
-    await page.getByRole("button", { name: "Search sessions", exact: true }).click();
-    await page
-      .getByRole("dialog", { name: "Search sessions", exact: true })
-      .locator('[data-session-id="visual-assistant-markdown-code"]')
-      .click();
-    await assistantMarkdownCode.prepare(page, "default");
-    const trigger = page.getByRole("button", { name: /^Conversation options/ });
-    await expect(trigger).toBeVisible();
-    if (state !== "default") {
-      await trigger.click();
-      const controls = page.getByRole("dialog", { name: "Conversation options" });
-      await expect(controls).toBeVisible();
-      if (state === "diff-full") {
-        await controls.getByRole("button", { name: "Diff view mode" }).click();
-        await controls.getByRole("button", { name: "Full work logs" }).click();
-      }
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("button", { name: "Appearance", exact: true }).click();
+    const view = page.getByRole("combobox", { name: "Work log view" });
+    const detail = page.getByRole("combobox", { name: "Work log detail" });
+    await expect(view).toHaveValue("auto");
+    await expect(detail).toHaveValue("collapsed");
+    if (state === "diff-full") {
+      await view.selectOption("Diff");
+      await detail.selectOption("Full");
     }
+    await detail.scrollIntoViewIfNeeded();
     await page.mouse.move(1, 1);
-    if (state !== "default") {
-      const controls = page.getByRole("dialog", { name: "Conversation options" });
-      await expect(controls).toBeVisible();
-      await controls.evaluate(async (element) => {
-        await Promise.all(
-          element.getAnimations({ subtree: true }).map((animation) => animation.finished),
-        );
-      });
-    }
   },
-  region: (page) => page.locator('[data-slot="session-pane"]'),
+  region: (page) => page.locator("body"),
 };
 
 const modelsSettingsScenario: VisualCaptureScenario = {
@@ -4766,7 +4751,13 @@ const titleBarAlignmentScenario: VisualCaptureScenario = {
           const titleBarHeight = Number.parseFloat(
             getComputedStyle(document.documentElement).getPropertyValue("--title-bar-height"),
           );
-          const actions = header.querySelector('[data-slot="workspace-actions"]')!;
+          const actions = document.querySelector(
+            '[data-slot="chat-actions"], [data-slot="workspace-actions"]',
+          )!;
+          const row = actions
+            .closest('[data-slot="chat-header"], [data-slot="workspace-header"]')!
+            .getBoundingClientRect();
+          const toggle = document.querySelector('[data-slot="shell-workspace-toggle"]')!;
           const modes = header
             .querySelector('[data-slot="workspace-mode"]')!
             .getBoundingClientRect();
@@ -4775,10 +4766,9 @@ const titleBarAlignmentScenario: VisualCaptureScenario = {
             titleBarHeight,
             headerHeight: box.height,
             border: getComputedStyle(header).borderBottomWidth,
-            modesSeparate: modes.right <= actions.getBoundingClientRect().left,
+            modesSeparate: modes.right <= toggle.getBoundingClientRect().left,
+            actionsBelowTitleBar: row.top >= box.bottom,
             modesCenter: modes.x + modes.width / 2,
-            actionsCenter:
-              actions.getBoundingClientRect().y + actions.getBoundingClientRect().height / 2,
             // Only a navigator header sharing the title row must share its bottom rule.
             navigatorBottom:
               navigator && navigator.getBoundingClientRect().top < box.bottom
@@ -4799,20 +4789,18 @@ const titleBarAlignmentScenario: VisualCaptureScenario = {
               };
             })(),
             sessionTools: (() => {
-              const group = header.querySelector('[data-slot="session-tools"]')!;
+              const group = actions.querySelector('[data-slot="session-tools"]')!;
               const buttons = [...group.querySelectorAll("button")];
               const bounds = buttons.map((button) => button.getBoundingClientRect());
               return {
                 names: buttons.map((button) => button.getAttribute("aria-label")),
                 gaps: bounds.slice(1).map((b, index) => b.left - bounds[index]!.right),
                 height: group.getBoundingClientRect().height,
-                bottom: group.getBoundingClientRect().bottom,
               };
             })(),
             windowCenter: window.innerWidth / 2,
             // Every title-bar control shares one hit-target size and centerline.
             controls: [
-              ...actions.querySelectorAll("button"),
               ...document.querySelectorAll('[data-slot="shell-workspace-controls"] button'),
             ].map((button) => {
               const b = button.getBoundingClientRect();
@@ -4826,27 +4814,22 @@ const titleBarAlignmentScenario: VisualCaptureScenario = {
             }),
             buttonsContained: [...actions.querySelectorAll("button")].every((button) => {
               const b = button.getBoundingClientRect();
-              return b.top >= box.top && b.bottom <= box.bottom;
+              return b.top >= row.top && b.bottom <= row.bottom;
             }),
           };
         });
       expect(geometry.headerHeight).toBe(geometry.titleBarHeight + 1);
       expect(geometry.border).toBe("1px");
       expect(geometry.modesSeparate).toBe(true);
-      expect(geometry.actionsCenter).toBe(geometry.titleBarHeight / 2);
+      expect(geometry.actionsBelowTitleBar).toBe(true);
       expect(geometry.buttonsContained).toBe(true);
       expect(geometry.modeTray.height).toBe(28);
       expect(geometry.headerBottom - geometry.modeTray.bottom).toBe(4);
       expect(geometry.modeTray.heights).toEqual([24, 24, 24]);
       expect(geometry.modeTray.gaps).toEqual([2, 2]);
       expect(geometry.sessionTools.height).toBe(28);
-      expect(geometry.headerBottom - geometry.sessionTools.bottom).toBe(4);
-      expect(geometry.sessionTools.names).toEqual([
-        "0 artifacts",
-        "Terminal",
-        "Conversation options",
-      ]);
-      expect(geometry.sessionTools.gaps).toEqual([2, 2]);
+      expect(geometry.sessionTools.names).toEqual(["Terminal", "Side chats"]);
+      expect(geometry.sessionTools.gaps).toEqual([2]);
       expect(Math.abs(geometry.modesCenter - geometry.windowCenter)).toBeLessThanOrEqual(1);
       for (const control of geometry.controls) {
         expect(control.width, control.name ?? "").toBe(28);
@@ -4875,7 +4858,7 @@ const titleBarAlignmentScenario: VisualCaptureScenario = {
       const main = modes.getByRole("button", { name: "Main", exact: true });
       const editor = modes.getByRole("button", { name: "VS Code", exact: true });
       const tools = page.getByRole("group", { name: "Session tools" });
-      const options = tools.getByRole("button", { name: "Conversation options" });
+      const options = tools.getByRole("button", { name: "Side chats" });
       await expect(main).toHaveAttribute("aria-pressed", "true");
       // Plain Tab returns to the composer; reverse-tab stays in the toolbar.
       await modes.getByRole("button", { name: "Browser", exact: true }).press("Shift+Tab");
@@ -4891,11 +4874,11 @@ const titleBarAlignmentScenario: VisualCaptureScenario = {
   region: (page) => page.locator("body"),
 };
 
-/** The side chats section of the title bar's options, with and without open side chats. */
-const titleBarSideChatsScenario: VisualCaptureScenario = {
-  name: "title-bar-side-chats",
+/** The chat header's Side chats list, with and without open side chats. */
+const chatHeaderSideChatsScenario: VisualCaptureScenario = {
+  name: "chat-header-side-chats",
   description:
-    "Side chats under Conversation options: empty Project Chat, and Cake Chat with one side chat; both offer New side chat",
+    "The Side chats list in the chat's header: empty Project Chat, and Cake Chat with one side chat; both offer New side chat",
   states: ["empty", "items"],
   seed: (paths, theme) => sideChatActions.seed(paths, theme),
   async prepare(page, state) {
@@ -4905,14 +4888,14 @@ const titleBarSideChatsScenario: VisualCaptureScenario = {
         exact: true,
       })
       .click();
-    const header = page.locator('[data-slot="workspace-native-header"]');
+    const header = page.locator('[data-slot="chat-header"]');
     const trigger = header.getByRole("button", {
-      name: state === "empty" ? "Conversation options" : "Conversation options (1 side chat)",
+      name: state === "empty" ? "Side chats" : "Side chats, 1 open",
       exact: true,
     });
     await expect(trigger).toBeVisible({ timeout: 20_000 });
     await trigger.click();
-    const menu = page.getByRole("dialog", { name: "Conversation options" });
+    const menu = page.getByRole("dialog", { name: "Open side chats" });
     await expect(menu.getByRole("button", { name: "New side chat", exact: true })).toBeVisible();
     if (state === "empty")
       await expect(
@@ -5710,17 +5693,17 @@ function numberedIconButtonsScenario(count: number): VisualCaptureScenario {
         : count === 1000
           ? "numbered-icon-buttons-large"
           : `numbered-icon-buttons-${count}`,
-    description: "Compact artifact and side-chat count bubbles in real Cake Chat chrome",
+    description: "Compact artifact count bubble in a session's real header",
     states: ["default", "hover", "focus"],
     async seed(paths, theme) {
-      await sideChatActions.seed(paths, theme);
+      await assistantMarkdownCode.seed(paths, theme);
       for (let index = 0; index < count; index++) {
         await seedArtifact(
           paths,
           {
             protocol: "cake.artifact/v1",
             id: `numbered-button-report-${index}`,
-            sessionId: CAKE_CHAT_SESSION_ID,
+            sessionId: "visual-assistant-markdown-code",
             revision: 1,
             kind: "markdown",
             title: `Report ${index + 1}`,
@@ -5732,17 +5715,10 @@ function numberedIconButtonsScenario(count: number): VisualCaptureScenario {
       }
     },
     async prepare(page, state) {
-      // Startup selects Cake Chat; this chrome fixture does not require a session transcript.
-      await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
-      const header = page.locator('[data-slot="workspace-native-header"]');
-      await expect(page.locator('[data-slot="chat-header"] [aria-current="page"]')).toContainText(
-        "Cake Chat",
-      );
+      await assistantMarkdownCode.prepare(page, "default");
+      const header = page.locator('[data-slot="chat-header"]');
       const artifact = header.getByRole("button", { name: `${count} artifacts`, exact: true });
-      const chats = header.getByRole("button", {
-        name: "Conversation options (1 side chat)",
-        exact: true,
-      });
+      const chats = header.getByRole("button", { name: "Side chats", exact: true });
       await expect(artifact).toBeVisible({ timeout: 20_000 });
       if (count > 0)
         await expect(
@@ -5751,7 +5727,7 @@ function numberedIconButtonsScenario(count: number): VisualCaptureScenario {
       else await expect(artifact.locator('[data-slot="count-badge"]')).toHaveCount(0);
       await expect(chats).toBeVisible();
       // Check actual CSS and geometry, not only the intended utility strings.
-      for (const trigger of count > 0 ? [artifact, chats] : [chats]) {
+      for (const trigger of count > 0 ? [artifact] : []) {
         const geometry = await trigger.evaluate((button) => {
           const badge = button.querySelector('[data-slot="count-badge"]')!;
           const b = badge.getBoundingClientRect();
@@ -5760,9 +5736,7 @@ function numberedIconButtonsScenario(count: number): VisualCaptureScenario {
           const text = document.createRange();
           text.selectNodeContents(badge);
           const digits = text.getBoundingClientRect();
-          const neighbors = button
-            .closest('[data-slot="workspace-native-header"]')!
-            .querySelectorAll("button");
+          const neighbors = button.closest('[data-slot="chat-header"]')!.querySelectorAll("button");
           return {
             background: getComputedStyle(badge).backgroundColor,
             fontSize: getComputedStyle(badge).fontSize,
@@ -5820,51 +5794,33 @@ function numberedIconButtonsScenario(count: number): VisualCaptureScenario {
       }
       const layout = await header.evaluate((element) => {
         const group = element.querySelector('[data-slot="session-tools"]')!;
-        const actions = element.querySelector('[data-slot="workspace-actions"]')!;
-        const modes = element.querySelector('[data-slot="workspace-mode"]')!;
-        const panel = document.querySelector('[data-slot="shell-workspace-toggle"]')!;
-        const divider = document.querySelector('[data-slot="workspace-tools-divider"]')!;
+        const identity = element.querySelector('[data-slot="chat-identity"]')!;
         const buttons = [...group.querySelectorAll("button")];
         const bounds = buttons.map((button) => button.getBoundingClientRect());
         const g = group.getBoundingClientRect();
-        const a = actions.getBoundingClientRect();
-        const m = modes.getBoundingClientRect();
-        const p = panel.getBoundingClientRect();
-        const d = divider.getBoundingClientRect();
+        const row = element.getBoundingClientRect();
         return {
           names: buttons.map((button) => button.getAttribute("aria-label")),
           heights: bounds.map((b) => b.height),
           centers: bounds.map((b) => b.y + b.height / 2),
           gaps: bounds.slice(1).map((b, index) => b.left - bounds[index]!.right),
-          fullyVisible:
-            g.left >= a.left && g.right <= a.right && g.top >= a.top && g.bottom <= a.bottom,
-          modesSeparate: !group.contains(modes) && m.right <= g.left,
-          modesCenter: m.x + m.width / 2,
-          windowCenter: window.innerWidth / 2,
-          globalSeparate: !group.contains(panel) && g.right < d.left && d.right < p.left,
-          globalGap: p.left - g.right,
+          fullyVisible: g.right <= row.right && g.top >= row.top && g.bottom <= row.bottom,
+          clearsTitle: identity.getBoundingClientRect().right <= g.left,
         };
       });
-      expect(layout.names).toEqual([
-        `${count} artifacts`,
-        "Terminal",
-        "Conversation options (1 side chat)",
-      ]);
+      expect(layout.names).toEqual([`${count} artifacts`, "Terminal", "Side chats"]);
       expect(layout.heights).toEqual([28, 28, 28]);
       expect(new Set(layout.centers).size).toBe(1);
       expect(layout.gaps).toEqual([2, 2]);
       expect(layout.fullyVisible).toBe(true);
-      expect(layout.modesSeparate).toBe(true);
-      expect(Math.abs(layout.modesCenter - layout.windowCenter)).toBeLessThanOrEqual(1);
-      expect(layout.globalSeparate).toBe(true);
-      expect(layout.globalGap).toBeGreaterThan(4);
+      expect(layout.clearsTitle).toBe(true);
       console.log("SESSION_TOOLS_GEOMETRY", JSON.stringify(layout));
       await artifact.click();
       await expect(page.getByRole("dialog", { name: "Artifacts", exact: true })).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(artifact).toBeFocused();
       await chats.click();
-      await expect(page.getByRole("dialog", { name: "Conversation options" })).toBeVisible();
+      await expect(page.getByRole("dialog", { name: "Open side chats" })).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(chats).toBeFocused();
       if (state === "hover") {
@@ -5873,7 +5829,8 @@ function numberedIconButtonsScenario(count: number): VisualCaptureScenario {
           page.getByRole("tooltip", { name: `${count} artifacts`, exact: true }),
         ).toBeVisible();
       } else if (state === "focus") {
-        // Plain Tab intentionally returns to the composer; reverse-tab reaches chrome.
+        // Plain Tab intentionally returns to the composer; reverse-tab passes Terminal.
+        await page.keyboard.press("Shift+Tab");
         await page.keyboard.press("Shift+Tab");
         await expect(artifact).toBeFocused();
         expect(await artifact.evaluate((button) => button.matches(":focus-visible"))).toBe(true);
@@ -5883,7 +5840,7 @@ function numberedIconButtonsScenario(count: number): VisualCaptureScenario {
       }
       await page.waitForFunction(() => document.fonts.status === "loaded");
     },
-    region: (page) => page.locator('[data-slot="workspace-native-header"]'),
+    region: (page) => page.locator('[data-slot="chat-header"]'),
   };
 }
 
@@ -6087,15 +6044,15 @@ const incomingTaskSectionsScenario: VisualCaptureScenario = {
   region: (page) => page.locator("body"),
 };
 
-const cakeChatArtifactScenario: VisualCaptureScenario = {
-  name: "cake-chat-artifact",
-  description: "Cake Chat artifact in the shared accessory pane, with optional fullscreen",
+const sessionArtifactScenario: VisualCaptureScenario = {
+  name: "session-artifact",
+  description: "A session's artifact in the shared accessory pane, with optional fullscreen",
   states: ["default", "fullscreen"],
   async seed(paths, theme) {
     await cakeChatScenario.seed(paths, theme);
     for (const [id, sessionId] of [
-      ["coordinator-report", CAKE_CHAT_SESSION_ID],
-      ["unrelated-report", "visual-assistant-markdown-code"],
+      ["coordinator-report", "visual-assistant-markdown-code"],
+      ["unrelated-report", CAKE_CHAT_SESSION_ID],
     ] as const) {
       await seedArtifact(
         paths,
@@ -6123,7 +6080,7 @@ const cakeChatArtifactScenario: VisualCaptureScenario = {
     }
   },
   async prepare(page, state) {
-    await cakeChatScenario.prepare(page, "default");
+    await assistantMarkdownCode.prepare(page, "default");
     await page.getByRole("button", { name: "1 artifacts" }).click();
     const menu = page.getByRole("dialog", { name: "Artifacts", exact: true });
     await expect(
@@ -11006,7 +10963,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   createConversationIdentityScenario(assistantMarkdownCode),
   createConversationHistoryScenario(assistantMarkdownCode),
   createWorkspacePanelGeometryScenario(titleBarAlignmentScenario),
-  titleBarSideChatsScenario,
+  chatHeaderSideChatsScenario,
   cakeChatConversationScenario,
   cakeChatOverlayScenario,
   subagentReportsScenario,
@@ -11017,7 +10974,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   projectChatSourceCards,
   relativeChatImagesScenario,
   incomingTaskSectionsScenario,
-  cakeChatArtifactScenario,
+  sessionArtifactScenario,
   contextOutlineScenario,
   {
     name: "subject-session",

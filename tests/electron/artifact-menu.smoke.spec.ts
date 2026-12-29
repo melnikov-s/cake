@@ -9,11 +9,12 @@ import { findVisualCaptureScenario, seedArtifact } from "../../scripts/visual-ca
 import type { CakeArtifactV1 } from "../../src/contracts/artifacts/artifact-contract";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
 import { expectPresentationFitsRail } from "./artifact-layout-assertions";
+import { openArtifactLink } from "./main-harness";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
 for (const theme of ["light", "dark"] as const) {
-  test(`Cake Chat artifact opens in the shared pane, expands and returns without losing scroll or chat (${theme})`, async () => {
+  test(`A session's artifact opens in the shared pane, expands and returns without losing scroll or chat (${theme})`, async () => {
     test.setTimeout(120_000);
     const root = await mkdtemp(join(tmpdir(), "cake-artifact-menu-"));
     const paths = {
@@ -21,7 +22,7 @@ for (const theme of ["light", "dark"] as const) {
       project: join(root, "project"),
       userData: join(root, "user-data"),
     };
-    const scenario = findVisualCaptureScenario("cake-chat-artifact")!;
+    const scenario = findVisualCaptureScenario("session-artifact")!;
     await scenario.seed(paths, theme);
     const app = await electron.launch({
       args: [repositoryRoot],
@@ -91,7 +92,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByRole("dialog", { name: "Artifacts", exact: true })).not.toBeAttached();
       await expect(page.getByLabel("Search artifact library")).not.toBeAttached();
       await surface.getByRole("button", { name: "Open chat", exact: true }).click();
-      const presentationInput = surface.getByLabel("Message Cake Chat", { exact: true });
+      const presentationInput = surface.getByLabel("Message", { exact: true });
       await presentationInput.click();
       await expect(presentationInput).toBeFocused();
       await presentationInput.pressSequentially("Use this report");
@@ -102,7 +103,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(surface).not.toBeAttached();
       await expect(pane).toBeVisible();
       expect(await content.evaluate((e) => e.scrollTop)).toBe(scroll);
-      const input = page.getByLabel("Message Cake Chat", { exact: true });
+      const input = page.getByLabel("Message", { exact: true });
       await expect(input).toHaveValue("Use this report");
 
       // To-dos live in the separate Workspace accessory beside the artifact pane since the
@@ -133,7 +134,7 @@ for (const theme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: "Close all artifacts", exact: true }).click();
       await expect(page.locator('[data-slot="workspace"]')).toHaveAttribute(
         "data-session-id",
-        CAKE_CHAT_SESSION_ID,
+        "visual-assistant-markdown-code",
       );
       await expect(input).toHaveValue("Use this report");
 
@@ -151,7 +152,6 @@ for (const theme of ["light", "dark"] as const) {
               view.getVisible(),
           );
         });
-      // Global Cake Chat has no project directory, so it offers no VS Code mode (582d0fc7).
       for (const mode of ["Main", "Browser"] as const) {
         if (mode !== "Main") {
           await page
@@ -253,11 +253,7 @@ test("Widget keeps its live frame and unsaved edits from side pane to fullscreen
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1600, height: 1000 });
     await findVisualCaptureScenario("cake-chat")!.prepare(page, "default");
-    await page.getByRole("button", { name: "1 artifacts" }).click();
-    await page
-      .getByRole("dialog", { name: "Artifacts", exact: true })
-      .getByRole("button", { name: /Inline visualization/ })
-      .click();
+    await openArtifactLink(app, "cake-widget");
     const pane = page.getByRole("complementary", { name: "Inline visualization", exact: true });
     const surface = page.getByRole("dialog", { name: "Inline visualization", exact: true });
     const artifact = page.locator('[data-artifact-id="cake-widget"]');

@@ -37,7 +37,7 @@ export const MergeQueueView = observer(function MergeQueueView({
   const unfinished = store.unfinished(projectPath);
   return (
     // In a narrow pane the header keeps the insets of the content.
-    <div className="relative h-full min-h-0 @max-[40rem]/session-pane:[&>[data-slot=chat-header]>div]:px-4 phone:[&>[data-slot=chat-header]>div]:px-3">
+    <div className="relative h-full min-h-0 @max-[40rem]/session-pane:[&>[data-slot=chat-header]>div]:[--chat-gutter:1rem] phone:[&>[data-slot=chat-header]>div]:[--chat-gutter:0.75rem]">
       {header && <ChatHeader>{header}</ChatHeader>}
       <div
         ref={setScroller}

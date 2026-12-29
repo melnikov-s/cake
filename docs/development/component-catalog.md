@@ -5,7 +5,7 @@ Compose these before creating a new control. Props, styling, interaction details
 examples belong in their source, callers and focused tests—not a second API specification.
 See `AGENTS.md` for renderer implementation rules.
 
-[`WorkspaceHeader`](../../src/renderer/components/ui/workspace-header.tsx) keeps conversation, Browser and VS Code breadcrumbs and right-aligned workspace actions on shared rows. Its title row stays stable independently of the embedded editor's native title bar; narrow action rows scroll rather than wrap. The drop-down chat uses its compact variant.
+[`WorkspaceHeader`](../../src/renderer/components/ui/workspace-header.tsx) is the title row of a pane that has no chat header: a tool pane without its chat, the browser app and the drop-down chat (its compact variant). It shows the path and the right-aligned chat buttons; narrow action rows scroll rather than wrap. `ChatActionsContext` hands the shown chat's buttons to the row that names it, which is usually `ChatHeader`. A layout that shows them itself provides `undefined`, so they are never on screen twice.
 
 ## Controls and disclosure
 
@@ -244,7 +244,7 @@ project/global rail and exclusive To-dos/Sessions Workspace accessory across con
 and native tool modes. [`ConversationBreadcrumb`](../../src/renderer/components/conversation-breadcrumb.tsx)
 shows clickable public ownership lineage and the registered route home.
 [`ConversationTitle`](../../src/renderer/components/conversation-title.tsx) names the displayed conversation or subagent in [`ChatHeader`](../../src/renderer/components/chat-header.tsx),
-the row a main chat shares with its pinned topic and to-do headings. `useChatTitle` returns nothing where
+the row a main chat shares with its pinned topic and to-do headings. The row ends with the chat's buttons from `ChatActionsContext`. `useChatTitle` returns nothing where
 a pane header already shows the path, such as the browser host.
 [`WorkspaceChatLayout`](../../src/renderer/components/workspace-chat-layout.tsx) composes
 the primary tool workspace and optional authoritative Chat companion for that same focused

@@ -70,20 +70,19 @@
   initial-value: 0;
 }
 
-/* A heading rests either below the project name or in line after it. On the way it first moves
-   right, clear of the name, then up. The inset follows from the remaining distance, so the two
+/* A heading rests either below the project name or in line after it, before the chat's buttons.
+   On the way it first narrows, clear of both, then moves up. The inset follows from the remaining distance, so the two
    cannot meet at any scroll position or speed. useHeadingDock sets the position. */
 .transcript-heading {
   --heading-top: 100;
   --heading-dock: 0;
-  --heading-inset: calc(
-    (var(--chat-identity-width, 0px) + 6px) *
-      clamp(
-        0,
-        (var(--chat-identity-height, 0) + 12 - var(--heading-top) * (1 - var(--heading-dock))) / 12,
-        1
-      )
+  --heading-joined: clamp(
+    0,
+    (var(--chat-identity-height, 0) + 12 - var(--heading-top) * (1 - var(--heading-dock))) / 12,
+    1
   );
+  --heading-inset: calc((var(--chat-identity-width, 0px) + 6px) * var(--heading-joined));
+  --heading-end-inset: calc(var(--chat-actions-width, 0px) * var(--heading-joined));
   translate: 0 calc(var(--heading-top) * var(--heading-dock) * -1px);
   transition: --heading-dock 200ms ease-in-out;
 }

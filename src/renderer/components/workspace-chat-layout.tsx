@@ -1,6 +1,7 @@
 import {
   useContext,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -11,6 +12,7 @@ import { MIN_WORKSPACE_PANEL_WIDTH } from "../lib/workspace-panel-geometry";
 import { ResizeHandle } from "./ui/resize-handle";
 import { WorkspaceNavigator } from "./workspace-navigator";
 import { PopoverBoundaryContext } from "./ui/popover";
+import { TooltipPlacementContext } from "./ui/icon-button";
 import { WorkspaceChromeContext } from "./ui/workspace-header";
 
 /** Primary tool surface and its authoritative same-conversation companion. */
@@ -26,6 +28,7 @@ export function WorkspaceChatLayout({
   chatSidebarWidth,
   onChatSidebarWidthChange,
   terminalDock,
+  onHeaderMenu,
 }: {
   workspace: ReactNode;
   workspaceHeader?: ReactNode;
@@ -40,10 +43,16 @@ export function WorkspaceChatLayout({
   chatSidebarWidth: number;
   onChatSidebarWidthChange(width: number): void;
   terminalDock?: ReactNode;
+  /** A menu of the workspace header covers the native view down to here; 0 once it closes. */
+  onHeaderMenu?(bottom: number): void;
 }) {
   const chrome = useContext(WorkspaceChromeContext);
   const workspaceRef = useRef<HTMLElement>(null);
   const companionRef = useRef<HTMLElement>(null);
+  const popoverBoundary = useMemo(
+    () => ({ pane: companionRef, onCoverNativeView: onHeaderMenu }),
+    [onHeaderMenu],
+  );
   const [resizing, setResizing] = useState(false);
   const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
@@ -93,8 +102,10 @@ export function WorkspaceChatLayout({
             )}
             aria-label={workspaceLabel}
           >
-            <PopoverBoundaryContext.Provider value={companionRef}>
-              {workspaceHeader}
+            <PopoverBoundaryContext.Provider value={popoverBoundary}>
+              <TooltipPlacementContext value={onHeaderMenu && "above"}>
+                {workspaceHeader}
+              </TooltipPlacementContext>
             </PopoverBoundaryContext.Provider>
             <div className="min-h-0 flex-1">{workspace}</div>
           </section>

@@ -6,7 +6,7 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test, type ElectronApplication } from "@playwright/test";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
-import { openSettings, showSessions } from "./fixtures/workspace-navigation";
+import { openArtifactLibrary, openSettings, showSessions } from "./fixtures/workspace-navigation";
 import { readStateDocument } from "../helpers/state-document";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
@@ -296,8 +296,7 @@ test("permanent Cake Chat retains its input, history and settings across restart
         .click();
       await expect(queue.getByRole("listitem")).toHaveCount(5 - index);
     }
-    await page.getByRole("button", { name: "0 artifacts", exact: true }).click();
-    await page.getByRole("button", { name: "Browse all artifacts", exact: true }).click();
+    await openArtifactLibrary(page);
     await expect(page.getByLabel("Search artifact library")).toBeVisible();
     await page.getByRole("button", { name: "Close all artifacts", exact: true }).click();
     await expect(page.locator('[data-slot="workspace"]')).toHaveAttribute(
@@ -316,8 +315,7 @@ test("permanent Cake Chat retains its input, history and settings across restart
     expect(requests).toHaveLength(requestCount);
     await page.keyboard.press("Escape");
     await expect(inspectButton).toBeFocused();
-    await page.getByRole("button", { name: "0 artifacts", exact: true }).click();
-    await page.getByRole("button", { name: "Browse all artifacts", exact: true }).click();
+    await openArtifactLibrary(page);
     await expect(page.getByLabel("Search artifact library")).toBeVisible();
     // The reply lands while Cake Chat is covered and is read on return.
     releaseFirstReply?.();

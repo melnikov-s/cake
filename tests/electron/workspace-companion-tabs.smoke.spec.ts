@@ -143,7 +143,6 @@ for (const theme of ["dark", "light"] as const) {
         const modeButtons = await modeSelector.getByRole("button").all();
         for (const control of [
           ...modeButtons,
-          ...(await page.locator('[data-slot="workspace-actions"] button').all()),
           page.locator('[data-slot="shell-workspace-toggle"]'),
         ]) {
           const box = (await control.boundingBox())!;
@@ -170,13 +169,16 @@ for (const theme of ["dark", "light"] as const) {
         expect(modes.x).toBeGreaterThanOrEqual(inset.x + inset.width);
         const windowWidth = await page.evaluate(() => innerWidth);
         expect(Math.abs(modes.x + modes.width / 2 - windowWidth / 2)).toBeLessThanOrEqual(1);
-        const actions = (await page.locator('[data-slot="workspace-actions"]').boundingBox())!;
         const toggle = (await page.locator('[data-slot="shell-workspace-toggle"]').boundingBox())!;
-        expect(actions.x).toBeGreaterThan(modes.x + modes.width);
-        expect(actions.x + actions.width).toBeLessThanOrEqual(toggle.x);
-        // A divider separates the global Workspace toggle from session tools (3d30e85c).
-        expect(toggle.x - (actions.x + actions.width)).toBeGreaterThan(4);
-        expect(toggle.x - (actions.x + actions.width)).toBeLessThanOrEqual(24);
+        expect(modes.x + modes.width).toBeLessThan(toggle.x);
+        // The chat's own buttons end the row that names it, below the title bar.
+        const actions = (await page.locator('[data-slot="chat-actions"]').boundingBox())!;
+        const identity = (await page
+          .getByRole("navigation", { name: "Conversation identity" })
+          .boundingBox())!;
+        expect(actions.y).toBeGreaterThanOrEqual(header.y + header.height);
+        expect(actions.x).toBeGreaterThanOrEqual(identity.x + identity.width);
+        expect(actions.x + actions.width).toBeLessThan((await workspace.boundingBox())!.x);
       };
       await expectTopBarGeometry();
       await workspaceTabs.getByRole("button", { name: /^To-dos/ }).click();
@@ -206,16 +208,13 @@ for (const theme of ["dark", "light"] as const) {
       await expect(modeSelector).toHaveCSS("border-width", "0px");
       await expect(modeSelector).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
       await expect(modeSelector.locator('button[aria-pressed="true"]')).toHaveCount(1);
-      const tools = page.getByRole("group", { name: "Workspace tools", exact: true });
+      const tools = page.getByRole("group", { name: "Session tools", exact: true });
       await expect(tools).toHaveCSS("border-width", "0px");
       await expect(modeSelector.getByRole("button", { name: "Terminal", exact: true })).toHaveCount(
         0,
       );
       const terminal = tools.getByRole("button", { name: "Terminal", exact: true });
-      const terminalBox = (await terminal.boundingBox())!;
-      const modeBox = (await modeSelector.boundingBox())!;
-      expect(terminalBox.x - (modeBox.x + modeBox.width)).toBeGreaterThanOrEqual(16);
-      // Workspace tools use the 18px control glyph role (8abad550).
+      // Session tools use the 18px control glyph role (8abad550).
       await expect(terminal.locator("svg")).toHaveCSS("width", "18px");
       const main = modeSelector.getByRole("button", { name: "Main", exact: true });
       await expect(main).toHaveAttribute("aria-pressed", "true");
@@ -454,13 +453,12 @@ for (const theme of ["dark", "light"] as const) {
           "true",
         );
       }
-      const actions = page.locator('[data-slot="workspace-actions"]');
+      const actions = page.locator('[data-slot="chat-actions"]');
       const actionBox = (await actions.boundingBox())!;
       const modesBox = (await modeSelector.boundingBox())!;
       const toggleBox = (await toggle.boundingBox())!;
-      expect(actionBox.x).toBeGreaterThan(modesBox.x + modesBox.width);
-      expect(actionBox.x + actionBox.width).toBeLessThanOrEqual(toggleBox.x);
-      // Keyboard focus scrolls every utility into view instead of clipping targets.
+      expect(modesBox.x + modesBox.width).toBeLessThanOrEqual(toggleBox.x);
+      // The title shortens, so every button stays whole in the narrow chat.
       for (const button of await actions.getByRole("button").all()) {
         await button.focus();
         await expect(button).toBeInViewport({ ratio: 1 });

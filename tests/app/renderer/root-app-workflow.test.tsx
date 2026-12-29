@@ -156,8 +156,13 @@ describe("Root App workflow", () => {
 
     await user.click(screen.getByRole("button", { name: "Open Project Chat for Alpha" }));
     await expectFocused("Message Project Chat", "Project Chat draft");
-    await user.click(screen.getByRole("button", { name: /^\d+ artifacts$/ }));
-    await user.click(await screen.findByRole("button", { name: "Browse all artifacts" }));
+    expect(screen.queryByRole("button", { name: /^\d+ artifacts$/ })).toBeNull();
+    await user.click(
+      within(screen.getByRole("navigation", { name: "Projects and global utilities" })).getByRole(
+        "button",
+        { name: "Artifacts" },
+      ),
+    );
     expect(await screen.findByRole("searchbox", { name: "Search artifact library" })).toBeDefined();
     await user.click(screen.getByRole("button", { name: "Close all artifacts" }));
     expect((await composer("Message Project Chat")).value).toBe("Project Chat draft");

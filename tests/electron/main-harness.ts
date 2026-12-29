@@ -27,3 +27,11 @@ export function emitRendererEvent(application: ElectronApplication, event: CakeE
     emit(input);
   }, event);
 }
+
+/** Opens an artifact in the shown chat's pane, as its link in a message does. */
+export function openArtifactLink(application: ElectronApplication, lineageId: string) {
+  return emitRendererEvent(application, {
+    type: "cake-link-open-requested",
+    link: `cake://artifact/${lineageId}`,
+  });
+}

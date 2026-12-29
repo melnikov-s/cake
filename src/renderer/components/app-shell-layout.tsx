@@ -19,6 +19,7 @@ import { AppSurfaceHeader } from "./app-surface-header";
 import { ConversationFocusContext } from "../lib/conversation-focus-context";
 import { FullscreenViewportContext } from "./fullscreen-viewport-context";
 import { WorkspaceChromeContext } from "./ui/workspace-header";
+import { WorkspaceModeControls } from "./workspace-mode-controls";
 import { isMacPlatform, nativeWindowControlsInset } from "../lib/platform";
 import {
   MIN_WORKSPACE_PANEL_WIDTH,
@@ -56,7 +57,6 @@ export const AppShellLayout = observer(function AppShellLayout({
   const applicationView = shell.coversLeftBar;
   const shellRef = useRef<HTMLElement>(null);
   const [resizingPanel, setResizingPanel] = useState(false);
-  const [modeTarget, setModeTarget] = useState<HTMLDivElement | null>(null);
   const [actionTarget, setActionTarget] = useState<HTMLDivElement | null>(null);
   const [titleTarget, setTitleTarget] = useState<HTMLDivElement | null>(null);
   // Measured, because the iOS keyboard shrinks the shell without changing any media query.
@@ -106,10 +106,8 @@ export const AppShellLayout = observer(function AppShellLayout({
   return (
     <WorkspaceChromeContext
       value={{
-        mode: modeTarget,
-        actions: actionTarget,
         titleInChat,
-        title: titleInBar ? titleTarget : undefined,
+        titleBar: titleInBar ? { title: titleTarget, actions: actionTarget } : undefined,
       }}
     >
       <main
@@ -161,13 +159,15 @@ export const AppShellLayout = observer(function AppShellLayout({
               className="w-[max(0.5rem,var(--window-controls-width,0px))] touch:w-[var(--shell-navigation-width)] phone:@container/shell-title phone:flex phone:h-full phone:w-full phone:min-w-0 phone:items-center phone:pl-[var(--shell-navigation-width)]"
             />
             <div
-              ref={setModeTarget}
               data-slot="workspace-mode"
               className="flex w-max items-center [app-region:no-drag]"
-            />
+            >
+              <WorkspaceModeControls mode={workspaceMode ?? "normal"} />
+            </div>
             <div
               ref={setActionTarget}
-              className="flex h-full min-w-0 max-w-[50vw] items-center justify-end pr-14 phone:max-w-none phone:pr-13"
+              // Keeps the modes clear of the Workspace button. A low phone's chat buttons go here.
+              className="flex h-full min-w-0 items-center justify-end pr-11 phone:pr-13"
             />
           </div>
         )}
@@ -278,11 +278,6 @@ export const AppShellLayout = observer(function AppShellLayout({
             data-slot="shell-workspace-controls"
             className="absolute right-2 top-0 z-40 flex h-title-bar items-center gap-1 phone:right-[calc(0.25rem+var(--safe-right))] [app-region:no-drag]"
           >
-            <span
-              aria-hidden="true"
-              data-slot="workspace-tools-divider"
-              className="mx-1 h-4 w-px shrink-0 bg-hairline phone:hidden"
-            />
             <SidebarNavigationControls />
           </div>
         )}

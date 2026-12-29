@@ -189,6 +189,53 @@ export const SettingsAppearanceSection = observer(function SettingsAppearanceSec
             )}
           </div>
         </div>
+        <SettingsRow
+          id="setting-work-log-view"
+          controlId="work-log-view"
+          label="Work log view"
+          description="Auto shows a diff for work that changed files and a log for the rest. Diff keeps the rest closed."
+        >
+          {(field) => (
+            <Select
+              {...field}
+              value={appearance.workLogViewMode}
+              onChange={(event) => {
+                const mode = event.target.value;
+                if (mode === "auto" || mode === "diff" || mode === "log")
+                  appearance.setWorkLogViewMode(mode);
+              }}
+            >
+              <option value="auto">Auto</option>
+              <option value="diff">Diff</option>
+              <option value="log">Log</option>
+            </Select>
+          )}
+        </SettingsRow>
+        <SettingsRow
+          id="setting-work-log-detail"
+          controlId="work-log-detail"
+          label="Work log detail"
+        >
+          {(field) => (
+            <Select
+              {...field}
+              value={appearance.workLogsExpansion}
+              onChange={(event) => {
+                const expansion = event.target.value;
+                if (
+                  expansion === "collapsed" ||
+                  expansion === "expanded" ||
+                  expansion === "fully-expanded"
+                )
+                  appearance.setWorkLogsExpansion(expansion);
+              }}
+            >
+              <option value="collapsed">Collapsed</option>
+              <option value="expanded">Compact</option>
+              <option value="fully-expanded">Full</option>
+            </Select>
+          )}
+        </SettingsRow>
         <SettingsToggle
           id="setting-project-avatars"
           label="Project avatars"

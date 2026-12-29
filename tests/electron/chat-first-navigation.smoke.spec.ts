@@ -98,7 +98,7 @@ test("project home and native Browser keep conversation drafts and route To-do c
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
     await expectComposerControlsFit(workerDraft);
     const openDiscussion = async () => {
-      await page.getByRole("button", { name: /^Conversation options \(1 side chat\)/ }).click();
+      await page.getByRole("button", { name: /^Side chats, 1 open/ }).click();
       await page
         .getByRole("region", { name: "Side chats", exact: true })
         .getByRole("button", { name: "Selection-path audit", exact: true })
@@ -237,13 +237,13 @@ test("Discussion-owned subagent launches through supported controls and its rele
     await scenario.prepare(page, "sessions", application);
     const tree = page.getByRole("region", { name: /^(?:Project|All) Sessions$/, exact: true });
     await tree.getByRole("button", { name: /^Focus restoration(?: |$)/ }).click();
-    // Open conversation options for the selected session, not the one being replaced.
+    // Open the side chats of the selected session, not the one being replaced.
     await expect(
       page.getByRole("navigation", { name: "Conversation identity" }).getByRole("button").last(),
     ).toHaveText("Focus restoration");
-    await page.getByRole("button", { name: /^Conversation options/ }).click();
+    await page.getByRole("button", { name: /^Side chats/ }).click();
     await page
-      .getByRole("dialog", { name: "Conversation options" })
+      .getByRole("dialog", { name: "Open side chats" })
       .getByRole("button", { name: "Selection-path audit", exact: true })
       .click();
     // The released worker's history opens from its delivered report (the Side chats menu

@@ -108,11 +108,7 @@ it("opens a parsed disjoint Markdown source link as two native-resolved selectio
         transcriptBehavior={projectTranscriptBehaviorFor(root, session)}
       />
     ) : (
-      <ProjectWorkspaceSurface
-        session={session}
-        mode={session.presentationMode}
-        browserMode={false}
-      />
+      <ProjectWorkspaceSurface session={session} mode={session.presentationMode} />
     );
   });
   const view = render(

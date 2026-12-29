@@ -65,11 +65,9 @@ test("capture focuses its composer without collapsing a visible human Side Chat 
     const composer = page.getByRole("combobox", { name: "Message Project Chat", exact: true });
     await composer.fill("Keep parent draft");
     const openSideChat = async () => {
+      await page.getByRole("button", { name: "Side chats, 1 open", exact: true }).click();
       await page
-        .getByRole("button", { name: "Conversation options (1 side chat)", exact: true })
-        .click();
-      await page
-        .getByRole("dialog", { name: "Conversation options" })
+        .getByRole("dialog", { name: "Open side chats" })
         .getByRole("button", { name: sideChatTabTitles[0], exact: true })
         .click();
     };

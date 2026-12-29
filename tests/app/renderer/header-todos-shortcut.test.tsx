@@ -8,10 +8,7 @@ import { CakeChatPaneHeader } from "../../../src/renderer/components/cake-chat-p
 import { CakeChatWorkspaceControls } from "../../../src/renderer/components/cake-chat-workspace-controls";
 import { ProjectPaneHeader } from "../../../src/renderer/components/project-pane-header";
 import { ProjectWorkspaceControls } from "../../../src/renderer/components/project-workspace-controls";
-import {
-  WorkspaceChromeContext,
-  WorkspaceHeader,
-} from "../../../src/renderer/components/ui/workspace-header";
+import { WorkspaceHeader } from "../../../src/renderer/components/ui/workspace-header";
 import { WorkspaceNavigator } from "../../../src/renderer/components/workspace-navigator";
 import { projectRecord } from "./fixtures/catalog-fixtures";
 import {
@@ -61,9 +58,9 @@ it.each(
       root.navigationStore.selectProjectSession(session.sessionId);
       controls =
         mode === "normal" ? (
-          <ProjectPaneHeader session={session} browserMode={false} />
+          <ProjectPaneHeader session={session} />
         ) : (
-          <ProjectWorkspaceControls session={session} mode={mode} browserMode={false} />
+          <ProjectWorkspaceControls session={session} />
         );
     } else {
       const session = root.cakeChatCollectionStore.registry.load(navigatorHomeId);
@@ -72,40 +69,33 @@ it.each(
         mode === "normal" ? (
           <CakeChatPaneHeader session={session} />
         ) : (
-          <CakeChatWorkspaceControls session={session} mode={mode} browserMode={false} />
+          <CakeChatWorkspaceControls session={session} />
         );
     }
-    const chrome = { mode: document.createElement("div"), actions: document.createElement("div") };
-    document.body.append(chrome.mode, chrome.actions);
     const view = render(
       <StoreProvider store={root}>
-        <WorkspaceChromeContext value={chrome}>
-          <WorkspaceHeader title="Conversation controls">{controls}</WorkspaceHeader>
-        </WorkspaceChromeContext>
+        <WorkspaceHeader title="Conversation controls">{controls}</WorkspaceHeader>
         <WorkspaceNavigator />
       </StoreProvider>,
     );
     try {
-      const header = within(chrome.actions);
+      const header = within(document.querySelector<HTMLElement>('[data-slot="workspace-header"]')!);
       expect(header.queryByRole("button", { name: "To-dos" })).toBeNull();
       expect(header.queryByRole("button", { description: /open to-dos/ })).toBeNull();
-      expect(header.getByRole("button", { name: "0 artifacts" })).toBeDefined();
-      expect(
-        header.getByRole("button", { name: "Conversation options (1 side chat)" }),
-      ).toBeDefined();
+      expect(header.queryByRole("button", { name: "0 artifacts" }) !== null).toBe(
+        kind === "project",
+      );
+      expect(header.getByRole("button", { name: "Side chats, 1 open" })).toBeDefined();
       const tools = header.getByRole("group", { name: "Session tools" });
       expect(
         within(tools)
           .getAllByRole("button")
           .map((button) => button.getAttribute("aria-label")),
-      ).toEqual(["0 artifacts", "Terminal", "Conversation options (1 side chat)"]);
+      ).toEqual([...(kind === "project" ? ["0 artifacts"] : []), "Terminal", "Side chats, 1 open"]);
       expect(within(tools).queryByRole("button", { name: /Review changes/ })).toBeNull();
       expect(header.queryByRole("button", { name: /Review changes/ }) !== null).toBe(
         kind === "project",
       );
-      for (const name of ["Main", "VS Code", "Browser"]) {
-        expect(within(chrome.mode).getByRole("button", { name })).toBeDefined();
-      }
 
       const user = userEvent.setup();
       const workspace = within(screen.getByRole("complementary", { name: "Workspace" }));
@@ -116,8 +106,6 @@ it.each(
       expect(workspace.getByRole("button", { name: "Keep the To-dos tab" })).toBeDefined();
     } finally {
       view.unmount();
-      chrome.mode.remove();
-      chrome.actions.remove();
     }
   },
 );

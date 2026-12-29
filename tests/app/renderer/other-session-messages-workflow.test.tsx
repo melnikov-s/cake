@@ -236,7 +236,7 @@ async function openChat(
     });
   const view = render(
     <StoreProvider store={root}>
-      {inCake ? <CakeChatSurface /> : <ProjectConversationSurface browserMode={false} />}
+      {inCake ? <CakeChatSurface /> : <ProjectConversationSurface />}
     </StoreProvider>,
   );
   const user = userEvent.setup();

@@ -398,11 +398,17 @@ export async function prepareBrowserVisual(page: Page, scenario: string, state =
       await page.getByRole("button", { name: /Mobile layout sample/ }).click();
       await expect(page.getByRole("heading", { name: "Supporting pane" })).toBeVisible();
     } else if (state === "tools") {
-      await page.getByRole("button", { name: "Conversation options", exact: true }).click();
-      const options = page.getByRole("dialog", { name: "Conversation options" });
-      await options.getByRole("button", { name: "Log view mode", exact: true }).click();
-      await options.getByRole("button", { name: "Full work logs", exact: true }).click();
-      await page.keyboard.press("Escape");
+      const settings = (await browserRail(page)).getByRole("button", {
+        name: "Settings",
+        exact: true,
+      });
+      await settings.click();
+      const section = page.getByRole("combobox", { name: "Settings section" });
+      if (await section.isVisible()) await section.selectOption("appearance");
+      else await page.getByRole("button", { name: "Appearance", exact: true }).click();
+      await page.getByRole("combobox", { name: "Work log view" }).selectOption("Log");
+      await page.getByRole("combobox", { name: "Work log detail" }).selectOption("Full");
+      await page.getByRole("button", { name: "Back to chat", exact: true }).click();
       await page.locator('[data-slot="tool"]').first().scrollIntoViewIfNeeded();
       await expect(page.locator('[data-slot="tool-details"]').first()).toBeVisible();
     } else if (state === "multiline" || state === "long-draft") {

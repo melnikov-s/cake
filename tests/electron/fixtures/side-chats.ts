@@ -1,10 +1,7 @@
 import type { Page } from "@playwright/test";
 
-/** Opens the list of a conversation's side chats, which the header has under its options. */
+/** Opens the list of a conversation's side chats, from the button in its header. */
 export async function openSideChatList(page: Page, count: number) {
-  const chats = count === 1 ? "side chat" : "side chats";
-  await page
-    .getByRole("button", { name: `Conversation options (${count} ${chats})`, exact: true })
-    .click();
-  return page.getByRole("dialog", { name: "Conversation options" });
+  await page.getByRole("button", { name: `Side chats, ${count} open`, exact: true }).click();
+  return page.getByRole("dialog", { name: "Open side chats" });
 }

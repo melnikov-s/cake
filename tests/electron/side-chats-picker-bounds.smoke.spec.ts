@@ -104,10 +104,10 @@ for (const theme of ["dark", "light"] as const) {
       // Let the newly mounted conversation finish its initial composer focus before opening a popup.
       await expect(composer).toBeFocused();
       const trigger = page.getByRole("button", {
-        name: "Conversation options (1 side chat)",
+        name: "Side chats, 1 open",
         exact: true,
       });
-      const popup = page.getByRole("dialog", { name: "Conversation options", exact: true });
+      const popup = page.getByRole("dialog", { name: "Open side chats", exact: true });
       const entry = popup.getByRole("button", { name: "Quick greeting", exact: true });
       const openPicker = async () => {
         await trigger.click();

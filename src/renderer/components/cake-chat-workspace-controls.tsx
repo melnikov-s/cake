@@ -1,24 +1,17 @@
 import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
 import type { CakeChatSessionStore } from "../stores/CakeChatSessionStore";
-import { WorkspaceModeControls } from "./workspace-mode-controls";
-import { SessionMoreMenu } from "./session-more-menu";
 import { SessionToolsGroup } from "./session-tools-group";
-import { SessionArtifactMenu } from "./session-artifact-menu";
 import { ConversationActivity } from "./conversation-activity";
+import { SideChatsMenu } from "./side-chats-menu";
+import { TerminalButton } from "./terminal-button";
 
 export const CakeChatWorkspaceControls = observer(function CakeChatWorkspaceControls({
   session,
-  mode,
-  browserMode,
 }: {
   session: CakeChatSessionStore;
-  mode: "browser" | "vscode";
-  browserMode: boolean;
 }) {
   const root = useStore(RootStore);
-  const presentation = root.projectWorkbenchStore.presentationStore;
-  const terminal = root.terminalStore;
   return (
     <>
       {!session.conversationSessionStore.chatStore.composerVisible && (
@@ -30,22 +23,11 @@ export const CakeChatWorkspaceControls = observer(function CakeChatWorkspaceCont
         />
       )}
       <SessionToolsGroup>
-        <SessionArtifactMenu session={session} />
-        <WorkspaceModeControls
-          mode={mode}
-          terminalAvailable={terminal.available}
-          terminalOpen={terminal.open}
-          browserHost={browserMode}
-          ideAvailable={Boolean(root.workspaceProjectPath)}
-          onBackToAgent={() => void presentation.backToAgent()}
-          onOpenBrowser={() => void presentation.openBrowser()}
-          onOpenIde={() => void presentation.openIde()}
-          onToggleTerminal={() => void terminal.toggle()}
-        />
-        <SessionMoreMenu
-          session={session}
-          chatStore={session.conversationSessionStore.chatStore}
-          onOpenSideChat={() => root.workspaceNavigatorStore.showChat()}
+        <TerminalButton />
+        <SideChatsMenu
+          store={session}
+          countPlacement="inline"
+          onOpen={() => root.workspaceNavigatorStore.showChat()}
         />
       </SessionToolsGroup>
     </>

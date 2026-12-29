@@ -7,6 +7,7 @@ import { TurnId } from "../../../src/contracts/conversations/conversation-data";
 import type { Client } from "../../../src/renderer/client/Client";
 import { ProjectComposerHeader } from "../../../src/renderer/components/project-composer-header";
 import { ProjectPaneHeader } from "../../../src/renderer/components/project-pane-header";
+import { WorkspaceModeControls } from "../../../src/renderer/components/workspace-mode-controls";
 import { MarkdownLinkProvider } from "../../../src/renderer/components/ai-elements/markdown";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import { applySessionSignalsUpdate } from "../../../src/renderer/reducers/SessionSignalsReducer";
@@ -62,9 +63,12 @@ async function renderSession(integration: typeof cloud | typeof local, evidence:
         project.path,
       ),
     });
+  root.navigationStore.selectProjectSession("bound");
+  root.projectWorkbenchStore.showLoadedSession("bound");
   const view = render(
     <StoreProvider store={root}>
-      <ProjectPaneHeader session={session} browserMode={false} />
+      <WorkspaceModeControls mode="normal" />
+      <ProjectPaneHeader session={session} />
       <ProjectComposerHeader session={session} />
     </StoreProvider>,
   );

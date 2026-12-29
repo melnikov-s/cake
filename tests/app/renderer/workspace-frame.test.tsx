@@ -180,16 +180,11 @@ function renderWorkspace(
   });
   const surface =
     kind === "project" ? (
-      <ProjectWorkspaceSurface
-        session={root.sessionRegistry.findSession(projectId)!}
-        mode={mode}
-        browserMode={false}
-      />
+      <ProjectWorkspaceSurface session={root.sessionRegistry.findSession(projectId)!} mode={mode} />
     ) : (
       <CakeChatWorkspaceSurface
         session={root.cakeChatCollectionStore.registry.find(chatId)!}
         mode={mode}
-        browserMode={false}
       />
     );
   const view = render(
@@ -447,63 +442,42 @@ describe.each<Kind>(["project", "cake-chat"])("%s workspace frame", (kind) => {
     },
   );
 
-  // 3d30e85c grouped header session tools: the work-log trigger stays after Terminal in every mode,
-  // including VS Code, instead of moving beside the shell pane toggle.
-  it("keeps one work-log trigger after Terminal in the session tools in every mode and preserves its behavior", async () => {
+  it("keeps the chat's buttons in the row that names it in every mode, with Artifacts only in a session", async () => {
     using f = renderWorkspace(kind, "vscode", false, true);
-    const shellControls = document.querySelector('[data-slot="shell-workspace-controls"]')!;
-    const trigger = () => screen.getByRole("button", { name: "Conversation options" });
-    const expectToolbarPlacement = () => {
-      expect(screen.getAllByRole("button", { name: "Conversation options" })).toHaveLength(1);
-      const buttons = screen.getAllByRole("button");
-      expect(buttons[buttons.indexOf(trigger()) - 1]).toBe(
-        screen.getByRole("button", { name: "Terminal" }),
-      );
-      expect(trigger().closest('[data-slot="session-tools"]')).not.toBeNull();
-      expect(shellControls.contains(trigger())).toBe(false);
-      expect(trigger().querySelectorAll("svg")).toHaveLength(1);
+    const names = kind === "project" ? ["0 artifacts"] : [];
+    const expectButtons = (row: "chat-header" | "workspace-header") => {
+      // One set of buttons on screen, beside the chat's name.
+      const tools = screen.getByRole("group", { name: "Session tools" });
+      expect(
+        within(tools)
+          .getAllByRole("button")
+          .map((button) => button.getAttribute("aria-label")),
+      ).toEqual([...names, "Terminal", "Side chats"]);
+      const header = tools.closest('[data-slot="chat-header"], [data-slot="workspace-header"]')!;
+      expect(header.getAttribute("data-slot")).toBe(row);
+      expect(
+        within(header as HTMLElement).getByRole("navigation", { name: "Conversation identity" }),
+      ).toBeDefined();
+      // The window's own bar keeps only what is for the whole window.
+      const titleBar = document.querySelector<HTMLElement>(
+        '[data-slot="workspace-native-header"]',
+      )!;
+      expect(
+        within(titleBar)
+          .getAllByRole("button")
+          .map((button) => button.getAttribute("aria-label")),
+      ).toEqual(["Main", "VS Code", "Browser"]);
     };
-    // A saved VS Code preference is not enough: the editor must actually be shown.
-    expectToolbarPlacement();
     await f.user.click(screen.getByRole("button", { name: "VS Code" }));
-    expectToolbarPlacement();
-    const presentation = f.session.conversationSessionStore.chatStore.workLogPresentation;
-    const setViewMode = vi.spyOn(presentation, "setViewMode");
-    const setExpansion = vi.spyOn(presentation, "setExpansion");
-    await f.user.click(trigger());
-    for (const [name, value] of [
-      ["Auto view mode", "auto"],
-      ["Diff view mode", "diff"],
-      ["Log view mode", "log"],
-    ] as const) {
-      await f.user.click(screen.getByRole("button", { name }));
-      expect(setViewMode).toHaveBeenLastCalledWith(value);
-      expect(screen.getByRole("button", { name }).getAttribute("aria-pressed")).toBe("true");
-    }
-    for (const [name, value] of [
-      ["Collapsed work logs", "collapsed"],
-      ["Compact work logs", "expanded"],
-      ["Full work logs", "fully-expanded"],
-    ] as const) {
-      await f.user.click(screen.getByRole("button", { name }));
-      expect(setExpansion).toHaveBeenLastCalledWith(value);
-      expect(screen.getByRole("button", { name }).getAttribute("aria-pressed")).toBe("true");
-    }
-    await f.user.click(trigger());
+    expectButtons("chat-header");
     await f.user.click(screen.getByRole("button", { name: "Close Workspace" }));
-    expectToolbarPlacement();
+    expectButtons("workspace-header");
     await f.user.click(screen.getByRole("button", { name: "Open Workspace" }));
-    expectToolbarPlacement();
-    await f.user.click(screen.getByRole("button", { name: "Main" }));
-    expectToolbarPlacement();
+    expectButtons("chat-header");
     await f.user.click(screen.getByRole("button", { name: /^Browser$/ }));
-    expectToolbarPlacement();
-    await f.user.click(screen.getByRole("button", { name: "VS Code" }));
-    expectToolbarPlacement();
-    await f.user.click(trigger());
-    for (const name of ["Log view mode", "Full work logs"]) {
-      expect(screen.getByRole("button", { name }).getAttribute("aria-pressed")).toBe("true");
-    }
+    expectButtons("chat-header");
+    await f.user.click(screen.getByRole("button", { name: "Main" }));
+    expectButtons("chat-header");
   });
 
   it.each(
@@ -925,15 +899,9 @@ describe.each<Kind>(["project", "cake-chat"])("%s workspace frame", (kind) => {
       expect(
         screen.getByRole("complementary", { name: "Current conversation companion" }),
       ).toBeDefined();
-      expect(screen.getByRole("group", { name: "Conversation workspace" })).toBeDefined();
       expect(
         screen.getByText(kind === "project" ? "Project task" : "Project coordinator", {
           selector: "strong",
-        }),
-      ).toBeDefined();
-      expect(
-        screen.getByRole("button", {
-          name: mode === "browser" ? "VS Code" : "Browser",
         }),
       ).toBeDefined();
       expect(

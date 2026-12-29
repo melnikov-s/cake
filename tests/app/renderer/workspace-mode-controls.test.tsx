@@ -287,8 +287,7 @@ describe("Workspace mode navigation", () => {
     });
     // jsdom checks shared layout wiring, not pixel geometry (covered by Electron).
     const layout = (mode: "chat" | "tool", identity: "chat" | "pane" = "chat") => {
-      const tools = screen.getByRole("group", { name: "Workspace tools" });
-      const header = tools.closest<HTMLElement>('[data-slot="workspace-native-header"]')!;
+      const header = document.querySelector<HTMLElement>('[data-slot="workspace-native-header"]')!;
       expect(screen.queryByRole("group", { name: "Conversation history" })).toBeNull();
       expect(header.querySelector('[data-slot="workspace-title"]')).toBeNull();
       const modes = within(header).getByRole("group", { name: "Conversation workspace" });
@@ -303,9 +302,8 @@ describe("Workspace mode navigation", () => {
           .map((button) => button.textContent),
       ).toEqual(["Chat", "Code", "Browser"]);
       for (const button of within(modes).getAllByRole("button")) {
-        expect(button.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+        expect(button.querySelector('svg[aria-hidden="true"]')!.getAttribute("width")).toBe("12");
       }
-      expect(tools.classList.contains("border")).toBe(false);
       expect(modes.classList.contains("border")).toBe(false);
       expect(modes.classList.contains("bg-foreground/[0.05]")).toBe(true);
       expect(modes.querySelectorAll('[aria-pressed="true"]')).toHaveLength(1);
@@ -314,36 +312,22 @@ describe("Workspace mode navigation", () => {
         expect(button.classList.contains("aria-pressed:text-foreground")).toBe(true);
         expect(button.classList.contains("aria-pressed:text-accent")).toBe(false);
       }
-      const actions = header.querySelector('[data-slot="workspace-actions"]')!;
       const center = header.querySelector('[data-slot="workspace-mode"]')!;
       expect(center.contains(modes)).toBe(true);
-      expect(actions.contains(modes)).toBe(false);
-      const utilities = [...actions.querySelectorAll("button")];
-      expect(utilities.map((button) => button.getAttribute("aria-label"))).toEqual([
-        ...(mode === "chat" ? ["Back to Project Chat for Project"] : []),
-        "Review changes",
-        "0 artifacts",
-        "Terminal",
-        "Conversation options",
-      ]);
-      const terminal = within(tools).getByRole("button", { name: "Terminal" });
-      expect(modes.contains(terminal)).toBe(false);
+      // The chat's own buttons are in the row that names it, not in the window's bar.
+      expect(header.querySelectorAll("button")).toHaveLength(3);
       const sessionTools = screen.getByRole("group", { name: "Session tools" });
-      expect(sessionTools.contains(terminal)).toBe(true);
       expect(
         within(sessionTools)
           .getAllByRole("button")
           .map((button) => button.getAttribute("aria-label")),
-      ).toEqual(["0 artifacts", "Terminal", "Conversation options"]);
-      expect(sessionTools.contains(modes)).toBe(false);
-      const globalPanel = screen.getByRole("button", { name: /^(Open|Close) Workspace$/ });
-      expect(sessionTools.contains(globalPanel)).toBe(false);
-      const separator = globalPanel.previousElementSibling!;
-      expect(separator.getAttribute("data-slot")).toBe("workspace-tools-divider");
-      expect(separator.getAttribute("aria-hidden")).toBe("true");
-      expect(separator.classList.contains("w-px")).toBe(true);
-      expect(tools.querySelector('[aria-hidden="true"].w-px')).toBeNull();
-      expect(actions.classList.contains("overflow-x-auto")).toBe(true);
+      ).toEqual(["0 artifacts", "Terminal", "Side chats"]);
+      const actions = sessionTools.parentElement!;
+      expect(
+        [...actions.querySelectorAll("button")].map((button) => button.getAttribute("aria-label")),
+      ).toEqual(["Review changes", "0 artifacts", "Terminal", "Side chats"]);
+      expect(actions.closest('[data-slot="chat-header"]') !== null).toBe(identity === "chat");
+      expect(actions.closest('[data-slot="workspace-header"]') !== null).toBe(identity === "pane");
       // The chat names the conversation; with the companion closed the tool pane does.
       const project = screen.getByRole("navigation", { name: "Conversation identity" });
       expect(header.contains(project)).toBe(false);
@@ -354,9 +338,6 @@ describe("Workspace mode navigation", () => {
       return {
         header: header.className,
         titleRow: header.firstElementChild!.className,
-        actions: actions.className,
-        tools: tools.className,
-        slots: [...tools.children].map((child) => child.className),
         center: center.className,
       };
     };

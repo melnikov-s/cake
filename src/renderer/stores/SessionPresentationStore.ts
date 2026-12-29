@@ -59,6 +59,13 @@ export class SessionPresentationStore extends Store<SessionPresentationStoreProp
       ) & { location: EditorLocation })
     | undefined;
 
+  /** Bottom edge of the open menu of the Code or Browser pane's header, which floats over it. */
+  headerMenuBottom = 0;
+
+  setHeaderMenuBottom(bottom: number) {
+    this.headerMenuBottom = bottom;
+  }
+
   closeFilePreview() {
     this.filePreview = undefined;
   }

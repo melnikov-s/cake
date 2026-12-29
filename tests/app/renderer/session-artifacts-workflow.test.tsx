@@ -743,6 +743,15 @@ describe("Session artifact workflows", () => {
     const chooseSession = async (name: RegExp) => {
       await fixture.user.click(screen.getByRole("button", { name: "Search sessions" }));
       await fixture.user.click(screen.getByRole("option", { name }));
+      // The buttons belong to the chat, so an earlier click would open the previous one's menu.
+      await waitFor(() =>
+        expect(
+          within(screen.getByRole("navigation", { name: "Conversation identity" })).getByRole(
+            "button",
+            { name },
+          ),
+        ).toBeDefined(),
+      );
     };
     await screen.findByRole("button", { name: "0 artifacts" });
     for (const title of ["Child session", "Unrelated session", "Parent session"]) {

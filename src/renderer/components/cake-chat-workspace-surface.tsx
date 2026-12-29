@@ -11,11 +11,9 @@ import { ConversationBreadcrumb } from "./conversation-breadcrumb";
 export const CakeChatWorkspaceSurface = observer(function CakeChatWorkspaceSurface({
   session,
   mode,
-  browserMode,
 }: {
   session: CakeChatSessionStore;
   mode: "browser" | "vscode";
-  browserMode: boolean;
 }) {
   const root = useStore(RootStore);
   return (
@@ -25,9 +23,7 @@ export const CakeChatWorkspaceSurface = observer(function CakeChatWorkspaceSurfa
         mode={mode}
         headerLeading={<ConversationBreadcrumb sessionId={session.sessionId} />}
         projectComposerHeader={<CakeChatComposerHeader session={session} />}
-        headerActions={
-          <CakeChatWorkspaceControls session={session} mode={mode} browserMode={browserMode} />
-        }
+        headerActions={<CakeChatWorkspaceControls session={session} />}
         sessionTitle={
           root.cakeChatCollectionStore.summaries.find(
             (chat) => chat.sessionId === session.sessionId,

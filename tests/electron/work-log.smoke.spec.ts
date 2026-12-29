@@ -5,6 +5,7 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test } from "@playwright/test";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { windowState } from "../fixtures/window-state";
+import { openSettings } from "./fixtures/workspace-navigation";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
@@ -280,39 +281,22 @@ test("does not mount collapsed work-log activity until it is expanded", async ()
     await expect.poll(() => log.locator('[data-slot="tool"]').count()).toBeGreaterThan(0);
     await expect(log.locator('[data-slot="tool"] [aria-expanded="true"]')).toHaveCount(0);
 
-    // The display options live in the menu immediately after Terminal (b51e457a).
-    const trigger = page.getByRole("button", { name: "Conversation options", exact: true });
-    const terminalBounds = await page
-      .getByRole("button", { name: "Terminal", exact: true })
-      .boundingBox();
-    const triggerBounds = await trigger.boundingBox();
-    expect(terminalBounds).not.toBeNull();
-    expect(triggerBounds).not.toBeNull();
-    expect(triggerBounds!.x).toBeGreaterThanOrEqual(terminalBounds!.x + terminalBounds!.width);
-    expect(Math.abs(triggerBounds!.y - terminalBounds!.y)).toBeLessThanOrEqual(1);
+    // Settings has the display options, as one choice for all chats.
+    const view = page.getByRole("combobox", { name: "Work log view", exact: true });
+    const detail = page.getByRole("combobox", { name: "Work log detail", exact: true });
     const openOptions = async () => {
-      await trigger.focus();
-      await page.keyboard.press("Enter");
-      const controls = page.getByRole("dialog", { name: "Conversation options" });
-      await expect(controls).toBeVisible();
-      await expect(controls.getByRole("button").first()).toBeFocused();
-      return controls;
+      await openSettings(page);
+      await page.getByRole("button", { name: /^Appearance/ }).click();
+      await expect(view).toBeVisible();
     };
     const closeOptions = async () => {
-      await page.keyboard.press("Escape");
-      await expect(trigger).toBeFocused();
-      await expect(trigger).toHaveAttribute("aria-expanded", "false");
+      await page.getByRole("button", { name: "Back to chat", exact: true }).click();
+      await expect(log).toBeVisible();
     };
-    let controls = await openOptions();
-    await expect(controls.getByRole("button", { name: "Auto view mode" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    await expect(controls.getByRole("button", { name: "Collapsed work logs" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    await controls.getByRole("button", { name: "Full work logs" }).click();
+    await openOptions();
+    await expect(view).toHaveValue("auto");
+    await expect(detail).toHaveValue("collapsed");
+    await detail.selectOption("Full");
     await closeOptions();
     await expect(log).toHaveAttribute("open", "");
     await expect
@@ -323,23 +307,17 @@ test("does not mount collapsed work-log activity until it is expanded", async ()
       })
       .toBe(true);
 
-    controls = await openOptions();
-    await expect(controls.getByRole("button", { name: "Full work logs" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    await controls.getByRole("button", { name: "Collapsed work logs" }).click();
+    await openOptions();
+    await expect(detail).toHaveValue("fully-expanded");
+    await detail.selectOption("Collapsed");
     await closeOptions();
     await expect(log).not.toHaveAttribute("open", "");
 
     // Existing shortcuts continue to update the same saved settings.
-    for (const label of ["Diff view mode", "Log view mode", "Auto view mode"]) {
+    for (const mode of ["diff", "log", "auto"]) {
       await page.keyboard.press("Control+Shift+O");
-      controls = await openOptions();
-      await expect(controls.getByRole("button", { name: label })).toHaveAttribute(
-        "aria-pressed",
-        "true",
-      );
+      await openOptions();
+      await expect(view).toHaveValue(mode);
       await closeOptions();
     }
   } finally {

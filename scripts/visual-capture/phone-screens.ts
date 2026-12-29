@@ -52,7 +52,7 @@ export const phoneScreensScenario = {
     "new-session",
     "project-actions",
     "project-settings",
-    "more-menu",
+    "side-chats-menu",
     "artifacts-menu",
     "settings",
     "settings-providers",
@@ -517,9 +517,9 @@ export async function preparePhoneScreen(page: Page, state: string) {
       await expect(actions).toHaveCount(0);
       await expect(page.getByRole("dialog")).toBeVisible();
     }
-  } else if (state === "more-menu") {
+  } else if (state === "side-chats-menu") {
     await openSession();
-    await page.getByRole("button", { name: "Conversation options", exact: true }).click();
+    await page.getByRole("button", { name: "Side chats", exact: true }).click();
   } else if (state === "artifacts-menu") {
     await openSession();
     await page

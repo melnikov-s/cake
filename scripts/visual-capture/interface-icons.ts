@@ -130,8 +130,7 @@ export function createInterfaceIconsScenario(todos: VisualCaptureScenario): Visu
         page.locator(".workbench-composer").getByRole("button", { name: "Send", exact: true }),
         18,
       );
-      const header = page.locator('[data-slot="workspace-native-header"]');
-      await expectGlyph(header.getByRole("button", { name: /^\d+ artifacts$/ }), 18);
+      await expectGlyph(page.getByRole("button", { name: /^Side chats/ }), 18);
 
       if (state === "terminal") {
         await page.getByRole("button", { name: "Terminal", exact: true }).click();

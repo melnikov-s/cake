@@ -50,7 +50,7 @@ import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
 import { ProjectRailStore } from "./ProjectRailStore";
 import { RecentNavigationStore } from "./RecentNavigationStore";
 import { ProjectRailInsetContext } from "./context/ProjectRailInsetContext";
-import { TerminalTopInsetContext } from "./context/TerminalTopInsetContext";
+import { NativeViewTopInsetContext } from "./context/NativeViewTopInsetContext";
 import { HostConnectionContext, type HostConnection } from "./context/HostConnectionContext";
 import { ActiveProjectSessionContext } from "./context/ActiveProjectSessionContext";
 import { SessionRegistryStore } from "./SessionRegistryStore";
@@ -426,8 +426,11 @@ export class RootStore extends Store<{
     return this.projectRailStore.overlayRight;
   }
 
-  [TerminalTopInsetContext.provide]() {
-    return this.terminalStore.editorTopInset;
+  [NativeViewTopInsetContext.provide]() {
+    return Math.max(
+      this.terminalStore.editorTopInset,
+      this.projectWorkbenchStore.presentationStore.headerMenuBottom,
+    );
   }
 
   [HostConnectionContext.provide]() {

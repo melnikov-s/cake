@@ -1016,7 +1016,7 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
             "bg-background/88 backdrop-blur-md pb-3 has-[[data-slot=task-section-disclosure][aria-expanded=false]]:pb-0",
             // Headings share the header's row height, and join that row after the identity.
             belowHeader &&
-              "transcript-heading [&_[data-slot$=section-label]]:min-h-[calc(2.25rem+1px)] [&_[data-slot$=section-label]]:ps-(--heading-inset)",
+              "transcript-heading [&_[data-slot$=section-label]]:min-h-[calc(2.25rem+1px)] [&_[data-slot$=section-label]]:ps-(--heading-inset) [&_[data-slot$=section-label]]:pe-(--heading-end-inset)",
           )}
         >
           <div className="mx-auto w-full max-w-3xl min-w-0 [&_[data-slot=task-section-label]]:mb-0 [&_[data-slot=conversation-section-label]]:mb-0">

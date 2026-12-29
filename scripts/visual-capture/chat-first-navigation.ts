@@ -1011,7 +1011,7 @@ export function createChatFirstNavigationScenario(
             .locator(`[data-session-id="${sessions[2][0]}"]`)
             .getByRole("button", { name: /^Focus restoration(?: |$)/ })
             .click();
-          await page.getByRole("button", { name: /^Conversation options \(1 side chat\)/ }).click();
+          await page.getByRole("button", { name: /^Side chats, 1 open/ }).click();
           await page
             .getByRole("region", { name: "Side chats", exact: true })
             .getByRole("button", { name: "Selection-path audit", exact: true })
@@ -1077,9 +1077,7 @@ export function createChatFirstNavigationScenario(
             .getByRole("button", { name: /^UI Layout Refactor(?: |$)/ })
             .click();
           if (state === "side-chats-menu") {
-            await page
-              .getByRole("button", { name: /^Conversation options \(1 side chat\)/ })
-              .click();
+            await page.getByRole("button", { name: /^Side chats, 1 open/ }).click();
             await expect(
               page.getByRole("region", { name: "Side chats", exact: true }),
             ).toBeVisible();

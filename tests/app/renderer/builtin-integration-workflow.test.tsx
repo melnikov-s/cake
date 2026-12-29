@@ -120,7 +120,7 @@ describe("Built-in integrations", () => {
     using _view = unmountOnDispose(
       render(
         <StoreProvider store={root}>
-          <ProjectConversationSurface browserMode={false} />
+          <ProjectConversationSurface />
         </StoreProvider>,
       ),
     );
@@ -155,7 +155,7 @@ describe("Built-in integrations", () => {
     using _view = unmountOnDispose(
       render(
         <StoreProvider store={root}>
-          <ProjectConversationSurface browserMode={false} />
+          <ProjectConversationSurface />
         </StoreProvider>,
       ),
     );
@@ -252,7 +252,7 @@ describe("Built-in integrations", () => {
     using _view = unmountOnDispose(
       render(
         <StoreProvider store={root}>
-          <ProjectConversationSurface browserMode={false} />
+          <ProjectConversationSurface />
         </StoreProvider>,
       ),
     );

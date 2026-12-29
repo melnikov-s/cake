@@ -68,7 +68,7 @@ export function renderChatSurface(
     <StoreProvider store={fixture.root}>
       <StoreProvider store={fixture.root.fullscreenSurfaceStore}>
         <>
-          <ProjectPaneHeader session={session} browserMode={false} />
+          <ProjectPaneHeader session={session} />
           <Chat
             store={chat}
             compact

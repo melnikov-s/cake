@@ -1,7 +1,7 @@
 import { observer, useStore } from "r-state-tree/react";
 import { Avatar } from "@/components/ui/avatar";
 import { IconButton } from "@/components/ui/icon-button";
-import { BackIcon, CloseIcon, TerminalIcon } from "@/components/ui/icons";
+import { BackIcon, CloseIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/utils";
 import { RootStore } from "../stores/RootStore";
 import { SessionChatHomeButton } from "./session-chat-home-button";
@@ -14,7 +14,6 @@ export const AppSurfaceHeader = observer(function AppSurfaceHeader() {
   const surface = root.appShellStore.surface;
   const applicationView = root.appShellStore.coversLeftBar;
   const extensionUi = root.extensionUiStore;
-  const terminal = root.terminalStore;
   const returnToWorkbench = () => root.navigationStore.returnToWorkbench();
   return (
     <header
@@ -68,25 +67,11 @@ export const AppSurfaceHeader = observer(function AppSurfaceHeader() {
                       : (extensionUi.title ?? (session ? store.sessionTitle : "Cake"))}
         </strong>
       </div>
-      <div className="flex min-w-0 shrink-0 items-center gap-1.5 [app-region:no-drag]">
-        {surface === "artifact-library" && (
-          <IconButton tooltip="Close all artifacts" onClick={returnToWorkbench}>
-            <CloseIcon size={18} />
-          </IconButton>
-        )}
-        {terminal.available && surface !== "automations" && surface !== "automation-session" && (
-          <IconButton
-            data-cake-hint-key="t"
-            className="phone:hidden"
-            tooltip="Terminal"
-            hotkey="toggle-terminal"
-            aria-pressed={terminal.open}
-            onClick={() => void terminal.toggle()}
-          >
-            <TerminalIcon size={18} />
-          </IconButton>
-        )}
-      </div>
+      {surface === "artifact-library" && (
+        <IconButton tooltip="Close all artifacts" onClick={returnToWorkbench}>
+          <CloseIcon size={18} />
+        </IconButton>
+      )}
     </header>
   );
 });

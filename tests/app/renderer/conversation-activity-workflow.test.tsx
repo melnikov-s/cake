@@ -110,13 +110,7 @@ function renderActivity(
   const catalog = fixture.models.subagentCatalog(ownerId);
   const view = render(
     <StoreProvider store={fixture.root}>
-      <>
-        {kind === "cake-chat" ? (
-          <CakeChatSurface />
-        ) : (
-          <ProjectConversationSurface browserMode={false} />
-        )}
-      </>
+      <>{kind === "cake-chat" ? <CakeChatSurface /> : <ProjectConversationSurface />}</>
     </StoreProvider>,
   );
   let revision = 0;

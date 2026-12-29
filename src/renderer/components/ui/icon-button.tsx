@@ -18,6 +18,9 @@ import { IconSizeProvider, useIconRole, type IconSize } from "./icon-size";
 
 const HotkeyBindingsContext = createContext<((id: CakeHotkeyActionId) => string) | null>(null);
 
+/** Set to "above" around a toolbar with a native view directly below it. */
+export const TooltipPlacementContext = createContext<"above" | "below" | undefined>(undefined);
+
 export function IconButtonHotkeyProvider({
   bindingFor,
   children,
@@ -73,6 +76,7 @@ const ObservedIconButton = observer(function ObservedIconButton({
   ...props
 }: IconButtonProps & { buttonRef?: Ref<HTMLButtonElement> }) {
   const inheritedIconSize = useIconRole();
+  const inheritedPlacement = useContext(TooltipPlacementContext);
   const railLabelsVisible = useContext(NavigationRailLabelsContext);
   const redundantTooltip = railLabelsVisible === true && visibleLabel !== undefined;
   const { anchor, hide, show } = useTooltip(!redundantTooltip);
@@ -150,7 +154,7 @@ const ObservedIconButton = observer(function ObservedIconButton({
         <TooltipBubble
           label={label}
           anchor={anchor}
-          placement={tooltipPlacement}
+          placement={tooltipPlacement ?? inheritedPlacement}
           wrap={wrapTooltip || Boolean(binding)}
         />
       )}

@@ -1,19 +1,19 @@
 import { Store, child, createStore, mount } from "r-state-tree";
 import type { Client } from "../../../src/renderer/client/Client";
 import { ClientContext } from "../../../src/renderer/stores/context/ClientContext";
-import { TerminalTopInsetContext } from "../../../src/renderer/stores/context/TerminalTopInsetContext";
+import { NativeViewTopInsetContext } from "../../../src/renderer/stores/context/NativeViewTopInsetContext";
 
 class ClientTestStore extends Store<{
   client: Client;
   subject: Store;
-  terminalTopInset(): number;
+  nativeViewTopInset(): number;
 }> {
   [ClientContext.provide]() {
     return this.props.client;
   }
 
-  [TerminalTopInsetContext.provide]() {
-    return this.props.terminalTopInset();
+  [NativeViewTopInsetContext.provide]() {
+    return this.props.nativeViewTopInset();
   }
 
   @child get subject() {
@@ -24,9 +24,9 @@ class ClientTestStore extends Store<{
 export function mountWithClient<Subject extends Store>(
   subject: Subject,
   client: Client,
-  terminalTopInset: () => number = () => 0,
+  nativeViewTopInset: () => number = () => 0,
 ) {
-  const root = mount(createStore(ClientTestStore, { client, subject, terminalTopInset }));
+  const root = mount(createStore(ClientTestStore, { client, subject, nativeViewTopInset }));
   // SAFETY: ClientTestStore returns the exact keyed descriptor supplied by this call.
   return { root, subject: root.subject as Subject };
 }

@@ -421,6 +421,16 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
             keywords: "rail auto-hide full slim dynamic layout recents recent conversations",
           },
           {
+            label: "Work log view",
+            targetId: "setting-work-log-view",
+            keywords: "auto diff changes tools display conversation options",
+          },
+          {
+            label: "Work log detail",
+            targetId: "setting-work-log-detail",
+            keywords: "collapsed compact full expanded expansion display conversation options",
+          },
+          {
             label: "Show session characters",
             targetId: "setting-sidebar-characters",
             keywords: "avatars icons labels squares appearance",

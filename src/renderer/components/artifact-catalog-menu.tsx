@@ -8,12 +8,11 @@ import { LoadingState } from "@/components/ui/loading-state";
 import type { ArtifactLibraryStore } from "../stores/ArtifactLibraryStore";
 import type { SessionArtifactsStore } from "../stores/SessionArtifactsStore";
 
-/** Session artifact access for Cake Chat and Project Sessions. */
+/** Session artifact access. Permanent chats collect too many for it; they use the library. */
 export const ArtifactCatalogMenu = observer(function ArtifactCatalogMenu({
   store,
   sessionArtifacts,
   ownerLabel,
-  onOpen,
   onOpenArtifact,
   onOpenLibrary,
 }: {
@@ -21,7 +20,6 @@ export const ArtifactCatalogMenu = observer(function ArtifactCatalogMenu({
   sessionArtifacts: SessionArtifactsStore;
   /** Explicit inherited library owner when a secondary conversation is focused. */
   ownerLabel?: string;
-  onOpen?(): void;
   onOpenArtifact(lineageId: string): void;
   onOpenLibrary(): void;
 }) {
@@ -41,10 +39,7 @@ export const ArtifactCatalogMenu = observer(function ArtifactCatalogMenu({
       open={open}
       onOpenChange={(value) => {
         setOpen(value);
-        if (value) {
-          onOpen?.();
-          void sessionArtifacts.refresh();
-        }
+        if (value) void sessionArtifacts.refresh();
       }}
     >
       <PopoverNumberedIconTrigger
@@ -56,7 +51,12 @@ export const ArtifactCatalogMenu = observer(function ArtifactCatalogMenu({
       >
         <ArtifactIcon size={16} />
       </PopoverNumberedIconTrigger>
-      <PopoverContent align="end" className="w-80 p-0" aria-label={title}>
+      <PopoverContent
+        align="end"
+        boundary="nearest-ancestor"
+        className="w-80 p-0"
+        aria-label={title}
+      >
         {ownerLabel && (
           <div className="break-words border-b border-border/65 px-3 py-2 text-xs font-medium">
             {title}

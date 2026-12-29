@@ -6,6 +6,7 @@ import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { expect, test, type ElectronApplication } from "@playwright/test";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
 import { asked, seedPermanentChat } from "../helpers/permanentChat";
+import { openArtifactLink } from "./main-harness";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 type Element = {
@@ -128,11 +129,7 @@ test("a portable skill and added library create independent native drawings with
     const open = async (title: string, id: string) => {
       const close = page.getByRole("complementary").getByRole("button", { name: /^Close / });
       if (await close.count()) await close.click();
-      await page.getByRole("button", { name: "2 artifacts", exact: true }).click();
-      await page
-        .getByRole("dialog", { name: "Artifacts", exact: true })
-        .getByRole("button", { name: new RegExp(title) })
-        .click();
+      await openArtifactLink(app!, id);
       return page
         .getByRole("complementary", { name: title, exact: true })
         .locator(`[data-artifact-id="${id}"] iframe`)

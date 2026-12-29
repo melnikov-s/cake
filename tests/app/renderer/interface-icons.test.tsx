@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
-import { cleanup, fireEvent, render } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { cleanup, render } from "@testing-library/react";
+import { afterEach, expect, it } from "vitest";
 import {
   ArtifactIcon,
   BackIcon,
@@ -28,7 +28,6 @@ import {
 import { IconButton } from "../../../src/renderer/components/ui/icon-button";
 import { IconSizeProvider } from "../../../src/renderer/components/ui/icon-size";
 import { Button } from "../../../src/renderer/components/ui/button";
-import { WorkspaceModeControls } from "../../../src/renderer/components/workspace-mode-controls";
 import { StatusDot } from "../../../src/renderer/components/ui/status-dot";
 
 afterEach(cleanup);
@@ -110,37 +109,4 @@ it("inherits inline action roles but allows explicit navigation, leaving non-gly
   ).toBe("30");
   expect(view.getByTestId("status").className).toContain("size-[6px]");
   expect(view.getByTestId("status").className).toContain("bg-accent");
-});
-
-it("title-bar mode controls use compact mode icons, retaining pressed states and handlers", () => {
-  const main = vi.fn(),
-    code = vi.fn(),
-    browser = vi.fn(),
-    terminal = vi.fn();
-  const view = render(
-    <WorkspaceModeControls
-      mode="normal"
-      ideAvailable
-      terminalAvailable
-      terminalOpen={false}
-      onBackToAgent={main}
-      onOpenIde={code}
-      onOpenBrowser={browser}
-      onToggleTerminal={terminal}
-    />,
-  );
-  for (const [name, handler] of [
-    ["Main", main],
-    ["VS Code", code],
-    ["Browser", browser],
-    ["Terminal", terminal],
-  ] as const) {
-    const button = view.getByRole("button", { name });
-    expect(button.querySelector("svg")!.getAttribute("width")).toBe(
-      name === "Terminal" ? "18" : "12",
-    );
-    expect(button.getAttribute("aria-pressed")).toBe(String(name === "Main"));
-    fireEvent.click(button);
-    expect(handler).toHaveBeenCalledOnce();
-  }
 });

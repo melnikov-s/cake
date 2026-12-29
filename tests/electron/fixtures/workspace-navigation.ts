@@ -134,6 +134,15 @@ export async function openSettings(page: Page) {
   await settings.click();
 }
 
+/** Opens the artifact library, which has every artifact, from the global rail. */
+export async function openArtifactLibrary(page: Page) {
+  await page
+    .getByRole("navigation", { name: "Projects and global utilities" })
+    .getByRole("button", { name: "Artifacts", exact: true })
+    .click();
+  await leaveRail(page);
+}
+
 /** Opens the real exclusive Sessions accessory without changing the focused conversation. */
 export async function showSessions(page: Page) {
   const back = page.getByRole("button", { name: "Back to chat", exact: true });

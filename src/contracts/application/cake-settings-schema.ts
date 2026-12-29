@@ -65,6 +65,7 @@ export const windowSettingsUpdateHelp = {
   guidance: [
     "Call settings.window.get before updating a section. Unspecified fields remain unchanged.",
     "Appearance: Dynamic Theme overrides the fallback theme while enabled. darkStart and darkEnd are local HH:mm (24-hour); equal times mean always light. Blinders only shade chat images in effective dark mode.",
+    "workLogViewMode and workLogsExpansion set how every chat shows its work logs. Settings calls expanded Compact and fully-expanded Full.",
     "For hotkeys, null restores the default binding and an empty string disables the shortcut.",
     "Standalone side-specific Option/Alt taps use AltRight or AltLeft (not generic Alt). The toggle-dictation-mute action is unbound by default.",
     "Backend and Pi settings use settings.list/get/update instead.",
