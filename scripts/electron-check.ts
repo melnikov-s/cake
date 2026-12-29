@@ -7,7 +7,7 @@ import { combineRecording, saveRecording } from "./used-code/recording.ts";
 
 export interface SuiteResult {
   readonly passed: boolean;
-  /** Empty after a failure that belongs to no test file. */
+  /** The failed test files. Empty after a failure that belongs to none, also beside others. */
   readonly failed: readonly string[];
 }
 
@@ -43,7 +43,7 @@ export function readReport(root: string, report: PlaywrightReport) {
   const failed = new Set(failedTests.map(({ file }) => file));
   return {
     failedTests,
-    failed: [...failed].sort(),
+    failed: report.errors.length > 0 ? [] : [...failed].sort(),
     passed: report.errors.length > 0 ? [] : [...files].filter((file) => !failed.has(file)).sort(),
   };
 }

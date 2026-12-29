@@ -309,5 +309,8 @@ it("reads from Playwright's report which spec files passed and what failed", () 
     failedTests: [{ file: "tests/electron/b.spec.ts", name: "group > breaks" }],
   });
   // An error outside of any test, such as a lost worker, makes every result doubtful.
-  expect(readReport("/repository", { config, suites, errors: [{}] }).passed).toEqual([]);
+  expect(readReport("/repository", { config, suites, errors: [{}] })).toMatchObject({
+    passed: [],
+    failed: [],
+  });
 });

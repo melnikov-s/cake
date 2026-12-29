@@ -8,12 +8,12 @@ import { recordSpecs, runSpecs, type SuiteResult } from "./electron-check.ts";
 import { planCheck, takeFailureNote, type SuitePlan } from "./merge-check-plan.ts";
 import { chooseSpecs, electronSpecs } from "./used-code/choose-specs.ts";
 
-const usage = `pnpm test:merge [--e2e] [--all] [--record] [--list] [--base REF]
-Runs the app and integration tests that the changes since REF can break. Without any change it runs
-all of them. \`pnpm check:merge\` checks format, lint and types first.
-  --e2e        Also run the end-to-end tests that the changes can break.
-  --all        Run every test, also after one fails.
-  --record     Run every test, also the end-to-end tests, and record which code those use. Later
+const usage = `pnpm test:merge [app] [integration] [e2e] [--all] [--record] [--list] [--base REF]
+Runs the tests of these suites that the changes since REF can break. Without a suite: app and
+integration. Without any change it runs all of their tests. \`pnpm check:merge\` checks format, lint
+and types first.
+  --all        Run every test.
+  --record     Run every test of every suite, and record which code the end-to-end tests use. Later
                checks choose end-to-end tests by the recording. \`pnpm check:main\` includes this.
   --list       Print the tests without running them.
   --base REF   Compare with the point where this branch left REF. Default: main.`;
@@ -23,13 +23,18 @@ const suiteNames: Record<TestSuite, string> = {
   integration: "Integration tests",
   electron: "End-to-end tests",
 };
+const suiteArguments = new Map<string, TestSuite>([
+  ["app", "app"],
+  ["integration", "integration"],
+  ["e2e", "electron"],
+]);
 
-/** The files of a suite that a plan chose, and how to run some of them. */
+/** The files of a suite that a plan chose, and how to run them. */
 interface Selection {
   readonly chosen: readonly string[];
   readonly total: number;
   readonly because: string | undefined;
-  readonly run: (files: readonly string[]) => Promise<SuiteResult>;
+  readonly run: () => Promise<SuiteResult>;
   readonly close: () => Promise<void>;
 }
 
@@ -53,14 +58,12 @@ async function selectVitest(
     chosen: [...new Set(chosen.map(file))],
     total: new Set(all.map(file)).size,
     because: plan.run === "affected" ? affected?.because : plan.because,
-    run: async (files) => {
-      const { testModules, unhandledErrors } = await vitest.runTestSpecifications(
-        chosen.filter((test) => files.includes(file(test))),
-      );
+    run: async () => {
+      const { testModules, unhandledErrors } = await vitest.runTestSpecifications([...chosen]);
       const failed = testModules.filter((module) => !module.ok()).map(file);
       return {
         passed: failed.length === 0 && unhandledErrors.length === 0,
-        failed: [...new Set(failed)].sort(),
+        failed: unhandledErrors.length > 0 ? [] : [...new Set(failed)].sort(),
       };
     },
     close: () => vitest.close(),
@@ -70,16 +73,22 @@ async function selectVitest(
 async function selectSpecs(
   changes: Changes,
   plan: SuitePlan,
-  run: Selection["run"],
+  run: (specs: readonly string[]) => Promise<SuiteResult>,
 ): Promise<Selection> {
   const all = electronSpecs(changes.root);
-  const close = async () => {};
-  if (plan.run === "affected") {
-    const { chosen, total, because } = await chooseSpecs(changes);
-    return { chosen: [...chosen.keys()].sort(), total, because, run, close };
-  }
-  const chosen = plan.run === "files" ? all.filter((spec) => plan.files.includes(spec)) : all;
-  return { chosen, total: all.length, because: plan.because, run, close };
+  const affected = plan.run === "affected" ? await chooseSpecs(changes) : undefined;
+  const chosen = affected
+    ? [...affected.chosen.keys()].sort()
+    : plan.run === "files"
+      ? all.filter((spec) => plan.files.includes(spec))
+      : all;
+  return {
+    chosen,
+    total: all.length,
+    because: plan.run === "affected" ? affected?.because : plan.because,
+    run: () => run(chosen),
+    close: async () => {},
+  };
 }
 
 function describe(suite: TestSuite, { chosen, total, because }: Selection) {
@@ -92,9 +101,9 @@ const git = (root: string, ...args: string[]) =>
   execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 
 async function main() {
-  const { values } = parseArgs({
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
     options: {
-      e2e: { type: "boolean", default: false },
       all: { type: "boolean", default: false },
       record: { type: "boolean", default: false },
       list: { type: "boolean", default: false },
@@ -104,14 +113,21 @@ async function main() {
   });
   if (values.help) return console.log(usage);
   const { list, record } = values;
-  const all = values.all || record;
+  const unknown = positionals.find((name) => !suiteArguments.has(name));
+  if (unknown !== undefined) throw new Error(`There is no suite "${unknown}".\n${usage}`);
+  const names = record
+    ? [...suiteArguments.keys()]
+    : positionals.length > 0
+      ? positionals
+      : ["app", "integration"];
+  const suites = [...suiteArguments].flatMap(([name, suite]) =>
+    names.includes(name) ? [suite] : [],
+  );
   const root = resolve(import.meta.dirname, "..");
   if (record && !list && git(root, "status", "--porcelain") !== "")
     throw new Error("Commit your changes first: a recording belongs to exactly one commit.");
 
-  const suites: TestSuite[] = ["app", "integration"];
-  if (values.e2e || record) suites.push("electron");
-  const note = takeFailureNote(suites);
+  const note = takeFailureNote();
   // Opening a Vitest suite sets variables that the build and Playwright must not get.
   const env = { ...process.env };
   const changes = changesFor(root, values.base);
@@ -119,48 +135,48 @@ async function main() {
   console.log(
     `${files.length} files changed since ${base.slice(0, 9)}, where this branch left ${values.base}.`,
   );
-  const plans = planCheck({ suites, changed: files.length > 0, all, known: note.known });
-  if (plans.length === 0)
-    return console.log("No tests: nothing changed here, and the batch failed before its tests.");
+  const plans = planCheck({
+    suites,
+    changed: files.length > 0,
+    all: values.all || record,
+    retry: note.retry,
+  });
 
   const runElectron = (specs: readonly string[]) =>
-    record
+    record && !note.retry
       ? recordSpecs(root, git(root, "rev-parse", "HEAD"), specs, env)
       : runSpecs(root, specs, env);
-  const passed = new Set<string>();
-  const failures: string[] = [];
+  const failures: { suite: TestSuite; files: readonly string[] }[] = [];
+  // All suites, also after one failed: a retry runs only what failed, and nothing else after it.
   for (const plan of plans) {
     const { suite } = plan;
-    // If the check ends while it chooses, main alone has to run the whole suite.
-    if (!list && failures.length === 0) note.write({ suite });
     const selection =
       suite === "electron"
         ? await selectSpecs(changes, plan, runElectron)
         : await selectVitest(changes, suite, plan);
     try {
+      const { chosen } = selection;
+      if (plan.run === "files") {
+        const missing = plan.files.filter((file) => !chosen.includes(file));
+        if (missing.length > 0)
+          throw new Error(`These tests failed before and do not exist: ${missing.join(", ")}`);
+      }
       console.log(describe(suite, selection));
-      if (list) {
-        for (const file of selection.chosen) console.log(`  ${file}`);
-        continue;
-      }
-      const chosen = selection.chosen.filter((file) => !passed.has(file));
-      if (chosen.length === 0) continue;
-      if (failures.length === 0) note.write({ suite, files: chosen });
-      const result = await selection.run(chosen);
-      if (result.passed) {
-        for (const file of chosen) passed.add(file);
-        continue;
-      }
-      if (failures.length === 0 && result.failed.length > 0)
-        note.write({ suite, files: result.failed });
-      failures.push(`${suiteNames[suite]} failed: ${result.failed.join(", ") || "see above"}.`);
-      if (!all) break;
+      if (list) for (const file of chosen) console.log(`  ${file}`);
+      if (list || chosen.length === 0) continue;
+      const result = await selection.run();
+      if (!result.passed) failures.push({ suite, files: result.failed });
     } finally {
       await selection.close();
     }
   }
-  for (const failure of failures) console.log(failure);
-  if (failures.length > 0) process.exitCode = 1;
+  if (failures.length === 0) return;
+  process.exitCode = 1;
+  for (const { suite, files } of failures)
+    console.log(`${suiteNames[suite]} failed: ${files.join(", ") || "see above"}.`);
+  // Without a note Cake retries nothing, which is right if some failure belongs to no test.
+  if (failures.every(({ files }) => files.length > 0))
+    note.write(failures.flatMap(({ files }) => files));
 }
 
 await main();

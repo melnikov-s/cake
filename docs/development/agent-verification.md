@@ -259,20 +259,20 @@ lint, types and `pnpm test` on every PR and push to `main` as a backstop.
 ### Merge check
 
 ```sh
-pnpm check:merge              # format, lint, types, then the affected app and integration tests
-pnpm check:merge --e2e        # also the affected end-to-end tests
-pnpm test:merge --e2e --list  # print which tests it would run, without running them
-pnpm check:main               # every check and test, and a new recording for the end-to-end tests
+pnpm check:merge                        # format, lint, types, affected app and integration tests
+pnpm check:merge app integration e2e    # also the affected end-to-end tests
+pnpm test:merge e2e --list              # print which tests of a suite it would run
+pnpm check:main                         # every check and test, and a new recording
 ```
 
-`pnpm test:merge` is the part with the tests. Suites run one after the other, and the first
-one that fails ends the check. It prints a line for each suite: how many files it chose, of
-how many, and why if it runs all of them. In the project's check command, name the steps one
-by one instead of `pnpm check:merge`, so that Cake shows each and searches for a failure only
-up to the step that failed:
+`pnpm test:merge` is the part with the tests. It runs the suites one after the other, and
+prints a line for each: how many files it chose, of how many, and why if it runs all of them.
+In the project's check command, make each check and each suite a step of its own instead of
+`pnpm check:merge`. Cake then shows and retries them one by one, and a failed suite ends the
+check before the next one starts:
 
 ```sh
-pnpm format:check && pnpm lint && pnpm typecheck && pnpm test:merge --e2e
+pnpm format:check && pnpm lint && pnpm typecheck && pnpm test:merge app && pnpm test:merge integration && pnpm test:merge e2e
 ```
 
 - **App tests** are chosen as described in [Affected tests](#affected-tests).
@@ -283,12 +283,13 @@ pnpm format:check && pnpm lint && pnpm typecheck && pnpm test:merge --e2e
 - **Everything in a suite runs** after a change to a file in `affectsEveryTest` in
   `scripts/affected-test-rules.ts`, such as dependencies, test configuration, a build script or
   the selection itself. All integration tests or specs also run if one of them imports something
-  that does not exist.
-- **The target alone:** after a failure the merge queue also checks `main` without the batch.
-  Nothing has changed there, so the check runs the tests that failed. It leaves their names in
-  the file that Cake gives it in `CAKE_MERGE_CHECK_FAILURE`; `scripts/merge-check-plan.ts` has
-  the rules. If the check ended before it chose tests, that whole suite runs. Without changes
-  outside the merge queue, everything runs.
+  that does not exist, and everything runs without any change.
+- **A retry:** the check writes the failed test files into the file that Cake names in
+  `CAKE_MERGE_CHECK_FAILURE`. Cake then runs the step once more with `CAKE_MERGE_CHECK_RETRY=1`,
+  and it runs only those files, whole, because a test can depend on the ones before it. It fails
+  if one of them does not exist. If anything failed that belongs to no test file, such as a build
+  or an error between tests, the check writes nothing and Cake retries nothing.
+  `scripts/merge-check-plan.ts` has the rules.
 
 #### Recording of the end-to-end tests
 

@@ -67,7 +67,7 @@ The agent decides what is best for the batch. It can combine:
 
 **If it fails:** when the agent gives up, ends with an error, is stopped or closed, or ends its turn without a decision, nothing more merges. The queue [stops](#when-the-queue-stops) with that reason. The user can stop the batch at any time, which also stops the agent. After a batch that ended well, its session resolves; otherwise it stays open.
 
-**What the check command can do:** Cake sets `CAKE_MERGE_CHECK_FAILURE` to the path of a file. A command that fails in tests writes to it what it needs to find them again, in any form. If it did, Cake runs the failed step again with `CAKE_MERGE_CHECK_RETRY=1` and the same file, and the step then has to run only those tests. A command that writes no file gets no such retry, and every failure goes to the agent.
+**What the check command can do:** Cake sets `CAKE_MERGE_CHECK_FAILURE` to the path of a file. A command that fails in tests writes to it what it needs to find them again, in any form. If it did, Cake runs the failed step again with `CAKE_MERGE_CHECK_RETRY=1` and the same file, and the step then has to run only those tests. If they pass, the next step follows, so tests of the step that had not run yet never do: a step has to run all its tests before it fails, or each suite is a step of its own. A command that writes no file gets no such retry, and every failure goes to the agent.
 
 ### When batches start
 
