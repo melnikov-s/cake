@@ -50,6 +50,7 @@ only known-safe values are taken:
   files. Never the message.
 - **Log lines** keep what their callers give them, as before. The command shows only the parts above, and
   the first argument when it is a text. Log a fixed text first and put the data in an object after it.
+  An error of an agent or a provider can quote a prompt or a key: log `{ error: safeError(cause) }`.
 
 A browser is remote and untrusted. Its reports have a strict schema with fixed shapes, 20 a minute and
 200 an hour are written for all browsers together, and trace IDs in any other format are dropped.
@@ -58,7 +59,8 @@ A browser is remote and untrusted. Its reports have a strict schema with fixed s
 
 - **Promise code that calls back into Cake**, such as an agent with tools, loses the operation. Start it
   with `carryOperation` and run its callbacks with `runInOperationWith` from `promise-operation.ts`, not
-  `Effect.runPromise`.
+  `Effect.runPromise`. The context that you pass it holds the log: take it with `Effect.context` where
+  the integration is made. Messages logged with an empty context never reach Cake's log.
 - **A failure that is renamed inside one operation** loses its origin, because Cake's errors keep only a
   message. Give the risky step a name of its own, as `atomicWriteFile` does.
 - **Annotate** the ID that explains an operation, such as `sessionId`, on the entry operation.

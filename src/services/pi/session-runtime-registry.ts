@@ -14,7 +14,7 @@ import {
   Scope,
   Stream,
 } from "effect";
-import { runInOperation } from "../../utils/promise-operation";
+import { runInOperationWith } from "../../utils/promise-operation";
 import { makeChangeSignal } from "../change-feeds/ChangeSignal";
 import { shutdownDiagnostics, shutdownResource } from "../diagnostics/shutdown-diagnostics";
 import { startupDiagnostics } from "../diagnostics/startup-diagnostics";
@@ -173,6 +173,7 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
     readonly layerScope: Scope.Scope;
   }) {
     const { adapter, clock, recoveryStorage, recoveryGate, layerScope } = input;
+    const run = runInOperationWith(yield* Effect.context<never>());
     // RcMap remains the sole resource owner. This set is only a process-local projection used
     // to fan explicit refresh intents to currently acquired runtimes; it never acquires or
     // retains a runtime.
@@ -248,7 +249,7 @@ export const makeSessionRuntimeRegistry = Effect.fn("CakeSessionRuntimes.makeReg
             const runtime = yield* adapter
               .createRuntime({
                 ...key.options.runtime,
-                ...(capture ? { onDialogue: (batch) => runInOperation(capture(batch)) } : null),
+                ...(capture ? { onDialogue: (batch) => run(capture(batch)) } : null),
                 transcriptTopics:
                   key.options.profile._tag === "ProjectSession" ||
                   key.options.profile._tag === "DiscussionSession",

@@ -48,6 +48,7 @@ import {
   supportsFastMode,
 } from "../fast-mode";
 import { registerAgentDirectoryExtensionProviders } from "../runtime/extension-providers";
+import { safeError } from "../../../utils/safe-error";
 
 interface CatalogModel {
   readonly id: string;
@@ -293,7 +294,9 @@ export const makePiModelsLive = (agentDirectory: string) =>
               catch: (cause) => cause,
             }).pipe(
               Effect.catch((cause) =>
-                Effect.logWarning("Some models could not be reloaded from disk", cause),
+                Effect.logWarning("Some models could not be reloaded from disk", {
+                  error: safeError(cause),
+                }),
               ),
             );
             loadedRevision = revision;
@@ -399,7 +402,10 @@ export const makePiModelsLive = (agentDirectory: string) =>
         // Pi skips providers without credentials, so this one's models may be missing or old.
         yield* refreshStaleCatalog([provider]).pipe(
           Effect.catch((cause) =>
-            Effect.logWarning(`Could not refresh ${provider} models after login`, cause),
+            Effect.logWarning("Could not refresh a provider's models after login", {
+              provider,
+              error: safeError(cause),
+            }),
           ),
           Effect.forkIn(layerScope),
         );

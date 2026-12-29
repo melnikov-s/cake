@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { Schema, Stream } from "effect";
+import { type Context, Schema, Stream } from "effect";
 import type { IntegrationHistory, SessionBinding } from "../../integration-sdk";
 import {
   MessageListInput,
@@ -23,7 +23,7 @@ import {
   streamWorkspaceSessions,
   type WorkspacePiSessionPreviewOptions,
 } from "./runtime/session-discovery";
-import { runInOperation } from "../../utils/promise-operation";
+import { contextOfCall, runInOperationWith } from "../../utils/promise-operation";
 
 const listQuery = Schema.Struct({
   ...MessageListInput.fields,
@@ -39,6 +39,7 @@ const readQuery = Schema.Struct({
 /** The adapter keeps the native history, render provenance and
  * one-observation handoff. Only serializable projections leave the integration. */
 export function makePiHistory(
+  services: Context.Context<never>,
   native?: CakeSessionRuntimes["Service"],
   sessionDirectory = join(piAgentDirectory(), "sessions"),
   context?: {
@@ -48,6 +49,7 @@ export function makePiHistory(
     readonly signal?: AbortSignal;
   },
 ) {
+  const run = runInOperationWith(services);
   const targetFor = (binding: SessionBinding, workingDirectory: string) => ({
     ...context?.target,
     sessionId: binding.nativeRef,
@@ -58,7 +60,7 @@ export function makePiHistory(
     async inspect(binding, workingDirectory) {
       const target = targetFor(binding, workingDirectory);
       const preview = native
-        ? await runInOperation(native.inspect(target, context?.options), {
+        ? await run(native.inspect(target, context?.options), {
             signal: context?.signal,
           })
         : await loadWorkspacePiSessionPreview(
@@ -92,13 +94,14 @@ export function makePiHistory(
         const ids = native
           ? native.sessionIds(query)
           : streamWorkspaceSessionIds(workingDirectory, sessionDirectory, query);
-        for await (const nativeRef of Stream.toAsyncIterable(ids)) yield { nativeRef };
+        for await (const nativeRef of Stream.toAsyncIterableWith(ids, contextOfCall(services)))
+          yield { nativeRef };
         return;
       }
       const sessions = native
         ? native.catalog(query)
         : streamWorkspaceSessions(workingDirectory, sessionDirectory, query);
-      for await (const entry of Stream.toAsyncIterable(sessions)) {
+      for await (const entry of Stream.toAsyncIterableWith(sessions, contextOfCall(services))) {
         yield {
           nativeRef: entry.id,
           title: entry.title,
@@ -120,14 +123,12 @@ export function makePiHistory(
     async listMessages(binding, workingDirectory, query) {
       const target = targetFor(binding, workingDirectory);
       const input = Schema.decodeUnknownSync(listQuery)({ ...query, sessionId: target.sessionId });
-      return piJson(
-        await runInOperation(originals.list(target, input), { signal: context?.signal }),
-      );
+      return piJson(await run(originals.list(target, input), { signal: context?.signal }));
     },
     async readMessage(binding, workingDirectory, query) {
       const target = targetFor(binding, workingDirectory);
       return piJson(
-        await runInOperation(originals.read(target, Schema.decodeUnknownSync(readQuery)(query)), {
+        await run(originals.read(target, Schema.decodeUnknownSync(readQuery)(query)), {
           signal: context?.signal,
         }),
       );
@@ -168,7 +169,7 @@ export function makePiHistory(
       signal: AbortSignal,
     ): Promise<ReadonlyArray<ReadonlyArray<string>>> {
       return native
-        ? runInOperation(native.sessionIdsAt(locations), { signal })
+        ? run(native.sessionIdsAt(locations), { signal })
         : sessionFileIdsAt(
             locations.map(({ workingDirectory, sessionDirectory: root }) => ({
               workingDirectory,
@@ -178,14 +179,14 @@ export function makePiHistory(
           );
     },
     forDirectory(directory: SessionRuntimeQuery): IntegrationHistory {
-      return makePiHistory(native, directory.sessionDirectory, { directory });
+      return makePiHistory(services, native, directory.sessionDirectory, { directory });
     },
     forTarget(
       target: SessionRuntimeTarget,
       options?: WorkspacePiSessionPreviewOptions,
       signal?: AbortSignal,
     ): IntegrationHistory {
-      return makePiHistory(native, target.sessionDirectory, { target, options, signal });
+      return makePiHistory(services, native, target.sessionDirectory, { target, options, signal });
     },
   };
 }

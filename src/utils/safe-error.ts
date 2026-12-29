@@ -28,6 +28,7 @@ export const SafeError = Schema.Struct({
   cause: Schema.optionalKey(Schema.Struct(errorFields)),
 });
 export interface SafeError extends Schema.Schema.Type<typeof SafeError> {}
+export const isSafeError = Schema.is(SafeError);
 
 const MAX_LOCATIONS = 6;
 const isIdentifier = (value: unknown, maximum = 80): value is string =>

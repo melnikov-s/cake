@@ -88,7 +88,11 @@ const onComputer = <A, E, R>(use: (computer: Computer) => Effect.Effect<A, E, R>
           id: "pi",
           name: "Pi",
           open: noOpen,
-          history: makePiHistory(yield* CakeSessionRuntimes, sessionDirectory),
+          history: makePiHistory(
+            yield* Effect.context<never>(),
+            yield* CakeSessionRuntimes,
+            sessionDirectory,
+          ),
         });
         // Claude is off: only its saved sessions can be read.
         yield* integrations.keepReadable("claude", () => Promise.resolve(claude));

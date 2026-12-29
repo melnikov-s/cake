@@ -3,6 +3,7 @@ import type { PiModelCatalogError, PiModelResolutionError } from "../contracts/p
 import type { RunTemporaryAgent } from "../contracts/pi/temporary-agent";
 import type { PiModels } from "../services/pi/PiModels";
 import { temporaryAgentRunner } from "../services/pi/runtime/temporary-agent";
+import type { RunInOperation } from "../utils/promise-operation";
 
 /** These errors have a reason but no text. */
 const unusableModel = (error: PiModelResolutionError | PiModelCatalogError) => {
@@ -22,9 +23,10 @@ export const temporaryAgents =
   (
     models: PiModels["Service"],
     location: Parameters<typeof temporaryAgentRunner>[0],
+    run: RunInOperation,
   ): RunTemporaryAgent =>
   async (task) => {
-    await Effect.runPromise(models.resolve(task.selection).pipe(Effect.mapError(unusableModel)), {
+    await run(models.resolve(task.selection).pipe(Effect.mapError(unusableModel)), {
       signal: task.signal,
     });
     return temporaryAgentRunner(location)(task);

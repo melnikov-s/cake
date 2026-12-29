@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { it } from "@effect/vitest";
-import { Effect, FileSystem, Layer, Stream } from "effect";
+import { Context, Effect, FileSystem, Layer, Stream } from "effect";
 import { afterEach, expect, vi } from "vitest";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import type { ProjectTodo } from "../../../src/contracts/projects/project-todos";
@@ -157,7 +157,7 @@ const withProfile = <A, E>(
           id: "pi",
           name: "Pi",
           open: () => Promise.reject(new Error("Identities never open a session")),
-          history: makePiHistory(service, sessionDirectory),
+          history: makePiHistory(Context.empty(), service, sessionDirectory),
         }),
       ),
     ).pipe(Layer.provide(native));

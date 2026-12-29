@@ -18,18 +18,23 @@ export const carryOperation = Effect.map(Effect.context<never>(), (context) => {
 });
 
 /**
- * `Effect.runPromiseWith` for callbacks from promise code. The context is often from long ago,
- * when a session opened. The operation is the one whose promise code is calling now, if any.
+ * The context for what promise code starts in Cake. The saved one is often from long ago, when a
+ * session opened. The operation is the one whose promise code is calling now, if any.
+ */
+export const contextOfCall = <R>(saved: Context.Context<R>): Context.Context<R> =>
+  // SAFETY: Only the parent span is left out of the context, and no effect requires one.
+  Context.merge(
+    Context.omit(Tracer.ParentSpan)(saved),
+    calling.getStore() ?? Context.empty(),
+  ) as Context.Context<R>;
+
+/**
+ * `Effect.runPromiseWith` for callbacks from promise code. Take the context from an Effect of
+ * Cake: it holds the log, and without it messages are lost.
  */
 export const runInOperationWith =
   <R>(context: Context.Context<R>) =>
   <A, E>(effect: Effect.Effect<A, E, R>, options?: { readonly signal?: AbortSignal }) =>
-    // SAFETY: Only the parent span is left out of the context, and no effect requires one.
-    Effect.runPromiseWith(
-      Context.merge(
-        Context.omit(Tracer.ParentSpan)(context),
-        calling.getStore() ?? Context.empty(),
-      ),
-    )(effect as Effect.Effect<A, E, never>, options);
+    Effect.runPromiseWith(contextOfCall(context))(effect, options);
 
-export const runInOperation = runInOperationWith(Context.empty());
+export type RunInOperation = ReturnType<typeof runInOperationWith<never>>;

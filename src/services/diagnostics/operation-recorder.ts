@@ -8,7 +8,7 @@ import type {
   TraceOperation,
   TraceReason,
 } from "../../contracts/diagnostics/saved-trace";
-import { safeError, type SafeError } from "../../utils/safe-error";
+import { isSafeError, safeError, type SafeError } from "../../utils/safe-error";
 import { OperationDurations } from "./operation-durations";
 import { isSafeField } from "./safe-fields";
 
@@ -479,6 +479,8 @@ export function loggedFailure(
     if (Cause.isCause(value)) return failure(value)?.error;
     if (value instanceof Error || (Predicate.isObject(value) && "_tag" in value))
       return safeError(value);
+    // Pi's log lines hold `{ error: safeError(cause) }`, because a message can quote anything.
+    if (Predicate.hasProperty(value, "error") && isSafeError(value.error)) return value.error;
   }
   return undefined;
 }

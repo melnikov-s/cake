@@ -18,6 +18,20 @@ it("asks again for information after a lost connection", async () => {
   expect(attempt).toHaveBeenCalledTimes(2);
 });
 
+it("holds a request for information until the first connection, however long that takes", async () => {
+  const connection = hostConnection(false);
+  const timeout = vi.spyOn(AbortSignal, "timeout");
+  const attempt = vi.fn(async () => "answer");
+  const reads = ["artifacts.catalog", "artifacts.effective"].map((operation) =>
+    overConnection(connection, operation, attempt, undefined),
+  );
+  await Promise.resolve();
+  expect(attempt).not.toHaveBeenCalled();
+  connection.connectionChanged(true);
+  await expect(Promise.all(reads)).resolves.toEqual(["answer", "answer"]);
+  expect(timeout).not.toHaveBeenCalled();
+});
+
 it("never repeats an action whose answer was lost, and says so where it was asked for", async () => {
   const attempt = vi.fn(async () => {
     throw new ConnectionLostError("artifacts.delete", "lost");

@@ -43,6 +43,7 @@ const testLayer = async (options: {
   readonly familyIds?: ReadonlyArray<string>;
   readonly pointerFailure?: boolean;
   readonly scanFilesystem?: boolean;
+  readonly newProfile?: boolean;
 }) => {
   const root = await mkdtemp(join(tmpdir(), "cake-artifact-gc-"));
   roots.push(root);
@@ -52,10 +53,12 @@ const testLayer = async (options: {
   const load = options.scanFilesystem
     ? await Effect.runPromise(makeDurableArtifactReferenceReader())
     : undefined;
-  if (load) await Promise.all([mkdir(sessionDirectory), mkdir(resolvedSessionDirectory)]);
+  if (load && !options.newProfile)
+    await Promise.all([mkdir(sessionDirectory), mkdir(resolvedSessionDirectory)]);
   return {
     root,
     layer: Layer.mergeAll(
+      platform,
       fakeApplicationState({ snapshot: defaultApplicationState }),
       makeArtifactStorageLive(join(root, "artifacts")).pipe(Layer.provide(platform)),
       makeArtifactProjectionLive(join(root, "cache")).pipe(Layer.provide(platform)),
@@ -303,6 +306,21 @@ describe("artifact reachability garbage collection", () => {
         yield* publish("uncertain", "deleted");
         const result = yield* collectGarbage().pipe(Effect.result);
         expect(result._tag).toBe("Failure");
+        expect((yield* (yield* ArtifactStorage).catalog()).lineages).toHaveLength(1);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("creates the session folders of a new profile, but never one that went missing", () =>
+    Effect.gen(function* () {
+      const { root, layer } = yield* Effect.promise(() =>
+        testLayer({ scanFilesystem: true, newProfile: true }),
+      );
+      yield* Effect.gen(function* () {
+        expect(yield* collectGarbage()).toMatchObject({ skipped: false, lineagesRemoved: 0 });
+        yield* publish("orphan", "deleted-session");
+        yield* Effect.promise(() => rm(join(root, "sessions"), { recursive: true }));
+        expect((yield* collectGarbage().pipe(Effect.result))._tag).toBe("Failure");
         expect((yield* (yield* ArtifactStorage).catalog()).lineages).toHaveLength(1);
       }).pipe(Effect.provide(layer));
     }),

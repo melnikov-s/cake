@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Effect, FileSystem, Schema } from "effect";
 import { ArtifactProjection } from "../../services/artifacts/ArtifactProjection";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { ProjectSessionConfiguration } from "../../services/project-sessions/ProjectSessionConfiguration";
@@ -37,11 +37,18 @@ export const collectGarbage = Effect.fn("Artifacts.collectGarbage")(function* ()
   // Snapshot first. Any concurrent publish or link changes the token and makes the
   // eventual storage mutation a conservative no-op.
   const snapshot = yield* storage.collectionSnapshot();
+  const sessionRoots = [configuration.sessionDirectory, configuration.resolvedSessionDirectory];
+  // Pi and Resolve create these on first use, but the scan refuses a missing one: its transcripts
+  // could still hold artifacts. Without any artifact none can be lost, so create them here. One
+  // that is missing later has really gone.
+  if (snapshot.catalog.lineages.length === 0) {
+    const files = yield* FileSystem.FileSystem;
+    yield* Effect.forEach(sessionRoots, (root) =>
+      files.makeDirectory(root, { recursive: true, mode: 0o700 }),
+    );
+  }
   const [references, familyRecords] = yield* Effect.all([
-    sessions.durableArtifactReferences([
-      configuration.sessionDirectory,
-      configuration.resolvedSessionDirectory,
-    ]),
+    sessions.durableArtifactReferences(sessionRoots),
     families.list(),
   ]);
   const transcriptLineageIds = yield* Effect.forEach(references.lineageIds, (lineageId) =>

@@ -7,13 +7,14 @@ import type {
 } from "../../integration-sdk";
 import type { CakeSessionRuntimes } from "../integrations/CakeSessionRuntimes";
 import { PiModels } from "./PiModels";
-import { runInOperation } from "../../utils/promise-operation";
+import { runInOperationWith } from "../../utils/promise-operation";
 
 /** Capturing the service opens neither the model runtime nor provider credentials. */
 export const makePiModels = Effect.fn("Pi.integrationModels")(function* (
   native: Pick<CakeSessionRuntimes["Service"], "refreshModels">,
 ) {
   const pi = yield* PiModels;
+  const run = runInOperationWith(yield* Effect.context<never>());
   const catalog = Effect.fn("Pi.integrationCatalog")(function* (refresh: boolean) {
     // Pi commits shards independently; rehydrate open sessions even on partial failure/cancel.
     if (refresh) yield* pi.refreshCatalog().pipe(Effect.onExit(() => native.refreshModels()));
@@ -56,7 +57,7 @@ export const makePiModels = Effect.fn("Pi.integrationModels")(function* (
     } satisfies IntegrationCatalog;
   });
   const api: IntegrationModels = {
-    catalog: (request) => runInOperation(catalog(!!request?.refresh), { signal: request?.signal }),
+    catalog: (request) => run(catalog(!!request?.refresh), { signal: request?.signal }),
     async validate({ provider, modelId, options }, signal, snapshot) {
       const thinkingLevel = options?.thinkingLevel ?? "off";
       const fastMode = options?.fastMode ?? false;
@@ -67,7 +68,7 @@ export const makePiModels = Effect.fn("Pi.integrationModels")(function* (
         !Schema.is(Schema.Boolean)(fastMode)
       )
         throw new Error("Choose a Pi model and supported thinking level.");
-      await runInOperation(
+      await run(
         pi.resolve(
           { provider, modelId, thinkingLevel, fastMode },
           snapshot ? catalogRows("pi", snapshot) : undefined,
@@ -80,13 +81,13 @@ export const makePiModels = Effect.fn("Pi.integrationModels")(function* (
     async authenticate({ provider, action, authType, interaction, signal }) {
       if (action === "login" && (!interaction || !authType))
         throw new Error("Interactive login required");
-      await runInOperation(
+      await run(
         action === "login" && authType && interaction
           ? pi.login(provider, authType, interaction)
           : pi.logout(provider),
         { signal },
       );
-      await runInOperation(native.refreshModels());
+      await run(native.refreshModels());
     },
     inherit: async (selection) => selection,
   };

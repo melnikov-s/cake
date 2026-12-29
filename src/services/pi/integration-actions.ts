@@ -13,7 +13,7 @@ import type { IntegrationSession, Json } from "../../integration-sdk";
 import type { IntegrationAction } from "../integrations/actions";
 import type { CakeSessionHandle, SessionRuntimeError } from "../integrations/CakeSessionRuntimes";
 import { piJson } from "./integration-projection";
-import { runInOperation } from "../../utils/promise-operation";
+import type { RunInOperation } from "../../utils/promise-operation";
 
 const string = Schema.decodeUnknownSync(Schema.String);
 const boolean = Schema.decodeUnknownSync(Schema.Boolean);
@@ -30,7 +30,7 @@ const optional = <A>(decode: (value: Json) => A, value: Json | undefined) =>
 
 /** Only these application commands can reach native operations. In particular,
  * an extension cannot dynamically address arbitrary properties of the runtime. */
-export function piActions(handle: CakeSessionHandle) {
+export function piActions(handle: CakeSessionHandle, run: RunInOperation) {
   type Action = (args: readonly Json[]) => Effect.Effect<unknown, SessionRuntimeError> | undefined;
   const actions = {
     switchModel: ([configuration, after]) => {
@@ -104,7 +104,7 @@ export function piActions(handle: CakeSessionHandle) {
     const action: Action | undefined = isAction(operation) ? actions[operation] : undefined;
     const effect = action?.(args);
     if (!effect) throw new Error(`Unavailable Pi action: ${operation}`);
-    const result = await runInOperation(effect, { signal });
+    const result = await run(effect, { signal });
     return result === undefined ? undefined : piJson(result);
   };
   return { invoke, extensions: Object.keys(actions) };

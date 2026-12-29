@@ -260,7 +260,7 @@ export const PermanentChatsLive = Layer.effect(
       const { agentControl } = requested.runtime;
       const memoryOptions: Parameters<typeof makeChatMemoryControl>[0] = {
         scope,
-        runAgent: temporaryAgents(models, requested.runtime),
+        runAgent: temporaryAgents(models, requested.runtime, runInOperationWith(context)),
         ...(agentControl
           ? {
               startLookup: (lookup, model, signal, toolCallId) =>

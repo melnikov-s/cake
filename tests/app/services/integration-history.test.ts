@@ -2,7 +2,7 @@ import { makeIntegrationStorageLive } from "../helpers/integrationStorage";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { it } from "@effect/vitest";
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
-import { Effect, FileSystem, Layer, Schema, Stream } from "effect";
+import { Context, Effect, FileSystem, Layer, Schema, Stream } from "effect";
 import { expect, vi } from "vitest";
 import { join } from "node:path";
 import { makeCakeSessionRuntimesLive } from "../../../src/services/pi/CakeSessionRuntimes";
@@ -47,7 +47,7 @@ it.effect(
         id: "pi",
         name: "Pi",
         open: noOpen,
-        history: makePiHistory(undefined, query.sessionDirectory),
+        history: makePiHistory(Context.empty(), undefined, query.sessionDirectory),
       });
       const inspect = vi.fn(async () => ({
         messages: [{ role: "assistant" as const, id: "message:7", text: "the original" }],
@@ -385,7 +385,11 @@ it.effect(
             id: "pi",
             name: "Pi",
             open: noOpen,
-            history: makePiHistory(yield* CakeSessionRuntimes, join(root, "wrong-root")),
+            history: makePiHistory(
+              yield* Effect.context<never>(),
+              yield* CakeSessionRuntimes,
+              join(root, "wrong-root"),
+            ),
           });
         }),
       ).pipe(Layer.provideMerge(native));

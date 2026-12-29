@@ -22,6 +22,7 @@ import { sessionTitleFromFile } from "./session-title";
 import { projectSessionContextMetadata } from "./session-context-metadata";
 import { savedSessionModel } from "./saved-session-model";
 import { openExisting, type SessionHistoryHandoff } from "./session-history";
+import { safeError } from "../../../utils/safe-error";
 import {
   findSessionFileMetadataById,
   findSessionFileById,
@@ -168,9 +169,10 @@ export function streamWorkspaceSessions(
           })),
           // One unreadable transcript must not hide the rest of the directory.
           Effect.catch((cause) =>
-            Effect.logWarning("Skipping unreadable Pi session file", item.path, cause).pipe(
-              Effect.as(undefined),
-            ),
+            Effect.logWarning("Skipping unreadable Pi session file", {
+              path: item.path,
+              error: safeError(cause),
+            }).pipe(Effect.as(undefined)),
           ),
         ),
       { concurrency: 16 },

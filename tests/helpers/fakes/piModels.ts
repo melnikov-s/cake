@@ -34,7 +34,7 @@ export const piModelRegistry = Layer.effect(
       id: "pi",
       name: "Pi",
       models,
-      history: makePiHistory(),
+      history: makePiHistory(yield* Effect.context<never>()),
       open: async () => {
         throw new Error("Model-only fixture cannot open sessions");
       },

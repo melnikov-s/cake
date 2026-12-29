@@ -53,6 +53,7 @@ import {
   stoppedSubagentParent,
 } from "./session-runtime-operations";
 import { carryOperation } from "../../utils/promise-operation";
+import { safeError } from "../../utils/safe-error";
 
 type MutableModelSwitchReceipt = {
   -readonly [K in keyof SessionModelSwitchStatus]: SessionModelSwitchStatus[K];
@@ -435,7 +436,7 @@ export function createSessionRuntimeHandle(input: {
             });
             return Effect.logWarning("Resolve could not persist queue settlement", {
               turnId,
-              cause,
+              error: safeError(cause),
             });
           }),
         );
@@ -537,7 +538,7 @@ export function createSessionRuntimeHandle(input: {
           : Effect.logWarning("Could not announce accepted turn activity", {
               sessionId: retained.runtime.sessionId,
               turnId,
-              cause: Cause.pretty(cause),
+              error: safeError(Cause.squash(cause)),
             }),
       ),
       Effect.forkIn(layerScope),

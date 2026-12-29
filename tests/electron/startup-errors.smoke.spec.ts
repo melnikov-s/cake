@@ -1,13 +1,94 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
-import { expect, test } from "@playwright/test";
+import { chromium, expect, test, type Page } from "@playwright/test";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { measureDesktopStartup } from "../../scripts/performance/desktop-startup.mjs";
 import { store, windowStateChildren, windowStateDocument } from "../fixtures/window-state";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
+
+/** Warnings and errors in Cake's log. A refused request of a window is a warning there. */
+const problems = async (cakeHome: string) =>
+  (await readFile(join(cakeHome, "logs", "desktop.log"), "utf8"))
+    .trim()
+    .split("\n")
+    .filter((line) => !["DEBUG", "INFO"].includes(JSON.parse(line).level));
+
+test("a normal start logs no problems on a new profile, on that profile again and in the browser version", async () => {
+  test.setTimeout(120_000);
+  const root = await mkdtemp(join(tmpdir(), "cake-clean-start-"));
+  const userData = join(root, "user-data");
+  const cakeHome = join(root, "cake-home");
+  const home = join(root, "home");
+  await Promise.all([userData, home].map((path) => mkdir(path)));
+  await writeFile(
+    join(userData, "desktop-sharing.json"),
+    JSON.stringify({ version: 1, preferences: { bind: "127.0.0.1", port: 0 } }),
+  );
+  const start = async (use: (page: Page) => Promise<void>) => {
+    const application = await electron.launch({
+      args: [repositoryRoot],
+      cwd: repositoryRoot,
+      env: {
+        ...process.env,
+        HOME: home,
+        CAKE_ELECTRON_USER_DATA: userData,
+        CAKE_HOME: cakeHome,
+        PI_CODING_AGENT_DIR: join(cakeHome, "pi"),
+        PI_CODING_AGENT_SESSION_DIR: "",
+      },
+    });
+    try {
+      const page = await application.firstWindow();
+      await expect(
+        page.getByRole("combobox", { name: "Message Cake Chat", exact: true }),
+      ).toBeVisible({ timeout: 20_000 });
+      await use(page);
+    } finally {
+      await application.close();
+    }
+  };
+  try {
+    await start(async () => {
+      // Artifact cleanup creates these, so it has run.
+      for (const folder of ["sessions", "resolved-sessions"])
+        await expect(() => access(join(cakeHome, "pi", folder))).toPass({ timeout: 10_000 });
+    });
+    expect(await problems(cakeHome)).toEqual([]);
+
+    await start(async (page) => {
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page
+        .getByRole("button", { name: /^Browser sharing: Offline/ })
+        .first()
+        .click();
+      const panel = page.getByRole("dialog", { name: "Browser sharing" });
+      await panel.getByRole("button", { name: "Go online", exact: true }).click();
+      await expect(panel.getByRole("status")).toHaveText("Online without sign-in");
+      const url = /http:\/\/127\.0\.0\.1:\d+\//.exec(await panel.innerText())?.[0];
+      if (!url) throw new Error("Missing browser address");
+      const browser = await chromium.launch({ channel: "chromium-headless-shell" });
+      try {
+        const remote = await browser.newPage();
+        for (const load of [() => remote.goto(url), () => remote.reload()]) {
+          await load();
+          await expect(
+            remote.getByRole("combobox", { name: "Message Cake Chat", exact: true }),
+          ).toBeVisible({ timeout: 20_000 });
+          // Requests that failed while the page loaded are reported once it is connected.
+          await remote.waitForLoadState("networkidle");
+        }
+      } finally {
+        await browser.close();
+      }
+    });
+    expect(await problems(cakeHome)).toEqual([]);
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
 
 test("safe shell commits before slow required recovery; shutdown during recovery retains native persistence", async ({}, info) => {
   for (const waitForRecovery of [true, false]) {
@@ -171,6 +252,7 @@ test("cold launch opens global To-dos instead of restoring Sessions, then opens 
       "loggingCompletedMs",
     ])
       expect(bootstrap).toContain(`"${phase}":`);
+    expect(await problems(cakeHome)).toEqual([]);
     expect(log).toContain('"phase":"electron-window-start"');
     expect(log).toContain('"phase":"backend-recovery-ready"');
     console.info(
