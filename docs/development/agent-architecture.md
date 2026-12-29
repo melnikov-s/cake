@@ -136,6 +136,7 @@ answer and report back:
 | Web search and fetch, on Claude Code loaded on demand  | "What does the current version of this library do?"                    |
 | MCP servers, called through `ToolSearch` or `codemode` | One about something only a server can see. Pi needs a project for them |
 | `cake`, once something was shared for it to read       | "Compare the attached log with the code"                               |
+| `cake` with to-do and memory reads, in a Project Chat  | "Which open to-dos are already done in the code?"                      |
 
 It gets no `AGENTS.md`, `CLAUDE.md`, personal instructions, skills, editing tools or
 Cake workflow. The parent puts what matters in the task. An integration is told with
@@ -144,8 +145,13 @@ something, name the task that fails without it. Tests in
 `cake-session-runtime-characterization.test.ts` and `claude-session.test.ts` fail when
 Cake's part grows well past its size.
 
+The to-do and memory reads are a control of their own, `subagentProjectReads.ts`, made for one
+project and without any function that writes. The worker finds the commands through `cake` help,
+so only one sentence of its prompt is about them. Its Project Chat has to be the chat of that
+project: a chat can read other projects' memory by name, but its workers can't.
+
 Context forks, `allowMutations` workers and the subagents of Project Sessions start with
-what they had before.
+what they had before. A Project Chat's context forks can also read its to-dos and memory.
 
 ## Personal instruction scopes
 

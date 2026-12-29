@@ -45,6 +45,13 @@ describe("worker prompts by Cake tool access", () => {
     expect(without).not.toMatch(/message_parent|\{\{/);
   });
 
+  it("tells only a subagent that can read them about to-dos and saved conversations", () => {
+    expect(readOnlySubagentSystemPrompt()).not.toMatch(/to-do|memory|\{\{/);
+    const reads = readOnlySubagentSystemPrompt({ projectReads: true });
+    expect(reads).toMatch(/to-dos and saved conversations, call cake .*no other project/);
+    expect(reads).not.toContain("{{");
+  });
+
   it("omits Cake-hosted tools for a tool-less integration", () => {
     for (const text of prompts(false)) {
       expect(text).not.toMatch(/message_parent|\bcake\b|\{\{/);

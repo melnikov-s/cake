@@ -24,6 +24,13 @@ Web: Claude investigators can search and fetch in both modes. Pi has no web sear
 Investigators stay read-only; never turn research into code changes. Bounded explicitly authorized operations, including non-project file/config edits, may use a fresh allowMutations: true worker with exact targets and limits; never use it for project implementation. Existing handles cannot gain mutation mode. This flag is not a filesystem sandbox.
 A fresh read-only investigator starts with its tools and a few rules. It gets no AGENTS.md, personal instructions or skills: put any project rule that matters in the task, and name a skill's file there if it should use one. On Pi, projectPath adds extensions and MCP. allowMutations workers with projectPath still load the project's instructions and skills. Distinguish retrieval from prior knowledge and disclose access failures.
 
+What an investigator can read in Cake:
+
+- Always: the attachments and messages that inputRefs and messageRefs share with it.
+- A Project Chat's read-only investigator or context fork whose projectPath is that project: also the project's to-dos (`todos.list`, `todos.read`) and saved conversations (`memory.search`, `memory.query`, `memory.discussed`, `memory.read`). Name a to-do by the ID you see. Follow-ups keep this access.
+- Never: another project, global Cake Chat's own conversations, the user's side chats, or a command that changes something or starts an agent. That includes `memory.recall`.
+- No to-dos or memory for investigators without projectPath, with allowMutations: true, or started by global Cake Chat or a Project Session. Put what they need from there in the task.
+
 ## Launch and follow up
 
 Launch asynchronously/non-blocking with resultDelivery: reply when the user is waiting for the answer or work depends on it, notification for background work. Use the returned Project Session or context-fork thread for same-task follow-ups; minimize cross-session chatter. Application completion needs no manual message/polling.

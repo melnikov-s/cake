@@ -63,6 +63,7 @@ import { toJsonValue } from "../../utils/to-json-value";
 import { chatMemoryCommands } from "./cake-chat-memory-operations";
 import { ephemeralInstructionCommands } from "./ephemeral-instruction-operations";
 import * as sharedTodos from "./sharedTodoConversation";
+import { makeSubagentProjectReads } from "./subagentProjectReads";
 import { forwardTaskInputControl } from "./taskInputControls";
 import { ProjectError } from "../../contracts/projects/project-error";
 import { snapshotPromptFiles } from "../../services/filesystem/prompt-files";
@@ -115,6 +116,7 @@ import type { SubagentEnvironment } from "../../services/subagents/SubagentEnvir
 import { ProjectTodoReports } from "../../services/projects/ProjectTodoReports";
 import { browserHomeUrl } from "../../contracts/browser/browser-address";
 import { ApplicationState } from "../../services/storage/ApplicationState";
+import { ChatMemoryStorage } from "../../services/storage/ChatMemoryStorage";
 import type { ModelPresetPrompts } from "../../services/storage/ModelPresetPrompts";
 import { SessionArchiveStorage } from "../../services/storage/SessionArchiveStorage";
 import type { CakeSessionRuntimeAcquireOptions } from "../../services/integrations/CakeSessionRuntimes";
@@ -386,6 +388,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
   const landingCompletion = yield* Effect.serviceOption(WorktreeLandingCompletion);
   const chatConfiguration = yield* Effect.serviceOption(CakeChatConfiguration);
   const todoReports = yield* Effect.serviceOption(ProjectTodoReports);
+  const memory = yield* Effect.serviceOption(ChatMemoryStorage);
   const reportContext = Option.isSome(todoReports)
     ? Context.add(context, ProjectTodoReports, todoReports.value)
     : context;
@@ -594,6 +597,20 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
     );
   const runtimeOptions: CakeSessionRuntimeAcquireOptions = {
     profile: { _tag: "CakeChatSession" },
+    ...(project
+      ? {
+          // Project Chat can itself read other projects' memory. Its subagents cannot.
+          subagentProjectReads: (projectPath, executingTurnIds) =>
+            projectPath === project.path
+              ? makeSubagentProjectReads(
+                  projectPath,
+                  executingTurnIds,
+                  Option.getOrUndefined(memory),
+                  run,
+                )
+              : undefined,
+        }
+      : null),
     admitTurn: (input, accept) => {
       const message = parseCrossSessionMessage(input.text);
       const userText =

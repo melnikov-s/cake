@@ -171,6 +171,7 @@ async function createFixtureRuntime(
     attachmentReferenceControl?: AttachmentReferenceControl;
     messageParent?: CakeSessionRuntimeOptions["messageParent"];
     hasSharedInputs?: CakeSessionRuntimeOptions["hasSharedInputs"];
+    projectReads?: CakeSessionRuntimeOptions["projectReads"];
     requestUi?: CakeSessionRuntimeOptions["requestUi"];
     onEvent?: CakeSessionRuntimeOptions["onEvent"];
   } = {},
@@ -202,13 +203,15 @@ async function createFixtureRuntime(
     attachmentReferenceControl: options.attachmentReferenceControl,
     messageParent: options.messageParent,
     hasSharedInputs: options.hasSharedInputs,
+    ...(options.projectReads ? { projectReads: options.projectReads } : null),
     sessionRelationshipPrompt: options.sessionRelationshipPrompt,
     personalInstructions: options.personalInstructions,
     isolatedSystemPrompt: options.isolatedSystemPrompt,
     additionalSystemPrompt: options.additionalSystemPrompt,
-    allowedCakeOperations: options.attachmentReferenceControl
-      ? ["attachments.list", "attachments.read"]
-      : undefined,
+    allowedCakeOperations:
+      options.attachmentReferenceControl || options.projectReads
+        ? ["attachments.list", "attachments.read"]
+        : undefined,
     requestUi: options.requestUi ?? (async () => undefined),
     ...(options.onDialogue ? { onDialogue: options.onDialogue } : null),
     onInitialTranscriptPersisted: options.onInitialTranscriptPersisted,
@@ -1129,6 +1132,40 @@ describe("CakeSessionRuntime characterization", () => {
       ...bodies[0]!.tools.filter((tool) => tool.function.name === "message_parent"),
     ];
     expect(JSON.stringify(cakePart).length).toBeLessThan(2_000);
+  });
+  it("adds little to the start of a read-only subagent that can read its project's to-dos and memory", async () => {
+    const directory = await createTemporaryDirectory();
+    const bodies: Array<{
+      messages: Array<{ role: string; content: string }>;
+      tools: Array<{ function: { name: string } }>;
+    }> = [];
+    await registerFixtureProvider(
+      directory,
+      (_index, response) => finishTextResponse(response, "Done"),
+      (body) => bodies.push(body as (typeof bodies)[number]),
+    );
+    const isolatedSystemPrompt = readOnlySubagentSystemPrompt({ projectReads: true });
+    const runtime = await createFixtureRuntime(directory, [], {
+      projectInvestigation: true,
+      isolatedSystemPrompt,
+      messageParent: async () => undefined,
+      projectReads: {
+        todos: {
+          list: () => Promise.reject(new Error("Not read here")),
+          read: () => Promise.reject(new Error("Not read here")),
+        },
+      },
+    });
+    await runtime.prompt("Which to-dos are done?", "prompt", []);
+    const [{ messages, tools } = { messages: [], tools: [] }] = bodies;
+    const system = messages.filter(({ role }) => role === "system");
+    expect(system[0]?.content.startsWith(isolatedSystemPrompt)).toBe(true);
+    const cakeTools = tools.filter(({ function: { name } }) =>
+      /^(?:cake|message_parent)$/.test(name),
+    );
+    expect(cakeTools).toHaveLength(2);
+    // The commands themselves are found through help, so they cost nothing here.
+    expect(JSON.stringify([...system, ...cakeTools]).length).toBeLessThan(3_000);
   });
   it("offers cake to a read-only subagent when a follow-up shares something during its run", async () => {
     const directory = await createTemporaryDirectory();

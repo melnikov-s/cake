@@ -2434,7 +2434,7 @@ it.live("starts a read-only subagent with nothing but its own instructions and f
           auxiliary: true,
           projectInvestigation: true,
           readOnly: true,
-          isolatedSystemPrompt: readOnlySubagentSystemPrompt(),
+          isolatedSystemPrompt: readOnlySubagentSystemPrompt({ projectReads: true }),
           messageParent: async () => undefined,
         });
         const session = yield* (yield* CakeSessionRuntimes).acquire({ ...rest, runtime });
@@ -2469,7 +2469,7 @@ it.live("starts a read-only subagent with nothing but its own instructions and f
     // The user's own settings, with their hooks, deny rules and MCP servers, still apply.
     expect(start?.args.join(" ")).not.toMatch(/setting-sources|strict-mcp-config/);
     const { systemPrompt } = controls(fake, "initialize").find((request) => request.sdkMcpServers);
-    expect(systemPrompt).toEqual([readOnlySubagentSystemPrompt().trim()]);
+    expect(systemPrompt).toEqual([readOnlySubagentSystemPrompt({ projectReads: true }).trim()]);
     expect(JSON.stringify(sent(fake))).not.toMatch(/Always write tests|Draw a board/);
 
     const tools: { name: string; _meta: Record<string, boolean> }[] =

@@ -478,6 +478,14 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
       prepared.input.projectPath !== undefined &&
       prepared.workingDirectory !== prepared.input.projectPath;
     const minimal = readOnly && !contextFork;
+    const projectReads =
+      cakeTools && readOnly && prepared.input.projectPath
+        ? prepared.parent.options.subagentProjectReads?.(prepared.input.projectPath, () =>
+            Effect.map(SubscriptionRef.get(coordinator.state), ({ handles }) =>
+              (handles.get(handleId)?.recovery.pendingInputs ?? []).map(({ turnId }) => turnId),
+            ),
+          )
+        : undefined;
     const assignmentTurnId = crypto.randomUUID();
     const dialogue = yield* workerCapture(
       prepared.parent.parentSessionId,
@@ -524,20 +532,23 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
           !forked && persisted === undefined && (neverStarted || (!lazy && !transcriptExpected)),
         sessionId: recipientSessionId,
         auxiliary: true,
+        ...(projectReads ? { projectReads } : null),
         ...(minimal
-          ? {
-              hasSharedInputs: () =>
-                prepared.parent.runEffect(
-                  SubscriptionRef.get(coordinator.state).pipe(
-                    Effect.map(({ handles }) => {
-                      const current = handles.get(handleId);
-                      return Boolean(
-                        current?.inputReferences.length || current?.messageReferences.length,
-                      );
-                    }),
+          ? projectReads
+            ? null
+            : {
+                hasSharedInputs: () =>
+                  prepared.parent.runEffect(
+                    SubscriptionRef.get(coordinator.state).pipe(
+                      Effect.map(({ handles }) => {
+                        const current = handles.get(handleId);
+                        return Boolean(
+                          current?.inputReferences.length || current?.messageReferences.length,
+                        );
+                      }),
+                    ),
                   ),
-                ),
-            }
+              }
           : {
               personalInstructions: async () =>
                 personalInstructions(application.snapshot(), "delegated"),
@@ -554,15 +565,14 @@ export const startPrepared = Effect.fn("Subagents.startPrepared")(function* (
         ...(readOnly ? { readOnly } : null),
         messageParent: parentMessage,
         // A fork sends the same request as its parent, so it needs what shaped that request.
-        ...(forked
-          ? {
-              forkSourceDirectory: prepared.parent.options.runtime.sessionDir,
-              sessionReferences: prepared.parent.options.runtime.sessionReferences,
-            }
+        ...(forked ? { forkSourceDirectory: prepared.parent.options.runtime.sessionDir } : null),
+        // The parent knows a to-do only by its short ID, and names it so in the task.
+        ...(forked || projectReads
+          ? { sessionReferences: prepared.parent.options.runtime.sessionReferences }
           : null),
         slashCommands: [],
         isolatedSystemPrompt: minimal
-          ? readOnlySubagentSystemPrompt({ cakeTools })
+          ? readOnlySubagentSystemPrompt({ cakeTools, projectReads: projectReads !== undefined })
           : prepared.input.projectPath
             ? undefined
             : cakeChat

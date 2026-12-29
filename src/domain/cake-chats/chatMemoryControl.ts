@@ -5,6 +5,7 @@ import type {
   SessionMemoryControl,
   MemoryRecallStarted,
   MemoryLookup,
+  MemoryReads,
 } from "../../contracts/cake-chats/chat-memory-operations";
 import { memoryAnswerText } from "../../contracts/cake-chats/memory-result-text";
 import type { UtilityModel } from "../../contracts/conversations/session-contract";
@@ -81,7 +82,6 @@ export function makeSessionMemoryControl(
   allowed: Effect.Effect<boolean>,
   run: ChatMemoryOptions["run"],
 ) {
-  const scope = { chatId: projectChatId, projectChatId };
   const check = Effect.flatMap(allowed, (ok) =>
     ok
       ? Effect.void
@@ -89,19 +89,47 @@ export function makeSessionMemoryControl(
           new ChatMemoryError({ operation: "authorize", message: "Project memory access denied" }),
         ),
   );
-  return sharedControl(
-    () => ({
-      scope,
+  return projectControl(
+    projectChatId,
+    {
       sessionId,
-      timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
       executingTurnIds: () =>
         memory
           .latestTurn({ chatId: sessionId, projectChatId })
           .pipe(Effect.map((id) => (id ? [id] : []))),
-    }),
+    },
     (effect, options) => run(Effect.andThen(check, effect), options),
   );
 }
+
+/** For a subagent that only reads. `run` checks first that the project may be read. */
+export function makeProjectMemoryReads(
+  projectChatId: string,
+  executingTurnIds: recall.RecallContext["executingTurnIds"],
+  run: ChatMemoryOptions["run"],
+): MemoryReads {
+  const { search, query, discussed, read } = projectControl(
+    projectChatId,
+    { executingTurnIds },
+    run,
+  );
+  return { search, query, discussed, read };
+}
+
+/** Holds every call to one project, whatever its input names, and leaves out all side chats. */
+const projectControl = (
+  projectChatId: string,
+  caller: Pick<recall.RecallContext, "sessionId" | "executingTurnIds">,
+  run: ChatMemoryOptions["run"],
+) =>
+  sharedControl(
+    () => ({
+      ...caller,
+      scope: { chatId: projectChatId, projectChatId },
+      timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
+    }),
+    run,
+  );
 
 function sharedControl(
   context: () => recall.RecallContext,

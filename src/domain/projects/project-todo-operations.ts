@@ -28,6 +28,7 @@ import {
   projectTodoCompletionSummary,
   type ProjectTodoReadOutcome,
   type ProjectTodoControl,
+  type ProjectTodoReads,
 } from "../../contracts/projects/project-todos";
 import {
   RANKING_LIMIT,
@@ -110,24 +111,97 @@ function readPage(
   };
 }
 
+const guidance = [
+  `${PROJECT_TODO_AUTO_COMPLETION_RULE} Run sessions.resolve, then edit only title, Latest update (description), or stored status if needed.`,
+  `${PROJECT_TODO_CREATION_RULE} No polling/wakes merely for open items.`,
+  "Lists and title searches default to open (Needs attention, Active and Snoozed). Use state=done or category=done for the archive, state=all for open then archived. Totals and offsets reflect these filters. Limit defaults to 20; any positive safe integer is accepted, with up to 1,000 results per page. Continue with nextOffset. For reconciliation use todos.list with state=open, view=reconciliation, then todos.update-many in batches of at most 50 with expectedRevision per item. No transcript reads or per-session inspection needed.",
+  "Reconciliation sessions contain canonical required session IDs and authoritative effective resolved (null means unknown), not execution done/stopped. All actual session associations must resolve before automatic closure, including historical items and late associations. Source/report links are context: they never veto completion and source-only discussion items remain open. Reports/run completion never close items.",
+  `${PROJECT_TODO_CLOSING_RULE} Restore reopens session-linked Done, except Human Done. Agent to-do edits never resolve/restore, stop, delete or merge sessions. Human Mark done resolves required linked sessions first and exposes blockers without claiming Done. Cake reconciles linked Open items automatically; no assistant update, report acknowledgment, polling or wake is required.`,
+  "remainingWork records implementation/review context; null clears it. While set it holds the item open after all required sessions resolve, as do needsAttention and an explicit state=open on session-linked work (heldOpen, cleared when a new session is linked). Clear remainingWork before agent completion. Link required follow-up sessions before resolving current work; sessions.create with todoId reopens session-completed work for the next wave, never Human Done. Never close then reopen for phase changes. Read details by ID only when needed, several with one todos.read {ids}. Pass expectedRevision; on revision conflict reread; preserve explicit user closure/reopen. state=done on an already-done item is a no-op for state: alone it commits nothing; other edits still apply, including when the only change since your revision was that completion (for example by sessions.resolve). The receipt note says why it was already done; any other intervening change is a conflict. Association updates replace the complete merged list. Mutations return compact committed receipts; detail=true opts into content.",
+  "Only on a user compaction request, collect the requested items’ session associations (including session IDs in cake://session source/message/report links) and use sessions.compact-batch. Report unlinked items and per-session outcomes. Agent Done is not session resolution; no to-do completion automatically triggers compaction.",
+] as const;
+
+const readOne = async (
+  control: ProjectTodoReads,
+  id: string,
+  signal: AbortSignal,
+): Promise<ProjectTodoDetail> => {
+  const [outcome] = await control.read([id], signal);
+  if (outcome && "todo" in outcome) return outcome.todo;
+  throw new Error(outcome?.error ?? `Unknown to-do reference: ${id}`);
+};
+
+/** The commands that only read. A read-only subagent gets these and no other. */
+export const createProjectTodoReadOperations = (
+  control: ProjectTodoReads,
+): CakeOperationDefinition[] => [
+  {
+    command: "todos.list",
+    topic: "todos",
+    summary: "List open to-dos; request state=done for archived or state=all for both",
+    guidance: [
+      guidance[2],
+      guidance[3],
+      "In global Cake Chat, pass the exact registered projectPath to list that Project's own to-dos.",
+    ],
+    inputSchema: ProjectTodoListInput,
+    outputSchema: ProjectTodoList,
+    examples: [{ input: {} }, { input: { state: "open", view: "reconciliation", limit: 50 } }],
+    result:
+      "id/revision/state/title rows, total, and next=N to pass as offset. needsAttention, attentionReason, attentionRequestId, remainingWork, heldOpen and snoozedUntil are columns only if a row has one; needsAttention 0 beside a reason means it was answered or cleared. reconciliation adds sessions as id=resolved, unresolved or unknown.",
+    async execute(input, context) {
+      const request = await Schema.decodeUnknownPromise(ProjectTodoListInput)(input);
+      const page = await control.list(request, context.signal);
+      // Reconciliation pages are long and for bookkeeping, not for showing to the user.
+      if (request.view === "reconciliation") return page;
+      return {
+        ...page,
+        items: page.items.map((item) => ({ ...item, deepLink: todoLink(item.id) })),
+      };
+    },
+  },
+  {
+    command: "todos.read",
+    topic: "todos",
+    summary: "Read details of one to-do or several",
+    guidance: [
+      "Pass id for one, or ids for up to 50 in one call instead of a call for each. The answer keeps the order of ids, and names each ID that it could not read without losing the others.",
+      "If next=N ends the first line, the rest did not fit: repeat the call with the same ids and offset N.",
+      "Exact details by ID, including archived to-dos; use todos.list for discovery and reconciliation.",
+      guidance[6],
+    ],
+    inputSchema: ProjectTodoReadInput,
+    outputSchema: Schema.Union([ProjectTodoReadPage, ProjectTodoDetail]),
+    // Several to-dos are paged above, so nothing is cut.
+    truncateResultText: false,
+    examples: [
+      {
+        input: {
+          ids: ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"],
+        },
+      },
+      { input: { id: "00000000-0000-4000-8000-000000000001" } },
+    ],
+    result:
+      "Exact Latest update (description), state, revision and links; session links say whether the session is resolved (null means unknown). Without needsAttention, there is no request. detail=true adds dates, automatic response refs and completion bookkeeping. ids give one row per to-do with a column for each field that one of them has (- means none; text with line breaks or quotes is JSON-quoted; associations are JSON), then a row with id and error for each one that failed; JSON callers get {items, failed, total, offset, nextOffset}.",
+    async execute(input, context) {
+      const request = await Schema.decodeUnknownPromise(ProjectTodoReadInput)(input);
+      if (request.ids)
+        return readPage(
+          await control.read(request.ids, context.signal),
+          request.offset ?? 0,
+          request.detail ?? false,
+        );
+      const id = request.id ?? "";
+      return { ...(await readOne(control, id, context.signal)), deepLink: todoLink(id) };
+    },
+  },
+];
+
 export function createProjectTodoOperations(
   control: ProjectTodoControl,
 ): CakeOperationDefinition[] {
-  const guidance = [
-    `${PROJECT_TODO_AUTO_COMPLETION_RULE} Run sessions.resolve, then edit only title, Latest update (description), or stored status if needed.`,
-    `${PROJECT_TODO_CREATION_RULE} No polling/wakes merely for open items.`,
-    "Lists and title searches default to open (Needs attention, Active and Snoozed). Use state=done or category=done for the archive, state=all for open then archived. Totals and offsets reflect these filters. Limit defaults to 20; any positive safe integer is accepted, with up to 1,000 results per page. Continue with nextOffset. For reconciliation use todos.list with state=open, view=reconciliation, then todos.update-many in batches of at most 50 with expectedRevision per item. No transcript reads or per-session inspection needed.",
-    "Reconciliation sessions contain canonical required session IDs and authoritative effective resolved (null means unknown), not execution done/stopped. All actual session associations must resolve before automatic closure, including historical items and late associations. Source/report links are context: they never veto completion and source-only discussion items remain open. Reports/run completion never close items.",
-    `${PROJECT_TODO_CLOSING_RULE} Restore reopens session-linked Done, except Human Done. Agent to-do edits never resolve/restore, stop, delete or merge sessions. Human Mark done resolves required linked sessions first and exposes blockers without claiming Done. Cake reconciles linked Open items automatically; no assistant update, report acknowledgment, polling or wake is required.`,
-    "remainingWork records implementation/review context; null clears it. While set it holds the item open after all required sessions resolve, as do needsAttention and an explicit state=open on session-linked work (heldOpen, cleared when a new session is linked). Clear remainingWork before agent completion. Link required follow-up sessions before resolving current work; sessions.create with todoId reopens session-completed work for the next wave, never Human Done. Never close then reopen for phase changes. Read details by ID only when needed, several with one todos.read {ids}. Pass expectedRevision; on revision conflict reread; preserve explicit user closure/reopen. state=done on an already-done item is a no-op for state: alone it commits nothing; other edits still apply, including when the only change since your revision was that completion (for example by sessions.resolve). The receipt note says why it was already done; any other intervening change is a conflict. Association updates replace the complete merged list. Mutations return compact committed receipts; detail=true opts into content.",
-    "Only on a user compaction request, collect the requested items’ session associations (including session IDs in cake://session source/message/report links) and use sessions.compact-batch. Report unlinked items and per-session outcomes. Agent Done is not session resolution; no to-do completion automatically triggers compaction.",
-  ] as const;
   const detail = Schema.optionalKey(Schema.Boolean);
-  const readOne = async (id: string, signal: AbortSignal): Promise<ProjectTodoDetail> => {
-    const [outcome] = await control.read([id], signal);
-    if (outcome && "todo" in outcome) return outcome.todo;
-    throw new Error(outcome?.error ?? `Unknown to-do reference: ${id}`);
-  };
   // Was the item already done before this call? It was completed by this call only if an
   // agent completed it exactly at the next revision.
   const alreadyDoneNote = (
@@ -193,7 +267,7 @@ export function createProjectTodoOperations(
       ? { associations: item.associations }
       : null),
     ...receiptNote(item, input),
-    ...(includeDetail ? { detail: await readOne(item.id, signal) } : null),
+    ...(includeDetail ? { detail: await readOne(control, item.id, signal) } : null),
   });
   return [
     {
@@ -217,67 +291,7 @@ export function createProjectTodoOperations(
           context.signal,
         ),
     },
-    {
-      command: "todos.list",
-      topic: "todos",
-      summary: "List open to-dos; request state=done for archived or state=all for both",
-      guidance: [
-        guidance[2],
-        guidance[3],
-        "In global Cake Chat, pass the exact registered projectPath to list that Project's own to-dos.",
-      ],
-      inputSchema: ProjectTodoListInput,
-      outputSchema: ProjectTodoList,
-      examples: [{ input: {} }, { input: { state: "open", view: "reconciliation", limit: 50 } }],
-      result:
-        "id/revision/state/title rows, total, and next=N to pass as offset. needsAttention, attentionReason, attentionRequestId, remainingWork, heldOpen and snoozedUntil are columns only if a row has one; needsAttention 0 beside a reason means it was answered or cleared. reconciliation adds sessions as id=resolved, unresolved or unknown.",
-      async execute(input, context) {
-        const request = await Schema.decodeUnknownPromise(ProjectTodoListInput)(input);
-        const page = await control.list(request, context.signal);
-        // Reconciliation pages are long and for bookkeeping, not for showing to the user.
-        if (request.view === "reconciliation") return page;
-        return {
-          ...page,
-          items: page.items.map((item) => ({ ...item, deepLink: todoLink(item.id) })),
-        };
-      },
-    },
-    {
-      command: "todos.read",
-      topic: "todos",
-      summary: "Read details of one to-do or several",
-      guidance: [
-        "Pass id for one, or ids for up to 50 in one call instead of a call for each. The answer keeps the order of ids, and names each ID that it could not read without losing the others.",
-        "If next=N ends the first line, the rest did not fit: repeat the call with the same ids and offset N.",
-        "Exact details by ID, including archived to-dos; use todos.list for discovery and reconciliation.",
-        guidance[6],
-      ],
-      inputSchema: ProjectTodoReadInput,
-      outputSchema: Schema.Union([ProjectTodoReadPage, ProjectTodoDetail]),
-      // Several to-dos are paged above, so nothing is cut.
-      truncateResultText: false,
-      examples: [
-        {
-          input: {
-            ids: ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"],
-          },
-        },
-        { input: { id: "00000000-0000-4000-8000-000000000001" } },
-      ],
-      result:
-        "Exact Latest update (description), state, revision and links; session links say whether the session is resolved (null means unknown). Without needsAttention, there is no request. detail=true adds dates, automatic response refs and completion bookkeeping. ids give one row per to-do with a column for each field that one of them has (- means none; text with line breaks or quotes is JSON-quoted; associations are JSON), then a row with id and error for each one that failed; JSON callers get {items, failed, total, offset, nextOffset}.",
-      async execute(input, context) {
-        const request = await Schema.decodeUnknownPromise(ProjectTodoReadInput)(input);
-        if (request.ids)
-          return readPage(
-            await control.read(request.ids, context.signal),
-            request.offset ?? 0,
-            request.detail ?? false,
-          );
-        const id = request.id ?? "";
-        return { ...(await readOne(id, context.signal)), deepLink: todoLink(id) };
-      },
-    },
+    ...createProjectTodoReadOperations(control),
     {
       command: "todos.create",
       topic: "todos",

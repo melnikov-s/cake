@@ -1578,6 +1578,10 @@ async function run(message: Fields) {
   const [, aloud, steps, stepTokens] =
     /^Work( aloud)? in (\d+) steps of (\d+) tokens$/.exec(current.text) ?? [];
   const [, characters, times] = /^Read (\d+) characters (\d+) times$/.exec(current.text) ?? [];
+  // Another agent's request comes after a header that says who sent it.
+  const [, called] =
+    /^(?:<cake-session-message>.*<\/cake-session-message>\n\n)?Call (\{.*)$/s.exec(current.text) ??
+    [];
   const [, held] = /^Fill up to (\d+) tokens$/.exec(current.text) ?? [];
   const images = Array.isArray(message.message.content)
     ? message.message.content.filter((block: Fields) => block.type === "image").length
@@ -1599,8 +1603,8 @@ async function run(message: Fields) {
     } else if (current.text.includes("FINISH THE TASK")) await finishTask(current);
     else if (current.text.includes("The user opened "))
       await say(text("Both dates work. Which one do you want?"));
-    else if (current.text.startsWith("Call ")) {
-      const { command, input } = JSON.parse(current.text.slice("Call ".length));
+    else if (called) {
+      const { command, input } = JSON.parse(called);
       const answer = await cake(command, input ?? {}, current);
       await say(text(answer.content.map((block: Fields) => block.text ?? "").join("")));
     } else if (current.text.startsWith("Use the skill "))

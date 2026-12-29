@@ -466,6 +466,8 @@ export interface SessionMemoryControl {
   query(input: MemoryQuery, signal: AbortSignal): Promise<MemoryQueryResult>;
 }
 
+export type MemoryReads = Pick<SessionMemoryControl, "search" | "query" | "discussed" | "read">;
+
 export interface ChatMemoryControl extends SessionMemoryControl {
   promoteTopic(input: PromoteTopic, signal: AbortSignal): Promise<PromoteTopicResult>;
   recall(

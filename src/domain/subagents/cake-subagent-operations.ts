@@ -114,7 +114,9 @@ export function createAgentControlOperations(
     result:
       "A bounded handle, activity projection, or final delegated result with attributed usage. Start and follow-up receipts do not repeat the task.",
     limitations: [
-      "Subagents can message only their parent and cannot use Cake application controls or delegate further work.",
+      projectAware
+        ? "Subagents can message only their parent and cannot delegate. Their Cake commands only read: always what inputRefs and messageRefs share. A Project Chat's read-only worker whose projectPath is that project also reads its to-dos and saved conversations, with todos.list, todos.read, memory.search, memory.query, memory.discussed and memory.read; not other projects, side chats or memory.recall. Workers without projectPath, with allowMutations or from global Cake Chat don't get those: put what they need from there in the task."
+        : "Subagents can message only their parent and cannot use Cake application controls, to-dos and memory included, or delegate further work.",
     ],
     async execute(input, context) {
       const parent = parentSessionId();

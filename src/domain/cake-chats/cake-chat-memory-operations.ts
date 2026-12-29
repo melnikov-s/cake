@@ -2,6 +2,7 @@ import { shortId } from "../../contracts/project-sessions/session-reference";
 import { Option, Schema } from "effect";
 import type { CakeOperationDefinition } from "../../contracts/agent/cake-operation";
 import {
+  type MemoryReads,
   type SessionMemoryControl,
   MemoryLink,
   MemoryRelated,
@@ -194,6 +195,11 @@ export const createSessionMemoryOperations = (
     execute: (input, { signal }) =>
       control.renameTopic(Schema.decodeUnknownSync(MemoryRenameTopic)(input), signal),
   },
+  ...createMemoryReadOperations(control),
+];
+
+/** The commands that only read what was said. A read-only subagent gets these and no other. */
+export const createMemoryReadOperations = (control: MemoryReads): CakeOperationDefinition[] => [
   {
     command: "memory.search",
     topic: "memory",

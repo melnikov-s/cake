@@ -27,8 +27,17 @@ const workerMutationPolicy = ({ allowMutations }: CakeChatWorkerPromptOptions) =
  * All that Cake tells a fresh read-only worker of a permanent chat, with or without a project. Every
  * lookup pays for it, so add a rule only if you can name the task that goes wrong without it.
  */
-export function readOnlySubagentSystemPrompt({ cakeTools = true }: WorkerToolOptions = {}): string {
+export function readOnlySubagentSystemPrompt({
+  cakeTools = true,
+  projectReads = false,
+}: WorkerToolOptions & {
+  /** It can look up the to-dos and saved dialogue of its project. */
+  readonly projectReads?: boolean;
+} = {}): string {
   return renderPromptTemplate(readOnlyPromptTemplate, {
+    projectReads: projectReads
+      ? " For this project's to-dos and saved conversations, call cake {command}: todos and memory list the read commands, <command>.help has the input. It reads no other project and no side chats."
+      : "",
     questionPolicy: cakeTools
       ? "Ask with message_parent only if you cannot finish without an answer."
       : "Put questions in your final answer. Nobody can reply before it.",
@@ -54,7 +63,9 @@ export function projectInvestigationSystemPrompt(options: CakeChatWorkerPromptOp
   return renderPromptTemplate(projectInvestigationPromptTemplate, {
     mutationPolicy: workerMutationPolicy(options),
     inputPolicy: cakeTools
-      ? "Read only explicitly shared attachments and exact message refs through cake."
+      ? options.allowMutations
+        ? "Read only explicitly shared attachments and exact message refs through cake."
+        : "Through cake, read only explicitly shared attachments and exact message refs and, if it lists the topics todos and memory, this project's to-dos and saved conversations."
       : "Shared attachments and message refs are unavailable.",
     missingInputs: cakeTools ? "ask the parent" : "say so in the final report",
     blockerPolicy: cakeTools

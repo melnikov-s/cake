@@ -566,6 +566,8 @@ export interface ProjectTodoControl {
   ): Promise<readonly ProjectTodo[]>;
 }
 
+export type ProjectTodoReads = Pick<ProjectTodoControl, "list" | "read">;
+
 interface ProjectTodoContextData {
   readonly open?: ReadonlyArray<{
     id: string;

@@ -29,6 +29,7 @@ import type {
   ThinkingLevel,
   UtilityModel,
 } from "../../contracts/conversations/session-contract";
+import type { SubagentProjectReadsFactory } from "../../contracts/subagents/subagent-project-reads";
 import type { MemoryLookup } from "../../contracts/cake-chats/chat-memory-operations";
 import type {
   NativePendingMessages,
@@ -149,6 +150,8 @@ export interface CakeSessionRuntimeAcquireOptions {
   };
   /** The session this one works for, such as a side chat's parent. Its work also counts as theirs. */
   readonly ownerSessionId?: string;
+  /** What a Project Chat lets its read-only subagents look up in its own project. */
+  readonly subagentProjectReads?: SubagentProjectReadsFactory;
   /** Activates this candidate only when constructing the shared runtime, never on a cache hit. */
   readonly onInitialize?: Effect.Effect<void, unknown>;
   /** Finalizes this candidate on construction failure or after the final shared runtime lease. */

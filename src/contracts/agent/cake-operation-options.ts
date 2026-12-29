@@ -39,6 +39,7 @@ import type {
 } from "../cake-chats/chat-memory-operations";
 import type { CakeChatInstructionsControl } from "../cake-chats/cake-chat-instructions";
 import type { CakeChatProjectControl } from "../projects/agent-projects";
+import type { SubagentProjectReads } from "../subagents/subagent-project-reads";
 
 /** Live policy queries do not authorize a later mutation. */
 export interface ProjectSessionLivePolicyControl {
@@ -223,6 +224,8 @@ export interface CakeOperationOptions extends Partial<CakeArtifactOperationOptio
   /** Permanent chats only. */
   ephemeralInstructions?: EphemeralInstructionControl;
   sessionMemory?: SessionMemoryControl;
+  /** Read-only subagents only: to-dos and saved dialogue of the project they were started for. */
+  projectReads?: SubagentProjectReads;
   /** Permanent chats read prompt files before the call, because memory keeps what they said. */
   snapshotPromptFiles?: CurrentSessionControl["snapshotPromptFiles"];
   /** Why the agent of a permanent chat may only read at the moment, or undefined. */

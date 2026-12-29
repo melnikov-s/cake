@@ -44,6 +44,7 @@ import {
 } from "../domain/cake-chats/ephemeral-instruction-operations";
 import {
   createChatMemoryOperations,
+  createMemoryReadOperations,
   createSessionMemoryOperations,
   withFiledWork,
   withRememberedMessages,
@@ -52,6 +53,7 @@ import { createCoordinatorOperations } from "../domain/cake-chats/cake-coordinat
 import { withChatContextLimit } from "../domain/cake-chats/cake-chat-context-limit-setting";
 import {
   createProjectTodoOperations,
+  createProjectTodoReadOperations,
   createProjectTodoRecommendationOperation,
 } from "../domain/projects/project-todo-operations";
 import { createProjectChatInstructionOperations } from "../domain/projects/project-chat-instruction-operations";
@@ -95,11 +97,20 @@ export function projectCakeOperations(options: CakeOperationOptions): ProjectCak
       ...control,
       setResolved: control?.canResolve?.() === false ? undefined : control?.setResolved,
     };
+    const projectReads = options.projectReads
+      ? [
+          ...createProjectTodoReadOperations(options.projectReads.todos),
+          ...(options.projectReads.memory
+            ? createMemoryReadOperations(options.projectReads.memory)
+            : []),
+        ]
+      : [];
     const definitions = [
       ...(options.sessionMemory && !options.auxiliary
         ? createSessionMemoryOperations(options.sessionMemory)
         : []),
       ...(options.projectTodos ? createProjectTodoOperations(options.projectTodos) : []),
+      ...projectReads,
       ...(options.messageReferenceControl
         ? createMessageOperations(options.messageReferenceControl)
         : []),
@@ -189,11 +200,13 @@ export function projectCakeOperations(options: CakeOperationOptions): ProjectCak
       (definition) =>
         (definition.requires === undefined || capabilities[definition.requires] !== undefined) &&
         (!options.allowedCakeOperations ||
+          projectReads.includes(definition) ||
           options.allowedCakeOperations.includes(definition.command)) &&
         (definition.command !== "interview.open" ||
           !options.auxiliary ||
           options.allowBlockingUserInput === true) &&
         (!readOnlyAuxiliary ||
+          projectReads.includes(definition) ||
           (options.projectTodos !== undefined && definition.topic === "todos") ||
           (options.allowBlockingUserInput === true && definition.command === "interview.open") ||
           [

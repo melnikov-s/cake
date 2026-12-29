@@ -297,6 +297,10 @@ including direct ID reads and SQL. They can refile only their own turns. `memory
 and sources, `memory.related` lists a message's memberships, `memory.link` adds a membership and
 `memory.health` reports source coverage. Unmerged side chats remain private.
 
+A Project Chat's read-only subagents get `memory.search`, `memory.query`, `memory.discussed` and
+`memory.read` from `makeProjectMemoryReads`, with the scope of a session in that project. They
+cannot file anything, and side chats stay hidden even if a side chat started the subagent.
+
 - `memory.set-subject` files the executing user message. `todos.create`, `todos.promote-topic` and
   starting work on a to-do file it too. `sessions.create` names its to-do with `todoId` or makes one
   with `newTodo: true`. If it says neither and the current to-do could take the session, Cake asks
