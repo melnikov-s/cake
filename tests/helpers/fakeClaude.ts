@@ -1,6 +1,7 @@
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { FakeClaudeState } from "../fixtures/fake-claude";
+import { installFakeProgram } from "./fakeProgram";
 
 const source = resolve(import.meta.dirname, "../fixtures/fake-claude.ts");
 
@@ -22,8 +23,7 @@ export function installFakeClaude(
   mkdirSync(config, { recursive: true });
   writeFileSync(log, "");
   writeFileSync(state, JSON.stringify(initial));
-  writeFileSync(executable, `#!/bin/sh\nexec "${process.execPath}" "${program}" "$@"\n`);
-  chmodSync(executable, 0o755);
+  const script = installFakeProgram(executable, program);
   const entries = (): Record<string, any>[] =>
     readFileSync(log, "utf8")
       .split("\n")
@@ -50,7 +50,7 @@ export function installFakeClaude(
         `#!/bin/sh
 for arg in "$@"; do case "$arg" in --settings|--settings=*|--version) own=1;; esac; done
 [ -n "$own" ] || set -- --settings "${added}" "$@"
-exec "${process.execPath}" "${program}" "$@"
+exec "${process.execPath}" "${script}" "$@"
 `,
       );
     },

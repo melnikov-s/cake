@@ -1,6 +1,7 @@
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { FakeAgyState } from "../fixtures/fake-agy";
+import { installFakeProgram } from "./fakeProgram";
 
 const source = resolve(import.meta.dirname, "../fixtures/fake-agy.ts");
 
@@ -21,8 +22,7 @@ export function installFakeAgy(root: string, initial: FakeAgyState = {}, program
   );
   writeFileSync(log, "");
   writeFileSync(state, JSON.stringify(initial));
-  writeFileSync(executable, `#!/bin/sh\nexec "${process.execPath}" "${program}" "$@"\n`);
-  chmodSync(executable, 0o755);
+  installFakeProgram(executable, program);
 
   const entries = (): Record<string, any>[] =>
     readFileSync(log, "utf8")

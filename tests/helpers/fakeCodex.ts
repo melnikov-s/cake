@@ -1,6 +1,7 @@
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { FakeCodexState } from "../fixtures/fake-codex";
+import { installFakeProgram } from "./fakeProgram";
 
 const source = resolve(import.meta.dirname, "../fixtures/fake-codex.ts");
 
@@ -11,11 +12,11 @@ export function installFakeCodex(executable: string, state: FakeCodexState, prog
   mkdirSync(dirname(executable), { recursive: true });
   writeFileSync(log, "");
   writeFileSync(stateFile, JSON.stringify(state));
-  writeFileSync(
+  installFakeProgram(
     executable,
-    `#!/bin/sh\nexport FAKE_CODEX_LOG="${log}" FAKE_CODEX_STATE="${stateFile}"\nexec "${process.execPath}" "${program}" "$@"\n`,
+    program,
+    `export FAKE_CODEX_LOG="${log}" FAKE_CODEX_STATE="${stateFile}"\n`,
   );
-  chmodSync(executable, 0o755);
   const entries = (): Record<string, any>[] =>
     readFileSync(log, "utf8")
       .split("\n")
