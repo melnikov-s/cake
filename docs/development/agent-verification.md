@@ -166,18 +166,26 @@ limit. It ignores the new registries, so both versions count the old ones alike.
 ### Checks on a task branch
 
 A task branch checks only its own change. Many sessions work in parallel and share one
-validation queue, so a repo-wide check in each of them makes all of them wait.
+validation queue, so a repo-wide check in each of them makes all of them wait. The type
+check is the one exception.
 
 | Change                                                              | Checks                                                                                                  |
 | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | Every change                                                        | [Format and lint the changed files](#changed-files)                                                     |
 | Code                                                                | The test files that cover the change, `pnpm test <files>`, and a screenshot if the look changed         |
+| Any TypeScript change                                               | `pnpm typecheck`, once at the end                                                                       |
 | Styling and layout only                                             | One screenshot per changed screen instead of tests                                                      |
 | Docs and copy                                                       | Links, plus tests that read the text, such as those for `docs/agent` and prompts                        |
 | Security, permissions, stored data, message delivery or concurrency | Also tests of that specific risk, such as denied access, migration of old data, or competing operations |
 
-- Do not run a typecheck, `pnpm test:affected`, repo-wide format or lint, whole suites or
-  test directories, or Electron specs, unless the user asks or the assignment states a
+- Run `pnpm typecheck` once, when the implementation is complete, just before declaring
+  readiness. Repeat it only after a fix that changes code, or after a rebase where the
+  new work touches the same files. Changes to only docs, copy or styling without
+  TypeScript changes don't need it. Fix every error your change causes, also in tests and
+  scripts. Report an error that `main` has by itself; don't fix it. It takes about 45
+  seconds; finding the branch with a type error in the merge queue takes far longer.
+- Do not run `pnpm test:affected`, repo-wide format or lint, whole suites or test
+  directories, or Electron specs, unless the user asks or the assignment states a
   specific risk that needs it. This also applies to shared code.
 - An assignment does not ask for more than this without such a risk. Report which checks ran.
 - Evidence stays valid while the code it covers is unchanged, also in a later turn or
@@ -211,7 +219,8 @@ does: `tests` and `scripts` have old lint errors.
 
 `pnpm format:check`, `pnpm lint` (Oxlint, loading every Electron spec, and Knip's
 unused-code checks), `pnpm typecheck` and `pnpm test` run once on the combined work of
-several tasks:
+several tasks. The type check runs here too, because branches that pass alone can fail
+together:
 
 - With the [merge queue](../agent/auto-merge.md#merge-queue) on, its batch check runs the
   project's check command.
