@@ -36,7 +36,7 @@ import { cakeModelCatalog } from "../model-presets/cake-model-selection";
 import { requireLaunchModel } from "../model-presets/launch-model";
 import { listIntegrationModels } from "../model-preferences/integration-models";
 import { jobResult, runBackgroundJob } from "./backgroundJobs";
-import { asSubagentError as asError } from "./subagent-error-message";
+import { asSubagentError as asError, subagentErrorFrom } from "./subagent-error-message";
 import { completeHandle, jsonValue } from "./subagentCompletion";
 import { withUpdate } from "./subagentExecution";
 import { checkpoint, mutateHandle, requireHandleById } from "./subagentHandleState";
@@ -270,11 +270,8 @@ export const buildWidget = Effect.fn("WidgetBuilds.build")(function* <A>(
             };
             return request.build({ open, model, signal });
           },
-          catch: (cause) => cause,
-        }).pipe(
-          asError("build"),
-          Effect.onInterrupt(() => (session ? Effect.ignore(session.abort()) : Effect.void)),
-        );
+          catch: subagentErrorFrom("build"),
+        }).pipe(Effect.onInterrupt(() => (session ? Effect.ignore(session.abort()) : Effect.void)));
         outcome = built;
         // Kept before the handle completes, so that a restart can still deliver it.
         yield* mutateHandle(handleId, (current) => ({
