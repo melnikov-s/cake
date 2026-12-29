@@ -22,6 +22,8 @@ export interface TemporaryAgentTask {
 }
 
 interface TemporaryAgentResult {
+  /** Its last reply. Empty if it ended with a tool. */
+  readonly text: string;
   /** Why the model stopped, if it failed. */
   readonly error?: string;
   readonly tokens: number;

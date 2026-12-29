@@ -318,7 +318,9 @@ describe("Model preset settings workflow", () => {
     expect(screen.queryByLabelText("Integration")).toBeNull();
     expect(screen.queryByText("Pi")).toBeNull();
     expect(
-      screen.getByText("Runs lightweight background tasks such as naming sessions."),
+      screen.getByText(
+        "Runs lightweight background tasks such as naming sessions, and answers questions in Settings.",
+      ),
     ).toBeDefined();
     await fixture.user.type(screen.getByRole("textbox", { name: "Name" }), "  Focused review  ");
     await fixture.user.click(screen.getByRole("button", { name: "Preset model" }));

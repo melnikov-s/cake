@@ -11,6 +11,7 @@ type NativePassthroughEvent = Extract<
       | "extension-ui-intent"
       | "project-session-control-requested"
       | "window-control-requested"
+      | "settings-helper-call-requested"
       | "embedded-editor-annotation-requested"
       | "embedded-editor-side-chat-requested";
   }
@@ -147,7 +148,8 @@ export function toStoreEvent(event: CakeEvent): StoreEvent | undefined {
     event.type === "ui-request-settled" ||
     event.type === "extension-ui-intent" ||
     event.type === "project-session-control-requested" ||
-    event.type === "window-control-requested"
+    event.type === "window-control-requested" ||
+    event.type === "settings-helper-call-requested"
   )
     return event;
   if (

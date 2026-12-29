@@ -442,6 +442,19 @@ DOM selectors, simulated clicks and permission bypasses. Settings navigation use
 agent-navigation permission. Its result acknowledges navigation intent, not pixels
 painted or a setting changed.
 
+The little guy in Settings is a temporary agent on the utility model. The backend runs the model
+(`src/domain/application/settingsHelper.ts`), and its five tools run in the window that asked,
+through the same Stores and the same settings catalog as the controls and the agents' tools. Each
+request carries the values of that moment and the earlier turns. The conversation lives only in
+`SettingsHelperStore`: leaving Settings stops a request in progress and clears it, and nothing of
+it is stored, logged or added to chat memory. Which settings he may change is decided in
+`src/renderer/settings-helper/`, not in his prompt. Credentials, permissions, sign-in, outside
+access and installs are listed there as places that he can only open. Custom prompts are named with
+their length only, so their text reaches him when he reads one and not as part of every request.
+Undo writes the exact earlier state, and does nothing if the setting is not what he left. A new
+catalog setting needs its place in `places.ts`, or an entry in `settingsWithoutControl`; a test
+fails without one.
+
 One process-scoped renderer-request coordinator owns transient reverse-request
 correlation, targeting, cancellation, and cleanup through the existing RPC and
 native-event Streams. A renderer-owned mutation must complete persistence and

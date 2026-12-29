@@ -1,3 +1,4 @@
+import { SettingsChangeMark } from "./settings/settings-change-mark";
 import { useState } from "react";
 import { observer } from "r-state-tree/react";
 import type { SpeechInputSettingsStore } from "../stores/SpeechInputSettingsStore";
@@ -23,11 +24,14 @@ export const SettingsDictationDiscardFilters = observer(function SettingsDictati
   };
   return (
     <div id="setting-dictation-discard-filters" className="scroll-mt-8 grid gap-2 px-3.5 py-2.5">
-      <div className="grid gap-0.5">
-        <h4 className="text-xs font-medium text-foreground">Discard standalone utterances</h4>
-        <p className="text-xs text-muted-foreground">
-          Dictation ignores these phrases when you say nothing else.
-        </p>
+      <div className="flex items-center justify-between gap-4">
+        <div className="grid gap-0.5">
+          <h4 className="text-xs font-medium text-foreground">Discard standalone utterances</h4>
+          <p className="text-xs text-muted-foreground">
+            Dictation ignores these phrases when you say nothing else.
+          </p>
+        </div>
+        <SettingsChangeMark targetId="setting-dictation-discard-filters" />
       </div>
       {store.values.dictationDiscardFilters.length > 0 && (
         <ul className="grid gap-1">

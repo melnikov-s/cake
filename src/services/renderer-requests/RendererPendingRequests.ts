@@ -18,6 +18,12 @@ export type PendingRequest =
       readonly completion: Deferred.Deferred<JsonValue | undefined>;
     }
   | {
+      readonly _tag: "SettingsHelper";
+      readonly sessionId?: never;
+      readonly connectionId: number;
+      readonly completion: Deferred.Deferred<JsonValue | undefined>;
+    }
+  | {
       readonly _tag: "WindowStateFlush";
       readonly sessionId: "";
       readonly connectionId: number;
@@ -76,6 +82,7 @@ const cancellationValue = (pending: PendingRequest, stopped: boolean): JsonValue
       handled: true,
       result: { ok: false, error: "The window control request was cancelled." },
     };
+  if (pending._tag === "SettingsHelper") return { ok: false, text: "Settings was closed." };
   if (pending._tag === "WindowStateFlush")
     return "The window disconnected before saving its settings";
   if (pending._tag === "Ui" || pending._tag === "Interview") return undefined;

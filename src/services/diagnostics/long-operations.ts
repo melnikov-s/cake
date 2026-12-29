@@ -11,6 +11,7 @@ export const longOperations: ReadonlySet<string> = new Set([
   "projectSessions.callCakeOperation",
   "projectWorkflow.describeSession",
   "sessionChats.compact",
+  "settingsHelper.ask",
   "subagents.submit",
   "workspaces.generate-project-icon",
   "workspaces.post-process-dictation",

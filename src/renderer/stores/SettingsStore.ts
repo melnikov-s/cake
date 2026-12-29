@@ -11,6 +11,7 @@ import type {
 } from "../../contracts/application/cake-settings-data";
 import type { ApplicationState } from "../../contracts/conversations/session-contract";
 import { hotkeyDefinitions } from "../lib/hotkeys";
+import { SettingsHelperStore } from "./SettingsHelperStore";
 import { SignedInBrowsersStore } from "./SignedInBrowsersStore";
 import { DesktopSharingSettingsStore } from "./DesktopSharingSettingsStore";
 import { AppearanceSettingsStore } from "./AppearanceSettingsStore";
@@ -202,6 +203,14 @@ export class SettingsStore extends Store<SettingsStoreProps> {
         this.activePage === "images" || this.activePage === "classifiers"
           ? this.activePage
           : "providers",
+    });
+  }
+
+  @child get helper(): SettingsHelperStore {
+    return createStore(SettingsHelperStore, {
+      visible: () => this.props.visible(),
+      settings: () => this,
+      browserHost: this.props.browserHost,
     });
   }
 

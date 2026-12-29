@@ -3,6 +3,7 @@ import { useState } from "react";
 import { observer } from "r-state-tree/react";
 import { parseVocabularyWord } from "../../contracts/dictation/vocabulary";
 import type { DictationStore } from "../stores/DictationStore";
+import { SettingsChangeMark, useSettingChange } from "./settings/settings-change-mark";
 import { Button } from "./ui/button";
 import { HelpTip } from "./ui/help-tip";
 import { IconButton } from "./ui/icon-button";
@@ -10,12 +11,15 @@ import { EditIcon, TrashIcon } from "./ui/icons";
 import { Input } from "./ui/input";
 import { Callout } from "./ui/callout";
 
+const vocabularyTarget = "setting-dictation-vocabulary";
+
 export const SettingsDictationVocabulary = observer(function SettingsDictationVocabulary({
   store,
 }: {
   store: DictationStore;
 }) {
   const vocabulary = store.vocabulary;
+  const changedWord = useSettingChange(vocabularyTarget)?.settings[0]?.label;
   const page = vocabulary.page;
   const empty = page?.entries.length === 0 && !vocabulary.query;
   const state = store.state;
@@ -49,7 +53,7 @@ export const SettingsDictationVocabulary = observer(function SettingsDictationVo
     }
   };
   return (
-    <div id="setting-dictation-vocabulary" className="scroll-mt-8 grid gap-2 px-3.5 py-2.5">
+    <div id={vocabularyTarget} className="scroll-mt-8 grid gap-2 px-3.5 py-2.5">
       <div className="flex items-center justify-between gap-4">
         <div className="grid min-w-0 gap-0.5">
           <div className="flex items-center gap-1">
@@ -66,6 +70,9 @@ export const SettingsDictationVocabulary = observer(function SettingsDictationVo
               : "Names and terms Cake should spell your way."}
           </p>
         </div>
+        {!page?.entries.some(({ text }) => text === changedWord) && (
+          <SettingsChangeMark targetId={vocabularyTarget} />
+        )}
         <Button
           size="sm"
           variant="outline"
@@ -128,6 +135,7 @@ export const SettingsDictationVocabulary = observer(function SettingsDictationVo
             )}
           </div>
           <div className="flex shrink-0 gap-1">
+            {entry.text === changedWord && <SettingsChangeMark targetId={vocabularyTarget} />}
             <IconButton
               tooltip="Edit"
               ariaLabel={`Edit ${entry.text}`}

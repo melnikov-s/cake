@@ -12,7 +12,7 @@ import { SettingsSpeechSection } from "./settings-speech-section";
 import { SettingsSpeechInputSection } from "./settings-speech-input-section";
 import { SettingsScreenCaptureSection } from "./settings-screen-capture-section";
 import { SettingsDesktopHostSection } from "./settings-desktop-host-section";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { observer } from "r-state-tree/react";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
@@ -61,9 +61,11 @@ import { SettingsKeepAwakeSection } from "./settings-keep-awake-section";
 import { SettingsNativeToolsSection } from "./settings-native-tools-section";
 import { SettingsAgentNavigationSection } from "./settings-agent-navigation-section";
 import { SettingsSignOut } from "./settings-sign-out";
+import { SettingsHelper } from "./settings-helper";
+import { SettingsHelperContext } from "./settings/settings-change-mark";
 import { SettingsUtilityModelSection } from "./settings-utility-model-section";
 
-export const SettingsPage = observer(function SettingsPage({
+const SettingsPageContent = observer(function SettingsPageContent({
   settings,
   browserMode = false,
 }: {
@@ -73,6 +75,7 @@ export const SettingsPage = observer(function SettingsPage({
   // Static server-supplied presentation capability, never an authorization decision.
   const signInRequired =
     browserMode && document.querySelector('meta[name="cake-sign-in"]') !== null;
+  const layer = useRef<HTMLDivElement>(null);
   const configuration = settings.configuration;
   const pi = settings.piSettings;
   const authNotice = settings.authNotice;
@@ -126,12 +129,16 @@ export const SettingsPage = observer(function SettingsPage({
     settings.requestTarget(page, targetId);
   };
   return (
-    <div className="grid h-full min-h-0 min-w-0 grid-cols-[252px_minmax(0,1fr)] max-[620px]:grid-cols-1 max-[620px]:grid-rows-[auto_minmax(0,1fr)] phone:grid-cols-1 phone:grid-rows-[auto_minmax(0,1fr)]">
-      <div className="hidden border-b border-border px-4 py-2 max-[620px]:block phone:block">
+    <div
+      ref={layer}
+      data-avatar-bounds
+      className="relative grid h-full min-h-0 min-w-0 overflow-clip grid-cols-[252px_minmax(0,1fr)] max-[620px]:grid-cols-1 max-[620px]:grid-rows-[auto_minmax(0,1fr)] phone:grid-cols-1 phone:grid-rows-[auto_minmax(0,1fr)]"
+    >
+      <div className="hidden items-end gap-2 border-b border-border px-4 py-2 max-[620px]:flex phone:flex">
         <Select
           aria-label="Settings section"
           value={activePage}
-          className="touch:h-11 touch:text-base"
+          className="min-w-0 flex-1 touch:h-11 touch:text-base"
           onChange={(event) => {
             const page = SETTINGS_NAV_GROUPS.flatMap((group) => group.items).find(
               (item) => item.page === event.target.value,
@@ -156,103 +163,114 @@ export const SettingsPage = observer(function SettingsPage({
             </option>
           )}
         </Select>
+        <div data-helper-home className="size-11 shrink-0" />
       </div>
       <aside
         aria-label="Settings sections"
-        className="min-h-0 overflow-y-auto border-r border-border/65 bg-sidebar px-3.5 py-5 max-[620px]:hidden phone:hidden"
+        className="flex min-h-0 flex-col border-r border-border/65 bg-sidebar max-[620px]:hidden phone:hidden"
       >
-        <h1 className="mb-3 px-2.5 text-lg font-bold tracking-tight text-foreground">Settings</h1>
-        <SearchInput
-          className="mb-5 px-0.5"
-          label="Search settings"
-          placeholder="Search settings…"
-          value={searchQuery}
-          onValueChange={setSearchQuery}
-        />
-        <nav className="grid gap-4" aria-label="Settings pages">
-          {searching
-            ? searchResults.map((group) => (
-                <div key={group.page}>
-                  <p className="mb-1.5 px-2.5 text-xs font-medium text-muted-foreground">
-                    {group.label}
-                  </p>
-                  <div className="grid gap-0.5">
-                    {group.items.map((item) => {
-                      const active =
-                        activePage === item.page && scrollRequest?.targetId === item.targetId;
-                      return (
-                        <NavItem
-                          key={item.targetId}
-                          className="px-2.5"
-                          label={
-                            <span
-                              className={cn(
-                                "font-semibold leading-snug",
-                                active
-                                  ? "text-sidebar-selection-foreground"
-                                  : "text-foreground/90 group-hover/nav-item:text-foreground",
-                              )}
-                            >
-                              {item.label}
-                            </span>
-                          }
-                          badge={
-                            failedPages.has(item.page) && <Badge variant="destructive">Error</Badge>
-                          }
-                          active={active}
-                          onClick={() => selectSearchResult(item.page, item.targetId)}
-                        />
-                      );
-                    })}
+        <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-5">
+          <h1 className="mb-3 px-2.5 text-lg font-bold tracking-tight text-foreground">Settings</h1>
+          <SearchInput
+            className="mb-5 px-0.5"
+            label="Search settings"
+            placeholder="Search settings…"
+            value={searchQuery}
+            onValueChange={setSearchQuery}
+          />
+          <nav className="grid gap-4" aria-label="Settings pages">
+            {searching
+              ? searchResults.map((group) => (
+                  <div key={group.page}>
+                    <p className="mb-1.5 px-2.5 text-xs font-medium text-muted-foreground">
+                      {group.label}
+                    </p>
+                    <div className="grid gap-0.5">
+                      {group.items.map((item) => {
+                        const active =
+                          activePage === item.page && scrollRequest?.targetId === item.targetId;
+                        return (
+                          <NavItem
+                            key={item.targetId}
+                            className="px-2.5"
+                            label={
+                              <span
+                                className={cn(
+                                  "font-semibold leading-snug",
+                                  active
+                                    ? "text-sidebar-selection-foreground"
+                                    : "text-foreground/90 group-hover/nav-item:text-foreground",
+                                )}
+                              >
+                                {item.label}
+                              </span>
+                            }
+                            badge={
+                              failedPages.has(item.page) && (
+                                <Badge variant="destructive">Error</Badge>
+                              )
+                            }
+                            active={active}
+                            onClick={() => selectSearchResult(item.page, item.targetId)}
+                          />
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              ))
-            : navigationGroups.map((group) => (
-                <div key={group.label}>
-                  <p className="mb-1.5 px-2.5 text-xs font-medium text-muted-foreground">
-                    {group.label}
-                  </p>
-                  <div className="grid gap-0.5">
-                    {group.items.map((item) => {
-                      const active = activePage === item.page;
-                      return (
-                        <NavItem
-                          key={item.page}
-                          className="px-2.5"
-                          label={
-                            <span
-                              className={cn(
-                                "font-semibold leading-snug",
-                                active
-                                  ? "text-sidebar-selection-foreground"
-                                  : "text-foreground/90 group-hover/nav-item:text-foreground",
-                              )}
-                            >
-                              {item.label}
-                            </span>
-                          }
-                          badge={
-                            failedPages.has(item.page) && <Badge variant="destructive">Error</Badge>
-                          }
-                          active={active}
-                          onClick={() => settings.selectPage(item.page)}
-                        />
-                      );
-                    })}
+                ))
+              : navigationGroups.map((group) => (
+                  <div key={group.label}>
+                    <p className="mb-1.5 px-2.5 text-xs font-medium text-muted-foreground">
+                      {group.label}
+                    </p>
+                    <div className="grid gap-0.5">
+                      {group.items.map((item) => {
+                        const active = activePage === item.page;
+                        return (
+                          <NavItem
+                            key={item.page}
+                            className="px-2.5"
+                            label={
+                              <span
+                                className={cn(
+                                  "font-semibold leading-snug",
+                                  active
+                                    ? "text-sidebar-selection-foreground"
+                                    : "text-foreground/90 group-hover/nav-item:text-foreground",
+                                )}
+                              >
+                                {item.label}
+                              </span>
+                            }
+                            badge={
+                              failedPages.has(item.page) && (
+                                <Badge variant="destructive">Error</Badge>
+                              )
+                            }
+                            active={active}
+                            onClick={() => settings.selectPage(item.page)}
+                          />
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              ))}
-          {searching && searchResultCount === 0 && (
-            <p className="px-2.5 text-xs leading-relaxed text-muted-foreground" role="status">
-              No settings found for “{searchQuery.trim()}”.
-            </p>
-          )}
-        </nav>
+                ))}
+            {searching && searchResultCount === 0 && (
+              <p className="px-2.5 text-xs leading-relaxed text-muted-foreground" role="status">
+                No settings found for “{searchQuery.trim()}”.
+              </p>
+            )}
+          </nav>
+        </div>
+        <div className="flex h-12 shrink-0 items-end border-t border-border/65 px-4">
+          <div data-helper-home className="size-10" />
+        </div>
       </aside>
       <div
         id="settings-content-scroll"
         className="min-h-0 overflow-y-auto [scrollbar-gutter:stable] [&_[data-settings-highlighted]]:rounded-md [&_[data-settings-highlighted]]:outline-2 [&_[data-settings-highlighted]]:outline-offset-4 [&_[data-settings-highlighted]]:outline-ring"
       >
+        <div aria-hidden="true" className="h-[var(--settings-helper-cover,0px)]" />
         <div className="mx-auto max-w-4xl px-8 py-8 pb-16 max-[620px]:px-4 max-[620px]:py-4 phone:pb-safe-4">
           <div className="mb-6">
             <div className="flex items-center justify-between gap-3">
@@ -365,7 +383,7 @@ export const SettingsPage = observer(function SettingsPage({
                 description={
                   hasCustom
                     ? "Uses Pi for background tasks such as naming sessions."
-                    : "Runs lightweight background tasks such as naming sessions."
+                    : "Runs lightweight background tasks such as naming sessions, and answers questions in Settings."
                 }
                 placeholder="No utility model"
                 store={settings.utilityModel}
@@ -901,7 +919,10 @@ export const SettingsPage = observer(function SettingsPage({
                   prompts={settings.cakePrompts}
                   cleanup={settings.speechCleanup}
                 />
-                <SettingsSpeechInputSection store={settings.speechInput} />
+                <SettingsSpeechInputSection
+                  store={settings.speechInput}
+                  shownTarget={scrollRequest?.targetId}
+                />
                 <SettingsSpeechSection speech={settings.speech} />
               </div>
             ))}
@@ -915,6 +936,15 @@ export const SettingsPage = observer(function SettingsPage({
           {activePage === "hotkeys" && <SettingsHotkeysSection hotkeys={settings.hotkeys} />}
         </div>
       </div>
+      <SettingsHelper helper={settings.helper} layer={layer} />
     </div>
   );
 });
+
+export function SettingsPage(props: ComponentProps<typeof SettingsPageContent>) {
+  return (
+    <SettingsHelperContext.Provider value={props.settings.helper}>
+      <SettingsPageContent {...props} />
+    </SettingsHelperContext.Provider>
+  );
+}

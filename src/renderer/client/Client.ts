@@ -857,6 +857,7 @@ export interface Client {
   readonly subagents: CommandGroup<CakeIpcClientService["subagents"]>;
   readonly electron: ElectronCommands;
   readonly desktopSharing: CommandGroup<CakeIpcClientService["desktopSharing"]>;
+  readonly settingsHelper: CommandGroup<CakeIpcClientService["settingsHelper"]>;
   readonly signedInBrowsers: CommandGroup<CakeIpcClientService["signedInBrowsers"]>;
   readonly filesystem: FilesystemCommands;
   readonly workspaces: WorkspaceCommands;

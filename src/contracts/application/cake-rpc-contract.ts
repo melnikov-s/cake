@@ -5,6 +5,7 @@ import { BrowserPreferencesChange } from "../browser/browser-preferences";
 import { ProjectIconArtwork } from "../projects/project-icon-generation";
 import { CakeModelChoice } from "../model-presets/cake-model-selection";
 import { EditorDiffSelection } from "../editor/editor-selection";
+import { SettingsHelperCall } from "./settings-helper";
 import { WindowControlRequest } from "./window-control";
 import { Schema } from "effect";
 import { CakeMenuDestination } from "../desktop/cake-menu";
@@ -262,6 +263,12 @@ const cakeEventSchemas = {
   "window-control-requested": WindowControlRequest.pipe(
     Schema.fieldsAssign({ type: Schema.Literal("window-control-requested") }),
   ),
+  "settings-helper-call-requested": Schema.Struct({
+    type: Schema.Literal("settings-helper-call-requested"),
+    callId: uuid,
+    askId: bounded(1, 64),
+    call: SettingsHelperCall,
+  }),
   "project-session-control-requested": ProjectSessionControlRequest.pipe(
     Schema.fieldsAssign({ type: Schema.Literal("project-session-control-requested") }),
   ),
@@ -380,6 +387,7 @@ const cakeEventSchemas = {
 export const applicationEventSchema = Schema.Union([
   cakeEventSchemas["auto-merge-landed"],
   cakeEventSchemas["window-control-requested"],
+  cakeEventSchemas["settings-helper-call-requested"],
   cakeEventSchemas["agent-action-notice"],
   cakeEventSchemas["pi-settings-changed"],
   cakeEventSchemas["integration-plugins-changed"],
@@ -451,6 +459,7 @@ export const cakeEventSchema = Schema.Union([
   cakeEventSchemas["screen-capture-attachment-requested"],
   cakeEventSchemas["embedded-editor-navigation-reveal"],
   cakeEventSchemas["window-control-requested"],
+  cakeEventSchemas["settings-helper-call-requested"],
   cakeEventSchemas["window-state-flush-requested"],
   cakeEventSchemas["agent-action-notice"],
   cakeEventSchemas["pi-settings-changed"],

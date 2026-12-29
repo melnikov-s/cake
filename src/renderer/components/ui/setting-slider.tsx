@@ -1,3 +1,4 @@
+import { SettingsChangeMark } from "../settings/settings-change-mark";
 import { Slider } from "./slider";
 
 /** A labeled numeric setting with an accessible explanation and formatted value. */
@@ -29,7 +30,7 @@ export function SettingSlider({
   onValueChange(value: number): void;
 }) {
   return (
-    <div className="@container min-w-0">
+    <div id={`setting-${id}`} className="@container min-w-0 scroll-mt-8">
       <div className="grid min-w-0 gap-2 px-3.5 py-2.5 @min-[36rem]:grid-cols-[minmax(0,1fr)_16rem] @min-[36rem]:items-center @min-[36rem]:gap-6">
         <div className="flex min-w-0 flex-col gap-0.5">
           <label htmlFor={id} className="text-xs font-medium text-foreground">
@@ -41,7 +42,8 @@ export function SettingSlider({
           </p>
         </div>
         <div className="grid min-w-0 gap-1">
-          <div className="flex items-center justify-end text-xs">
+          <div className="flex items-center justify-end gap-2 text-xs">
+            <SettingsChangeMark targetId={`setting-${id}`} />
             <span className="tabular-nums font-medium text-foreground">{valueText}</span>
           </div>
           <Slider

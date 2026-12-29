@@ -455,8 +455,8 @@ clearly when unconfigured or deleted. Existing sessions, resumes, and forks keep
 
 ### Utility Model Preference
 
-Cake's selected Model Preset for bounded, non-session work such as titles and
-Managed Worktree names. Pi executes the resolved selection; Cake owns the
+Cake's selected Model Preset for bounded, non-session work such as titles,
+Managed Worktree names and the little guy in Settings. Pi executes the resolved selection; Cake owns the
 preference and feature policy.
 
 ### Non-chat Model Preference

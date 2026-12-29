@@ -32,7 +32,7 @@ import {
 const now = Date.parse("2026-12-23T22:00:00-05:00");
 const day = 86_400_000;
 const never = new AbortController().signal;
-const usage = { tokens: 10, costUsd: 0.001 };
+const usage = { text: "", tokens: 10, costUsd: 0.001 };
 
 type Call = (tool: string, input: JsonObject) => Promise<{ text: string; done?: boolean }>;
 /** A searcher that makes these calls. */

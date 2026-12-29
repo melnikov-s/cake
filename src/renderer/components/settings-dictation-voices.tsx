@@ -1,3 +1,4 @@
+import { SettingsChangeMark } from "./settings/settings-change-mark";
 import { useEffect } from "react";
 import { observer } from "r-state-tree/react";
 import type { DictationVoicesStore } from "../stores/DictationVoicesStore";
@@ -110,6 +111,7 @@ export const SettingsDictationVoices = observer(function SettingsDictationVoices
             subject="Allowed voices"
             text="Any sample of an allowed voice can dictate and submit by voice. Conversation mode listens to everyone."
           />
+          <SettingsChangeMark targetId="setting-dictation-voices" className="ml-1" />
         </div>
         <SegmentedControlGroup aria-label="Allowed voices" className="flex-wrap">
           {(["Everyone", "Only my voice", "Selected voices"] as const).map((mode) => (

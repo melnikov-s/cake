@@ -661,6 +661,7 @@ const ChatView = observer(function ChatView({
         <div
           ref={layoutRef}
           data-slot="chat"
+          data-avatar-bounds
           data-composer-focus-enabled={composerVisible && composerFocusEnabled}
           onKeyDownCapture={handleMessageSelectionKey}
           // Promoting re-renders the composer, so let the field take the typed text first.

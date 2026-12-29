@@ -22,6 +22,7 @@ import { browserBackgroundWorkScenario } from "./background-work.ts";
 import { drawingWidgetScenario, seedDrawingWidget } from "./drawing-widget.ts";
 import { browserModelPickerSettingsScenario } from "./model-picker-settings.ts";
 import { browserOpenedTodosScenario } from "./opened-todos.ts";
+import { browserSettingsHelperScenario } from "./settings-helper.ts";
 import { browserTodoRecommendationScenario } from "./todo-recommendation.ts";
 import { browserIncomingMessagesScenario } from "./incoming-messages.ts";
 import { messageTriggersScenario, seedMessageTriggers } from "./message-triggers.ts";
@@ -42,6 +43,7 @@ const sharedScenario = (name: string) =>
     browserIncomingMessagesScenario,
     browserBackgroundWorkScenario,
     browserOpenedTodosScenario,
+    browserSettingsHelperScenario,
     browserTodoRecommendationScenario,
     browserModelPickerSettingsScenario,
   ]

@@ -8,6 +8,7 @@ import { phoneDictationScenario } from "./phone-dictation.ts";
 import { browserBackgroundWorkScenario } from "./background-work.ts";
 import { browserModelPickerSettingsScenario } from "./model-picker-settings.ts";
 import { browserOpenedTodosScenario } from "./opened-todos.ts";
+import { browserSettingsHelperScenario } from "./settings-helper.ts";
 import { browserTodoRecommendationScenario } from "./todo-recommendation.ts";
 import { browserIncomingMessagesScenario } from "./incoming-messages.ts";
 import { drawingWidgetScenario, prepareDrawingWidget } from "./drawing-widget.ts";
@@ -79,6 +80,7 @@ export const browserVisualScenarios = [
   browserIncomingMessagesScenario,
   browserBackgroundWorkScenario,
   browserOpenedTodosScenario,
+  browserSettingsHelperScenario,
   browserTodoRecommendationScenario,
   browserModelPickerSettingsScenario,
   {

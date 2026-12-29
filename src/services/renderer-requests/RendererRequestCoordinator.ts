@@ -7,6 +7,10 @@ import {
   WindowControlResponse,
   type WindowControlRequest,
 } from "../../contracts/application/window-control";
+import {
+  SettingsHelperCallResult,
+  type SettingsHelperCall,
+} from "../../contracts/application/settings-helper";
 import type { CakeChatControlRequest } from "../../contracts/cake-chats/cake-chat-data";
 import type { ProjectSessionControlInvocation } from "../../contracts/project-sessions/project-session-data";
 import {
@@ -57,6 +61,17 @@ export interface RendererRequestCoordinatorService {
     connectionId: number,
     controlRequestId: string,
     result: WindowControlResponse,
+  ) => Effect.Effect<void, RendererRequestCoordinatorError>;
+  /** Runs one tool of the settings helper in the window that asked, of any kind. */
+  readonly requestSettingsHelperCall: (
+    connectionId: number,
+    askId: string,
+    call: SettingsHelperCall,
+  ) => Effect.Effect<SettingsHelperCallResult, RendererRequestCoordinatorError>;
+  readonly respondSettingsHelperCall: (
+    connectionId: number,
+    callId: string,
+    result: SettingsHelperCallResult,
   ) => Effect.Effect<void, RendererRequestCoordinatorError>;
   readonly requestWindowStateFlush: (
     connectionId: number,
@@ -689,6 +704,40 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
       },
     );
 
+    const requestSettingsHelperCall = Effect.fn(
+      "RendererRequestCoordinator.requestSettingsHelperCall",
+    )(function* (connectionId: number, askId: string, call: SettingsHelperCall) {
+      const callId = crypto.randomUUID();
+      const completion = yield* Deferred.make<JsonValue | undefined>();
+      const entry: PendingRequest = { _tag: "SettingsHelper", connectionId, completion };
+      requests.add(callId, entry);
+      yield* publishProjectEvent(connectionId, {
+        type: "settings-helper-call-requested",
+        callId,
+        askId,
+        call,
+      }).pipe(Effect.tapError(() => Effect.sync(() => requests.discard(callId))));
+      return yield* Schema.decodeUnknownEffect(SettingsHelperCallResult)(
+        yield* awaitPending(callId, entry),
+      ).pipe(
+        Effect.mapError((cause) => coordinatorError("requestSettingsHelperCall", cause.message)),
+      );
+    });
+
+    const respondSettingsHelperCall = Effect.fn(
+      "RendererRequestCoordinator.respondSettingsHelperCall",
+    )(function* (connectionId: number, callId: string, result: SettingsHelperCallResult) {
+      const request = yield* Effect.try({
+        try: () =>
+          validateResponse("respondSettingsHelperCall", callId, "SettingsHelper", connectionId),
+        catch: (cause) =>
+          cause instanceof RendererRequestCoordinatorError
+            ? cause
+            : coordinatorError("respondSettingsHelperCall", String(cause)),
+      });
+      if (request) yield* complete(callId, { ...result });
+    });
+
     const requestProjectControl = Effect.fn("RendererRequestCoordinator.requestProjectControl")(
       function* (
         sessionId: string,
@@ -1064,6 +1113,8 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
       ),
       requestWindowControl,
       respondWindowControl,
+      requestSettingsHelperCall,
+      respondSettingsHelperCall,
       requestProjectControl,
       requestCakeChatControl,
       requestWidgetCapture,

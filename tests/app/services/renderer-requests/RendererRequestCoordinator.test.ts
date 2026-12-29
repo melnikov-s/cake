@@ -66,6 +66,26 @@ const createSession = {
 };
 
 describe("RendererRequestCoordinator", () => {
+  it.effect("takes a settings helper result only from the window that he works in", () =>
+    Effect.gen(function* () {
+      const { coordinator, events } = yield* makeFixture;
+      const pending = yield* coordinator
+        .requestSettingsHelperCall(11, "ask", {
+          tool: "read_setting",
+          input: { key: "browser.homePage" },
+        })
+        .pipe(Effect.forkChild);
+      const event = yield* Queue.take(events);
+      assert.equal(event.type, "settings-helper-call-requested");
+      expect(event).toMatchObject({ askId: "ask", call: { tool: "read_setting" } });
+      const forged = yield* coordinator
+        .respondSettingsHelperCall(22, event.callId, { ok: true, text: "forged" })
+        .pipe(Effect.exit);
+      expect(Exit.isFailure(forged)).toBe(true);
+      yield* coordinator.respondSettingsHelperCall(11, event.callId, { ok: true, text: "own" });
+      expect(yield* Fiber.join(pending)).toEqual({ ok: true, text: "own" });
+    }),
+  );
   it.effect("publishes and settles ordinary UI requests", () =>
     Effect.gen(function* () {
       const { coordinator, events } = yield* makeFixture;

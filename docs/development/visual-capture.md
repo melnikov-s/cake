@@ -28,6 +28,10 @@ The command starts at once and builds Cake before launching it. Only its build c
 `opened-todos`, and `browser-opened-todos` for the browser app and phones, show the rows for to-dos opened from
 Needs attention and Recommended next, each with a short and a long title.
 
+`settings-helper`, and `browser-settings-helper` for the browser app and phones, show the little guy in Settings with a
+scripted model: at rest (`default`), his open field (`asking`), a conversation with a follow-up (`follow-up`), a new
+dictation word (`word`), a changed prompt (`prompt`) and something that only the user may do (`refusal`).
+
 `integration-icons` puts sessions on a declared icon, a built-in icon and no icon beside Pi sessions. `my-sessions` checks that a row's project and integration icons line up with their text; `sessions`, `local-session` and `worktree-session` cover the session list and composer bar; `settings`, `picker` and `chosen` cover the setting.
 
 `sidebar-session-groups-long`, and `browser-sidebar-session-groups-long` for the browser app and phones, show

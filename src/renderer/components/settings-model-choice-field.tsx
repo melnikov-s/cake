@@ -103,7 +103,7 @@ export const SettingsModelChoiceField = observer(function SettingsModelChoiceFie
   };
 
   return (
-    <SettingsRow label={label} description={description}>
+    <SettingsRow id={`setting-cake-chat-${setting}`} label={label} description={description}>
       {(field) => (
         <span className="flex shrink-0 flex-col items-end gap-2">
           <Select

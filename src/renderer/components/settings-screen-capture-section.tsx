@@ -45,6 +45,7 @@ export const SettingsScreenCaptureSection = observer(function SettingsScreenCapt
           />
         </SettingsRow>
         <SettingsRow
+          id="setting-capture-max-dimension"
           controlId="capture-max-dimension"
           label="Maximum image dimension"
           description="Caps the longest edge; smaller images are not enlarged."

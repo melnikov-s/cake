@@ -19,6 +19,7 @@ export const SettingsCakeChatSection = observer(function SettingsCakeChatSection
     <SettingsSection titleId="cake-chat-settings-title" title="Cake Chat">
       <SettingsGroup>
         <SettingsRow
+          id="setting-cake-chat-context-limit"
           label="Active context limit"
           description="The next message starts a new context at this limit, or 50,000 tokens below the model window if that is less. Windows under 200,000 tokens keep a quarter free."
         >

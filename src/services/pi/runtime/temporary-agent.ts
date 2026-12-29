@@ -31,7 +31,7 @@ const toolDefinition = (
 export const temporaryAgentRunner =
   ({ cwd, agentDir }: { readonly cwd: string; readonly agentDir: string }): RunTemporaryAgent =>
   async ({ selection, systemPrompt, prompt, tools, signal }) => {
-    const { error, usage } = await runIsolatedSession({
+    const { response, error, usage } = await runIsolatedSession({
       cwd,
       agentDir,
       sessionManager: SessionManager.inMemory(cwd),
@@ -49,6 +49,7 @@ export const temporaryAgentRunner =
       capturePromptError: true,
     });
     return {
+      text: response,
       ...(error ? { error } : null),
       tokens: usage?.tokens.total ?? 0,
       costUsd: usage?.cost ?? 0,

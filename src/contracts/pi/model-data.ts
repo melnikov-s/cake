@@ -1,7 +1,7 @@
 import { Schema, Struct } from "effect";
 import { CatalogModel, ModelSelection, ThinkingLevel } from "../models/catalog";
 export { ModelSelection, ThinkingLevel };
-import type { ModelResolutionError } from "../models/model-errors";
+import type { ModelCatalogError, ModelResolutionError } from "../models/model-errors";
 export {
   UnknownPiModelError,
   UnauthenticatedPiModelError,
@@ -100,3 +100,16 @@ export type PiModelResolutionError = Exclude<
   typeof ModelResolutionError.Type,
   { readonly _tag: "PiModelCatalogError" }
 >;
+
+/** Most of these errors have a reason but no text. */
+export const unusableModel = (error: PiModelResolutionError | ModelCatalogError): Error => {
+  if (error._tag === "PiModelCatalogError") return error;
+  const reasons = {
+    UnknownPiModelError: "is not in the model list",
+    UnauthenticatedPiModelError: "has no sign-in or API key",
+    UnavailablePiModelError: "is not available",
+    UnsupportedThinkingLevelError: "does not support the chosen thinking level",
+    UnsupportedFastModeError: "has no fast mode",
+  };
+  return new Error(`the model ${error.provider}/${error.modelId} ${reasons[error._tag]}`);
+};

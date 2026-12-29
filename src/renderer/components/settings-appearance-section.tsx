@@ -8,6 +8,7 @@ import { FilePicker } from "./ui/file-picker";
 import { SegmentedControlButton, SegmentedControlGroup } from "./ui/segmented-control";
 import { useTouchLayout } from "../lib/phone-layout";
 import { SettingsThemeGallery } from "./settings-theme-gallery";
+import { SettingsChangeMark } from "./settings/settings-change-mark";
 import { SettingsToggle } from "./settings/settings-toggle";
 import type { AppearanceSettingsStore } from "../stores/AppearanceSettingsStore";
 
@@ -22,17 +23,20 @@ export const SettingsAppearanceSection = observer(function SettingsAppearanceSec
     <SettingsSection titleId="appearance-title" title="Appearance">
       <SettingsGroup>
         <div id="setting-theme" className="grid scroll-mt-8 gap-3 px-3.5 py-3">
-          <SegmentedControlGroup aria-label="Appearance mode" className="w-fit">
-            {(["light", "dark", "system"] as const).map((mode) => (
-              <SegmentedControlButton
-                key={mode}
-                active={appearance.theme === mode}
-                onClick={() => appearance.setTheme(mode)}
-              >
-                {mode === "system" ? "System" : mode === "light" ? "Light" : "Dark"}
-              </SegmentedControlButton>
-            ))}
-          </SegmentedControlGroup>
+          <div className="flex items-center justify-between gap-3">
+            <SegmentedControlGroup aria-label="Appearance mode" className="w-fit">
+              {(["light", "dark", "system"] as const).map((mode) => (
+                <SegmentedControlButton
+                  key={mode}
+                  active={appearance.theme === mode}
+                  onClick={() => appearance.setTheme(mode)}
+                >
+                  {mode === "system" ? "System" : mode === "light" ? "Light" : "Dark"}
+                </SegmentedControlButton>
+              ))}
+            </SegmentedControlGroup>
+            <SettingsChangeMark targetId="setting-theme" />
+          </div>
           <div className="-mx-3.5 divide-y divide-border/60 border-y border-border/60">
             <div>
               <SettingsToggle
@@ -43,8 +47,8 @@ export const SettingsAppearanceSection = observer(function SettingsAppearanceSec
                 onChange={(enabled) => appearance.setDynamicThemeEnabled(enabled)}
               />
               {appearance.dynamicThemeEnabled && (
-                <div className="grid gap-2 px-3.5 pb-3">
-                  <div className="flex flex-wrap gap-3 text-xs font-medium">
+                <div id="setting-dark-times" className="grid scroll-mt-8 gap-2 px-3.5 pb-3">
+                  <div className="flex flex-wrap items-end gap-3 text-xs font-medium">
                     <label className="grid min-w-32 gap-1.5">
                       Dark starts
                       <Input
@@ -61,6 +65,7 @@ export const SettingsAppearanceSection = observer(function SettingsAppearanceSec
                         onChange={(event) => appearance.setDarkTime("end", event.target.value)}
                       />
                     </label>
+                    <SettingsChangeMark targetId="setting-dark-times" />
                   </div>
                   <p className="text-xs text-muted-foreground">
                     If the times match, Cake stays light.
@@ -139,6 +144,7 @@ export const SettingsAppearanceSection = observer(function SettingsAppearanceSec
                 onChange={(autoHide) => void appearance.leftToolbar.change({ autoHide })}
               />
               <SettingsRow
+                id="setting-left-toolbar-layout"
                 controlId="left-toolbar-layout"
                 label="Layout"
                 description="Dynamic shows icons and expands on hover or keyboard focus. It needs Auto-hide off."
@@ -164,7 +170,11 @@ export const SettingsAppearanceSection = observer(function SettingsAppearanceSec
               </SettingsRow>
             </>
           )}
-          <SettingsRow controlId="left-toolbar-recents" label="Recent conversations">
+          <SettingsRow
+            id="setting-left-toolbar-recents"
+            controlId="left-toolbar-recents"
+            label="Recent conversations"
+          >
             {(field) => (
               <Select
                 {...field}

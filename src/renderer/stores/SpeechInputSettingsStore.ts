@@ -49,6 +49,9 @@ export class SpeechInputSettingsStore extends Store {
       dictationDiscardFilters: filters,
     });
   }
+  setDiscardFilters(dictationDiscardFilters: readonly DictationDiscardFilter[]): void {
+    this.preferences = { ...this.values, dictationDiscardFilters };
+  }
   removeDiscardFilter(index: number): void {
     this.preferences = {
       ...this.values,

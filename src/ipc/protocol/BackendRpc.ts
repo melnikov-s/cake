@@ -28,6 +28,7 @@ import { ProjectTodoRpc } from "./ProjectTodoRpc";
 import { ProjectWorkflowRpc } from "./ProjectWorkflowRpc";
 import { RendererConnectionMiddleware } from "./RendererConnectionMiddleware";
 import { ScheduledMessageRpc } from "./ScheduledMessageRpc";
+import { SettingsHelperRpc } from "./SettingsHelperRpc";
 import { SignedInBrowsersRpc } from "./SignedInBrowsersRpc";
 import { SessionChatRpc } from "./SessionChatRpc";
 import { WorkspaceRpc } from "./WorkspaceRpc";
@@ -62,6 +63,7 @@ export const BackendRpc = ApplicationRpc.merge(
   ProjectTodoRpc,
   ScheduledMessageRpc,
   SessionChatRpc,
+  SettingsHelperRpc,
   SignedInBrowsersRpc,
   WorkspaceRpc,
   RecordedDictationRpc,

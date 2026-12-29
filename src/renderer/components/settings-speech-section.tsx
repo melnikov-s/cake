@@ -17,13 +17,14 @@ export const SettingsSpeechSection = observer(function SettingsSpeechSection({
     <SettingsSection titleId="speech-output-title" title="Speech output">
       <SettingsGroup>
         <SettingsToggle
+          id="setting-speech-enabled"
           label="Enable speech"
           description="Shows the voice mode button in chat."
           checked={speech.enabled}
           onChange={(enabled) => speech.setEnabled(enabled)}
         />
         <SettingsVoiceChoiceSection speech={speech} />
-        <SettingsRow controlId="speech-speed" label="Speaking speed">
+        <SettingsRow id="setting-speech-speed" controlId="speech-speed" label="Speaking speed">
           {(field) => (
             <div className="flex w-full items-center gap-3">
               <Slider

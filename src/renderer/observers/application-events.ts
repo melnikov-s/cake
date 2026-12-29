@@ -161,6 +161,10 @@ export const observeApplicationEvents = (
           void root.applicationControlStore.handleWindowRequest(storeEvent);
           return;
         }
+        if (storeEvent.type === "settings-helper-call-requested") {
+          void root.settingsStore.helper.receive(storeEvent);
+          return;
+        }
         if (storeEvent.type === "project-session-control-requested") {
           void root.applicationControlStore.handleProjectSessionRequest(storeEvent);
           return;

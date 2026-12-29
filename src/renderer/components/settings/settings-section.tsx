@@ -1,6 +1,7 @@
 import { type HTMLAttributes, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { HelpTip } from "../ui/help-tip";
+import { SettingsChangeMark } from "./settings-change-mark";
 
 /** The one bordered surface of a settings section; rows inside are separated by hairlines. */
 export function SettingsGroup({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
@@ -43,7 +44,10 @@ export function SettingsSection({
           </h3>
           {help && <HelpTip subject={title} text={help} />}
         </div>
-        {actions && <div className="flex min-w-0 flex-wrap items-center gap-1.5">{actions}</div>}
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 empty:hidden">
+          <SettingsChangeMark targetId={titleId} />
+          {actions}
+        </div>
       </header>
       {children}
     </section>

@@ -12,12 +12,24 @@ import { Switch } from "./ui/switch";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 
+const isAdvanced = (targetId: string | undefined) =>
+  targetId === "setting-voice-short-commands" ||
+  speechInputControls.slice(1).some(({ key }) => targetId === `setting-voice-${key}`);
+
 export const SettingsSpeechInputSection = observer(function SettingsSpeechInputSection({
   store,
+  shownTarget,
 }: {
   store: SpeechInputSettingsStore;
+  /** The setting that a search or the helper opened. */
+  shownTarget?: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const [target, setTarget] = useState(shownTarget);
+  const [open, setOpen] = useState(isAdvanced(shownTarget));
+  if (target !== shownTarget) {
+    setTarget(shownTarget);
+    if (isAdvanced(shownTarget)) setOpen(true);
+  }
   const values = store.values;
   const sensitivity = speechInputControls[0];
   return (
@@ -45,6 +57,7 @@ export const SettingsSpeechInputSection = observer(function SettingsSpeechInputS
         />
         {values.dictationVoiceSend && (
           <SettingsRow
+            id="setting-dictation-submit-phrase"
             controlId="dictation-send-phrase"
             label="Submit phrase"
             description="Pause for 1.5 seconds, then say only this phrase."
@@ -110,6 +123,7 @@ export const SettingsSpeechInputSection = observer(function SettingsSpeechInputS
                     })}
                   {group === "Interruptions" && (
                     <SettingsRow
+                      id="setting-voice-short-commands"
                       controlId="voice-short-commands"
                       label="Allow short interruption commands"
                       description={

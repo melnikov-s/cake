@@ -109,7 +109,7 @@ it("offers only the given tools and instructions, ends with the answer and saves
       ],
     }),
   );
-  expect(result).toMatchObject({ tokens: 25 });
+  expect(result).toMatchObject({ text: "", tokens: 25 });
   expect(result).not.toHaveProperty("error");
   expect(inputs).toEqual([{ text: "16 px" }]);
   // The answer ends the work: the model is not asked again.
@@ -128,4 +128,16 @@ it("stops when it is cancelled", async () => {
   const { requests, run } = await fixture(() => cancel.abort());
   expect(await run(task({ signal: cancel.signal }))).toMatchObject({ error: "Request aborted" });
   expect(requests).toHaveLength(1);
+});
+
+it("returns what the model says when it ends without a tool", async () => {
+  const { run } = await fixture((response) => {
+    const frame = (delta: object, finish_reason: string | null) =>
+      `data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", created: 0, model: "small", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end(
+      `${frame({ content: "They are 16 px." }, null)}${frame({}, "stop")}data: [DONE]\n\n`,
+    );
+  });
+  expect(await run(task())).toMatchObject({ text: "They are 16 px." });
 });

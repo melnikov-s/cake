@@ -13,6 +13,10 @@ import {
   DictationCleanupMinimumCharacters,
   DEFAULT_DICTATION_CLEANUP_MINIMUM_CHARACTERS,
 } from "../../contracts/application/application-data";
+import type {
+  BackendSetting,
+  BackendSettingWrite,
+} from "../../contracts/application/settings-helper";
 import {
   CakePromptKey,
   settingTypeSummary,
@@ -456,4 +460,58 @@ export const update = Effect.fn("SettingsCatalog.update")(function* (input: Sett
     value: preview(next, ECHO_TEXT_LIMIT),
     ...effectiveValue(definition.key, next, committed.reloadPending),
   };
+});
+
+const stored = (state: ApplicationStateValue, key: string, value: JsonValue): JsonValue =>
+  key.startsWith("prompts.") && key !== "prompts.postProcessOnSend"
+    ? (Object.entries(state.cakePrompts ?? {}).find(
+        ([name]) => name === key.slice("prompts.".length),
+      )?.[1] ?? null)
+    : value;
+
+/** Every catalog setting in full, for the window that shows them. */
+export const all = Effect.fn("SettingsCatalog.all")(function* () {
+  const values = yield* snapshot(settingsCatalog.map(({ key }) => key));
+  const state = (yield* ApplicationState).snapshot();
+  return settingsCatalog.map((definition): BackendSetting => {
+    const value = values.value(definition.key);
+    return {
+      key: definition.key,
+      category: definition.category,
+      label: definition.label,
+      description: definition.description,
+      type: settingTypeSummary(definition),
+      value,
+      default: values.defaultValue(definition.key),
+      stored: stored(state, definition.key, value),
+    };
+  });
+});
+
+/**
+ * Writes settings in order, after a check that each still is what the caller saw. Returns every
+ * setting that differs afterwards: some take others along, such as the default preset, which ends
+ * the temporary ones.
+ */
+export const change = Effect.fn("SettingsCatalog.change")(function* (
+  writes: readonly BackendSettingWrite[],
+) {
+  const before = yield* all();
+  for (const { key, value, expected } of writes) {
+    const definition = yield* definitionFor(key);
+    yield* typed(definition.value, key, value);
+    const current = before.find((setting) => setting.key === key);
+    if (expected !== undefined && !same(current?.stored ?? null, expected))
+      return yield* new SettingsCatalogError({
+        message: `${definition.label} was changed again since.`,
+      });
+  }
+  for (const { key, value } of writes) yield* write(key, value);
+  const after = yield* all();
+  return after.flatMap((setting, index) => {
+    const previous = before[index];
+    return previous && !same(previous.stored, setting.stored)
+      ? [{ before: previous, after: setting }]
+      : [];
+  });
 });

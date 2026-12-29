@@ -32,6 +32,7 @@ export interface ClientEventsService {
       | "extension-ui-intent"
       | "project-session-control-requested"
       | "window-control-requested"
+      | "settings-helper-call-requested"
       | "browser-native-requested"
       | "widget-capture-requested"
       | "screen-capture-requested"

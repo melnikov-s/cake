@@ -55,6 +55,7 @@ export const SettingsDictationSection = observer(function SettingsDictationSecti
         )}
         <SettingsGroup>
           <SettingsToggle
+            id="setting-dictation-enabled"
             label="Dictation mode"
             description="Speak messages, comments and answers for a model. Enter finishes and submits where supported."
             checked={store.enabled}
@@ -64,7 +65,11 @@ export const SettingsDictationSection = observer(function SettingsDictationSecti
             }
             onChange={(enabled) => void store.setEnabled(enabled)}
           />
-          <SettingsRow controlId="dictation-microphone" label="Microphone">
+          <SettingsRow
+            id="setting-dictation-microphone"
+            controlId="dictation-microphone"
+            label="Microphone"
+          >
             {(field) => (
               <>
                 <Select

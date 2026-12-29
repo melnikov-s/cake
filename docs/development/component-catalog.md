@@ -62,6 +62,8 @@ See `AGENTS.md` for renderer implementation rules.
 
 [`SettingsSection` and `SettingsGroup`](../../src/renderer/components/settings/settings-section.tsx) own a settings heading and its one bordered surface. [`SettingsRow`](../../src/renderer/components/settings/settings-row.tsx) connects a label, description, help and error to a control, and stacks the control when the row is narrow. `SettingsToggle`, `SettingsTextField`, `SettingsLinesField` and `SettingsPromptField` build on it.
 
+[`SettingsChangeMark`](../../src/renderer/components/settings/settings-change-mark.tsx) puts Undo beside a control that the little guy just changed. `SettingsRow` has it already. Give a control that is not in a row its own mark with the control's `id`; without one, Undo shows in his conversation instead.
+
 [`artifactKindLabel`](../../src/renderer/lib/artifact-kind.ts) names each artifact kind.
 
 [`SearchInput`](../../src/renderer/components/ui/search-input.tsx) composes `Input` with a search icon, accessible clear action and Escape-to-clear. Callers own the query and filtering, and may pass input attributes such as combobox semantics and a key handler that runs after Escape-to-clear. The model picker passes `clearable={false}`, so Escape closes it at once and Tab goes straight to the first result.

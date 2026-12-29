@@ -24,7 +24,7 @@ export const SettingsVoiceChoiceSection = observer(function SettingsVoiceChoiceS
   return (
     <>
       {(voices.length > 0 || selected !== null) && (
-        <SettingsRow controlId="speech-voice" label="Voice">
+        <SettingsRow id="setting-speech-voice" controlId="speech-voice" label="Voice">
           {(field) => (
             <Select
               {...field}

@@ -333,6 +333,12 @@ focus-visible:ring-ring/25`). `SegmentedControl` uses a recessed track with a
 - **Settings:** Build pages from `SettingsSection`, `SettingsGroup`, and
   `SettingsRow`. A group owns the only border; rows inside it use hairline
   dividers, and an expanded editor uses a muted fill instead of a second border.
+  The little guy at the bottom of the section list answers questions and changes
+  settings; ⌘⇧J opens his conversation. He works at the real control: it shows the new value with
+  Undo beside it, and a prompt shows its old and new text. His conversation stays at his own place,
+  fits the section list, scrolls when it gets long, and never covers what he just changed. On
+  phones he stands beside the section menu, and the page starts below the conversation. With
+  reduced motion he changes places without jumping. Search only searches.
 - **Feedback:** Use `Callout` for a message the user must notice and
   `LoadingState` for pending work. Where the layout is known, draw the real page
   before its data: titles, labels, axes and empty tracks, with `PendingValue` for each unknown value

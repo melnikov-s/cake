@@ -522,6 +522,7 @@ export function makeClient(
     desktopHost: commands("desktopHost"),
     backendConnection: commands("backendConnection"),
     desktopSharing: commands("desktopSharing"),
+    settingsHelper: commands("settingsHelper"),
     signedInBrowsers: commands("signedInBrowsers"),
     application: commands("application"),
     widgetUpdates: {

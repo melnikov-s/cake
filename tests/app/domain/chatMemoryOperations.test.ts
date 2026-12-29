@@ -157,7 +157,7 @@ const withAgent = <A, E>(
             runAgent: async ({ tools }) => {
               const findings = { answer: "Yes.", quotes: [], changed: "", unsure: "" };
               await tools.find(({ name }) => name === "answer")?.execute(findings, signal);
-              return { tokens: 0, costUsd: 0 };
+              return { text: "", tokens: 0, costUsd: 0 };
             },
             run,
           }),

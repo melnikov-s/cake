@@ -110,6 +110,7 @@ export const ClientEventsLive = Layer.effect(
           "extension-ui-intent",
           "project-session-control-requested",
           "window-control-requested",
+          "settings-helper-call-requested",
           "widget-capture-requested",
           "browser-native-requested",
           "screen-capture-requested",

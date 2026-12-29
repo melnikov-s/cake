@@ -2,6 +2,7 @@ import { useId, type ReactNode } from "react";
 import { observer } from "r-state-tree/react";
 import { cn } from "@/lib/utils";
 import { HelpTip } from "../ui/help-tip";
+import { SettingsChangeMark } from "./settings-change-mark";
 
 /** Wires a row's label, description, help and error to its control. */
 interface SettingsFieldProps {
@@ -113,7 +114,17 @@ export const SettingsRow = observer(function SettingsRow({
             </p>
           )}
         </div>
-        {stacked ? action : field}
+        {stacked ? (
+          <div className="flex shrink-0 items-center gap-1.5">
+            <SettingsChangeMark targetId={id} />
+            {action}
+          </div>
+        ) : (
+          <>
+            <SettingsChangeMark targetId={id} className="self-end @min-[36rem]:self-center" />
+            {field}
+          </>
+        )}
       </div>
       {stacked && <div className="mt-2">{field}</div>}
     </div>
