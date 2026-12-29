@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Attachment } from "../../contracts/conversations/session-contract";
+import { attachmentName } from "../lib/queued-prompts";
 import { ChatImage } from "./chat-image-blinders";
 import { AttachmentTile } from "./ui/attachment-tile";
 import { PaperclipIcon } from "./ui/icons";
@@ -55,11 +56,7 @@ export function QueuedAttachmentIndicator({ attachments }: { attachments: readon
           {attachments.map((attachment, index) => (
             <AttachmentTile
               key={`${attachment.kind}-${index}`}
-              name={
-                attachment.kind === "annotation"
-                  ? `${attachment.annotations.length} annotation${attachment.annotations.length === 1 ? "" : "s"}`
-                  : attachment.name
-              }
+              name={attachmentName(attachment)}
               image={
                 attachment.kind === "image" ? (
                   <ChatImage

@@ -86,7 +86,7 @@ Pi original, and `attachment` opens authorized vault text without adding it to a
 `todo-links` shows to-do links in a Project Chat reply, two of them to a to-do without messages, beside links that open nothing; its `open`, `done`
 and `missing` states follow them.
 `answer-buttons` shows the answers an agent offers under its messages (`default`) and the sent reply after a
-click (`answered`); use `--height 1300` to see all three messages. `browser-phone-screens` has `answers` and `answers-sent`.
+click (`answered`), or waiting in the queue while the agent works (`queued`); use `--height 1300` to see all three messages. `browser-phone-screens` has `answers` and `answers-sent`.
 `context-topic-browser` exercises the Project Chat composer’s Context inspector with real, locally
 scripted turns. It shows the open topics (`default`), linked originals (`opened`), and closed topics (`resolved`).
 `scroll-navigator-states` shows a seen, a working, an unseen and the current Scroll Navigator mark after a restart.

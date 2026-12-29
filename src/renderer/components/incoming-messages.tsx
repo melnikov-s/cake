@@ -1,7 +1,6 @@
 import { observer } from "r-state-tree/react";
-import { labelComposerReferences } from "../../contracts/conversations/composer-references";
 import type { ChatStore } from "../stores/ChatStore";
-import { queuedPromptText } from "../lib/queued-prompts";
+import { queuedPromptTitle } from "../lib/queued-prompts";
 import { textPreview } from "../lib/text-preview";
 import { IncomingPrompts } from "./queued-prompts";
 import { ComposerCap } from "./ui/composer-cap";
@@ -17,9 +16,8 @@ function waitingSection(store: ChatStore, compact = false): InsetDisclosureSecti
   const [next] = waiting;
   if (!next) return undefined;
   const count = waiting.length;
-  const title =
-    textPreview(labelComposerReferences(queuedPromptText(next))) ||
-    `${next.attachments.length} attachment${next.attachments.length === 1 ? "" : "s"}`;
+  const { text, more } = queuedPromptTitle(next);
+  const title = [textPreview(text), more].filter(Boolean).join(" ");
   const label = "Messages from other sessions";
   const name = `${count} message${count === 1 ? "" : "s"} from other sessions`;
   return {

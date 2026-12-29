@@ -1,9 +1,11 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { observer, StoreProvider, useOptionalStore } from "r-state-tree/react";
 import { CaptureDestinationPicker } from "./capture-destination-picker";
-import { queuedMessageText } from "../lib/queued-prompts";
+import { messageComments } from "../../contracts/conversations/original-input";
+import { queuedMessageText, queuedPromptTitle, queuedQuotes } from "../lib/queued-prompts";
 import { cn } from "../lib/utils";
 import { Markdown } from "./ai-elements/markdown";
+import { SentAnnotation } from "./sent-annotations";
 import { Button } from "./ui/button";
 import { CopyButton } from "./ui/copy-button";
 import { IconButton } from "./ui/icon-button";
@@ -106,6 +108,21 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
       setSaving(false);
     }
   };
+  const text = queuedMessageText(entry);
+  const quotes = queuedQuotes(entry.attachments);
+  const quoteList = quotes.length > 0 && (
+    <ul
+      aria-label="Annotations"
+      className={cn(
+        "grid min-w-0 gap-3 whitespace-normal [overflow-wrap:anywhere]",
+        editing && "max-h-32 shrink-0 overflow-y-auto overscroll-contain",
+      )}
+    >
+      {quotes.map((quote, index) => (
+        <SentAnnotation key={index} annotation={quote} />
+      ))}
+    </ul>
+  );
   return (
     <PopoverContent
       side="top"
@@ -124,7 +141,17 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
             "Queued message"
           )}
         </span>
-        <CopyButton getText={async () => (editing ? draft : entry.text)} label="queued message" />
+        <CopyButton
+          getText={async () =>
+            editing
+              ? draft
+              : entry.text ||
+                messageComments(entry.attachments)
+                  .map(({ comment }) => comment)
+                  .join("\n\n")
+          }
+          label="queued message"
+        />
         {editable && (
           <Button
             ref={editButton}
@@ -148,6 +175,7 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
           <CloseIcon />
         </IconButton>
       </div>
+      {editing && quoteList}
       {editing ? (
         <Textarea
           dictation
@@ -166,11 +194,16 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
           }}
         />
       ) : (
-        <div className="min-h-0 overflow-y-auto overscroll-contain text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-          {entry.renderUserMessageAsMarkdown ? (
-            <Markdown>{queuedMessageText(entry)}</Markdown>
-          ) : (
-            queuedMessageText(entry) || `${entry.attachments.length} attachments`
+        <div className="flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain text-sm">
+          {quoteList}
+          {(text || !quoteList) && (
+            <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+              {text && entry.renderUserMessageAsMarkdown ? (
+                <Markdown>{text}</Markdown>
+              ) : (
+                text || queuedPromptTitle(entry).label
+              )}
+            </div>
           )}
         </div>
       )}

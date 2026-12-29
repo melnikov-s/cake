@@ -12,26 +12,42 @@ const texts = [
   "The search reads every note on each key press. An index makes it about ten times faster and adds 4 MB to the app.\n\nHow should I continue?\n\n- <cake-action>Add the index</cake-action>\n- <cake-action>Measure on a phone first</cake-action>\n- <cake-action>Search only titles</cake-action>",
 ];
 
+const busyPrompt = "Check first whether the notes are backed up.";
+
 export const createAnswerButtonsScenario = (
   base: VisualCaptureScenario,
   open: VisualCaptureScenario["prepare"],
 ): VisualCaptureScenario => ({
   name: "answer-buttons",
-  description: "Answers an agent offers at the end of its messages, before and after a click",
-  states: ["default", "answered"],
+  description:
+    "Answers an agent offers at the end of its messages, before and after a click, and waiting in the queue",
+  states: ["default", "answered", "queued"],
   async seed(paths, theme) {
     await base.seed(paths, theme);
     await seedPermanentChat(paths.cakeHome, dialogue(texts), { project: paths.project });
     return openRequestInspectorFixture(paths, {
-      script: () => [
-        { role: "assistant", content: "I’ll add the index and tell you when it is ready." },
-      ],
+      script: (body) =>
+        body.includes(busyPrompt)
+          ? "hold"
+          : [{ role: "assistant", content: "I’ll add the index and tell you when it is ready." }],
     });
   },
   async prepare(page, state) {
     await open(page, state);
     const answer = page.getByRole("button", { name: "Add the index", exact: true });
     await expect(answer).toBeVisible();
+    if (state === "queued") {
+      await page.getByRole("combobox", { name: /^Message/ }).fill(busyPrompt);
+      await page.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+      await answer.click();
+      const queue = page.getByRole("list", { name: "Queued prompts" });
+      await expect(
+        queue.getByRole("button", { name: "View queued message: Add the index", exact: true }),
+      ).toBeVisible();
+      await expect(queue.getByRole("status")).toHaveCount(0);
+      await expect(queue.getByRole("button", { name: /attachment/ })).toHaveCount(0);
+    }
     if (state === "answered") {
       await answer.click();
       await expect(page.getByText(/^I’ll add the index and tell you/)).toBeVisible();

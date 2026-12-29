@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { expect, it } from "vitest";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
-import { queuedPromptText, queuedPrompts } from "../../../src/renderer/lib/queued-prompts";
+import { queuedPromptTitle, queuedPrompts } from "../../../src/renderer/lib/queued-prompts";
 import { researchOrigin } from "../../fixtures/subagent-report";
 import { queuePart } from "./prompt-queue-workflow-fixture";
 
@@ -160,19 +160,19 @@ it("labels a queued worker result by its title and outcome, not its session UUID
   const sender = { ...routed.crossSession!.sender, sessionId };
   const titled = { ...routed.crossSession!, sender: { ...sender, title: "Get main fully green" } };
   const [entry] = queuedPrompts([{ ...routed, crossSession: titled }], "this-chat");
-  expect(queuedPromptText(entry!)).toBe("Get main fully green — result: All checks passed.");
+  expect(queuedPromptTitle(entry!).label).toBe("Get main fully green — result: All checks passed.");
   const untitled = {
     ...routed.crossSession!,
     sender: { ...sender, title: `Session ${sessionId}` },
   };
   const [fallback] = queuedPrompts([{ ...routed, crossSession: untitled }], "this-chat");
-  expect(queuedPromptText(fallback!)).toBe("Session 5e7b9a21 — result: All checks passed.");
+  expect(queuedPromptTitle(fallback!).label).toBe("Session 5e7b9a21 — result: All checks passed.");
   // Anything that is not Cake's own report line stays exactly as sent.
   const [plain] = queuedPrompts(
     [queuePart(2, `Session ${sessionId} — result\n\nMine`)],
     "this-chat",
   );
-  expect(queuedPromptText(plain!)).toBe(`Session ${sessionId} — result\n\nMine`);
+  expect(queuedPromptTitle(plain!).label).toBe(`Session ${sessionId} — result\n\nMine`);
 });
 
 it("leaves answer tags out of a waiting agent message, but not out of the user's own", () => {
@@ -185,5 +185,9 @@ it("leaves answer tags out of a waiting agent message, but not out of the user's
     [update, queuePart(2, text, { agent: true }), queuePart(3, text)],
     "a",
   );
-  expect(rows.map(queuedPromptText)).toEqual(["Is it done?", "Is it done?", text]);
+  expect(rows.map((row) => queuedPromptTitle(row).label)).toEqual([
+    "Is it done?",
+    "Is it done?",
+    text,
+  ]);
 });

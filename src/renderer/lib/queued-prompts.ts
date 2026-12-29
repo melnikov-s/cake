@@ -1,5 +1,7 @@
 import { shortId } from "../../contracts/project-sessions/session-reference";
-import type { UiPart } from "../../contracts/conversations/session-contract";
+import { labelComposerReferences } from "../../contracts/conversations/composer-references";
+import { messageComments } from "../../contracts/conversations/original-input";
+import type { Attachment, UiPart } from "../../contracts/conversations/session-contract";
 import { describeCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { readAnswerTags } from "../../utils/message-answers";
 import type { QueuedPrompt } from "../stores/ChatStore";
@@ -11,7 +13,7 @@ export const queuedMessageText = ({ text, source, provenance }: QueuedText) =>
   source || provenance === "agent" ? readAnswerTags(text).text : text;
 
 /** A worker's queued result reads as its titled outcome, not Cake's `Session <uuid>` lead line. */
-export function queuedPromptText(entry: QueuedText): string {
+function queuedPromptText(entry: QueuedText): string {
   if (!entry.source) return queuedMessageText(entry);
   const described = describeCrossSessionMessage(entry.text, entry.source);
   if (!described.outcome) return queuedMessageText(entry);
@@ -23,6 +25,57 @@ export function queuedPromptText(entry: QueuedText): string {
   const body = readAnswerTags(described.body).text.replace(/\s+/g, " ").trim();
   return `${title} — ${described.outcome}${body ? `: ${body}` : ""}`;
 }
+
+const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
+export const attachmentName = (attachment: Attachment) =>
+  attachment.kind === "annotation"
+    ? counted(attachment.annotations.length, "annotation")
+    : attachment.name;
+
+export interface QueuedPromptTitle {
+  text: string;
+  /** How many comments or attachments the text leaves out. Apart, so that a cut-off text keeps it. */
+  more?: string;
+  /** Both as one line. */
+  label: string;
+  /** What the title doesn't already say. */
+  attachments: readonly Attachment[];
+}
+
+/** What a waiting message is called: its text, else the user's comments, else what is attached.
+ * A clicked answer is a comment on the agent's question, so it is called by its label. */
+export function queuedPromptTitle(
+  entry: QueuedText & Pick<QueuedPrompt, "attachments">,
+): QueuedPromptTitle {
+  const titled = (text: string, count: number, attachments: readonly Attachment[]) => {
+    const more = count > 1 ? `+${count - 1} more` : undefined;
+    return { text, more, label: more ? `${text} ${more}` : text, attachments };
+  };
+  const { attachments } = entry;
+  const text = labelComposerReferences(queuedPromptText(entry));
+  if (text.trim()) return titled(text, 1, attachments);
+  const comments = messageComments(attachments);
+  if (comments[0])
+    return titled(
+      labelComposerReferences(comments[0].comment.trim()),
+      comments.length,
+      attachments.filter((item) => item.kind !== "annotation" || !messageComments([item]).length),
+    );
+  const name = attachments.map(attachmentName).find((name) => name.trim());
+  return name
+    ? titled(name, attachments.length, attachments)
+    : titled(counted(attachments.length, "attachment"), 1, attachments);
+}
+
+/** The passages that a message is about, each with the user's comment. */
+export const queuedQuotes = (attachments: readonly Attachment[]) =>
+  attachments.flatMap((item): { selectedText: string; comment?: string }[] => {
+    if (item.kind === "annotation") return [...item.annotations];
+    return item.kind === "source" && item.comment?.trim()
+      ? [{ selectedText: item.selectedText ?? item.name, comment: item.comment }]
+      : [];
+  });
 
 type TextPart = Extract<UiPart, { kind: "text" }>;
 

@@ -186,7 +186,7 @@ describe.each(["project", "cake-chat", "project-chat"] as const)(
         if (variant !== "text") await fixture.user.paste(log);
         if (text) await fixture.user.type(input, text);
         await fixture.user.click(screen.getByRole("button", { name: "Send" }));
-        const label = text || "1 attachment";
+        const label = text || reference.name;
         expect(labels()).toEqual(["B", label]);
         expect(
           within(screen.getByRole("group", { name: "Queued" })).getByRole("status").textContent,

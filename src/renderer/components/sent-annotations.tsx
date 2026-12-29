@@ -20,7 +20,11 @@ function excerptPreview(text: string): string | undefined {
   }
 }
 
-function SentAnnotation({ annotation }: { annotation: Annotation }) {
+export function SentAnnotation({
+  annotation,
+}: {
+  annotation: Pick<Annotation, "selectedText" | "comment">;
+}) {
   const excerptId = useId();
   const [expanded, setExpanded] = useState(false);
   const preview = excerptPreview(annotation.selectedText);

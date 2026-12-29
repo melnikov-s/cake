@@ -1,7 +1,6 @@
 import { useRef, useState } from "react";
 import { QueuedPromptPopover } from "./queued-prompt-popover";
 import { QueuedAttachmentIndicator } from "./queued-attachment-indicator";
-import { labelComposerReferences } from "../../contracts/conversations/composer-references";
 import { observer } from "r-state-tree/react";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
@@ -22,7 +21,7 @@ import { ReorderControls } from "@/components/ui/reorder-controls";
 import { cn } from "@/lib/utils";
 import type { ChatStore, QueuedPrompt } from "../stores/ChatStore";
 import { describeScheduledOrigin } from "../../utils/scheduled-message-time";
-import { queuedPromptText } from "../lib/queued-prompts";
+import { queuedPromptTitle } from "../lib/queued-prompts";
 
 const provenanceLabel = {
   agent: "Agent-generated message",
@@ -75,9 +74,8 @@ const QueuedPromptLanes = observer(function QueuedPromptLanes({
             {laneEntries.map((entry) => {
               const promptKey = queueRowKey(entry);
               const position = admitted.findIndex((item) => item.id === entry.id) + 1;
-              const label =
-                labelComposerReferences(queuedPromptText(entry)) ||
-                `${entry.attachments.length} attachment${entry.attachments.length === 1 ? "" : "s"}`;
+              const title = queuedPromptTitle(entry);
+              const { label } = title;
               const scheduled = entry.scheduled
                 ? describeScheduledOrigin(entry.scheduled)
                 : undefined;
@@ -97,7 +95,7 @@ const QueuedPromptLanes = observer(function QueuedPromptLanes({
                     )}
                     role="listitem"
                   >
-                    <QueuedAttachmentIndicator attachments={entry.attachments} />
+                    <QueuedAttachmentIndicator attachments={title.attachments} />
                     <PopoverTrigger
                       variant="ghost"
                       className={cn(
@@ -128,13 +126,17 @@ const QueuedPromptLanes = observer(function QueuedPromptLanes({
                       )}
                       <span
                         className={cn(
-                          "min-w-0 flex-1",
+                          "min-w-0",
+                          !title.more && "flex-1",
                           // A whole report can be one message; the row opens it.
                           fullTitles ? "line-clamp-8 [overflow-wrap:anywhere]" : "truncate",
                         )}
                       >
-                        {label}
+                        {title.text}
                       </span>
+                      {title.more && (
+                        <span className="shrink-0 text-muted-foreground">{title.more}</span>
+                      )}
                     </PopoverTrigger>
                     <div className="ml-auto flex shrink-0 items-center gap-x-2">
                       {(entry.pending || entry.state === "steering") && (
