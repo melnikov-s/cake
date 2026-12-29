@@ -11,6 +11,7 @@ import {
   loadCaptureImage,
   paintCapture,
   paintCaptureSelection,
+  paintSelectedMark,
 } from "../../screen-capture/render-capture";
 import type { CaptureAnnotationColor } from "../../../utils/capture-annotation-colors";
 import { Button } from "./button";
@@ -24,6 +25,7 @@ export function CaptureCanvas({
   drawings,
   pending,
   selection,
+  selectedMark,
   mode,
   disabled,
   onEdit,
@@ -38,12 +40,15 @@ export function CaptureCanvas({
   drawings: readonly CaptureDrawing[];
   pending?: CaptureDrawing;
   selection?: CaptureRect;
+  /** The number to point out among the marks. */
+  selectedMark?: number;
   mode: CaptureMode;
   disabled?: boolean;
   onEdit(index: number): void;
-  onBegin(point: CapturePoint): void;
+  /** `timestamp` is when the pointer went down or up, on the clock of `performance.now()`. */
+  onBegin(point: CapturePoint, timestamp: number): void;
   onMove(point: CapturePoint): void;
-  onEnd(point: CapturePoint): void;
+  onEnd(point: CapturePoint, timestamp: number): void;
   onAbandon(): void;
   color: CaptureAnnotationColor;
   onError(error: unknown): void;
@@ -67,7 +72,7 @@ export function CaptureCanvas({
       activePointer.current = undefined;
       const point = capturePoint(canvas, event);
       if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
-      callbacks.current.onEnd(point);
+      callbacks.current.onEnd(point, event.timeStamp);
     };
     const cancel = (event: PointerEvent) => {
       if (activePointer.current !== event.pointerId) return;
@@ -105,6 +110,8 @@ export function CaptureCanvas({
     const context = canvas.getContext("2d");
     if (!context) return;
     paintCapture(context, loaded, drawings, color, undefined, pending);
+    if (selectedMark !== undefined)
+      paintSelectedMark(context, drawings, selectedMark, canvas.width, canvas.height);
     if (selection) {
       paintCaptureSelection(
         context,
@@ -113,7 +120,7 @@ export function CaptureCanvas({
         Math.max(1, Math.max(canvas.width, canvas.height) / 1800),
       );
     }
-  }, [loaded, drawings, pending, selection, color]);
+  }, [loaded, drawings, pending, selection, selectedMark, color]);
   return (
     <div className="relative h-full w-full">
       <canvas
@@ -137,12 +144,14 @@ export function CaptureCanvas({
           event.preventDefault();
           activePointer.current = event.pointerId;
           event.currentTarget.setPointerCapture(event.pointerId);
-          onBegin(capturePoint(event.currentTarget, event));
+          onBegin(capturePoint(event.currentTarget, event), event.timeStamp);
         }}
       />
       {loaded &&
         drawings.map((drawing, index) => {
           const number = drawing.number ?? index + 1;
+          // Strokes of one mark share the badge on the first of them.
+          if (drawing.number !== undefined && drawings[index - 1]?.number === number) return null;
           const marker = captureMarker(
             captureDrawingAnchor(drawing),
             loaded.naturalWidth,

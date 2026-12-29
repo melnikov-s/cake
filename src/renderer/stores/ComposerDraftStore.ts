@@ -4,6 +4,7 @@ import type {
   Attachment,
   FileSuggestion,
 } from "../../contracts/conversations/session-contract";
+import { highestCaptureMark } from "../../contracts/desktop/capture-text";
 import { describeError } from "../lib/error-details";
 import { MAX_PASTED_TEXT_BYTES } from "../../contracts/conversations/task-input";
 import { pastedImageAttachments } from "../lib/pasted-image-attachments";
@@ -12,10 +13,25 @@ import { ClientContext } from "./context/ClientContext";
 
 /** Only UI reply actions supply attribution. This travels with the draft through
  * removal, snapshotting and failure recovery, never in the quote or attachment RPC. */
-export type DraftAttachment = Attachment & { replyTodo?: { sessionId: string; id: string } };
+export type DraftAttachment = Attachment & {
+  replyTodo?: { sessionId: string; id: string };
+  /** The screenshot that this image is, or belongs to, by name, and its highest mark number. */
+  capture?: { screenshot: string; lastMark: number };
+};
 
 export function outgoingAttachments(attachments: readonly DraftAttachment[]): Attachment[] {
-  return attachments.map(({ replyTodo: _target, ...attachment }) => attachment);
+  return attachments.map(({ replyTodo: _target, capture: _capture, ...attachment }) => attachment);
+}
+
+/** The first number that no mark in this draft has, in an image or in the text about it. */
+export function nextCaptureMark(text: string, attachments: readonly DraftAttachment[]) {
+  return (
+    1 +
+    Math.max(
+      highestCaptureMark(text),
+      ...attachments.map((attachment) => attachment.capture?.lastMark ?? 0),
+    )
+  );
 }
 
 export type ComposerDraftStoreProps = {
@@ -208,7 +224,13 @@ export class ComposerDraftStore extends Store<ComposerDraftStoreProps> {
       }
       index -= 1;
     }
-    this.attachments.splice(index, 1);
+    const [removed] = this.attachments.splice(index, 1);
+    const screenshot = removed?.capture?.screenshot;
+    // Close-ups say nothing without their screenshot.
+    if (removed?.kind === "image" && removed.name === screenshot)
+      for (let other = this.attachments.length - 1; other >= 0; other--)
+        if (this.attachments[other]!.capture?.screenshot === screenshot)
+          this.attachments.splice(other, 1);
   }
 
   /** Consume the draft's editor context without changing the selection in VS Code. */
@@ -247,7 +269,7 @@ export class ComposerDraftStore extends Store<ComposerDraftStoreProps> {
     }
   }
 
-  appendAttachments(attachments: readonly Attachment[]) {
+  appendAttachments(attachments: readonly DraftAttachment[]) {
     for (const attachment of attachments) {
       if (attachment.kind === "annotation") this.annotationDraft.append(attachment.annotations);
       else this.attachments.push({ ...attachment });

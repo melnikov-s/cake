@@ -31,6 +31,7 @@ private final class Recognition {
   private var speakerRoundId: String?
   private var speakerWindows = SpeakerWindows()
   private var transcript = RollingTranscript()
+  private var timeline = SpeechTimeline()
   private var newSamples = 0
   private var decodeDue = false
   private var utteranceId: String?
@@ -114,7 +115,8 @@ private final class Recognition {
   private func consume(_ events: [SpeechGate.Event]) async throws {
     for event in events {
       switch event {
-      case .audio(let samples):
+      case .audio(let samples, let source, let voice):
+        timeline.append(count: samples.count, source: source, voice: voice)
         var offset = 0
         while offset < samples.count {
           if transcript.remainingSamples == 0 {
@@ -146,6 +148,7 @@ private final class Recognition {
     utteranceId = nil
     opus = nil
     transcript = RollingTranscript()
+    timeline = SpeechTimeline()
     gate = SpeechGate(settings: settings)
     newSamples = 0
     decodeDue = false
@@ -197,7 +200,15 @@ private final class Recognition {
     return try decoder.decode(OpusPackets.parse(encoded))
   }
 
-  func transcribe(_ request: AudioRequest) async throws -> (text: String, speakerPassedSpeech: Bool?) {
+  private var spokenWords: [[String: Any]] {
+    transcript.words.compactMap { word in
+      timeline.source(of: word).map {
+        ["text": word.text, "startMs": $0.lowerBound / 16, "endMs": $0.upperBound / 16]
+      }
+    }
+  }
+
+  func transcribe(_ request: AudioRequest) async throws -> [String: Any] {
     let requestedSettings = request.settings ?? .standard
     if speakerRoundId != request.speakerRoundId {
       speakerRoundId = request.speakerRoundId
@@ -242,13 +253,15 @@ private final class Recognition {
     if request.final || decodeDue || newSamples >= 12_800 {
       try await decode(endpoint: request.final || decodeDue)
     }
-    let text = transcript.text
+    var response: [String: Any] = ["text": transcript.text]
+    if let speakerPassedSpeech { response["speakerPassedSpeech"] = speakerPassedSpeech }
+    if request.wordTimes == true { response["words"] = spokenWords }
     if request.final {
       // Explicit finalization releases capture-local audio, including the retained overlap.
       resetSpan()
     }
     // Every result is a full replacement. The renderer owns and protects the spoken insertion.
-    return (text, speakerPassedSpeech)
+    return response
   }
 }
 
@@ -298,10 +311,7 @@ struct CakeDictation {
           let reused = try await recognition.prepareSpeaker(request)
           try reply(["speakerPrepared": true, "reused": reused, "protocolVersion": 6])
         case "transcribe":
-          let result = try await recognition.transcribe(AudioRequest.decode(line))
-          var response: [String: Any] = ["text": result.text]
-          if let passed = result.speakerPassedSpeech { response["speakerPassedSpeech"] = passed }
-          try reply(response)
+          try reply(await recognition.transcribe(AudioRequest.decode(line)))
         case "detectSpeech":
           try reply(["speech": try await recognition.detect(line)])
         case "endRound":

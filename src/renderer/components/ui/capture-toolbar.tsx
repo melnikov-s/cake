@@ -11,6 +11,7 @@ import {
   CopyIcon,
   CheckIcon,
   EditIcon,
+  MicrophoneIcon,
   CropIcon,
   NoteIcon,
   UndoIcon,
@@ -34,6 +35,9 @@ export function CaptureToolbar({
   onUndo,
   onCapture,
   onCancel,
+  recording,
+  reviewing = false,
+  onRecord,
 }: {
   destination?: ReactNode;
   canAttach?: boolean;
@@ -51,7 +55,13 @@ export function CaptureToolbar({
   onUndo(): void;
   onCapture(): void;
   onCancel(): void;
+  /** While the user talks and draws, these controls take the place of everything about sending. */
+  recording?: ReactNode;
+  /** The panel with the spoken words has its own controls to record and attach. */
+  reviewing?: boolean;
+  onRecord(): void;
 }) {
+  const talking = recording !== undefined;
   return (
     <FloatingToolbar
       role="toolbar"
@@ -62,15 +72,31 @@ export function CaptureToolbar({
       className="top-14"
     >
       {destination}
-      <IconButton
-        tooltip="Crop: drag to attach"
-        ariaLabel="Crop"
-        aria-pressed={mode === "crop"}
-        disabled={busy}
-        onClick={() => onMode("crop")}
-      >
-        <CropIcon />
-      </IconButton>
+      {talking ? (
+        recording
+      ) : (
+        <>
+          {!reviewing && (
+            <IconButton
+              tooltip="Record: talk while you draw"
+              ariaLabel="Record"
+              disabled={busy}
+              onClick={onRecord}
+            >
+              <MicrophoneIcon />
+            </IconButton>
+          )}
+          <IconButton
+            tooltip="Crop: drag to attach"
+            ariaLabel="Crop"
+            aria-pressed={mode === "crop"}
+            disabled={busy}
+            onClick={() => onMode("crop")}
+          >
+            <CropIcon />
+          </IconButton>
+        </>
+      )}
       <IconButton
         tooltip="Annotate: draw an arrow"
         ariaLabel="Annotate"
@@ -89,52 +115,60 @@ export function CaptureToolbar({
       >
         <EditIcon />
       </IconButton>
-      <IconButton
-        tooltip="Open note after drawing"
-        ariaLabel="Open note after drawing"
-        aria-pressed={autoOpenNote}
-        disabled={busy}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") event.stopPropagation();
-        }}
-        onClick={(event) => {
-          // Pointer activation should leave Enter available for capture. Keep keyboard focus.
-          if (event.detail > 0) event.currentTarget.blur();
-          onToggleAutoOpenNote();
-        }}
-      >
-        <NoteIcon />
-      </IconButton>
+      {!talking && (
+        <IconButton
+          tooltip="Open note after drawing"
+          ariaLabel="Open note after drawing"
+          aria-pressed={autoOpenNote}
+          disabled={busy}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") event.stopPropagation();
+          }}
+          onClick={(event) => {
+            // Pointer activation should leave Enter available for capture. Keep keyboard focus.
+            if (event.detail > 0) event.currentTarget.blur();
+            onToggleAutoOpenNote();
+          }}
+        >
+          <NoteIcon />
+        </IconButton>
+      )}
       <AnnotationColorPicker value={color} onChange={onColor} disabled={busy} />
       <IconButton tooltip="Undo drawing" disabled={busy || !canUndo} onClick={onUndo}>
         <UndoIcon />
       </IconButton>
-      <IconButton
-        iconSize="inline"
-        tooltip={copied ? "Copied image and text" : "Copy image and text"}
-        ariaLabel="Copy image and text"
-        disabled={busy}
-        onClick={onCopy}
-      >
-        {copied ? <CheckIcon /> : <CopyIcon />}
-      </IconButton>
-      <IconButton
-        iconSize="inline"
-        tooltip={busy ? "Attaching screenshot…" : "Attach full display (Enter)"}
-        ariaLabel="Attach full display"
-        disabled={busy || !canAttach}
-        onClick={onCapture}
-      >
-        <CaptureDisplayIcon />
-      </IconButton>
-      <IconButton
-        tooltip="Cancel (Escape)"
-        ariaLabel="Cancel"
-        disabled={!canCancel}
-        onClick={onCancel}
-      >
-        <CloseIcon />
-      </IconButton>
+      {!talking && (
+        <>
+          <IconButton
+            iconSize="inline"
+            tooltip={copied ? "Copied image and text" : "Copy image and text"}
+            ariaLabel="Copy image and text"
+            disabled={busy}
+            onClick={onCopy}
+          >
+            {copied ? <CheckIcon /> : <CopyIcon />}
+          </IconButton>
+          {!reviewing && (
+            <IconButton
+              iconSize="inline"
+              tooltip={busy ? "Attaching screenshot…" : "Attach full display (Enter)"}
+              ariaLabel="Attach full display"
+              disabled={busy || !canAttach}
+              onClick={onCapture}
+            >
+              <CaptureDisplayIcon />
+            </IconButton>
+          )}
+          <IconButton
+            tooltip="Cancel (Escape)"
+            ariaLabel="Cancel"
+            disabled={!canCancel}
+            onClick={onCancel}
+          >
+            <CloseIcon />
+          </IconButton>
+        </>
+      )}
     </FloatingToolbar>
   );
 }

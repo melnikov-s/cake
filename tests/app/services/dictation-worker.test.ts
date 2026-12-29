@@ -148,6 +148,23 @@ it.each([[], [1], Array(256).fill(0)].map((embedding) => ({ embedding })))(
   },
 );
 
+it("asks for word times only when wanted, and accepts an answer without them", async () => {
+  const active = await readyWorker();
+  const helper = native.processes[0]!;
+  const request = vi.fn();
+  helper.stdin.on("data", request);
+  const audio = { utteranceId: "field", pcm: "", final: true };
+  const words = [{ text: "Here", startMs: 1_200, endMs: 1_480 }];
+  const timed = active.transcribe(audio, [], true);
+  helper.stdout.write(JSON.stringify({ text: "Here", words }) + "\n");
+  await expect(timed).resolves.toEqual({ text: "Here", words });
+  expect(JSON.parse(request.mock.lastCall![0].toString())).toMatchObject({ wordTimes: true });
+  const plain = active.transcribe(audio);
+  helper.stdout.write('{"text":"Here"}\n');
+  await expect(plain).resolves.toEqual({ text: "Here" });
+  expect(JSON.parse(request.mock.lastCall![0].toString())).not.toHaveProperty("wordTimes");
+});
+
 it("keeps startup's 180-second deadline and explicit close distinct from transient failures", async () => {
   const startup = worker();
   const result = expect(startup.ready).rejects.toMatchObject({ code: "engine-timeout" });

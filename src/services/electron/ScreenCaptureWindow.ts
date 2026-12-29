@@ -339,8 +339,16 @@ export class ScreenCaptureWindow {
     if (this.pending) throw new Error("The screenshot is already being attached.");
     if (capture) {
       const owner = this.owner!;
-      const { image, ...details } = capture;
-      const data = this.decodeImage(image, snapshot.maxDimension).toPNG().toString("base64");
+      const { image, closeUps, ...details } = capture;
+      const png = (source: string) =>
+        this.decodeImage(source, snapshot.maxDimension).toPNG().toString("base64");
+      const result = {
+        ...details,
+        data: png(image),
+        ...(closeUps && {
+          closeUps: closeUps.map((sheet) => ({ marks: sheet.marks, data: png(sheet.image) })),
+        }),
+      };
       const requestId = randomUUID();
       // Keep the original editor (and its unflattened marks) until the owning composer accepts.
       await new Promise<void>((resolve, reject) => {
@@ -350,13 +358,13 @@ export class ScreenCaptureWindow {
             this.pending = undefined;
             if (error !== undefined) reject(new Error(error));
             else {
-              this.batchOwner = capture.advanceBy !== undefined ? owner : undefined;
+              this.batchOwner = capture.next ? owner : undefined;
               this.dismiss(completion);
               resolve();
             }
           },
         };
-        if (!this.options.requestAttachment(owner, { requestId, result: { data, ...details } }))
+        if (!this.options.requestAttachment(owner, { requestId, result }))
           this.pending.settle(
             "The destination window could not receive the screenshot. Try again.",
           );

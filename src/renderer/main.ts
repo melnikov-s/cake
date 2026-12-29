@@ -14,7 +14,7 @@ import { installStaleAssetRecovery } from "./lib/stale-asset-recovery";
 import { rendererStartupTiming } from "./lib/startup-timing";
 import { observeDictation } from "./observers/dictation";
 import { makeRuntime } from "./runtime";
-import { renderCaptureImage } from "./screen-capture/render-capture";
+import { renderCaptureCloseUps, renderCaptureImage } from "./screen-capture/render-capture";
 import { ScreenCaptureOverlayStore } from "./stores/ScreenCaptureOverlayStore";
 import "streamdown/styles.css";
 import "./styles.css";
@@ -43,6 +43,7 @@ else if (new URLSearchParams(window.location.search).get("screenCapture") === "1
         microphone,
       },
       renderImage: renderCaptureImage,
+      renderCloseUps: renderCaptureCloseUps,
       copy: (image, annotationText) => client.electron.copyScreenCapture({ image, annotationText }),
     }),
   );

@@ -4,7 +4,10 @@ import Foundation
 /// The detector supplies speech decisions; loudness is deliberately not a proxy for speech.
 public struct SpeechGate: Sendable {
   public enum Event: Sendable {
-    case audio([Float])
+    /// `source` is the first sample's position in everything this gate has received, so a
+    /// word keeps the moment it was spoken although silence never reaches the recognizer.
+    /// `voice` is where the speech in it begins, after any lookback.
+    case audio([Float], source: Int, voice: Int)
     case end
   }
   private let settings: SpeechRecognitionSettings
@@ -14,6 +17,7 @@ public struct SpeechGate: Sendable {
   private var quiet = 0
   private var duration = 0
   private var pendingSilence = 0
+  private var received = 0
   public static let frameSamples = 4096
   private let paddingSamples = 4096
   private let endpointSamples = 24_000  // 1.5 seconds; ordinary thinking pauses stay within a phrase.
@@ -27,6 +31,7 @@ public struct SpeechGate: Sendable {
 
   public mutating func append(_ samples: [Float], speech: Bool) -> [Event] {
     guard !samples.isEmpty else { return [] }
+    received += samples.count
     if !active {
       if !speech {
         // A broken onset does not qualify as sustained speech. Keep it only
@@ -43,10 +48,11 @@ public struct SpeechGate: Sendable {
       duration = 0
       quiet = 0
       let audio = preroll + candidate
+      let voiced = candidate.count
       preroll = []
       candidate = []
       duration += audio.count
-      return [.audio(audio)]
+      return [emit(audio, voiced: voiced)]
     }
     duration += samples.count
     quiet = speech ? 0 : quiet + samples.count
@@ -62,13 +68,19 @@ public struct SpeechGate: Sendable {
       pendingSilence = 0
       // A duration limit must not discard the speech frame that crosses it.
       // For a quiet endpoint, finish() supplies decoder lookahead without a long noise window.
-      return retainTail ? [.audio(audio), .end] : [.end]
+      return retainTail ? [emit(audio), .end] : [.end]
     }
     if quiet > paddingSamples {
       pendingSilence += samples.count
       return []
     }
-    return [.audio(audio)]
+    return [emit(audio)]
+  }
+
+  /// Lookback, held-back silence and the current samples are always the newest audio.
+  private func emit(_ audio: [Float], voiced: Int? = nil) -> Event {
+    .audio(
+      audio, source: received - audio.count, voice: received - (voiced ?? audio.count))
   }
 
   public mutating func finish() -> [Event] {

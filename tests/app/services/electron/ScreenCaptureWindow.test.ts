@@ -395,7 +395,8 @@ describe("Native screen capture lifetime", () => {
         destination: { kind: "cake-chat", sessionId: "chat" },
         image: "data:image/png;base64,composed",
         annotationText: "",
-        advanceBy: 0,
+        next: "notes",
+        closeUps: [{ marks: [1, 2], image: "data:image/png;base64,sheet" }],
       },
       { annotationColor: "yellow" },
     );
@@ -405,6 +406,10 @@ describe("Native screen capture lifetime", () => {
     );
     await attaching;
     await running;
+    expect(requestAttachment.mock.lastCall![1].result).toMatchObject({
+      next: "notes",
+      closeUps: [{ marks: [1, 2], data: Buffer.from("original").toString("base64") }],
+    });
     const other = new NativeWindow({ show: false });
     setForeground(other);
     const shortcut = native.registered.get(captureAccelerator("Mod+Shift+6"))!;

@@ -18,6 +18,7 @@ import {
   VoiceSelection,
   SpeechDetectionAudio,
   SpeakerRoundId,
+  TimedTranscript,
 } from "../../contracts/dictation/dictation-data";
 
 export const DictationRpc = RpcGroup.make(
@@ -87,6 +88,11 @@ export const DictationRpc = RpcGroup.make(
   Rpc.make("dictation.transcribe", {
     payload: DictationAudio,
     success: Schema.String,
+    error: DictationError,
+  }),
+  Rpc.make("dictation.transcribeWords", {
+    payload: DictationAudio,
+    success: TimedTranscript,
     error: DictationError,
   }),
 );

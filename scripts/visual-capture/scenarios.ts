@@ -134,7 +134,9 @@ import { windowState } from "../../tests/fixtures/window-state";
 import { vscodeColorThemeFixture } from "../../tests/fixtures/vscode-color-themes";
 import {
   installCaptureMicrophone,
+  installCaptureMicrophoneInNewWindows,
   seedCaptureDictation,
+  speakToCapture,
 } from "../../tests/fixtures/capture-dictation";
 import { seedLocalSpeech } from "../../tests/fixtures/local-speech.ts";
 import { promptText } from "../../src/services/pi/runtime/user-message-transport.ts";
@@ -1401,6 +1403,102 @@ const modelSettingsScenario: VisualCaptureScenario = {
 };
 
 const captureOverlayRegions = new WeakMap<Page, Locator>();
+
+/** Talks and draws on a picture of Cake itself, as far as the state needs. */
+async function recordScreenCapture(page: Page, state: string, application: ElectronApplication) {
+  await openSeededSession(page, "Capture Project", "How should agents capture Cake UI changes?");
+  await page.getByRole("combobox", { name: "Message", exact: true }).click();
+  const still = (await page.screenshot({ scale: "css" })).toString("base64");
+  await application.evaluate(({ desktopCapturer, nativeImage }, data) => {
+    const sources = desktopCapturer.getSources;
+    desktopCapturer.getSources = async (options) =>
+      (await sources(options)).map((source) => ({
+        ...source,
+        thumbnail: nativeImage.createFromBuffer(Buffer.from(data, "base64")),
+      }));
+  }, still);
+  await installCaptureMicrophoneInNewWindows(application.context());
+  const open = async (action: () => Promise<void>) => {
+    const opened = application.waitForEvent("window");
+    await action();
+    return opened;
+  };
+  /** Follows the fixture's speech from the moment the microphone opens. */
+  const talk = async (overlay: Page, until: number) => {
+    await speakToCapture(overlay);
+    const start = Date.now();
+    const { x, y, width, height } = (await overlay.locator("canvas").boundingBox())!;
+    const stroke = async (at: number, ...points: readonly (readonly [number, number])[]) => {
+      if (at > until) return;
+      await overlay.waitForTimeout(Math.max(0, start + at - Date.now()));
+      const [first, ...rest] = points.map(([left, top]) => [x + left * width, y + top * height]);
+      await overlay.mouse.move(first![0]!, first![1]!);
+      await overlay.mouse.down();
+      for (const [left, top] of rest) await overlay.mouse.move(left!, top!, { steps: 3 });
+      await overlay.mouse.up();
+    };
+    const loop = (left: number, top: number, w: number, h: number) =>
+      Array.from({ length: 17 }, (_, index) => {
+        const angle = (index * Math.PI) / 8;
+        return [left + w * Math.cos(angle), top + h * Math.sin(angle)] as const;
+      });
+    await stroke(1_900, ...loop(0.93, 0.03, 0.055, 0.035));
+    await stroke(4_400, [0.92, 0.09], [0.72, 0.6]);
+    await stroke(4_900, [0.755, 0.56], [0.72, 0.6], [0.715, 0.545]);
+    await stroke(8_000, [0.03, 0.75], [0.1, 0.85]);
+    await stroke(8_400, [0.1, 0.75], [0.03, 0.85]);
+    await overlay.waitForTimeout(Math.max(0, start + until - Date.now()));
+  };
+  const settings = async () => {
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("button", { name: /^Screen Capture/ }).click();
+  };
+  const start = () => page.getByRole("button", { name: "Capture screenshot", exact: true }).click();
+  await settings();
+  const overlay = await open(start);
+  await expect(overlay.getByRole("button", { name: "Attach full display" })).toBeEnabled();
+  await overlay.getByRole("button", { name: "Record", exact: true }).click();
+  await talk(overlay, state === "recording" ? 5_600 : 11_000);
+  const whole = overlay.getByLabel("Screen capture", { exact: true });
+  if (state === "recording") {
+    captureOverlayRegions.set(page, whole);
+    return;
+  }
+  if (state === "recording-review" || state === "recording-move") {
+    await overlay.getByRole("button", { name: "Stop", exact: true }).click();
+    const review = overlay.getByRole("region", { name: "Spoken notes" });
+    await expect(review).toHaveAttribute("aria-busy", "false");
+    await expect(review.getByRole("button", { name: /^Mark/ })).toHaveCount(3);
+    if (state === "recording-move") {
+      await review.getByRole("button", { name: "Mark 1", exact: true }).click();
+      await review.getByRole("button", { name: /to “should”$/ }).hover();
+    } else await overlay.mouse.move(1, 1);
+    captureOverlayRegions.set(page, whole);
+    return;
+  }
+  await Promise.all([
+    overlay.waitForEvent("close"),
+    overlay.getByRole("button", { name: "Attach & next" }).click(),
+  ]);
+  const next = await open(start);
+  await expect(next.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+  await talk(next, 5_600);
+  await next.getByRole("button", { name: "Stop", exact: true }).click();
+  await Promise.all([
+    next.waitForEvent("close"),
+    next.getByRole("button", { name: "Attach", exact: true }).click(),
+  ]);
+  await expect(page.getByRole("button", { name: /^View .* enlarged$/ })).toHaveCount(4);
+  if (state !== "recording-draft") {
+    const images = page.getByRole("button", { name: /^View .* enlarged$/ });
+    await images.nth(state === "recording-sent-image" ? 0 : 1).click();
+    captureOverlayRegions.set(page, page.getByRole("dialog").locator("img").first());
+    return;
+  }
+  await page.mouse.move(1, 1);
+  captureOverlayRegions.set(page, page.locator(".workbench-composer"));
+}
+
 const screenCaptureOverlayScenario: VisualCaptureScenario = {
   name: "screen-capture-overlay",
   description:
@@ -1415,6 +1513,12 @@ const screenCaptureOverlayScenario: VisualCaptureScenario = {
     "annotation-details",
     "color-picker",
     "capture-preview",
+    "recording",
+    "recording-review",
+    "recording-move",
+    "recording-draft",
+    "recording-sent-image",
+    "recording-sent-close-ups",
   ],
   environment: (paths) => ({
     CAKE_SMOKE_DICTATION_HELPER: join(paths.userData, "capture-dictation"),
@@ -1496,6 +1600,7 @@ const screenCaptureOverlayScenario: VisualCaptureScenario = {
       },
       dimensions,
     );
+    if (state.startsWith("recording")) return recordScreenCapture(page, state, application);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("button", { name: /Voice & Dictation/ }).click();
     await page.getByRole("switch", { name: "Dictation mode" }).click();

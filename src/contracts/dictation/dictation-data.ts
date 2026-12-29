@@ -112,6 +112,20 @@ export const DictationAudio = Schema.Struct({
 );
 export interface DictationAudio extends Schema.Schema.Type<typeof DictationAudio> {}
 
+/** One recognized word and when it was spoken, counted from the utterance's first sample. */
+export const SpokenWord = Schema.Struct({
+  text: Schema.String,
+  startMs: Schema.Number,
+  endMs: Schema.Number,
+});
+export interface SpokenWord extends Schema.Schema.Type<typeof SpokenWord> {}
+/** `words` is missing when the engine could not time them; `text` is always complete. */
+export const TimedTranscript = Schema.Struct({
+  text: Schema.String,
+  words: Schema.optionalKey(Schema.Array(SpokenWord)),
+});
+export interface TimedTranscript extends Schema.Schema.Type<typeof TimedTranscript> {}
+
 /** One detector frame (at most 256 ms), scoped to a microphone capture generation.
  * Dictation and voice mode supply the same capture-local probability thresholds. */
 export const SpeechDetectionAudio = Schema.Struct({

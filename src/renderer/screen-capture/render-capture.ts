@@ -81,7 +81,7 @@ export function paintCapture(
     ...numberedCaptureDrawings(drawings, region),
     ...(pending ? [{ drawing: pending, number: undefined }] : []),
   ];
-  for (const { drawing, number } of marks) {
+  for (const { drawing } of marks) {
     context.beginPath();
     if (drawing.kind === "freehand") {
       context.moveTo(drawing.points[0]!.x, drawing.points[0]!.y);
@@ -101,7 +101,13 @@ export function paintCapture(
       );
     }
     strokeAnnotation(context, color, unit);
-    if (number === undefined) continue;
+  }
+  const numbered = new Set<number>();
+  // Numbers go on top of every stroke.
+  for (const { drawing, number } of marks) {
+    // Strokes of one mark share its number, shown once.
+    if (number === undefined || numbered.has(number)) continue;
+    numbered.add(number);
     const { x, y, radius } = captureMarker(
       captureDrawingAnchor(drawing),
       image.naturalWidth,
@@ -117,6 +123,30 @@ export function paintCapture(
     context.textAlign = "center";
     context.textBaseline = "middle";
     context.fillText(String(number), x, y, radius * 1.6);
+  }
+}
+
+/** Marks the badge of the selected mark, so that it is found among others. */
+export function paintSelectedMark(
+  context: CanvasRenderingContext2D,
+  drawings: readonly CaptureDrawing[],
+  number: number,
+  width: number,
+  height: number,
+) {
+  const drawing = drawings.find((candidate) => candidate.number === number);
+  if (!drawing) return;
+  const { x, y, radius } = captureMarker(captureDrawingAnchor(drawing), width, height);
+  const unit = Math.max(1, Math.max(width, height) / 1800);
+  for (const [ink, line] of [
+    ["#000000", 8],
+    ["#ffffff", 4],
+  ] as const) {
+    context.beginPath();
+    context.arc(x, y, radius + 8 * unit, 0, Math.PI * 2);
+    context.strokeStyle = ink;
+    context.lineWidth = line * unit;
+    context.stroke();
   }
 }
 
@@ -164,4 +194,62 @@ export async function renderCaptureImage(
     output.height,
   );
   return output.toDataURL("image/png");
+}
+
+const SHEET_COLUMNS = 2;
+const SHEET_CLOSE_UPS = 6;
+/** Two columns stay under the size to which models reduce an image. */
+const CELL = { width: 760, height: 480, caption: 32, gap: 16 };
+
+/** Enlarged parts of the screenshot, up to six on a sheet, each under the number of its mark. */
+export async function renderCaptureCloseUps(
+  data: string,
+  drawings: readonly CaptureDrawing[],
+  closeUps: readonly { readonly number: number; readonly rect: CaptureRect }[],
+  color: CaptureAnnotationColor,
+): Promise<{ marks: number[]; image: string }[]> {
+  const image = await loadCaptureImage(data);
+  const source = document.createElement("canvas");
+  source.width = image.naturalWidth;
+  source.height = image.naturalHeight;
+  const painter = source.getContext("2d");
+  if (!painter) throw new Error("Canvas rendering is unavailable");
+  const sheets: { marks: number[]; image: string }[] = [];
+  for (let from = 0; from < closeUps.length; from += SHEET_CLOSE_UPS) {
+    const tiles = closeUps.slice(from, from + SHEET_CLOSE_UPS);
+    const columns = Math.min(SHEET_COLUMNS, tiles.length);
+    const rows = Math.ceil(tiles.length / columns);
+    const sheet = document.createElement("canvas");
+    sheet.width = columns * CELL.width + (columns + 1) * CELL.gap;
+    sheet.height = rows * (CELL.height + CELL.caption) + (rows + 1) * CELL.gap;
+    const context = sheet.getContext("2d");
+    if (!context) throw new Error("Canvas rendering is unavailable");
+    context.fillStyle = "#e5e5e7";
+    context.fillRect(0, 0, sheet.width, sheet.height);
+    context.imageSmoothingQuality = "high";
+    context.font = "600 22px system-ui";
+    context.textBaseline = "middle";
+    tiles.forEach(({ number, rect }, index) => {
+      const x = CELL.gap + (index % columns) * (CELL.width + CELL.gap);
+      const y = CELL.gap + Math.floor(index / columns) * (CELL.height + CELL.caption + CELL.gap);
+      // Painted for this part only, so that every number in it stays inside its edges.
+      paintCapture(painter, image, drawings, color, rect);
+      const scale = Math.min(CELL.width / rect.width, CELL.height / rect.height, 2);
+      context.fillStyle = "#1d1d1f";
+      context.fillText(`Mark ${number}`, x, y + CELL.caption / 2);
+      context.drawImage(
+        source,
+        rect.x,
+        rect.y,
+        rect.width,
+        rect.height,
+        x,
+        y + CELL.caption,
+        rect.width * scale,
+        rect.height * scale,
+      );
+    });
+    sheets.push({ marks: tiles.map(({ number }) => number), image: sheet.toDataURL("image/png") });
+  }
+  return sheets;
 }

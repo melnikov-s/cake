@@ -13,6 +13,7 @@ import type {
   VoiceEnrollment,
   VoiceEdit,
   SpeechDetectionAudio,
+  TimedTranscript,
 } from "../../contracts/dictation/dictation-data";
 
 /** What another speech process needs to recognize speech like Dictation does. */
@@ -65,6 +66,11 @@ export class Dictation extends Context.Service<
       audio: DictationAudio,
       document?: AbortSignal,
     ) => Effect.Effect<string, DictationError>;
+    /** The same recognition, with the moment each word was spoken. */
+    readonly transcribeWords: (
+      audio: DictationAudio,
+      document?: AbortSignal,
+    ) => Effect.Effect<TimedTranscript, DictationError>;
     readonly detectSpeech: (audio: SpeechDetectionAudio) => Effect.Effect<boolean, DictationError>;
   }
 >()("cake/services/dictation/Dictation") {}

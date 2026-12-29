@@ -28,6 +28,7 @@ import {
   DICTATION_PREPARATION_TIMEOUT_MS,
   DICTATION_SPEAKER_PREPARATION_TIMEOUT_MS,
   DictationError,
+  TimedTranscript,
   type DictationAudio,
   type SpeechDetectionAudio,
 } from "../../contracts/dictation/dictation-data";
@@ -69,7 +70,10 @@ const WorkerReply = Schema.Union([
     reused: Schema.Boolean,
     protocolVersion: Schema.Literal(6),
   }),
-  Schema.Struct({ text: Schema.String, speakerPassedSpeech: Schema.optionalKey(Schema.Boolean) }),
+  Schema.Struct({
+    ...TimedTranscript.fields,
+    speakerPassedSpeech: Schema.optionalKey(Schema.Boolean),
+  }),
   Schema.Struct({ speech: Schema.Boolean }),
   Schema.Struct({ roundEnded: Schema.Literal(true) }),
   Schema.Struct({ error: Schema.String }),
@@ -366,12 +370,16 @@ export class ParakeetWorker {
       throw new Error("Invalid native speaker preparation response");
     return { reused: reply.reused };
   }
-  async transcribe(audio: DictationAudio, vocabulary: readonly VocabularyEntry[] = []) {
+  async transcribe(
+    audio: DictationAudio,
+    vocabulary: readonly VocabularyEntry[] = [],
+    wordTimes = false,
+  ) {
     if (this.failure) throw this.failure;
     const { utteranceId, pcm, final, speakerRoundId, settings } = audio;
     const response = this.response(30_000);
     this.process.stdin.write(
-      `${JSON.stringify({ operation: "transcribe", utteranceId, pcm, final, speakerRoundId, settings, vocabulary })}\n`,
+      `${JSON.stringify({ operation: "transcribe", utteranceId, pcm, final, speakerRoundId, settings, vocabulary, ...(wordTimes && { wordTimes }) })}\n`,
     );
     const reply = await response;
     if (!("text" in reply)) throw new Error("Invalid native transcription response");

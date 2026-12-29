@@ -291,6 +291,55 @@ export const makeDictationLive = (
         return publicVoices({ voices, selection });
       }, Effect.uninterruptible);
 
+      const recognize = Effect.fn("Dictation.recognize")(function* (
+        audio: DictationAudio,
+        document: AbortSignal | undefined,
+        wordTimes: boolean,
+      ) {
+        return yield* guarded(
+          Effect.gen(function* () {
+            const id = audio.speakerRoundId;
+            if (id && document?.aborted) return { text: "" };
+            if (
+              id
+                ? !audio.voiceIds || !matchesSelection(audio.voiceIds)
+                : audio.voiceIds !== undefined
+            )
+              return yield* selectionError();
+            const active = worker;
+            if (!active)
+              return yield* new DictationError({
+                code: "engine-not-ready",
+                message: "The speech model is not ready. Enable dictation again to retry.",
+              });
+            if (round?.id !== id) {
+              if (round?.passedSpeech === false) yield* reportSpeakerResult(round.id, false);
+              clearRound();
+              if (id) {
+                // Normal stops reset only this round and keep the worker warm. A lost
+                // renderer cannot send that command; terminate its worker immediately.
+                const abandon = () => stop();
+                document?.addEventListener("abort", abandon, { once: true });
+                round = { id, detach: () => document?.removeEventListener("abort", abandon) };
+              }
+            }
+            const activeRound = round;
+            const installed = (yield* SubscriptionRef.get(state)).vocabularyInstalled;
+            const result = yield* native((signal) => {
+              const cancel = () => active.close();
+              signal.addEventListener("abort", cancel, { once: true });
+              return active
+                .transcribe(audio, installed && vocabulary ? vocabulary.entries : [], wordTimes)
+                .finally(() => signal.removeEventListener("abort", cancel));
+            });
+            if (activeRound && round === activeRound && activeRound.passedSpeech !== true) {
+              activeRound.passedSpeech = result.speakerPassedSpeech;
+              if (result.speakerPassedSpeech) yield* reportSpeakerResult(activeRound.id, true);
+            }
+            return result;
+          }),
+        );
+      });
       return Dictation.of({
         listVocabulary: Effect.fn("Dictation.listVocabulary")(function* (input) {
           if (!vocabulary)
@@ -578,54 +627,13 @@ export const makeDictationLive = (
             }),
           );
         }),
-        transcribe: Effect.fn("Dictation.transcribe")(function* (
-          audio: DictationAudio,
-          document?: AbortSignal,
-        ) {
-          return yield* guarded(
-            Effect.gen(function* () {
-              const id = audio.speakerRoundId;
-              if (id && document?.aborted) return "";
-              if (
-                id
-                  ? !audio.voiceIds || !matchesSelection(audio.voiceIds)
-                  : audio.voiceIds !== undefined
-              )
-                return yield* selectionError();
-              const active = worker;
-              if (!active)
-                return yield* new DictationError({
-                  code: "engine-not-ready",
-                  message: "The speech model is not ready. Enable dictation again to retry.",
-                });
-              if (round?.id !== id) {
-                if (round?.passedSpeech === false) yield* reportSpeakerResult(round.id, false);
-                clearRound();
-                if (id) {
-                  // Normal stops reset only this round and keep the worker warm. A lost
-                  // renderer cannot send that command; terminate its worker immediately.
-                  const abandon = () => stop();
-                  document?.addEventListener("abort", abandon, { once: true });
-                  round = { id, detach: () => document?.removeEventListener("abort", abandon) };
-                }
-              }
-              const activeRound = round;
-              const installed = (yield* SubscriptionRef.get(state)).vocabularyInstalled;
-              const result = yield* native((signal) => {
-                const cancel = () => active.close();
-                signal.addEventListener("abort", cancel, { once: true });
-                return active
-                  .transcribe(audio, installed && vocabulary ? vocabulary.entries : [])
-                  .finally(() => signal.removeEventListener("abort", cancel));
-              });
-              if (activeRound && round === activeRound && activeRound.passedSpeech !== true) {
-                activeRound.passedSpeech = result.speakerPassedSpeech;
-                if (result.speakerPassedSpeech) yield* reportSpeakerResult(activeRound.id, true);
-              }
-              return result.text;
-            }),
-          );
-        }),
+        transcribe: (audio, document) =>
+          Effect.map(recognize(audio, document, false), ({ text }) => text),
+        transcribeWords: (audio, document) =>
+          Effect.map(recognize(audio, document, true), ({ text, words }) => ({
+            text,
+            ...(words && { words }),
+          })),
       });
     }),
   );

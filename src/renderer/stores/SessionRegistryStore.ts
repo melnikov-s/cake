@@ -16,6 +16,7 @@ import type { ArtifactCatalog } from "../models/ArtifactCatalog";
 import type { DiscussionCatalog } from "../models/DiscussionCatalog";
 import type { SubagentCatalog } from "../models/SubagentCatalog";
 import type { ScheduledMessageCatalog } from "../models/ScheduledMessageCatalog";
+import type { ComposerDraftStore } from "./ComposerDraftStore";
 import { ProjectPendingSessionsStore } from "./ProjectPendingSessionsStore";
 import { ProjectSessionStore, type SessionTarget } from "./ProjectSessionStore";
 import type { ReviewsStore } from "./ReviewsStore";
@@ -43,6 +44,21 @@ export interface SessionRegistryStoreProps {
   modelPresets?(): readonly ModelPreset[];
   openModelPresetSettings?(): void;
   retirement: WorktreeStoreProps["retirement"];
+}
+
+/** The saved draft of a session whose Store is not mounted. Its shape is the draft Store's own. */
+function parkedDraft(session: StoreChildSnapshot) {
+  let store: StoreChildSnapshot | null | undefined = session;
+  for (const name of ["conversationSessionStore", "composerStore", "draftStore"]) {
+    const child: NonNullable<StoreChildSnapshot["children"]>[string] | undefined =
+      store?.children?.[name];
+    store = Array.isArray(child) ? undefined : child;
+  }
+  // SAFETY: ComposerDraftStore wrote these two fields; restoring the session reads them the same way.
+  const draft = store?.state as
+    | Partial<Pick<ComposerDraftStore, "text" | "attachments">>
+    | undefined;
+  return draft && { text: draft.text ?? "", attachments: draft.attachments ?? [] };
 }
 
 /** Owns restored Project Session identities and the keyed Stores opened in this window. */
@@ -255,6 +271,14 @@ export class SessionRegistryStore extends Store<SessionRegistryStoreProps> {
       this.pendingSessions.remove(sessionId);
       this.observationRetention.remove(sessionId);
     });
+  }
+
+  /** The draft of a session, also of one that this window has not opened yet. */
+  peekDraft(sessionId: string): Pick<ComposerDraftStore, "text" | "attachments"> | undefined {
+    const mounted = this.peekSession(sessionId)?.conversationSessionStore.composerStore.draftStore;
+    if (mounted) return mounted;
+    const parked = this.parkedSessions?.find((saved) => saved.key === sessionId);
+    return parked && parkedDraft(parked);
   }
 
   private removeParkedSession(sessionId: string) {

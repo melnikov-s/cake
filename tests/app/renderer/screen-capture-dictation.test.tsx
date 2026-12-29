@@ -81,6 +81,7 @@ function captureDictation(
         microphone: { open, devices: async () => [] },
       },
       renderImage: async () => "data:image/png;base64,export",
+      renderCloseUps: async () => [],
       copy: async () => {},
     }),
   );

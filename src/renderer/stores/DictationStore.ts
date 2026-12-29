@@ -825,6 +825,21 @@ export class DictationStore extends Store<{
       signal.removeEventListener("abort", abort);
     }
   }
+  /** Everything a recording outside a text field needs before it can be recognized: the model and
+   * the allowed voices. The user asked for it, so neither dictation being off nor mute matters. */
+  async prepareRecognition(signal: AbortSignal) {
+    if (!(await this.voices.ensureLoaded()))
+      throw new Error("Could not restore allowed voices. Retry in Voice & Dictation settings.");
+    const voiceIds = this.props.preferences.values.dictationVoiceIds;
+    if (voiceIds?.length === 0)
+      throw new Error("Select or record a voice in Voice & Dictation settings before recording.");
+    await this.loadModel();
+    if (voiceIds) await this.prepareSpeaker(voiceIds, signal);
+    return {
+      settings: speechRecognitionSettings(this.props.preferences.values),
+      ...(voiceIds && { voiceIds, speakerRoundId: crypto.randomUUID() }),
+    };
+  }
   private async start(target: DictationTarget, reason: StartReason, recovering = false) {
     if (this.target !== target || !this.enabled || this.muted || this.busy || this.signal.aborted)
       return;

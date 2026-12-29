@@ -1,24 +1,10 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { createStore, mount, applySnapshot } from "r-state-tree";
-import { StoreProvider } from "r-state-tree/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { applySnapshot } from "r-state-tree";
+import { describe, expect, it, vi } from "vitest";
 import { Schema } from "effect";
-import {
-  CapturePreferences,
-  type CaptureCompletion,
-  type CaptureResult,
-} from "../../../src/contracts/desktop/screen-capture-data";
-import {
-  TurnId,
-  type ConversationSnapshot,
-} from "../../../src/contracts/conversations/conversation-data";
+import { CapturePreferences } from "../../../src/contracts/desktop/screen-capture-data";
 import type { Client } from "../../../src/renderer/client/Client";
-import { ScreenCaptureOverlay } from "../../../src/renderer/components/screen-capture-overlay";
-import { ScreenCaptureOverlayStore } from "../../../src/renderer/stores/ScreenCaptureOverlayStore";
-import { createTestClient } from "./test-client";
-import { App } from "../../../src/renderer/components/app";
 import {
   applyConversationUpdate,
   applyDiscussionSessionUpdate,
@@ -33,281 +19,23 @@ import { CakeChatSummary } from "../../../src/renderer/models/CakeChatSummary";
 import { applyAutomationCatalogUpdate } from "../../../src/renderer/reducers/AutomationReducer";
 import { automationSession, automationSummary } from "./fixtures/automation-fixtures";
 import { formatHotkey } from "../../../src/renderer/lib/hotkeys";
-import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
-import { createRendererStoreFixture } from "./renderer-store-fixture";
+import { sessionSummary } from "./fixtures/catalog-fixtures";
+import {
+  emptyConversation,
+  installCaptureDom,
+  png,
+  projectChatId,
+  renderCapture,
+  type CaptureFixtureCompletion,
+} from "./screen-capture-workflow-fixture";
 
-function emptyConversation(sessionId: string): ConversationSnapshot {
-  return {
-    sessionId,
-    sessionFile: `/sessions/${sessionId}.jsonl`,
-    parts: [],
-    models: [],
-    thinkingLevel: "off",
-    availableThinkingLevels: ["off"],
-    streaming: false,
-    diagnostics: [],
-    commands: [],
-    compatibility: { resources: [], diagnostics: [] },
-    extensionUi: { statuses: [] },
-    tree: [],
-  };
-}
-type CaptureFixtureCompletion = CaptureCompletion & { capture?: CaptureResult };
+const dom = installCaptureDom();
 
-function renderCapture(
-  startOverride?: (routing: CapturePreferences) => Promise<CaptureFixtureCompletion>,
-  staged = false,
-) {
-  let overlay: { unmount(): void } | undefined;
-  let overlayStore: ScreenCaptureOverlayStore | undefined;
-  const startScreenCapture = vi.fn<Client["electron"]["startScreenCapture"]>(
-    startOverride
-      ? async (routing) => {
-          const { capture, ...completion } = await startOverride(routing);
-          if (capture) await attach(capture);
-          return completion;
-        }
-      : async (routing) => {
-          const client = createTestClient({});
-          const completion = new Promise<CaptureCompletion>((resolve) => {
-            overlayStore = mount(
-              createStore(ScreenCaptureOverlayStore, {
-                client: {
-                  screenCaptureState: async () => ({
-                    routing,
-                    image: "data:image/png;base64,fixture",
-                    automaticTopInset: 0,
-                    width: 1200,
-                    height: 800,
-                    maxDimension: 1024,
-                  }),
-                  finishScreenCapture: async (capture, annotationColor, options) => {
-                    if (capture) {
-                      const { image: _image, ...result } = capture;
-                      await attach({ data: png, ...result });
-                    }
-                    resolve({
-                      annotationColor,
-                      ...(options?.autoOpenNote !== undefined
-                        ? { autoOpenNote: options.autoOpenNote }
-                        : {}),
-                      ...(options?.endBatch ? { endBatch: true } : {}),
-                    });
-                  },
-                },
-                speech: {
-                  client: client.dictation,
-                  postProcess: client.workspaces.postProcessDictation,
-                  microphone: {
-                    open: async () => {
-                      throw new Error("No microphone");
-                    },
-                    devices: async () => [],
-                  },
-                },
-                renderImage: async () => "data:image/png;base64,fixture",
-                copy: async () => {},
-              }),
-            );
-          });
-          overlay = render(<ScreenCaptureOverlay store={overlayStore!} />);
-          await overlayStore!.initialize();
-          try {
-            return await completion;
-          } finally {
-            overlay.unmount();
-            overlay = undefined;
-            overlayStore![Symbol.dispose]();
-            overlayStore = undefined;
-          }
-        },
-  );
-  const respondScreenCaptureAttachment = vi.fn<
-    Client["electron"]["respondScreenCaptureAttachment"]
-  >(async () => {});
-  async function attach(result: CaptureResult) {
-    // Native finish awaits the composer's response before closing or surfacing a rejection.
-    const requestId = crypto.randomUUID();
-    await fixture.root.screenCaptureStore.attach({ requestId, result });
-    const response = respondScreenCaptureAttachment.mock.lastCall?.[0];
-    if (response?.requestId === requestId && response.error !== undefined)
-      throw new Error(response.error);
-  }
-  const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () => TurnId.make("capture-turn"));
-  const configureScreenCapture = vi.fn<Client["electron"]["configureScreenCapture"]>(
-    async () => {},
-  );
-  const openSession = vi.fn<Client["projectSessions"]["open"]>(
-    async ({ sessionId, workingDirectory }) => {
-      applyConversationUpdate(fixture.models.projectConversation(sessionId, workingDirectory!), {
-        _tag: "Snapshot",
-        revision: 1,
-        snapshot: emptyConversation(sessionId),
-      });
-    },
-  );
-  const menu = vi.fn<Client["electron"]["showSessionContextMenu"]>(async () => undefined);
-  const projectMenu = vi.fn<Client["electron"]["showProjectContextMenu"]>(async () => undefined);
-  const fixture = createRendererStoreFixture({
-    projects: [
-      projectRecord({ path: "/project", name: "Project" }),
-      projectRecord({ path: "/other", name: "Other Project" }),
-    ],
-    sessions: [
-      ...(!staged
-        ? [sessionSummary({ sessionId: "alpha", title: "Session A", projectPath: "/project" })]
-        : []),
-      sessionSummary({ sessionId: "beta", title: "Session B", projectPath: "/project" }),
-      sessionSummary({
-        sessionId: "gamma",
-        title: "Session C",
-        projectPath: "/other",
-        workingDirectory: "/other",
-      }),
-    ],
-    client: {
-      electron: {
-        startScreenCapture,
-        respondScreenCaptureAttachment,
-        configureScreenCapture,
-        showSessionContextMenu: menu,
-        showProjectContextMenu: projectMenu,
-      },
-      cakeChats: {
-        open: async ({ sessionId }) => {
-          applyConversationUpdate(fixture.models.cakeChatConversation(sessionId), {
-            _tag: "Snapshot",
-            revision: 1,
-            snapshot: emptyConversation(sessionId),
-          });
-        },
-      },
-      sessionChats: { prompt },
-      projectSessions: { open: openSession },
-      workspaces: { loadStagedSlashCommands: async () => [] },
-    },
-  });
-  applySnapshot(fixture.models.cakeChatCatalog, {
-    loaded: true,
-    sessions: [
-      {
-        sessionId: projectChatId,
-        title: "Project Chat",
-        projectPath: "/project",
-        createdAt: "2026-01-01T00:00:00Z",
-        modifiedAt: "2026-01-01T00:00:00Z",
-        messageCount: 0,
-        resolved: false,
-        unread: false,
-      },
-    ],
-  });
-  fixture.root.cakeChatCollectionStore.registry.load(projectChatId);
-  applyConversationUpdate(fixture.models.cakeChatConversation(projectChatId), {
-    _tag: "Snapshot",
-    revision: 1,
-    snapshot: emptyConversation(projectChatId),
-  });
-  const capture = fixture.root.screenCaptureStore;
-  for (const id of ["alpha", "beta"]) {
-    if (staged && id === "alpha") {
-      fixture.root.sessionRegistry.pendingSessions.prepareStaged("/project", id);
-      continue;
-    }
-    fixture.root.sessionRegistry.load(id, "/project");
-    applyConversationUpdate(fixture.models.projectConversation(id, "/project"), {
-      _tag: "Snapshot",
-      revision: 1,
-      snapshot: emptyConversation(id),
-    });
-  }
-  const select = (id: string) => {
-    fixture.root.navigationStore.selectProjectSession(id);
-    fixture.root.projectWorkbenchStore.showLoadedSession(id);
-    fixture.root.sessionLayoutStore.ensureSession(id);
-  };
-  select("alpha");
-  fixture.root.sessionRegistry
-    .findSession("alpha")!
-    .conversationSessionStore.composerStore.draftStore.setText("Existing draft");
-  fixture.root.appShellStore.recordConversationInteraction({
-    kind: "project-session",
-    sessionId: "alpha",
-  });
-  fixture.root.appShellStore.showSettings();
-  fixture.root.settingsStore.selectPage("screen-capture");
-  const view = render(
-    <StoreProvider store={fixture.root}>
-      <App />
-    </StoreProvider>,
-  );
-  return {
-    root: fixture.root,
-    models: fixture.models,
-    get overlayStore() {
-      return overlayStore!;
-    },
-    capture,
-    startScreenCapture,
-    configureScreenCapture,
-    prompt,
-    menu,
-    projectMenu,
-    openSession,
-    select,
-    user: userEvent.setup(),
-    [Symbol.dispose]() {
-      overlay?.unmount();
-      overlayStore?.[Symbol.dispose]();
-      view.unmount();
-      fixture[Symbol.dispose]();
-    },
-  };
-}
 function expectExistingDraft() {
   const input = screen.getByRole("combobox", { name: "Message" });
   if (!(input instanceof HTMLTextAreaElement)) throw new Error("Expected chat composer");
   expect(input.value).toBe("Existing draft");
 }
-let captureChatWidth = 1200;
-beforeEach(() => {
-  captureChatWidth = 1200;
-  const measure = HTMLElement.prototype.getBoundingClientRect;
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
-    function (this: HTMLElement) {
-      const rect = measure.call(this);
-      return this.getAttribute("data-slot") === "side-chat-layout"
-        ? { ...rect, width: captureChatWidth }
-        : rect;
-    },
-  );
-  vi.stubGlobal("PointerEvent", MouseEvent);
-  Object.defineProperty(SVGElement.prototype, "getBBox", {
-    configurable: true,
-    value: () => ({ x: 0, y: 0, width: 24, height: 24 }),
-  });
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    media: query,
-    matches: query.includes("prefers-reduced-motion"),
-    onchange: null,
-    addListener() {},
-    removeListener() {},
-    addEventListener() {},
-    removeEventListener() {},
-    dispatchEvent: () => true,
-  }));
-});
-afterEach(() => {
-  cleanup();
-  Reflect.deleteProperty(SVGElement.prototype, "getBBox");
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
-
-const projectChatId = `project-chat:${"a".repeat(64)}`;
-const png =
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
-
 const navigator = () => screen.getByRole("complementary", { name: "Workspace" });
 async function showSessions(fixture: ReturnType<typeof renderCapture>) {
   await fixture.user.click(
@@ -390,7 +118,7 @@ describe("Screen capture attachment destinations", () => {
   )(
     "reveals the $kind composer in $mode at $width px without dismissing a visible human Side Chat",
     async ({ kind, mode, width }) => {
-      captureChatWidth = width;
+      dom.chatWidth = width;
       const destination = { kind, sessionId: kind === "cake-chat" ? projectChatId : "alpha" };
       using fixture = renderCapture(async () => ({
         annotationColor: "pink",
@@ -1099,7 +827,13 @@ describe("Screen capture attachment destinations", () => {
       expect(random).toHaveBeenCalledTimes(4);
       expect(draft.attachments).toEqual([
         ...existing,
-        { kind: "image", name: "000.png", mimeType: "image/png", data: png },
+        {
+          kind: "image",
+          name: "000.png",
+          mimeType: "image/png",
+          data: png,
+          capture: { screenshot: "000.png", lastMark: 0 },
+        },
       ]);
       expect(draft.text).toBe("Existing draft\n\n000.png\n1. New capture");
       expect(fixture.root.appShellStore.activeConversation).toEqual(destination);
@@ -1122,7 +856,13 @@ describe("Screen capture attachment destinations", () => {
         fixture.root.sessionRegistry.findSession("alpha")!.conversationSessionStore.composerStore
           .draftStore;
       expect(draft.attachments).toEqual([
-        { kind: "image", name, mimeType: "image/png", data: png },
+        {
+          kind: "image",
+          name,
+          mimeType: "image/png",
+          data: png,
+          capture: { screenshot: name, lastMark: 0 },
+        },
       ]);
       expect(draft.text).toBe("Existing draft");
     },

@@ -10,6 +10,7 @@ import {
   VoiceEnrollment,
   DictationState,
   DictationTrace,
+  type SpokenWord,
 } from "../../../src/contracts/dictation/dictation-data";
 import { RendererDocumentLifetime } from "../../../src/ipc/protocol/RendererConnectionMiddleware";
 import { dictationHandlers } from "../../../src/ipc/server/DictationHandlers";
@@ -26,9 +27,13 @@ const native = vi.hoisted(() => ({
   prepareVocabulary: vi.fn(async () => {}),
   enroll: vi.fn(async (): Promise<number[]> => Array(256).fill(0.75)),
   prepareSpeaker: vi.fn(async () => ({ reused: false })),
-  transcribe: vi.fn(async (): Promise<{ text: string; speakerPassedSpeech?: boolean }> => ({
-    text: "hello",
-  })),
+  transcribe: vi.fn(
+    async (): Promise<{
+      text: string;
+      words?: SpokenWord[];
+      speakerPassedSpeech?: boolean;
+    }> => ({ text: "hello" }),
+  ),
   endRound: vi.fn(async () => undefined),
   detectSpeech: vi.fn(async () => true),
   constructed: vi.fn(),
@@ -447,7 +452,7 @@ it.effect(
       yield* service.prepare();
       const audio = { utteranceId: "raw", pcm: "", final: true };
       yield* service.transcribe(audio);
-      expect(native.transcribe).toHaveBeenLastCalledWith(audio, []);
+      expect(native.transcribe).toHaveBeenLastCalledWith(audio, [], false);
       expect(native.install).not.toHaveBeenCalled();
       expect(native.prepareVocabulary).not.toHaveBeenCalled();
       yield* service.installVocabulary();
@@ -460,7 +465,7 @@ it.effect(
       expect(native.prepareVocabulary).toHaveBeenCalledTimes(1);
       expect(native.availableChecks).toHaveBeenCalledTimes(checks);
       yield* service.transcribe(audio);
-      expect(native.transcribe).toHaveBeenLastCalledWith(audio, native.vocabulary.entries);
+      expect(native.transcribe).toHaveBeenLastCalledWith(audio, native.vocabulary.entries, false);
       const saved = yield* service.listVocabulary({});
       yield* service.changeVocabulary({
         action: "remove",
@@ -468,7 +473,7 @@ it.effect(
         id: saved.entries[0]!.id,
       });
       yield* service.transcribe(audio);
-      expect(native.transcribe).toHaveBeenLastCalledWith(audio, []);
+      expect(native.transcribe).toHaveBeenLastCalledWith(audio, [], false);
       yield* service.remove();
       expect(native.remove).not.toHaveBeenCalledWith("/fixture/vocabulary.json", expect.anything());
       expect(yield* service.listVocabulary({})).toMatchObject({ revision: 2, entries: [] });
@@ -544,7 +549,13 @@ it.effect("concurrent prepare calls acquire one bundled worker and wait for warm
       },
     };
     expect(yield* service.transcribe(configuredAudio)).toBe("hello");
-    expect(native.transcribe).toHaveBeenLastCalledWith(configuredAudio, []);
+    expect(native.transcribe).toHaveBeenLastCalledWith(configuredAudio, [], false);
+    const words = [{ text: "hello", startMs: 40, endMs: 380 }];
+    native.transcribe.mockResolvedValueOnce({ text: "hello", words, speakerPassedSpeech: true });
+    expect(yield* service.transcribeWords(configuredAudio)).toEqual({ text: "hello", words });
+    expect(native.transcribe).toHaveBeenLastCalledWith(configuredAudio, [], true);
+    // An engine that can't time words still gives the text.
+    expect(yield* service.transcribeWords(configuredAudio)).toEqual({ text: "hello" });
     yield* service.release();
     expect(native.close).toHaveBeenCalledTimes(1);
     expect((yield* state(service)).status).toBe("installed");

@@ -521,6 +521,10 @@ is a refactoring signal, not precedent.
   follows `AppShellStore.lastInteractedConversation`, recorded at explicit sidebar and
   conversation-pane pointer/keyboard boundaries, not programmatic navigation or focus.
   Capture choices and completion navigation never update that interaction record.
+  Mark numbers continue across all screenshots of one unsent message. The first free number of
+  each destination is derived from its draft (`nextCaptureMark`: the marks in its images and in
+  the text about them) and never stored; drafts of sessions that are not open are read from
+  their parked snapshot. The overlay derives the shown numbers from the chosen destination.
 - **RecentNavigationStore** steps through the project rail's Recents with Shift+Up and
   Shift+Down wherever plain Up and Down select messages. A press moves only the rail
   highlight. The item opens after the arrow is released and presses pause, so items

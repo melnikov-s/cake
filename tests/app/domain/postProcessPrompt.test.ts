@@ -190,6 +190,19 @@ it.effect("keeps paths, file names and the numbers of attached notes", () =>
   }),
 );
 
+it.effect("keeps the marks of a screenshot between the same spoken words", () =>
+  Effect.gen(function* () {
+    const mark = "[1 at 0:03: closed loop, top right]";
+    const spoken = `k3f.png\n0:02 um these buttons ${mark} should should move down.`;
+    const clean = `k3f.png\n0:02 These buttons ${mark} should move down.`;
+    expect(yield* cleaned(spoken, clean)).toBe(clean);
+    expect(yield* cleaned(spoken, `k3f.png\n0:02 These buttons should move down ${mark}.`)).toBe(
+      spoken,
+    );
+    expect(yield* cleaned(spoken, clean.replace("0:02 ", ""))).toBe(spoken);
+  }),
+);
+
 it.effect("does not ask the model about commands, a word or two, or pasted documents", () =>
   Effect.gen(function* () {
     for (const text of ["/compact keep the plan", "!git status --short now", "Yes please"])

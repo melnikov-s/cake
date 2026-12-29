@@ -31,6 +31,8 @@ import type { SessionCatalogStore } from "./SessionCatalogStore";
 import type { SessionMetadataStore } from "./SessionMetadataStore";
 import type { SessionRegistryStore } from "./SessionRegistryStore";
 import type { SidebarStore } from "./SidebarStore";
+import { nextCaptureMark } from "./ComposerDraftStore";
+import { closeUpText } from "../screen-capture/capture-narration";
 import { ToastContext } from "./context/ToastContext";
 import { WorkspaceNavigatorContext } from "./context/WorkspaceNavigatorContext";
 
@@ -95,6 +97,27 @@ export class ScreenCaptureAttachmentStore extends Store<{
       ? this.props.shell.activeConversation
       : this.props.shell.lastInteractedConversation;
     return target && this.isAvailable(target) ? target : undefined;
+  }
+
+  /** The next free mark number of every draft that already holds marks. Drafts own the numbers. */
+  private get nextMarks() {
+    const drafts = [
+      ...this.props.registry.targets.map(
+        ({ sessionId }) => [sessionId, this.props.registry.peekDraft(sessionId)] as const,
+      ),
+      ...this.props
+        .cakeChat()
+        .registry.sessions.map(
+          ({ sessionId, conversationSessionStore }) =>
+            [sessionId, conversationSessionStore.composerStore.draftStore] as const,
+        ),
+    ];
+    return Object.fromEntries(
+      drafts.flatMap(([sessionId, draft]) => {
+        const next = draft ? nextCaptureMark(draft.text, draft.attachments) : 1;
+        return next > 1 ? [[sessionId, next] as const] : [];
+      }),
+    );
   }
 
   /** Shared destination presentation used by capture and quick Cake Chat. */
@@ -333,7 +356,11 @@ export class ScreenCaptureAttachmentStore extends Store<{
     this.busy = true;
     try {
       const destination = this.batch?.destination ?? defaultDestination;
-      const preferences: CapturePreferences = { ...choices, autoOpenNote: this.autoOpenNote };
+      const preferences: CapturePreferences = {
+        ...choices,
+        autoOpenNote: this.autoOpenNote,
+        nextMarks: this.nextMarks,
+      };
       if (destination) Object.assign(preferences, { defaultDestination: destination });
       if (this.batch) Object.assign(preferences, { batch: this.batch });
       const completion = await this.props.client.startScreenCapture(preferences, {
@@ -344,7 +371,7 @@ export class ScreenCaptureAttachmentStore extends Store<{
       this.autoOpenNote = completion.autoOpenNote ?? this.autoOpenNote;
       if (completion.endBatch) this.batch = undefined;
       const result = capture.accepted;
-      if (!result || result.advanceBy !== undefined) return;
+      if (!result || result.next) return;
       const target = result.destination;
       const draft = this.findDraft(target);
       if (!draft) return;
@@ -408,27 +435,45 @@ export class ScreenCaptureAttachmentStore extends Store<{
           .padStart(3, "0")}.png`;
       } while (occupiedNames.has(name));
       const artifact = active.artifact;
+      const capture = { screenshot: name, lastMark: result.lastMark ?? 0 };
+      // A full draft keeps the screenshot and drops the close-ups that no longer fit.
+      const closeUps = (result.closeUps ?? [])
+        .slice(0, 19 - draft.attachments.length)
+        .map(({ marks, data }, index) => ({
+          marks,
+          data,
+          name: name.replace(".png", `-close-up${index ? `-${index + 1}` : ""}.png`),
+        }));
+      // The images reach the model in this order and without their names.
       const context = [
         artifact ? `Snapshot of cake://artifact/${artifact.artifactId}@r${artifact.revision}` : "",
         result.annotationText,
+        closeUps.length
+          ? `Next ${closeUps.length === 1 ? "image" : "images"}: ${closeUps.map((sheet) => closeUpText(sheet.name, sheet.marks)).join("; ")}.`
+          : "",
       ]
         .filter(Boolean)
         .join("\n");
       batch(() => {
-        draft.appendAttachments([
-          { kind: "image", name, mimeType: "image/png", data: result.data },
-        ]);
+        draft.appendAttachments(
+          [{ name, data: result.data }, ...closeUps].map((image) => ({
+            kind: "image" as const,
+            name: image.name,
+            mimeType: "image/png",
+            data: image.data,
+            capture,
+          })),
+        );
         if (context)
           draft.setText([draft.text, `${name}\n${context}`].filter(Boolean).join("\n\n"));
         active.accepted = result;
-        this.batch =
-          result.advanceBy !== undefined
-            ? {
-                destination: target,
-                label: this.batch?.label ?? this.destinationLabel(target),
-                firstNumber: (this.batch?.firstNumber ?? 1) + result.advanceBy,
-              }
-            : undefined;
+        this.batch = result.next
+          ? {
+              destination: target,
+              label: this.batch?.label ?? this.destinationLabel(target),
+              recording: result.next === "recording",
+            }
+          : undefined;
       });
     } catch (failure) {
       error = failure instanceof Error ? failure.message : String(failure);

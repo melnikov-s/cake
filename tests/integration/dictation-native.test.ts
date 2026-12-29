@@ -10,6 +10,7 @@ import {
   RECORDED_BITS_PER_SECOND,
   RECORDED_SAMPLE_RATE,
 } from "../../src/contracts/dictation/recorded-dictation";
+import type { SpokenWord } from "../../src/contracts/dictation/dictation-data";
 import type { VocabularyEntry } from "../../src/contracts/dictation/vocabulary";
 import { describe, expect, test } from "vitest";
 import { ParakeetWorker, validateModel } from "../../src/services/dictation/local-parakeet";
@@ -479,6 +480,37 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64" || !mo
       },
       180_000,
     );
+
+    test("times words by the audio they were spoken in, also after a long silence", async () => {
+      await using f = await fixture();
+      await f.worker.ready;
+      const first = await syntheticSpeech(f.root, "first", "These buttons should move down here.");
+      const second = await syntheticSpeech(f.root, "second", "We do not need this one anymore.");
+      /** Milliseconds until a clip becomes audible. */
+      const onset = (pcm: Buffer) => {
+        for (let i = 0; i < pcm.length; i += 4)
+          if (Math.abs(pcm.readFloatLE(i)) > 0.02) return i / 64;
+        return 0;
+      };
+      const silence = (ms: number) => Buffer.alloc(ms * 64);
+      const pcm = Buffer.concat([silence(2_000), first, silence(9_000), second, silence(500)]);
+      let words: readonly SpokenWord[] = [];
+      for (let offset = 0; offset < pcm.length; offset += 51_200) {
+        const audio = {
+          utteranceId: "timed",
+          pcm: pcm.subarray(offset, offset + 51_200).toString("base64"),
+          final: offset + 51_200 >= pcm.length,
+        };
+        words = (await f.worker.transcribe(audio, [], true)).words ?? [];
+      }
+      const start = (text: RegExp) => words.find((word) => text.test(word.text))!.startMs;
+      expect(Math.abs(start(/^these/i) - (2_000 + onset(first)))).toBeLessThan(400);
+      expect(Math.abs(start(/^we/i) - (11_000 + first.length / 64 + onset(second)))).toBeLessThan(
+        400,
+      );
+      for (const [index, word] of words.entries())
+        expect(word.startMs).toBeGreaterThanOrEqual(words[index - 1]?.startMs ?? 0);
+    }, 180_000);
 
     test("warms offline, revises streaming words, finalizes and isolates new focus", async () => {
       await using f = await fixture();

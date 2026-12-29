@@ -41,6 +41,7 @@ async function renderOverlay(
         },
       },
       renderImage,
+      renderCloseUps: async () => [],
       copy,
     }),
   );
@@ -187,6 +188,7 @@ describe("Screen capture overlay", () => {
               start: { x: 400, y: 500 },
               end: { x: 100, y: 200 },
               label: "First line\nSecond line",
+              number: 1,
             }
           : {
               kind: "freehand",
@@ -196,6 +198,7 @@ describe("Screen capture overlay", () => {
                 { x: 400, y: 500 },
               ],
               label: "First line\nSecond line",
+              number: 1,
             },
       ]);
       expect(fixture.finishScreenCapture).toHaveBeenCalledWith(
@@ -203,6 +206,7 @@ describe("Screen capture overlay", () => {
           destination: captureRouting.defaultDestination,
           image: "data:image/png;base64,drawing",
           annotationText: "1. First line\n   Second line",
+          lastMark: 1,
         },
         "yellow",
         expect.anything(),
@@ -399,7 +403,7 @@ describe("Screen capture overlay", () => {
     await waitFor(() => expect(fixture.finishScreenCapture).toHaveBeenCalledOnce());
     expect(renderImage).toHaveBeenCalledWith(
       snapshot.image,
-      fixture.store.drawings.slice(),
+      fixture.store.drawings.map((drawing, index) => ({ ...drawing, number: index + 1 })),
       { x: 100, y: 74, width: 700, height: 426 },
       1024,
       "yellow",

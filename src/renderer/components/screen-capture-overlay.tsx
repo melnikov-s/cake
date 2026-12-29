@@ -1,15 +1,67 @@
-import { useCallback, useEffect, useLayoutEffect } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { StoreProvider, observer } from "r-state-tree/react";
 import type { ScreenCaptureOverlayStore } from "../stores/ScreenCaptureOverlayStore";
 import { CaptureCanvas } from "./ui/capture-canvas";
+import { CaptureStage } from "./ui/capture-stage";
 import { CaptureBounds } from "./ui/capture-bounds";
 import { CaptureDestinationPicker } from "./capture-destination-picker";
 import { CaptureToolbar } from "./ui/capture-toolbar";
+import { CaptureReview } from "./capture-review";
+import { VoiceMeter } from "./ui/voice-meter";
+import { captureTime } from "../../contracts/desktop/capture-text";
 import { AnnotationDraftPopover } from "./annotation-draft-popover";
 import { AnnotationItemPopover } from "./annotation-item-popover";
 import { Callout } from "./ui/callout";
 import { Button } from "./ui/button";
+import { StopIcon } from "./ui/icons";
+import { LoadingSpinner } from "./ui/loading-state";
+import { cn } from "../lib/utils";
 import { applyDocumentTheme } from "../lib/resolved-color-theme";
+
+const RecordingControls = observer(function RecordingControls({
+  store,
+  canAttach,
+}: {
+  store: ScreenCaptureOverlayStore;
+  canAttach: boolean;
+}) {
+  const { recording } = store;
+  const attaching = !recording.active;
+  return (
+    <>
+      <span role="status" className="sr-only">
+        {attaching
+          ? "Attaching"
+          : recording.phase === "starting"
+            ? "Starting the microphone"
+            : "Recording"}
+      </span>
+      <span
+        aria-hidden="true"
+        className="flex items-center gap-2 pr-2 pl-1 text-xs tabular-nums text-destructive"
+      >
+        {attaching || recording.phase === "starting" ? (
+          <LoadingSpinner />
+        ) : (
+          <VoiceMeter level={recording.level} size="sm" />
+        )}
+        {captureTime(recording.elapsedMs)}
+      </span>
+      <Button size="sm" disabled={attaching} onClick={() => void store.stopRecording()}>
+        <StopIcon />
+        Stop
+      </Button>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={!canAttach || attaching}
+        onClick={() => void store.capture(undefined, false, true)}
+      >
+        Attach &amp; next
+      </Button>
+    </>
+  );
+});
 
 export const ScreenCaptureOverlay = observer(function ScreenCaptureOverlay({
   store,
@@ -37,7 +89,8 @@ export const ScreenCaptureOverlay = observer(function ScreenCaptureOverlay({
         (!(event.target instanceof HTMLButtonElement) || event.target.hasAttribute("aria-pressed"))
       ) {
         event.preventDefault();
-        store.beginCapturePreview();
+        if (store.recording.active) void store.stopRecording();
+        else store.beginCapturePreview();
       }
     };
     const keyup = (event: KeyboardEvent) => {
@@ -66,13 +119,15 @@ export const ScreenCaptureOverlay = observer(function ScreenCaptureOverlay({
     applyDocumentTheme(theme, importedTheme);
     return () => applyDocumentTheme("system");
   }, [theme, importedTheme]);
+  const stage = useRef<HTMLDivElement>(null);
+  const stageBox = labelPoint && stage.current?.getBoundingClientRect();
   const labelAnchor =
-    snapshot && labelPoint
+    snapshot && labelPoint && stageBox
       ? {
-          left: (labelPoint.x / snapshot.width) * window.innerWidth,
-          right: (labelPoint.x / snapshot.width) * window.innerWidth,
-          top: (labelPoint.y / snapshot.height) * window.innerHeight,
-          bottom: (labelPoint.y / snapshot.height) * window.innerHeight,
+          left: stageBox.left + (labelPoint.x / snapshot.width) * stageBox.width,
+          right: stageBox.left + (labelPoint.x / snapshot.width) * stageBox.width,
+          top: stageBox.top + (labelPoint.y / snapshot.height) * stageBox.height,
+          bottom: stageBox.top + (labelPoint.y / snapshot.height) * stageBox.height,
         }
       : undefined;
   return (
@@ -81,32 +136,45 @@ export const ScreenCaptureOverlay = observer(function ScreenCaptureOverlay({
       aria-label="Screen capture"
     >
       {snapshot && (
-        <CaptureCanvas
-          image={snapshot.image}
-          drawings={store.numberedDrawings}
-          pending={store.pendingDrawing}
-          selection={store.capturePreview ? undefined : store.selection}
-          mode={store.mode}
-          disabled={store.busy || store.cancelled || Boolean(store.capturePreview)}
-          onEdit={(index) => store.editLabel(index)}
-          onBegin={(point) => store.begin(point)}
-          onMove={(point) => store.move(point)}
-          onEnd={(point) => store.end(point)}
-          onAbandon={() => store.abandonDrag()}
-          color={store.annotationColor}
-          onError={(error) => {
-            store.error = error instanceof Error ? error.message : String(error);
-          }}
-        />
-      )}
-      {snapshot && store.capturePreview && (
-        <CaptureBounds
-          rect={store.capturePreview}
-          width={snapshot.width}
-          height={snapshot.height}
-          topInset={snapshot.automaticTopInset ?? 0}
-          onChange={(rect) => store.updateCapturePreview(rect)}
-        />
+        <div
+          className={cn(
+            "grid h-full",
+            store.reviewing && "grid-cols-[minmax(0,1fr)_clamp(18rem,26vw,28rem)]",
+          )}
+        >
+          <CaptureStage width={snapshot.width} height={snapshot.height} stageRef={stage}>
+            <CaptureCanvas
+              image={snapshot.image}
+              drawings={store.numberedDrawings}
+              pending={store.pendingDrawing}
+              selection={store.capturePreview ? undefined : store.selection}
+              selectedMark={store.selectedMark}
+              mode={store.mode}
+              disabled={
+                store.busy || store.cancelled || store.finishing || Boolean(store.capturePreview)
+              }
+              onEdit={(index) => store.editLabel(index)}
+              onBegin={(point, timestamp) => store.begin(point, timestamp)}
+              onMove={(point) => store.move(point)}
+              onEnd={(point, timestamp) => store.end(point, timestamp)}
+              onAbandon={() => store.abandonDrag()}
+              color={store.annotationColor}
+              onError={(error) => {
+                store.error = error instanceof Error ? error.message : String(error);
+              }}
+            />
+            {store.capturePreview && (
+              <CaptureBounds
+                rect={store.capturePreview}
+                width={snapshot.width}
+                height={snapshot.height}
+                topInset={snapshot.automaticTopInset ?? 0}
+                onChange={(rect) => store.updateCapturePreview(rect)}
+              />
+            )}
+          </CaptureStage>
+          {store.reviewing && <CaptureReview store={store} canAttach={canAttach} />}
+        </div>
       )}
       {labelAnchor && (
         <StoreProvider store={store.dictationStore}>
@@ -218,7 +286,7 @@ export const ScreenCaptureOverlay = observer(function ScreenCaptureOverlay({
           mode={store.mode}
           color={store.annotationColor}
           onColor={(color) => store.selectColor(color)}
-          busy={store.busy || !snapshot}
+          busy={store.busy || store.finishing || !snapshot}
           canCancel={!store.submitting && !store.cancelled}
           canUndo={store.drawings.length > 0}
           copied={store.copied}
@@ -226,7 +294,14 @@ export const ScreenCaptureOverlay = observer(function ScreenCaptureOverlay({
           onMode={(mode) => store.setMode(mode)}
           onUndo={() => store.undo()}
           onCapture={() => void store.capture()}
-          onCancel={() => void store.cancel()}
+          onCancel={() => store.requestCancel()}
+          onRecord={() => store.startRecording()}
+          reviewing={store.reviewing}
+          recording={
+            store.recording.used && !store.reviewing ? (
+              <RecordingControls store={store} canAttach={canAttach} />
+            ) : undefined
+          }
         />
       )}
       {store.awaitingMuteState && (
@@ -234,6 +309,13 @@ export const ScreenCaptureOverlay = observer(function ScreenCaptureOverlay({
           <Callout>
             Dictation mute state is unavailable from an older Cake build. Dictation stays paused
             until synchronized or you unmute it.
+          </Callout>
+        </div>
+      )}
+      {snapshot && !store.reviewing && store.recording.error && (
+        <div className="absolute bottom-4 left-1/2 z-20 max-w-[calc(100vw-32px)] -translate-x-1/2">
+          <Callout variant="error" role="alert">
+            {store.recording.error}
           </Callout>
         </div>
       )}

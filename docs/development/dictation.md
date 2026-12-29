@@ -205,10 +205,38 @@ additional punctuation model, tokenizer or ONNX Runtime is installed.
 A missing helper is an application repair/build-mode issue, not a reason to install
 a toolchain on the user's machine.
 
+## Talking while drawing on a screenshot
+
+**Record** in the screenshot tool records speech while the user draws. It works with dictation off
+or muted and changes neither. It needs the installed recognition model and follows the allowed
+voices, microphone and **Text processing** settings. Without a model it says so, and notes per
+mark work as before.
+
+- `CaptureRecordingStore` keeps the audio in memory until it is recognized, so the microphone never
+  waits for the engine. After an engine failure it reads the audio again once by itself, and then on
+  **Try again**. A recording stops after 10 minutes, and **Record more** continues the same timeline.
+- `dictation.transcribeWords` returns each word with its start and end in the audio that was sent.
+  The native gate drops silence, so `SpeechTimeline` maps the recognizer's positions back. The
+  recognizer stretches a first word over the quiet audio before it, so that word starts where the
+  voice does. Measured on generated speech (3 voices, 40 runs), 90 % of word starts are within
+  0.18 s and all are within 0.5 s.
+- `AudioClock` moves those times to the clock of the pointer events, using the least delayed audio
+  packets.
+- Freehand strokes at most 1 second and 40 units apart are one mark (`captureMarks`). A mark stands
+  between the words spoken when its drawing began (`layoutNarration`). Between two sentences it joins
+  the nearer one.
+- Cleanup may reword a sentence. `retimeWords` aligns the result with the recognized words, so marks
+  stay with them. When a message is cleaned up on sending, `keepsCaptureMarks` rejects a rewrite that
+  drops or moves a mark.
+
+After **Stop** the user sees each mark in the words and can move or delete it. **Attach & next**
+during a recording attaches at once, and the next screenshot starts to record by itself. If
+recognition failed, it shows the problem first instead of attaching.
+
 ## Text processing
 
 **Settings → Voice & Dictation → Text processing** applies to dictation outside chat, to
-voice mode and to capture notes:
+voice mode, to capture notes and to recordings over a screenshot:
 
 - **Recognition (default):** use Parakeet's local, revisable recognition directly,
   including its punctuation and capitalization. No provider or second text model.

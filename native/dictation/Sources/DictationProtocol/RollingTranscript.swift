@@ -28,7 +28,7 @@ public struct RollingTranscript: Sendable {
   public static let contextSamples = 2 * sampleRate
   public private(set) var audio: [Float] = []
   public private(set) var startSample = 0
-  private var confirmed = ""
+  private var confirmed: [RecognizedWord] = []
   private var anchor: RecognizedWord?
   private var boundary = 0
   private var previous: [RecognizedWord] = []
@@ -36,8 +36,9 @@ public struct RollingTranscript: Sendable {
 
   public init() {}
   public var remainingSamples: Int { Self.maximumSamples - audio.count }
+  public var words: [RecognizedWord] { confirmed + pending }
   public var text: String {
-    ([confirmed] + pending.map(\.text)).filter { !$0.isEmpty }.joined(separator: " ")
+    words.map(\.text).filter { !$0.isEmpty }.joined(separator: " ")
   }
 
   public mutating func append(_ samples: [Float]) throws {
@@ -83,9 +84,7 @@ public struct RollingTranscript: Sendable {
     // safe seam for trimming audio without cutting the next word in half.
     let count = min(atCapacity ? eligible : min(common, eligible), max(0, current.count - 1))
     if count > 0 {
-      let settled = current.prefix(count)
-      let addition = settled.map(\.text).joined(separator: " ")
-      confirmed = confirmed.isEmpty ? addition : confirmed + " " + addition
+      confirmed.append(contentsOf: current.prefix(count))
       anchor = current[count - 1]
       boundary = (current[count - 1].endSample + current[count].startSample) / 2
       current.removeFirst(count)

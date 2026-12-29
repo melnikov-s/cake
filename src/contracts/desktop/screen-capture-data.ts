@@ -89,29 +89,48 @@ export const CapturePreferences = Schema.Struct({
   }),
   defaultDestination: Schema.optionalKey(CaptureDestination),
   autoOpenNote: Schema.optionalKey(Schema.Boolean),
+  /** The next free mark number of each destination whose draft already holds marks. */
+  nextMarks: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.Int.check(Schema.isGreaterThan(0))),
+  ),
   batch: Schema.optionalKey(
     Schema.Struct({
       destination: CaptureDestination,
       label: Schema.String,
-      firstNumber: Schema.Int.check(Schema.isGreaterThan(0)),
+      /** The last screenshot was recorded, so this one goes on recording. */
+      recording: Schema.Boolean,
     }),
   ),
 });
 export interface CapturePreferences extends Schema.Schema.Type<typeof CapturePreferences> {}
 
 export const CaptureImage = Schema.String.check(Schema.isMaxLength(48_000_000));
+const CaptureData = Schema.String.check(Schema.isMaxLength(20_000_000));
 const captureDetails = {
   annotationText: Schema.String,
   destination: CaptureDestination,
-  /** Present for Attach & next, including an unmarked shot (zero). */
-  advanceBy: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  /** The highest mark number in the image. Absent without marks. */
+  lastMark: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+  /** Present for Attach & next: how the next screenshot opens. */
+  next: Schema.optionalKey(Schema.Literals(["notes", "recording"])),
 };
-export const CaptureSubmission = Schema.Struct({ ...captureDetails, image: CaptureImage });
+const markNumbers = Schema.Array(Schema.Int);
+export const CaptureSubmission = Schema.Struct({
+  ...captureDetails,
+  image: CaptureImage,
+  /** Sheets with an enlarged part of the screenshot around each of these marks. */
+  closeUps: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ marks: markNumbers, image: CaptureImage })),
+  ),
+});
 export interface CaptureSubmission extends Schema.Schema.Type<typeof CaptureSubmission> {}
 
 export const CaptureResult = Schema.Struct({
   ...captureDetails,
-  data: Schema.String.check(Schema.isMaxLength(20_000_000)),
+  data: CaptureData,
+  closeUps: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ marks: markNumbers, data: CaptureData })),
+  ),
 });
 export interface CaptureResult extends Schema.Schema.Type<typeof CaptureResult> {}
 
@@ -164,7 +183,18 @@ export interface CaptureRect extends CapturePoint {
   readonly width: number;
   readonly height: number;
 }
-export type CaptureDrawing = { readonly number?: number } & (
+/** Milliseconds since the recording started. */
+export interface CaptureInterval {
+  readonly start: number;
+  readonly end: number;
+}
+export type CaptureDrawing = {
+  readonly number?: number;
+  /** When it was drawn. Absent for a drawing with a note of its own. */
+  readonly drawn?: CaptureInterval;
+  /** Where the user put its mark in the spoken words, if not where it was drawn. */
+  readonly spokenAt?: number;
+} & (
   | {
       readonly kind: "arrow";
       readonly start: CapturePoint;
@@ -176,9 +206,15 @@ export type CaptureDrawing = { readonly number?: number } & (
 
 export type CaptureMode = "crop" | "annotate" | "freehand";
 
+/** Where the number goes. A note opens where the drawing ended. Without one the number stays at
+ * the beginning, so that it does not cover the place that a hand-drawn arrow points to. */
 export function captureDrawingAnchor(drawing: CaptureDrawing): CapturePoint {
-  return drawing.kind === "arrow" ? drawing.start : drawing.points[drawing.points.length - 1]!;
+  if (drawing.kind === "arrow") return drawing.start;
+  return drawing.points.at(drawing.drawn ? 0 : -1)!;
 }
+
+export const captureDrawingPoints = (drawing: CaptureDrawing): readonly CapturePoint[] =>
+  drawing.kind === "arrow" ? [drawing.start, drawing.end] : drawing.points;
 
 /** Keep original marker identities when a crop excludes other drawings. */
 export function numberedCaptureDrawings(drawings: readonly CaptureDrawing[], rect?: CaptureRect) {
@@ -186,7 +222,7 @@ export function numberedCaptureDrawings(drawings: readonly CaptureDrawing[], rec
     .map((drawing, index) => ({ drawing, number: drawing.number ?? index + 1 }))
     .filter(({ drawing }) => {
       if (!rect) return true;
-      const points = drawing.kind === "arrow" ? [drawing.start, drawing.end] : drawing.points;
+      const points = captureDrawingPoints(drawing);
       return points.some((point, index) =>
         captureSegmentIntersectsRect(points[Math.max(0, index - 1)]!, point, rect),
       );

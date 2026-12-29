@@ -64,4 +64,10 @@ export const dictationHandlers = DictationRpc.of({
       const document = yield* Effect.serviceOption(RendererDocumentLifetime);
       return yield* service.transcribe(audio, Option.getOrUndefined(document));
     }),
+  "dictation.transcribeWords": (audio) =>
+    Effect.gen(function* () {
+      const service = yield* Dictation;
+      const document = yield* Effect.serviceOption(RendererDocumentLifetime);
+      return yield* service.transcribeWords(audio, Option.getOrUndefined(document));
+    }),
 });

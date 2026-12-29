@@ -75,7 +75,7 @@ private func gateIgnoresNoiseBeforeAndAfterSpeech() throws {
   }
   let voice = [Float](repeating: 0.001, count: 4096)
   let onset = gate.append(voice, speech: true)
-  if case .audio(let audio) = onset.first {
+  if case .audio(let audio, _, _) = onset.first {
     try check(
       audio == [Float](repeating: 0.5, count: 9600) + voice,
       "Shared 600 ms lookback preserves quiet speech onset")
@@ -101,7 +101,7 @@ private func gateRetainsInternalPausesAndFinalizesShortSpeech() throws {
   _ = gate.append(voice, speech: true)
   _ = gate.append(noise, speech: false)
   try check(gate.append(noise, speech: false).isEmpty, "Hold quiet frames pending resumed speech")
-  if case .audio(let audio) = gate.append(voice, speech: true).first {
+  if case .audio(let audio, _, _) = gate.append(voice, speech: true).first {
     try check(
       audio == [Float](repeating: 0, count: 4096) + voice,
       "Internal pause retains timing without passing background noise")
@@ -117,7 +117,7 @@ private func gateRetainsInternalPausesAndFinalizesShortSpeech() throws {
     gate.append([0.001, 0.002], speech: true).isEmpty,
     "Speech shorter than the shared minimum does not start recognition")
   _ = gate.finish()
-  if case .audio(let audio) = gate.append(voice, speech: true).first {
+  if case .audio(let audio, _, _) = gate.append(voice, speech: true).first {
     try check(audio == voice, "No stale preroll or candidate crosses a final boundary")
   } else {
     throw TestFailure(message: "Short qualifying speech is retained")
@@ -133,14 +133,14 @@ private func gateBoundsContinuousSpeech() throws {
     for event in gate.append(voice, speech: true) {
       switch event {
       case .end: ended = true
-      case .audio(let audio): deliveredSamples += audio.count
+      case .audio(let audio, _, _): deliveredSamples += audio.count
       }
     }
   }
   try check(ended, "Long speech must finalize a bounded segment")
   try check(
     deliveredSamples == 118 * voice.count, "Duration boundaries must not drop speech samples")
-  if case .audio = gate.append(voice, speech: true).first {
+  if case .audio(_, _, _) = gate.append(voice, speech: true).first {
   } else {
     throw TestFailure(message: "Speech continues in the next segment")
   }
@@ -188,7 +188,7 @@ private func sharedGateSettingsPreserveOnsetAndBoundContinuousSegments() throws 
     try check(
       gate.append(voice, speech: true).isEmpty, "A broken onset cannot qualify later speech early")
   }
-  if case .audio(let audio) = gate.append(voice, speech: true).first {
+  if case .audio(let audio, _, _) = gate.append(voice, speech: true).first {
     try check(
       audio == [Float](repeating: 0.1, count: 4 * 4096),
       "Zero lookback preserves all qualifying onset frames, not noise")
@@ -220,7 +220,7 @@ private func sharedLookbackAndSettingsDecodeAreValidated() throws {
   let voice = [Float](repeating: 0.1, count: 4096)
   for _ in 0..<4 { _ = gate.append(noise, speech: false) }
   try check(gate.append(voice, speech: true).isEmpty, "Minimum duration also applies with lookback")
-  if case .audio(let audio) = gate.append(voice, speech: true).first {
+  if case .audio(let audio, _, _) = gate.append(voice, speech: true).first {
     try check(
       audio == [Float](repeating: 0.5, count: 4800) + voice + voice,
       "Configured lookback is exact and onset remains intact")
@@ -241,6 +241,57 @@ private func sharedLookbackAndSettingsDecodeAreValidated() throws {
         "{\"utteranceId\":\"bad\",\"pcm\":\"\",\"final\":false,\"settings\":\(json)}")
     }
   }
+}
+
+/// Recognized words keep the moment they were spoken, although silence never reaches the decoder.
+private func wordsKeepTheirMomentAcrossDroppedSilence() throws {
+  var gate = SpeechGate()
+  var timeline = SpeechTimeline()
+  let frame = SpeechGate.frameSamples
+  let voice = [Float](repeating: 0.1, count: frame)
+  let silence = [Float](repeating: 0, count: frame)
+  var speechSamples = 0
+  func feed(_ frames: Int, _ samples: [Float], speech: Bool) {
+    for _ in 0..<frames {
+      for case .audio(let audio, let source, let voice) in gate.append(samples, speech: speech) {
+        timeline.append(count: audio.count, source: source, voice: voice)
+        speechSamples += audio.count
+      }
+    }
+  }
+  func source(_ start: Int, _ end: Int) -> Range<Int>? {
+    timeline.source(of: RecognizedWord(text: "word", startSample: start, endSample: end))
+  }
+  try check(source(0, 100) == nil, "Nothing was heard yet")
+  // Ten silent frames, two spoken, a short pause inside the phrase, one spoken.
+  feed(10, silence, speech: false)
+  feed(2, voice, speech: true)
+  feed(3, silence, speech: false)
+  feed(1, voice, speech: true)
+  let lookback = 9600
+  try check(
+    source(lookback, lookback + frame) == (10 * frame)..<(11 * frame),
+    "Leading silence counts, and the lookback before the first word does not shift it")
+  try check(
+    source(lookback + 5 * frame, lookback + 6 * frame) == (15 * frame)..<(16 * frame),
+    "A pause within a phrase keeps its length")
+  try check(
+    source(400, lookback + frame) == (10 * frame)..<(11 * frame),
+    "A first word stretched over the lookback starts with the voice")
+  try check(
+    source(400, 4000)?.lowerBound == 10 * frame - lookback + 400,
+    "A quiet word that lies in the lookback stays there")
+  // A long pause ends the phrase. Most of it is dropped.
+  feed(40, silence, speech: false)
+  let second = speechSamples
+  feed(2, voice, speech: true)
+  try check(second < 20 * frame, "The long pause never reached the recognizer")
+  try check(
+    source(second + lookback, second + lookback + frame) == (56 * frame)..<(57 * frame),
+    "A word after a long pause has its own time, not the recognizer's")
+  try check(
+    source(second + lookback + frame, speechSamples + 8000)?.upperBound == 58 * frame,
+    "Decoder lookahead after the last sample does not lengthen the last word")
 }
 
 private func voiceReferenceTests() throws {
@@ -309,6 +360,7 @@ struct ProtocolTests {
     try thresholdHysteresisPreservesDefaultsAndAllowsStricterCapture()
     try sharedGateSettingsPreserveOnsetAndBoundContinuousSegments()
     try sharedLookbackAndSettingsDecodeAreValidated()
+    try wordsKeepTheirMomentAcrossDroppedSilence()
     try voiceReferenceTests()
     print("Native dictation: protocol, speech-boundary, speaker and rolling-revision tests passed")
   }
