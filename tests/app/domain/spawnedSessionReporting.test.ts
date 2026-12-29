@@ -1268,8 +1268,12 @@ it.effect.each(["at launch", "after it finished"] as const)(
           yield* Deferred.await(f.entered);
           const prompt = f.runtimeOptionsById.get(sessionId)?.sessionRelationshipPrompt;
           assert.ok(prompt);
-          const caller = (projectPath: string, chatId = projectChatSessionId(projectPath)) => ({
-            kind: "cake-chat" as const,
+          const caller = (
+            projectPath: string,
+            chatId = projectChatSessionId(projectPath),
+            kind: "cake-chat" | "project-session" = "cake-chat",
+          ) => ({
+            kind,
             sessionId: chatId,
             projectPath,
             title: "Project Chat",
@@ -1308,7 +1312,7 @@ it.effect.each(["at launch", "after it finished"] as const)(
           for (const other of [
             caller("/other"),
             caller(record.projectPath, CAKE_CHAT_SESSION_ID),
-            { ...caller(record.projectPath), kind: "project-session" as const },
+            caller(record.projectPath, undefined, "project-session"),
           ])
             for (const value of [null, "Mine now"])
               assert.match(yield* set(value, other), /"ok":false/);
