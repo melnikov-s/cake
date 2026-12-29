@@ -1123,8 +1123,15 @@ test("consecutive Enter escalates only the just-sent message without restarting 
     await expect(
       page.getByRole("button", { name: "View queued message: Force this exact message" }),
     ).toHaveCount(0);
+    // The forced turn also takes the first message that waited as steering. The next one waits on.
     await expect(
       page.getByRole("button", { name: "View queued message: Just sent message" }),
+    ).toHaveCount(0);
+    await expect(
+      page.locator(".transcript").getByText("Just sent message", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Cancel steering: Held key message" }),
     ).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Send now as steering: Older queued message" }),
