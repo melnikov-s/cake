@@ -48,6 +48,8 @@ import type {
   InlineWidgetGenerationResult,
   WidgetGenerationReviewDependencies,
 } from "../domain/widgets/widgetGenerationReview";
+import { widgetHostError } from "../domain/widgets/widgetHostError";
+import { RenderedWidgetCaptureError } from "../contracts/widgets/rendered-widget-capture-errors";
 import type { CakeSessionRuntimeOptions } from "../services/pi/runtime/cake-session-runtime";
 import type { RuntimeUiRequest } from "../services/pi/runtime/runtime-ui-request";
 import type { ImportWorkspaceFileInput } from "../services/artifacts/importWorkspaceFile";
@@ -661,7 +663,12 @@ export class ProjectSessionIntegrationHost {
         characters: Object.values(candidate.files).reduce((total, text) => total + text.length, 0),
       });
     const fromPromise = <A>(evaluate: (signal: AbortSignal) => Promise<A>) =>
-      Effect.tryPromise({ try: evaluate, catch: (cause) => cause });
+      Effect.tryPromise({
+        try: evaluate,
+        // The review policy repairs a widget that failed to render, but not a broken host.
+        catch: (cause) =>
+          cause instanceof RenderedWidgetCaptureError ? cause : widgetHostError(cause),
+      });
     const compile =
       turns.compile ??
       (async () => {

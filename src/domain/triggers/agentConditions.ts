@@ -1,4 +1,4 @@
-import { Effect, Option } from "effect";
+import { Effect, Option, Schema } from "effect";
 import {
   CAKE_CHAT_SESSION_ID,
   isCakeChatSessionId,
@@ -60,6 +60,12 @@ export const commandDirectory = Effect.fn("Triggers.commandDirectory")(function*
   return !fork?.readOnly && (yield* worksHere(integration)) ? directory : undefined;
 }, Effect.scoped);
 
+/** The agent asked for a condition that cannot be watched. The message tells it what to do. */
+export class TriggerConditionError extends Schema.TaggedError<TriggerConditionError>()(
+  "TriggerConditionError",
+  { reason: Schema.Literals(["unknown-plan", "no-command-access"]), message: Schema.String },
+) {}
+
 export const resolveCondition = Effect.fn("Triggers.resolveCondition")(function* (
   when: AgentTriggerCondition,
   caller: { readonly sessionId?: string; readonly commandDirectory?: string },
@@ -74,11 +80,10 @@ export const resolveCondition = Effect.fn("Triggers.resolveCondition")(function*
       const known = yield* plans();
       const plan = findPlan(known, when.plan);
       if (!plan)
-        return yield* Effect.fail(
-          new Error(
-            `Cake can't see the limits of ${when.plan}. It can see those of: ${known.map(({ name }) => name).join(", ") || "no plan yet"}.`,
-          ),
-        );
+        return yield* new TriggerConditionError({
+          reason: "unknown-plan",
+          message: `Cake can't see the limits of ${when.plan}. It can see those of: ${known.map(({ name }) => name).join(", ") || "no plan yet"}.`,
+        });
       return when.type === "plan-limit-hit"
         ? TriggerCondition.cases.PlanLimitHit.make({ plan })
         : TriggerCondition.cases.PlanLimitReset.make({ plan });
@@ -94,11 +99,11 @@ export const resolveCondition = Effect.fn("Triggers.resolveCondition")(function*
       });
     case "check":
       if (!caller.commandDirectory)
-        return yield* Effect.fail(
-          new Error(
+        return yield* new TriggerConditionError({
+          reason: "no-command-access",
+          message:
             "A custom check runs commands, which you can't do yourself. Ask a session that can.",
-          ),
-        );
+        });
       return TriggerCondition.cases.Check.make({
         script: when.script,
         directory: caller.commandDirectory,

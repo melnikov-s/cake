@@ -5,6 +5,7 @@ import type { WidgetPreview } from "../../contracts/widgets/widget-preview";
 import type { JsonValue } from "../../contracts/serialization/json-contract";
 import type { WidgetGenerationProgress } from "../../contracts/widgets/widget-generation";
 import { RenderedWidgetCaptureError } from "../../contracts/widgets/rendered-widget-capture-errors";
+import type { WidgetHostError } from "./widgetHostError";
 
 export interface InlineWidgetGenerationRequest {
   readonly sessionId: string;
@@ -35,11 +36,13 @@ export class WidgetGenerationReviewError extends Schema.TaggedError<WidgetGenera
   },
 ) {}
 
+type WidgetFailure = WidgetHostError | RenderedWidgetCaptureError;
+
 export interface WidgetGenerationReviewDependencies {
   /** Rejects when nobody who can see the screenshot would review it. */
-  readonly requireVisionModel: () => Effect.Effect<void, unknown>;
+  readonly requireVisionModel: () => Effect.Effect<void, WidgetFailure>;
   /** Runs the first builder turn, which writes the widget files. */
-  readonly generate: () => Effect.Effect<unknown, unknown>;
+  readonly generate: () => Effect.Effect<unknown, WidgetFailure>;
   /** Assembles the current widget files into source and compiles it. */
   readonly compile: () => Effect.Effect<
     {
@@ -47,24 +50,24 @@ export interface WidgetGenerationReviewDependencies {
       readonly widget: { readonly token: string; readonly url: string };
       readonly release: Effect.Effect<void>;
       /** Retain only the accepted compiled output, never rejected candidates. */
-      readonly retain: () => Effect.Effect<WidgetBrowserOutput, unknown>;
+      readonly retain: () => Effect.Effect<WidgetBrowserOutput, WidgetFailure>;
     },
-    unknown
+    WidgetFailure
   >;
   /** Sends a diagnostic to the builder, which fixes the widget files. */
-  readonly repair: (diagnostic: string) => Effect.Effect<unknown, unknown>;
+  readonly repair: (diagnostic: string) => Effect.Effect<unknown, WidgetFailure>;
   readonly capture: (widget: { readonly token: string; readonly url: string }) => Effect.Effect<
     {
       readonly pngBase64: string;
       readonly diagnostics: ReadonlyArray<string>;
     },
-    unknown
+    WidgetFailure
   >;
   /** Shows the builder its rendered screenshot; it accepts or changes the files. */
   readonly review: (
     diagnostic: string,
     pngBase64: string,
-  ) => Effect.Effect<{ readonly accepted: boolean; readonly changed: boolean }, unknown>;
+  ) => Effect.Effect<{ readonly accepted: boolean; readonly changed: boolean }, WidgetFailure>;
 }
 
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));

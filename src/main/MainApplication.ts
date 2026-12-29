@@ -131,10 +131,7 @@ export const MainApplication = Effect.fn("MainApplication")(function* ({
         Effect.withSpan("MainApplication.electronReady"),
       );
       if (initializeDeveloperTools)
-        yield* Effect.tryPromise({
-          try: initializeDeveloperTools,
-          catch: (cause) => cause,
-        }).pipe(
+        yield* Effect.tryPromise(initializeDeveloperTools).pipe(
           Effect.catch((cause) =>
             Effect.logWarning("Unable to install Electron developer tools", cause),
           ),

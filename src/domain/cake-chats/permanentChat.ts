@@ -29,6 +29,7 @@ import {
   type SessionUsage,
   type UiPart,
 } from "../../contracts/conversations/session-contract";
+import { CakeChatError } from "../../contracts/cake-chats/cake-chat-data";
 import { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
 import { chatProblemNoticeId } from "../../contracts/conversations/conversation-notice";
 import { TurnStop } from "../../contracts/conversations/turn-stop";
@@ -222,6 +223,7 @@ function agentMessages(rows: readonly UiPart[]) {
   return messages;
 }
 
+const chatError = (operation: string, message: string) => new CakeChatError({ operation, message });
 const error = (cause: unknown) => (cause instanceof Error ? cause : new Error(String(cause)));
 const isUser = (part: UiPart) => part.kind === "text" && part.role === "user";
 const visibleText = (input: IntegrationInput) => input.displayText ?? input.text;
@@ -878,7 +880,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     next?: string,
   ) {
     const configuration = configurationNow();
-    if (!configuration) return yield* Effect.fail(new Error(missingCakeDefaultModel));
+    if (!configuration) return yield* chatError("start", missingCakeDefaultModel);
     const told = yield* guidance;
     const { carried, dropped } = ephemeral.forFreshContext(
       yield* memory.ephemeralInstructions(memoryScope),
@@ -961,7 +963,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       (yield* memory.sourceMessages(source.sessionId)).some(({ role }) => role === "assistant")
     ) {
       yield* Scope.close(opened.scope, Exit.void);
-      return yield* Effect.fail(new Error("The integration no longer has this session"));
+      return yield* chatError("resume", "The integration no longer has this session");
     }
     const older = sources.at(-2);
     // A fork has its parent's prompt, and only learns what changes from now on.
@@ -1116,7 +1118,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
 
   /** Gives one input to the current session. The message is saved before the agent can file it. */
   const give = Effect.fn("PermanentChat.give")(function* (item: IntegrationInput, steers: boolean) {
-    if (!current) return yield* Effect.fail(new Error("The chat has no session"));
+    if (!current) return yield* chatError("give", "The chat has no session");
     const session = current;
     const { handle, source } = session;
     const input = yield* originalInput(item);
@@ -1197,7 +1199,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       }
       yield* Effect.tryPromise({
         try: async (signal) => runtime.onCakeChatInputConsumed?.(input.text, signal),
-        catch: error,
+        catch: (cause) =>
+          chatError("inputConsumed", cause instanceof Error ? cause.message : String(cause)),
       });
     });
     yield* Effect.uninterruptibleMask((restore) =>
@@ -1612,7 +1615,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
 
   const submit = Effect.fn("PermanentChat.submit")(function* (input: IntegrationInput) {
     const command = refusedChatCommand(visibleText(input));
-    if (command) return yield* Effect.fail(new Error(refusedChatCommandMessage(command)));
+    if (command) return yield* chatError("submit", refusedChatCommandMessage(command));
     yield* takeBackAfterCrash();
     if (input.delivery === "steer" && running.size > 0 && current && !continuing)
       return yield* give(input, true);
@@ -1841,8 +1844,9 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
             spawn(next);
             yield* publish;
             if (read)
-              return yield* Effect.fail(
-                new Error("The agent read that message just before it stopped."),
+              return yield* chatError(
+                "sendNow",
+                "The agent read that message just before it stopped.",
               );
           }),
         ),
@@ -1852,11 +1856,10 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     change: Partial<ChatConfiguration>,
     without: readonly ("integration" | "options" | "preset")[] = [],
   ) =>
-    Effect.suspend(() => {
+    Effect.gen(function* () {
       const configuration = configurationNow();
-      return configuration
-        ? configure({ ...Struct.omit(configuration, without), ...change })
-        : Effect.fail(new Error(missingCakeDefaultModel));
+      if (!configuration) return yield* chatError("adjust", missingCakeDefaultModel);
+      return yield* configure({ ...Struct.omit(configuration, without), ...change });
     });
   return {
     session,

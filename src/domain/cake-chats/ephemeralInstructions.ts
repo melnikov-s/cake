@@ -29,11 +29,14 @@ export const observe = Effect.fn("EphemeralInstructions.observe")(function* (ses
   );
 });
 
+const changeFailed = (message: string) =>
+  new CakeChatError({ operation: "changeEphemeralInstructions", message });
+
 /** What the user does with them. */
 export const change = Effect.fn("EphemeralInstructions.change")(
   function* (sessionId: string, wanted: EphemeralInstructionChange) {
     const scope = chatScope(sessionId);
-    if (!scope) return yield* Effect.fail(new Error("Only a permanent chat has these"));
+    if (!scope) return yield* changeFailed("Only a permanent chat has these");
     const now = yield* Clock.currentTimeMillis;
     yield* Effect.flatMap(ChatMemoryStorage, (memory) =>
       memory.changeEphemeralInstructions(scope, (items) => {
@@ -60,9 +63,7 @@ export const change = Effect.fn("EphemeralInstructions.change")(
       }),
     ).pipe(Effect.provideContext(yield* chatStorage(scope.chatId)));
   },
-  Effect.mapError(
-    ({ message }) => new CakeChatError({ operation: "changeEphemeralInstructions", message }),
-  ),
+  Effect.mapError(({ message }) => changeFailed(message)),
 );
 
 /** The same for the agent of one chat or side chat. */

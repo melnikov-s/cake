@@ -5,7 +5,10 @@ import {
   agentScheduledRead,
   type AgentScheduleInput,
 } from "../../contracts/scheduled-messages/agent-scheduled-messages";
-import type { ScheduledMessage } from "../../contracts/scheduled-messages/scheduled-message-data";
+import {
+  ScheduledMessageError,
+  type ScheduledMessage,
+} from "../../contracts/scheduled-messages/scheduled-message-data";
 import { ScheduledMessages } from "../../services/scheduled-messages/ScheduledMessages";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
@@ -100,6 +103,13 @@ const canRead = Effect.fn("ScheduledMessageControl.canRead")(function* (
   return !(yield* inputs.isRecipient(targetSessionId));
 });
 
+/** The agent asked for a model or a message that is not there. */
+const invalidRequest = (operation: string) => (cause: unknown) =>
+  new ScheduledMessageError({
+    operation,
+    message: cause instanceof Error ? cause.message : String(cause),
+  });
+
 /** Backend-owned scheduling controls. Chats and Project Sessions address the same durable
  * schedule; an omitted target means the calling conversation. */
 export const invoke = Effect.fn("ScheduledMessageControl.invoke")(
@@ -125,7 +135,7 @@ export const invoke = Effect.fn("ScheduledMessageControl.invoke")(
             : yield* Effect.try({
                 try: () =>
                   resolveCakeModelSelection(input.model, cakeModelCatalog(application.snapshot())),
-                catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+                catch: invalidRequest(command),
               });
         const condition = input.when && (yield* resolveCondition(input.when, caller));
         const message = yield* scheduledMessages
@@ -188,7 +198,7 @@ export const invoke = Effect.fn("ScheduledMessageControl.invoke")(
           command,
           message: yield* Effect.try({
             try: () => agentScheduledRead(messages, invocation.arguments),
-            catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+            catch: invalidRequest(command),
           }),
         });
       }

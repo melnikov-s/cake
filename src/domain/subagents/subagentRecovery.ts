@@ -245,9 +245,10 @@ export const initialize = Effect.fn("SubagentRecovery.initialize")(function* () 
                     item.sessionDirectory === record.parentSessionDirectory,
                 );
                 if (!location)
-                  return yield* Effect.fail(
-                    new Error("The private worker's parent Working Directory is unavailable"),
-                  );
+                  return yield* new SubagentError({
+                    operation: "recover",
+                    message: "The private worker's parent Working Directory is unavailable",
+                  });
                 return yield* projectOptions({
                   location,
                   sessionId: record.parentSessionId,

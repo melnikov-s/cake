@@ -35,6 +35,9 @@ import * as projectSessionCreation from "../project-sessions/projectSessionCreat
 import * as agentIds from "../project-sessions/agentIds";
 import * as sessionReferences from "../project-sessions/sessionReferences";
 import { projectChatSessionId } from "./cakeChatLocations";
+import { WorktreeLandingError } from "../../contracts/worktrees/worktree-landing-data";
+import { AgentControlError } from "../application/agentSettings";
+import { widgetHostError } from "../widgets/widgetHostError";
 import { projectChatAutoMergePrompt } from "../worktrees/autoMergeHandoff";
 import * as projects from "../projects/projects";
 import * as projectTodoAssociations from "../projects/projectTodoAssociations";
@@ -405,7 +408,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
           Effect.tryPromise({
             try: () =>
               use(integrations) ?? Promise.reject(new Error("Widgets are unavailable here")),
-            catch: (cause) => cause,
+            catch: widgetHostError,
           }),
         ({ release }) => release.pipe(Effect.orDie),
       ),
@@ -477,7 +480,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
           Schema.Struct({ ok: Schema.Literal(false), error: Schema.String }),
         )(result);
         return Option.isSome(failure)
-          ? Effect.fail(new Error(failure.value.error))
+          ? Effect.fail(new AgentControlError({ message: failure.value.error }))
           : Effect.succeed(result ?? null);
       }),
     );
@@ -575,7 +578,10 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
           Option.isNone(landingAgent) ||
           Option.isNone(landingCompletion)
         )
-          return yield* Effect.fail(new Error("Managed Worktree landing is unavailable"));
+          return yield* new WorktreeLandingError({
+            operation: "merge",
+            message: "Managed Worktree landing is unavailable",
+          });
         const worktree = yield* worktreeMerges.resolveSessionWorktree(
           yield* sessionReferences.resolve(reference, target.sessionId),
         );

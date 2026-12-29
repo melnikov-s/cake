@@ -509,13 +509,10 @@ export function makeClient(
         run(
           "speechOutput.synthesize",
           withClient((client) =>
-            client.speechOutput
-              .synthesize(request)
-              .pipe(
-                Stream.runForEach((audio) =>
-                  Effect.tryPromise({ try: () => consume(audio), catch: (error) => error }),
-                ),
-              ),
+            client.speechOutput.synthesize(request).pipe(
+              // The caller's own code. Its failure goes back to the caller unchanged.
+              Stream.runForEach((audio) => Effect.promise(() => consume(audio))),
+            ),
           ),
           options,
         ),

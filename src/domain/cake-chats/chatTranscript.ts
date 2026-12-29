@@ -1,6 +1,7 @@
 import { Effect, Option, Schema } from "effect";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import type { OpenedTodo } from "../../contracts/conversations/internal-input";
+import { CakeChatError } from "../../contracts/cake-chats/cake-chat-data";
 import type { ChatMessage, ChatNote, ChatSource } from "../../contracts/cake-chats/chat-memory";
 import {
   cakeChatSideChatParentId,
@@ -491,7 +492,10 @@ const windowPage = Effect.fn("ChatTranscript.windowPage")(function* (
   const found =
     at === undefined ? -1 : rows.findIndex((row) => row.kind === "text" && row.entryId === at);
   if (at !== undefined && found < 0)
-    return yield* Effect.fail(new Error("This message is no longer in the chat's history"));
+    return yield* new CakeChatError({
+      operation: "readPage",
+      message: "This message is no longer in the chat's history",
+    });
   const start = Math.max(
     0,
     from ?? (before === undefined ? found - rowsBefore : before - rowsPerPage),
@@ -629,7 +633,11 @@ const readChatMessage = Effect.fn("ChatTranscript.readMessage")(function* (
   }
   return yield* Effect.try({
     try: () => readMessage(chat.address, saved, query),
-    catch: (cause) => cause,
+    catch: (cause) =>
+      new CakeChatError({
+        operation: "readMessage",
+        message: cause instanceof Error ? cause.message : String(cause),
+      }),
   });
 });
 
@@ -642,7 +650,10 @@ export const inspectChatMessages = Effect.fn("ChatTranscript.inspectMessages")(f
   if (query.kind === "messages-read" && entryId !== undefined)
     return yield* readChatMessage(chat, { ...query, entryId });
   if (query.kind !== "messages-list")
-    return yield* Effect.fail(new Error(`A chat has no answer to ${query.kind}`));
+    return yield* new CakeChatError({
+      operation: "inspectMessages",
+      message: `A chat has no answer to ${query.kind}`,
+    });
   const list = yield* Schema.decodeUnknownEffect(MessageListInput)({
     ...query,
     sessionId: chat.address,

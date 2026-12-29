@@ -1,4 +1,4 @@
-import { Effect, Option, Struct } from "effect";
+import { Effect, Option, Schema, Struct } from "effect";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import { startupDiagnostics } from "../../services/diagnostics/startup-diagnostics";
@@ -8,6 +8,12 @@ import { acquireTarget } from "./projectSessionOperations";
 import { locations } from "./projectSessionLocations";
 import { isResolved } from "./projectSessionResolution";
 import * as cakeChatTargets from "../cake-chats/cakeChatTargets";
+
+/** Something the session needs is gone. It can go on once the user restores that. */
+class RecoveryBlocked extends Schema.TaggedError<RecoveryBlocked>()("RecoveryBlocked", {
+  missing: Schema.Literals(["working-directory", "transcript"]),
+  message: Schema.String,
+}) {}
 
 /** Reconcile unfinished intents, including earlier failed recovery; observing a chat is not admission. */
 export const initialize = Effect.fn("RuntimeRecovery.initialize")(function* () {
@@ -80,11 +86,11 @@ export const initialize = Effect.fn("RuntimeRecovery.initialize")(function* () {
           if ((record.integration ?? "pi") !== owner) return;
           const location = yield* findLocation(record);
           if (!location)
-            return yield* Effect.fail(
-              new Error(
+            return yield* new RecoveryBlocked({
+              missing: "working-directory",
+              message:
                 "The interrupted session's Working Directory is unavailable. Restore it before continuing.",
-              ),
-            );
+            });
           if (owner !== "pi") {
             // The integration owns its transcript; Cake does not need history to reconnect.
             // Reopening also reconciles saved receipts before the owner replays its inputs.
@@ -109,11 +115,11 @@ export const initialize = Effect.fn("RuntimeRecovery.initialize")(function* () {
             }),
           );
           if (!persisted && record.transcriptPersisted)
-            return yield* Effect.fail(
-              new Error(
+            return yield* new RecoveryBlocked({
+              missing: "transcript",
+              message:
                 "The saved Pi transcript is missing. Restore it before continuing; the original task will not be replayed.",
-              ),
-            );
+            });
           const handle = yield* startupDiagnostics.measure(
             "runtime-recovery-acquire",
             acquireTarget(location, record.sessionId, !persisted),
@@ -133,7 +139,10 @@ export const initialize = Effect.fn("RuntimeRecovery.initialize")(function* () {
       yield* storage.update({
         ...latest,
         state: record.state === "stopped" ? "stopped" : "blocked",
-        issue: String(recovered.failure),
+        issue:
+          recovered.failure._tag === "RecoveryBlocked"
+            ? `Error: ${recovered.failure.message}`
+            : String(recovered.failure),
       });
       yield* Effect.logWarning(
         "Session restart recovery needs attention",
