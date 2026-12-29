@@ -77,7 +77,7 @@ export class BrowserHistoryStore extends Store<{
 }> {
   /** The browser's current entry. */
   private entry: Visit = { address: pageAddress(GLOBAL_CHAT_PLACE) };
-  /** An address that is being opened. Until it is there, only another choice changes the address. */
+  /** An address that is being opened. Until then, only another choice or the panel changes it. */
   private following: { readonly subjects: Set<string> } | undefined;
   /** This Store asked the browser to go back, which happens later. */
   private goingBack: ReturnType<typeof setTimeout> | undefined;
@@ -237,7 +237,8 @@ export class BrowserHistoryStore extends Store<{
     const entry = browser.visit();
     this.entry = entry?.address === address ? entry : { address };
     if (!asked || address === pageAddress(this.place)) {
-      this.following = undefined;
+      // Closing the panel does not stop the chat under it from opening.
+      if (asked) this.following = undefined;
       this.commit();
     } else void this.follow(this.entry);
   }
@@ -258,7 +259,7 @@ export class BrowserHistoryStore extends Store<{
     if (this.signal.aborted || this.goingBack !== undefined) return;
     const { place, visit, entry } = this;
     const leftUnopened = this.following !== undefined;
-    if (this.following?.subjects.has(subject(place))) return;
+    if (this.following?.subjects.has(subject(place))) return this.commitPanel(place);
     this.following = undefined;
     const { browser } = this.props;
     if (visit.address === entry.address) {
@@ -269,14 +270,8 @@ export class BrowserHistoryStore extends Store<{
     } else {
       const previous = parsePageAddress(entry.address) ?? GLOBAL_CHAT_PLACE;
       const ended = !leftUnopened && this.ended(previous, entry);
-      if (entry.from === visit.address && (ended || uncovers(previous, place))) {
-        this.goingBack = setTimeout(() => {
-          this.goingBack = undefined;
-          this.commit();
-        }, BACK_WAIT_MS);
-        browser.back();
-        return;
-      }
+      if (entry.from === visit.address && (ended || uncovers(previous, place)))
+        return this.goBack();
       // Settings is one page with tabs, and an entry that ended is no place to go back to.
       if (ended || (previous.page === "settings" && place.page === "settings")) {
         this.entry = { ...visit, ...(entry.from ? { from: entry.from } : null) };
@@ -287,6 +282,32 @@ export class BrowserHistoryStore extends Store<{
       }
     }
     this.remember();
+  }
+
+  /** The panel can open and close over a chat that is still opening. */
+  private commitPanel(place: Place) {
+    const { entry } = this;
+    const opening = parsePageAddress(entry.address);
+    if (place.page !== "conversation" || opening?.page !== "conversation") return;
+    const { panel: before, ...chat } = opening;
+    const address = pageAddress({ ...chat, ...(place.panel ? { panel: place.panel } : null) });
+    if (address === entry.address) return;
+    if (place.panel && !before) {
+      this.entry = { address, from: entry.address };
+      this.props.browser.push(this.entry, address);
+    } else if (entry.from === address) this.goBack();
+    else {
+      this.entry = { ...entry, address };
+      this.props.browser.replace(this.entry, address);
+    }
+  }
+
+  private goBack() {
+    this.goingBack = setTimeout(() => {
+      this.goingBack = undefined;
+      this.commit();
+    }, BACK_WAIT_MS);
+    this.props.browser.back();
   }
 
   /** The session of this entry was resolved, deleted or replaced while it was open. */

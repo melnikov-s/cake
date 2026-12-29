@@ -223,6 +223,83 @@ describe("browser history", () => {
     expect(page.active()).toBe("two");
   });
 
+  describe("while the chat is still opening", () => {
+    const slowly = () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      return { arrive: resolve, options: { client: { projectSessions: { open: () => promise } } } };
+    };
+
+    it.each(["before connecting", "after connecting"])(
+      "goes back from a panel opened %s to the chat",
+      async (when) => {
+        const { arrive, options } = slowly();
+        const tab = new Tab("/session/one");
+        using page = open(tab, options);
+        const panel = page.root.workspaceNavigatorStore;
+        if (when === "after connecting") page.connect();
+        await settled();
+        panel.show("todos");
+        await settled();
+        page.connect();
+        await settled();
+        arrive();
+        await settled();
+        expect(panel.visible).toBe(true);
+        expect(tab.addresses).toEqual(["/session/one", "/session/one?panel=to-dos"]);
+        tab.go(-1);
+        await settled();
+        expect([page.active(), panel.visible, tab.address]).toEqual(["one", false, "/session/one"]);
+        tab.go(1);
+        await settled();
+        expect([page.active(), panel.visible]).toEqual(["one", true]);
+        expect(tab.addresses).toHaveLength(2);
+      },
+    );
+
+    it.each(["Back", "its button"])(
+      "closes the panel with %s and still opens the chat",
+      async (by) => {
+        const { arrive, options } = slowly();
+        const tab = new Tab("/session/one");
+        using page = open(tab, options);
+        const panel = page.root.workspaceNavigatorStore;
+        page.connect();
+        await settled();
+        panel.show("todos");
+        await settled();
+        panel.show("sessions");
+        await settled();
+        expect(tab.addresses).toEqual(["/session/one", "/session/one?panel=sessions"]);
+        if (by === "Back") tab.go(-1);
+        else panel.close();
+        await settled();
+        expect([page.active(), panel.visible, tab.index]).toEqual(["one", false, 0]);
+        arrive();
+        await settled();
+        expect(page.root.sessionRegistry.findSession("one")).toBeDefined();
+        expect([page.active(), panel.visible, tab.index]).toEqual(["one", false, 0]);
+        await page.navigation.openSession("two");
+        await settled();
+        expect(tab.addresses).toEqual(["/session/one", "/session/two"]);
+      },
+    );
+
+    it("adds no entry for a panel that the address already names", async () => {
+      for (const overlays of [true, false]) {
+        phone = overlays;
+        const { arrive, options } = slowly();
+        const tab = new Tab("/session/one?panel=to-dos");
+        using page = open(tab, options);
+        await settled();
+        page.connect();
+        await settled();
+        arrive();
+        await settled();
+        expect(tab.addresses).toEqual(["/session/one" + (overlays ? "?panel=to-dos" : "")]);
+      }
+    });
+  });
+
   it("keeps the panel out of the address where it is beside the chat", async () => {
     phone = false;
     const tab = new Tab("/session/one");
