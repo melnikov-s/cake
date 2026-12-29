@@ -49,9 +49,17 @@ export const resolveBranchComparison = Effect.fn("SemanticReview.resolveBranchCo
       "HEAD",
       base.ref,
       record?.landedSourceCommit,
+      record?.combinedCommits,
     );
     // Without new work, a squash merge still leaves its commits to review.
-    if (range.base === range.tip) range = yield* outstandingRange(workspacePath, "HEAD", base.ref);
+    if (range.base === range.tip)
+      range = yield* outstandingRange(
+        workspacePath,
+        "HEAD",
+        base.ref,
+        undefined,
+        record?.combinedCommits,
+      );
     const { base: mergeBase, tip } = range;
     return {
       branch,

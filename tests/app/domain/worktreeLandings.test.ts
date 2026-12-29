@@ -122,6 +122,7 @@ function services(options: {
     batchTarget: () => Effect.fail(failure("batchTarget")),
     replayInBatch: () => Effect.fail(failure("replayInBatch")),
     repairBatch: () => Effect.fail(failure("repairBatch")),
+    recordCombinedCommit: () => Effect.fail(failure("recordCombinedCommit")),
     batchChanges: () => Effect.fail(failure("batchChanges")),
     checkBatch: () => Effect.fail(failure("checkBatch")),
     publishBatch: () => Effect.fail(failure("publishBatch")),

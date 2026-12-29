@@ -90,6 +90,9 @@ export const WorktreeRecord = Schema.Struct({
       publishing: Schema.optionalKey(MergePublication),
     }),
   ),
+  /** The combined commits that the agent of a merge batch was told to build its repair on. They are
+   * the batch's work, so the changes shown for this worktree count from the nearest one. */
+  combinedCommits: Schema.optionalKey(Schema.Array(bounded(1, 256))),
   createdAt: Schema.String,
 });
 export interface WorktreeRecord extends Schema.Schema.Type<typeof WorktreeRecord> {}

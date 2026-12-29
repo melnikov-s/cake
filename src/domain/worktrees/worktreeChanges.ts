@@ -42,7 +42,13 @@ export const inspect = Effect.fn("WorktreeChanges.inspect")(
       : yield* inferBase(run, { branch, requested: options.base });
     const base = inferred.base?.ref;
     const range = base
-      ? yield* outstandingRange(workspacePath, "HEAD", base, record?.landedSourceCommit)
+      ? yield* outstandingRange(
+          workspacePath,
+          "HEAD",
+          base,
+          record?.landedSourceCommit,
+          record?.combinedCommits,
+        )
       : null;
     const headRevision = range?.tip ?? (yield* run(["rev-parse", "HEAD"])).trim();
     const revisions = range ? [range.tip, `^${range.targetTip}`, `^${range.base}`] : [];

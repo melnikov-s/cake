@@ -28,6 +28,7 @@ const neutralManagedWorktrees = (): Service => ({
   batchTarget: () => unstubbed("ManagedWorktrees.batchTarget"),
   replayInBatch: () => unstubbed("ManagedWorktrees.replayInBatch"),
   repairBatch: () => unstubbed("ManagedWorktrees.repairBatch"),
+  recordCombinedCommit: () => unstubbed("ManagedWorktrees.recordCombinedCommit"),
   batchChanges: () => unstubbed("ManagedWorktrees.batchChanges"),
   checkBatch: () => unstubbed("ManagedWorktrees.checkBatch"),
   publishBatch: () => unstubbed("ManagedWorktrees.publishBatch"),

@@ -104,6 +104,7 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
   batchId: string,
 ) {
   const sessions = yield* WorktreeLandingAgent;
+  const worktrees = yield* ManagedWorktrees;
   const coordinator = yield* WorktreeLandingCoordinator;
   const { state } = coordinator;
   let session: AgentSession | undefined;
@@ -147,10 +148,16 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
     );
   });
   const publish = (agent: BatchAgent) =>
-    updateBatch(repository, (batch) =>
-      batch.running?.batchId === batchId
-        ? { ...batch, running: { ...batch.running, activity: "repairing", agent } }
-        : batch,
+    worktrees.recordCombinedCommit(agent.workingDirectory, agent.combined).pipe(
+      // Only the line counts of its session need it.
+      Effect.ignore({ log: "Warn", message: "Combined commit was not recorded" }),
+      Effect.andThen(
+        updateBatch(repository, (batch) =>
+          batch.running?.batchId === batchId
+            ? { ...batch, running: { ...batch.running, activity: "repairing", agent } }
+            : batch,
+        ),
+      ),
     );
   const current = batchOf(repository).pipe(Effect.map((batch) => batch?.running?.agent));
 

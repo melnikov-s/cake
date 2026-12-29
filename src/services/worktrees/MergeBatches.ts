@@ -226,6 +226,20 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
       return yield* internalError("The repair changed nothing.");
     return (yield* gitMutation(cwd, "commit-tree", tree, "-p", onto, "-m", message)).trim();
   });
+  const recordCombinedCommit = Effect.fn("MergeBatches.recordCombinedCommit")(function* (
+    worktreePath: string,
+    commit: string,
+  ) {
+    if ((yield* find(worktreePath)).combinedCommits?.includes(commit)) return;
+    yield* mutateRecords((records) =>
+      records.map((record) =>
+        record.worktreePath === worktreePath
+          ? { ...record, combinedCommits: [...(record.combinedCommits ?? []), commit] }
+          : record,
+      ),
+    );
+    yield* publishRecord(worktreePath);
+  });
   const batchChanges = Effect.fn("MergeBatches.changes")(function* (
     batchPath: string,
     from: string,
@@ -659,6 +673,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     batchTarget: (worktreePath: string) => find(worktreePath).pipe(Effect.flatMap(targetOf)),
     replayInBatch: replay,
     repairBatch,
+    recordCombinedCommit,
     batchChanges,
     checkBatch: check,
     publishBatch: publish,

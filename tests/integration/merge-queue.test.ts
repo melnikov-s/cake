@@ -21,6 +21,7 @@ import {
   Layer,
   Schedule,
   Schema,
+  Stream,
   SubscriptionRef,
 } from "effect";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
@@ -49,7 +50,10 @@ import { createCakeMergeQueueOperations } from "../../src/domain/worktrees/cake-
 import * as mergeManager from "../../src/domain/worktrees/mergeManager";
 import * as decisions from "../../src/domain/worktrees/mergeQueueDecisions";
 import * as mergeQueue from "../../src/domain/worktrees/mergeQueue";
+import { resolveBranchComparison } from "../../src/domain/worktrees/semanticReview";
 import { sessionLandings } from "../../src/domain/worktrees/sessionLandings";
+import * as worktreeCatalog from "../../src/domain/worktrees/worktreeCatalog";
+import * as worktreeChanges from "../../src/domain/worktrees/worktreeChanges";
 import * as worktreeLandings from "../../src/domain/worktrees/worktreeLandings";
 import * as worktreeMerges from "../../src/domain/worktrees/worktreeMerges";
 import { setProjectSettings } from "../../src/domain/projects/projects";
@@ -58,6 +62,8 @@ import { SessionBindingStorage } from "../../src/services/storage/SessionBinding
 import { createCheckout } from "../../src/domain/worktrees/worktreeCreation";
 import { CakeOperationRegistry } from "../../src/services/agent/runtime/cake-operation-registry";
 import type { GitRunner } from "../../src/services/git/Git";
+import { makeGitLive } from "../../src/services/git/GitLive";
+import { SessionCatalogChanges } from "../../src/services/session-catalogs/SessionCatalogChanges";
 import {
   makeMergeQueueStorageLive,
   MergeQueueStorage,
@@ -4252,6 +4258,113 @@ it("lets the agent look at main and send work back before the rest goes on", asy
     { sessionId: "alpha", text: expect.stringContaining("Use another word.") },
   ]);
   expect(project.subjects()).toEqual(["Work of beta", "Base"]);
+}, 60_000);
+
+/** A session's changes as its row, its changes view and its branch review show them. */
+const shownChanges = Effect.fn("shownChanges")(
+  function* (worktreePath: string) {
+    const update = yield* worktreeCatalog
+      .observe()
+      .pipe(
+        Stream.runHead,
+        Effect.flatMap(Effect.fromOption),
+        Effect.provide(
+          Layer.mock(SessionCatalogChanges, { initialThenChanges: () => Stream.empty }),
+        ),
+      );
+    if (update._tag !== "Snapshot") throw new Error("Expected a snapshot");
+    const panel = yield* worktreeChanges.inspect(worktreePath, {});
+    const { range } = yield* resolveBranchComparison({ workspacePath: worktreePath });
+    return {
+      row: update.worktrees.find((item) => item.worktreePath === worktreePath)?.contributionStats,
+      files: panel.files.map((file) => file.path),
+      commits: panel.commits.map((commit) => commit.subject),
+      reviewed: git(worktreePath, "diff", "--name-only", range.base, range.tip)
+        .split("\n")
+        .filter(Boolean),
+    };
+  },
+  Effect.provide(Layer.merge(makeGitLive(), NodeFileSystem.layer)),
+);
+
+it("shows only the agent's own changes, also on a new combination of its batch", async () => {
+  const project = setupSteps();
+  const nothing = { row: undefined, files: [], commits: [], reviewed: [] };
+  const fix = {
+    row: { additions: 1, deletions: 1 },
+    files: ["alpha.txt"],
+    commits: ["Fix the tests"],
+    reviewed: ["alpha.txt"],
+  };
+  const own = {
+    row: { additions: 1, deletions: 0 },
+    files: ["beta.txt"],
+    commits: ["Work of beta"],
+    reviewed: ["beta.txt"],
+  };
+  const seen: Array<Effect.Success<ReturnType<typeof shownChanges>>> = [];
+  const look = (worktree: string) =>
+    shownChanges(worktree).pipe(Effect.map((shown) => void seen.push(shown)));
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "FAILING\n" });
+      const beta = yield* cake.join("beta", { "beta.txt": "beta\n" }, { minutesAgo: 50 });
+      yield* cake.join("gamma", { "gamma.txt": "gamma\n" }, { minutesAgo: 40 });
+      const agent = cake.as("agent");
+      project.agent.act = (text) =>
+        Effect.gen(function* () {
+          const combined = /Combined commit, without any repair: ([0-9a-f]{40})/.exec(text)?.[1];
+          if (!combined) throw new Error("The agent was told no combined commit");
+          const { worktree } = project.agent;
+          const first = project.agent.asked.length === 1;
+          yield* look(worktree);
+          git(worktree, "reset", "-q", "--hard", combined);
+          yield* look(worktree);
+          const commit = fixTests(project, combined);
+          yield* look(worktree);
+          yield* look(beta);
+          const sessions = [yield* cake.reviewed("alpha"), yield* cake.reviewed("gamma")];
+          if (first) yield* agent.correct(yield* cake.reviewed("beta"), "Use another word.");
+          const { commit: checked } = yield* lastCheck(cake);
+          yield* agent.goOn({
+            sessions,
+            repair: { target: mainOf(project), commit, reason: "Fix" },
+            // Nothing was checked on the moved target yet.
+            ...(first
+              ? {
+                  recheck: {
+                    commit: checked,
+                    steps: Object.values(project.steps).map((step) => ({
+                      step,
+                      run: "all" as const,
+                    })),
+                  },
+                }
+              : null),
+          });
+          if (first) {
+            // So Cake drops this decision and gives the agent a new combination.
+            writeFileSync(join(project.root, "shared.txt"), "moved\n");
+            git(project.root, "commit", "-qam", "Moved");
+          }
+          return "complete" as const;
+        });
+      yield* cake.until(settled);
+      expect(project.agent.asked).toHaveLength(2);
+    }),
+  );
+  expect(seen).toEqual([
+    ...[nothing, nothing, fix, own],
+    // Until the agent moves to the new combination, its fix is still on the first one.
+    ...[fix, nothing, fix, own],
+  ]);
+  expect(project.subjects()).toEqual([
+    "Merge queue repair: Fix",
+    "Work of gamma",
+    "Work of alpha",
+    "Moved",
+    "Base",
+  ]);
 }, 60_000);
 
 const wayOut = Effect.fn("wayOut")(function* (

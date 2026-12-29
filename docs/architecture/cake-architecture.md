@@ -377,6 +377,10 @@ left its base branch, as `git diff base...branch` does (`worktree-branch-diff.ts
 import of the base branch moves that commit. After a merge they count from the merged source
 commit instead, so only new work remains, even after a squash merge.
 
+The agent that repairs a merge batch builds on the batch's combined commit, which its base branch does
+not have. Each combined commit that Cake gives it is kept in its worktree record (`combinedCommits`),
+and its changes count from the nearest one in its history. Before its first own commit it shows nothing.
+
 When Cake merges a branch it stores the added and removed lines in the worktree record
 (`landedStats`). The session list shows them until there is new work, and after the checkout and
 branch are removed. Without a readable branch and saved numbers it shows nothing. Uncommitted

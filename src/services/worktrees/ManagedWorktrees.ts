@@ -132,6 +132,12 @@ interface MergeBatchesService {
     change: { readonly patch: string } | { readonly from: string; readonly commit: string },
     message: string,
   ) => Effect.Effect<string, ManagedWorktreeError>;
+  /** Notes that the agent in this worktree builds its repair on a combined commit. Only what it
+   * changes on top counts as its own work. */
+  readonly recordCombinedCommit: (
+    worktreePath: string,
+    commit: string,
+  ) => Effect.Effect<void, ManagedWorktreeError>;
   readonly batchChanges: (
     batchPath: string,
     from: string,

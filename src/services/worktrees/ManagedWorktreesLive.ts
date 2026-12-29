@@ -945,6 +945,11 @@ export const ManagedWorktreesLive: Layer.Layer<
         mapError("ManagedWorktrees.replayInBatch", mergeBatches.replayInBatch(...input)),
       repairBatch: (...input) =>
         mapError("ManagedWorktrees.repairBatch", mergeBatches.repairBatch(...input)),
+      recordCombinedCommit: (...input) =>
+        mapError(
+          "ManagedWorktrees.recordCombinedCommit",
+          mergeBatches.recordCombinedCommit(...input),
+        ),
       batchChanges: (...input) =>
         mapError("ManagedWorktrees.batchChanges", mergeBatches.batchChanges(...input)),
       checkBatch: (...input) =>
