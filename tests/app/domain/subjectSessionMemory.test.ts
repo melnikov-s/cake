@@ -78,8 +78,13 @@ it.effect(
           expect(history.match(/Choose tiles/g)).toHaveLength(1);
           expect(history).toMatch(/question start"\nuser: "Choose tiles"\nnative handoff$/);
         }).pipe(
-          Effect.provide(makeSessionFamilyStorageLive(join(directory, "family.json"))),
-          Effect.provide(Layer.mock(ProjectAccess, { isAllowed: () => Effect.succeed(true) })),
+          Effect.provide(
+            makeSessionFamilyStorageLive(join(directory, "family.json")).pipe(
+              Layer.provideMerge(
+                Layer.mock(ProjectAccess, { isAllowed: () => Effect.succeed(true) }),
+              ),
+            ),
+          ),
         );
         const page = yield* memory.subjectMessages({ chatId: chat.chatId, subjectId, limit: 10 });
         expect(page.messages.map((row) => row.sourceSessionId)).toEqual([
@@ -186,9 +191,10 @@ it.effect(
               ),
           }),
           Effect.provide(
-            Layer.mock(ProjectAccess, { isAllowed: () => Effect.sync(() => allowed) }),
+            Layer.mock(ProjectAccess, { isAllowed: () => Effect.sync(() => allowed) }).pipe(
+              Layer.provideMerge(makeSessionFamilyStorageLive(join(directory, "family.json"))),
+            ),
           ),
-          Effect.provide(makeSessionFamilyStorageLive(join(directory, "family.json"))),
         );
       }),
     ).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer))),

@@ -391,7 +391,7 @@ it.effect(
       expect(log).toContain("Phone dictation abandoned");
       expect(log).not.toContain("heard");
       expect(log).not.toContain(encoded(0, 100).slice(0, 40));
-    }).pipe(Effect.provide(layer(engine)), Effect.provide(Logger.layer([logger])));
+    }).pipe(Effect.provide(layer(engine).pipe(Layer.provideMerge(Logger.layer([logger])))));
   },
 );
 

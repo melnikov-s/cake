@@ -4466,16 +4466,19 @@ describe("Subagents", () => {
           );
           yield* subagentLifetime.close("parent-other", other.handleId);
         }).pipe(
-          Effect.provide(fixture.layer),
           Effect.provide(
-            fakeSessionArchiveStorage({
-              deleteAuxiliary: (id, location) =>
-                Effect.sync(() => {
-                  assert.equal(location.activeRoot, "/private-sessions");
-                  deleted.push(id);
-                  fixture.persisted.delete(id);
+            fixture.layer.pipe(
+              Layer.provideMerge(
+                fakeSessionArchiveStorage({
+                  deleteAuxiliary: (id, location) =>
+                    Effect.sync(() => {
+                      assert.equal(location.activeRoot, "/private-sessions");
+                      deleted.push(id);
+                      fixture.persisted.delete(id);
+                    }),
                 }),
-            }),
+              ),
+            ),
           ),
         );
       }),

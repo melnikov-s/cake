@@ -1,6 +1,6 @@
 import { beforeEach, vi } from "vitest";
 import { expect, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Logger, Schema, Stream } from "effect";
+import { Deferred, Effect, Fiber, Layer, Logger, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import type { DictationVocabulary } from "../../../src/contracts/dictation/vocabulary";
 import {
@@ -843,13 +843,16 @@ it.effect(
       expect(report).not.toContain("SECRET");
       expect(report).not.toContain("AAAAAA==");
     }).pipe(
-      Effect.provide(live()),
       Effect.provide(
-        Logger.layer([
-          Logger.make((entry) => {
-            logs.push(entry.message);
-          }),
-        ]),
+        live().pipe(
+          Layer.provideMerge(
+            Logger.layer([
+              Logger.make((entry) => {
+                logs.push(entry.message);
+              }),
+            ]),
+          ),
+        ),
       ),
     );
   },
@@ -869,13 +872,16 @@ it.effect("logs one model load with its duration; warm preparation adds no lines
     expect(ready).toHaveLength(1);
     expect(ready[0]!.message).toEqual(["Dictation engine ready", { loadMs: expect.any(Number) }]);
   }).pipe(
-    Effect.provide(live()),
     Effect.provide(
-      Logger.layer([
-        Logger.make((entry) => {
-          logs.push({ message: entry.message, level: entry.logLevel });
-        }),
-      ]),
+      live().pipe(
+        Layer.provideMerge(
+          Logger.layer([
+            Logger.make((entry) => {
+              logs.push({ message: entry.message, level: entry.logLevel });
+            }),
+          ]),
+        ),
+      ),
     ),
   );
 });

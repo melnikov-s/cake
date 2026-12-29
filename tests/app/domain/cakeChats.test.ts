@@ -279,9 +279,8 @@ describe("permanent Cake Chat", () => {
                 }),
               releaseSession: () => Effect.void,
             }),
-          ),
+          ).pipe(Layer.provideMerge(f.layer)),
         ),
-        Effect.provide(f.layer),
       );
     },
   );
@@ -321,9 +320,8 @@ describe("permanent Cake Chat", () => {
             Layer.succeed(CakeChatConfiguration, configuration),
             Layer.succeed(RendererConnection, { connectionId: 41, correlationId: "unknown-chat" }),
             Layer.mock(AttachmentUploads, {}),
-          ),
+          ).pipe(Layer.provideMerge(f.layer)),
         ),
-        Effect.provide(f.layer),
       );
     },
   );
@@ -360,9 +358,8 @@ describe("permanent Cake Chat", () => {
           Layer.succeed(CakeChatConfiguration, configuration),
           Layer.succeed(RendererConnection, { connectionId: 41, correlationId: "other-profile" }),
           Layer.mock(AttachmentUploads, {}),
-        ),
+        ).pipe(Layer.provideMerge(f.layer)),
       ),
-      Effect.provide(f.layer),
     );
   });
 
@@ -791,9 +788,8 @@ describe("permanent Cake Chat", () => {
       Effect.provide(
         fakeSessionArchiveStorage({
           locate: (_id, { cwd }) => Effect.succeed(cwd === "/other" ? "active" : undefined),
-        }),
+        }).pipe(Layer.provideMerge(f.layer)),
       ),
-      Effect.provide(f.layer),
     );
   });
 

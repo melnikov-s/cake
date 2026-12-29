@@ -6,7 +6,7 @@ import { join } from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { JsonValue, ToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { Effect, type Schema } from "effect";
+import { Effect, Layer, type Schema } from "effect";
 import {
   CAKE_CHAT_SESSION_ID,
   memorySideChatId,
@@ -341,8 +341,11 @@ export async function seedPermanentSideChat(
           fork: { readOnly: false, instructions: "", through: `entry-${at}-text` },
         }),
       ),
-      Effect.provide(makeSessionBindingStorageLive(join(cakeHome, "state"))),
-      Effect.provide(NodeServices.layer),
+      Effect.provide(
+        makeSessionBindingStorageLive(join(cakeHome, "state")).pipe(
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
     ),
   );
   const ids = await append(cakeHome, manager, { chatId, sideChatId }, entries);

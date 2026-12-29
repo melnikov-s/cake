@@ -1145,9 +1145,9 @@ it.effect("isolates the live working set from history and restores only the inde
       expect((yield* todos.list(project)).items).toHaveLength(1);
     }).pipe(Effect.provide(owner, { local: true }));
   }).pipe(
-    Effect.provide(f.layer),
-    Effect.provide(NodeFileSystem.layer),
-    Effect.provide(Path.layer),
+    Effect.provide(
+      f.layer.pipe(Layer.provideMerge(NodeFileSystem.layer), Layer.provideMerge(Path.layer)),
+    ),
   );
 });
 

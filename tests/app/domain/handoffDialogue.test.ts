@@ -303,19 +303,22 @@ it.effect(
           [successor, "Done"],
         ]);
       }).pipe(
-        Effect.provide(historyLayer(history)),
         Effect.provide(
-          Layer.mock(SessionBindingStorage, {
-            get: (sessionId) =>
-              Effect.succeed({
-                sessionId,
-                integration: "cake.claude",
-                nativeRef: "native",
-                workingDirectory: project,
-                sessionDirectory: "/sessions",
-                createdAt: 1,
+          historyLayer(history).pipe(
+            Layer.provideMerge(
+              Layer.mock(SessionBindingStorage, {
+                get: (sessionId) =>
+                  Effect.succeed({
+                    sessionId,
+                    integration: "cake.claude",
+                    nativeRef: "native",
+                    workingDirectory: project,
+                    sessionDirectory: "/sessions",
+                    createdAt: 1,
+                  }),
               }),
-          }),
+            ),
+          ),
         ),
       ),
     ),
@@ -410,15 +413,16 @@ it.effect(
               ],
             };
           },
-        }),
-      ),
-      Effect.provide(
-        Layer.mock(ChatMemoryStorage, {
-          handoffRecords: () =>
-            Effect.fail(
-              new ChatMemoryError({ operation: "handoffRecords", message: "unavailable" }),
-            ),
-        }),
+        }).pipe(
+          Layer.provideMerge(
+            Layer.mock(ChatMemoryStorage, {
+              handoffRecords: () =>
+                Effect.fail(
+                  new ChatMemoryError({ operation: "handoffRecords", message: "unavailable" }),
+                ),
+            }),
+          ),
+        ),
       ),
     ),
 );

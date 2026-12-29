@@ -2,7 +2,7 @@ import { execFile, execFileSync, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual, promisify } from "node:util";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import { expect, it, onTestFinished } from "vitest";
 import { installedUpdate, superviseCake, type CakeLaunch } from "../../scripts/source-launcher.mjs";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
@@ -182,9 +182,10 @@ async function update(mode: Mode) {
   await Effect.runPromise(
     Effect.flatMap(ApplicationStorage, (storage) => storage.load()).pipe(
       Effect.provide(
-        makeApplicationStorageLive(state, join(root, "prompts"), { mayStartJournal: () => false }),
+        makeApplicationStorageLive(state, join(root, "prompts"), {
+          mayStartJournal: () => false,
+        }).pipe(Layer.provideMerge(BootstrapLive)),
       ),
-      Effect.provide(BootstrapLive),
     ),
   );
 
