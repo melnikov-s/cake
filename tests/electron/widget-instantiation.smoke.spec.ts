@@ -9,6 +9,7 @@ import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-i
 import { asked, seedPermanentChat } from "../helpers/permanentChat";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
+const pictures = join(repositoryRoot, ".visual-captures/artifact-capture");
 const templateId = "reusable-checklist";
 const instanceId = "independent-checklist";
 const templateState = {
@@ -26,6 +27,7 @@ function render() {
   document.querySelector('h1').textContent = snapshot.value.title;
   document.querySelector('span').textContent = snapshot.value.items[0].text;
   checkbox.checked = snapshot.value.items[0].done;
+  document.body.style.background = checkbox.checked ? 'rgb(0, 128, 0)' : 'white';
 }
 api.subscribe(render);
 api.read().then(render);
@@ -39,7 +41,8 @@ const reactSource = `import { useArtifactState } from '@cake/artifact-sdk';
 export default function Checklist() {
   const { value, hydrated, save } = useArtifactState({ title: '', items: [{ text: '', done: false }] });
   if (!hydrated) return null;
-  return <main><h1>{value.title}</h1><label>
+  const background = value.items[0].done ? 'rgb(0, 128, 0)' : 'white';
+  return <main style={{ minHeight: '100vh', background }}><h1>{value.title}</h1><label>
     <input type="checkbox" checked={value.items[0].done} onChange={event => void save({
       ...value, items: [{ ...value.items[0], done: event.target.checked }]
     })} /><span>{value.items[0].text}</span>
@@ -167,6 +170,44 @@ for (const language of ["html", "react"] as const) {
       });
       await expect(drawing.getByRole("heading", { name: "Updated checklist" })).toBeVisible();
       expect(await iframe.getAttribute("src")).toBe(src);
+      // Only Electron draws this picture: it has to show what changed after publication.
+      const picture = await app.evaluate(
+        async ({ nativeImage }, input) => {
+          const operation = Reflect.get(globalThis, "cakeSmokeInvokeArtifact") as (
+            value: typeof input,
+          ) => Promise<{
+            content: { type: string; data?: string }[];
+            details: { result: unknown };
+          }>;
+          const { content, details } = await operation(input);
+          const data = content.find(({ type }) => type === "image")!.data!;
+          const image = nativeImage.createFromBuffer(Buffer.from(data, "base64"));
+          const { width, height } = image.getSize();
+          const pixel = image.toBitmap().subarray(4 * (width * (height >> 1) + (width >> 1)));
+          return { data, width, height, bgr: [...pixel.subarray(0, 3)], result: details.result };
+        },
+        {
+          sessionId: CAKE_CHAT_SESSION_ID,
+          workingDirectory: project,
+          command: "artifacts.capture",
+          input: { reference: instanceId, viewport: { width: 820, height: 1180 } },
+        },
+      );
+      await mkdir(pictures, { recursive: true });
+      await writeFile(join(pictures, `${language}.png`), Buffer.from(picture.data, "base64"));
+      expect(picture).toMatchObject({
+        width: 820,
+        height: 1180,
+        bgr: [0, 128, 0],
+        result: {
+          exactRef: `cake://artifact/${instanceId}@r1`,
+          stateVersion: beforeEdit.version + 1,
+        },
+      });
+      // Looking doesn't touch the state that the picture shows.
+      expect(
+        await invoke<ChecklistState>("artifacts.state.read", { lineageId: instanceId }),
+      ).toMatchObject({ version: beforeEdit.version + 1 });
       expect(
         await invoke<ChecklistState>("artifacts.state.read", { lineageId: templateId }),
       ).toEqual(original);

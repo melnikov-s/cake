@@ -10,6 +10,7 @@ import type { BrowserHistoryControls } from "./BrowserHistoryStore";
 import { AutomationSessionsStore } from "./AutomationSessionsStore";
 import {
   CAKE_CHAT_SESSION_ID,
+  isCakeChatSessionId,
   isProjectChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
 import { opusRecorder, type OpusRecorder } from "../dictation/opus-recorder";
@@ -118,6 +119,11 @@ import { ModelCatalogContext } from "./context/ModelCatalogContext";
 import { UtilityModelContext } from "./context/UtilityModelContext";
 import { PresetDefaultsContext } from "./context/PresetDefaultsContext";
 import { ArtifactNavigationContext } from "./context/ArtifactNavigationContext";
+import {
+  formatArtifactRef,
+  type ArtifactLineageId,
+} from "../../contracts/artifacts/artifact-lineage";
+import type { ArtifactWindowTarget } from "../../contracts/artifacts/artifact-window";
 import type { ArtifactNavigationContext as NavigationContext } from "../../contracts/artifacts/artifact-navigation-context";
 
 export class RootStore extends Store<{
@@ -128,6 +134,8 @@ export class RootStore extends Store<{
   connection?: HostConnection;
   browserHost: boolean;
   browserHistory?: BrowserHistoryControls;
+  /** This page shows one artifact and nothing else, so it must not open a chat. */
+  artifactPage?: ArtifactWindowTarget;
   microphone?: Microphone;
   opusRecorder?: OpusRecorder;
   speechPlayback?: SpeechPlayback;
@@ -439,6 +447,16 @@ export class RootStore extends Store<{
       const active = this.appShellStore.activeConversation;
       let projectPath: string | undefined;
       let session: NavigationContext["session"] = active ? { ...active } : null;
+      const openedFrom = this.props.artifactPage?.sessionId;
+      if (openedFrom)
+        session = {
+          sessionId: openedFrom,
+          kind: isProjectChatSessionId(openedFrom)
+            ? "project-chat"
+            : isCakeChatSessionId(openedFrom)
+              ? "cake-chat"
+              : "project-session",
+        };
       if (active?.kind === "cake-chat") {
         const projectChat = isProjectChatSessionId(active.sessionId);
         projectPath = projectChat
@@ -502,6 +520,8 @@ export class RootStore extends Store<{
     return createStore(ArtifactMenuStore, {
       model: this.props.projection.artifacts,
       currentSessionId: () => {
+        // A change closes the artifact, and this window has no other content.
+        if (this.props.artifactPage) return this.props.artifactPage.sessionId;
         const selection = this.appShellStore.selection;
         return selection.kind === "project-session" || selection.kind === "cake-chat"
           ? selection.sessionId
@@ -541,6 +561,8 @@ export class RootStore extends Store<{
 
   @child
   get inlineWidgetStore(): InlineWidgetStore {
+    // Both would need a chat in this window.
+    if (this.props.artifactPage) return createStore(InlineWidgetStore, {});
     return createStore(InlineWidgetStore, {
       composer: () => this.widgetComposerStore,
       repair: async (artifact, diagnostic) => {
@@ -667,6 +689,24 @@ export class RootStore extends Store<{
     const summary = this.sessionCatalogStore.find(sessionId);
     if (summary) this.sessionRegistry.load(sessionId, summary.workingDirectory);
     else this.sessionRegistry.observationRetention.retain(sessionId);
+  }
+
+  /** Only a desktop app opens windows. */
+  get canOpenArtifactWindow() {
+    return !this.props.browserHost;
+  }
+
+  /** `sessionId` is the chat that the artifact is opened from, never its creator. */
+  async openArtifactWindow(lineageId: ArtifactLineageId, sessionId?: string) {
+    if (!this.canOpenArtifactWindow)
+      throw new Error("Cake's browser version can't open windows. Use the desktop app.");
+    const options = { signal: this.signal };
+    // Rejects an unknown artifact here, not in an empty window.
+    await this.client.artifacts.referenceMetadata(formatArtifactRef({ lineageId }), options);
+    return this.client.electron.openArtifactWindow(
+      { lineageId, ...(sessionId ? { sessionId } : null) },
+      options,
+    );
   }
 
   private async prepareSessionChat(sessionId: string) {
@@ -1521,6 +1561,7 @@ export class RootStore extends Store<{
         prepareSessionChat: (sessionId) => this.prepareSessionChat(sessionId),
         openReview: (sessionId) => this.semanticReviewStore.open(sessionId),
         navigationStore: this.navigationStore,
+        openArtifactWindow: (lineageId, sessionId) => this.openArtifactWindow(lineageId, sessionId),
       }),
       operations: this.sessionOperationCoordinator,
       cakeChatRequests: () =>
@@ -1554,7 +1595,14 @@ export class RootStore extends Store<{
     super(props);
     this.effect(() => {
       if (this.props.connection?.connected === false) return;
-      untracked(() => void this.cakeChatCollectionStore.initialize());
+      const { artifactPage } = this.props;
+      untracked(() => {
+        if (!artifactPage) return void this.cakeChatCollectionStore.initialize();
+        const { detailStore } = this.artifactMenuStore;
+        // A reconnection updates an artifact that is shown by itself. It can't finish a first load.
+        if (!detailStore.selectedRecord)
+          this.artifactMenuStore.open(artifactPage.sessionId, artifactPage.lineageId);
+      });
     });
   }
 }

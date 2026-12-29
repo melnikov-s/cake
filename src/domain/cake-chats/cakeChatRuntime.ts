@@ -176,6 +176,8 @@ const CAKE_CHAT_OPERATIONS = [
   "artifacts.replace",
   "artifacts.selection.capture",
   "artifacts.source",
+  "artifacts.capture",
+  "artifacts.open-window",
   "browser.enter",
   "browser.cdp",
   "browser.events",

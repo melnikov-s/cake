@@ -37,6 +37,7 @@ import {
   integrationModelGuidance,
 } from "../model-presets/cake-model-selection";
 import { SessionNavigationInput, sessionNavigationHelp } from "./session-navigation";
+import { ArtifactWindowInput, artifactWindowHelp } from "../artifacts/artifact-window";
 import { SessionReviewInput, sessionReviewHelp } from "./session-review";
 import {
   AgentPendingListInput,
@@ -383,6 +384,12 @@ export const windowControlDefinitions = {
     args: SessionNavigationInput,
     scope: "global",
     discovery: sessionNavigationHelp,
+  },
+  "artifacts.open-window": {
+    command: "artifacts.open-window",
+    args: ArtifactWindowInput,
+    scope: "global",
+    discovery: artifactWindowHelp,
   },
   "sessions.review": {
     command: "sessions.review",

@@ -1,3 +1,4 @@
+import type { WidgetCaptureViewport } from "../../contracts/widgets/widget-capture-viewport";
 import { Clock, Context, Deferred, Effect, Layer, Schema, type Stream } from "effect";
 import { browserRequestTimeoutMs } from "../../contracts/browser/browser-deadlines";
 import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
@@ -449,6 +450,7 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
         widget: CompiledInlineWidget,
         signal: AbortSignal,
         initialState?: JsonValue,
+        viewport?: WidgetCaptureViewport,
       ) {
         const fail = (message: string) =>
           new RenderedWidgetCaptureError({ kind: "infrastructure", message });
@@ -476,6 +478,7 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
           sessionId,
           widget,
           initialState,
+          ...(viewport ? { viewport } : null),
         }).pipe(
           Effect.tapError(() => Effect.sync(() => requests.discard(requestId))),
           Effect.mapError((cause) => fail(cause.message)),
@@ -650,10 +653,11 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
 
     const requestWindowControl = Effect.fn("RendererRequestCoordinator.requestWindowControl")(
       function* (
-        connectionId: number,
+        callingConnectionId: number,
         invocation: WindowControlRequest["invocation"],
         source?: WindowControlRequest["source"],
       ) {
+        const connectionId = connections.commandWindow(callingConnectionId);
         if (connections.kind(connectionId) !== "desktop")
           return yield* coordinatorError(
             "requestWindowControl",

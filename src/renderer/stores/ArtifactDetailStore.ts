@@ -86,6 +86,13 @@ export class ArtifactDetailStore extends Store<{
     return this.selectedLineageId ? this.props.model.find(this.selectedLineageId) : undefined;
   }
 
+  /** The selected revision, once its content is here. */
+  get selectedRecord() {
+    return this.selectedRevision === undefined
+      ? undefined
+      : this.selectedLineage?.revision(this.selectedRevision)?.record;
+  }
+
   get selectedLinks() {
     return this.selectedLineageId
       ? this.props.model.links.filter((link) => link.lineageId === this.selectedLineageId)

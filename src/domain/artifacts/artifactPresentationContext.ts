@@ -4,18 +4,57 @@ import {
   type SessionChatPromptInput,
 } from "../../contracts/conversations/conversation-data";
 import { addArtifactPresentationReminder } from "../../contracts/artifacts/artifact-presentation-context";
-import { ArtifactStableRef } from "../../contracts/artifacts/artifact-lineage";
+import {
+  addStandaloneArtifactsReminder,
+  isStandaloneView,
+} from "../../contracts/artifacts/standalone-artifacts-context";
+import { ArtifactStableRef, formatArtifactRef } from "../../contracts/artifacts/artifact-lineage";
+import { ArtifactViews } from "../../services/artifacts/ArtifactViews";
 import { ArtifactStorage } from "../../services/storage/ArtifactStorage";
 import * as artifactWorkflows from "./artifactWorkflows";
+
+/** What the user has open outside the chat, as far as this chat may use it. */
+const standaloneArtifacts = Effect.fn("ArtifactPresentationContext.standaloneArtifacts")(function* (
+  sessionId: string,
+  presented: string | undefined,
+) {
+  const storage = yield* Effect.serviceOption(ArtifactStorage);
+  const views = yield* Effect.serviceOption(ArtifactViews);
+  if (Option.isNone(storage) || Option.isNone(views)) return [];
+  const { windows } = yield* views.value.read();
+  const open = new Map(
+    windows
+      .flatMap(({ visible }) => visible)
+      .filter((view) => isStandaloneView(view) && view.lineageId !== presented)
+      .map((view) => [formatArtifactRef(view), view.surface] as const),
+  );
+  const linked = yield* Effect.forEach(open, ([exactRef, surface]) =>
+    artifactWorkflows.resolveEffectiveReference(sessionId, exactRef).pipe(
+      Effect.map(({ revision: { snapshot } }) => ({
+        title: snapshot.title ?? null,
+        type: snapshot.kind,
+        exactRef,
+        surface,
+      })),
+      // Not linked to this chat. artifacts.viewing still names it.
+      Effect.option,
+    ),
+  ).pipe(Effect.provideService(ArtifactStorage, storage.value));
+  return linked.flatMap(Option.toArray);
+});
 
 /** Validate the owning conversation and use normal linked-artifact access, never grant by ID. */
 export const prepareInput = Effect.fn("ArtifactPresentationContext.prepareInput")(function* (
   input: SessionChatPromptInput,
-  text: string,
+  body: string,
 ) {
   if (input.crossSession || input.artifactPresentation === undefined || /^[!/]/.test(input.text))
-    return text;
+    return body;
   const view = input.artifactPresentation;
+  const text = addStandaloneArtifactsReminder(
+    body,
+    yield* standaloneArtifacts(input.sessionId, view?.artifactId),
+  );
   if (view === null) return addArtifactPresentationReminder(text, null);
   if (view.sessionId !== input.sessionId)
     return yield* new SessionChatError({

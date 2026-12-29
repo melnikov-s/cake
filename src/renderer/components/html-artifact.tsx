@@ -4,15 +4,18 @@ import type { CakeArtifactV1 } from "../../contracts/artifacts/artifact-contract
 export function HtmlArtifact({
   artifact,
   fill = false,
+  frameless = false,
 }: {
   artifact: Extract<CakeArtifactV1, { kind: "html" }>;
   fill?: boolean;
+  frameless?: boolean;
 }) {
   return (
     <iframe
       // Fullscreen owns the viewport; the document inside owns content scrolling.
       className={cn(
-        "w-full rounded-lg border border-border bg-background",
+        "w-full bg-background",
+        !frameless && "rounded-lg border border-border",
         fill && "h-full min-h-0",
       )}
       style={fill ? undefined : { height: artifact.payload.height ?? 240 }}

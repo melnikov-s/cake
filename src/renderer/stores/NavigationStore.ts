@@ -26,6 +26,7 @@ import { subagentLink } from "../../contracts/subagents/subagent-reference";
 import {
   decodeArtifactLineageId,
   decodeArtifactRevisionNumber,
+  parseArtifactRef,
 } from "../../contracts/artifacts/artifact-lineage";
 import type { AppShellStore, SessionHistoryEntry } from "./AppShellStore";
 import type { ArtifactLibraryStore } from "./ArtifactLibraryStore";
@@ -399,6 +400,29 @@ export class NavigationStore extends Store<{
       ? await ClientContext.consume(this)!.sessionChats.fullLink({ href }, { signal: this.signal })
       : href;
     return parseCakeLink(full);
+  }
+
+  /** Opens what the user chose in a window that has no chats of its own. */
+  async openLink(href: string) {
+    const link = parseCakeLink(href);
+    switch (link?.type) {
+      case "session":
+        return this.openSessionLink(link.sessionId, link.messageId, link.attachmentId);
+      case "subagent":
+        return this.openSubagentLink(link.parentSessionId, link.handleId, link.messageId);
+      case "todo":
+        return this.openTodoLink(link.todoId);
+      case "artifact": {
+        const { lineageId, revision } = parseArtifactRef(link.reference);
+        return this.openArtifact(
+          this.props.shell.activeConversation?.sessionId,
+          lineageId,
+          revision,
+        );
+      }
+      case undefined:
+        throw new Error("This link opens nothing in Cake.");
+    }
   }
 
   /** Opens either kind of Cake Session addressed by a Markdown session link. */

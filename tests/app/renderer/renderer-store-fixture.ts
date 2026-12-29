@@ -7,6 +7,7 @@ import type { ProjectRecord } from "../../../src/contracts/application/applicati
 import { mountRootStore } from "../../../src/renderer/bootstrap/mount-root-store";
 import { RootProjection } from "../../../src/renderer/models/RootProjection";
 import type { SessionSummaryFixture } from "./fixtures/catalog-fixtures";
+import type { ArtifactWindowTarget } from "../../../src/contracts/artifacts/artifact-window";
 import { createTestClient, type TestClientOverrides } from "./test-client";
 import type { DesktopConnectionStore } from "../../../src/renderer/stores/DesktopConnectionStore";
 import type { ConnectionStore } from "../../../src/renderer/stores/ConnectionStore";
@@ -22,6 +23,8 @@ export interface RendererStoreFixtureOptions {
   readonly microphone?: Microphone;
   /** The Store tree of the browser app instead of a desktop window. */
   readonly browserHost?: boolean;
+  /** The Store tree of a window that shows only this artifact. */
+  readonly artifactPage?: ArtifactWindowTarget;
   readonly opusRecorder?: OpusRecorder;
   readonly speechPlayback?: SpeechPlayback;
 }
@@ -82,6 +85,8 @@ export function createRendererStoreFixture(options: RendererStoreFixtureOptions 
     options.desktopConnection,
     options.connection,
     options.browserHost,
+    undefined,
+    options.artifactPage,
   );
 
   updateStore(root, {

@@ -33,6 +33,8 @@ import { WindowStatePersistence } from "../persistence/WindowStatePersistence";
 import { makeRemoteRuntime, makeRuntime, type Runtime } from "../runtime";
 import { DesktopConnectionStore } from "../stores/DesktopConnectionStore";
 import { mountRootStore } from "./mount-root-store";
+import type { ArtifactWindowTarget } from "../../contracts/artifacts/artifact-window";
+import { mountArtifactWindow } from "./start-artifact-window";
 import { startCakeChatOverlay } from "./start-cake-chat-overlay";
 
 interface PersistenceRef {
@@ -46,8 +48,12 @@ interface PersistenceRef {
 export async function startDesktop(
   bridge: NonNullable<typeof window.cake>,
   root: Root,
-  overlay: boolean,
+  shows: "app" | "cake-chat-overlay" | ArtifactWindowTarget,
 ) {
+  const mountWindow = (runtime: Runtime, client: Client, connection: DesktopConnectionStore) =>
+    shows === "app" || shows === "cake-chat-overlay"
+      ? mountDesktop(root, runtime, client, connection, shows === "cake-chat-overlay")
+      : mountArtifactWindow(root, runtime, client, connection, shows);
   const initialRuntime = makeRuntime(bridge.rpc);
   const host = await makeClient(initialRuntime).desktopHost.current();
   let runtime: Runtime = initialRuntime;
@@ -65,7 +71,7 @@ export async function startDesktop(
         connection.connectionChanged(true);
         if (!started) {
           started = true;
-          await mountDesktop(root, runtime, client, connection, overlay);
+          await mountWindow(runtime, client, connection);
         }
       },
     }),
@@ -94,7 +100,7 @@ export async function startDesktop(
     void connection.retry();
   } else {
     client = makeClient(runtime);
-    await mountDesktop(root, runtime, client, connection, overlay);
+    await mountWindow(runtime, client, connection);
   }
   window.addEventListener(
     "pagehide",

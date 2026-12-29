@@ -3,6 +3,7 @@
  */
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { StoreProvider } from "r-state-tree/react";
 import { Schema } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -125,12 +126,14 @@ function renderLibrary(
   fixture.root.artifactLibraryStore.open(activeSessionId);
   const events = artifactObserverWorkflowEvents(fixture.root);
   const view = render(
-    <ArtifactLibrary
-      store={fixture.root.artifactLibraryStore}
-      referencePreviews={fixture.root.artifactReferencePreviewStore}
-      sessions={fixture.root.sessionCatalogStore}
-      inlineWidgets={fixture.root.inlineWidgetStore}
-    />,
+    <StoreProvider store={fixture.root}>
+      <ArtifactLibrary
+        store={fixture.root.artifactLibraryStore}
+        referencePreviews={fixture.root.artifactReferencePreviewStore}
+        sessions={fixture.root.sessionCatalogStore}
+        inlineWidgets={fixture.root.inlineWidgetStore}
+      />
+    </StoreProvider>,
   );
   return {
     user: userEvent.setup(),

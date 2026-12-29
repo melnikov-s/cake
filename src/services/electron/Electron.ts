@@ -55,11 +55,16 @@ export interface ElectronService {
     connectionId: number,
     request: Payload<"resize-cake-chat-overlay">,
   ) => Effect.Effect<Success<"resize-cake-chat-overlay">, ElectronError>;
-  /** Hides the drop-down overlay and brings a main window forward, optionally opening a session. */
+  /** Hides the drop-down overlay and brings a main window forward, optionally opening a Cake link. */
   readonly showMainWindow: (
     connectionId: number,
     request: Payload<"show-main-window">,
   ) => Effect.Effect<Success<"show-main-window">, ElectronError>;
+  /** Shows an artifact alone in a window, or brings its open window to the front. */
+  readonly openArtifactWindow: (
+    connectionId: number,
+    request: Payload<"open-artifact-window">,
+  ) => Effect.Effect<Success<"open-artifact-window">, ElectronError>;
   readonly startScreenCapture: (
     connectionId: number,
     request: Payload<"start-screen-capture">,

@@ -1,5 +1,6 @@
 import { Context, type Effect } from "effect";
 import type { CompiledInlineWidget } from "../../contracts/widgets/inline-widget-contract";
+import type { WidgetCaptureViewport } from "../../contracts/widgets/widget-capture-viewport";
 import type { JsonValue } from "../../contracts/serialization/json-contract";
 import type { RenderedWidgetCaptureError } from "../../contracts/widgets/rendered-widget-capture-errors";
 
@@ -17,6 +18,7 @@ export class RenderedWidgetCapture extends Context.Service<
       widget: CompiledInlineWidget,
       signal: AbortSignal,
       initialState?: JsonValue,
+      viewport?: WidgetCaptureViewport,
     ) => Effect.Effect<RenderedWidgetCaptureResult, RenderedWidgetCaptureError>;
   }
 >()("cake/services/widgets/RenderedWidgetCapture") {}

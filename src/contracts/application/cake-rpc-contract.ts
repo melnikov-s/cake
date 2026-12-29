@@ -1,3 +1,5 @@
+import { ArtifactWindowTarget } from "../artifacts/artifact-window";
+import { WidgetCaptureViewport } from "../widgets/widget-capture-viewport";
 import { BrowserMenu, BrowserMenuAction } from "../browser/browser-menu";
 import { BrowserPreferencesChange } from "../browser/browser-preferences";
 import { ProjectIconArtwork } from "../projects/project-icon-generation";
@@ -110,9 +112,9 @@ const cakeEventSchemas = {
     type: Schema.Literal("cake-chat-overlay-shown"),
     ...CakeChatOverlayShownContext.fields,
   }),
-  "session-open-requested": Schema.Struct({
-    type: Schema.Literal("session-open-requested"),
-    sessionId: bounded(1, 256),
+  "cake-link-open-requested": Schema.Struct({
+    type: Schema.Literal("cake-link-open-requested"),
+    link: bounded(1, 4_096),
   }),
   "renderer-events-ready": Schema.Struct({
     type: Schema.Literal("renderer-events-ready"),
@@ -264,6 +266,7 @@ const cakeEventSchemas = {
     sessionId: stringMax(256),
     widget: Schema.Struct({ token: stringMax(64), url: stringMax(512) }),
     initialState: Schema.optional(jsonValueSchema),
+    viewport: Schema.optionalKey(WidgetCaptureViewport),
   }),
   "terminal-data": Schema.Struct({
     type: Schema.Literal("terminal-data"),
@@ -380,7 +383,7 @@ export const applicationEventSchema = Schema.Union([
   cakeEventSchemas["interview-closed"],
   cakeEventSchemas["screen-capture-requested"],
   cakeEventSchemas["voice-stop-requested"],
-  cakeEventSchemas["session-open-requested"],
+  cakeEventSchemas["cake-link-open-requested"],
   cakeEventSchemas["cake-chat-overlay-requested"],
   cakeEventSchemas["cake-chat-overlay-shown"],
   cakeEventSchemas["renderer-events-ready"],
@@ -451,7 +454,7 @@ export const cakeEventSchema = Schema.Union([
   cakeEventSchemas["artifact-execution-invalidated"],
   cakeEventSchemas["screen-capture-requested"],
   cakeEventSchemas["voice-stop-requested"],
-  cakeEventSchemas["session-open-requested"],
+  cakeEventSchemas["cake-link-open-requested"],
   cakeEventSchemas["cake-chat-overlay-requested"],
   cakeEventSchemas["cake-chat-overlay-shown"],
   cakeEventSchemas["renderer-events-ready"],
@@ -501,7 +504,8 @@ export const cakeRpcPayloadSchemas = {
   "show-cake-chat-overlay": Schema.Struct({ sessionId: Schema.String }),
   "hide-cake-chat-overlay": Schema.Struct({}),
   "resize-cake-chat-overlay": Schema.Struct({ height: int }),
-  "show-main-window": Schema.Struct({ sessionId: Schema.optionalKey(bounded(1, 256)) }),
+  "show-main-window": Schema.Struct({ link: Schema.optionalKey(bounded(1, 4_096)) }),
+  "open-artifact-window": ArtifactWindowTarget,
   "start-screen-capture": CapturePreferences,
   "screen-capture-state": Schema.Struct({}),
   "copy-screen-capture": Schema.Struct({ image: CaptureImage, annotationText: Schema.String }),
@@ -746,6 +750,7 @@ export const cakeRpcPayloadSchemas = {
     sessionId: stringMax(256),
     widget: Schema.Struct({ token: stringMax(64), url: stringMax(512) }),
     initialState: Schema.optional(jsonValueSchema),
+    viewport: Schema.optionalKey(WidgetCaptureViewport),
   }),
   "respond-widget-capture": Schema.Struct({
     requestId: uuid,
@@ -1017,6 +1022,7 @@ export const cakeRpcSuccessSchemas = {
   "hide-cake-chat-overlay": Schema.Struct({}),
   "resize-cake-chat-overlay": Schema.Struct({}),
   "show-main-window": Schema.Struct({}),
+  "open-artifact-window": Schema.Struct({ alreadyOpen: Schema.Boolean }),
   "start-screen-capture": CaptureCompletion,
   "screen-capture-state": ScreenCaptureSnapshot,
   "copy-screen-capture": Schema.Struct({}),

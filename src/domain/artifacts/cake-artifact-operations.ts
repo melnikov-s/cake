@@ -10,6 +10,7 @@ import { createCakeArtifactStateOperations } from "./cake-artifact-state-operati
 import { createSelectedDesignOperations } from "./cake-selected-design-operations";
 import { readPrototypeSource } from "../../services/widgets/prototype-source";
 import { Schema } from "effect";
+import { WidgetCaptureViewport } from "../../contracts/widgets/widget-capture-viewport";
 import { inlineWidgetLanguageSchema } from "../../contracts/widgets/inline-widget-contract";
 import type { WidgetGenerationProgress } from "../../contracts/widgets/widget-generation";
 import { retainedWidgetPreviewEvidence } from "../../contracts/widgets/widget-view-evidence";
@@ -100,6 +101,12 @@ const artifactReferenceSchema = Schema.String.check(
   Schema.isPattern(/^(?:cake:\/\/artifact\/)?[A-Za-z0-9][A-Za-z0-9._:-]*(?:@r[1-9][0-9]*)?$/),
 );
 const artifactResolveSchema = Schema.Struct({ reference: artifactReferenceSchema });
+/** The size of an iPad on its side. */
+const defaultCaptureViewport = { width: 1180, height: 820 };
+const artifactCaptureSchema = Schema.Struct({
+  reference: artifactReferenceSchema,
+  viewport: Schema.optionalKey(WidgetCaptureViewport),
+});
 const widgetInstanceFields = {
   description: descriptionSchema,
   id: artifactIdSchema,
@@ -908,119 +915,175 @@ export function createCakeArtifactOperations(
 
   const captureWidgetInstance = options.captureWidgetInstance;
   if (captureWidgetInstance)
-    operations.push({
-      command: "widgets.instantiate",
-      topic: "widgets",
-      summary: "Instantiate prepared widget",
-      inputSchema: widgetInstantiateSchema,
-      guidance: [
-        "Supply template (loaded skill) or exact linked reference, new ID and matching initialState. Prepared templates need no generation, compilation or discovery.",
-        "Use the loaded skill's complete call directly; no further reads, discovery or generation.",
-        "Template mutable state and hardcoded seed data are not copied as authoritative data. Supply the complete independent document in initialState. Read the template source/state contract first if needed.",
-        "For existing data/content use artifacts.state.read then artifacts.state.update. To show the same document again use artifacts.present. Only source/behavior changes or old hardcoded content need artifacts.replace.",
-        "A fresh rendered initial-state capture is returned, not the template's preview. This is not a new model review and does not verify every interaction. Publication is inline; do not add a redundant embed.",
-      ],
-      examples: [
-        {
-          input: {
-            id: "new-document",
-            title: "New document",
-            template: "editable-board",
-            initialState: { elements: [] },
-            fallback: { markdown: "Independent editable document." },
-          },
-        },
-        {
-          input: {
-            id: "second-diagram",
-            title: "Second diagram",
-            reference: "cake://artifact/editable-diagram@r1",
-            initialState: { nodes: [], edges: [] },
-            fallback: { markdown: "Second independent diagram." },
-          },
-        },
-      ],
-      result:
-        "New revision-one widget reference and fresh initial-state PNG, with explicit reuse execution facts. No generation or model review. A skill template is compiled once per session, at startup or on first use.",
-      async execute(input, context) {
-        // SAFETY: CakeOperationRegistry parsed input with widgetInstantiateSchema.
-        const instance = input as typeof widgetInstantiateSchema.Type;
-        const runtime = runtimeContext(context);
-        const origin = conversationRow(context);
-        if (context.signal.aborted) throw new Error("Widget instantiation was cancelled");
-        const reference =
-          "reference" in instance
-            ? stableReference(instance.reference)
-            : `skill:${instance.template}`;
-        let implementation: WidgetTemplate;
-        if ("reference" in instance) {
-          const template = (await resolveArtifact(reference)).record.artifact;
-          if (template.kind !== "widget")
-            throw new Error("Widget instantiation requires a linked widget template");
-          if (template.id === instance.id)
-            throw new Error("Widget instantiation requires a new lineage ID");
-          implementation = template.payload;
-        } else {
-          if (!options.resolveWidgetTemplate)
-            throw new Error(
-              `Skill widget templates are unavailable in this session. ${withoutTemplate}`,
-            );
-          implementation = await options.resolveWidgetTemplate(instance.template);
-        }
-        const preview = await captureWidgetInstance({
-          sessionId: runtime.sessionId,
-          browser: implementation.browser,
-          initialState: instance.initialState,
-          signal: context.signal,
-        });
-        if (context.signal.aborted) throw new Error("Widget instantiation was cancelled");
-        let payload: Extract<CakeArtifactV1, { kind: "widget" }>["payload"] = {
-          language: implementation.language,
-          source: implementation.source,
-          browser: implementation.browser,
-          brief: `Reused implementation from ${reference}. The caller supplied independent initialState; artifact-scoped mutable state is authoritative for this document.`,
-          preview,
-        };
-        if (implementation.generationSessionId)
-          payload = { ...payload, generationSessionId: implementation.generationSessionId };
-        const record = await persist(
+    operations.push(
+      {
+        command: "artifacts.capture",
+        topic: "artifacts",
+        summary: "See widget in its current saved state",
+        inputSchema: artifactCaptureSchema,
+        guidance: [
+          'Use this when the user says "look at this" about a widget, for example a drawing on their iPad, or to check your own artifacts.state.update. artifacts.viewing says what is open and where.',
+          "Cake renders the linked widget again with the saved state that every open view shares. artifacts.preview is only the picture from publication.",
+          "The picture is a new render: the user's scroll position, zoom, selection and unsaved input are not in it. Compare stateVersion with artifacts.state.read before you edit what you saw.",
+          "Widgets only. Read other kinds with artifacts.resolve-reference; they have no state.",
+        ],
+        examples: [
+          { input: { reference: "cake://artifact/floor-plan" } },
           {
-            protocol: "cake.artifact/v1",
-            id: instance.id,
-            sessionId: runtime.sessionId,
-            revision: 1,
-            kind: "widget",
-            title: instance.title,
-            ...(instance.description === undefined ? null : { description: instance.description }),
-            payload,
-            fallback: instance.fallback,
-            interaction: { mode: "present" },
-          },
-          runtime.sessionId,
-          { expectedVersion: 0, value: instance.initialState },
-        );
-        await show(record, origin);
-        const exactRef = `cake://artifact/${record.artifact.id}@r1`;
-        return cakeOperationImageResult(
-          {
-            artifactId: record.artifact.id,
-            artifactRevision: 1,
-            exactRef,
-            digest: record.digest,
-            previewEvidence: retainedWidgetPreviewEvidence(exactRef),
-            ...(origin ? null : savedNotShown),
-            execution: {
-              reusedFrom: reference,
-              retainedBrowserOutput: true,
-              generated: false,
-              compiled: false,
-              modelReviewed: false,
+            input: {
+              reference: "cake://artifact/floor-plan",
+              viewport: { width: 820, height: 1180 },
             },
           },
-          [{ type: "image", ...preview }],
-        );
+        ],
+        result:
+          "The exact revision, the version of the state in the picture, the size of the view and a native PNG image. Nothing is saved or shown to the user.",
+        limitations: [
+          "Needs a connected Cake desktop window. Data that a widget loads with its own backend tools is missing.",
+          "Content outside the view is cut off, as in the widget itself. Pass viewport {width, height} for another size.",
+          "Native image results require a direct cake tool call, not a structured codemode call.",
+        ],
+        async execute(input, context) {
+          // SAFETY: CakeOperationRegistry parsed input with artifactCaptureSchema.
+          const { reference, viewport = defaultCaptureViewport } =
+            input as typeof artifactCaptureSchema.Type;
+          if (!options.readArtifactState) throw new Error("Artifact state is unavailable");
+          const { record, metadata } = await resolveArtifact(reference);
+          const { artifact } = record;
+          if (artifact.kind !== "widget")
+            throw new Error(
+              `Only widgets have a current state to look at. Read this ${artifact.kind} artifact with artifacts.resolve-reference.`,
+            );
+          const state = await options.readArtifactState(artifact.id);
+          const image = await captureWidgetInstance({
+            sessionId: runtimeContext(context).sessionId,
+            browser: artifact.payload.browser,
+            ...(state.version === 0 ? null : { initialState: state.value }),
+            viewport,
+            signal: context.signal,
+          });
+          return cakeOperationImageResult(
+            { exactRef: metadata.exactRef, stateVersion: state.version, viewport: { ...viewport } },
+            [{ type: "image", ...image }],
+          );
+        },
       },
-    });
+      {
+        command: "widgets.instantiate",
+        topic: "widgets",
+        summary: "Instantiate prepared widget",
+        inputSchema: widgetInstantiateSchema,
+        guidance: [
+          "Supply template (loaded skill) or exact linked reference, new ID and matching initialState. Prepared templates need no generation, compilation or discovery.",
+          "Use the loaded skill's complete call directly; no further reads, discovery or generation.",
+          "Template mutable state and hardcoded seed data are not copied as authoritative data. Supply the complete independent document in initialState. Read the template source/state contract first if needed.",
+          "For existing data/content use artifacts.state.read then artifacts.state.update. To show the same document again use artifacts.present. Only source/behavior changes or old hardcoded content need artifacts.replace.",
+          "A fresh rendered initial-state capture is returned, not the template's preview. This is not a new model review and does not verify every interaction. Publication is inline; do not add a redundant embed.",
+        ],
+        examples: [
+          {
+            input: {
+              id: "new-document",
+              title: "New document",
+              template: "editable-board",
+              initialState: { elements: [] },
+              fallback: { markdown: "Independent editable document." },
+            },
+          },
+          {
+            input: {
+              id: "second-diagram",
+              title: "Second diagram",
+              reference: "cake://artifact/editable-diagram@r1",
+              initialState: { nodes: [], edges: [] },
+              fallback: { markdown: "Second independent diagram." },
+            },
+          },
+        ],
+        result:
+          "New revision-one widget reference and fresh initial-state PNG, with explicit reuse execution facts. No generation or model review. A skill template is compiled once per session, at startup or on first use.",
+        async execute(input, context) {
+          // SAFETY: CakeOperationRegistry parsed input with widgetInstantiateSchema.
+          const instance = input as typeof widgetInstantiateSchema.Type;
+          const runtime = runtimeContext(context);
+          const origin = conversationRow(context);
+          if (context.signal.aborted) throw new Error("Widget instantiation was cancelled");
+          const reference =
+            "reference" in instance
+              ? stableReference(instance.reference)
+              : `skill:${instance.template}`;
+          let implementation: WidgetTemplate;
+          if ("reference" in instance) {
+            const template = (await resolveArtifact(reference)).record.artifact;
+            if (template.kind !== "widget")
+              throw new Error("Widget instantiation requires a linked widget template");
+            if (template.id === instance.id)
+              throw new Error("Widget instantiation requires a new lineage ID");
+            implementation = template.payload;
+          } else {
+            if (!options.resolveWidgetTemplate)
+              throw new Error(
+                `Skill widget templates are unavailable in this session. ${withoutTemplate}`,
+              );
+            implementation = await options.resolveWidgetTemplate(instance.template);
+          }
+          const preview = await captureWidgetInstance({
+            sessionId: runtime.sessionId,
+            browser: implementation.browser,
+            initialState: instance.initialState,
+            signal: context.signal,
+          });
+          if (context.signal.aborted) throw new Error("Widget instantiation was cancelled");
+          let payload: Extract<CakeArtifactV1, { kind: "widget" }>["payload"] = {
+            language: implementation.language,
+            source: implementation.source,
+            browser: implementation.browser,
+            brief: `Reused implementation from ${reference}. The caller supplied independent initialState; artifact-scoped mutable state is authoritative for this document.`,
+            preview,
+          };
+          if (implementation.generationSessionId)
+            payload = { ...payload, generationSessionId: implementation.generationSessionId };
+          const record = await persist(
+            {
+              protocol: "cake.artifact/v1",
+              id: instance.id,
+              sessionId: runtime.sessionId,
+              revision: 1,
+              kind: "widget",
+              title: instance.title,
+              ...(instance.description === undefined
+                ? null
+                : { description: instance.description }),
+              payload,
+              fallback: instance.fallback,
+              interaction: { mode: "present" },
+            },
+            runtime.sessionId,
+            { expectedVersion: 0, value: instance.initialState },
+          );
+          await show(record, origin);
+          const exactRef = `cake://artifact/${record.artifact.id}@r1`;
+          return cakeOperationImageResult(
+            {
+              artifactId: record.artifact.id,
+              artifactRevision: 1,
+              exactRef,
+              digest: record.digest,
+              previewEvidence: retainedWidgetPreviewEvidence(exactRef),
+              ...(origin ? null : savedNotShown),
+              execution: {
+                reusedFrom: reference,
+                retainedBrowserOutput: true,
+                generated: false,
+                compiled: false,
+                modelReviewed: false,
+              },
+            },
+            [{ type: "image", ...preview }],
+          );
+        },
+      },
+    );
 
   if (authored)
     operations.push({

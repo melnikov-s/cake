@@ -23,9 +23,7 @@ export const ArtifactMenuSurface = observer(function ArtifactMenuSurface({
   const presentation = root.artifactPresentationStore;
   const detail = store.detailStore;
   const lineage = detail.selectedLineage;
-  const record = detail.selectedRevision
-    ? lineage?.revision(detail.selectedRevision)?.record
-    : undefined;
+  const record = detail.selectedRecord;
   const close = () => store.close();
   useLayoutEffect(() => {
     if (!shown || !paneStore || !record || !store.sessionId) return;
@@ -68,6 +66,7 @@ export const ArtifactMenuSurface = observer(function ArtifactMenuSurface({
       presentation={paneStore ? "side-panel" : "fullscreen"}
       onClose={close}
       stateSessionId={sessionId}
+      openedFrom={store.sessionId ?? null}
       inlineWidgets={root.inlineWidgetStore}
       messageBoard={detail.messageBoardStore}
       onOpenSourceLocation={behavior?.openSourceLocation}

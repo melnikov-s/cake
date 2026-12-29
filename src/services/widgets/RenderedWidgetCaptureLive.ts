@@ -1,14 +1,15 @@
 import { BrowserWindow } from "electron";
 import { Effect, Layer, Schema, Semaphore } from "effect";
 import type { CompiledInlineWidget } from "../../contracts/widgets/inline-widget-contract";
+import type { WidgetCaptureViewport } from "../../contracts/widgets/widget-capture-viewport";
 import type { JsonValue } from "../../contracts/serialization/json-contract";
 import { RenderedWidgetCapture } from "./RenderedWidgetCapture";
 import { RenderedWidgetCaptureError } from "../../contracts/widgets/rendered-widget-capture-errors";
 
 import { artifactStateWireError } from "../../contracts/widgets/artifact-state-wire";
 
-const CAPTURE_WIDTH = 560;
-const CAPTURE_HEIGHT = 480;
+/** Kept with an artifact and shown small, so its pixels are at 2x. */
+const KEPT = { width: 560, height: 480, scale: 2 };
 const MAX_CAPTURE_BYTES = 8_000_000;
 const READY_TIMEOUT_MS = 15_000;
 
@@ -89,36 +90,37 @@ const prepareScript = (
   document.body.append(frame);
 }))()`;
 
-const acquireWindow = Effect.acquireRelease(
-  Effect.try({
-    try: () => {
-      const window = new BrowserWindow({
-        width: CAPTURE_WIDTH,
-        height: CAPTURE_HEIGHT,
-        useContentSize: true,
-        show: false,
-        frame: false,
-        focusable: false,
-        skipTaskbar: true,
-        transparent: true,
-        webPreferences: {
-          contextIsolation: true,
-          nodeIntegration: false,
-          sandbox: true,
-          // Keep review pixels at 2x independently of the display hosting this hidden window.
-          offscreen: { deviceScaleFactor: 2 },
-          backgroundThrottling: false,
-          spellcheck: false,
-        },
-      });
-      window.setTitle("Cake Widget Review Capture");
-      window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-      return window;
-    },
-    catch: (cause) => failure("infrastructure", cause),
-  }),
-  (window) => Effect.sync(() => window.destroy()),
-);
+const acquireWindow = ({ width, height, scale }: typeof KEPT) =>
+  Effect.acquireRelease(
+    Effect.try({
+      try: () => {
+        const window = new BrowserWindow({
+          width,
+          height,
+          useContentSize: true,
+          show: false,
+          frame: false,
+          focusable: false,
+          skipTaskbar: true,
+          transparent: true,
+          webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+            // Independent of the display hosting this hidden window.
+            offscreen: { deviceScaleFactor: scale },
+            backgroundThrottling: false,
+            spellcheck: false,
+          },
+        });
+        window.setTitle("Cake Widget Review Capture");
+        window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+        return window;
+      },
+      catch: (cause) => failure("infrastructure", cause),
+    }),
+    (window) => Effect.sync(() => window.destroy()),
+  );
 
 const abortEffect = (signal: AbortSignal) =>
   Effect.callback<never, RenderedWidgetCaptureError>((resume) => {
@@ -137,13 +139,15 @@ export const RenderedWidgetCaptureLive = Layer.effect(
       widget: CompiledInlineWidget,
       signal: AbortSignal,
       initialState?: JsonValue,
+      viewport?: WidgetCaptureViewport,
     ) {
+      const size = viewport ? { ...viewport, scale: 1 } : KEPT;
       if (signal.aborted) return yield* failure("cancelled", "Widget review was cancelled");
       const work = lock.withPermits(1)(
         Effect.scoped(
           Effect.gen(function* () {
             if (signal.aborted) return yield* failure("cancelled", "Widget review was cancelled");
-            const window = yield* acquireWindow;
+            const window = yield* acquireWindow(size);
             yield* Effect.tryPromise({
               try: () =>
                 window.loadURL(
@@ -186,8 +190,8 @@ export const RenderedWidgetCaptureLive = Layer.effect(
             if (
               prepared.rect.x !== 0 ||
               prepared.rect.y !== 0 ||
-              prepared.rect.width !== CAPTURE_WIDTH ||
-              prepared.rect.height !== CAPTURE_HEIGHT
+              prepared.rect.width !== size.width ||
+              prepared.rect.height !== size.height
             )
               return yield* failure(
                 "infrastructure",

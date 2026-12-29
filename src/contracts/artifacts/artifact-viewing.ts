@@ -5,7 +5,8 @@ import { ArtifactNavigationContext } from "./artifact-navigation-context";
 export const ArtifactViewReference = Schema.Struct({
   lineageId: ArtifactLineageId,
   revision: ArtifactRevisionNumber,
-  surface: Schema.Literals(["inline", "pane", "fullscreen", "library"]),
+  /** `window` is a window that shows only this artifact. */
+  surface: Schema.Literals(["inline", "pane", "fullscreen", "library", "window"]),
 });
 export interface ArtifactViewReference extends Schema.Schema.Type<typeof ArtifactViewReference> {}
 

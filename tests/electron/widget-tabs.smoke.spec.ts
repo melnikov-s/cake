@@ -136,8 +136,8 @@ for (const theme of ["light", "dark"] as const) {
       ).toBeVisible();
       await expect(frame.getByText("Local count: 1", { exact: true })).toBeVisible();
       await emitRendererEvent(app, {
-        type: "session-open-requested",
-        sessionId: "visual-widget-tabs",
+        type: "cake-link-open-requested",
+        link: "cake://session/visual-widget-tabs",
       });
       await expect(
         frame.getByText("Current session: visual-widget-tabs", { exact: true }),

@@ -26,6 +26,13 @@ HTML widgets use cakeArtifact state; React uses @cake/artifact-sdk. Preserve lan
 Widgets receive live theme variables/data-theme; do not freeze colors or override host theme. Use semantic CSS variables, including inside Cake prototype frames; static `html.present` is different.
 [Live theme contract](widget-theme.md): tokens, System changes, canvas redraws, palette exceptions, reopen checks and immutable previews.
 
+## Work together in the artifact's own window
+
+`artifacts.open-window {reference}` opens the artifact alone in its own window of the desktop app, for example for an iPad that is a second display. If it already has a window, that window comes to the front. It never takes keyboard focus. The user can also use "Open in its own window" on the artifact.
+The user keeps talking in this chat. Their messages name the linked artifacts that are open in their own window; artifacts.viewing lists all of them (surface: window).
+artifacts.capture {reference, viewport?} returns a picture of a widget with its current saved state. It shows no scroll position, selection or unsaved input. artifacts.preview shows the state at publication instead.
+Edit with artifacts.state.read/update: changes appear on every open copy without a reload.
+
 ## Global tools and runtimes
 
 globals/viewing finds identities; inspect/tools/call exposes semantic APIs. Do not replace private state as an API.

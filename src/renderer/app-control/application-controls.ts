@@ -1,5 +1,8 @@
 import { windowControlDefinitions } from "../../contracts/application/window-control-definitions";
 import { Schema } from "effect";
+import { formatArtifactRef } from "../../contracts/artifacts/artifact-lineage";
+import { artifactWindowLineage } from "../../contracts/artifacts/artifact-window";
+import { describeError } from "../lib/error-details";
 import type { AppControlResult } from "./app-control-data";
 import { getAppState } from "./control-projections";
 import { trimmed } from "./control-arguments";
@@ -42,6 +45,23 @@ export const applicationControls = [
           error: "Agent session navigation is disabled in Settings → Agent for this window.",
         };
       return { ok: true, command, opened: await host.presentation.goUpOneLevel() };
+    },
+  }),
+  // Changes no selection, so it needs no permission to navigate.
+  defineControl({
+    ...windowControlDefinitions["artifacts.open-window"],
+    run: async (input, { host, source }, command): Promise<AppControlResult> => {
+      try {
+        const lineageId = artifactWindowLineage(input);
+        const { alreadyOpen } = await host.presentation.openArtifactWindow(
+          lineageId,
+          source?.sessionId,
+        );
+        const reference = formatArtifactRef({ lineageId });
+        return { ok: true, command, opened: { reference, alreadyOpen } };
+      } catch (error) {
+        return { ok: false, command, error: describeError(error).message };
+      }
     },
   }),
   defineControl({

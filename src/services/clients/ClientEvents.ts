@@ -37,7 +37,7 @@ export interface ClientEventsService {
       | "screen-capture-requested"
       | "application-hotkey-input"
       | "voice-stop-requested"
-      | "session-open-requested"
+      | "cake-link-open-requested"
       | "cake-chat-overlay-requested"
       | "cake-chat-overlay-shown"
       | "browser-entered"

@@ -20,6 +20,7 @@ export const respondWidgetCapture = Effect.fn("Renderer.respondWidgetCapture")(f
           sessionId: event.sessionId,
           widget: event.widget,
           initialState: event.initialState,
+          ...(event.viewport ? { viewport: event.viewport } : null),
         }).pipe(
           Effect.map((value) => ({ ok: true as const, ...value })),
           Effect.catch((cause) =>

@@ -10,7 +10,7 @@ There is no install flow, capability grant, permission screen or hosting Pi sess
 - `artifacts.globals({query?,offset?,limit?})`: globally retained metadata.
 - `artifacts.list`: artifacts linked to the calling conversation.
 - `artifacts.viewing({})`: visible references and active artifact per connected
-  window, including fullscreen; `callingWindow` identifies the caller's bound
+  window, including fullscreen and an artifact in its own window; `callingWindow` identifies the caller's bound
   window when available. Each report's `navigation` contains the same window-scoped
   project/session snapshot exposed to its artifact views. Do not guess which artifact
   "this" means or treat the calling agent's session as the user's selection.

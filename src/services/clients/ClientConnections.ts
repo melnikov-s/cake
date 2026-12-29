@@ -4,12 +4,15 @@ import { Context, Effect, Layer } from "effect";
 export class ClientConnections extends Context.Service<
   ClientConnections,
   {
-    readonly desktop: (nativeId: number) => number;
+    /** `openedBy` is the window that opened a window without navigation of its own. */
+    readonly desktop: (nativeId: number, openedBy?: number) => number;
     readonly socket: () => number;
     readonly remoteDesktop: (connectionId: number) => void;
     readonly nativeId: (connectionId: number) => number | undefined;
     readonly forNative: (nativeId: number) => number | undefined;
     readonly kind: (connectionId: number) => "desktop" | "browser" | undefined;
+    /** The window that carries out this one's window commands, such as opening a chat. */
+    readonly commandWindow: (connectionId: number) => number;
     readonly signal: (connectionId: number) => AbortSignal;
     readonly release: (connectionId: number) => void;
   }
@@ -21,7 +24,12 @@ export const ClientConnectionsLive = Layer.effect(
     let sequence = 0;
     const clients = new Map<
       number,
-      { kind: "desktop" | "browser"; nativeId?: number; lifetime: AbortController }
+      {
+        kind: "desktop" | "browser";
+        nativeId?: number;
+        openedBy?: number;
+        lifetime: AbortController;
+      }
     >();
     const natives = new Map<number, number>();
     yield* Effect.addFinalizer(() =>
@@ -36,12 +44,21 @@ export const ClientConnectionsLive = Layer.effect(
         throw new Error("Client connection identity exhausted");
       return ++sequence;
     };
+    const commandWindow = (id: number): number => {
+      const openedBy = clients.get(id)?.openedBy;
+      if (openedBy === undefined) return id;
+      if (clients.has(openedBy)) return commandWindow(openedBy);
+      const other = [...clients].find(
+        ([, client]) => client.nativeId !== undefined && client.openedBy === undefined,
+      );
+      return other?.[0] ?? id;
+    };
     return ClientConnections.of({
-      desktop: (nativeId) => {
+      desktop: (nativeId, openedBy) => {
         const existing = natives.get(nativeId);
         if (existing !== undefined) return existing;
         const id = allocate();
-        clients.set(id, { kind: "desktop", nativeId, lifetime: new AbortController() });
+        clients.set(id, { kind: "desktop", nativeId, openedBy, lifetime: new AbortController() });
         natives.set(nativeId, id);
         return id;
       },
@@ -60,6 +77,7 @@ export const ClientConnectionsLive = Layer.effect(
       },
       forNative: (id) => natives.get(id),
       kind: (id) => clients.get(id)?.kind,
+      commandWindow,
       signal: (id) => clients.get(id)?.lifetime.signal ?? AbortSignal.abort(),
       release: (id) => {
         const client = clients.get(id);

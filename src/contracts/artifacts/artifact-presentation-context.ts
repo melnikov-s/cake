@@ -39,8 +39,9 @@ export function addArtifactPresentationReminder(
   return `${text}\n\n${prefix}${contextGuidance} ${guidance}\n${data}\n</system-reminder>`;
 }
 
-export function splitArtifactPresentationReminder(text: string) {
-  const start = text.lastIndexOf(`\n\n${prefix}`);
+/** Takes a host-owned block off the end of a message, where only attachments may follow it. */
+export function splitTrailingReminder(text: string, blockPrefix: string) {
+  const start = text.lastIndexOf(`\n\n${blockPrefix}`);
   if (start < 0) return { text, reminder: undefined };
   const end = text.indexOf("\n</system-reminder>", start);
   if (end < 0) return { text, reminder: undefined };
@@ -60,14 +61,19 @@ export function splitArtifactPresentationReminder(text: string) {
     !(envelopes.startsWith("\n\n") && envelopes.slice(2).split("\n").every(isPiImageHint))
   )
     return { text, reminder: undefined };
-  const reminder = text.slice(start + 2, after);
+  return { text: text.slice(0, start) + suffix, reminder: text.slice(start + 2, after) };
+}
+
+export function splitArtifactPresentationReminder(text: string) {
+  const split = splitTrailingReminder(text, prefix);
   if (
+    split.reminder !== undefined &&
     ![targetGuidance, clearingGuidance].some((contextGuidance) =>
-      reminder.startsWith(`${prefix}${contextGuidance} ${guidance}\n`),
+      split.reminder?.startsWith(`${prefix}${contextGuidance} ${guidance}\n`),
     )
   )
     return { text, reminder: undefined };
-  return { text: text.slice(0, start) + suffix, reminder };
+  return split;
 }
 
 /** Sent context only; viewing an artifact never calls this transition. */

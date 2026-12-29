@@ -1,3 +1,4 @@
+import type { WidgetCaptureViewport } from "../widgets/widget-capture-viewport";
 import type {
   AuthoredWidgetRender,
   AuthoredWidgetRequest,
@@ -45,7 +46,10 @@ export interface CakeArtifactOperationOptions {
   captureWidgetInstance?(input: {
     sessionId: string;
     browser: WidgetBrowserOutput;
-    initialState: JsonValue;
+    /** Absent when nothing was saved yet. */
+    initialState?: JsonValue;
+    /** Otherwise the size of the pictures that Cake keeps. */
+    viewport?: WidgetCaptureViewport;
     signal: AbortSignal;
   }): Promise<WidgetPreview>;
   resolveArtifact?(reference: string): Promise<ResolvedAgentArtifact>;

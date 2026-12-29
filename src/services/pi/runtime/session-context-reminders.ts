@@ -1,4 +1,5 @@
 import { splitArtifactPresentationReminder } from "../../../contracts/artifacts/artifact-presentation-context";
+import { splitStandaloneArtifactsReminder } from "../../../contracts/artifacts/standalone-artifacts-context";
 import {
   responseModeReminderBoundary,
   stripResponseModeReminder,
@@ -39,7 +40,8 @@ export function splitContextReminders(text: string, origin?: InternalInput) {
       ? withoutPresentation.slice(review.length)
       : withoutPresentation;
   const artifact = splitArtifactPresentationReminder(bodyWithContext);
-  const references = splitReferenceNotifications(artifact.text);
+  const standalone = splitStandaloneArtifactsReminder(artifact.text);
+  const references = splitReferenceNotifications(standalone.text);
   const digest = splitSessionDigestReminder(references.text);
   const todos = splitProjectTodoReminder(digest.text);
   const batch = splitUpdateBatchReminder(todos.text);
@@ -51,6 +53,8 @@ export function splitContextReminders(text: string, origin?: InternalInput) {
   }
   if (artifact.reminder)
     reminders.push({ title: "Cake · application view", text: artifact.reminder });
+  if (standalone.reminder)
+    reminders.push({ title: "Cake · open in its own window", text: standalone.reminder });
   if (references.reminder)
     reminders.push({ title: referenceNotificationsTitle, text: references.reminder });
   if (digest.reminder && sessionNotificationEntries(digest.reminder).length)

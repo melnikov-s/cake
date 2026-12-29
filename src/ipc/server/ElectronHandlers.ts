@@ -32,6 +32,10 @@ export const electronHandlers = ElectronRpc.of({
     withConnection((id) =>
       Effect.flatMap(Electron, (service) => service.showMainWindow(id, request)),
     ),
+  "electron.open-artifact-window": (request) =>
+    withConnection((id) =>
+      Effect.flatMap(Electron, (service) => service.openArtifactWindow(id, request)),
+    ),
   "electron.start-screen-capture": (request) =>
     withConnection((id) =>
       Effect.flatMap(Electron, (service) => service.startScreenCapture(id, request)),

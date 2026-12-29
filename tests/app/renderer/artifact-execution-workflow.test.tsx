@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { StoreProvider } from "r-state-tree/react";
 import { Effect, Layer, ManagedRuntime, Queue, Schema } from "effect";
 import { artifactEventSchema } from "../../../src/contracts/application/cake-rpc-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -181,12 +182,14 @@ async function fixture(initiallyRunning = true) {
   );
   const stop = observeArtifactEvents(observer, renderer.root);
   const view = render(
-    <ArtifactLibrary
-      store={renderer.root.artifactLibraryStore}
-      referencePreviews={renderer.root.artifactReferencePreviewStore}
-      sessions={renderer.root.sessionCatalogStore}
-      inlineWidgets={renderer.root.inlineWidgetStore}
-    />,
+    <StoreProvider store={renderer.root}>
+      <ArtifactLibrary
+        store={renderer.root.artifactLibraryStore}
+        referencePreviews={renderer.root.artifactReferencePreviewStore}
+        sessions={renderer.root.sessionCatalogStore}
+        inlineWidgets={renderer.root.inlineWidgetStore}
+      />
+    </StoreProvider>,
   );
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: /Live dashboard/ }));

@@ -14,6 +14,7 @@ type ElectronOperation = keyof Pick<
   | "hide-cake-chat-overlay"
   | "resize-cake-chat-overlay"
   | "show-main-window"
+  | "open-artifact-window"
   | "start-screen-capture"
   | "screen-capture-state"
   | "copy-screen-capture"
@@ -45,6 +46,7 @@ export const ElectronRpc = RpcGroup.make(
   electronRpc("hide-cake-chat-overlay"),
   electronRpc("resize-cake-chat-overlay"),
   electronRpc("show-main-window"),
+  electronRpc("open-artifact-window"),
   electronRpc("start-screen-capture"),
   electronRpc("screen-capture-state"),
   electronRpc("copy-screen-capture"),

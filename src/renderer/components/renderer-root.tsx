@@ -5,6 +5,7 @@ import { StrictMode, useMemo, type ComponentProps } from "react";
 import { observer, StoreProvider } from "r-state-tree/react";
 import type { RootStore } from "../stores/RootStore";
 import { App } from "./app";
+import { ArtifactPage } from "./artifact-page";
 import { CakeChatOverlayApp } from "./cake-chat-overlay-app";
 import { NewSessionDialog } from "./new-session-dialog";
 import { IconButtonHotkeyProvider } from "./ui/icon-button";
@@ -23,8 +24,9 @@ import {
 
 interface RendererRootProps {
   rootStore: RootStore;
-  /** The drop-down overlay renders only the shared Cake Chat surface. */
-  variant?: "app" | "cake-chat-overlay";
+  /** The drop-down overlay renders only the shared Cake Chat surface, and an artifact's own window
+   * only that artifact. */
+  variant?: "app" | "cake-chat-overlay" | "artifact";
   /** Set in a browser. A desktop window has its own in the Root Store. */
   connection?: ConnectionStore;
   signIn?(): void;
@@ -32,6 +34,8 @@ interface RendererRootProps {
   openSession(sessionId: string, messageId?: string, attachmentId?: string): void;
   openSubagent(parentSessionId: string, handleId: string, messageId?: string): void;
   openTodo(todoId: string): void;
+  /** Where links to artifacts lead. By default they open in this window. */
+  openArtifact?(lineageId: string, revision?: number): void;
 }
 
 export const RendererRoot = observer(function RendererRoot({
@@ -43,16 +47,19 @@ export const RendererRoot = observer(function RendererRoot({
   openSession,
   openSubagent,
   openTodo,
+  openArtifact: openArtifactElsewhere,
 }: RendererRootProps) {
   // Window capabilities stay stable; navigation/catalog state is read when used,
   // not observed here and broadcast through every conversation's Markdown context.
   const actions = useMemo<ComponentProps<typeof MarkdownLinkProvider>["actions"]>(() => {
-    const openArtifact = (lineageId: string, revision?: number) =>
+    const openArtifact = (lineageId: string, revision?: number) => {
+      if (openArtifactElsewhere) return openArtifactElsewhere(lineageId, revision);
       rootStore.navigationStore.openArtifact(
         rootStore.appShellStore.activeConversation?.sessionId,
         lineageId,
         revision,
       );
+    };
     return {
       openExternalUrl,
       openArtifact: (reference) => {
@@ -97,7 +104,7 @@ export const RendererRoot = observer(function RendererRoot({
         />
       ),
     };
-  }, [rootStore, openExternalUrl, openSession, openSubagent, openTodo]);
+  }, [rootStore, openExternalUrl, openSession, openSubagent, openTodo, openArtifactElsewhere]);
   const filesystem = rootStore.client.filesystem;
   const inlineArtifacts = rootStore.inlineArtifactPreviewStore;
   const inlineWidgets = rootStore.inlineWidgetStore;
@@ -130,7 +137,9 @@ export const RendererRoot = observer(function RendererRoot({
                         )}
                         {variant === "cake-chat-overlay" && <ArtifactMenuSurface />}
                         <div className="min-h-0 flex-1">
-                          {variant === "cake-chat-overlay" ? (
+                          {variant === "artifact" ? (
+                            <ArtifactPage />
+                          ) : variant === "cake-chat-overlay" ? (
                             <CakeChatOverlayApp />
                           ) : (
                             <>

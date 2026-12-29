@@ -20,6 +20,7 @@ import { createModifierTapTracker } from "../../contracts/application/modifier-t
 import { markCakeWindow } from "./cake-windows";
 import { ScreenCaptureWindow } from "./ScreenCaptureWindow";
 import { AppUpdateChecks } from "./AppUpdateChecks";
+import { ArtifactWindows } from "./ArtifactWindows";
 import { CakeChatOverlayWindow } from "./CakeChatOverlayWindow";
 import { DEFAULT_CAKE_CHAT_OVERLAY_SHORTCUT } from "../../contracts/desktop/cake-chat-overlay-data";
 import { captureAccelerator } from "../../contracts/desktop/screen-capture-data";
@@ -150,17 +151,8 @@ const makeElectronService = (
       );
     },
     prepareWindow: (window) => {
-      markCakeWindow(window.webContents);
-      const nativeId = window.webContents.id;
-      const ownerId = connections.desktop(nativeId);
-      installWindowResponsivenessDiagnostics(window, ownerId, reportWindow);
-      installContentGuards(window);
+      connectWindow(window);
       installOverlayHotkeyInput(window);
-      window.on("closed", () => {
-        clientWorkspaces.releaseConnection(ownerId);
-        connections.release(ownerId);
-        if (!applicationQuitting) lifecycle().onWindowClosed(ownerId, undefined, nativeId);
-      });
     },
     onShown: (window, context) => {
       // The first drop-down creates the renderer; retry until it subscribes to events.
@@ -212,6 +204,14 @@ const makeElectronService = (
         });
       else history?.record({ kind: "notification", title, detail: message, tone: "error" });
     },
+  });
+  const artifactWindows = new ArtifactWindows({
+    preloadPath: options.preloadPath,
+    rendererPath: options.rendererPath,
+    rendererUrl: process.env.ELECTRON_RENDERER_URL,
+    iconPath: options.cakeIconPath,
+    hidden: process.env.CAKE_ELECTRON_SMOKE === "1",
+    prepareWindow: (window, openedBy) => connectWindow(window, openedBy),
   });
   let accessibilityNoticeShown = false;
   // Focus moves between windows as a blur followed by a focus; settle before deciding whether
@@ -353,8 +353,22 @@ const makeElectronService = (
       ),
     );
 
-  /** Shared by main windows and the drop-down overlay: no popups, no foreign navigation,
-   * and the native edit/spelling context menu. */
+  /** For windows without a workspace: the drop-down overlay and artifacts. */
+  const connectWindow = (window: BrowserWindow, openedBy?: number) => {
+    markCakeWindow(window.webContents);
+    const nativeId = window.webContents.id;
+    const ownerId = connections.desktop(nativeId, openedBy);
+    installWindowResponsivenessDiagnostics(window, ownerId, reportWindow);
+    installContentGuards(window);
+    window.on("closed", () => {
+      clientWorkspaces.releaseConnection(ownerId);
+      connections.release(ownerId);
+      if (!applicationQuitting) lifecycle().onWindowClosed(ownerId, undefined, nativeId);
+    });
+  };
+
+  /** Shared by every window: no popups, no foreign navigation, and the native edit/spelling
+   * context menu. */
   const installContentGuards = (window: BrowserWindow) => {
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     contextMenus.installEditMenu(window);
@@ -715,21 +729,30 @@ const makeElectronService = (
             window.show();
             window.focus();
           }
-          const sessionId = request.sessionId;
-          if (sessionId) {
+          const { link } = request;
+          if (link) {
             // A newly created window subscribes once its renderer starts; retry briefly.
             let attempts = 0;
             const deliver = () => {
               if (window.isDestroyed()) return;
               const delivered = clientEvents.sendTo(connectionForWindow(window), {
-                type: "session-open-requested",
-                sessionId,
+                type: "cake-link-open-requested",
+                link,
               });
               if (!delivered && ++attempts < 60) setTimeout(deliver, 250);
             };
             deliver();
           }
           return {};
+        },
+        catch: electronError,
+      }),
+    ),
+    openArtifactWindow: Effect.fn("Electron.openArtifactWindow")((connectionId, target) =>
+      Effect.try({
+        try: () => {
+          requireRendererConnection(connectionId);
+          return artifactWindows.open(target, connectionId);
         },
         catch: electronError,
       }),
@@ -956,6 +979,7 @@ const makeElectronService = (
         applicationQuitting = true;
         capture.stop();
         overlay.stop();
+        artifactWindows.stop();
         updates.stop();
         if (overlayFocusSync) clearImmediate(overlayFocusSync);
         overlayFocusSync = undefined;

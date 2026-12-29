@@ -194,10 +194,16 @@ export const makeProjectSessionRuntimeHostLive = (
           retainWidgetBrowser: (compiled) => runAdapter(browserOutputs.retain(compiled)),
           openWidgetBrowser: (browser) => runAdapter(browserOutputs.open(browser)),
           runReviewedWidget: generateReviewedWidget,
-          captureWidget: (targetSessionId, widget, signal, initialState) =>
+          captureWidget: (targetSessionId, widget, signal, initialState, viewport) =>
             runAdapter(
               Option.isSome(widgetCapture)
-                ? widgetCapture.value.capture(targetSessionId, widget, signal, initialState)
+                ? widgetCapture.value.capture(
+                    targetSessionId,
+                    widget,
+                    signal,
+                    initialState,
+                    viewport,
+                  )
                 : Effect.fail(
                     new RenderedWidgetCaptureError({
                       kind: "infrastructure",

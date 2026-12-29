@@ -1,5 +1,6 @@
 import { reaction } from "r-state-tree";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
+import { sessionLink } from "../../contracts/conversations/message-reference";
 import type { CakeChatOverlayShownContext } from "../../contracts/desktop/cake-chat-overlay-data";
 import type { AppSelection } from "../stores/AppShellStore";
 import type { RootStore } from "../stores/RootStore";
@@ -29,13 +30,15 @@ export function startCakeChatOverlay(root: RootStore) {
     (selection) => {
       const handoff = cakeChatOverlayHandoff(selection);
       if (!handoff) return;
-      void root.client.electron.showMainWindow(handoff.sessionId).catch((error: unknown) =>
-        root.toastStore.show({
-          tone: "error",
-          title: "Could not open the main Cake window",
-          message: error instanceof Error ? error.message : String(error),
-        }),
-      );
+      void root.client.electron
+        .showMainWindow(handoff.sessionId && sessionLink(handoff.sessionId))
+        .catch((error: unknown) =>
+          root.toastStore.show({
+            tone: "error",
+            title: "Could not open the main Cake window",
+            message: error instanceof Error ? error.message : String(error),
+          }),
+        );
       void root.navigationStore.openCakeChat(CAKE_CHAT_SESSION_ID);
     },
   );

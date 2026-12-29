@@ -239,7 +239,7 @@ async function openCake(paths: CakePaths, root: string, problems: unknown[]) {
       container.remove();
       closed.abort();
     });
-    startDesktop(globalThis.window.cake!, reactRoot, false).catch(connected.reject);
+    startDesktop(globalThis.window.cake!, reactRoot, "app").catch(connected.reject);
   };
 
   const runtime = ManagedRuntime.make(

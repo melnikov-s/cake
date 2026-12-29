@@ -40,11 +40,11 @@ export const observeApplicationEvents = (
           );
         return;
       }
-      if (event.type === "session-open-requested") {
-        void root.navigationStore.openSessionLink(event.sessionId).catch((error: unknown) =>
+      if (event.type === "cake-link-open-requested") {
+        void root.navigationStore.openLink(event.link).catch((error: unknown) =>
           root.toastStore.show({
             tone: "error",
-            title: "Could not open session",
+            title: "Could not open link",
             message: error instanceof Error ? error.message : String(error),
           }),
         );

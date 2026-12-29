@@ -165,6 +165,11 @@ export const ExpandIcon = ({ size = 15, strokeWidth }: { size?: number; strokeWi
     <path d="M9 4H4v5M15 4h5v5M20 15v5h-5M4 15v5h5" />
   </Icon>
 );
+export const OpenInWindowIcon = ({ size = 15 }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="M10 5H5.5A1.5 1.5 0 0 0 4 6.5v12A1.5 1.5 0 0 0 5.5 20h12a1.5 1.5 0 0 0 1.5-1.5V14M14 4h6v6M20 4l-8.5 8.5" />
+  </Icon>
+);
 export const ZoomInIcon = () => (
   <Icon>
     <circle cx="10" cy="10" r="6" />

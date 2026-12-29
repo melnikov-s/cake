@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Markdown, fencedCode } from "@/components/ai-elements/markdown";
 import { ArtifactPresentationSurface } from "./artifact-presentation-surface";
 import { ArtifactAttachmentMenu } from "./artifact-attachment-menu";
+import { OpenArtifactWindowButton } from "./open-artifact-window-button";
 import { SidePanel } from "./ui/side-panel";
 import { FullscreenButton } from "@/components/ui/fullscreen-button";
 import { ResizableSurface } from "@/components/ui/resizable-surface";
@@ -25,12 +26,14 @@ import {
 
 interface ArtifactHostProps {
   record: ArtifactRecord;
-  presentation?: "workspace" | "inline" | "fullscreen" | "side-panel";
+  presentation?: "workspace" | "inline" | "fullscreen" | "side-panel" | "page";
   viewingSurface?: "library";
   onClose?(): void;
   wrapContent?(content: ReactNode): ReactNode;
   inlineWidgets?: InlineWidgetStore;
   stateSessionId?: string;
+  /** The chat that shows the artifact, where `stateSessionId` can be its creator. */
+  openedFrom?: string | null;
   messageBoard?: MessageBoardStore;
   onOpenSourceLocation?(location: SourceLocation): void;
 }
@@ -43,6 +46,7 @@ export const ArtifactHost = observer(function ArtifactHost({
   wrapContent,
   inlineWidgets,
   stateSessionId,
+  openedFrom = stateSessionId,
   messageBoard,
   onOpenSourceLocation,
 }: ArtifactHostProps) {
@@ -53,7 +57,11 @@ export const ArtifactHost = observer(function ArtifactHost({
     revision: decodeArtifactRevisionNumber(artifact.revision),
     surface:
       viewingSurface ??
-      (presentation === "workspace" || presentation === "side-panel" ? "pane" : presentation),
+      (presentation === "page"
+        ? "window"
+        : presentation === "workspace" || presentation === "side-panel"
+          ? "pane"
+          : presentation),
   });
   const closeFullscreen = () => {
     setFullscreen(false);
@@ -85,10 +93,42 @@ export const ArtifactHost = observer(function ArtifactHost({
           {artifact.payload.diff}
         </pre>
       ) : null}
-      {artifact.kind === "html" ? <HtmlArtifact artifact={artifact} fill={fill} /> : null}
+      {artifact.kind === "html" ? (
+        <HtmlArtifact artifact={artifact} fill={fill} frameless={presentation === "page"} />
+      ) : null}
       {artifact.kind === "file" ? <FileArtifact artifact={artifact} /> : null}
     </>
   );
+
+  if (presentation === "page") {
+    const canvas = artifact.kind === "widget" || artifact.kind === "html";
+    return (
+      <article
+        {...viewing}
+        className={
+          canvas
+            ? "h-full min-h-0 overflow-hidden pb-(--safe-bottom)"
+            : "h-full min-h-0 overflow-auto px-8 py-8 pb-safe-8 max-[620px]:px-4"
+        }
+        data-artifact-id={artifact.id}
+        data-artifact-kind={artifact.kind}
+      >
+        {artifact.kind === "widget" ? (
+          <WidgetArtifact
+            artifact={artifact}
+            stateSessionId={stateSessionId}
+            inlineWidgets={inlineWidgets}
+            onInteraction={viewing.onPointerDownCapture}
+            fill
+          />
+        ) : canvas ? (
+          renderArtifact(true)
+        ) : (
+          <div className="mx-auto w-full max-w-3xl">{renderArtifact(true)}</div>
+        )}
+      </article>
+    );
+  }
 
   if (presentation === "side-panel") {
     const canvas = artifact.kind === "widget" || artifact.kind === "html";
@@ -114,6 +154,7 @@ export const ArtifactHost = observer(function ArtifactHost({
               artifact={artifact}
               sessionId={stateSessionId ?? artifact.sessionId}
             />
+            <OpenArtifactWindowButton artifact={artifact} sessionId={openedFrom ?? undefined} />
             <FullscreenButton
               label={`View ${title} fullscreen`}
               onClick={() => setFullscreen(true)}
@@ -130,6 +171,7 @@ export const ArtifactHost = observer(function ArtifactHost({
                   <ArtifactPresentationSurface
                     record={record}
                     sessionId={stateSessionId}
+                    openedFrom={openedFrom}
                     onClose={closeFullscreen}
                   >
                     <div ref={targetRef} className="h-full min-h-0 w-full" />
@@ -173,6 +215,7 @@ export const ArtifactHost = observer(function ArtifactHost({
       <ArtifactPresentationSurface
         record={record}
         sessionId={stateSessionId}
+        openedFrom={openedFrom}
         onClose={closeFullscreen}
       >
         <article
@@ -211,6 +254,7 @@ export const ArtifactHost = observer(function ArtifactHost({
                   <ArtifactPresentationSurface
                     record={record}
                     sessionId={stateSessionId}
+                    openedFrom={openedFrom}
                     onClose={closeFullscreen}
                   >
                     <div ref={targetRef} className="h-full min-h-0 w-full" />
@@ -238,6 +282,7 @@ export const ArtifactHost = observer(function ArtifactHost({
         <ArtifactPresentationSurface
           record={record}
           sessionId={stateSessionId}
+          openedFrom={openedFrom}
           onClose={closeFullscreen}
         >
           {renderArtifact(true)}

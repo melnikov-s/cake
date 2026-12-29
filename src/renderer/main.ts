@@ -2,6 +2,7 @@ import { createStore, mount } from "r-state-tree";
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { CAKE_CHAT_OVERLAY_QUERY } from "../contracts/desktop/cake-chat-overlay-data";
+import { artifactWindowTarget } from "./bootstrap/start-artifact-window";
 import { startDesktop } from "./bootstrap/start-desktop";
 import { makeClient } from "./client/ClientLive";
 import { ScreenCaptureOverlay } from "./components/screen-capture-overlay";
@@ -61,13 +62,17 @@ else if (new URLSearchParams(window.location.search).get("screenCapture") === "1
     },
     { once: true },
   );
-} else
+} else {
+  const query = new URLSearchParams(window.location.search);
   void startDesktop(
     window.cake,
     root,
-    new URLSearchParams(window.location.search).get(CAKE_CHAT_OVERLAY_QUERY) === "1",
+    query.get(CAKE_CHAT_OVERLAY_QUERY) === "1"
+      ? "cake-chat-overlay"
+      : (artifactWindowTarget(query) ?? "app"),
   ).catch((error: unknown) => {
     console.error("[cake] Startup failed", error);
     problemReports.report(error, { kind: "startup" });
     root.render(createElement(StartupError, { error }));
   });
+}

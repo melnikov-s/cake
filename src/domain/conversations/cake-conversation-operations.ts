@@ -22,6 +22,7 @@ import {
   SessionNavigationInput,
   sessionNavigationHelp,
 } from "../../contracts/application/session-navigation";
+import { ArtifactWindowInput, artifactWindowHelp } from "../../contracts/artifacts/artifact-window";
 import { SessionReviewInput, sessionReviewHelp } from "../../contracts/application/session-review";
 import { windowControlDefinitions } from "../../contracts/application/window-control-definitions";
 import { CakeModelSelection } from "../../contracts/model-presets/cake-model-selection";
@@ -124,6 +125,13 @@ export function createConversationOperations(
       result:
         "The attached Cake sessionId, its workspacePath, attached (false when the ID was already attached) and opened.",
       execute: invokeAppControl("sessions.attach"),
+    },
+    {
+      command: "artifacts.open-window",
+      requires: "invokeAppControl",
+      ...artifactWindowHelp,
+      inputSchema: ArtifactWindowInput,
+      execute: invokeAppControl("artifacts.open-window"),
     },
     {
       command: "sessions.review",

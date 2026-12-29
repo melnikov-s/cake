@@ -28,6 +28,7 @@ import {
 } from "../../contracts/artifacts/artifact-lineage";
 import type { SessionCatalogStore } from "../stores/SessionCatalogStore";
 import { SessionIdLink } from "./ui/session-id-link";
+import { OpenArtifactWindowButton } from "./open-artifact-window-button";
 import { ArtifactManagement } from "./artifact-management";
 import { ArtifactRuntimeControls } from "./artifact-runtime-controls";
 import type { ArtifactDetailStore } from "../stores/ArtifactDetailStore";
@@ -149,6 +150,10 @@ export const ArtifactLineageDetail = observer(function ArtifactLineageDetail({
               )}
             </p>
           </div>
+          <OpenArtifactWindowButton
+            artifact={{ id: lineage.id, title: lineage.title }}
+            sessionId={currentLink ? activeSessionId : undefined}
+          />
           <div className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border/80 bg-muted/40 p-0.5">
             <span className="flex items-center gap-1 px-2 text-xs font-medium text-muted-foreground select-none">
               <CopyIcon /> Copy

@@ -967,3 +967,189 @@ test("open copies and an agent draw together without losing anything or sharing 
     await cake.remove();
   }
 });
+
+test("a drawing in its own window takes a pen and stays in step with the chat", async () => {
+  test.setTimeout(240_000);
+  const cake = await startCake();
+  const { invoke } = cake;
+  const live = async () =>
+    (await invoke<State>("artifacts.state.read", stateScope)).value.elements.filter(
+      (element) => element.isDeleted !== true,
+    );
+  const strokes = async () => (await live()).filter((element) => element.type === "freedraw");
+  const windows = () =>
+    cake.running().evaluate(({ BrowserWindow }) => {
+      const all = BrowserWindow.getAllWindows();
+      const isOwn = (window: (typeof all)[number]) =>
+        window.webContents.getURL().includes("artifactWindow=");
+      // macOS denies full screen to every window of a background test run.
+      const main = all.find((window) => !isOwn(window))!;
+      return all.filter(isOwn).map((window) => ({
+        size: window.getContentSize(),
+        fullScreenLikeMain: window.isFullScreenable() === main.isFullScreenable(),
+        resizable: window.isResizable(),
+        movable: window.isMovable(),
+        seen: window.isVisible() || window.isFocused(),
+      }));
+    });
+  try {
+    const page = await cake.open();
+    // Wide enough for the chat and the pane beside it.
+    await cake.running().evaluate(({ BrowserWindow }) => {
+      for (const window of BrowserWindow.getAllWindows()) window.setContentSize(1800, 1000);
+    });
+    await cake.packages("install", "@excalidraw/excalidraw@0.18.1");
+    const source = inject(
+      await readTemplate(),
+      "            api.current = next;",
+      `            api.current = next;
+            Reflect.set(globalThis, "__drawing", next);`,
+    );
+    await cake.publish(source, { artifactState: initialScene });
+    const chat = drawingCopy(page, chatCopy(page));
+    await expect(chat.canvas).toBeVisible();
+
+    await openPaneCopy(page);
+    const panel = page.getByRole("complementary", {
+      name: "Captured widget fixture",
+      exact: true,
+    });
+    const action = panel.getByRole("button", {
+      name: "Open Captured widget fixture in its own window",
+    });
+    await action.hover();
+    await expect(page.getByText("Open in its own window", { exact: true }).last()).toBeVisible();
+    await page.screenshot({
+      path: join(repositoryRoot, ".visual-captures", "artifact-window-action.png"),
+    });
+    const opening = cake.running().waitForEvent("window");
+    await action.click();
+    const own = await opening;
+    const iframe = own.locator("iframe");
+    const window = drawingCopy(own, iframe);
+    await expect(window.canvas).toBeVisible();
+    await expect.poll(async () => (await window.shows()).elements.length).toBe(2);
+
+    // Only the artifact, at the size of the window, with the permissions it has in the chat.
+    await expect(iframe).toHaveCount(1);
+    for (const role of ["textbox", "navigation", "button"] as const)
+      await expect(own.getByRole(role)).toHaveCount(0);
+    expect(await iframe.getAttribute("sandbox")).toBe(await chatCopy(page).getAttribute("sandbox"));
+    const viewport = await own.evaluate(() => [innerWidth, innerHeight]);
+    const box = (await iframe.boundingBox())!;
+    expect([box.x, box.y, box.width, box.height]).toEqual([0, 0, ...viewport]);
+    expect(await windows()).toEqual([
+      {
+        size: [1180, 820],
+        fullScreenLikeMain: true,
+        resizable: true,
+        movable: true,
+        seen: false,
+      },
+    ]);
+
+    // The same artifact again uses the same window.
+    await action.click();
+    await expect.poll(async () => (await windows()).length).toBe(1);
+
+    await window.press("p");
+    await window.canvas.evaluate(() => {
+      const seen: { type: string; pressure: number }[] = [];
+      Reflect.set(globalThis, "__pen", seen);
+      for (const type of ["pointerdown", "pointermove"])
+        addEventListener(
+          type,
+          (event) => {
+            if (event instanceof PointerEvent && event.buttons)
+              seen.push({
+                type: event.pointerType,
+                pressure: Math.round(event.pressure * 100) / 100,
+              });
+          },
+          { capture: true },
+        );
+    });
+    const pen = await own.context().newCDPSession(own);
+    const bounds = (await window.canvas.boundingBox())!;
+    const pressures = [0.2, 0.3, 0.45, 0.6, 0.75, 0.9];
+    const at = (step: number) => ({
+      x: bounds.x + bounds.width * (0.35 + step * 0.05),
+      y: bounds.y + bounds.height * (0.6 + (step % 2) * 0.08),
+      button: "left" as const,
+      pointerType: "pen" as const,
+    });
+    for (const [step, force] of pressures.entries())
+      await pen.send("Input.dispatchMouseEvent", {
+        ...at(step),
+        type: step === 0 ? "mousePressed" : "mouseMoved",
+        buttons: 1,
+        clickCount: step === 0 ? 1 : 0,
+        force,
+      });
+    await pen.send("Input.dispatchMouseEvent", {
+      ...at(pressures.length - 1),
+      type: "mouseReleased",
+      buttons: 0,
+      clickCount: 1,
+    });
+    const received = await window.canvas.evaluate(
+      () => Reflect.get(globalThis, "__pen") as { type: string; pressure: number }[],
+    );
+    expect(new Set(received.map(({ type }) => type))).toEqual(new Set(["pen"]));
+    expect(received.map(({ pressure }) => pressure)).toEqual(pressures);
+    await expect.poll(async () => (await strokes()).length).toBe(1);
+    const [stroke] = await strokes();
+    // The editor keeps the pen's pressure in the drawing, and the chat's copy has it.
+    expect((stroke!.points as unknown[]).length).toBeGreaterThan(3);
+    expect(new Set(stroke!.pressures as number[]).size).toBeGreaterThan(3);
+    await expect.poll(async () => (await chat.element(stroke!.id))?.points).toEqual(stroke!.points);
+
+    // A change by the agent reaches the window without a reload.
+    const address = await iframe.getAttribute("src");
+    await expect(async () => {
+      const { version, value } = await invoke<State>("artifacts.state.read", stateScope);
+      await invoke("artifacts.state.update", {
+        ...stateScope,
+        expectedVersion: version,
+        edits: [
+          {
+            op: "set",
+            path: "/elements/-",
+            value: { id: "agent-box", type: "diamond", x: 420, y: 80, width: 120, height: 120 },
+          },
+        ],
+      });
+    }).toPass({ timeout: 10_000 });
+    await expect.poll(() => window.element("agent-box")).toBeTruthy();
+    expect(await iframe.getAttribute("src")).toBe(address);
+    await window.press("v");
+    await own.screenshot({
+      path: join(repositoryRoot, ".visual-captures", "artifact-window.png"),
+    });
+
+    // Closing keeps the drawing and leaves the main window as it was.
+    const closed = own.waitForEvent("close");
+    await cake.running().evaluate(({ BrowserWindow }) => {
+      for (const window of BrowserWindow.getAllWindows())
+        if (window.webContents.getURL().includes("artifactWindow=")) window.close();
+    });
+    await closed;
+    expect(await windows()).toEqual([]);
+    expect((await strokes()).map(({ id }) => id)).toEqual([stroke!.id]);
+    await chat.draw("r", [0.1, 0.75], [0.3, 0.85]);
+    await expect
+      .poll(async () => (await live()).filter(({ type }) => type === "rectangle").length)
+      .toBe(2);
+
+    const reopening = cake.running().waitForEvent("window");
+    await action.click();
+    const again = await reopening;
+    const reopened = drawingCopy(again, again.locator("iframe"));
+    await expect(reopened.canvas).toBeVisible();
+    await expect
+      .poll(async () => (await reopened.element(stroke!.id))?.points)
+      .toEqual(stroke!.points);
+  } finally {
+    await cake.remove();
+  }
+});

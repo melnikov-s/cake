@@ -41,6 +41,7 @@ const captureRequest: Extract<CakeEvent, { type: "widget-capture-requested" }> =
   sessionId: "session",
   widget: { token: "token", url: "cake-widget://token" },
   initialState: { version: 7 },
+  viewport: { width: 820, height: 1180 },
 };
 
 describe("native responders", () => {
@@ -187,6 +188,7 @@ describe("native responders", () => {
           sessionId: "session",
           widget: captureRequest.widget,
           initialState: { version: 7 },
+          viewport: { width: 820, height: 1180 },
         });
         expect(reply.mock.calls[0]![0]).toEqual({
           requestId: "capture-request",

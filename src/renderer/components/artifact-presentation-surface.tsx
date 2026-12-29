@@ -7,6 +7,7 @@ import { cakeChatTranscriptBehaviorFor } from "../lib/cake-chat-transcript-behav
 import { InlineArtifactContext } from "./inline-artifact-context";
 import { ArtifactPresentationChatContext } from "./artifact-presentation-chat-context";
 import { FullscreenSurface } from "./fullscreen-surface";
+import { OpenArtifactWindowButton } from "./open-artifact-window-button";
 import { ArtifactAttachmentMenu } from "./artifact-attachment-menu";
 import { WorkspacePanelToggle } from "./ui/workspace-panel-toggle";
 import { Chat } from "./chat";
@@ -24,11 +25,13 @@ import {
 export const ArtifactPresentationSurface = observer(function ArtifactPresentationSurface({
   record,
   sessionId,
+  openedFrom,
   children,
   onClose,
 }: {
   record: ArtifactRecord;
   sessionId?: string;
+  openedFrom: string | null | undefined;
   children: ReactNode;
   onClose(): void;
 }) {
@@ -115,22 +118,25 @@ export const ArtifactPresentationSurface = observer(function ArtifactPresentatio
       title={artifact.title ?? artifact.id}
       onClose={onClose}
       toolbar={
-        (artifact.kind === "widget" || chat) && (
-          <>
-            <ArtifactAttachmentMenu artifact={artifact} sessionId={ownerId ?? artifact.sessionId} />
-            {chat && (
-              <WorkspacePanelToggle
-                panel="chat"
-                visible={store.chatVisible}
-                onToggle={() => {
-                  // "Open chat" shows the chat, not whichever companion tab was last used.
-                  if (!store.chatVisible) root.workspaceNavigatorStore.selectCompanionChat();
-                  store.toggleChat();
-                }}
-              />
-            )}
-          </>
-        )
+        <>
+          <ArtifactAttachmentMenu artifact={artifact} sessionId={ownerId ?? artifact.sessionId} />
+          <OpenArtifactWindowButton
+            artifact={artifact}
+            sessionId={inline ? ownerId : (openedFrom ?? undefined)}
+            onOpened={onClose}
+          />
+          {chat && (
+            <WorkspacePanelToggle
+              panel="chat"
+              visible={store.chatVisible}
+              onToggle={() => {
+                // "Open chat" shows the chat, not whichever companion tab was last used.
+                if (!store.chatVisible) root.workspaceNavigatorStore.selectCompanionChat();
+                store.toggleChat();
+              }}
+            />
+          )}
+        </>
       }
       chatSidebar={{
         chatSidebarVisible: Boolean(chat && store.chatVisible),

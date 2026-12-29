@@ -339,6 +339,28 @@ for the model; retained review images remain `artifacts.preview`'s responsibilit
 Use this operation rather than regeneration or duplicate Markdown embeds when
 the user wants to see an existing artifact again.
 
+### One artifact in its own window
+
+`artifacts.open-window({ reference })` and the **Open in its own window** button open a second desktop window with
+only `ArtifactPage` in it: the ordinary `ArtifactHost`, sandbox and permissions, at the size of the window. It follows
+the latest revision. The browser version can't open windows, so it has no button and the command fails there.
+
+`ArtifactWindows` keeps one window per artifact lineage. Opening one again brings its window to the front. Windows are
+always shown without focus, so typing stays in the chat until the user clicks or draws in the window. They close with
+Cake and don't come back after a restart.
+
+The window opens no conversation, so commands for a session's window still go to the main window. Commands from a
+widget in the artifact window go there too (`ClientConnections.commandWindow`). Its address carries the chat that the
+artifact was opened from. Saved widget state is read through that chat. Without one, nothing takes its place, not even
+the creating session. A widget that isn't global then has no saved state in the window.
+
+The window reports itself to `artifacts.viewing` with the surface `window`. A message from a chat names the artifacts
+that are linked to that chat and open in such a window, in a host-owned reminder that the transcript hides.
+
+`artifacts.capture({ reference, viewport? })` renders a widget's latest revision with its current saved state in the
+hidden capture window and returns the picture. It stores nothing and changes no state. It has no backend tools,
+scroll position, selection or unsaved input, and needs a running desktop window.
+
 A call from outside a conversation has no row to show an artifact on. Examples are Cake's
 MCP server, `sessions.cake`, a widget, and an integration that uses `execute()`. Every
 operation that would show an artifact then returns `shown: false` with a `notice` that

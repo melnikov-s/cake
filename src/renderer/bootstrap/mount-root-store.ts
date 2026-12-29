@@ -3,6 +3,7 @@ import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-ident
 import type { DesktopConnectionStore } from "../stores/DesktopConnectionStore";
 import type { HostConnection } from "../stores/context/HostConnectionContext";
 import { createStore, mount, type StoreSnapshot } from "r-state-tree";
+import type { ArtifactWindowTarget } from "../../contracts/artifacts/artifact-window";
 import type { BrowserHistoryControls } from "../stores/BrowserHistoryStore";
 import type { Client } from "../client/Client";
 import { RootStore } from "../stores/RootStore";
@@ -19,6 +20,7 @@ export function mountRootStore(
   connection?: HostConnection,
   browserHost = false,
   browserHistory?: BrowserHistoryControls,
+  artifactPage?: ArtifactWindowTarget,
 ) {
   const root = mount(
     createStore(RootStore, {
@@ -27,6 +29,7 @@ export function mountRootStore(
       connection,
       browserHost,
       browserHistory,
+      artifactPage,
       projection,
       flushWindowState,
     }),
@@ -41,6 +44,10 @@ export function mountRootStore(
       registerRoot("RootStore", root, root.signal);
       registerRoot("RootProjection", projection, root.signal);
     });
+  if (artifactPage) {
+    root.navigationStore.showEmptyWorkbench();
+    return root;
+  }
   // Presentation is session-local; a previously open editor/browser must not cover startup chat.
   root.cakeChatCollectionStore.registry.load(CAKE_CHAT_SESSION_ID).showPresentation("normal");
   return root;

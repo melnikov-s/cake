@@ -13,6 +13,7 @@ import type {
   ThemeApply,
   ThemeControlSuccess,
 } from "../../contracts/themes/theme-operations";
+import type { ArtifactLineageId } from "../../contracts/artifacts/artifact-lineage";
 import type { AppWorkspaceView } from "../../contracts/application/app-workspace-view";
 import type { ConversationNavigationTarget } from "../lib/conversation-navigation-tree";
 import {
@@ -234,6 +235,11 @@ export interface AppControlHost {
   };
   presentation: {
     goUpOneLevel(): Promise<boolean>;
+    /** Rejects where Cake can't open windows and for an artifact that doesn't exist. */
+    openArtifactWindow(
+      lineageId: ArtifactLineageId,
+      sessionId?: string,
+    ): Promise<{ readonly alreadyOpen: boolean }>;
     workspace(input: { visible?: boolean; mode?: WorkspaceNavigatorMode }): {
       visible: boolean;
       mode: WorkspaceNavigatorMode;
@@ -382,6 +388,11 @@ type AppControlSuccess =
       ok: true;
       command: "sessions.open";
       opened: { workspacePath?: string; sessionId: string; messageId?: string };
+    }
+  | {
+      ok: true;
+      command: "artifacts.open-window";
+      opened: { reference: string; alreadyOpen: boolean };
     }
   | {
       ok: true;

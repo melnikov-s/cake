@@ -50,6 +50,7 @@ export interface RootApplicationControlCapabilities {
   prepareSessionChat(sessionId: string): Promise<void>;
   openReview: AppControlHost["sessions"]["openReview"];
   navigationStore: NavigationStore;
+  openArtifactWindow: AppControlHost["presentation"]["openArtifactWindow"];
 }
 
 /** Adapts focused renderer owners to the application-control protocol host. */
@@ -358,6 +359,7 @@ export function createRootApplicationControlHost(
     },
     presentation: {
       goUpOneLevel: () => capabilities.navigationStore.goUpOneLevel(),
+      openArtifactWindow: capabilities.openArtifactWindow,
       workspace: (input) => {
         const workspace = capabilities.workspaceNavigatorStore;
         if (input.mode) workspace.show(input.mode);

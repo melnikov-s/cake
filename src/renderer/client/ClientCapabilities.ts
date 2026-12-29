@@ -69,12 +69,18 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
           (client) => client.electron["resize-cake-chat-overlay"]({ height }),
           options,
         ).then(() => undefined),
-      showMainWindow: (sessionId, options) =>
+      showMainWindow: (link, options) =>
         execute(
           "electron.show-main-window",
-          (client) => client.electron["show-main-window"](sessionId ? { sessionId } : {}),
+          (client) => client.electron["show-main-window"](link ? { link } : {}),
           options,
         ).then(() => undefined),
+      openArtifactWindow: (target, options) =>
+        execute(
+          "electron.open-artifact-window",
+          (client) => client.electron["open-artifact-window"](target),
+          options,
+        ),
       startScreenCapture: (routing, options) =>
         execute(
           "electron.start-screen-capture",

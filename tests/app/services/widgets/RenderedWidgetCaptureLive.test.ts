@@ -80,6 +80,31 @@ describe("RenderedWidgetCaptureLive", () => {
     }).pipe(Effect.provide(RenderedWidgetCaptureLive)),
   );
 
+  it.effect("draws a view of the size that was asked for", () =>
+    Effect.gen(function* () {
+      const viewport = { width: 1180, height: 820 };
+      native.executeJavaScript.mockResolvedValue({
+        rect: { x: 0, y: 0, ...viewport },
+        diagnostics: [],
+      });
+      const capture = yield* RenderedWidgetCapture;
+      yield* capture.capture("session", widget, new AbortController().signal, null, viewport);
+      expect(native.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ...viewport,
+          show: false,
+          webPreferences: expect.objectContaining({
+            sandbox: true,
+            offscreen: { deviceScaleFactor: 1 },
+          }),
+        }),
+      );
+      expect(native.executeJavaScript.mock.calls[0]?.[0]).toContain(
+        "let artifactState = { version: 1, value: null }",
+      );
+    }).pipe(Effect.provide(RenderedWidgetCaptureLive)),
+  );
+
   it.effect("does not create a native window for an already cancelled capture", () =>
     Effect.gen(function* () {
       const controller = new AbortController();

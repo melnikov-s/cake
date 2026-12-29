@@ -1,3 +1,4 @@
+import type { WidgetCaptureViewport } from "../contracts/widgets/widget-capture-viewport";
 import type { InterviewRecord } from "../contracts/interviews/interview";
 import { resolve } from "node:path";
 import { Effect } from "effect";
@@ -162,6 +163,7 @@ export interface ProjectSessionIntegrationHostOptions {
     widget: { readonly token: string; readonly url: string },
     signal: AbortSignal,
     initialState?: JsonValue,
+    viewport?: WidgetCaptureViewport,
   ) => Promise<{ readonly pngBase64: string; readonly diagnostics: ReadonlyArray<string> }>;
   readonly requireVisionModel?: (
     model: { provider: string; id: string } | undefined,
@@ -398,7 +400,13 @@ export class ProjectSessionIntegrationHost {
       sessionId,
       signal,
       initialState,
-    }: { sessionId: string; signal: AbortSignal; initialState?: JsonValue },
+      viewport,
+    }: {
+      sessionId: string;
+      signal: AbortSignal;
+      initialState?: JsonValue;
+      viewport?: WidgetCaptureViewport;
+    },
   ) {
     signal.throwIfAborted();
     const widget = publishInlineWidget(compiled);
@@ -408,6 +416,7 @@ export class ProjectSessionIntegrationHost {
         widget,
         signal,
         initialState,
+        viewport,
       );
       signal.throwIfAborted();
       return { preview: { mimeType: "image/png" as const, data: pngBase64 }, diagnostics };
