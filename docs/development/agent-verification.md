@@ -336,13 +336,22 @@ pnpm check:main                         # every check and test, and a new record
 
 `pnpm test:merge` is the part with the tests. It runs the suites one after the other, and
 prints a line for each: how many files it chose, of how many, and why if it runs all of them.
-In the project's check command, make each check and each suite a step of its own instead of
-`pnpm check:merge`. Cake then shows and retries them one by one, and a failed suite ends the
-check before the next one starts:
+In the project's check command, make each check a step of its own instead of `pnpm check:merge`,
+so that Cake shows and retries them one by one. They need only the installed packages, so they
+can run [at the same time](#checks-that-overlap-in-the-merge-queue):
 
 ```sh
-pnpm format:check && pnpm lint && pnpm typecheck && pnpm test:merge app && pnpm test:merge integration && pnpm test:merge e2e
+{ [ ! -L node_modules ] || rm node_modules; }
+pnpm install --frozen-lockfile
+# parallel
+pnpm format:check
+pnpm lint
+pnpm typecheck
+pnpm test:merge app integration e2e
 ```
+
+Keep the suites on one line. They then run one after the other, also after one failed, and a
+retry runs only the failed files of all of them.
 
 - **App tests** are chosen as described in [Affected tests](#affected-tests).
 - **Integration tests** also follow the programs that a test bundles or starts:
@@ -390,25 +399,16 @@ history of `main`.
 
 ### Checks that overlap in the merge queue
 
-Cake's own check command installs first, and then starts these four
-[at the same time](../agent/auto-merge.md#steps-that-run-at-the-same-time):
+In the [check command above](#merge-check), the lines after `# parallel` start
+[at the same time](../agent/auto-merge.md#steps-that-run-at-the-same-time). Measured in December
+2026 on a Mac with 16 GB and 10 cores, with `pnpm test` as the last line, three test workers and
+other sessions at work: together they peaked at 5.2 GB, 2.8 GB of it the typecheck and 2.4 GB the
+tests. They overlap only until the typecheck ends, after about 100 seconds. A test that renders a
+long chat list took 1.4 s alone and 1.8 s beside the other three, so the overlap itself brings no
+test near its time limit.
 
-```sh
-{ [ ! -L node_modules ] || rm node_modules; }
-pnpm install --frozen-lockfile
-# parallel
-pnpm format:check
-pnpm lint
-pnpm typecheck
-pnpm test
-```
-
-Measured in December 2026 on a Mac with 16 GB and 10 cores, with three test workers and while other
-sessions worked: together they peaked at 5.2 GB, 2.8 GB of it the typecheck and 2.4 GB the tests.
-They overlap only until the typecheck ends, after about 100 seconds. A test that renders a long chat
-list took 1.4 s alone and 1.8 s beside the other three, so the overlap itself brings no test near its
-time limit. Keep test suites that run after each other on one line: the app and integration tests
-peak at 3.4 and 4.4 GB, which together with a typecheck and other sessions is too much for 16 GB.
+Never give two test suites a line each: the app and integration tests peak at 3.4 and 4.4 GB, which
+together with a typecheck and other sessions is too much for 16 GB.
 
 ### Affected tests
 
