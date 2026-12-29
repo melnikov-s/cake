@@ -91,6 +91,7 @@ all worktrees. Changing it affects all waiting callers within one admission tick
 never interrupts running work, and leaves the other slots alone. Their
 registries are the `.quick.sqlite`, `.focused.sqlite` and `.captureBuild.sqlite` files
 beside it, and `status` reports them under those names.
+The [merge check](#the-merge-check-and-the-queue) has a `.merge.sqlite` file there too.
 Worktrees with older scripts use only the main registry, for every check, so both
 versions count its slots alike. Do not delete a live registry: removing it can split
 admission between old and new database handles. OS temp cleanup resets capacity on
@@ -104,8 +105,8 @@ scripts.
 starting the long-lived application. Development servers, interactive
 `dev/start/electron:run`, installation hooks, theme-independent metadata
 acceptance (`perf:accept`), and queue-control commands are not validation jobs.
-`theme:build` is gated. A test run that starts as the only job in the main lane uses three
-workers. One that joins other jobs uses two for `pnpm test` and one for
+`theme:build` is gated. A test run that starts as the only job in the main lane, or in the
+merge check, uses three workers. One that joins other jobs uses two for `pnpm test` and one for
 `pnpm test:integration`, because more workers slow every job down when three run at once.
 CI uses one (`scripts/vitest-workers.ts`).
 Playwright takes up to four, as far as the
@@ -151,6 +152,48 @@ symlinked paths and isolated Cake profiles. Independent clones have different
 Git common directories and are not coordinated.
 `pnpm test:validation` uses serial Node tests and fake jobs to verify the real
 cross-process boundary without compiling Cake or launching Electron.
+
+#### The merge check and the queue
+
+The check command of Cake's merge queue doesn't wait in the main lane, and never stops a
+session's check. Each of its steps starts at once, even if every slot is taken, and its test runs get the
+workers of a run that is alone.
+
+The typecheck is the exception. It goes first in line in the quick lane, also before older
+scripts, so it waits for one running job at most. Measured in December 2026 on a Mac with
+16 GB, while other sessions ran tests:
+
+| Typechecks at once | Peak memory, all together | Time | macOS memory pressure |
+| ------------------ | ------------------------- | ---- | --------------------- |
+| 1                  | 5.0 GB                    | 74 s | normal                |
+| 2                  | 10.1 GB                   | 95 s | warning near the end  |
+
+Oxfmt, Oxlint, Knip and listing the Electron specs peak at 1 GB or less each, so they start at
+once beside a session's typecheck.
+
+From its first step in the queue to its end, also between two steps, the check holds one slot
+of the main lane. So sessions have two of the three. Jobs that already run finish; new ones
+wait until there is room. A waiting job then says `3/3 running, one for a merge check`, and
+`pnpm validation:queue status` shows it too:
+
+```json
+{ "capacity": 3, "running": 3, "queued": 1, "mergeCheck": { "holdsPlace": true } }
+```
+
+`running` includes the slot of the check. With a capacity of 1, sessions wait in the main lane
+until the check is over.
+
+The slot belongs to the process of the whole check command. When that process is gone, whether
+it passed, failed, was stopped or crashed, the next waiting job or `status` frees the slot,
+within about five seconds. Older scripts count and free it like any other job.
+
+Cake's merge queue sets `CAKE_MERGE_CHECK` to the ID of that process when it runs the check
+command. The scripts believe it only if they run below that process, so a copied variable does
+nothing. A command that you run yourself, and a merge manager's diagnosis, wait like any other.
+
+In the [Electron run queue](electron-testing.md#shared-automated-run-queue) the check goes
+first in line, also before older scripts. There it still waits for a free slot and starts with
+as many applications as are free.
 
 #### Screenshots and the queue
 

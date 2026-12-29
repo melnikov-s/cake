@@ -12,6 +12,7 @@ const launchingRunVariables = [
   "CAKE_ELECTRON_QUEUE_WORKER",
   "CAKE_ELECTRON_WORKERS",
   "CAKE_VALIDATION_RUN",
+  "CAKE_MERGE_CHECK",
 ] as const;
 
 export function leaveLaunchingRun(env: NodeJS.ProcessEnv) {

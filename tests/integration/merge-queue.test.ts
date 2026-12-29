@@ -24,7 +24,7 @@ import {
   SubscriptionRef,
 } from "effect";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import {
   defaultApplicationState,
   defaultProjectSettings,
@@ -1298,6 +1298,27 @@ it("takes in readiness that was declared before the project had a check command"
     }),
   );
   expect(project.checks()).toEqual([]);
+}, 60_000);
+
+it("tells the project's check command in which process it runs, and no diagnosis", async () => {
+  // This suite can itself be part of a merge check.
+  vi.stubEnv("CAKE_MERGE_CHECK", undefined);
+  onTestFinished(() => void vi.unstubAllEnvs());
+  const mark = 'echo "mark=$CAKE_MERGE_CHECK process=$$"';
+  const project = setup();
+  project.configure({ mergeCheckCommand: `${mark} >> '${project.at("marks")}' && false` });
+  project.manage("manager");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("work", { "work.txt": "work\n" });
+      yield* cake.as("manager").start(yield* reviewed(cake, "work"));
+      yield* cake.until(() => project.prompts.length === 1);
+      yield* cake.as("manager").diagnose(mark);
+      yield* cake.until(() => project.prompts.length === 2);
+    }),
+  );
+  expect(readFileSync(project.at("marks"), "utf8")).toMatch(/^mark=(\d+) process=\1\n$/);
+  expect(project.prompts[1]?.text).toMatch(/mark= process=\d+/);
 }, 60_000);
 
 it("checks and merges the projects of one repository in one queue", async () => {

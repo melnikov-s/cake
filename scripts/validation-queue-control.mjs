@@ -1,6 +1,7 @@
 import process from "node:process";
 import console from "node:console";
 import {
+  mergeCheckState,
   sideQueueState,
   validationQueueState,
   setValidationQueueCapacity,
@@ -13,6 +14,9 @@ if (command === "--help" || command === "help") {
   console.log("Three shared Cake validation slots by default. Reductions never stop running work.");
   console.log(
     "Separate, and not changed by capacity: one quick slot for format, lint and typecheck, two focused slots for runs that name a few test files, and two for the builds of screenshots. Screenshots themselves never wait.",
+  );
+  console.log(
+    "Cake's merge check starts at once too, except its typecheck, which goes first in the quick slot. While `mergeCheck.holdsPlace` is true, it counts as one running job of the main slots, so sessions have one less.",
   );
 } else {
   if (
@@ -31,6 +35,7 @@ if (command === "--help" || command === "help") {
       quick: sideQueueState("quick"),
       focused: sideQueueState("focused"),
       captureBuild: sideQueueState("captureBuild"),
+      mergeCheck: mergeCheckState(),
     }),
   );
 }

@@ -296,6 +296,14 @@ export function misplacedTests(name, args) {
   ].join("\n");
 }
 
+// Two typechecks at once peak at 10 GB, which brought a 16 GB Mac to a memory warning.
+export function isMemoryHeavy(name, args) {
+  return (
+    (name === "typecheck" || (name === "--" && args[0] === "tsc")) &&
+    validationLane(name, args) === "quick"
+  );
+}
+
 // A watcher never finishes, so it must not hold the quick lane's only slot. No lane: starts at once.
 export function validationLane(name, args, env = process.env) {
   if (name === "visual:capture")
@@ -326,6 +334,7 @@ if (process.argv[1] === modulePath) {
       if (!command) throw new Error("Usage: pnpm validation:run -- <command> [args...]");
       process.exitCode = await runValidationCommand(command, childArgs, {
         lane: validationLane(name, args),
+        memoryHeavy: isMemoryHeavy(name, args),
         label: command,
       });
     } else {
@@ -353,6 +362,7 @@ if (process.argv[1] === modulePath) {
           [modulePath, name, ...args],
           {
             lane,
+            memoryHeavy: isMemoryHeavy(name, args),
             priority: validationPriority(name, args),
             label: `pnpm ${name}`,
           },

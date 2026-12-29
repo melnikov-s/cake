@@ -10,6 +10,8 @@ export interface WorktreeCommandRequest {
   readonly logName: string;
   /** Added to Cake's own environment. */
   readonly environment?: Readonly<Record<string, string>>;
+  /** An environment variable that gets the process ID of the script. */
+  readonly processVariable?: string;
   /** Counts only the time that the computer is awake. */
   readonly timeout?: Duration.Input;
   /** Runs before the script starts, with the path of its log. */

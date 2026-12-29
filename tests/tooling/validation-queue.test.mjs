@@ -15,6 +15,7 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  mergeCheckState,
   sideQueuePath,
   sideQueueState,
   validationQueuePath,
@@ -22,12 +23,14 @@ import {
   setValidationQueueCapacity,
 } from "../../scripts/validation-queue.mjs";
 import {
+  isMemoryHeavy,
   misplacedTests,
   validationCommands,
   validationLane,
   validationPriority,
 } from "../../scripts/validation-run.mjs";
 import { testWorkers } from "../../scripts/vitest-workers.ts";
+import { electronQueueState, setElectronQueueCapacity } from "../../scripts/electron-run-queue.mjs";
 import { identity, sameIdentity } from "../../scripts/electron-process-cleanup.mjs";
 // The shared supervisor's low-level cleanup cases belong to this validation suite.
 import "./electron-process-cleanup.test.mjs";
@@ -37,6 +40,11 @@ const jobPath = resolve("tests/fixtures/validation-queue-job.mjs");
 const runnerPath = resolve("scripts/validation-run.mjs");
 const lockPath = resolve("scripts/checkout-lock.mjs");
 const controlPath = resolve("scripts/validation-queue-control.mjs");
+const workersPath = resolve("scripts/vitest-workers.ts");
+/** The last commit whose scripts know nothing of merge checks. Worktrees keep such copies. */
+const olderScripts = "5ae5e832a";
+// The merge queue may run this suite, but its fake jobs are not steps of that check.
+delete process.env.CAKE_MERGE_CHECK;
 const manifest = JSON.parse(readFileSync("package.json", "utf8"));
 
 async function eventually(probe, message) {
@@ -63,27 +71,55 @@ function fixture(t, { capacity = 1 } = {}) {
     for (const registry of registries) {
       assert.equal(validationQueueState(registry).running, 0);
       await rm(registry, { force: true });
-      for (const lane of ["quick", "focused", "captureBuild"]) {
+      for (const lane of ["quick", "focused", "captureBuild", "merge"]) {
         assert.equal(sideQueueState(lane, registry).running, 0);
         await rm(sideQueuePath(lane, registry), { force: true });
       }
     }
     await rm(root, { recursive: true, force: true });
   });
-  const start = (name, options = {}) => {
-    const child = fork(
-      clientPath,
-      [
-        JSON.stringify({
-          args: [jobPath, root, name, options.mode ?? "wait", ...(options.extra ?? [])],
-          queuePath: path,
-          cwd: root,
-          label: name,
-          ...options,
-        }),
-      ],
-      { cwd: options.cwd ?? root, stdio: ["pipe", "pipe", "pipe", "ipc"] },
+  const request = (name, options = {}) =>
+    JSON.stringify({
+      args: [jobPath, root, name, options.mode ?? "wait", ...(options.extra ?? [])],
+      queuePath: path,
+      cwd: root,
+      label: name,
+      ...options,
+    });
+  /** Runs a check command as Cake's merge queue does. Each string is one line of it. */
+  const mergeCheck = (...lines) => {
+    const child = spawn(
+      "/bin/sh",
+      ["-c", ["export CAKE_MERGE_CHECK=$$", "set -e", ...lines].join("\n")],
+      { cwd: root, detached: true },
     );
+    let output = "";
+    for (const stream of [child.stdout, child.stderr])
+      stream.on("data", (chunk) => (output += chunk));
+    const exit = new Promise((done) =>
+      child.once("exit", (code, signal) => done({ code, signal })),
+    );
+    const kill = () => {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        /* already gone */
+      }
+    };
+    t.after(async () => {
+      kill();
+      await exit;
+    });
+    return { exit, kill, output: () => output };
+  };
+  /** The line of a check command that runs one fake job through the queue. */
+  const step = (name, options) =>
+    [process.execPath, clientPath, request(name, options)].map((part) => `'${part}'`).join(" ");
+  const start = (name, options = {}) => {
+    const child = fork(options.client ?? clientPath, [request(name, options)], {
+      cwd: options.cwd ?? root,
+      stdio: ["pipe", "pipe", "pipe", "ipc"],
+    });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk) => {
@@ -125,7 +161,20 @@ function fixture(t, { capacity = 1 } = {}) {
       db.close();
     }
   };
-  return { root, path, clients, registries, start, started, event, release, absent, sql };
+  return {
+    root,
+    path,
+    clients,
+    registries,
+    start,
+    mergeCheck,
+    step,
+    started,
+    event,
+    release,
+    absent,
+    sql,
+  };
 }
 function git(cwd, ...args) {
   const result = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
@@ -715,6 +764,240 @@ test(
   },
 );
 
+test(
+  "a merge check starts each step at once and leaves sessions one place less until it ends",
+  { timeout: 60_000 },
+  async (t) => {
+    const f = fixture(t, { capacity: null });
+    const sessions = {};
+    for (const name of ["a", "b", "c"]) {
+      sessions[name] = f.start(name);
+      await f.started(name);
+    }
+    for (const name of ["d", "e"]) {
+      sessions[name] = f.start(name, { priority: 0 });
+      await f.event(sessions[name], "queued");
+    }
+    const workers = `'${process.execPath}' --input-type=module -e 'import { testWorkers } from "${workersPath}";
+      console.log("workers", testWorkers(2, { ci: false, queuePath: "${f.path}" }));'`;
+    const check = f.mergeCheck(
+      f.step("tests", { priority: 2 }),
+      `while [ ! -e "${f.root}/between.release" ]; do sleep 0.05; done`,
+      workers,
+      f.step("named-tests", { lane: "focused" }),
+    );
+    // Every place is taken and two sessions wait, but the check does not.
+    await f.started("tests");
+    assert.deepEqual(validationQueueState(f.path), { capacity: 3, running: 4, queued: 2 });
+    assert.deepEqual(mergeCheckState(f.path), { holdsPlace: true });
+    for (const name of ["a", "b", "c"]) assert.equal(sessions[name].process.exitCode, null);
+
+    f.release("a");
+    await success(sessions.a);
+    await eventually(
+      () => /position 1 \(3\/3 running, one for a merge check\)/.test(sessions.d.stderr()),
+      `The wait was not explained: ${sessions.d.stderr()}`,
+    );
+    await delay(1_000);
+    f.absent("d");
+    f.release("b");
+    await success(sessions.b);
+    await f.started("d");
+    // Two sessions run now, which is all that they have. That stays so between two steps.
+    f.release("tests");
+    await eventually(
+      () => sideQueueState("merge", f.path).running === 0,
+      `The first step never ended: ${check.output()}`,
+    );
+    await delay(1_000);
+    f.absent("e");
+    assert.deepEqual(mergeCheckState(f.path), { holdsPlace: true });
+    f.release("between");
+    await f.started("named-tests");
+    assert.match(check.output(), /workers 3/);
+    assert.doesNotMatch(check.output(), /queued/);
+    assert.deepEqual(validationQueueState(f.path), { capacity: 3, running: 3, queued: 1 });
+    f.absent("e");
+
+    f.release("named-tests");
+    assert.deepEqual(await check.exit, { code: 0, signal: null }, check.output());
+    await f.started("e");
+    assert.deepEqual(validationQueueState(f.path), { capacity: 3, running: 3, queued: 0 });
+    assert.deepEqual(mergeCheckState(f.path), { holdsPlace: false });
+    for (const name of ["c", "d", "e"]) {
+      f.release(name);
+      await success(sessions[name]);
+    }
+  },
+);
+
+test(
+  "a merge check's typecheck waits for one running quick check at most, and its other steps for none",
+  { timeout: 30_000 },
+  async (t) => {
+    const f = fixture(t);
+    const running = f.start("running", { lane: "quick" });
+    await f.started("running");
+    const waiting = f.start("waiting", { lane: "quick", priority: 0 });
+    await f.event(waiting, "queued");
+    const check = f.mergeCheck(
+      f.step("lint", { lane: "quick" }),
+      f.step("types", { lane: "quick", memoryHeavy: true }),
+    );
+    await f.started("lint");
+    assert.doesNotMatch(check.output(), /queued/);
+    f.release("lint");
+    await eventually(
+      () => /queued #\d+ types, position 1 \(1\/1 quick running\)/.test(check.output()),
+      `The typecheck was not first in line: ${check.output()}`,
+    );
+    f.absent("types");
+    f.release("running");
+    await success(running);
+    await f.started("types");
+    f.absent("waiting");
+    f.release("types");
+    assert.deepEqual(await check.exit, { code: 0, signal: null }, check.output());
+    await f.started("waiting");
+    f.release("waiting");
+    await success(waiting);
+  },
+);
+
+test(
+  "a killed merge check gives its place back and leaves nothing running",
+  { timeout: 30_000 },
+  async (t) => {
+    const f = fixture(t, { capacity: 2 });
+    const session = f.start("session");
+    await f.started("session");
+    const check = f.mergeCheck(f.step("tests", { mode: "tree" }), f.step("never"));
+    const step = await f.started("tests");
+    const descendant = await f.started("tests-descendant");
+    const waiting = f.start("waiting");
+    await f.event(waiting, "queued");
+    f.absent("waiting");
+    // What Cake does to a check that it stops, and what remains if both crash.
+    check.kill();
+    await check.exit;
+    await f.started("waiting");
+    await eventually(
+      () => !alive(step.pid) && !alive(descendant.pid),
+      "The step outlived its check",
+    );
+    f.absent("never");
+    await eventually(
+      () => sideQueueState("merge", f.path).running === 0,
+      "The step's own admission outlived its check",
+    );
+    assert.equal(mergeCheckState(f.path).holdsPlace, false);
+    for (const [name, client] of Object.entries({ session, waiting })) {
+      f.release(name);
+      await success(client);
+    }
+  },
+);
+
+test(
+  "the mark of a merge check does nothing outside that check",
+  { timeout: 30_000 },
+  async (t) => {
+    const f = fixture(t);
+    const running = f.start("running");
+    await f.started("running");
+    // Another live process, as when the variable was copied or something outlived the check.
+    process.env.CAKE_MERGE_CHECK = String(running.process.pid);
+    t.after(() => delete process.env.CAKE_MERGE_CHECK);
+    const copied = f.start("copied");
+    delete process.env.CAKE_MERGE_CHECK;
+    await f.event(copied, "queued");
+    f.absent("copied");
+    assert.deepEqual(mergeCheckState(f.path), { holdsPlace: false });
+    f.release("running");
+    await success(running);
+    await f.started("copied");
+    f.release("copied");
+    await success(copied);
+  },
+);
+
+test(
+  "older scripts beside a merge check leave it its place and take it back when it is gone",
+  { timeout: 60_000 },
+  async (t) => {
+    const f = fixture(t, { capacity: 3 });
+    const older = join(f.root, "older");
+    for (const directory of ["scripts", "tests/fixtures"])
+      mkdirSync(join(older, directory), { recursive: true });
+    for (const file of [
+      "scripts/validation-queue.mjs",
+      "scripts/electron-run-queue.mjs",
+      "scripts/electron-process-cleanup.mjs",
+      "tests/fixtures/validation-queue-client.mjs",
+      "tests/fixtures/electron-queue-client.mjs",
+    ])
+      writeFileSync(join(older, file), `${git(".", "show", `${olderScripts}:${file}`)}\n`);
+    const client = join(older, "tests/fixtures/validation-queue-client.mjs");
+    const names = ["old-1", "old-2", "old-3", "old-4"];
+    const sessions = {};
+    for (const name of names) {
+      sessions[name] = f.start(name, { client });
+      await f.event(sessions[name], name === "old-4" ? "queued" : "running");
+    }
+    const electron = join(f.root, "electron.sqlite");
+    const check = f.mergeCheck(
+      f.step("tests"),
+      f.step("e2e", { mode: "nested-electron", extra: [electron] }),
+    );
+    await f.started("tests");
+    f.release("old-1");
+    await success(sessions["old-1"]);
+    await delay(1_500);
+    f.absent("old-4");
+    f.release("old-2");
+    await success(sessions["old-2"]);
+    await f.started("old-4");
+
+    // In the Electron queue the check waits for a free place, but not behind older scripts.
+    setElectronQueueCapacity(1, electron);
+    const launch = (name) =>
+      f.start(name, {
+        client: join(older, "tests/fixtures/electron-queue-client.mjs"),
+        command: process.execPath,
+        queuePath: electron,
+        timeoutMs: 60_000,
+      });
+    const open = launch("open");
+    await f.started("open");
+    const next = launch("next");
+    await f.event(next, "queued");
+    f.release("tests");
+    await eventually(
+      () => electronQueueState(electron).queued === 2,
+      `The check never asked for an application: ${check.output()}`,
+    );
+    f.release("open");
+    await success(open);
+    await f.started("e2e-electron");
+    f.absent("next");
+    f.release("e2e-electron");
+    await f.started("next");
+    f.release("next");
+    await success(next);
+    assert.deepEqual(await check.exit, { code: 0, signal: null }, check.output());
+
+    // Only older scripts wait now, so they find the place themselves.
+    const last = f.start("old-5", { client });
+    await f.started("old-5");
+    f.release("old-5");
+    await success(last);
+    for (const name of ["old-3", "old-4"]) {
+      f.release(name);
+      await success(sessions[name]);
+    }
+  },
+);
+
 for (const [outer, inner] of [
   ["main", "quick"],
   ["quick", "main"],
@@ -760,6 +1043,16 @@ test("format, lint and typecheck use the quick lane; tests, builds and watchers 
   assert.equal(validationLane("test:merge", ["e2e", "--list"]), "quick");
   assert.equal(validationLane("--", ["vitest", "run"]), "main");
   assert.equal(validationLane("--", ["tsc", "--noEmit", "--watch"]), "main");
+});
+
+test("only a typecheck keeps to its lane in a merge check", () => {
+  assert.deepEqual(
+    Object.keys(validationCommands).filter((name) => isMemoryHeavy(name, [])),
+    ["typecheck"],
+  );
+  assert.equal(isMemoryHeavy("--", ["tsc", "--noEmit"]), true);
+  assert.equal(isMemoryHeavy("--", ["tsc", "--watch"]), false);
+  assert.equal(isMemoryHeavy("--", ["oxlint", "src"]), false);
 });
 
 test("a screenshot has no lane, unless it compiles Swift; listing starts nothing", () => {
@@ -1060,6 +1353,7 @@ test(
         quick: { capacity: 1, running: 0, queued: 0 },
         focused: { capacity: 2, running: 0, queued: 0 },
         captureBuild: { capacity: 2, running: 0, queued: 0 },
+        mergeCheck: { holdsPlace: false },
       });
     }
   },

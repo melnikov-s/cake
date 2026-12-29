@@ -7,6 +7,7 @@ export function runValidationCommand(
     lane?: "quick" | "focused" | "captureBuild";
     priority?: 0 | 1 | 2;
     label?: string;
+    memoryHeavy?: boolean;
   },
 ): Promise<number>;
 

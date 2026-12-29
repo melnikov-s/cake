@@ -40,6 +40,8 @@ let queuePath: string;
 let clients: Client[];
 
 beforeEach(async () => {
+  // The merge queue may run this suite, but its fake runs are not steps of that check.
+  vi.stubEnv("CAKE_MERGE_CHECK", undefined);
   root = await realpath(await mkdtemp(join(tmpdir(), "cake-queue-test-")));
   queuePath = join(root, "queue.sqlite");
   clients = [];
@@ -408,6 +410,27 @@ it("grants a run its workers from the free slots and gives them all back", async
   expect(await Promise.all([second.exit, third.exit])).toEqual([0, 0]);
   await empty();
 }, 30_000);
+
+it("puts a run of a merge check first in line, where it waits for a free slot", async () => {
+  const active = start("active");
+  await started("active");
+  const session = start("session");
+  await event(session, "queued");
+  vi.stubEnv("CAKE_MERGE_CHECK", String(process.pid));
+  const check = start("check");
+  expect((await event(check, "queued")).position).toBe(1);
+  expect(electronQueueState(queuePath)).toEqual({ capacity: 1, running: 1, queued: 2 });
+  await release("active");
+  expect(await active.exit).toBe(0);
+  await started("check");
+  expect(existsSync(join(root, "session.started"))).toBe(false);
+  await release("check");
+  expect(await check.exit).toBe(0);
+  await started("session");
+  await release("session");
+  expect(await session.exit).toBe(0);
+  await empty();
+}, 20_000);
 
 it("takes back every slot of a crashed run", async () => {
   setElectronQueueCapacity(4, queuePath);

@@ -64,6 +64,8 @@ export function runElectronCommand(
     workers?: number;
     /** Start at once, whatever the capacity. Needs a `queuePath` of its own. */
     unlimited?: boolean;
+    /** Wait ahead of all others. Default: only for what Cake's merge check runs. */
+    first?: boolean;
     /** Give Cake a temporary profile and state, except where `env` names them. */
     temporaryState?: boolean;
     /** Isolated database for process tests only; production uses the machine path. */

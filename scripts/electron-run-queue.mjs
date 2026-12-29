@@ -1,5 +1,5 @@
 /* global process, console, setTimeout */
-import { fork, spawn, spawnSync } from "node:child_process";
+import { fork, spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createServer } from "node:net";
@@ -11,7 +11,14 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { nameElectron } from "./name-electron.mjs";
-import { cleanupGroup, groupAlive, identity, sameIdentity } from "./electron-process-cleanup.mjs";
+import {
+  cleanupGroup,
+  groupAlive,
+  hasAncestor,
+  identity,
+  mergeCheckProcess,
+  sameIdentity,
+} from "./electron-process-cleanup.mjs";
 
 const modulePath = fileURLToPath(import.meta.url);
 const marker = "CAKE_ELECTRON_RUN_PARENT";
@@ -56,12 +63,7 @@ function registerValidationGroup(request, pid) {
     return;
   }
   if (!parent || parent.path === request.path) return;
-  let ancestor = process.ppid;
-  while (ancestor > 1 && ancestor !== parent.owner) {
-    const probe = spawnSync("ps", ["-p", String(ancestor), "-o", "ppid="], { encoding: "utf8" });
-    ancestor = probe.status === 0 ? Number(probe.stdout.trim()) : 0;
-  }
-  if (ancestor !== parent.owner) throw new Error("Enclosing validation admission has exited.");
+  if (!hasAncestor(parent.owner)) throw new Error("Enclosing validation admission has exited.");
   const db = new DatabaseSync(parent.path, { timeout: 5_000 });
   try {
     db.exec("BEGIN IMMEDIATE");
@@ -123,7 +125,10 @@ function database(path, validation = false, capacity = validation ? 3 : electron
       id INTEGER PRIMARY KEY CHECK (id = 1),
       next_probe INTEGER NOT NULL
     );
-    INSERT OR IGNORE INTO validation_maintenance VALUES (1, 0)`);
+    INSERT OR IGNORE INTO validation_maintenance VALUES (1, 0);
+    CREATE TABLE IF NOT EXISTS merge_checks (
+      request_id INTEGER PRIMARY KEY
+    )`);
   return db;
 }
 
@@ -177,6 +182,61 @@ function queueState(db) {
   return { capacity, running, queued };
 }
 
+const mergeCheckRuns = (db) =>
+  Boolean(db.prepare("SELECT 1 FROM merge_checks JOIN requests ON id = request_id").get());
+
+/** Whether a merge check holds a place in this validation registry. */
+export function mergeCheckHoldsPlace(path) {
+  const db = database(path, true);
+  try {
+    pruneStaleRequests(db);
+    return mergeCheckRuns(db);
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Takes one place of a validation registry for a merge check, even if none is free. The place
+ * belongs to the process of the whole check, not to the step that asks first. So it stays between
+ * two steps, and like that of any dead owner it is free again once that process is gone, however
+ * it ended. Scripts that know nothing of merge checks count it as an ordinary running job.
+ */
+export function holdMergeCheckPlace(path, owner) {
+  const ownerIdentity = identity(owner);
+  if (!ownerIdentity) return;
+  const db = database(path, true);
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const held = db
+        .prepare(
+          "SELECT identity FROM merge_checks JOIN requests ON id = request_id WHERE owner = ?",
+        )
+        .all(owner)
+        .some((row) => sameIdentity(ownerIdentity, row.identity));
+      if (!held) {
+        const id = Number(
+          db
+            .prepare("INSERT INTO requests(owner, identity) VALUES (?, ?)")
+            .run(owner, ownerIdentity).lastInsertRowid,
+        );
+        db.prepare("INSERT INTO admissions(request_id) VALUES (?)").run(id);
+        db.prepare("INSERT INTO request_slots(request_id, slots) VALUES (?, 1)").run(id);
+        // Older scripts remove a dead check's request, but don't know this table.
+        db.exec("DELETE FROM merge_checks WHERE request_id NOT IN (SELECT id FROM requests)");
+        db.prepare("INSERT INTO merge_checks(request_id) VALUES (?)").run(id);
+      }
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  } finally {
+    db.close();
+  }
+}
+
 export function electronQueueState(
   queuePath = electronQueuePath(),
   validation = false,
@@ -217,14 +277,7 @@ export function isElectronRun() {
   const owner = Number(process.env[marker]);
   if (!Number.isSafeInteger(owner) || owner <= 1 || !process.env.CAKE_ELECTRON_QUEUE_SOCKET)
     return false;
-  let parent = process.ppid;
-  while (parent > 1) {
-    if (parent === owner) return true;
-    const result = spawnSync("ps", ["-p", String(parent), "-o", "ppid="], { encoding: "utf8" });
-    if (result.status !== 0) return false;
-    parent = Number(result.stdout.trim());
-  }
-  return false;
+  return hasAncestor(owner);
 }
 
 export async function queueElectronEntrypoint(options = {}) {
@@ -293,6 +346,7 @@ function duration(ms) {
  * `workers` is the most applications the run can use at once. It starts with as many as are free,
  * at least one, and its command reads the number from CAKE_ELECTRON_WORKERS.
  * `unlimited` runs start at once; use a `queuePath` of their own, or they take slots from others.
+ * `first` runs wait like others, but ahead of them. By default those of a merge check do.
  * Interactive apps (dev, start) pass `timeoutMs: Infinity` so they are never
  * killed by the validation deadline.
  */
@@ -346,6 +400,7 @@ export function runElectronCommand(command, args, options = {}) {
       validation: options.validation,
       workers,
       unlimited: options.unlimited,
+      first: options.first ?? (!options.validation && mergeCheckProcess() !== undefined),
       temporaryState: options.temporaryState,
       removeAfterRun: options.removeAfterRun,
     });
@@ -379,14 +434,20 @@ async function supervise() {
   let admittedAt;
   const ownerIdentity = identity(process.pid);
   if (!ownerIdentity) throw new Error("Cannot identify Electron supervisor process.");
+  // The Electron queue goes by number, also in older scripts, so the first in line gets one below
+  // all others.
   const id = Number(
     db
-      .prepare("INSERT INTO requests(owner, identity) VALUES (?, ?)")
+      .prepare(
+        request.first && !validation
+          ? "INSERT INTO requests(id, owner, identity) SELECT min(0, coalesce(min(id), 0)) - 1, ?, ? FROM requests"
+          : "INSERT INTO requests(owner, identity) VALUES (?, ?)",
+      )
       .run(process.pid, ownerIdentity).lastInsertRowid,
   );
   // Aging is a bounded priority credit: an expensive job older by 60 seconds
   // beats a newly queued fast job. FIFO breaks ties; no running job is preempted.
-  const sortKey = validation && requestedAt + validation.priority * 30_000;
+  const sortKey = validation && (request.first ? 0 : requestedAt + validation.priority * 30_000);
   // Another process may delete the ticket of a live waiter. The same number restores its place.
   const keepTicket = () => {
     const restored = db
@@ -440,6 +501,7 @@ async function supervise() {
       let state;
       let admitted = false;
       let restored = false;
+      let merging;
       try {
         restored = keepTicket();
         state = queueState(db);
@@ -471,6 +533,7 @@ async function supervise() {
           };
         }
         position = waiting.findIndex((row) => row.id === id) + 1;
+        merging = validation && mergeCheckRuns(db);
         db.exec("COMMIT");
       } catch (error) {
         db.exec("ROLLBACK");
@@ -482,10 +545,10 @@ async function supervise() {
         admittedAt = Date.now();
         break;
       }
-      const feedback = `${position}:${state.running}:${state.capacity}`;
+      const feedback = `${position}:${state.running}:${state.capacity}:${merging}`;
       if (feedback !== previousFeedback) {
         console.error(
-          `[cake:${tag}] queued #${id}${validation ? ` ${validation.label}` : ""}, position ${position} (${state.running}/${state.capacity}${lane} running); Ctrl-C cancels`,
+          `[cake:${tag}] queued #${id}${validation ? ` ${validation.label}` : ""}, position ${position} (${state.running}/${state.capacity}${lane} running${merging ? ", one for a merge check" : ""}); Ctrl-C cancels`,
         );
         notify({ type: "queued", id, position, ...state });
         previousFeedback = feedback;

@@ -5,8 +5,11 @@ import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { constants } from "node:os";
 import { DatabaseSync } from "node:sqlite";
+import { hasAncestor, mergeCheckProcess } from "./electron-process-cleanup.mjs";
 import {
   electronQueueState,
+  holdMergeCheckPlace,
+  mergeCheckHoldsPlace,
   setElectronQueueCapacity,
   runElectronCommand,
 } from "./electron-run-queue.mjs";
@@ -52,6 +55,9 @@ const sideLanes = {
   // The build a screenshot starts. Screenshots themselves have no limit. A build peaks at
   // 1.7 GB for a few seconds; four at once brought a 16 GB Mac to a memory warning.
   captureBuild: { capacity: 2 },
+  // The steps of Cake's merge check start at once, except a typecheck. Meanwhile the check has a
+  // place in the main lane, so that sessions have one less.
+  merge: { unlimited: true },
 };
 const sideSuffix = new RegExp(`\\.(${Object.keys(sideLanes).join("|")})\\.sqlite$`);
 
@@ -67,6 +73,9 @@ export function validationQueueState(path = validationQueuePath()) {
 }
 export function sideQueueState(lane, path = validationQueuePath()) {
   return electronQueueState(sideQueuePath(lane, path), true, sideLanes[lane].capacity);
+}
+export function mergeCheckState(path = validationQueuePath()) {
+  return { holdsPlace: mergeCheckHoldsPlace(mainQueuePath(path)) };
 }
 export function setValidationQueueCapacity(capacity, path = validationQueuePath()) {
   return setElectronQueueCapacity(capacity, path, true);
@@ -84,29 +93,21 @@ export function isValidationRun(path = validationQueuePath()) {
   }
   if (!marker?.path || mainQueuePath(marker.path) !== mainQueuePath(path)) return false;
   if (!Number.isSafeInteger(marker.owner) || marker.owner <= 1) return false;
-  let parent = process.ppid;
-  while (parent > 1) {
-    if (parent === marker.owner) {
-      let db;
-      try {
-        db = new DatabaseSync(marker.path, { readOnly: true, timeout: 5_000 });
-        return Boolean(
-          db
-            .prepare(`SELECT requests.id FROM requests JOIN admissions
+  if (!hasAncestor(marker.owner)) return false;
+  let db;
+  try {
+    db = new DatabaseSync(marker.path, { readOnly: true, timeout: 5_000 });
+    return Boolean(
+      db
+        .prepare(`SELECT requests.id FROM requests JOIN admissions
           ON requests.id = request_id WHERE group_id = ?`)
-            .get(marker.owner),
-        );
-      } catch {
-        return false;
-      } finally {
-        db?.close();
-      }
-    }
-    const result = spawnSync("ps", ["-p", String(parent), "-o", "ppid="], { encoding: "utf8" });
-    if (result.status !== 0) return false;
-    parent = Number(result.stdout.trim());
+        .get(marker.owner),
+    );
+  } catch {
+    return false;
+  } finally {
+    db?.close();
   }
-  return false;
 }
 
 // Used inside an admitted workflow; children remain in the supervisor's group.
@@ -148,17 +149,22 @@ function chooseLane(lane, path) {
     : lane;
 }
 
+// A `memoryHeavy` job keeps to the limit of its lane in a merge check too, but goes first in line.
 export async function runValidationCommand(command, args, options = {}) {
   const path = options.queuePath ?? validationQueuePath(options.cwd);
   const priority = options.priority ?? 1;
   if (![0, 1, 2].includes(priority)) throw new Error("Validation priority must be 0, 1 or 2.");
   if (isValidationRun(path)) return runInherited(command, args, options);
-  const lane = chooseLane(options.lane, path);
+  const mergeCheck = mergeCheckProcess();
+  if (mergeCheck) holdMergeCheckPlace(mainQueuePath(path), mergeCheck);
+  const lane = mergeCheck && !options.memoryHeavy ? "merge" : chooseLane(options.lane, path);
   const side = sideLanes[lane];
   return runElectronCommand(command, args, {
     ...options,
     ...(side?.env && { env: { ...(options.env ?? process.env), ...side.env } }),
     queuePath: side ? sideQueuePath(lane, path) : path,
+    unlimited: side?.unlimited,
+    first: mergeCheck !== undefined,
     // Unlike automated Electron runs, compilation has no arbitrary deadline.
     timeoutMs: Infinity,
     validation: {

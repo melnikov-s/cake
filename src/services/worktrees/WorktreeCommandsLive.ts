@@ -108,7 +108,12 @@ export const makeWorktreeCommandsLive = (
         yield* request.onStart?.(logPath) ?? Effect.void;
         // The shell redirects its own output into the log, so no pipe can fill and stall the
         // script, and stdin is /dev/null so a prompting tool fails instead of waiting forever.
-        const script = [`exec >>${shellQuote(logPath)} 2>&1`, "set -e", request.script].join("\n");
+        const script = [
+          `exec >>${shellQuote(logPath)} 2>&1`,
+          ...(request.processVariable ? [`export ${request.processVariable}=$$`] : []),
+          "set -e",
+          request.script,
+        ].join("\n");
         const awake = yield* watchAwake();
         /** A sleep makes tests and connections time out, so it can be the cause of any failure. */
         const failed = (reason: WorktreeCommandError["reason"], summary: string) =>

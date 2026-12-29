@@ -258,6 +258,9 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
         logName: `merge-check-${commit.slice(0, 12)}-${crypto.randomUUID().slice(0, 8)}`,
         timeout: `${command.timeoutSeconds} seconds`,
         ...(environment ? { environment } : null),
+        // Tells the project's scripts that they run for the merge queue, and in which process. A
+        // diagnosis by whoever decides has no observer and is not the project's check.
+        ...(observer ? { processVariable: "CAKE_MERGE_CHECK" } : null),
         onStart: (logPath) =>
           Effect.gen(function* () {
             yield* observer?.started(logPath, chosen?.commands) ?? Effect.void;

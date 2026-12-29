@@ -21,6 +21,30 @@ export function sameIdentity(left, right) {
   return time !== null && time === start(right);
 }
 
+/** Whether this process runs somewhere below `pid`. */
+export function hasAncestor(pid) {
+  let parent = process.ppid;
+  while (parent > 1) {
+    if (parent === pid) return true;
+    const result = spawnSync("ps", ["-p", String(parent), "-o", "ppid="], { encoding: "utf8" });
+    if (result.status !== 0) return false;
+    parent = Number(result.stdout.trim());
+  }
+  return false;
+}
+
+/**
+ * The process of the merge check that this command belongs to. Cake's merge queue names it in
+ * CAKE_MERGE_CHECK when it runs the project's check command. The variable alone proves nothing: it
+ * could have been copied, or outlive the check in something that the check started.
+ */
+export function mergeCheckProcess() {
+  const pid = Number(process.env.CAKE_MERGE_CHECK);
+  if (!Number.isSafeInteger(pid) || pid <= 1) return undefined;
+  // A shell can turn into its last command.
+  return pid === process.pid || hasAncestor(pid) ? pid : undefined;
+}
+
 function liveMembers(pid, error) {
   const result = spawnSync("ps", ["-axo", "pgid=,stat="], { encoding: "utf8" });
   if (result.status !== 0) throw error;
