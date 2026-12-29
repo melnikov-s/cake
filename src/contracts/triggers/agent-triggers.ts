@@ -15,6 +15,7 @@ export const AgentTriggerCondition = Schema.Union([
   Schema.Struct({ type: Schema.Literal("plan-limit-hit"), plan }),
   Schema.Struct({ type: Schema.Literal("plan-limit-reset"), plan }),
   Schema.Struct({ type: Schema.Literal("session-finished"), sessionId: sessionReference }),
+  Schema.Struct({ type: Schema.Literal("session-merged"), sessionId: sessionReference }),
   Schema.Struct({
     type: Schema.Literal("group-finished"),
     name: Schema.Trim.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(256))),

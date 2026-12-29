@@ -38,6 +38,8 @@ export function describeCondition(condition: TriggerCondition) {
       return `when ${condition.plan.name}’s limit resets`;
     case "SessionFinished":
       return `when “${condition.session.title}” finishes`;
+    case "SessionMerged":
+      return `when “${condition.session.title}” merges`;
     case "GroupFinished":
       return `when “${condition.name}” finishes`;
     case "Check":
@@ -112,6 +114,8 @@ export function describeCause(cause: TriggerCause) {
       return `${cause.plan.name}’s limit reset`;
     case "SessionFinished":
       return `“${cause.session.title}” ${ends[cause.end]}`;
+    case "SessionMerged":
+      return `“${cause.session.title}” ${cause.end === "merged" ? "merged" : "was closed without merging"}`;
     case "GroupFinished": {
       const others = cause.sessions.filter(({ end }) => end !== "finished");
       const problems = others.map(({ title, end }) => `“${title}” ${ends[end]}`).join(", ");

@@ -14,7 +14,7 @@ import type { SessionFamilyStorage } from "../../services/storage/SessionFamilyS
 import type { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { CheckRunner } from "../../services/triggers/CheckRunner";
 import * as automationRuns from "../automations/automationRuns";
-import { applyCheck, evaluate, type Evaluation, type SessionFact } from "./conditions";
+import { applyCheck, evaluate, type Evaluation, type TriggerFacts } from "./conditions";
 import { planHold } from "./plans";
 import { tellGivenUp } from "./givenUp";
 import { gatherSessionFacts } from "./sessionFacts";
@@ -124,7 +124,10 @@ export const runWorker = Effect.gen(function* () {
   const runner = yield* CheckRunner;
   const limits = yield* PlanLimits;
   const checks = yield* FiberMap.make<string>();
-  let sessions: ReadonlyMap<string, SessionFact> = new Map();
+  let sessions: Pick<TriggerFacts, "session" | "merge"> = {
+    session: () => ({ over: false }),
+    merge: () => ({}),
+  };
   let lookedAt = 0;
   const pass = Effect.fn("Triggers.pass")(function* () {
     const now = yield* Clock.currentTimeMillis;
@@ -134,12 +137,7 @@ export const runWorker = Effect.gen(function* () {
       sessions = yield* gatherSessionFacts(all.map(({ condition }) => condition));
       lookedAt = now;
     }
-    const facts = {
-      now,
-      outage: limits.outage,
-      session: ({ sessionId }: { readonly sessionId: string }): SessionFact =>
-        sessions.get(sessionId) ?? { over: false },
-    };
+    const facts = { now, outage: limits.outage, ...sessions };
     const keys = new Set(all.map(({ key }) => key));
     // Canceled, paused or over: its script ends as well.
     for (const [key] of checks) if (!keys.has(key)) yield* FiberMap.remove(checks, key);

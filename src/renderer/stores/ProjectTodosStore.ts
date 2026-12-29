@@ -57,6 +57,8 @@ export interface ProjectTodoActivitySummary {
   readonly mergeQueue?: MergeQueueWait | undefined;
   /** Why Project Chat holds back work that ended. */
   readonly landingHold?: string | undefined;
+  /** The name of the session whose work a linked session waits for. */
+  readonly mergeWait?: string | undefined;
 }
 
 /** A main-owned to-do list projection: a Project's list or global Cake Chat's own list. */
@@ -600,6 +602,7 @@ export class ProjectTodosStore extends Store<{
     let mergeFailed = false;
     let mergeQueue: ProjectTodoActivitySummary["mergeQueue"];
     let landingHold: string | undefined;
+    let mergeWait: string | undefined;
     for (const link of item.associations) {
       if (link.kind !== "session" || seen.has(link.sessionId)) continue;
       seen.add(link.sessionId);
@@ -614,6 +617,7 @@ export class ProjectTodosStore extends Store<{
       else if (activity === "blocked") blocked += 1;
       else if (activity === "error") error += 1;
       if (!isActiveSessionActivity(activity)) landingHold ??= metadata.landingHold(link.sessionId);
+      mergeWait ??= metadata.mergeWaitTitle(link.sessionId);
       const readiness = readinessLookup
         ? readinessLookup(link.sessionId)
         : metadata.sessionMergeReadiness(link.sessionId);
@@ -635,6 +639,7 @@ export class ProjectTodosStore extends Store<{
       mergeFailed,
       mergeQueue,
       landingHold,
+      mergeWait,
     };
   }
   private matchesSignalFilter(

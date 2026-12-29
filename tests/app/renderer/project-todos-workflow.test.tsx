@@ -22,6 +22,7 @@ import {
 } from "../../../src/contracts/projects/project-todos";
 import { localSnoozeDateTime } from "../../../src/renderer/lib/project-todo-snooze";
 import { defaultProjectSettings } from "../../../src/contracts/application/application-data";
+import type { SessionMergeWait } from "../../../src/contracts/worktrees/worktree-operation-data";
 import type { AutoMergeRequest, MergeQueue } from "../../../src/contracts/worktrees/auto-merge";
 import { WorkspaceNavigator } from "../../../src/renderer/components/workspace-navigator";
 import { ProjectRail } from "../../../src/renderer/components/project-rail";
@@ -298,6 +299,14 @@ function renderTodos(
         }),
       );
     },
+    async updateMergeWaits(mergeWaits: SessionMergeWait[]) {
+      await act(async () =>
+        applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
+          operations: [],
+          mergeWaits,
+        }),
+      );
+    },
     async updateSignals(update: Parameters<typeof applySessionSignalsUpdate>[1]) {
       await act(async () => applySessionSignalsUpdate(fixture.models.sessionCatalog, update));
     },
@@ -388,6 +397,22 @@ it("external projects do not present retained readiness as merge-ready, but keep
     mergeRequest("ready", { state: "failed", message: "Target dirty" }),
   ]);
   expect(screen.getByLabelText("Merge status for ready").textContent).toContain("Target dirty");
+});
+
+it("names the session whose work a linked session waits for", async () => {
+  const item = todo(993, undefined, ["waiter"]);
+  using fixture = renderTodos(false, {
+    todos: { ...emptyProjectTodos(), items: [item] },
+    sessions: [sessionSummary({ sessionId: "waiter", projectPath: "/cake" })],
+  });
+  await fixture.updateMergeWaits([
+    { sessionId: "waiter", waitsFor: { sessionId: "base", title: "Merge first" } },
+  ]);
+  expect(screen.getByText("Waiting for Merge first")).toBeDefined();
+  await fixture.user.click(screen.getByRole("button", { name: `Show 1 link for ${item.title}` }));
+  expect(screen.getByLabelText("Merge status for waiter").textContent).toBe(
+    "Waiting for Merge first",
+  );
 });
 
 it("shows why held work waits instead of offering it for merging", async () => {

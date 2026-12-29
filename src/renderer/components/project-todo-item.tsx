@@ -14,7 +14,7 @@ import {
   ContextMenuPhoneButton,
   type ContextMenuItem,
 } from "@/components/ui/context-menu";
-import { landingHoldLabel } from "../lib/session-wait";
+import { landingHoldLabel, mergeWaitLabel } from "../lib/session-wait";
 import { formatSnoozeDeadline, snoozeTimeZone } from "../lib/project-todo-snooze";
 import { ProjectTodoWorkLink } from "./project-todo-work-link";
 import { snoozeMenuItems } from "./project-todo-snooze-picker";
@@ -132,6 +132,12 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
       statusParts.push(
         <span key="waiting" className="font-medium text-attention">
           Waiting
+        </span>,
+      );
+    } else if (summary.mergeWait !== undefined) {
+      statusParts.push(
+        <span key="merge-wait" className="min-w-0 break-words text-muted-foreground">
+          {mergeWaitLabel(summary.mergeWait)}
         </span>,
       );
     } else if (summary.landingHold !== undefined) {

@@ -14,7 +14,7 @@ Direct questions are immediate. outcome:blocked escalates after the worker turn 
 
 ## How a delegated task can end
 
-You get exactly one message for each task you are owed a result for, also across restarts:
+You get exactly one message for each task you are owed a result for, also across restarts. Only a session that [waits for another one's merge](#waiting-for-another-sessions-merge) sends two: its answer so far, and the result once it went on.
 
 - It completes or fails: its result. If it failed or gave no result, the message has the reason, if known, and its last message.
 - The user stops it, or withdraws your message before it was read: a notice that it stopped, with its last message.
@@ -72,6 +72,18 @@ Checks (`when: {type: "check"}`) cover everything else: GitHub, deploys, files, 
 A repeating trigger can't keep itself going. Cake refuses a repeating message that leads back to the chat it waits for. An automation names no chat, so Cake refuses the message instead: sessions that a run started can't send or schedule one to the chat the automation waits for, nor to a chat whose end leads there through other triggers. Replies with sessions.reply stay possible.
 
 sessions.scheduled shows what each one waits for, why one that is due is held, and a failing check. Cancel what is no longer needed. `until` removes a message unsent. A notice in its chat then tells the user, and wakes nobody.
+
+## Waiting for another session's merge
+
+If your work builds on another session's unmerged branch, finish what you can, then call `sessions.schedule {text: "…", when: {type: "session-merged", sessionId}}` without a target, and end your turn. A script that polls `git log` looks like running work and doesn't end if the other session is given up.
+
+- The user sees “Waiting for” and the other session's title on your row and your to-do. sessions.list and sessions.info say waiting-for-session. The to-do does not ask for a review meanwhile.
+- The message comes once. Its `cause.end` is `merged`, or `not-merged` if that session was resolved or deleted, or its worktree discarded, before Cake merged it. Decide then whether your work still makes sense without it.
+- If it was merged before you asked, the message comes at once. If that session has new work since its last merge, you wait for that.
+- A message from the user or Project Chat doesn't end the wait. If it is no longer needed, cancel it with sessions.cancel-scheduled.
+- Cake refuses a wait that would make sessions wait for each other, in a circle of any length. One of them has to merge first.
+- Waiting gives no permission to merge and declares nothing. When you go on, declare readiness as usual.
+- Whoever delegated the task gets your answer of the turn that ended with the wait, so say in it what is done and what you wait for. The turn that the message starts belongs to the same task and sends its own result.
 
 ## Requested scheduling recipe
 

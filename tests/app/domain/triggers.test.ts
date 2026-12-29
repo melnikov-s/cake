@@ -5,7 +5,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, vi } from "vitest";
-import { defaultApplicationState } from "../../../src/contracts/application/application-data";
+import {
+  defaultApplicationState,
+  defaultProjectSettings,
+} from "../../../src/contracts/application/application-data";
 import {
   CAKE_CHAT_SESSION_ID,
   isCakeChatSessionId,
@@ -16,6 +19,8 @@ import type {
   ScheduledMessage,
   ScheduledMessageError,
 } from "../../../src/contracts/scheduled-messages/scheduled-message-data";
+import type { WorktreeRecord } from "../../../src/contracts/worktrees/managed-worktree-data";
+import type { WorktreeStatus } from "../../../src/contracts/worktrees/worktree-contract";
 import type { TriggerCondition } from "../../../src/contracts/triggers/trigger-data";
 import { codexPlan, type PlanOutage } from "../../../src/contracts/triggers/plan-limits";
 import * as cakeChatTargets from "../../../src/domain/cake-chats/cakeChatTargets";
@@ -51,6 +56,7 @@ import { CheckRunner, type CheckResult } from "../../../src/services/triggers/Ch
 import type { PlanUsage } from "../../../src/contracts/models/plan-usage";
 import { fakeApplicationState } from "../../helpers/fakes/applicationState";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
+import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
 import { fakeTaskInputStorage } from "../../helpers/fakes/taskInputStorage";
 import { familyStorageHarness } from "../helpers/familyStorageHarness";
 import { planLimitsTestLayer } from "../helpers/triggerTestLayer";
@@ -130,6 +136,8 @@ interface FakeChat {
   streaming: boolean;
 }
 type Summary = Partial<{
+  workingDirectory: string;
+  handoff: { currentSessionId: string };
   resolved: boolean;
   running: boolean;
   latestTurnOutcome: "complete" | "failed" | "aborted";
@@ -163,6 +171,9 @@ const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk(
   const receipts = new Map<string, number>();
   /** Sessions with protected task inputs, or that heard from one. */
   const protectedSessions = new Set<string>();
+  /** By the folder of the session that works there. */
+  const worktrees = new Map<string, Partial<WorktreeRecord> & { readonly ahead?: number }>();
+  let landing: "merge" | "pull-request" = "merge";
   /** Sessions whose program ended with Cake while their background work ran. */
   const interrupted = new Set<string>();
   const checks = {
@@ -308,6 +319,27 @@ const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk(
             : undefined,
         ),
     }),
+    fakeManagedWorktrees({
+      records: () =>
+        Effect.sync(() =>
+          [...worktrees].map(([worktreePath, record]) => ({
+            projectPath: "/project",
+            worktreePath,
+            branch: "agent/task",
+            baseBranch: "main",
+            createdAt: iso(0),
+            ...record,
+          })),
+        ),
+      status: (worktreePath) =>
+        Effect.sync(
+          () =>
+            ({
+              aheadCount: worktrees.get(worktreePath)?.ahead ?? 0,
+              dirtyCount: 0,
+            }) as WorktreeStatus,
+        ),
+    }),
     Layer.mock(PlanUsages, { read: () => Effect.sync(() => usage) }),
     Layer.succeed(CheckRunner, {
       run: () =>
@@ -327,7 +359,15 @@ const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk(
     fakeApplicationState({
       snapshot: () => ({
         ...defaultApplicationState(),
-        projects: [{ path: "/project", name: "Project", addedAt: iso(0), lastOpenedAt: iso(0) }],
+        projects: [
+          {
+            path: "/project",
+            name: "Project",
+            addedAt: iso(0),
+            lastOpenedAt: iso(0),
+            settings: { ...defaultProjectSettings(), worktreeLanding: landing },
+          },
+        ],
       }),
     }),
     fakeCakeSessionRuntimes({
@@ -351,6 +391,10 @@ const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk(
     received,
     switched,
     sessions,
+    worktrees,
+    mergeWith: (next: typeof landing) => {
+      landing = next;
+    },
     interrupted,
     protectedSessions,
     checks,
@@ -880,6 +924,121 @@ describe("a session", () => {
               ],
             },
           ]);
+        }),
+      );
+    }),
+  );
+});
+
+describe("another session's merge", () => {
+  const merged = (sessionId: string): TriggerCondition => ({
+    _tag: "SessionMerged",
+    session: { sessionId, title: sessionId },
+  });
+  /** Two sessions in worktrees of their own. */
+  const pair = Effect.fn("TriggersTest.pair")(function* () {
+    const f = yield* fixture();
+    for (const id of [worker, "waiter"]) {
+      f.worktrees.set(`/${id}`, {});
+      f.sessions.set(id, { workingDirectory: `/${id}` });
+    }
+    return f;
+  });
+  const waitFor = (id: string, targetSessionId = "waiter") => ({
+    targetSessionId,
+    condition: merged(id),
+  });
+  const landed = (landedTargetCommit: string) => ({ state: "landed" as const, landedTargetCommit });
+
+  it.effect("waits for new work, not for what merged before it", () =>
+    Effect.gen(function* () {
+      const f = yield* pair();
+      yield* f.launch(
+        Effect.gen(function* () {
+          f.worktrees.set(`/${worker}`, { ...landed("one"), ahead: 1 });
+          yield* f.schedule(waitFor(worker));
+          yield* TestClock.adjust("1 minute");
+          expect(f.received).toEqual([]);
+          f.worktrees.set(`/${worker}`, landed("two"));
+          yield* TestClock.adjust("10 seconds");
+          expect(f.causes()).toMatchObject([{ _tag: "SessionMerged", end: "merged" }]);
+          yield* f.schedule(waitFor(worker));
+          yield* TestClock.adjust("10 seconds");
+          expect(f.causes()).toHaveLength(2);
+          expect(f.saved.messages).toEqual([]);
+        }),
+      );
+    }),
+  );
+
+  it.effect.each<{ how: string; session?: Summary; worktree?: Partial<WorktreeRecord> }>([
+    { how: "is resolved", session: { resolved: true } },
+    { how: "is deleted" },
+    { how: "loses its worktree", session: {}, worktree: { state: "discarded" } },
+  ])("goes on if the other session $how", ({ session, worktree = {} }) =>
+    Effect.gen(function* () {
+      const f = yield* pair();
+      yield* f.launch(
+        Effect.gen(function* () {
+          yield* f.schedule(waitFor(worker));
+          yield* TestClock.adjust("1 minute");
+          expect(f.received).toEqual([]);
+          if (session) f.sessions.set(worker, { workingDirectory: `/${worker}`, ...session });
+          else f.sessions.delete(worker);
+          f.worktrees.set(`/${worker}`, worktree);
+          yield* TestClock.adjust("10 seconds");
+          expect(f.causes()).toMatchObject([{ _tag: "SessionMerged", end: "not-merged" }]);
+        }),
+      );
+    }),
+  );
+
+  it.effect("keeps waiting while a successor goes on with the work", () =>
+    Effect.gen(function* () {
+      const f = yield* pair();
+      yield* f.launch(
+        Effect.gen(function* () {
+          yield* f.schedule(waitFor(worker));
+          f.sessions.set("successor", { workingDirectory: `/${worker}` });
+          f.sessions.set(worker, {
+            workingDirectory: `/${worker}`,
+            resolved: true,
+            handoff: { currentSessionId: "successor" },
+          });
+          yield* TestClock.adjust("1 minute");
+          expect(f.received).toEqual([]);
+          f.worktrees.set(`/${worker}`, landed("one"));
+          yield* TestClock.adjust("10 seconds");
+          expect(f.causes()).toMatchObject([{ end: "merged" }]);
+        }),
+      );
+    }),
+  );
+
+  it.effect("refuses what could never happen", () =>
+    Effect.gen(function* () {
+      const f = yield* pair();
+      const refused = (input: Partial<ScheduleMessageInput>) =>
+        Effect.flip(f.schedule(input)).pipe(Effect.map(({ message }) => message));
+      yield* f.launch(
+        Effect.gen(function* () {
+          f.sessions.set("local", { workingDirectory: "/project" });
+          f.sessions.set("child", { workingDirectory: "/waiter" });
+          expect(yield* refused(waitFor("local"))).toMatch(/no worktree of its own/);
+          expect(yield* refused(waitFor(chat))).toMatch(/no worktree of its own/);
+          expect(yield* refused(waitFor("child"))).toMatch(/shares its worktree/);
+          expect(yield* refused({ ...waitFor(worker), repeat: true })).toMatch(/can't repeat/);
+          f.mergeWith("pull-request");
+          expect(yield* refused(waitFor(worker))).toMatch(/pull request/);
+          f.mergeWith("merge");
+
+          // A circle over a third session. An open end is no circle.
+          f.worktrees.set("/third", {});
+          f.sessions.set("third", { workingDirectory: "/third" });
+          yield* f.schedule(waitFor(worker));
+          yield* f.schedule(waitFor("third", worker));
+          expect(yield* refused(waitFor("waiter", "third"))).toMatch(/itself waits/);
+          expect(f.saved.messages).toHaveLength(2);
         }),
       );
     }),

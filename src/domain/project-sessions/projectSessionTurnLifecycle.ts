@@ -23,7 +23,7 @@ import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorag
 import { setSessionUnread } from "../application/application";
 import { publishProjectSession as publishProjectAutomationEvent } from "../automations/automationSourceEvents";
 import * as sessionFamilyAdmission from "../session-families/sessionFamilyAdmission";
-import { familyMember } from "../../contracts/session-families/session-family-document";
+import { taskOwner } from "../../contracts/session-families/session-family-document";
 import { sessionPurpose } from "../../contracts/project-sessions/session-purpose";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { sessionCapture } from "./sessionMemory";
@@ -207,14 +207,7 @@ export const makeTurnLifecycle = Effect.fn("ProjectSessions.makeTurnLifecycle")(
           toldOfLoss = false;
           return;
         }
-        const state = yield* families.state();
-        if (sessionPurpose(state, sessionId) !== "delegated") return;
-        const family = state.families.find((item) => familyMember(item, sessionId));
-        const owner =
-          state.sessionPurposes?.find((item) => item.sessionId === sessionId)
-            ?.delegatedBySessionId ??
-          (family && familyMember(family, sessionId)?.parentSessionId) ??
-          state.spawnedSessions.find((item) => item.sessionId === sessionId)?.requester.sessionId;
+        const owner = taskOwner(yield* families.state(), sessionId);
         if (!owner) return;
         // No request waits for an answer any more, so this is a report of its own. It wakes the
         // owner, because nothing else would.

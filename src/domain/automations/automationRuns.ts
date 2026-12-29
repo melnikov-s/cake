@@ -591,7 +591,10 @@ export const applyCondition = Effect.fn("Automations.applyCondition")(function* 
   if (over)
     yield* changeState(id, {
       _tag: "suspended",
-      reason: "The sessions it waits for are resolved or gone.",
+      reason:
+        condition._tag === "SessionMerged"
+          ? "The session it waited for merged or was closed."
+          : "The sessions it waits for are resolved or gone.",
     });
 });
 

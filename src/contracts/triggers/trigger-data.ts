@@ -37,6 +37,8 @@ export const TriggerCondition = Schema.TaggedUnion({
   PlanLimitHit: { plan: Plan },
   PlanLimitReset: { plan: Plan },
   SessionFinished: { session: WatchedSession },
+  /** The work in this session's worktree merges, or never will. */
+  SessionMerged: { session: WatchedSession },
   /** Every session of a named group. One that is gone counts as over. */
   GroupFinished: {
     name: label,
@@ -60,6 +62,8 @@ export const TriggerCause = Schema.TaggedUnion({
   PlanLimitHit: { plan: Plan, resetsAt: Schema.optionalKey(isoTimestamp) },
   PlanLimitReset: { plan: Plan },
   SessionFinished: { session: WatchedSession, end: SessionEnd },
+  /** `not-merged`: it was resolved or deleted, or its worktree discarded, before Cake merged it. */
+  SessionMerged: { session: WatchedSession, end: Schema.Literals(["merged", "not-merged"]) },
   GroupFinished: {
     name: label,
     sessions: Schema.Array(Schema.Struct({ ...WatchedSession.fields, end: SessionEnd })),

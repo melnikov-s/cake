@@ -233,6 +233,15 @@ export class SessionMetadataStore extends Store<{
     return undefined;
   }
 
+  /** The name of the session whose work it waits for, as that is called now, unless it is at work. */
+  mergeWaitTitle(sessionId: string) {
+    if (isActiveSessionActivity(this.sessionActivity(sessionId))) return undefined;
+    const waitsFor = this.props.worktreeOperations?.mergeWaits.find(
+      (wait) => wait.sessionId === sessionId,
+    )?.waitsFor;
+    return waitsFor && (this.sessionTitle(waitsFor.sessionId) ?? waitsFor.title);
+  }
+
   /** Why its Project Chat keeps the session's finished work from landing. */
   landingHold(sessionId: string) {
     return this.props.worktreeOperations?.landingHolds.find((hold) => hold.sessionId === sessionId)

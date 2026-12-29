@@ -45,7 +45,7 @@ the phone layout.
 `sidebar-session-groups-queue` opens the queue of a real backend while it collects (`default`) and `checking`;
 `sidebar-session-groups-queue-empty` while nothing waits, and `browser-merge-queue` in the browser app and on phones.
 
-`session-waits` shows what each delegated session waits for: `default`, `narrow` at the smallest panel width,
+`session-waits` shows what each delegated session waits for, another session's merge included: `default`, `narrow` at the smallest panel width,
 and `collapsed`. A running batch takes all waiting work, so it renders the real list and Stores over made-up backend
 updates instead of a seeded backend.
 

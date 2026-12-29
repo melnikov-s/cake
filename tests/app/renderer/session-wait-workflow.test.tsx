@@ -407,3 +407,30 @@ it("says why Project Chat holds finished work, but not while the session works o
   view.showTodos(attention(["worker"]));
   expect(view.status("worker")).toBe("Waiting on you");
 });
+
+it("names the session whose work another one waits for, unless it works or needs the user", () => {
+  using view = setup([
+    session("base", "delegated", { title: "Merge first" }),
+    session("worker", "delegated"),
+    session("mine", "user"),
+    session("busy", "delegated", { running: true }),
+  ]);
+  const wait = (sessionId: string, base = "base") => ({
+    sessionId,
+    waitsFor: { sessionId: base, title: "Its name back then" },
+  });
+  act(() =>
+    applyWorktreeOperationCatalogUpdate(view.models.worktreeOperations, {
+      operations: [],
+      landingHolds: [{ sessionId: "worker", reason: "Waiting for main" }],
+      mergeWaits: [wait("worker"), wait("mine", "gone"), wait("busy")],
+    }),
+  );
+  expect(view.status("worker")).toBe("Waiting for Merge first");
+  expect(view.tooltip("worker")).toBe("Waiting for Merge first");
+  expect(view.dot("worker")).toBeNull();
+  expect(view.status("mine")).toBe("Waiting for Its name back then");
+  expect(view.status("busy")).not.toContain("Merge first");
+  view.showTodos(attention(["worker"]));
+  expect(view.status("worker")).toBe("Waiting on you");
+});

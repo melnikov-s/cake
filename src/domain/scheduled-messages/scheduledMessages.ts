@@ -26,9 +26,10 @@ import { initialState } from "../triggers/conditions";
 import { wakeLinks, wakesItself } from "../triggers/loops";
 import { admitMessage } from "../automations/automationMessages";
 import { AutomationRecords } from "../../services/automations/AutomationRecords";
-import type { PlanHold } from "../../contracts/triggers/trigger-data";
+import type { PlanHold, WatchedSession } from "../../contracts/triggers/trigger-data";
 import { lookForLimit, planHold, plans, reportingPlan } from "../triggers/plans";
-import { gatherSessionFacts, watchedSessions } from "../triggers/sessionFacts";
+import { mergeWaits, waitsForItself } from "../triggers/mergeWaits";
+import { gatherSessionFacts, watchedSessions, worktreeOf } from "../triggers/sessionFacts";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import {
   ScheduledMessageError,
@@ -117,6 +118,34 @@ const currentModel = ({ integration, model }: ConversationSnapshot) => ({
   modelId: model?.id,
 });
 
+/** Refuses to wait for a merge that Cake would never see, or that needs the waiting session. */
+const checkMerge = Effect.fn("ScheduledMessages.checkMerge")(function* (
+  { sessionId, title }: WatchedSession,
+  targetSessionId: string,
+) {
+  const worktreeAt = Effect.fnUntraced(function* (id: string) {
+    return isCakeChatSessionId(id) || isCakeChatSideChatId(id)
+      ? undefined
+      : yield* worktreeOf(yield* projectSessionMetadata.lookup({ sessionId: id }));
+  }, asError("schedule"));
+  const worktree = yield* worktreeAt(sessionId);
+  if (!worktree)
+    return yield* refuse(
+      `“${title}” has no worktree of its own, so Cake merges nothing of it. Wait for its end with session-finished.`,
+    );
+  if ((yield* worktreeAt(targetSessionId))?.worktreePath === worktree.worktreePath)
+    return yield* refuse(
+      `“${title}” shares its worktree with this session, so both merge together`,
+    );
+  const project = (yield* ApplicationState)
+    .snapshot()
+    .projects.find(({ path }) => path === worktree.projectPath);
+  if (project?.settings?.worktreeLanding === "pull-request")
+    return yield* refuse(
+      `“${title}” merges with a pull request, which Cake doesn't see. Wait with a check that asks for its state.`,
+    );
+});
+
 /** Refuses what could never happen, or could never be answered, while the user can still act. */
 const armedTrigger = Effect.fn("ScheduledMessages.armedTrigger")(function* (
   input: ScheduleMessageInput & {
@@ -129,6 +158,10 @@ const armedTrigger = Effect.fn("ScheduledMessages.armedTrigger")(function* (
     return yield* refuse("The end must be in the future");
   if (watchedSessions(condition).some(({ sessionId }) => sessionId === targetSessionId))
     return yield* refuse("A chat can't wait for its own end");
+  if (condition._tag === "SessionMerged") {
+    if (repeat) return yield* refuse("The same work merges once, so this can't repeat");
+    yield* checkMerge(condition.session, targetSessionId);
+  }
   if (condition._tag === "PlanLimitHit" || condition._tag === "PlanLimitReset") {
     const { plan } = condition;
     if (!(yield* plans()).some(({ id }) => id === plan.id))
@@ -152,13 +185,13 @@ const armedTrigger = Effect.fn("ScheduledMessages.armedTrigger")(function* (
     }
   }
   const limits = yield* PlanLimits;
-  const sessions = yield* gatherSessionFacts([condition]);
+  const sessions = yield* gatherSessionFacts([condition], { fresh: true });
   return {
     condition,
     state: initialState(condition, {
       now,
       outage: limits.outage,
-      session: ({ sessionId }) => sessions.get(sessionId) ?? { over: false },
+      ...sessions,
     }),
     ...(repeat ? { repeat: true as const } : null),
     ...(until === undefined ? null : { until }),
@@ -235,7 +268,16 @@ const createSchedule = Effect.fn("ScheduledMessages.createSchedule")(function* (
   if (text && input.createdBySessionId !== undefined)
     yield* admitMessage(input.createdBySessionId, input.targetSessionId).pipe(asError("schedule"));
   yield* messages
-    .transact((current) => Effect.succeed([...current, message]))
+    .transact((current) => {
+      // Looked at together with the write, so that of two sessions only one can wait for the other.
+      const waits = mergeWaits(current);
+      const circle = mergeWaits([message]).find((wait) => waitsForItself(wait, waits));
+      return circle
+        ? refuse(
+            `“${circle.waitsFor.title}” itself waits for this session to merge, directly or through others, so neither would go on. One of you has to merge first.`,
+          )
+        : Effect.succeed([...current, message]);
+    })
     .pipe(asError("schedule"));
   return message;
 });

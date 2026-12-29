@@ -15,6 +15,7 @@ export const conditionKinds: readonly { value: ConditionKind; label: string }[] 
   { value: "PlanLimitHit", label: "A plan hits its limit" },
   { value: "PlanLimitReset", label: "A plan’s limit resets" },
   { value: "SessionFinished", label: "A session finishes" },
+  { value: "SessionMerged", label: "A session’s work merges" },
   { value: "GroupFinished", label: "A group of sessions finishes" },
   { value: "Check", label: "A script finds something" },
 ];
@@ -26,6 +27,7 @@ export function emptyCondition(kind: ConditionKind, directory = ""): TriggerCond
     case "PlanLimitReset":
       return { _tag: kind, plan: { id: "", name: "" } };
     case "SessionFinished":
+    case "SessionMerged":
       return { _tag: kind, session: { sessionId: "", title: "" } };
     case "GroupFinished":
       return { _tag: kind, name: "", sessions: [] };
@@ -59,6 +61,7 @@ export const TriggerConditionFields = observer(function TriggerConditionFields({
     case "PlanLimitReset":
       return <PlanField condition={condition} onChange={onChange} />;
     case "SessionFinished":
+    case "SessionMerged":
       return (
         <FieldRow label="Session">
           <SessionSelect

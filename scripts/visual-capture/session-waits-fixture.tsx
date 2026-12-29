@@ -23,6 +23,7 @@ const rows = [
   { id: "held-queue", title: "Compare branches faster", branch: "compare-branches", age: 27 },
   { id: "stopped", title: "Keep the scroll position", branch: "scroll-position", age: 28 },
   { id: "held", title: "Load long chats faster", branch: "long-chats", age: 29 },
+  { id: "waiting", title: "Run the merge check in parallel", branch: "parallel-check", age: 30 },
   { id: "working", title: "Remove duplicate Electron tests", branch: "electron-tests", age: 31 },
   { id: "background", title: "Update vulnerable libraries", branch: "update-libraries", age: 35 },
   { id: "idle", title: "Investigate a flaky test", branch: "flaky-test", age: 95 },
@@ -100,6 +101,9 @@ applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
   operations: [],
   autoMergeProjects: [{ projectPath: path, enabled: true, epoch: "one", status: "" }],
   landingHolds: [{ sessionId: "held", reason: "Waiting for the full check of main" }],
+  mergeWaits: [
+    { sessionId: "waiting", waitsFor: { sessionId: "working", title: "Remove duplicate tests" } },
+  ],
   mergeQueues: [
     {
       projectPaths: [path],

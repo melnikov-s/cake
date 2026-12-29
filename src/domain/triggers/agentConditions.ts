@@ -92,6 +92,10 @@ export const resolveCondition = Effect.fn("Triggers.resolveCondition")(function*
       return TriggerCondition.cases.SessionFinished.make({
         session: yield* watched(when.sessionId),
       });
+    case "session-merged":
+      return TriggerCondition.cases.SessionMerged.make({
+        session: yield* watched(when.sessionId),
+      });
     case "group-finished":
       return TriggerCondition.cases.GroupFinished.make({
         name: when.name,

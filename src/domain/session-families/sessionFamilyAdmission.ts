@@ -19,6 +19,7 @@ import {
   CakeSessionRuntimes,
   type CakeSessionRuntimeAcquireOptions,
 } from "../../services/integrations/CakeSessionRuntimes";
+import { parseScheduledMessage } from "../../contracts/conversations/scheduled-message-envelope";
 import type { ProjectSessionLocation } from "../../contracts/project-sessions/project-session-data";
 import {
   resolutionNamespace,
@@ -33,6 +34,9 @@ import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorag
 import {
   familyChildren,
   familyDepth,
+  taskOwner,
+  type FamilyTurn,
+  type SessionFamilyDocument,
 } from "../../contracts/session-families/session-family-document";
 import { SessionFamilyStorageError } from "../../contracts/storage/session-family-storage-errors";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
@@ -62,6 +66,35 @@ export const assertAdmission = Effect.fn("SessionFamilies.assertAdmission")(func
     family ? resolvedFamilyMessage : `Restore session ${sessionId} before starting work`,
   );
 });
+
+/**
+ * A delegated session that waited for another one's work goes on with its task. Whoever gave it that
+ * task hears how it ends, as if the session had not stopped in between.
+ */
+function resumedTask(
+  document: SessionFamilyDocument,
+  sessionId: string,
+  turnId: string,
+): FamilyTurn | undefined {
+  const owner = taskOwner(document, sessionId);
+  if (!owner) return undefined;
+  const resultDelivery =
+    document.spawnedSessions.find((item) => item.sessionId === sessionId)?.resultDelivery ??
+    "notification";
+  return resultDelivery === "ignore"
+    ? undefined
+    : {
+        sessionId,
+        senderSessionId: owner,
+        turnId,
+        requestMessageId: sessionId,
+        threadId: sessionId,
+        reported: false,
+        resultDelivery,
+        // Cake's message started this turn, and its answer is still for the owner of the task.
+        adopted: true,
+      };
+}
 
 export const admitTurn = Effect.fn("SessionFamilies.admitTurn")(function* <E, R>(
   sessionId: string,
@@ -96,6 +129,11 @@ export const admitTurn = Effect.fn("SessionFamilies.admitTurn")(function* <E, R>
           reported: false,
           resultDelivery: request.metadata.resultDelivery ?? "notification",
         });
+      const resumed =
+        parseScheduledMessage(input.text)?.origin.cause?._tag === "SessionMerged"
+          ? resumedTask(yield* storage.state(), sessionId, input.turnId)
+          : undefined;
+      if (resumed) yield* storage.recordTurn(resumed);
       yield* accept.pipe(
         Effect.onExit((exit) =>
           Exit.isFailure(exit) ? storage.completeNotice(input.turnId) : Effect.void,

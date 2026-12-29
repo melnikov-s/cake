@@ -195,16 +195,21 @@ export class SidebarSessionListStore extends Store<{
 
   /**
    * What the row says instead of its last activity time. A User Session's row says only that the
-   * session asked something; the user already follows the rest there.
+   * session asked something or waits for another one; the user already follows the rest there.
    */
   sessionWait(sessionId: string): SessionWait | undefined {
     if (this.metadata.isResolved(sessionId)) return undefined;
     const activity = this.metadata.sessionActivity(sessionId);
     if (activity === "waiting") return { for: "user", activity };
-    if (this.sessionKindForDisplay(sessionId) !== "delegated") return undefined;
-    if (activity === "blocked") return { for: "user", activity };
-    const reason = this.metadata.todoAttentionReason(sessionId);
-    if (reason) return { for: "user", activity: "blocked", reason };
+    const delegated = this.sessionKindForDisplay(sessionId) === "delegated";
+    if (delegated) {
+      if (activity === "blocked") return { for: "user", activity };
+      const reason = this.metadata.todoAttentionReason(sessionId);
+      if (reason) return { for: "user", activity: "blocked", reason };
+    }
+    const title = this.metadata.mergeWaitTitle(sessionId);
+    if (title !== undefined && activity !== "blocked") return { for: "session", title };
+    if (!delegated) return undefined;
     const hold = this.metadata.landingHold(sessionId);
     if (hold !== undefined && !isActiveSessionActivity(activity))
       return { for: "project-chat", reason: hold };

@@ -74,6 +74,7 @@ export const agentScheduleGuidance = [
   "Active targets always receive safe-boundary steering without aborting tools; idle targets start normal execution. Admission/queueing is not delivery. A recurring schedule has at most one outstanding occurrence; its next due time is actual Pi input consumption plus the interval, not response completion or wall-clock cadence. Blocked tools never accumulate a backlog or catch-up burst.",
   "Choose by what you wait for. A time: sendAt, delaySeconds or repeatEverySeconds. An event: when. The result of a session or subagent that you start or message: its resultDelivery, which already brings you the answer. Use session-finished for sessions you didn't start, or to wake another chat.",
   "when fires once unless repeat is true. It fires at once if the event is already true: the limit is reached now, or the session is idle and has finished. A plan is back when all its used-up limits have reset. A finished session ended its turn and has no agents at work; a command it left running does not count. Failed, stopped, resolved and deleted ones count too, and the message says which.",
+  "To go on once another session's work is merged, use session-merged with its id in when, leave out the outer sessionId so that you are the one it wakes, and end your turn. Never run a script that polls for the merge. Cake shows whom you wait for and wakes you once, also after a restart. cause.end in the message is merged, or not-merged if that session was resolved or deleted or its worktree discarded first. If it is merged already, the message comes at once. Refused: a session without a worktree of its own, projects that merge with pull requests, and sessions that would wait for each other.",
   "To go on when a plan runs out, set this up beforehand: plan-limit-hit with a message and a model on another plan, and plan-limit-reset with only the first model. Cake never picks a model. If the named model's plan is out too, the message waits for whichever plan is back first.",
   "For anything else, such as GitHub, a deploy or a file, write a check. Its output reaches the chat as data. With repeat it fires again for new output, or after a run without output, and at most 3 times without such a run. You can only set a check if you can run commands yourself.",
   "Schedules survive restart. sessions.scheduled lists them; sessions.cancel-scheduled stops one, including a recurring check-in when its task finishes or the user pauses it.",
@@ -91,6 +92,13 @@ export const agentTriggerExamples: readonly { input: JsonObject; description?: s
   {
     input: { model: "Claude", when: { type: "plan-limit-reset", plan: "Claude" } },
     description: "Then change back, without a message.",
+  },
+  {
+    input: {
+      text: "The work this builds on is merged or was given up; cause.end says which. Go on with the task.",
+      when: { type: "session-merged", sessionId: "4b7d2a10" },
+    },
+    description: "Wait for another session's work without a script.",
   },
   {
     input: {

@@ -1,15 +1,18 @@
 import { ManagedWorktreeError } from "../../contracts/worktrees/managed-worktrees-errors";
-import { Cause, Effect, FiberMap, Option, Stream, SubscriptionRef } from "effect";
+import { Cause, Effect, FiberMap, Option, Schema, Stream, SubscriptionRef } from "effect";
 import type {
   WorktreeLandRequest,
   WorktreeStatus,
 } from "../../contracts/worktrees/worktree-contract";
 import { hasLanded } from "../../contracts/worktrees/managed-worktree-data";
+import { SessionMergeWait } from "../../contracts/worktrees/worktree-operation-data";
+import { ScheduledMessages } from "../../services/scheduled-messages/ScheduledMessages";
 import { recordActivity } from "../../services/storage/ActivityHistory";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { SessionBindingStorage } from "../../services/storage/SessionBindingStorage";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { renderCakePrompt } from "../application/cake-prompts";
+import { mergeWaits } from "../triggers/mergeWaits";
 import { whileSwitchHeld } from "./autoMergeReadiness";
 import * as worktreeLifecycle from "./worktreeLifecycle";
 import { resolveCakePrompts } from "../../contracts/application/cake-prompt-defaults";
@@ -53,11 +56,18 @@ const normalizeOperation = (operation: WorktreeLandingOperation): WorktreeLandin
 export const observeOperations = Effect.fn("WorktreeLandings.observeOperations")(function* () {
   const coordinator = yield* WorktreeLandingCoordinator;
   const worktrees = yield* ManagedWorktrees;
+  const messages = yield* Effect.serviceOption(ScheduledMessages);
+  const merges = Option.isSome(messages)
+    ? messages.value.changes().pipe(
+        Stream.map((snapshot) => mergeWaits(snapshot.messages)),
+        Stream.changesWith(Schema.toEquivalence(Schema.Array(SessionMergeWait))),
+      )
+    : Stream.succeed([]);
   return Stream.zipLatest(
     SubscriptionRef.changes(coordinator.state),
-    worktrees.observeLandingQueue(),
+    Stream.zipLatest(worktrees.observeLandingQueue(), merges),
   ).pipe(
-    Stream.map(([state, waits]) => {
+    Stream.map(([state, [waits, sessionWaits]]) => {
       const byId = new Map([...state.operations.values()].map((item) => [item.operationId, item]));
       const update = {
         operations: [...state.operations.values()].map((operation) => {
@@ -79,6 +89,7 @@ export const observeOperations = Effect.fn("WorktreeLandings.observeOperations")
         autoMergeProjects: state.autoMergeProjects ?? [],
         autoMergeRequests: state.autoMergeRequests ?? [],
         landingHolds: state.landingHolds ?? [],
+        mergeWaits: sessionWaits,
         mergeQueues: state.mergeQueues ?? [],
         mergeQueueWork: state.mergeQueueWork ?? [],
       };

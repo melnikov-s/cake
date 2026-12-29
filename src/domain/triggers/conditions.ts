@@ -22,10 +22,21 @@ export type SessionFact =
       readonly last?: true;
     };
 
+/** How it stands with merging the work of a watched session. */
+export interface MergeFact {
+  /** The last merge, new each time. */
+  readonly merged?: string;
+  /** It has changes since that merge. Only known when a trigger is set. */
+  readonly unmergedWork?: true;
+  /** It is resolved or gone, or its worktree is, so nothing more of it merges. */
+  readonly closed?: true;
+}
+
 export interface TriggerFacts {
   readonly now: number;
   readonly outage: (planId: string) => PlanOutage | undefined;
   readonly session: (session: WatchedSession) => SessionFact;
+  readonly merge: (session: WatchedSession) => MergeFact;
 }
 
 export interface Evaluation {
@@ -38,13 +49,20 @@ export interface Evaluation {
 
 const iso = (at: number) => new Date(at).toISOString();
 
-/** A limit that ended before the trigger was set is no event for it. One that is out now is. */
+/**
+ * A limit that ended before the trigger was set is no event for it. One that is out now is. A merge
+ * before that is one, unless the session has new work that is still to merge.
+ */
 export function initialState(condition: TriggerCondition, facts: TriggerFacts): TriggerState {
   switch (condition._tag) {
     case "PlanLimitHit":
     case "PlanLimitReset": {
       const outage = facts.outage(condition.plan.id);
       return outage && !planAvailability(outage, facts.now).out ? { lastEventId: outage.id } : {};
+    }
+    case "SessionMerged": {
+      const { merged, unmergedWork } = facts.merge(condition.session);
+      return merged !== undefined && unmergedWork ? { lastEventId: merged } : {};
     }
     case "Check":
       return { check: { nextRunAt: iso(facts.now) } };
@@ -103,6 +121,18 @@ export function evaluate(
         state: withEvent(state, fact.eventId),
         cause: { _tag: "SessionFinished", session: condition.session, end: fact.end },
         ...over,
+      };
+    }
+    case "SessionMerged": {
+      const { session } = condition;
+      const { merged, closed } = facts.merge(session);
+      const isNew = merged !== undefined && merged !== state.lastEventId;
+      if (!isNew && !closed) return { state };
+      return {
+        state: withEvent(state, isNew ? merged : `${session.sessionId}:closed`),
+        cause: { _tag: "SessionMerged", session, end: isNew ? "merged" : "not-merged" },
+        // Nobody waits for the same work twice.
+        over: true,
       };
     }
     case "GroupFinished": {

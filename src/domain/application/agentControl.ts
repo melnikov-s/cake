@@ -80,6 +80,8 @@ import * as agentActionNotices from "./agentActionNotices";
 import { AgentControlError } from "./agentSettings";
 import * as metadata from "../project-sessions/projectSessionMetadata";
 import { resolutionNamespace } from "../project-sessions/projectSessionResolution";
+import { currentMergeWaits } from "../triggers/mergeWaits";
+import type { WatchedSession } from "../../contracts/triggers/trigger-data";
 import * as sessionReferences from "../project-sessions/sessionReferences";
 import * as projectSessions from "../project-sessions/projectSessionOperations";
 import * as agentSessionResolution from "../project-sessions/agentSessionResolution";
@@ -166,11 +168,15 @@ const sessionOutcome = (session: AgentSessionSummary) =>
     session.running || session.waitingForBackground === true || session.recoveryIssue !== undefined,
   );
 
-function sessionListStatus(session: AgentSessionSummary): AgentSessionStatus {
+function sessionListStatus(
+  session: AgentSessionSummary,
+  waits: ReadonlyMap<string, WatchedSession>,
+): AgentSessionStatus {
   if (session.resolved) return "resolved";
   if (session.running) return "running";
   if (session.waitingForBackground) return "waiting-for-background";
   if (session.recoveryIssue) return "needs-you";
+  if (waits.has(session.sessionId)) return "waiting-for-session";
   const outcome = sessionOutcome(session);
   if (outcome === "blocked") return "needs-you";
   if (outcome === "failed" || outcome === "interrupted" || outcome === "stopped") return outcome;
@@ -438,6 +444,7 @@ export const invoke: (
           const summaries = yield* Effect.forEach(familyMemberIds(family), (sessionId) =>
             metadata.lookup({ sessionId }),
           );
+          const waits = yield* currentMergeWaits();
           const query = invocation.arguments.query?.toLowerCase();
           const selected = summaries.filter(
             (session) => !query || session.title.toLowerCase().includes(query),
@@ -453,7 +460,7 @@ export const invoke: (
             sessions: items.map((session) => ({
               sessionId: session.sessionId,
               title: agentListLabel(session.title),
-              status: sessionListStatus(session),
+              status: sessionListStatus(session, waits),
               ...(session.familyParentSessionId
                 ? { familyParentSessionId: session.familyParentSessionId }
                 : null),
@@ -650,6 +657,7 @@ export const invoke: (
             }),
           );
           const summarizedAt = yield* Clock.currentTimeMillis;
+          const waits = yield* currentMergeWaits();
           const projectEntries = listing.sessions
             .filter(
               (session) =>
@@ -672,9 +680,9 @@ export const invoke: (
               projectName: session.projectName,
               projectPath: session.projectPath,
               modifiedAt: session.modifiedAt,
-              status: sessionListStatus(session),
+              status: sessionListStatus(session, waits),
               resolved: session.resolved,
-              outcome: sessionOutcome(session),
+              outcome: waits.has(session.sessionId) ? undefined : sessionOutcome(session),
             }));
           const chatConfiguration = yield* Effect.serviceOption(CakeChatConfiguration);
           const chatEntries =
@@ -1063,16 +1071,22 @@ export const invoke: (
                 .pipe(Effect.orElseSucceed(() => undefined)),
             ]);
             const title = entry?.title ?? spawn?.title;
+            const waitsFor = resolved ? undefined : (yield* currentMergeWaits()).get(sessionId);
             const status = runtime?.streaming
               ? "running"
               : runtime?.waitingForBackground
                 ? "waiting-for-background"
-                : "idle";
+                : waitsFor
+                  ? "waiting-for-session"
+                  : "idle";
             const outcome = currentSessionOutcome(
               runtime?.latestTurnOutcome,
               spawn?.lastReport?.status,
               Boolean(
-                runtime?.streaming || runtime?.waitingForBackground || runtime?.recoveryIssue,
+                runtime?.streaming ||
+                runtime?.waitingForBackground ||
+                runtime?.recoveryIssue ||
+                waitsFor,
               ),
             );
             return toJsonValue({
@@ -1100,6 +1114,7 @@ export const invoke: (
                 ...(outcome ? { outcome } : null),
               },
               status,
+              ...(waitsFor ? { waitsFor } : null),
             });
           }
           const known = yield* lookupSession(sessionId);

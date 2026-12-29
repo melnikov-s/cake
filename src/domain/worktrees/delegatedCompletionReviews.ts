@@ -30,6 +30,7 @@ import {
   reviewDelegatedResult,
   withdrawReview,
 } from "../projects/projectTodos";
+import { sessionsToWake } from "../triggers/mergeWaits";
 import { projectAutoMergeBlock } from "./autoMergeHandoff";
 import { hasMergeQueue } from "./mergeQueuePolicy";
 import { landingPending } from "./sessionLandings";
@@ -63,6 +64,7 @@ function decision(
   requests: readonly AutoMergeRequest[],
   application: ApplicationStateValue,
   landing: WorktreeLandingCoordinatorState,
+  toWake: ReadonlySet<string>,
 ): ReviewDecision | undefined {
   const { sessionId, projectPath, taskCompletion } = owner;
   if (owner.purpose !== "delegated") return;
@@ -72,6 +74,8 @@ function decision(
     // It never had a worktree, so there is nothing to land. Its owner gets the result as usual.
     if (taskCompletion.workspacePath === projectPath) return;
     if (landingPending(sessionId, { document, landing })) return;
+    // It goes on with the task once another session's work merges.
+    if (toWake.has(sessionId)) return;
     const declaration = requests.find((item) => item.id === taskCompletion.turnId);
     const block =
       projectAutoMergeBlock(project) ??
@@ -210,6 +214,7 @@ interface ReviewInputs {
   readonly document: SessionFamilyDocument;
   readonly application: ApplicationStateValue;
   readonly landing: WorktreeLandingCoordinatorState;
+  readonly toWake: ReadonlySet<string>;
 }
 
 function sameInputs(a: ReviewInputs, b: ReviewInputs) {
@@ -220,11 +225,13 @@ function sameInputs(a: ReviewInputs, b: ReviewInputs) {
     a.landing.operations === b.landing.operations &&
     a.landing.autoMergeProjects === b.landing.autoMergeProjects &&
     a.landing.stoppedWork === b.landing.stoppedWork &&
-    a.landing.autoMergeRunId === b.landing.autoMergeRunId
+    a.landing.autoMergeRunId === b.landing.autoMergeRunId &&
+    a.toWake.size === b.toWake.size &&
+    [...a.toWake].every((sessionId) => b.toWake.has(sessionId))
   );
 }
 
-function planReviews({ document, application, landing }: ReviewInputs) {
+function planReviews({ document, application, landing, toWake }: ReviewInputs) {
   if (!document.sessionPurposes?.length) return [];
   const bySession = new Map<string, AutoMergeRequest[]>();
   for (const request of document.autoMergeRequests ?? []) {
@@ -240,6 +247,7 @@ function planReviews({ document, application, landing }: ReviewInputs) {
       bySession.get(owner.sessionId) ?? [],
       application,
       landing,
+      toWake,
     );
     if (!review) return [];
     plan ??= planDelegatedReviews(application);
@@ -249,7 +257,7 @@ function planReviews({ document, application, landing }: ReviewInputs) {
 }
 
 /** Requests about work whose readiness was accepted since, so that Cake lands it. */
-function planWithdrawals({ document, application, landing }: ReviewInputs, now: number) {
+function planWithdrawals({ document, application, landing, toWake }: ReviewInputs, now: number) {
   return automaticReviews(application).filter(({ sessionId }) => {
     const requests = (document.autoMergeRequests ?? []).filter(
       (item) => item.sessionId === sessionId,
@@ -258,7 +266,7 @@ function planWithdrawals({ document, application, landing }: ReviewInputs, now: 
     if (!requests.at(-1)?.readyToMerge || !landingPending(sessionId, { document, landing }))
       return false;
     const owner = document.sessionPurposes?.find((item) => item.sessionId === sessionId);
-    const review = owner && decision(owner, document, requests, application, landing);
+    const review = owner && decision(owner, document, requests, application, landing, toWake);
     return !review || (review.availableAt !== undefined && now < review.availableAt);
   });
 }
@@ -279,6 +287,7 @@ export function makeReconciler() {
       document,
       application: application.snapshot(),
       landing: yield* landingState(),
+      toWake: yield* sessionsToWake(),
     };
     const now = yield* Clock.currentTimeMillis;
     const unchanged = previous !== undefined && sameInputs(previous, inputs);
@@ -346,6 +355,7 @@ export function makeReconciler() {
             document: latest,
             application: application.snapshot(),
             landing: yield* landingState(),
+            toWake: yield* sessionsToWake(),
           };
           if (sameInputs(inputs, currentInputs)) return disposition;
           // A new assignment, resolution, or landing may have won during the archive lookup.
@@ -358,6 +368,7 @@ export function makeReconciler() {
               latest.autoMergeRequests?.filter((item) => item.sessionId === sessionId) ?? [],
               currentInputs.application,
               currentInputs.landing,
+              currentInputs.toWake,
             );
           return relationship?.projectPath === projectPath &&
             current?.id === review.id &&

@@ -21,6 +21,7 @@ Family coordination defaults to Workboard; explicit user exceptions apply. Appli
 
 ## Requested check-ins and events
 
+If you can't go on before another session's work is merged, don't poll for it: call `sessions.schedule {text, when: {type: "session-merged", sessionId}}` and end your turn. [Waiting for a merge](delivery-details.md#waiting-for-another-sessions-merge).
 To wait for a plan limit, another session or anything a script can see, use sessions.schedule with `when`, not repeated check-ins. For work you start, use resultDelivery. [Time, event or result](delivery-details.md#time-event-or-result).
 Poll/check in only if requested. sessions.schedule supports durable repeats; keep one check-in per task and cancel on completion/pause/stop. Never promise a timer without a successful result.
 Use the requested interval and task-scoped channel; work or finish the turn between checks, never sleep-loop.

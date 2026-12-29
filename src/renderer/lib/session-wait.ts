@@ -24,6 +24,11 @@ export type SessionWait =
       readonly stopped?: string;
     }
   | {
+      /** Another session. Cake wakes it once that one's work merges. */
+      readonly for: "session";
+      readonly title: string;
+    }
+  | {
       /** Its Project Chat, which holds the finished work back. */
       readonly for: "project-chat";
       readonly reason: string;
@@ -34,12 +39,15 @@ export type MergeQueueWait = Extract<SessionWait, { for: "merge-queue" }>;
 /** Always with the reason: only that tells the user that nothing is asked of them. */
 export const landingHoldLabel = (reason: string) => `On hold: ${reason}`;
 
+export const mergeWaitLabel = (title: string) => `Waiting for ${title}`;
+
 /**
  * The queue is named in every state, because "Checking" alone does not say what is checked. In the
  * narrowest list there is no room for "Merge queue stopped".
  */
 export function sessionWaitLabel(wait: SessionWait) {
   if (wait.for === "user") return "Waiting on you";
+  if (wait.for === "session") return mergeWaitLabel(wait.title);
   if (wait.for === "project-chat") return landingHoldLabel(wait.reason);
   if (wait.stopped) return "Queue stopped";
   if (wait.holdReason !== undefined) return landingHoldLabel(wait.holdReason);

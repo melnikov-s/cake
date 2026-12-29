@@ -9,6 +9,7 @@ import {
   landingHoldReason,
   mergesDirectly,
 } from "../../contracts/session-families/session-family-document";
+import { currentMergeWaits } from "../triggers/mergeWaits";
 import { directMergeProblem } from "../worktrees/mergeQueuePolicy";
 import { hasLanded } from "../../contracts/worktrees/managed-worktree-data";
 import { toJsonValue } from "../../utils/to-json-value";
@@ -119,6 +120,7 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
   const runtimes = yield* CakeSessionRuntimes;
   const worktrees = yield* (yield* ManagedWorktrees).records();
   const waits = yield* (yield* RendererRequestCoordinator).pendingUserInputs();
+  const mergeWaits = yield* currentMergeWaits();
   const resolvedByDirectory = new Map<string, ReadonlySet<string>>();
   enter("rows");
   const rows = yield* Effect.forEach(launches, (spawn) =>
@@ -181,10 +183,16 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
           ? `Worktree: ${brief(worktree.branch.replace(/^agent\//, ""), 80)}`
           : "Unnamed task (title unknown)");
       const wait = waits.find((item) => item.sessionId === spawn.sessionId);
+      const waitsForMerge = resolved ? undefined : mergeWaits.get(spawn.sessionId);
       const currentOutcome = currentSessionOutcome(
         runtime?.latestTurnOutcome,
         report?.status,
-        Boolean(runtime?.streaming || runtime?.waitingForBackground || runtime?.recoveryIssue),
+        Boolean(
+          runtime?.streaming ||
+          runtime?.waitingForBackground ||
+          runtime?.recoveryIssue ||
+          waitsForMerge,
+        ),
       );
       // A report a later turn superseded no longer explains the session.
       const currentReport = report?.status === currentOutcome ? report : undefined;
@@ -198,7 +206,13 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
       const directProblem = directMergeProblem(
         application.projects.find((item) => item.path === spawn.projectPath),
       );
-      const ready = !reviewed && currentResult?.kind === "ready" && !failed && !stopped && !blocked;
+      const ready =
+        !waitsForMerge &&
+        !reviewed &&
+        currentResult?.kind === "ready" &&
+        !failed &&
+        !stopped &&
+        !blocked;
       const group: (typeof groups)[number] = wait
         ? "waiting-for-input"
         : busy
@@ -218,22 +232,24 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
               ? "queued"
               : blocked
                 ? "blocked"
-                : failed
-                  ? "failed"
-                  : stopped
-                    ? "stopped"
-                    : (currentOutcome ??
-                      (currentResult
-                        ? "completed"
-                        : runtime?.latestTurnOutcome === "complete"
-                          ? "complete"
-                          : "unknown"));
+                : waitsForMerge
+                  ? "waiting-for-session"
+                  : failed
+                    ? "failed"
+                    : stopped
+                      ? "stopped"
+                      : (currentOutcome ??
+                        (currentResult
+                          ? "completed"
+                          : runtime?.latestTurnOutcome === "complete"
+                            ? "complete"
+                            : "unknown"));
       const reason =
         wait?.reason ??
         runtime?.recoveryIssue ??
         (blocked || failed || stopped
           ? (currentResult?.summary ?? currentReport?.summary)
-          : undefined);
+          : waitsForMerge && `waits for “${waitsForMerge.title}” to merge`);
       const outcome = currentResult?.summary ?? currentReport?.summary;
       const worktreeFact = !worktree
         ? spawn.workingDirectory === spawn.projectPath
@@ -257,17 +273,19 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
               ? "wait"
               : blocked || failed || stopped
                 ? "inspect blocker/stop"
-                : worktree?.pendingStrategy
-                  ? "inspect pending landing"
-                  : landed
-                    ? "review/resolve; already landed"
-                    : reviewed
-                      ? "complete agent review before releasing hold"
-                      : hold !== undefined
-                        ? "release landing hold once its reason is over"
-                        : ready
-                          ? "review result; merge readiness unknown"
-                          : "inspect; readiness unknown";
+                : waitsForMerge
+                  ? "wait; Cake wakes it after the merge"
+                  : worktree?.pendingStrategy
+                    ? "inspect pending landing"
+                    : landed
+                      ? "review/resolve; already landed"
+                      : reviewed
+                        ? "complete agent review before releasing hold"
+                        : hold !== undefined
+                          ? "release landing hold once its reason is over"
+                          : ready
+                            ? "review result; merge readiness unknown"
+                            : "inspect; readiness unknown";
       return {
         sessionId: spawn.sessionId,
         purpose: sessionPurpose(state, spawn.sessionId),

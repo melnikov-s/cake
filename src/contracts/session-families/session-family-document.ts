@@ -1,7 +1,7 @@
 import { Schema, Struct } from "effect";
 import { SessionSubject } from "../project-sessions/session-subject";
 import { SessionReport } from "../cake-chats/session-report";
-import { SessionPurpose } from "../project-sessions/session-purpose";
+import { SessionPurpose, sessionPurpose } from "../project-sessions/session-purpose";
 import { MessageReference } from "../conversations/message-reference";
 import { StoredPassiveNotice } from "../conversations/passive-notice";
 import { PendingReport, ReportHandlingReceipt } from "../conversations/pending-report";
@@ -77,6 +77,17 @@ export const familyMember = (
   return family.children.find((child) => child.sessionId === sessionId);
 };
 
+/** Who gave a delegated session its task, and hears how it ends. */
+export function taskOwner(document: SessionFamilyDocument, sessionId: string) {
+  if (sessionPurpose(document, sessionId) !== "delegated") return undefined;
+  const family = document.families.find((item) => familyMember(item, sessionId));
+  return (
+    document.sessionPurposes?.find((item) => item.sessionId === sessionId)?.delegatedBySessionId ??
+    (family && familyMember(family, sessionId)?.parentSessionId) ??
+    document.spawnedSessions.find((item) => item.sessionId === sessionId)?.requester.sessionId
+  );
+}
+
 export const familyChildren = (family: SessionFamily, parentSessionId: string) =>
   family.children.filter((child) => child.parentSessionId === parentSessionId);
 
@@ -149,7 +160,8 @@ export const FamilyTurn = Schema.Struct({
   resultDelivery: Schema.optionalKey(ResultDelivery),
   /** Who deliberately stopped an aborted turn. Absent on an unexpected interruption. */
   stop: Schema.optionalKey(TurnStop),
-  /** Taken over by a new owner while running; its final answer is that owner's result. */
+  /** Taken over by a new owner while running, or started by Cake to go on with the task; its final
+   * answer is that owner's result. */
   adopted: Schema.optionalKey(Schema.Boolean),
   /** Every turn the same reply settles, this one included. Together they owe one result. */
   answeredTurnIds: Schema.optionalKey(Schema.Array(BoundedId)),

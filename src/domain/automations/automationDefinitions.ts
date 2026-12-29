@@ -256,11 +256,11 @@ const freshTriggerState = Effect.fn("Automations.freshTriggerState")(function* (
   const { condition } = trigger;
   const limits = yield* PlanLimits;
   if (condition._tag === "PlanLimitReset") yield* lookForLimit(condition.plan.id);
-  const sessions = yield* gatherSessionFacts([condition]);
+  const sessions = yield* gatherSessionFacts([condition], { fresh: true });
   return initialState(condition, {
     now,
     outage: limits.outage,
-    session: ({ sessionId }) => sessions.get(sessionId) ?? { over: false },
+    ...sessions,
   });
 });
 
