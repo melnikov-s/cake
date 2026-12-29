@@ -45,14 +45,18 @@ export function mergeCheckProcess() {
   return pid === process.pid || hasAncestor(pid) ? pid : undefined;
 }
 
-function liveMembers(pid, error) {
+function memberStates(pid, error) {
   const result = spawnSync("ps", ["-axo", "pgid=,stat="], { encoding: "utf8" });
   if (result.status !== 0) throw error;
-  return result.stdout.split("\n").some((line) => {
+  return result.stdout.split("\n").flatMap((line) => {
     const [group, state] = line.trim().split(/\s+/);
-    return Number(group) === pid && state && !state.startsWith("Z");
+    return Number(group) === pid && state ? [state] : [];
   });
 }
+
+const isZombie = (state) => state.startsWith("Z");
+/** Darwin marks a process that is exiting with E. It takes no signal anymore and needs none. */
+const isExiting = (state) => isZombie(state) || state.includes("E");
 
 export function groupAlive(pid) {
   if (!pid) return false;
@@ -63,7 +67,7 @@ export function groupAlive(pid) {
     if (error.code === "ESRCH") return false;
     // Darwin may report EPERM for an already disappearing group. Only a
     // successful membership probe proving no live members makes that benign.
-    if (error.code === "EPERM") return liveMembers(pid, error);
+    if (error.code === "EPERM") return !memberStates(pid, error).every(isZombie);
     throw error;
   }
 }
@@ -83,7 +87,7 @@ function signalGroup(pid, expectedIdentity, signal) {
     process.kill(-pid, signal);
   } catch (error) {
     if (error.code === "ESRCH") return;
-    if (error.code === "EPERM" && !liveMembers(pid, error)) return;
+    if (error.code === "EPERM" && memberStates(pid, error).every(isExiting)) return;
     throw error;
   }
 }

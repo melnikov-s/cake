@@ -81,6 +81,32 @@ for (const members of ["", `${pid} Z\n${pid} Z+\n999 S\n`]) {
   });
 }
 
+test("EPERM from members that are exiting waits for their exit", async () => {
+  let members = `${pid} ?Es\n${pid} Z\n`;
+  mock.method(childProcess, "spawnSync", (_command, args) =>
+    args[0] === "-axo" ? { status: 0, stdout: members } : { status: 0, stdout: original },
+  );
+  syncBuiltinESMExports();
+  let checksAfterSignal = 0;
+  let signaled = false;
+  signals((_pid, signal) => {
+    if (signal !== 0) signaled = true;
+    else if (signaled && ++checksAfterSignal === 3) members = `${pid} Z\n`;
+    throw failure("EPERM");
+  });
+  await cleanupGroup(pid, original, "SIGTERM", 0);
+  assert.equal(checksAfterSignal, 3);
+});
+
+test("EPERM is not hidden when only some members are exiting", async () => {
+  probes({ members: `${pid} ?Es\n${pid} S\n` });
+  const denied = failure("EPERM");
+  signals(() => {
+    throw denied;
+  });
+  await assert.rejects(cleanupGroup(pid, original, "SIGTERM", 0), (error) => error === denied);
+});
+
 test("EPERM from a live group remains a permission failure", async () => {
   probes({ members: `${pid} S\n` });
   const denied = failure("EPERM");
