@@ -161,6 +161,7 @@ export interface RendererRequestCoordinatorService {
     widget: CompiledInlineWidget,
     signal: AbortSignal,
     initialState?: JsonValue,
+    viewport?: WidgetCaptureViewport,
   ) => Effect.Effect<RenderedWidgetCaptureResult, RenderedWidgetCaptureError>;
   readonly hasPendingWidgetCapture: (
     requestId: string,
@@ -217,6 +218,11 @@ export class RendererRequestCoordinator extends Context.Service<
 >()("cake/services/renderer-requests/RendererRequestCoordinator") {}
 
 const targetKey = (target: SessionTarget) => `${target._tag}:${target.sessionId}`;
+/** Permanent chats have their own binding; every other session has a Project Session's. */
+const targetOf = (sessionId: string): SessionTarget => ({
+  _tag: isCakeChatSessionId(sessionId) ? "CakeChatSession" : "ProjectSession",
+  sessionId,
+});
 
 /** Process-scoped correlation and targeting for renderer-bound reverse requests. */
 export const RendererRequestCoordinatorLive: Layer.Layer<
@@ -318,7 +324,7 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
       (sessionId: string) =>
         Effect.try({
           try: () => {
-            requireBinding({ _tag: "ProjectSession", sessionId }, true);
+            requireBinding(targetOf(sessionId), true);
           },
           catch: (cause) =>
             cause instanceof RendererRequestCoordinatorError
@@ -345,15 +351,7 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
     )((sessionId: string, connectionId: number) =>
       Effect.try({
         try: () => {
-          if (
-            requireBinding(
-              {
-                _tag: isCakeChatSessionId(sessionId) ? "CakeChatSession" : "ProjectSession",
-                sessionId,
-              },
-              true,
-            ) !== connectionId
-          )
+          if (requireBinding(targetOf(sessionId), true) !== connectionId)
             throw coordinatorError(
               "requireDesktopConnection",
               "Desktop renderer does not own this Project Session",
@@ -375,14 +373,7 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
         if (signal.aborted)
           return yield* coordinatorError("requestBrowserNative", "Browser request cancelled");
         const connectionId = yield* Effect.try({
-          try: () =>
-            requireBinding(
-              {
-                _tag: isCakeChatSessionId(sessionId) ? "CakeChatSession" : "ProjectSession",
-                sessionId,
-              },
-              true,
-            ),
+          try: () => requireBinding(targetOf(sessionId), true),
           catch: (cause) =>
             cause instanceof RendererRequestCoordinatorError
               ? cause
@@ -460,7 +451,7 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
             message: "Widget review was cancelled",
           });
         const connectionId = yield* Effect.try({
-          try: () => requireBinding({ _tag: "ProjectSession", sessionId }, true),
+          try: () => requireBinding(targetOf(sessionId), true),
           catch: (cause) => fail(cause instanceof Error ? cause.message : String(cause)),
         });
         const requestId = crypto.randomUUID();
@@ -991,15 +982,7 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
 
     return RendererRequestCoordinator.of({
       connectionForSession: Effect.fn("RendererRequestCoordinator.connectionForSession")(
-        (sessionId) =>
-          Effect.sync(() =>
-            bindings.get(
-              targetKey({
-                _tag: isCakeChatSessionId(sessionId) ? "CakeChatSession" : "ProjectSession",
-                sessionId,
-              }),
-            ),
-          ),
+        (sessionId) => Effect.sync(() => bindings.get(targetKey(targetOf(sessionId)))),
       ),
       requestWindowStateFlush: Effect.fn("RendererRequestCoordinator.requestWindowStateFlush")(
         function* (connectionId) {

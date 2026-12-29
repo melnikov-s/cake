@@ -3,6 +3,7 @@ import { Context, Effect, Exit, Fiber, Layer, Queue, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect } from "vitest";
 import { CAKE_CHAT_SESSION_ID } from "../../../../src/contracts/cake-chats/cake-chat-identity";
+import { projectChatSessionId } from "../../../../src/domain/cake-chats/cakeChatLocations";
 import type { CakeEvent } from "../../../../src/contracts/application/cake-rpc-contract";
 import { ClientEvents } from "../../../../src/services/clients/ClientEvents";
 import { ClientEventsLive } from "../../../../src/services/clients/ClientEventsLive";
@@ -173,6 +174,36 @@ describe("native request correlation and deadlines", () => {
         expect(Exit.isFailure(yield* Fiber.await(cancelled))).toBe(true);
         yield* coordinator.respondWidgetCapture(11, "session", second.requestId, result);
         expect(Exit.isFailure(yield* Fiber.await(cancelled))).toBe(true);
+      }),
+  );
+
+  it.effect.each([CAKE_CHAT_SESSION_ID, projectChatSessionId("/project")])(
+    "asks the desktop window of permanent chat %s for a widget's picture",
+    (sessionId) =>
+      Effect.gen(function* () {
+        const { coordinator, events } = yield* fixture;
+        const viewport = { width: 820, height: 1180 };
+        const start = () =>
+          coordinator.requestWidgetCapture(
+            sessionId,
+            widget,
+            new AbortController().signal,
+            { version: 4 },
+            viewport,
+          );
+        expect(Exit.isFailure(yield* start().pipe(Effect.exit))).toBe(true);
+        yield* coordinator.bind({ _tag: "CakeChatSession", sessionId }, 11);
+        yield* coordinator.requireDesktopRecipient(sessionId);
+        const pending = yield* start().pipe(Effect.forkChild({ startImmediately: true }));
+        const event = yield* Queue.take(events);
+        if (event.type !== "widget-capture-requested") throw new Error("Expected widget capture");
+        expect(event).toMatchObject({ sessionId, initialState: { version: 4 }, viewport });
+        const picture = { pngBase64: "png", diagnostics: [] };
+        yield* coordinator.respondWidgetCapture(11, sessionId, event.requestId, {
+          ok: true,
+          ...picture,
+        });
+        expect(yield* Fiber.join(pending)).toEqual(picture);
       }),
   );
 

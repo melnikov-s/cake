@@ -19,5 +19,5 @@ Source-only retrieval itself requires no screenshot and is not visual verificati
 
 ## Scope
 
-Permanent Project Chat/global Cake Chat can link/present accessible artifacts, read saved state, capture selections and inspect selected source, metadata and semantic tools. Generation belongs to Project Sessions.
+Permanent Project Chat/global Cake Chat can link/present accessible artifacts, read saved state, see its current picture with `artifacts.capture`, capture selections and inspect selected source, metadata and semantic tools. Generation belongs to Project Sessions.
 Recipients must inspect exact approved revisions; copied workspace files and remembered summaries are not a shared artifact baseline. Keep spec revisions and implementation evidence distinct.

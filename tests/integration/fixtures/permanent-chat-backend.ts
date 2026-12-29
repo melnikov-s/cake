@@ -15,7 +15,7 @@ import {
 import { ArtifactLineageId } from "../../../src/contracts/artifacts/artifact-lineage";
 import type { SessionChatPromptInput } from "../../../src/contracts/conversations/conversation-data";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
-import type { JsonObject } from "../../../src/contracts/serialization/json-contract";
+import type { JsonObject, JsonValue } from "../../../src/contracts/serialization/json-contract";
 import { emptyProjectTodos } from "../../../src/contracts/projects/project-todos";
 import {
   CAKE_CHAT_SESSION_ID,
@@ -4380,9 +4380,35 @@ const writeTemplates = async () => {
       await writeFile(join(directory, file), text);
   }
 };
-/** Stands in for the desktop window that takes a widget's picture. */
+const pictureOf = (state: JsonValue) => Buffer.from(JSON.stringify(state)).toString("base64");
+/** Stands in for the desktop window that takes a widget's picture. The pixels are its state. */
 const captureLayer = Layer.succeed(RenderedWidgetCapture, {
-  capture: () => Effect.succeed({ pngBase64: "cG5n", diagnostics: [] }),
+  capture: (_sessionId, _widget, _signal, initialState = null) =>
+    Effect.succeed({ pngBase64: pictureOf(initialState), diagnostics: [] }),
+});
+const templateChats = [
+  ["project", chatId, "project-board"],
+  ["global", CAKE_CHAT_SESSION_ID, "home-board"],
+] as const;
+/** The agent makes one call. Returns its row, which has what the agent got back. */
+const agentCalls = Effect.fn("Test.agentCalls")(function* (
+  chat: CakeSessionHandle,
+  name: "pi" | "claude",
+  invocation: { readonly command: string; readonly input: JsonObject },
+) {
+  if (name === "pi") script.push({ reply: fixtureCakeCall(crypto.randomUUID(), invocation) });
+  const words = `${name === "pi" ? "Use" : "Call"} ${JSON.stringify(invocation)}`;
+  yield* chat.prompt(words);
+  const { parts } = yield* until(
+    `${name}: the reply to ${words}`,
+    chat.snapshot(),
+    ({ parts: shown, streaming }) =>
+      !streaming && shown.some((part) => part.kind === "text" && part.text === words),
+    20,
+  );
+  const row = parts.findLast((part) => part.kind === "tool");
+  assert.ok(row?.kind === "tool");
+  return row;
 });
 const compiledTemplates = Effect.promise(async () => {
   const directory = join(paths.artifacts, "browser-outputs");
@@ -4390,10 +4416,7 @@ const compiledTemplates = Effect.promise(async () => {
 });
 /** A chat's agent creates a document from the template of a skill in the chat's own folder. */
 const usesTemplates = Effect.gen(function* () {
-  for (const [place, id, own] of [
-    ["project", chatId, "project-board"],
-    ["global", CAKE_CHAT_SESSION_ID, "home-board"],
-  ] as const) {
+  for (const [place, id, own] of templateChats) {
     const chat = yield* acquireAvailable(id);
     for (const [name, configuration] of [
       ["pi", first],
@@ -4401,29 +4424,17 @@ const usesTemplates = Effect.gen(function* () {
     ] as const) {
       yield* chat.applyConfiguration(choose(configuration));
       const before = yield* compiledTemplates;
-      const instantiate = Effect.fnUntraced(function* (skill: string) {
-        const input = {
-          id: `${skill}-${place}-${name}`,
-          title: "Board",
-          template: skill,
-          initialState: { items: [] },
-          fallback: { markdown: "Board" },
-        };
-        const invocation = { command: "widgets.instantiate", input };
-        if (name === "pi") script.push({ reply: fixtureCakeCall(`call-${skill}`, invocation) });
-        const words = name === "pi" ? `Draw a ${skill}` : `Call ${JSON.stringify(invocation)}`;
-        yield* chat.prompt(words);
-        yield* until(
-          `${place} ${name}: the reply`,
-          chat.snapshot(),
-          ({ parts, streaming }) =>
-            !streaming && parts.some((part) => part.kind === "text" && part.text === words),
-          20,
-        );
-        const row = (yield* chat.snapshot()).parts.findLast((part) => part.kind === "tool");
-        assert.ok(row?.kind === "tool");
-        return row;
-      });
+      const instantiate = (skill: string) =>
+        agentCalls(chat, name, {
+          command: "widgets.instantiate",
+          input: {
+            id: `${skill}-${place}-${name}`,
+            title: "Board",
+            template: skill,
+            initialState: { items: [] },
+            fallback: { markdown: "Board" },
+          },
+        });
       yield* chat.prompt("Hello");
       yield* until(
         "the first reply",
@@ -4454,6 +4465,64 @@ const usesTemplates = Effect.gen(function* () {
     const failure = yield* Effect.flip(chat.callCakeTool("widgets.instantiate", foreign));
     assert.match(failure.message, /not loaded/);
     step(`${place} chat: a direct call uses a skill's template`);
+  }
+});
+
+/** The user draws in a widget that another session made, and says "look at this" to the chat. */
+const looksAtWidgets = Effect.gen(function* () {
+  const storage = yield* ArtifactStorage;
+  for (const [place, id, template] of templateChats) {
+    const chat = yield* acquireAvailable(id);
+    const madeHere = yield* Schema.decodeUnknownEffect(ArtifactLineageId)(`own-${place}`);
+    yield* chat.callCakeTool("widgets.instantiate", {
+      id: madeHere,
+      title: "Board",
+      template,
+      initialState: { strokes: [] },
+      fallback: { markdown: "Board" },
+    });
+    const widget = (yield* storage.read(madeHere))?.snapshot;
+    assert.ok(widget?.kind === "widget");
+    for (const [name, configuration] of [
+      ["pi", first],
+      ["claude", claude],
+    ] as const) {
+      yield* chat.applyConfiguration(choose(configuration));
+      const owner = `artist-${place}-${name}`;
+      const drawing = yield* Schema.decodeUnknownEffect(ArtifactLineageId)(
+        `drawing-${place}-${name}`,
+      );
+      yield* artifactWorkflows.create({
+        sessionId: owner,
+        lineageId: drawing,
+        workingDirectory: project,
+        snapshot: { ...widget, id: drawing, sessionId: owner },
+        stagedState: { expectedVersion: 0, value: { strokes: [] } },
+      });
+      const reference = `cake://artifact/${drawing}@r1`;
+      const call = (command: string, input: JsonObject) =>
+        agentCalls(chat, name, { command, input });
+      const imagesIn = ({ outputContent = [] }: Presented) =>
+        outputContent.flatMap((block) => (block.type === "image" ? [block.data] : []));
+
+      const topic = JSON.stringify(yield* call("artifacts", {}));
+      assert.ok(topic.includes("artifacts.capture"), `${place} ${name}: not listed`);
+
+      const refused = yield* call("artifacts.capture", { reference });
+      assert.equal(refused.state, "error", JSON.stringify(refused));
+      assert.match(JSON.stringify(refused), /not linked/i);
+      assert.deepEqual(imagesIn(refused), []);
+
+      yield* call("artifacts.link", { reference });
+      const value = { strokes: [`${place} ${name}`] };
+      yield* storage.replaceState({ lineageId: drawing, expectedVersion: 1, value });
+      const viewport = { width: 820, height: 1180 };
+      const seen = yield* call("artifacts.capture", { reference, viewport });
+      assert.deepEqual(imagesIn(seen), [pictureOf(value)], JSON.stringify(seen));
+      assert.match(JSON.stringify(seen), /stateVersion[^,]*2/);
+
+      step(`${place} chat on ${name} sees what the user drew`);
+    }
   }
 });
 
@@ -4961,6 +5030,7 @@ type Needs = Effect.Services<
   | typeof limitsCommands
   | typeof presentsArtifacts
   | typeof usesTemplates
+  | typeof looksAtWidgets
   | ReturnType<typeof importedChat>
 >;
 const backend = <A, E>(
@@ -5121,6 +5191,9 @@ try {
   } else if (process.env.CAKE_TEST_PART === "widget templates") {
     await writeTemplates();
     await backend(usesTemplates, {}, captureLayer);
+  } else if (process.env.CAKE_TEST_PART === "look at this") {
+    await writeTemplates();
+    await backend(looksAtWidgets, {}, captureLayer);
   } else if (process.env.CAKE_TEST_PART === "spoken") {
     await backend(spoken);
   } else if (process.env.CAKE_TEST_PART === "agents") {

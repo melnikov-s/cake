@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { ArtifactStorage } from "../../../src/services/storage/ArtifactStorage";
+import { globalArtifactOperationContracts } from "../../../src/contracts/artifacts/global-artifact-control";
 import { makeArtifactStorageLive } from "../../../src/services/storage/ArtifactStorageLive";
 import { makeArtifactProjectionLive } from "../../../src/services/artifacts/ArtifactProjectionLive";
 import { ProjectSessionRuntimeHost } from "../../../src/services/pi/ProjectSessionRuntimeHost";
@@ -885,6 +886,26 @@ describe("permanent Cake Chat", () => {
           expect.arrayContaining(["widgets.attach", "widgets.detach", "widgets.attachments"]),
         );
         expect(commands).not.toContain("plugins.present");
+        // The chat reads and edits what it may use. Creating and unlinking stay with sessions.
+        expect(commands?.filter((command) => command.startsWith("artifacts.")).sort()).toEqual(
+          [
+            ...globalArtifactOperationContracts.map((operation) => operation.command),
+            "artifacts.capture",
+            "artifacts.history",
+            "artifacts.link",
+            "artifacts.list",
+            "artifacts.open-window",
+            "artifacts.present",
+            "artifacts.replace",
+            "artifacts.resolve-reference",
+            "artifacts.search",
+            "artifacts.selection.capture",
+            "artifacts.source",
+            "artifacts.state.read",
+            "artifacts.state.replace",
+            "artifacts.state.update",
+          ].sort(),
+        );
         expect(options.runtime.persistArtifact).toBeDefined();
         expect(options.runtime.captureWidgetInstance).toBeDefined();
         expect(options.runtime.reviseInlineWidget).toBeDefined();

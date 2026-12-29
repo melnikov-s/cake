@@ -225,29 +225,15 @@ describe("selected prototype handoff through real artifact permissions/state/rev
     await f.choose("option-2");
     const selection = await f.capture();
     const chat = f.registry("project-chat:test", true);
-    expect(
-      chat
-        .definitions()
-        .filter((operation) => operation.topic === "artifacts")
-        .map((operation) => operation.command)
-        .sort(),
-    ).toEqual(
-      [
-        ...globalArtifactOperationContracts.map((operation) => operation.command),
-        "artifacts.history",
-        "artifacts.link",
-        "artifacts.list",
-        "artifacts.present",
-        "artifacts.replace",
-        "artifacts.resolve-reference",
-        "artifacts.search",
-        "artifacts.selection.capture",
-        "artifacts.source",
-        "artifacts.state.read",
-        "artifacts.state.replace",
-        "artifacts.state.update",
-      ].sort(),
-    );
+    const offered = chat.definitions().map((operation) => operation.command);
+    for (const command of [
+      ...globalArtifactOperationContracts.map((operation) => operation.command),
+      "artifacts.link",
+      "artifacts.resolve-reference",
+      "artifacts.selection.capture",
+      "artifacts.source",
+    ])
+      expect(offered).toContain(command);
     await chat.invoke({ command: "artifacts.link", input: { reference: exactRef } }, context);
     const result = await chat.invoke(
       { command: "artifacts.source", input: { selection, moduleId: "option-2" } },

@@ -324,27 +324,7 @@ export function coordinatorCakeOperations(
           (async () => {
             throw new Error("Artifact publication is unavailable in Cake Chat");
           }),
-      }).filter(
-        (operation) =>
-          access?.fullControl === true ||
-          [
-            "html.present",
-            "widgets.present",
-            "widgets.instantiate",
-            "artifacts.replace",
-            "artifacts.state.replace",
-            "artifacts.state.update",
-            "artifacts.list",
-            "artifacts.search",
-            "artifacts.resolve-reference",
-            "artifacts.history",
-            "artifacts.link",
-            "artifacts.present",
-            "artifacts.state.read",
-            "artifacts.selection.capture",
-            "artifacts.source",
-          ].includes(operation.command),
-      ),
+      }),
       ...(options.browserControl ? createCakeBrowserOperations(options.browserControl) : []),
       ...(options.vscodeControl ? createCakeVscodeOperations(options.vscodeControl) : []),
       ...(options.cakeChatInstructions
