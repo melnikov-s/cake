@@ -26,7 +26,6 @@ import { WorktreeStatusIcon } from "../worktree-status-icon";
 import { Avatar, type AvatarProps } from "./avatar";
 import { AvatarLabelPicker } from "./avatar-label-picker";
 import { BackgroundJobReason } from "./background-job-reason";
-import { Badge } from "./badge";
 import { DepthRails } from "./depth-rails";
 import { IconButton } from "./icon-button";
 import { CakeIcon, ChevronIcon, ResolveIcon, RestoreIcon } from "./icons";

@@ -339,7 +339,11 @@ export function discoveryResultText(command: string, value: JsonValue): string |
         field !== undefined && field !== "" && !(Array.isArray(field) && !field.length);
       const columns = [
         ...new Set([
-          ...["id", "revision", "state", "title", "description"],
+          "id",
+          "revision",
+          "state",
+          "title",
+          "description",
           ...result.items.flatMap((item) => Object.keys(item)),
         ]),
       ].filter((name) => result.items.some((item) => filled(item[name])));

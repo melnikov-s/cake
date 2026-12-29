@@ -2,10 +2,7 @@ import { sessionPurposeCreationGuidance } from "../../contracts/project-sessions
 import { Effect, Schema } from "effect";
 import { promptFilesGuidance } from "../../contracts/conversations/prompt-files";
 import { resultDeliveryGuidance } from "../../contracts/conversations/result-delivery";
-import {
-  CakeModelSelection,
-  integrationModelGuidance,
-} from "../../contracts/model-presets/cake-model-selection";
+import { integrationModelGuidance } from "../../contracts/model-presets/cake-model-selection";
 
 import {
   projectSessionCreateInputSchema,

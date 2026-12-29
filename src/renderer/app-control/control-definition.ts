@@ -10,7 +10,6 @@ import type {
   AppControlResult,
   SessionSummaryView,
 } from "./app-control-data";
-import { knownSession } from "./control-projections";
 import { resolveSessionReference } from "../../contracts/project-sessions/session-reference";
 
 export interface ControlContext {

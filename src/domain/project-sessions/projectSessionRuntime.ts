@@ -32,10 +32,7 @@ import { ProjectTodoReports } from "../../services/projects/ProjectTodoReports";
 import * as sessionFamilyMessaging from "../session-families/sessionFamilyMessaging";
 import * as projectSessionAgentPolicy from "./projectSessionAgentPolicy";
 import { cakeModelCatalog, resolveCakeModelSelection } from "../model-presets/cake-model-selection";
-import {
-  makeIntegrationModelControl,
-  requireIntegrationModel,
-} from "../model-presets/integration-model-control";
+import { makeIntegrationModelControl } from "../model-presets/integration-model-control";
 import type { saveLinkedImages } from "../worktrees/linkedImages";
 import * as projectSessionLocations from "./projectSessionLocations";
 import { makeSessionMemoryControl } from "../cake-chats/chatMemoryControl";

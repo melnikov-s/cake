@@ -19,6 +19,8 @@ export default defineConfig({
     { name: "anti-slop", specifier: "./tools/oxlint/anti-slop/index.ts" },
     { name: "r-state-tree", specifier: "r-state-tree/lint" },
   ],
+  // Rules that only warn by default must fail too, or nobody fixes what they find.
+  options: { denyWarnings: true },
   rules: {
     "r-state-tree/no-computed-mutation": "error",
     "r-state-tree/no-direct-construction": "error",

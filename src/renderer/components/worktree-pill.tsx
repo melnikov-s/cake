@@ -15,7 +15,6 @@ import {
   ConfirmationTitle,
 } from "./ai-elements/confirmation";
 import { CloudWorkspaceBadge } from "./cloud-workspace-badge";
-import { Button } from "./ui/button";
 import { IconButton } from "./ui/icon-button";
 import { IconSizeProvider } from "./ui/icon-size";
 import {

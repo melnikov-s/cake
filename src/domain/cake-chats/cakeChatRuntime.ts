@@ -76,17 +76,13 @@ import { ProjectSessionError } from "../../contracts/project-sessions/project-se
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { TaskInputStorage } from "../../services/storage/TaskInputStorage";
 import { cakeModelCatalog, resolveCakeModelSelection } from "../model-presets/cake-model-selection";
-import {
-  makeIntegrationModelControl,
-  requireIntegrationModel,
-} from "../model-presets/integration-model-control";
+import { makeIntegrationModelControl } from "../model-presets/integration-model-control";
 import {
   getCakeChatInstructions,
   updateCakeChatInstructions,
   setSessionFastMode,
 } from "../application/application";
 import type { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
-import { ExplicitCakeModelSelection } from "../../contracts/model-presets/cake-model-selection";
 import {
   ProjectSessionRuntimeHost,
   type ProjectSessionRuntimeIntegrations,

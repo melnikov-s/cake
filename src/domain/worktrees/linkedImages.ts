@@ -70,7 +70,9 @@ const conversations = Effect.fn("LinkedImages.conversations")(function* (
     );
 
   const reviews = yield* ReviewStorage;
-  for (const parentSessionId of [...targets.keys()])
+  // A copy, because the loop adds side chats to the targets.
+  const parentSessionIds = [...targets.keys()];
+  for (const parentSessionId of parentSessionIds)
     for (const record of yield* reviews.listDiscussionRecords(workingDirectory, parentSessionId))
       if (record.agentSessionId)
         add({
