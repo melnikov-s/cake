@@ -18,7 +18,11 @@ import {
 import { isDirectProjectChatDelegation } from "../../contracts/worktrees/auto-merge-delegation";
 import { WorktreeLandingError } from "../../contracts/worktrees/worktree-landing-data";
 import { squashOntoMergeBase } from "../../contracts/worktrees/worktree-merge-data";
-import { failedCommand, type MergeCheckRun } from "../../contracts/worktrees/merge-queue-history";
+import {
+  failedCommand,
+  type MergeCheckRun,
+  type MergeQueueProblem,
+} from "../../contracts/worktrees/merge-queue-history";
 import type { MergeReturn } from "../../contracts/worktrees/merge-queue-work";
 import type { MergeBatchResult } from "../../contracts/worktrees/merge-manager";
 import type {
@@ -382,12 +386,11 @@ export const giveBack = Effect.fn("MergeQueue.giveBack")(function* (
 });
 const returnKey = (request: AutoMergeRequest) => `merge-return:${operationIdOf(request)}`;
 
-type Problem = NonNullable<MergeQueue["problem"]>;
 /** Queued work of one project that nothing will merge until somebody acts. */
 interface Stop {
   readonly projectPath: string;
   readonly targetBranch: string;
-  readonly problem: Problem;
+  readonly problem: MergeQueueProblem;
   readonly target?: string | undefined;
   readonly requests: AutoMergeRequest[];
   readonly managed: boolean;
@@ -475,7 +478,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
   const passed = new Set<string>();
   const repair = starter.by === "manager" ? starter.repair : undefined;
   let repairedTip: string | undefined;
-  const running = (activity: NonNullable<MergeQueue["activity"]>, blocked?: Problem) =>
+  const running = (activity: NonNullable<MergeQueue["activity"]>, blocked?: MergeQueueProblem) =>
     updateBatch(repository, (state) => ({
       ...state,
       running: {
@@ -582,7 +585,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
   });
   type FailedCheck = Extract<Effect.Success<ReturnType<typeof check>>, { passed: false }>;
   const checkIdOf = ({ run }: FailedCheck) => (run ? { checkId: run.id } : {});
-  const unfinished = (result: FailedCheck): Problem => ({
+  const unfinished = (result: FailedCheck): MergeQueueProblem => ({
     summary: {
       exit: "Check failed",
       crash: "Check crashed",
@@ -648,14 +651,16 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
       if (!alone.passed) {
         if (alone.reason !== "exit") return { passed: false, problem: unfinished(alone) } as const;
         const branch = member.record.baseBranch;
-        const detail = `The check fails on ${branch} alone, at ${target.slice(0, 12)}. Nothing was merged and no session is to blame. Repair ${branch}, then start the merge queue again.\n\n${alone.message}`;
+        // Both logs come before any output, because the history cuts a long detail at its end.
+        const detail = `The check fails with this batch, and also on ${branch} alone at ${target.slice(0, 12)}. Nothing was merged. The causes can differ, so a session can be to blame as well as ${branch}. Compare both logs and get every cause fixed, then start the merge queue again.\n\nLog with the batch: ${combined.logPath}\nLog of ${branch} alone: ${alone.logPath}\n\nWith the batch:\n${combined.message}\n\nOn ${branch} alone:\n${alone.message}`;
         return {
           passed: false,
           problem: {
-            summary: `Check fails on ${branch}`,
+            summary: `Check fails on ${branch} and the batch`,
             detail,
             cause: "target",
             ...checkIdOf(alone),
+            ...(combined.run ? { batchCheckId: combined.run.id } : null),
           },
         } as const;
       }

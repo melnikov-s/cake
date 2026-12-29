@@ -119,10 +119,11 @@ const rework: MergeQueueWork["workers"][number] = {
 const waiting = (...waitingIds: Id[]) =>
   waitingIds.map((sessionId) => ({ sessionId, inBatch: false }));
 const failure = {
-  summary: "Check fails on main",
-  detail: `The check fails on main alone, at ${"4".repeat(12)}. Nothing was merged and no session is to blame. Repair main, then start the merge queue again.\n\nOutput`,
+  summary: "Check fails on main and the batch",
+  detail: `The check fails with this batch, and also on main alone at ${"4".repeat(12)}. Nothing was merged. The causes can differ, so a session can be to blame as well as main. Compare both logs and get every cause fixed, then start the merge queue again.\n\nOutput`,
   cause: "target" as const,
   checkId: "main",
+  batchCheckId: "together",
 };
 
 interface Scene {
@@ -202,13 +203,22 @@ const scenes: Record<string, Scene> = {
         ],
         checks: [
           run({
+            id: "together",
+            sessionIds: ["passkey", "usage"],
+            startedAt: ago(16),
+            endedAt: ago(9),
+            result: "exit",
+            steps: steps(16, 15.5),
+            logPath: "/Users/me/.cake/logs/worktrees/merge-check-2c3fbd992ba6-eafa65aa.log",
+          }),
+          run({
             id: "main",
             of: "target",
             startedAt: ago(9),
             endedAt: ago(4),
             result: "exit",
             steps: steps(9, 8.5, 8),
-            logPath: "/logs/main.log",
+            logPath: "/Users/me/.cake/logs/worktrees/merge-check-96f933d2e483-d6ca0b10.log",
             failedTests: {
               names: [
                 "tests/app/renderer/sidebar.test.tsx > counts the delegated sessions",

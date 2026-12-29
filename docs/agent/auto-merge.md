@@ -52,6 +52,8 @@ It is the project’s saved Auto-merge preference: on means Automatically. So a 
 
 Cake wakes Project Chat once for each stop that needs somebody: a failed target, a check without a verdict, a batch that waits for files or a branch in the target checkout, an unfinished merge, a missing check command, or a merge manager that is gone. The notice gives the reason and the waiting sessions, and comes with Project Chat's next batch of updates. If the stop ends before that, the notice is dropped. A check that the user or an agent stopped is no such stop.
 
+If the check fails both with the batch and on the target branch alone, the notice, the view and `worktrees.mergeQueue` name both checks with their output files. The causes can differ: Cake blames no session and sends nothing back, so compare both.
+
 After a stop, the waiting sessions have no next step. If Project Chat does not get the queue going or link a working repair session to their to-dos, those move to Needs attention.
 
 `worktrees.restartMergeQueue {}` lets the stopped work merge again, by the same rules and checks as before. Only Project Chat has it, for its own project. Remove the cause first. If the check failed by chance, crashed or ran out of time, it can be called at once. It is refused when only the user starts batches, in a project with a merge manager, and when no batch has stopped. If the queue then stops again, Cake wakes Project Chat again, also for the same reason.

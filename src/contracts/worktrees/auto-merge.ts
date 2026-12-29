@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { MergeQueueProblem } from "./merge-queue-history";
 import { MergeReturn } from "./merge-queue-work";
 
 /** Proportionate task validation with no known clear regression caused by the change.
@@ -117,17 +118,8 @@ export const MergeQueue = Schema.Struct({
   ),
   /** What the running batch does. */
   activity: Schema.optionalKey(Schema.Literals(["combining", "checking", "searching", "merging"])),
-  /** Why nothing merges right now: a few words for the button, and the whole explanation. */
-  problem: Schema.optionalKey(
-    Schema.Struct({
-      summary: Schema.String,
-      detail: Schema.String,
-      /** Whom it is about. Absent if nobody has to repair anything. */
-      cause: Schema.optionalKey(Schema.Literals(["target", "batch"])),
-      /** The check that found it. */
-      checkId: Schema.optionalKey(Schema.String),
-    }),
-  ),
+  /** Why nothing merges right now. */
+  problem: Schema.optionalKey(MergeQueueProblem),
   /** The last batch ended early, and the sessions of it start again only with a new one. */
   stopped: Schema.optionalKey(Schema.Literals(["problem", "user", "agent"])),
   /** Somebody stopped the running batch, and it is about to end. */

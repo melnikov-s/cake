@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { Effect, Fiber, Layer, SubscriptionRef } from "effect";
+import { Effect, Fiber, Layer, Schema, SubscriptionRef } from "effect";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { expect, it, onTestFinished } from "vitest";
 import {
@@ -26,10 +26,14 @@ import type {
   MergeBatchStart,
   MergeQueue,
 } from "../../src/contracts/worktrees/auto-merge";
-import type { ReviewedSession } from "../../src/contracts/worktrees/merge-manager";
+import {
+  ManagedMergeQueue,
+  type ReviewedSession,
+} from "../../src/contracts/worktrees/merge-manager";
 import { projectChatSessionId } from "../../src/domain/cake-chats/cakeChatLocations";
 import * as autoMerge from "../../src/domain/worktrees/autoMerge";
 import { initialize, report, setEnabled } from "../../src/domain/worktrees/autoMergeReadiness";
+import { createCakeMergeQueueOperations } from "../../src/domain/worktrees/cake-merge-queue-operations";
 import * as mergeManager from "../../src/domain/worktrees/mergeManager";
 import * as decisions from "../../src/domain/worktrees/mergeQueueDecisions";
 import * as mergeQueue from "../../src/domain/worktrees/mergeQueue";
@@ -39,6 +43,7 @@ import { setProjectSettings } from "../../src/domain/projects/projects";
 import { ProjectSessionConfiguration } from "../../src/services/project-sessions/ProjectSessionConfiguration";
 import { SessionBindingStorage } from "../../src/services/storage/SessionBindingStorage";
 import { createCheckout } from "../../src/domain/worktrees/worktreeCreation";
+import { CakeOperationRegistry } from "../../src/services/agent/runtime/cake-operation-registry";
 import type { GitRunner } from "../../src/services/git/Git";
 import {
   makeMergeQueueStorageLive,
@@ -516,7 +521,7 @@ it("wakes Project Chat once when main fails its own check, and merges after its 
     Effect.gen(function* () {
       yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
       const queue = yield* cake.until((item) => item?.problem !== undefined);
-      expect(queue?.problem?.summary).toBe("Check fails on main");
+      expect(queue?.problem?.summary).toBe("Check fails on main and the batch");
       expect(queue?.problem?.detail).toContain("this is BROKEN");
       expect(yield* cake.request("alpha")).toMatchObject({ state: "ready", readyToMerge: true });
       expect(yield* cake.stuck).toEqual(["alpha"]);
@@ -2963,6 +2968,171 @@ it("remembers batches across a restart, and says that one was interrupted", asyn
     }),
   );
   expect(project.subjects()).toEqual(["Work of beta", "Work of alpha", "Base"]);
+}, 60_000);
+
+const breakMain = ({ root }: ReturnType<typeof setup>) => {
+  writeFileSync(join(root, "shared.txt"), "BROKEN\n");
+  git(root, "commit", "-qam", "Break main");
+};
+/** `worktrees.mergeQueue` as an agent calls it, with the check of its result. */
+const readQueue = Effect.fn("readQueue")(function* (
+  cake: {
+    as(sessionId: string): { inspect: ReturnType<typeof mergeManager.inspect> };
+  },
+  root: string,
+) {
+  const inspect = cake.as(projectChatSessionId(root)).inspect;
+  const run = Effect.runPromiseWith(yield* Effect.context<Effect.Services<typeof inspect>>());
+  const unused = () => Promise.reject(new Error("Only reads"));
+  const operations = new CakeOperationRegistry(
+    createCakeMergeQueueOperations({
+      inspect: () => run(inspect),
+      runCommand: unused,
+      startBatch: unused,
+      requestCorrection: unused,
+      stopBatch: unused,
+      hold: unused,
+      setBatchStart: unused,
+      assignRepair: unused,
+    }),
+  );
+  const { json } = yield* Effect.promise(() =>
+    operations.invoke(
+      { command: "worktrees.mergeQueue", input: {} },
+      { signal: new AbortController().signal, toolCallId: "read", runtime: {} },
+    ),
+  );
+  return Schema.decodeUnknownSync(ManagedMergeQueue)(json);
+});
+
+it.each<{
+  stop: string;
+  settings?: Partial<ProjectSettings>;
+  prepare?: (project: ReturnType<typeof setup>) => void;
+  by?: "manager" | "user";
+  problem: MergeQueue["problem"];
+}>([
+  {
+    stop: "the batch and main fail",
+    prepare: breakMain,
+    problem: { summary: "Check fails on main and the batch", detail: "", cause: "target" },
+  },
+  {
+    stop: "the check runs out of time",
+    settings: { mergeCheckTimeoutSeconds: 1 },
+    prepare: ({ at }) => writeFileSync(at("hold"), ""),
+    problem: { summary: "Check ran out of time", detail: "", cause: "batch" },
+  },
+  {
+    stop: "the check crashes",
+    settings: { mergeCheckCommand: "sh -c 'kill -SEGV $$'" },
+    problem: { summary: "Check crashed", detail: "", cause: "batch" },
+  },
+  {
+    stop: "the check of main alone crashes",
+    settings: { mergeCheckCommand: "sh -c '[ ! -e alpha.txt ] || exit 1; kill -SEGV $$'" },
+    problem: { summary: "Check crashed", detail: "", cause: "batch" },
+  },
+  {
+    stop: "the check of a part crashes",
+    settings: {
+      mergeCheckCommand:
+        "sh -c '[ ! -e beta.txt ] || exit 1; [ -e alpha.txt ] || exit 0; kill -SEGV $$'",
+    },
+    problem: { summary: "Check crashed", detail: "", cause: "batch" },
+  },
+  {
+    stop: "a merge manager's batch fails",
+    prepare: breakMain,
+    by: "manager",
+    problem: { summary: "Check failed", detail: "", cause: "batch" },
+  },
+  {
+    stop: "Cake cannot finish the batch",
+    prepare: ({ during }) => {
+      during.before = (_cwd, args) => {
+        if (args.includes("--reapply-cherry-picks")) throw new Error("No space left");
+      };
+    },
+    problem: { summary: "Batch stopped", detail: "", cause: "batch" },
+  },
+  {
+    stop: "the user stops it",
+    prepare: ({ at }) => writeFileSync(at("hold"), ""),
+    by: "user",
+    problem: { summary: "Stopped", detail: "" },
+  },
+])(
+  "lets Project Chat read the queue after $stop, also after a restart",
+  async (item) => {
+    const project = setup(item.settings);
+    item.prepare?.(project);
+    if (item.by === "manager") project.manage("manager");
+    const problem = { ...item.problem, detail: expect.stringMatching(/./) };
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+        yield* cake.join("beta", { "beta.txt": "beta\n" });
+        if (item.by === "manager")
+          yield* cake
+            .as("manager")
+            .start(yield* cake.reviewed("alpha"), yield* cake.reviewed("beta"));
+        if (item.by === "user") {
+          yield* cake.until(() => project.checks().length === 1);
+          yield* cake.user.stop;
+        }
+        yield* cake.until((queue) => queue?.stopped !== undefined);
+        const queue = yield* readQueue(cake, project.root);
+        expect(queue).toMatchObject({
+          stopped: item.by === "user" ? "user" : "problem",
+          problem,
+          batches: [{ problem }],
+        });
+        expect(queue.batches[0]?.problem).toEqual(queue.problem);
+      }),
+    );
+    const stored = JSON.parse(readFileSync(project.at("state/merge-queue.json"), "utf8"));
+    expect(stored.data.batches[0].problem).toMatchObject(problem);
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        expect(yield* readQueue(cake, project.root)).toMatchObject({ batches: [{ problem }] });
+      }),
+    );
+  },
+  60_000,
+);
+
+it("names the failure of the batch and the one of main when both fail", async () => {
+  const project = setup();
+  breakMain(project);
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n", "left.txt": "left\n" });
+      yield* cake.join("beta", { "right.txt": "right\n" });
+      const queue = yield* cake.until((item) => item?.problem !== undefined);
+      const [record] = yield* cake.batches;
+      const [together, alone] = record?.checks ?? [];
+      expect([together?.of, alone?.of]).toEqual(["batch", "target"]);
+      expect(queue?.problem).toMatchObject({ checkId: alone?.id, batchCheckId: together?.id });
+      const [notice] = yield* cake.notices;
+      for (const text of [
+        queue?.problem?.detail,
+        record?.problem?.detail,
+        notice?.autoMergeOutcome?.message,
+      ]) {
+        expect(text).toContain("left and right do not fit");
+        expect(text).toContain("this is BROKEN");
+        expect(text).toContain(together?.logPath);
+        expect(text).toContain(alone?.logPath);
+        expect(text).not.toContain("no session is to blame");
+      }
+      // Nobody gets work back, because Cake cannot tell whose failure it is.
+      for (const id of ["alpha", "beta"])
+        expect(yield* cake.request(id)).toMatchObject({ state: "ready", readyToMerge: true });
+    }),
+  );
+  expect(project.prompts).toEqual([]);
+  expect(project.subjects()).toEqual(["Break main", "Base"]);
 }, 60_000);
 
 it("lets Project Chat run the queue without a merge manager, and never start one for the user", async () => {

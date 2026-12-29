@@ -43,6 +43,20 @@ export const MergeCheckRun = Schema.Struct({
 });
 export interface MergeCheckRun extends Schema.Schema.Type<typeof MergeCheckRun> {}
 
+/** What keeps work from merging, as the queue shows it and as its history keeps it. */
+export const MergeQueueProblem = Schema.Struct({
+  /** A few words for a button. */
+  summary: Schema.String,
+  detail: Schema.String,
+  /** Whom it is about. Absent if nobody has to repair anything. */
+  cause: Schema.optionalKey(Schema.Literals(["target", "batch"])),
+  /** The check that found it. */
+  checkId: Schema.optionalKey(Schema.String),
+  /** The failed check of the whole batch, if `checkId` is the one of the target alone. */
+  batchCheckId: Schema.optionalKey(Schema.String),
+});
+export interface MergeQueueProblem extends Schema.Schema.Type<typeof MergeQueueProblem> {}
+
 export const MergeBatchRecord = Schema.Struct({
   id: Schema.String,
   repository: Schema.String,
@@ -75,13 +89,7 @@ export const MergeBatchRecord = Schema.Struct({
   ),
   checks: Schema.Array(MergeCheckRun),
   /** Why the whole batch ended without merging what was left of it. */
-  problem: Schema.optionalKey(
-    Schema.Struct({
-      summary: Schema.String,
-      detail: Schema.String,
-      checkId: Schema.optionalKey(Schema.String),
-    }),
-  ),
+  problem: Schema.optionalKey(MergeQueueProblem),
 });
 export interface MergeBatchRecord extends Schema.Schema.Type<typeof MergeBatchRecord> {}
 

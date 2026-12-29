@@ -459,6 +459,50 @@ it("says that the queue stopped, what failed, who repairs it, and starts again",
   expect(view().queryByRole("region", { name: "Problems" })).toBeNull();
 });
 
+it("shows the failed check of the batch beside the one of main when both fail", async () => {
+  using fixture = setup();
+  const problem = {
+    summary: "Check fails on main and the batch",
+    detail: "The check fails with this batch, and also on main alone.\n\n12 lines of output",
+    cause: "target" as const,
+    checkId: "alone",
+    batchCheckId: "together",
+  };
+  const failed = (id: string, of: "batch" | "target", test: string) => ({
+    id,
+    projectPath: cake,
+    command: "pnpm test",
+    of,
+    sessionIds: [],
+    startedAt: Date.now() - 60_000,
+    endedAt: Date.now(),
+    result: "exit" as const,
+    logPath: `/logs/${id}.log`,
+    failedTests: { names: [test] },
+  });
+  fixture.show({ sessions: waiting("first"), problem, stopped: "problem" });
+  fixture.showBatches(
+    record({
+      endedAt: Date.now(),
+      problem,
+      checks: [
+        failed("together", "batch", "row.test.ts > names the row"),
+        failed("alone", "target", "sidebar.test.ts > counts rows"),
+      ],
+    }),
+  );
+  await fixture.open();
+  const problems = part("Problems");
+  const together = within(problems.getByRole("region", { name: "With the batch" }));
+  const alone = within(problems.getByRole("region", { name: "Without the batch" }));
+  expect(together.getByText("row.test.ts > names the row")).toBeTruthy();
+  expect(together.getByText("/logs/together.log")).toBeTruthy();
+  expect(alone.getByText("sidebar.test.ts > counts rows")).toBeTruthy();
+  expect(alone.getByText("/logs/alone.log")).toBeTruthy();
+  await fixture.user.click(together.getByRole("button", { name: "Show log" }));
+  expect(fixture.root.mergeQueueStore.openCheckId).toBe("together");
+});
+
 it("lists a session that works for the queue only under the queue's row", async () => {
   using fixture = setup();
   const delegated = () => within(list().getByRole("region", { name: "Delegated" }));
