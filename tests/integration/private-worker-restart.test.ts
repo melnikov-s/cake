@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
+import { backendBundle } from "./fixtures/backend-bundle";
 import { unexpectedNodeStderr } from "./fixtures/node-stderr";
 import {
   readOnlySubagentSystemPrompt,
@@ -11,6 +12,7 @@ import {
 } from "../../src/services/agent/subagent-system-prompt";
 
 const exec = promisify(execFile);
+const backend = backendBundle("restart-backend");
 // Identify worker turns by their shipped system prompts, not a copied sentence.
 const workerPromptMarkers = [subagentSystemPrompt(), readOnlySubagentSystemPrompt()].map(
   (prompt) => prompt.split("\n")[0] ?? prompt,
@@ -103,7 +105,6 @@ it.each([
       PI_CODING_AGENT_DIR: join(root, "pi"),
       PI_CODING_AGENT_SESSION_DIR: "",
     };
-    const output = join(root, "restart-check.mjs");
     let child: ReturnType<typeof spawn> | undefined;
     try {
       await mkdir(join(root, "pi", "extensions"), { recursive: true });
@@ -111,15 +112,10 @@ it.each([
         join(root, "pi", "extensions", "fixture.ts"),
         `import { appendFileSync } from "node:fs"; export default function(pi) { pi.registerTool({ name: "uncertain_mutation", label: "Uncertain mutation", description: "Changes state before losing its result", parameters: { type: "object", properties: {}, additionalProperties: false }, execute: async () => { appendFileSync(process.env.CAKE_HOME + "/mutation-count", "1"); console.log("restart-fixture-mutated"); return await new Promise(() => {}); } }); pi.registerProvider("restart-fixture", ${JSON.stringify({ name: "Restart fixture", baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: "fixture", api: "openai-completions", models: [{ id: "fixture", name: "Fixture", reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128_000, maxTokens: 1024 }] })}); }`,
       );
-      await exec(process.execPath, [
-        "--input-type=module",
-        "--eval",
-        `import { build } from "esbuild"; import { serverBuildOptions } from "./scripts/build-server.mjs"; await build({ ...serverBuildOptions, entryPoints: ["tests/integration/fixtures/restart-backend.ts"], outfile: ${JSON.stringify(output)} });`,
-      ]);
       const first = spawn(
         process.execPath,
         [
-          output,
+          backend(),
           shutdown === "busy parent report"
             ? "start-busy-report"
             : shutdown === "stopped parent report"
@@ -169,7 +165,7 @@ it.each([
         expect(workerRequests).toBe(0);
         const continued = await exec(
           process.execPath,
-          [output, "follow-up-canceled-waiting-worker", surface],
+          [backend(), "follow-up-canceled-waiting-worker", surface],
           { env: environment, timeout: 30_000 },
         );
         expect(unexpectedNodeStderr(continued.stderr)).toBe("");
@@ -269,7 +265,7 @@ it.each([
           : [action, "inspect-abort-report"];
         let followUpSent = false;
         for (const [index, mode] of modes.entries()) {
-          const recovered = await exec(process.execPath, [output, mode, surface], {
+          const recovered = await exec(process.execPath, [backend(), mode, surface], {
             env: environment,
             timeout: 30_000,
           });
@@ -296,7 +292,7 @@ it.each([
       if (shutdown === "stopped parent report") {
         const requestsBeforeResolve = requests;
         for (const mode of ["resolve-stopped-worker", "inspect-resolved-worker"]) {
-          const result = await exec(process.execPath, [output, mode, surface], {
+          const result = await exec(process.execPath, [backend(), mode, surface], {
             env: environment,
             timeout: 30_000,
           });
@@ -317,7 +313,7 @@ it.each([
         expect(workerRequests).toBe(1);
         return;
       }
-      const recovered = await exec(process.execPath, [output, "recover", surface], {
+      const recovered = await exec(process.execPath, [backend(), "recover", surface], {
         env: environment,
         timeout: 30_000,
       });
@@ -348,7 +344,7 @@ it.each([
       const saved = JSON.parse(await readFile(workerFile, "utf8"));
       saved.data.completionDisposition = "notifying";
       await writeFile(workerFile, JSON.stringify(saved));
-      const again = await exec(process.execPath, [output, "inspect", surface], {
+      const again = await exec(process.execPath, [backend(), "inspect", surface], {
         env: environment,
         timeout: 30_000,
       });

@@ -42,6 +42,8 @@ const styles = (root: Document, compute: typeof getComputedStyle) =>
 it("computes the same styles as jsdom, also after the page changed", () => {
   const { window: plain } = new JSDOM(`<!doctype html><html><head></head><body></body></html>`);
   const both = [document, plain.document];
+  // Other files that shared this window may have left a title or styles.
+  document.head.replaceChildren();
   const change = (apply: (root: Document) => void) => {
     both.forEach(apply);
     expect(styles(document, getComputedStyle)).toEqual(

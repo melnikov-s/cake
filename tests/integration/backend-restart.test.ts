@@ -4,7 +4,10 @@ import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it, onTestFinished } from "vitest";
+import { backendBundle } from "./fixtures/backend-bundle";
 import { unexpectedNodeStderr } from "./fixtures/node-stderr";
+
+const backend = backendBundle("restart-backend");
 
 it.each([
   ["recovery", `recovery-intents/${"a".repeat(64)}.json`],
@@ -18,13 +21,7 @@ it.each([
       const file = join(root, "state", relativeFile);
       await mkdir(join(file, ".."), { recursive: true });
       await writeFile(file, "{bad json");
-      const output = join(root, "restart-check.mjs");
-      await exec(process.execPath, [
-        "--input-type=module",
-        "--eval",
-        `import { build } from "esbuild"; import { serverBuildOptions } from "./scripts/build-server.mjs"; await build({ ...serverBuildOptions, entryPoints: ["tests/integration/fixtures/restart-backend.ts"], outfile: ${JSON.stringify(output)} });`,
-      ]);
-      const result = await exec(process.execPath, [output, "health", surface], {
+      const result = await exec(process.execPath, [backend(), "health", surface], {
         env: {
           PATH: process.env.PATH,
           HOME: root,
@@ -104,7 +101,6 @@ it.each([
       PI_CODING_AGENT_DIR: join(root, "pi"),
       PI_CODING_AGENT_SESSION_DIR: "",
     };
-    const output = join(root, "restart-check.mjs");
     let first: ReturnType<typeof spawn> | undefined;
     const cleanup = async () => {
       if (first && first.exitCode === null && first.signalCode === null) {
@@ -149,15 +145,10 @@ it.each([
         join(root, "project", ".pi", "extensions", "fixture.ts"),
         join(root, "pi", "extensions", "fixture.ts"),
       );
-      await exec(process.execPath, [
-        "--input-type=module",
-        "--eval",
-        `import { build } from "esbuild"; import { serverBuildOptions } from "./scripts/build-server.mjs"; await build({ ...serverBuildOptions, entryPoints: ["tests/integration/fixtures/restart-backend.ts"], outfile: ${JSON.stringify(output)} });`,
-      ]);
       const child = spawn(
         process.execPath,
         [
-          output,
+          backend(),
           stoppedWithQueue
             ? "start-stopped"
             : hasQueue
@@ -221,7 +212,7 @@ it.each([
       );
       expect(unexpectedNodeStderr(stderr)).toBe("");
       if (stoppedWithQueue) {
-        const paused = await exec(process.execPath, [output, "inspect-stopped", surface], {
+        const paused = await exec(process.execPath, [backend(), "inspect-stopped", surface], {
           env: environment,
           timeout: 30_000,
         });
@@ -245,7 +236,7 @@ it.each([
       }
       const recovered = await exec(
         process.execPath,
-        [output, stoppedWithQueue ? "continue" : hasQueue ? "recover-queued" : "recover", surface],
+        [backend(), stoppedWithQueue ? "continue" : hasQueue ? "recover-queued" : "recover", surface],
         {
           env: environment,
           timeout: 30_000,
@@ -259,7 +250,7 @@ it.each([
       expect(recovered.stdout).toContain(`"users":${stoppedWithQueue ? 3 : hasQueue ? 2 : 1}`);
       const again = await exec(
         process.execPath,
-        [output, shutdown === "report retry" ? "inspect-duplicate" : "inspect", surface],
+        [backend(), shutdown === "report retry" ? "inspect-duplicate" : "inspect", surface],
         {
           env: environment,
           timeout: 30_000,

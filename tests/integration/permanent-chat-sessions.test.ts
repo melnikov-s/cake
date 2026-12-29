@@ -3,8 +3,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
+import { backendBundle } from "./fixtures/backend-bundle";
 
 const run = promisify(execFile);
+const backend = backendBundle("permanent-chat-backend");
 
 it.concurrent.each([
   ["sessions", "goes on over changing Pi and Claude sessions, and after a restart"],
@@ -46,17 +48,7 @@ it.concurrent.each([
   async (part) => {
     const home = await mkdtemp(join(process.cwd(), ".headless-node-test-"));
     try {
-      const output = join(home, "permanent-chat-check.mjs");
-      await run(process.execPath, [
-        "--input-type=module",
-        "--eval",
-        `
-      import { build } from "esbuild";
-      import { serverBuildOptions } from "./scripts/build-server.mjs";
-      await build({ ...serverBuildOptions, entryPoints: ["tests/integration/fixtures/permanent-chat-backend.ts"], outfile: ${JSON.stringify(output)} });
-    `,
-      ]);
-      const { stdout } = await run(process.execPath, [output], {
+      const { stdout } = await run(process.execPath, [backend()], {
         env: {
           PATH: process.env.PATH,
           HOME: home,

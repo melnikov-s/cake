@@ -3,8 +3,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { backendBundle } from "./fixtures/backend-bundle";
 
 const run = promisify(execFile);
+const backend = backendBundle("claude-background-backend");
 
 /**
  * The scenarios of each backend. They mostly wait to see that nothing happens, so the backends run
@@ -28,7 +30,7 @@ let backends: { direct: Promise<string>; queue: Promise<string> };
 
 async function runBackend(share: readonly string[], env: Record<string, string>) {
   const home = await mkdtemp(join(directory, "home-"));
-  const { stdout } = await run(process.execPath, [join(directory, "claude-check.mjs")], {
+  const { stdout } = await run(process.execPath, [backend()], {
     env: {
       PATH: process.env.PATH,
       HOME: home,
@@ -48,15 +50,6 @@ const runAll = async (all: readonly (readonly string[])[], env: Record<string, s
 
 beforeAll(async () => {
   directory = await mkdtemp(join(process.cwd(), ".headless-node-test-"));
-  await run(process.execPath, [
-    "--input-type=module",
-    "--eval",
-    `
-      import { build } from "esbuild";
-      import { serverBuildOptions } from "./scripts/build-server.mjs";
-      await build({ ...serverBuildOptions, entryPoints: ["tests/integration/fixtures/claude-background-backend.ts"], outfile: ${JSON.stringify(join(directory, "claude-check.mjs"))} });
-    `,
-  ]);
   const direct = runAll(shares);
   const queue = runAll(queueShares, { CAKE_TEST_MERGE_QUEUE: "1" });
   backends = { direct, queue };
