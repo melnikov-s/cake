@@ -22,6 +22,7 @@ export default function claude(env: NodeJS.ProcessEnv = process.env): CakeIntegr
       queue: true,
       fork: true,
       readOnly: true,
+      onlyHostTools: true,
       attachments: true,
       configure: true,
       receipts: true,

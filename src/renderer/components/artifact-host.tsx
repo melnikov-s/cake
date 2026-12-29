@@ -9,6 +9,7 @@ import { ResizableSurface } from "@/components/ui/resizable-surface";
 import { observer } from "r-state-tree/react";
 import type { ArtifactRecord } from "../../contracts/artifacts/artifact-contract";
 import type { SourceLocation } from "../../contracts/editor/source-location";
+import { widgetBuilderLabel } from "../../contracts/widgets/widget-builder";
 import type { InlineWidgetStore } from "../stores/InlineWidgetStore";
 import { WidgetArtifact } from "./widget-artifact";
 import { WidgetInitialPreview } from "./widget-initial-preview";
@@ -68,6 +69,8 @@ export const ArtifactHost = observer(function ArtifactHost({
     if (presentation !== "side-panel") onClose?.();
   };
   const title = artifact.title ?? artifact.id;
+  const builder =
+    artifact.kind === "widget" || artifact.kind === "html" ? artifact.payload.builder : undefined;
 
   const renderArtifact = (fill = false) => (
     <>
@@ -277,6 +280,11 @@ export const ArtifactHost = observer(function ArtifactHost({
       )}
       {artifact.kind === "widget" && (
         <WidgetInitialPreview artifact={artifact} inline={presentation === "inline"} />
+      )}
+      {builder && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          Built with {widgetBuilderLabel(builder)}
+        </p>
       )}
       {fullscreen && artifact.kind !== "widget" && (
         <ArtifactPresentationSurface

@@ -11,6 +11,7 @@ import type {
   OpenSessionRequest,
 } from "../../../../src/integration-sdk";
 import codex from "../../../../src/services/integrations/builtin/codex/adapter";
+import type { FakeCodexState } from "../../../fixtures/fake-codex";
 import { codexAccount, installFakeCodex } from "../../../helpers/fakeCodex";
 import { RuntimeRecoveryStorage } from "../../../../src/services/storage/RuntimeRecoveryStorage";
 import {
@@ -29,9 +30,14 @@ const configuration = {
   fastMode: false,
 } as const;
 const open = openIntegrationSession({ configuration });
-function setup(root: string, account: unknown = codexAccount, version = "0.180.0-alpha.5.1") {
+function setup(
+  root: string,
+  account: unknown = codexAccount,
+  version = "0.180.0-alpha.5.1",
+  state: Partial<FakeCodexState> = {},
+) {
   const executable = join(root, "codex");
-  const fake = installFakeCodex(executable, { account, version });
+  const fake = installFakeCodex(executable, { account, version, ...state });
   const plugin = codex({ HOME: root, PATH: process.env.PATH, CAKE_CODEX_EXECUTABLE: executable });
   plugin.initialize?.({ dataDir: join(root, "data") });
   return { plugin, fake };
@@ -99,9 +105,9 @@ it.live(
     }),
 );
 
-async function fixture() {
+async function fixture(state: Partial<FakeCodexState> = {}) {
   const root = await mkdtemp(join(tmpdir(), "codex-session-"));
-  const { fake, plugin } = setup(root);
+  const { fake, plugin } = setup(root, undefined, undefined, state);
   const events: IntegrationEvent[] = [];
   const sessions: IntegrationSession[] = [];
   const call = vi.fn(async () => ({
@@ -226,6 +232,48 @@ it("projects native activity and dispatches only granted tools under the native 
       .filter((e) => e.event === "answer")
       .at(-1)?.result.success,
   ).toBe(false);
+});
+
+it("gives a widget's builder only the tools and instructions that Cake passes, or refuses", async () => {
+  await using f = await fixture();
+  await using old = await fixture({ alwaysOwnTools: true });
+  const builder = {
+    host: {
+      resources: async () => ({ instructions: "You build one widget." }),
+      tools: [
+        {
+          name: "write",
+          description: "Write",
+          parameters: {},
+          call: async () => ({ content: [], value: null }),
+          execute: async () => null,
+        },
+      ],
+    },
+    onlyHostTools: true,
+  };
+  await (await f.start(builder)).submit(prompt("one", "Build this."));
+  await f.settled("one");
+  const start = f.fake.requests().find(({ method }) => method === "thread/start")?.params;
+  expect(start).toMatchObject({
+    isolatedDynamicTools: true,
+    ephemeral: true,
+    environments: [],
+    baseInstructions: "You build one widget.",
+    dynamicTools: [expect.objectContaining({ name: "write" })],
+  });
+  expect(start.dynamicTools).toHaveLength(1);
+  expect(start.developerInstructions).not.toContain("You build one widget.");
+
+  const session = await old.start(builder);
+  await expect(
+    (async () => {
+      await session.submit(prompt("one", "Build this."));
+      await old.settled("one", "failed");
+      throw new Error(JSON.stringify(old.events.at(-1)));
+    })(),
+  ).rejects.toThrow(/can’t leave out its own tools/);
+  expect(old.fake.requests().some(({ method }) => method === "turn/start")).toBe(false);
 });
 
 it("hydrates a stored image by native item identity and keeps ordinary failures visible", async () => {

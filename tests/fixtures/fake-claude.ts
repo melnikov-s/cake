@@ -711,14 +711,15 @@ const reordered = (value: Json): Json =>
             .map(([key, item]) => [key, reordered(item)]),
         )
       : value;
-async function cake(command: string, input: Fields, { controller }: Turn): Promise<Fields> {
+const cake = (command: string, input: Fields, turn: Turn) =>
+  callHost("cake", { command, input }, turn);
+async function callHost(name: string, call: Fields, { controller }: Turn): Promise<Fields> {
   await connect();
   const id = `toolu_${randomUUID().slice(0, 12)}`;
-  const call = { command, input };
   if (!state.unseenCalls)
     assistant(
       messageId(),
-      { type: "tool_use", id, name: "mcp__cake__cake", input: call },
+      { type: "tool_use", id, name: `mcp__cake__${name}`, input: call },
       {},
       "tool_use",
     );
@@ -726,7 +727,7 @@ async function cake(command: string, input: Fields, { controller }: Turn): Promi
     const answer = await mcp(
       "tools/call",
       {
-        name: "cake",
+        name,
         arguments: state.anonymousCalls ? reordered(call) : call,
         ...(state.anonymousCalls ? {} : { _meta: { "claudecode/toolUseId": id } }),
       },
@@ -1612,7 +1613,33 @@ async function run(message: Fields) {
       const { command, input } = JSON.parse(called);
       const answer = await cake(command, input ?? {}, current);
       await say(text(answer.content.map((block: Fields) => block.text ?? "").join("")));
-    } else if (current.text.startsWith("Use the skill "))
+    } else if (/^(Build this|The files already hold)/.test(current.text)) {
+      const { brief, revisionInstructions } = JSON.parse(
+        current.text.split("\n\n").slice(1).join("\n\n"),
+      );
+      const words = revisionInstructions ?? brief;
+      if (words.includes("Take long"))
+        await Promise.race([
+          signal("build"),
+          new Promise((_, reject) =>
+            current.controller.signal.addEventListener("abort", () => reject(new Error("Stopped"))),
+          ),
+        ]);
+      const body = `<h1>${words}</h1>`;
+      await callHost(
+        "write",
+        {
+          path: "widget/widget.html",
+          content: current.text.includes('"fallback"')
+            ? `<!doctype html><html><body>${body}</body></html>`
+            : body,
+        },
+        current,
+      );
+      await say(text("Written."));
+    } else if (current.text.startsWith("The screenshot shows"))
+      await say(text(images ? "ACCEPT_CURRENT" : "No picture"));
+    else if (current.text.startsWith("Use the skill "))
       await useSkill(current.text.slice("Use the skill ".length));
     else if (current.text.startsWith("Leave jobs "))
       await leaveJobs(JSON.parse(current.text.slice("Leave jobs ".length)));

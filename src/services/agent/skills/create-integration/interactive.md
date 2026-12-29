@@ -30,13 +30,35 @@ Cake saves which card belongs to which `callId`. You cannot add a card yourself:
 
 ## Widgets
 
-Your agent writes the widget. Cake never uses another model for it.
+Your agent writes the widget. Cake uses another model only when the user names one and your agent passes it as `model`, with a brief instead of source.
 
 1. `widgets.present` with `widget: { id, title, brief, language, source, fallback }` compiles and renders the source, then returns a screenshot and a `candidate`. The user sees nothing yet.
 2. The agent checks the screenshot, then calls `widgets.present` with `{ "accept": candidate }`. The widget appears on that second call's row. To fix something, it sends new source instead.
 3. `artifacts.replace` with `source` revises a published widget the same way.
 
 This needs a model that can see images: declare `"image"` in the model's `input`, and pass image content through to it. `widgets.present.help` gives the agent the full authoring rules.
+
+A build with `model` can take longer than a tool call. After 4 minutes `call` resolves with `status: "building"`. When the widget is done, it appears on that same row, and your agent gets a message in a new turn. You have nothing to do for either.
+
+## Build widgets for other chats
+
+Users can also have your models build widgets for any chat. Declare `onlyHostTools: true` if you can obey `request.onlyHostTools` in `open`:
+
+```ts
+const agent = createAgent({
+  systemPrompt: (await request.host.resources()).instructions,
+  tools: request.host.tools.map(toAgentTool),
+  // The brief comes from another chat, so nothing else on this computer may be in reach.
+  ...(request.onlyHostTools
+    ? { builtInTools: [], mcpServers: {}, skills: [], projectFiles: false }
+    : ownSetup),
+});
+```
+
+- **Only the given tools.** `host.tools` then has `read`, `write` and `edit` for the widget's files in memory, and no `cake` tool. Remove your agent's own tools, MCP servers, web access, hooks, plugins, skills and instruction files. Refusing them when they run is not enough.
+- **Only the given prompt.** `host.resources()` has all of it.
+- **Images.** Each build ends with a screenshot as an attachment, so you also need `attachments` and a model with `"image"` in its `input`.
+- **If you can't guarantee it,** leave the capability out. Cake then says so and starts nothing. If it depends on this computer, such as an administrator's MCP servers, reject `open` and say why.
 
 ## Slash commands
 

@@ -191,6 +191,21 @@ describe("ArtifactHost rendering integration", () => {
     },
   );
 
+  it("names the model that the user chose to build it, and none for its author's own work", async () => {
+    const builder = {
+      integration: "cake.codex",
+      integrationName: "Codex",
+      provider: "openai",
+      modelId: "gpt-5.5",
+      name: "GPT-5.5",
+    };
+    const html = "<p>Seats</p>";
+    using fixture = renderArtifactHost({ ...base, kind: "html", payload: { html, builder } });
+    expect(screen.getByText("Built with GPT-5.5 (Codex)")).toBeDefined();
+    await fixture.update({ ...base, revision: 2, kind: "html", payload: { html } });
+    expect(screen.queryByText(/Built with/)).toBeNull();
+  });
+
   it("renders an imported Markdown file as a readable document", () => {
     using fixture = renderArtifactHost({
       ...base,

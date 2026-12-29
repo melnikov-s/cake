@@ -11,6 +11,7 @@ import { encodeCrossSessionMessage } from "../../../../src/contracts/conversatio
 import type { UiPart } from "../../../../src/contracts/conversations/session-contract";
 import type { CakeIntegration, IntegrationInput } from "../../../../src/integration-sdk";
 import claude from "../../../../src/services/integrations/builtin/claude/adapter";
+import { withoutOwnTools } from "../../../../src/services/integrations/builtin/claude/claude";
 import { CakeSessionRuntimes } from "../../../../src/services/integrations/CakeSessionRuntimes";
 import { readOnlySubagentSystemPrompt } from "../../../../src/services/agent/subagent-system-prompt";
 import {
@@ -388,6 +389,65 @@ it.live("runs with full access and the user's settings, never their API key", ()
     const withoutTool = controls(fake, "initialize").at(-1)?.systemPrompt.join("\n\n");
     expect(withoutTool).toMatch(/^You are Claude Code[\s\S]*Be kind\.$/);
     expect(withoutTool).not.toContain("interview");
+  }),
+);
+
+it.live("gives a widget's builder only the tools and prompt that Cake passes, or refuses", () =>
+  Effect.gen(function* () {
+    const { root, fake, env } = yield* setup();
+    yield* Effect.promise(async () => {
+      await writeFile(join(root, "AGENTS.md"), "Always write tests.");
+      const id = "30000000-0000-4000-8000-00000000000c";
+      const settled: string[] = [];
+      const builder = await claude(env).open({
+        sessionId: id,
+        integrationId: "cake.claude",
+        nativeRef: id,
+        workingDirectory: root,
+        host: {
+          resources: async () => ({ instructions: "You build one widget." }),
+          tools: [
+            {
+              name: "write",
+              description: "Write",
+              parameters: { type: "object" },
+              call: async () => ({ content: [{ type: "text", text: "Written." }], value: null }),
+              execute: async () => null,
+            },
+          ],
+        },
+        emit: (event) => {
+          if (event.type === "settled") settled.push(event.outcome);
+        },
+        minimalContext: true,
+        onlyHostTools: true,
+      });
+      await builder.submit({
+        turnId: turnId(1),
+        text: 'Build this.\n\n{"brief":"Seats"}',
+        delivery: "prompt",
+      });
+      await vi.waitFor(() => expect(settled).toEqual(["complete"]));
+      await builder.close();
+    });
+    const start = fake.log().find(({ event }) => event === "start");
+    const args = start?.args.join(" ");
+    expect(start?.args).toContain("--tools=");
+    expect(args).toContain("--strict-mcp-config");
+    expect(args).toContain('"disableAllHooks":true');
+    expect(start?.instructionFiles).toBe(false);
+    const listed = fake.log().find(({ event }) => event === "tools");
+    expect(listed?.tools.map(({ name }: { name: string }) => name)).toEqual(["write"]);
+    const { systemPrompt } = controls(fake, "initialize").at(-1);
+    expect(systemPrompt.join("\n")).toBe("You build one widget.");
+    expect(JSON.stringify(fake.log())).not.toContain("Always write tests.");
+
+    // An administrator's MCP servers can't be turned off.
+    const managed = join(root, "managed-mcp.json");
+    yield* Effect.promise(() => writeFile(managed, "{}"));
+    yield* Effect.promise(() =>
+      expect(withoutOwnTools(managed)).rejects.toThrow(/administrator adds MCP servers/),
+    );
   }),
 );
 

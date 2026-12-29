@@ -21,4 +21,5 @@ Permanent chats can present accessible cross-session references, linking as need
 
 html.present {id,title,html,height?}: static sandbox, no scripts/network/host styles. Supply colors/fonts. Publication is not visual verification; disclose missing pixel checks.
 Use widgets.present for interaction; loaded skill templates use their complete widgets.instantiate call directly.
+If the user names a model to build it, both take [model and a brief](widget-authoring.md#build-with-a-model-the-user-names).
 [Interactions](interactions.md) covers surface selection, sizes and static verification; [approved designs](artifact-designs.md) covers exact preview/selected-state evidence. Keep conversation primary; no terminal-only UI directions.

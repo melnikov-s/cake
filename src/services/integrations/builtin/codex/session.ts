@@ -189,7 +189,7 @@ export class CodexSession implements IntegrationSession {
     this.startingSince = Date.now();
     try {
       if (this.#attached && this.#server) return this.#server;
-      const { host, workingDirectory, readOnly, replaceNativeRef } = this.#request;
+      const { host, workingDirectory, readOnly, onlyHostTools, replaceNativeRef } = this.#request;
       const { instructions, skills = [] } = await host.resources();
       const developerInstructions = [
         instructions,
@@ -197,15 +197,29 @@ export class CodexSession implements IntegrationSession {
       ].join("\n");
       const server = this.#server ?? (await this.#connect());
       const fresh = this.#ref.startsWith(pending);
+      if (onlyHostTools && !fresh)
+        throw new Error(
+          "Codex stopped, and it can’t continue a session that has only Cake’s tools.",
+        );
       const thread = await server.request(fresh ? "thread/start" : "thread/resume", Thread, {
         cwd: workingDirectory,
         approvalPolicy: "never",
         sandbox: sandbox(this.#model, readOnly),
-        developerInstructions,
+        developerInstructions: onlyHostTools
+          ? "Your tools are all you have here. There are no other files, commands or web access."
+          : developerInstructions,
         ...(this.#model?.modelId ? { model: this.#model.modelId } : null),
         ...(fresh
           ? {
-              historyMode: "paginated",
+              ...(onlyHostTools
+                ? {
+                    // Codex accepts this only together, and keeps no history of such a thread.
+                    isolatedDynamicTools: true,
+                    ephemeral: true,
+                    environments: [],
+                    baseInstructions: developerInstructions,
+                  }
+                : { historyMode: "paginated" }),
               dynamicTools: (host.tools ?? []).map(({ name, description, parameters }) => ({
                 type: "function",
                 name,
@@ -216,11 +230,16 @@ export class CodexSession implements IntegrationSession {
             }
           : { threadId: this.#ref, excludeTurns: true }),
       });
+      if (onlyHostTools && !thread.isolatedDynamicTools)
+        throw new Error(
+          "This version of Codex can’t leave out its own tools. Update Codex or ChatGPT, or choose another model.",
+        );
       if (fresh) {
         const id = thread.thread.id;
         const store = receipts(this.#dir, id);
         await store.save(this.#notes);
-        await replaceNativeRef?.(id);
+        // Nothing can open an isolated thread again, so its session stays without one.
+        if (!onlyHostTools) await replaceNativeRef?.(id);
         this.#ref = id;
         this.#store = store;
       }

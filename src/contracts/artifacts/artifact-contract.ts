@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { ArtifactRuntimeDescriptor } from "./artifact-runtime-descriptor";
+import { WidgetBuilderModel } from "../widgets/widget-builder";
 import { WidgetPreview } from "../widgets/widget-preview";
 import { WidgetBrowserOutput } from "../widgets/widget-browser-output";
 
@@ -98,6 +99,7 @@ const htmlArtifactSchema = Schema.Struct({
   payload: Schema.Struct({
     html: textSchema,
     height: Schema.optionalKey(htmlArtifactHeightSchema),
+    builder: Schema.optionalKey(WidgetBuilderModel),
   }),
 });
 const widgetArtifactSchema = Schema.Struct({
@@ -112,6 +114,8 @@ const widgetArtifactSchema = Schema.Struct({
     browser: WidgetBrowserOutput,
     // Historical snapshots predate retained captures; never synthesize their preview.
     preview: Schema.optionalKey(WidgetPreview),
+    /** The model that the caller chose for this revision. Absent if it wrote or built it itself. */
+    builder: Schema.optionalKey(WidgetBuilderModel),
   }),
 });
 const fileNameSchema = Schema.String.check(

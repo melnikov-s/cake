@@ -156,6 +156,8 @@ export function createIntegrationTools(input: {
   const { options, lifetime, selectionNow, cards, execute } = input;
   const { sessionId, messageParent: send } = options;
   const calls = new Map<string, RunningCall>();
+  /** Rows that a result can still reach after its call, such as a widget that took longer. */
+  const rows = new Set<string>();
   const tools: IntegrationTool[] = [];
   const interruptCalls = () => {
     for (const { controller } of calls.values())
@@ -195,7 +197,7 @@ export function createIntegrationTools(input: {
 
   const save = async (card: SessionCard) => {
     // Without the integration's own row ID there is no row to put a card on.
-    if (cards && calls.get(card.callId)?.identified) await execute(cards.record(card));
+    if (cards && rows.has(card.callId)) await execute(cards.record(card));
   };
   const host: CakeOperationHost = {
     origin: (toolCallId) => ({ assistantEntryId: toolCallId, toolCallId }),
@@ -280,6 +282,7 @@ export function createIntegrationTools(input: {
       ended: false,
     };
     calls.set(toolCallId, call);
+    if (call.identified) rows.add(toolCallId);
     try {
       const invocation = await registry.invoke(value, {
         runtime: { sessionId },

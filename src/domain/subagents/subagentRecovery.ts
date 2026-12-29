@@ -217,6 +217,7 @@ export const initialize = Effect.fn("SubagentRecovery.initialize")(function* () 
             ...(failurePhase === undefined ? null : { failurePhase }),
             ...(drafts.size ? { withdrawnInputs: [...drafts.values()] } : null),
             ...(record.lookup ? { fromMemory: true as const } : null),
+            ...(record.widgetBuild ? { builtWidget: true as const } : null),
           });
           yield* (yield* CakeSessionRuntimes).forgetRecovery(record.privateSessionId);
           yield* coordinator.storage.remove(record.handleId);
@@ -259,6 +260,12 @@ export const initialize = Effect.fn("SubagentRecovery.initialize")(function* () 
           record.parentWorkingDirectory,
           (effect, signal) => run(effect, { signal }),
         );
+        if (record.widgetBuild) {
+          // Its private session never goes on by itself, so nothing of it is left to recover.
+          yield* (yield* CakeSessionRuntimes).forgetRecovery(record.privateSessionId);
+          yield* restore(record, parent, false, Deferred.await(activated));
+          return;
+        }
         const intent = yield* recovery.get(record.privateSessionId);
         const reconciled = yield* reconcileInterruptedAbort(
           // The runtime took the task, also if the process ended before the worker recorded that.

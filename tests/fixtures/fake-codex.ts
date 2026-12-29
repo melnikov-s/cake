@@ -18,6 +18,8 @@ export interface FakeCodexState {
   readonly crashesOn?: string;
   /** Is signed out from the second start on. */
   readonly signsOut?: boolean;
+  /** Is too old to give a thread only the client's tools. */
+  readonly alwaysOwnTools?: boolean;
   /** Ignores a closed input and a polite request to stop, as does the helper it starts. */
   readonly stubborn?: boolean;
 }
@@ -133,7 +135,17 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       },
     });
   else if (method === "thread/start" || method === "thread/resume")
-    send({ id, result: { thread: { id: threadId }, model: "gpt-test", reasoningEffort: "high" } });
+    send({
+      id,
+      result: {
+        thread: { id: threadId },
+        model: "gpt-test",
+        reasoningEffort: "high",
+        ...(state.alwaysOwnTools
+          ? null
+          : { isolatedDynamicTools: params.isolatedDynamicTools === true }),
+      },
+    });
   else if (method === "thread/turns/list") {
     const index = Number(params.cursor ?? 0);
     send({

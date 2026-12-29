@@ -11,6 +11,8 @@ export type ProjectSessionRuntimeIntegrations = Pick<
   | "captureWidgetInstance"
   | "reviseInlineWidget"
   | "renderAuthoredWidget"
+  | "buildChosenModelWidget"
+  | "buildChosenModelHtml"
   | "readArtifactState"
   | "replaceArtifactState"
   | "updateArtifactState"

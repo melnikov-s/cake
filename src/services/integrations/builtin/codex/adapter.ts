@@ -10,6 +10,7 @@ export default function codex(env: NodeJS.ProcessEnv = process.env): CakeIntegra
     name: "Codex",
     capabilities: {
       tools: true,
+      onlyHostTools: true,
       attachments: true,
       queue: true,
       steer: true,

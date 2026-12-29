@@ -156,17 +156,15 @@ export const requireHandle = Effect.fn("Subagents.requireHandle")(function* (
   return handle;
 });
 
-/** A lookup has no session to talk to, and its answer arrives by itself. */
-export const refuseLookup = ({ recovery }: SubagentHandleState, operation: string) =>
-  recovery.lookup
-    ? Effect.fail(
-        new SubagentError({
-          operation,
-          message:
-            "This is a memory lookup. Its answer arrives as its own message, and it takes no messages. Use memory.recall for another question, or subagents.abort to stop it.",
-        }),
-      )
-    : Effect.void;
+/** Nobody can talk to a background job, and its result arrives by itself. */
+export const refuseJob = ({ recovery }: SubagentHandleState, operation: string) => {
+  const message = recovery.lookup
+    ? "This is a memory lookup. Its answer arrives as its own message, and it takes no messages. Use memory.recall for another question, or subagents.abort to stop it."
+    : recovery.widgetBuild
+      ? "This is a widget build. Its result arrives as its own message, and it takes no messages. Change a finished widget with artifacts.replace, or use subagents.abort to stop the build."
+      : undefined;
+  return message ? Effect.fail(new SubagentError({ operation, message })) : Effect.void;
+};
 
 export const requireHandleById = Effect.fn("Subagents.requireHandleById")(function* (
   handleId: SubagentHandleId,

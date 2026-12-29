@@ -20,6 +20,14 @@ import {
 import type { CakeEvent } from "../contracts/application/cake-rpc-contract";
 import { compileInlineWidget } from "../services/widgets/inline-widget-service";
 import { assembleWidgetSource, widgetFilesFromSource } from "../services/widgets/widget-files";
+import { staticHtmlPreview } from "../services/widgets/static-html-preview";
+import { openWidgetBuilderTurns } from "../services/widgets/widget-builder-turns";
+import type {
+  ChosenModelHtml,
+  ChosenModelHtmlRequest,
+  ChosenModelWidget,
+  ChosenModelWidgetRequest,
+} from "../contracts/widgets/widget-builder";
 import {
   publishInlineWidget,
   revokeInlineWidget,
@@ -194,6 +202,22 @@ export interface ProjectSessionIntegrationHostOptions {
   readonly sessionTitleChanged?: (sessionId: string, title: string) => Promise<void>;
 }
 
+const noVisionModel = "Rendered widget review requires a configured vision-capable model";
+
+/** Who writes and checks the widget, and what differs for static HTML. */
+interface WidgetTurns {
+  readonly requireModel: () => Promise<void>;
+  readonly generate: () => Promise<object>;
+  readonly repair: (diagnostic: string) => Promise<object>;
+  readonly review: (
+    diagnostic: string,
+    pngBase64: string,
+  ) => Promise<{ readonly accepted: boolean; readonly changed: boolean }>;
+  readonly compile?: () => Promise<{ source: string; compiled: CompiledInlineWidgetDocument }>;
+  readonly retain?: (compiled: CompiledInlineWidgetDocument) => Promise<WidgetBrowserOutput>;
+  readonly viewport?: WidgetCaptureViewport;
+}
+
 export class ProjectSessionIntegrationHost {
   readonly workspacePath: string;
   private readonly agentDir: string;
@@ -265,8 +289,7 @@ export class ProjectSessionIntegrationHost {
     this.requireVisionModel =
       options.requireVisionModel ??
       (async (model) => {
-        if (!model)
-          throw new Error("Rendered widget review requires a configured vision-capable model");
+        if (!model) throw new Error(noVisionModel);
       });
     this.requireWidgetCapture = options.requireWidgetCapture ?? (async () => undefined);
     this.importWorkspaceFile =
@@ -323,6 +346,8 @@ export class ProjectSessionIntegrationHost {
       generateInlineWidget: (input) => this.execute(this.generateInlineWidget(input), input.signal),
       reviseInlineWidget: (input) => this.execute(this.reviseInlineWidget(input), input.signal),
       renderAuthoredWidget: (input) => this.renderAuthoredWidget(input),
+      buildChosenModelWidget: (input) => this.buildChosenModelWidget(input),
+      buildChosenModelHtml: (input) => this.buildChosenModelHtml(input),
       captureWidgetInstance: (input) => this.captureWidgetInstance(input),
       readArtifactState: (lineageId) =>
         this.execute(this.artifactRepository.readState(sessionId, lineageId)),
@@ -425,6 +450,75 @@ export class ProjectSessionIntegrationHost {
     }
   }
 
+  private async buildChosenModelWidget(
+    input: ChosenModelWidgetRequest,
+  ): Promise<ChosenModelWidget> {
+    const { language, brief, data, fallback, initialState, revision, signal, onProgress } = input;
+    await this.requireWidgetCapture();
+    signal.throwIfAborted();
+    const candidate: WidgetCandidate = {
+      files: revision ? widgetFilesFromSource(revision.source, language) : {},
+      state: initialState ?? null,
+    };
+    const turns = await openWidgetBuilderTurns({
+      open: input.open,
+      target: { kind: "widget", language },
+      candidate,
+      signal,
+      ...(onProgress ? { onProgress } : null),
+    });
+    const { source, preview, browser, state } = await this.execute(
+      this.reviewWidget({ ...input, brief }, candidate, {
+        requireModel: async () => undefined,
+        generate: () =>
+          revision
+            ? turns.revise({
+                brief,
+                fallback,
+                initialState: initialState ?? null,
+                revisionInstructions: revision.instructions,
+              })
+            : turns.build({ brief, data, fallback, initialState: initialState ?? null }),
+        repair: turns.repair,
+        review: turns.review,
+      }),
+      signal,
+    );
+    return { source, preview, browser, ...(state === undefined ? null : { state }) };
+  }
+
+  private async buildChosenModelHtml(input: ChosenModelHtmlRequest): Promise<ChosenModelHtml> {
+    const { title, brief, data, height, signal, onProgress } = input;
+    await this.requireWidgetCapture();
+    signal.throwIfAborted();
+    const candidate: WidgetCandidate = { files: {}, state: null };
+    const turns = await openWidgetBuilderTurns({
+      open: input.open,
+      target: { kind: "static-html", height },
+      candidate,
+      signal,
+      ...(onProgress ? { onProgress } : null),
+    });
+    const { source, preview } = await this.execute(
+      this.reviewWidget({ ...input, fallback: title }, candidate, {
+        requireModel: async () => undefined,
+        generate: () => turns.build({ title, brief, data }),
+        repair: turns.repair,
+        review: turns.review,
+        compile: async () => {
+          const html = candidate.files["widget/widget.html"];
+          if (!html) throw new Error("Write the HTML to widget/widget.html");
+          return { source: html, compiled: staticHtmlPreview(html) };
+        },
+        // Static HTML is stored as it is, so there is no compiled output to keep.
+        retain: async () => ({ digest: "0".repeat(64) }),
+        viewport: { width: 720, height: Math.max(240, height) },
+      }),
+      signal,
+    );
+    return { html: source, preview };
+  }
+
   private generateInlineWidget(input: InlineWidgetGenerationRequest) {
     const context = JSON.stringify({
       brief: input.brief,
@@ -433,7 +527,7 @@ export class ProjectSessionIntegrationHost {
       fallback: input.fallback,
     });
     const candidate: WidgetCandidate = { files: {}, state: input.initialState ?? null };
-    return this.reviewWidget(input, context, candidate, () =>
+    return this.reviewPiWidget(input, context, candidate, () =>
       this.runWidgetGeneration({
         cwd: this.workspacePath,
         agentDir: this.agentDir,
@@ -478,7 +572,7 @@ export class ProjectSessionIntegrationHost {
       files: widgetFilesFromSource(input.source, input.language),
       state: input.initialState ?? null,
     };
-    return this.reviewWidget(generationInput, context, candidate, () =>
+    return this.reviewPiWidget(generationInput, context, candidate, () =>
       this.runWidgetRepair({
         cwd: this.workspacePath,
         agentDir: this.agentDir,
@@ -498,29 +592,68 @@ export class ProjectSessionIntegrationHost {
     );
   }
 
-  private reviewWidget(
+  /** Pi's own builder, which continues the calling session's conversation. */
+  private reviewPiWidget(
     input: WidgetReviewInput,
     context: string,
     candidate: WidgetCandidate,
     generate: () => ReturnType<typeof runInlineWidgetGeneration>,
   ) {
-    let generationSessionId: string | undefined;
-    const language = input.language ?? "react";
-    const branch = () => {
-      if (!generationSessionId) throw new Error("Widget generation has not started");
-      return {
-        cwd: this.workspacePath,
-        agentDir: this.agentDir,
-        sessionDir: this.widgetSessionDir,
-        sessionRoots: this.widgetSessionRoots,
-        conversation: { type: "continue" as const, sessionId: generationSessionId },
-        candidate,
-        allowState: true,
-        model: input.model,
-        signal: input.signal,
-        onProgress: input.onProgress,
-      };
+    let sessionId: string | undefined;
+    const started = () => {
+      if (!sessionId) throw new Error("Widget generation has not started");
+      return sessionId;
     };
+    const branch = () => ({
+      cwd: this.workspacePath,
+      agentDir: this.agentDir,
+      sessionDir: this.widgetSessionDir,
+      sessionRoots: this.widgetSessionRoots,
+      conversation: { type: "continue" as const, sessionId: started() },
+      candidate,
+      allowState: true,
+      model: input.model,
+      signal: input.signal,
+      onProgress: input.onProgress,
+    });
+    return this.reviewWidget(input, candidate, {
+      requireModel: async () => {
+        await this.requireVisionModel(input.model);
+        if (!input.model) throw new Error(noVisionModel);
+      },
+      generate: async () => {
+        const generated = await generate();
+        sessionId = generated.sessionId;
+        return generated;
+      },
+      repair: (diagnostic) =>
+        this.runWidgetRepair({
+          ...branch(),
+          language: input.language ?? "react",
+          capability: "artifact",
+          context,
+          diagnostic,
+        }),
+      review: async (diagnostic, pngBase64) => {
+        const { model } = input;
+        if (!model) throw new Error(noVisionModel);
+        const reviewed = await this.runWidgetVisualReview({
+          ...branch(),
+          context: `${context}\n\nCurrent staged artifact state (authoritative for this preview):\n${JSON.stringify(candidate.state)}`,
+          diagnostic,
+          pngBase64,
+          model,
+        });
+        return {
+          accepted: !reviewed.changed && reviewed.response.trim() === "ACCEPT_CURRENT",
+          changed: reviewed.changed,
+        };
+      },
+    }).pipe(Effect.map((accepted) => ({ ...accepted, generationSessionId: started() })));
+  }
+
+  private reviewWidget(input: WidgetReviewInput, candidate: WidgetCandidate, turns: WidgetTurns) {
+    const language = input.language ?? "react";
     const progress = (phase: "compiling" | "rendering") =>
       input.onProgress?.({
         phase,
@@ -529,21 +662,21 @@ export class ProjectSessionIntegrationHost {
       });
     const fromPromise = <A>(evaluate: (signal: AbortSignal) => Promise<A>) =>
       Effect.tryPromise({ try: evaluate, catch: (cause) => cause });
+    const compile =
+      turns.compile ??
+      (async () => {
+        const source = assembleWidgetSource(candidate.files, language);
+        return { source, compiled: await this.compileWidget(language, source, "artifact") };
+      });
+    const retain = turns.retain ?? ((compiled) => this.retainWidgetBrowser(compiled));
     const originalState = JSON.stringify(candidate.state);
     return this.runReviewedWidget(input, {
-      requireVisionModel: (model) => fromPromise(() => this.requireVisionModel(model)),
-      generate: () =>
-        fromPromise(async () => {
-          const generated = await generate();
-          generationSessionId = generated.sessionId;
-          return generated;
-        }),
+      requireVisionModel: () => fromPromise(turns.requireModel),
+      generate: () => fromPromise(turns.generate),
       compile: () =>
-        fromPromise(async () => {
+        fromPromise(() => {
           progress("compiling");
-          const source = assembleWidgetSource(candidate.files, language);
-          const compiled = await this.compileWidget(language, source, "artifact");
-          return { source, compiled };
+          return compile();
         }).pipe(
           Effect.map(({ source, compiled }) => {
             const widget = publishInlineWidget(compiled);
@@ -551,20 +684,11 @@ export class ProjectSessionIntegrationHost {
               source,
               widget,
               release: Effect.sync(() => revokeInlineWidget(widget.token)),
-              retain: () => fromPromise(() => this.retainWidgetBrowser(compiled)),
+              retain: () => fromPromise(() => retain(compiled)),
             };
           }),
         ),
-      repair: (diagnostic) =>
-        fromPromise(() =>
-          this.runWidgetRepair({
-            ...branch(),
-            language,
-            capability: "artifact",
-            context,
-            diagnostic,
-          }),
-        ),
+      repair: (diagnostic) => fromPromise(() => turns.repair(diagnostic)),
       capture: (widget) =>
         fromPromise((signal) => {
           progress("rendering");
@@ -575,29 +699,10 @@ export class ProjectSessionIntegrationHost {
             input.initialState === undefined && candidate.state === null
               ? undefined
               : candidate.state,
+            turns.viewport,
           );
         }),
-      review: (diagnostic, pngBase64) => {
-        const model = input.model;
-        if (!model)
-          return Effect.fail(
-            new Error("Rendered widget review requires a configured vision-capable model"),
-          );
-        return fromPromise(() =>
-          this.runWidgetVisualReview({
-            ...branch(),
-            context: `${context}\n\nCurrent staged artifact state (authoritative for this preview):\n${JSON.stringify(candidate.state)}`,
-            diagnostic,
-            pngBase64,
-            model,
-          }),
-        ).pipe(
-          Effect.map((reviewed) => ({
-            accepted: !reviewed.changed && reviewed.response.trim() === "ACCEPT_CURRENT",
-            changed: reviewed.changed,
-          })),
-        );
-      },
+      review: (diagnostic, pngBase64) => fromPromise(() => turns.review(diagnostic, pngBase64)),
     }).pipe(
       Effect.map((accepted) => ({
         ...accepted,

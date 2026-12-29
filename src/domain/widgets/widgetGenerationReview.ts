@@ -21,7 +21,6 @@ export interface InlineWidgetGenerationRequest {
 export interface InlineWidgetGenerationResult {
   readonly language: InlineWidgetLanguage;
   readonly source: string;
-  readonly generationSessionId: string;
   readonly preview: WidgetPreview;
   readonly browser: WidgetBrowserOutput;
   readonly state?: JsonValue;
@@ -37,11 +36,10 @@ export class WidgetGenerationReviewError extends Schema.TaggedError<WidgetGenera
 ) {}
 
 export interface WidgetGenerationReviewDependencies {
-  readonly requireVisionModel: (
-    model: { readonly provider: string; readonly id: string } | undefined,
-  ) => Effect.Effect<void, unknown>;
-  /** Runs the first side-chat turn, which writes the widget files. */
-  readonly generate: () => Effect.Effect<{ readonly sessionId: string }, unknown>;
+  /** Rejects when nobody who can see the screenshot would review it. */
+  readonly requireVisionModel: () => Effect.Effect<void, unknown>;
+  /** Runs the first builder turn, which writes the widget files. */
+  readonly generate: () => Effect.Effect<unknown, unknown>;
   /** Assembles the current widget files into source and compiles it. */
   readonly compile: () => Effect.Effect<
     {
@@ -53,7 +51,7 @@ export interface WidgetGenerationReviewDependencies {
     },
     unknown
   >;
-  /** Sends a diagnostic to the side chat, which fixes the widget files. */
+  /** Sends a diagnostic to the builder, which fixes the widget files. */
   readonly repair: (diagnostic: string) => Effect.Effect<unknown, unknown>;
   readonly capture: (widget: { readonly token: string; readonly url: string }) => Effect.Effect<
     {
@@ -62,7 +60,7 @@ export interface WidgetGenerationReviewDependencies {
     },
     unknown
   >;
-  /** Shows the side chat its rendered screenshot; it accepts or changes the files. */
+  /** Shows the builder its rendered screenshot; it accepts or changes the files. */
   readonly review: (
     diagnostic: string,
     pngBase64: string,
@@ -85,14 +83,8 @@ export const generateReviewedWidget = Effect.fn("WidgetGenerationReview.generate
   input: InlineWidgetGenerationRequest,
   dependencies: WidgetGenerationReviewDependencies,
 ) {
-  yield* dependencies.requireVisionModel(input.model).pipe(mapFailure("preflight", "model"));
-  if (!input.model)
-    return yield* fail(
-      "preflight",
-      "model",
-      "Rendered widget review requires a configured vision-capable model",
-    );
-  const generated = yield* dependencies.generate().pipe(mapFailure("generate", "infrastructure"));
+  yield* dependencies.requireVisionModel().pipe(mapFailure("preflight", "model"));
+  yield* dependencies.generate().pipe(mapFailure("generate", "infrastructure"));
   const language = input.language ?? "react";
   let replacements = 0;
   let diagnostic = "Compilation succeeded.";
@@ -159,7 +151,6 @@ export const generateReviewedWidget = Effect.fn("WidgetGenerationReview.generate
       return {
         language,
         source: candidate.source,
-        generationSessionId: generated.sessionId,
         preview: { mimeType: "image/png" as const, data: outcome.success.pngBase64 },
         browser: outcome.success.browser,
       };

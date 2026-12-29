@@ -43,6 +43,7 @@ import {
   refuseCommand,
   slashCommands,
   within,
+  withoutOwnTools,
   type ClaudeCode,
   type InUse,
 } from "./claude";
@@ -720,7 +721,7 @@ export class ClaudeSession implements IntegrationSession {
     instructions: string,
     transcript: string | undefined,
   ): Promise<Parameters<ClaudeCode["start"]>[1]> {
-    const { workingDirectory, host, minimalContext } = this.#request;
+    const { workingDirectory, host, minimalContext, onlyHostTools } = this.#request;
     const { thinking } = await userChoices(this.#claude.env);
     const tools = {
       tools: () => host.tools ?? [],
@@ -750,6 +751,7 @@ export class ClaudeSession implements IntegrationSession {
       tools: minimalContext
         ? claudeTools.filter((name) => !notInMinimalContext.has(name))
         : claudeTools,
+      ...(onlyHostTools ? await withoutOwnTools() : null),
       hooks: {
         ...(this.#request.readOnly || this.#request.refusal ? refusals(this.#request) : null),
         ...(this.#request.continueElsewhere || this.#request.afterTool

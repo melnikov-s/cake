@@ -60,6 +60,11 @@ export interface IntegrationCapabilities {
   readonly fork?: boolean;
   /** Obeys `OpenSessionRequest.readOnly`. Otherwise Cake never forks for read-only work. */
   readonly readOnly?: boolean;
+  /**
+   * Obeys `OpenSessionRequest.onlyHostTools`. Otherwise Cake never gives the agent work that must
+   * stay away from the user's files, such as building a widget for another chat.
+   */
+  readonly onlyHostTools?: boolean;
   readonly attachments?: boolean;
   readonly configure?: boolean;
   readonly receipts?: boolean;
@@ -282,6 +287,13 @@ export interface OpenSessionRequest extends SessionBinding {
    * editing tools. Load tools that few tasks need only on demand. Keep every safeguard.
    */
   readonly minimalContext?: boolean;
+  /**
+   * `host.tools` is everything the agent may use, and `host.resources()` all it may be told. Offer
+   * no tool of your own, no MCP server, skill, hook, plugin or instruction file, and no web access.
+   * A refusal when a tool runs is not enough. If you can't be sure, reject `open` or the first turn
+   * and say why. Present only if you declare `onlyHostTools`.
+   */
+  readonly onlyHostTools?: boolean;
   /**
    * Ask before each tool call that could change something, including shell commands. If it answers
    * with a reason, refuse the call with that text. Cake refuses its own `cake` tool by itself.

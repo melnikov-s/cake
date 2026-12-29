@@ -317,34 +317,36 @@ export async function createCakeSessionRuntimeCapabilities(input: {
             noThemes: options.auxiliary && !options.projectInvestigation,
             noContextFiles: isolated,
             extensionFactories: [
-              ...(options.projectInvestigation && !options.fork
-                ? [
-                    ...requestExtensions,
-                    createCakeSystemPromptExtension(undefined, options.personalInstructions),
-                    gateway,
-                  ]
-                : [
-                    ...requestExtensions,
-                    createCakeSystemPromptExtension(
-                      options.sessionRelationshipPrompt,
-                      options.personalInstructions,
-                      options.handoffDialogue,
-                    ),
-                    ...(options.sessionReferences ? [sessionReferenceExtension] : []),
-                    gateway,
-                    createCakeArtifactExtension({ persistArtifact, compileArtifactBrowser }),
-                    ...(options.messageBoardControl
-                      ? [createMessageBoardExtension(options.messageBoardControl)]
-                      : []),
-                    ...(options.reviewContextPath
-                      ? [
-                          reviewContextExtension(
-                            options.reviewContextPath,
-                            () => runtimeIdentity.sessionId,
-                          ),
-                        ]
-                      : []),
-                  ]),
+              ...(options.privateTools
+                ? requestExtensions
+                : options.projectInvestigation && !options.fork
+                  ? [
+                      ...requestExtensions,
+                      createCakeSystemPromptExtension(undefined, options.personalInstructions),
+                      gateway,
+                    ]
+                  : [
+                      ...requestExtensions,
+                      createCakeSystemPromptExtension(
+                        options.sessionRelationshipPrompt,
+                        options.personalInstructions,
+                        options.handoffDialogue,
+                      ),
+                      ...(options.sessionReferences ? [sessionReferenceExtension] : []),
+                      gateway,
+                      createCakeArtifactExtension({ persistArtifact, compileArtifactBrowser }),
+                      ...(options.messageBoardControl
+                        ? [createMessageBoardExtension(options.messageBoardControl)]
+                        : []),
+                      ...(options.reviewContextPath
+                        ? [
+                            reviewContextExtension(
+                              options.reviewContextPath,
+                              () => runtimeIdentity.sessionId,
+                            ),
+                          ]
+                        : []),
+                    ]),
               ...(savedInstructions === undefined
                 ? []
                 : [fixedSystemPromptExtension(savedInstructions)]),

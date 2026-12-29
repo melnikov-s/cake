@@ -597,6 +597,10 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   const rawEmit = (event: IntegrationEvent) => dispatch(event);
   const session = yield* Effect.acquireRelease(
     run("open", async () => {
+      if (runtime.privateTools && !integration.capabilities?.onlyHostTools)
+        throw new Error(
+          `${integration.name} can’t limit its agent to the tools that Cake gives it.`,
+        );
       const opened = await integration.open({
         ...binding,
         workingDirectory: runtime.cwd,
@@ -613,6 +617,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         ...(runtime.readOnly && runtime.isolatedSystemPrompt !== undefined
           ? { minimalContext: true }
           : null),
+        ...(runtime.privateTools ? { onlyHostTools: true } : null),
         ...(runtime.chatSource
           ? {
               refusal: runtime.chatSource.refusal,

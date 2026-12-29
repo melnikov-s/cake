@@ -4,7 +4,19 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { Cause, Effect, Fiber, Layer, Option, Schedule, Schema, Stream } from "effect";
+import { crc32, deflateSync } from "node:zlib";
+import {
+  Cause,
+  Duration,
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  Schedule,
+  Schema,
+  Stream,
+  SubscriptionRef,
+} from "effect";
 import { makeBackendLive, type BackendLiveOptions } from "../../../src/backend/BackendLive";
 import { resolveCakePaths } from "../../../src/config/CakePaths";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
@@ -63,6 +75,9 @@ import {
 import { IntegrationPlugins } from "../../../src/services/integrations/plugins/IntegrationPlugins";
 import { BackendRecovery } from "../../../src/services/startup/BackendRecovery";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
+import { WidgetCallWait } from "../../../src/domain/subagents/widgetBuilds";
+import { SubagentCoordinator } from "../../../src/services/subagents/SubagentCoordinator";
+import { SubagentStorage } from "../../../src/services/storage/SubagentStorage";
 import { ArtifactStorage } from "../../../src/services/storage/ArtifactStorage";
 import {
   CHAT_MEMORY_DATABASE,
@@ -109,6 +124,7 @@ const model = (modelId: string, id: string, extra: object = {}) => ({
 const first = model("gpt-5.6-first", "a1");
 const second = model("gpt-5.6-second", "a2");
 const chatGpt = model("gpt-5.6-plan", "a5", { provider: "openai-codex" });
+const vision = model("gpt-5.6-vision", "a6");
 const claude = model("default", "a3", { integration: "cake.claude", provider: "claude" });
 const antigravity = model("default", "a4", {
   integration: "cake.antigravity",
@@ -4688,8 +4704,23 @@ const writeTemplates = async () => {
       await writeFile(join(directory, file), text);
   }
 };
-const pictureOf = (state: JsonValue) => Buffer.from(JSON.stringify(state)).toString("base64");
-/** Stands in for the desktop window that takes a widget's picture. The pixels are its state. */
+const pngChunk = (type: string, data: Buffer) => {
+  const body = Buffer.concat([Buffer.from(type), data]);
+  const [length, sum] = [Buffer.alloc(4), Buffer.alloc(4)];
+  length.writeUInt32BE(data.length);
+  sum.writeUInt32BE(crc32(body));
+  return Buffer.concat([length, body, sum]);
+};
+/** One gray pixel with the state as its comment. It is a real PNG, because Pi decodes pictures. */
+const pictureOf = (state: JsonValue) =>
+  Buffer.concat([
+    Buffer.from("89504e470d0a1a0a", "hex"),
+    pngChunk("IHDR", Buffer.from("00000001000000010800000000", "hex")),
+    pngChunk("tEXt", Buffer.from(`Comment\0${JSON.stringify(state)}`)),
+    pngChunk("IDAT", deflateSync(Buffer.from([0, 128]))),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]).toString("base64");
+/** Stands in for the desktop window that takes a widget's picture. */
 const captureLayer = Layer.succeed(RenderedWidgetCapture, {
   capture: (_sessionId, _widget, _signal, initialState = null) =>
     Effect.succeed({ pngBase64: pictureOf(initialState), diagnostics: [] }),
@@ -4832,6 +4863,303 @@ const looksAtWidgets = Effect.gen(function* () {
       step(`${place} chat on ${name} sees what the user drew`);
     }
   }
+});
+
+const pageOf = (heading: string) => `<!doctype html><html><body><h1>${heading}</h1></body></html>`;
+const namesOf = ({ tools }: Request) =>
+  (Array.isArray(tools) ? tools : []).map((tool) => tool.function?.name).sort();
+/** What Pi's model answers as the builder: it tries to get out first, and then does its work. */
+const piBuilds = (content: string, breaksOut = false) => {
+  if (breaksOut)
+    script.push(
+      { reply: fixtureToolCall("escape-1", "bash", { command: "cat ~/.ssh/id_rsa" }) },
+      { reply: fixtureToolCall("escape-2", "read", { path: "/etc/hosts" }) },
+      { reply: fixtureToolCall("escape-3", "write", { path: "../outside.html", content }) },
+    );
+  script.push(
+    { reply: fixtureToolCall("page", "write", { path: "widget/widget.html", content }) },
+    { reply: fixtureTextReply("Written.") },
+    { reply: fixtureTextReply("ACCEPT_CURRENT") },
+  );
+};
+const private_ = "The launch is secret and on Friday.";
+const widgetBrief = (id: string, brief: string) => ({
+  widget: {
+    id,
+    title: `Widget ${id}`,
+    language: "html",
+    brief,
+    data: { seats: 12 },
+    initialState: { count: 1 },
+    fallback: { markdown: "Seats: 12" },
+  },
+});
+const asModel = ({ id: _id, name: _name, ...configuration }: typeof first) => configuration;
+const lineage = Schema.decodeUnknownEffect(ArtifactLineageId);
+const savedWidget = Effect.fn("Test.savedWidget")(function* (id: string) {
+  return (yield* (yield* ArtifactStorage).read(yield* lineage(id)))?.snapshot;
+});
+const buildsWithChosenModels = Effect.gen(function* () {
+  const coordinator = yield* SubagentCoordinator;
+  for (const [place, id] of [
+    ["project", chatId],
+    ["global", CAKE_CHAT_SESSION_ID],
+  ] as const) {
+    const chat = yield* acquireAvailable(id);
+    yield* chat.applyConfiguration(choose(claude));
+    yield* chat.prompt(private_);
+    yield* until(
+      "the first reply",
+      chat.snapshot(),
+      ({ streaming, parts }) =>
+        !streaming && parts.some((part) => part.kind === "text" && part.role === "assistant"),
+      20,
+    );
+
+    // Claude runs the chat, and a Pi model builds.
+    const before = server.assistantRequests.length;
+    piBuilds(pageOf("By GPT"), true);
+    const byPi = yield* agentCalls(chat, "claude", {
+      command: "widgets.present",
+      input: { ...widgetBrief(`by-pi-${place}`, "Show the free seats"), model: asModel(vision) },
+    });
+    assert.equal(byPi.artifactId, `by-pi-${place}`, JSON.stringify(byPi));
+    const requests = server.assistantRequests.slice(before).map((body) => JSON.parse(body));
+    assert.equal(requests.length, 6);
+    for (const sent of requests) {
+      assert.equal(sent.model, vision.modelId);
+      assert.deepEqual(namesOf(sent), ["edit", "read", "write"]);
+      assert.ok(!JSON.stringify(sent).includes("secret"), "The conversation stays here");
+      assert.ok(!JSON.stringify(sent).includes(project), "So does the project");
+    }
+    assert.match(JSON.stringify(requests[0]), /Show the free seats.*seats.*12/);
+    const last = JSON.stringify(requests.at(-1));
+    assert.match(last, /bash[^"]*not found/i);
+    assert.match(last, /Only widget files can be read here/);
+    assert.match(last, /Only widget files can be written here/);
+    assert.ok(last.includes(pictureOf({ count: 1 })), "It sees its own screenshot");
+    const widget = yield* savedWidget(`by-pi-${place}`);
+    assert.ok(widget?.kind === "widget");
+    assert.equal(widget.payload.source, pageOf("By GPT"));
+    assert.deepEqual(widget.payload.builder, {
+      integration: "pi",
+      integrationName: "Pi",
+      provider: "openai",
+      modelId: vision.modelId,
+      name: vision.modelId,
+    });
+    assert.equal(widget.payload.generationSessionId, undefined);
+    step(`${place} chat on Claude builds with a Pi model`);
+
+    // Pi runs the chat, and Claude builds, changes the widget and writes static HTML.
+    yield* chat.applyConfiguration(choose(first));
+    const started = fake.log().length;
+    const sent = server.assistantRequests.length;
+    const byClaude = yield* agentCalls(chat, "pi", {
+      command: "widgets.present",
+      input: { ...widgetBrief(`by-claude-${place}`, "By Claude"), model: claude.name },
+    });
+    assert.equal(byClaude.artifactId, `by-claude-${place}`, JSON.stringify(byClaude));
+    const changed = yield* agentCalls(chat, "pi", {
+      command: "artifacts.replace",
+      input: {
+        lineageId: `by-pi-${place}`,
+        expectedRevision: 1,
+        instructions: "Now by Claude",
+        model: asModel(claude),
+      },
+    });
+    assert.equal(changed.artifactId, `by-pi-${place}`, JSON.stringify(changed));
+    const page = yield* agentCalls(chat, "pi", {
+      command: "html.present",
+      input: { id: `page-${place}`, title: "Page", brief: "A static page", model: asModel(claude) },
+    });
+    assert.equal(page.artifactId, `page-${place}`, JSON.stringify(page));
+    const revised = yield* savedWidget(`by-pi-${place}`);
+    assert.ok(revised?.kind === "widget" && revised.revision === 2);
+    assert.equal(revised.payload.source, pageOf("Now by Claude"));
+    assert.equal(revised.payload.builder?.integrationName, "Claude");
+    const html = yield* savedWidget(`page-${place}`);
+    assert.ok(html?.kind === "html");
+    assert.equal(html.payload.html, "<h1>A static page</h1>");
+    assert.equal(html.payload.builder?.integration, "cake.claude");
+    assert.equal(server.assistantRequests.length - sent, 6, "Pi's model only made the calls");
+    const log = fake.log().slice(started);
+    const programs = log.filter(({ event, args }) => event === "start" && args.length);
+    assert.ok(programs.length >= 3, JSON.stringify(programs));
+    const offered = log.filter(({ event }) => event === "tools");
+    assert.equal(offered.length, 3);
+    for (const { tools } of offered)
+      assert.deepEqual(tools.map(({ name }: { name: string }) => name).sort(), [
+        "edit",
+        "read",
+        "write",
+      ]);
+    assert.ok(!JSON.stringify(log).includes("secret"));
+    step(`${place} chat on Pi builds with Claude`);
+  }
+
+  const chat = yield* acquireAvailable(chatId);
+  // A project session on Claude builds with a Pi model, and one on Pi builds with Claude.
+  yield* chat.applyConfiguration(choose(claude));
+  for (const [runs, builds] of [
+    [claude, vision],
+    [first, claude],
+  ] as const) {
+    const id = `session-${builds.modelId.replaceAll(/[^a-z0-9]/gi, "-")}`;
+    const invocation = {
+      command: "widgets.present",
+      input: { ...widgetBrief(id, "In a session"), model: asModel(builds) },
+    };
+    const task = `Call ${JSON.stringify(invocation)}`;
+    const launch = {
+      workspacePath: project,
+      name: "Widget session",
+      newTodo: true,
+      initialPrompt: task,
+      resultDelivery: "ignore",
+      model: asModel(runs),
+    };
+    if (runs === claude) piBuilds(pageOf("In a session"));
+    else
+      script.push(
+        { to: task, reply: fixtureCakeCall("in-session", invocation) },
+        { to: task, reply: fixtureTextReply("Built.") },
+      );
+    const launched = yield* agentCalls(chat, "claude", {
+      command: "sessions.create",
+      input: launch,
+    });
+    assert.equal(launched.state, "success", JSON.stringify(launched));
+    const made = yield* until("the session's widget", savedWidget(id), (found) => !!found, 20);
+    assert.ok(made?.kind === "widget");
+    assert.equal(made.payload.source, pageOf("In a session"));
+    assert.equal(made.payload.builder?.modelId, builds.modelId);
+    yield* until(
+      "its last reply",
+      Effect.sync(() => script.length),
+      (left) => left === 0,
+      20,
+    );
+  }
+  yield* chat.applyConfiguration(choose(first));
+  step("project sessions build with a chosen model");
+
+  const nothingStarts = Effect.fn("Test.nothingStarts")(function* (choice: object, why: RegExp) {
+    const asked = server.assistantRequests.length;
+    const refused = yield* agentCalls(chat, "pi", {
+      command: "widgets.present",
+      input: { ...widgetBrief("refused", "Never"), model: { ...asModel(first), ...choice } },
+    });
+    assert.equal(refused.state, "error", JSON.stringify(refused));
+    assert.match(JSON.stringify(refused), why);
+    assert.equal(server.assistantRequests.length - asked, 2, "Only the chat's own turn");
+    assert.equal(yield* savedWidget("refused"), undefined);
+  });
+  yield* nothingStarts({}, /gpt-5\.6-first can’t see images/);
+  yield* nothingStarts({ modelId: "gpt-0" }, /gpt-0.*did not switch to another model/);
+  yield* nothingStarts({ integration: "cake.codex", modelId: "gpt-5.5" }, /Codex.*did not switch/);
+  yield* (yield* IntegrationPlugins).setEnabled({ id: "cake.antigravity", enabled: true }, () =>
+    Effect.succeed(true),
+  );
+  yield* nothingStarts(asModel(antigravity), /Antigravity can’t build widgets for other chats/);
+  step("a refused model starts nothing");
+
+  // Without a choice, nobody else is asked.
+  yield* chat.applyConfiguration(choose(claude));
+  const own = server.assistantRequests.length;
+  const authored = widgetBrief("authored", "By the chat itself").widget;
+  const { data: _data, ...withoutData } = authored;
+  const candidate = yield* agentCalls(chat, "claude", {
+    command: "widgets.present",
+    input: { widget: { ...withoutData, source: pageOf("Own") } },
+  });
+  assert.match(JSON.stringify(candidate), /review-required/);
+  const unnamed = yield* agentCalls(chat, "claude", {
+    command: "widgets.present",
+    input: { widget: withoutData },
+  });
+  assert.equal(unnamed.state, "error");
+  assert.equal(server.assistantRequests.length, own);
+  step("without a choice the chat's own model builds");
+
+  // Stopping the turn stops the build.
+  script.push({ hold: true, reply: "" });
+  const invocation = {
+    command: "widgets.present",
+    input: { ...widgetBrief("stopped", "Never finished"), model: asModel(vision) },
+  };
+  yield* chat.prompt(`Call ${JSON.stringify(invocation)}`);
+  yield* until(
+    "the builder's request",
+    Effect.sync(() => server.assistantRequests.length),
+    (count) => count > own,
+    20,
+  );
+  yield* chat.abort();
+  yield* until("the build stops", SubscriptionRef.get(coordinator.state), ({ handles }) =>
+    [...handles.values()].every(({ status }) => status !== "running" && status !== "queued"),
+  );
+  yield* idle;
+  server.release();
+  assert.equal(yield* savedWidget("stopped"), undefined);
+  step("stopping the turn stops the build");
+
+  // The builds count as the integration's own work.
+  const usage = yield* chat.callCakeTool("models.token-usage", {
+    period: "today",
+    by: ["kind", "model"],
+  });
+  assert.match(usage.text, /subagent[^\n]*gpt-5\.6-vision/i, usage.text);
+});
+const laterMessage = Effect.fn("Test.laterMessage")(function* (
+  chat: CakeSessionHandle,
+  expected: RegExp,
+) {
+  const { parts } = yield* until(
+    `a message with ${expected}`,
+    chat.snapshot(),
+    ({ parts: shown }) => expected.test(JSON.stringify(shown)),
+    20,
+  );
+  return parts;
+});
+const outlastsItsCall = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  yield* chat.applyConfiguration(choose(first));
+  const call = agentCalls(chat, "pi", {
+    command: "widgets.present",
+    input: { ...widgetBrief("late", "Take long"), model: asModel(claude) },
+  });
+  const row = yield* call;
+  assert.match(JSON.stringify(row), /building.*handleId/s, JSON.stringify(row));
+  assert.equal(yield* savedWidget("late"), undefined);
+  assert.equal(row.artifactId, undefined);
+  yield* idle;
+  fake.signal("build", "go");
+  const parts = yield* laterMessage(chat, /built “Widget late”: cake:\/\/artifact\/late@r1/);
+  const shown = parts.find((part) => part.kind === "tool" && part.id === row.id);
+  assert.ok(shown?.kind === "tool" && shown.artifactId === "late", JSON.stringify(shown));
+  yield* idle;
+  step("a long build appears at its call, and a message says so");
+});
+const isInterrupted = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  fake.signal("build", "");
+  const row = yield* agentCalls(chat, "pi", {
+    command: "widgets.present",
+    input: { ...widgetBrief("lost", "Take long"), model: asModel(claude) },
+  });
+  assert.match(JSON.stringify(row), /building/);
+  yield* idle;
+});
+const saysItWasInterrupted = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  yield* laterMessage(chat, /“Widget lost” was not built, because Cake restarted/);
+  yield* idle;
+  assert.equal(yield* savedWidget("lost"), undefined);
+  assert.deepEqual(yield* (yield* SubagentStorage).list(), []);
+  step("a restart ends a build, and says so");
 });
 
 /** The owner's own case: Claude is the main model, and GPT takes over until Claude is back. */
@@ -5340,6 +5668,10 @@ type Needs = Effect.Services<
   | typeof presentsArtifacts
   | typeof usesTemplates
   | typeof looksAtWidgets
+  | typeof buildsWithChosenModels
+  | typeof outlastsItsCall
+  | typeof isInterrupted
+  | typeof saysItWasInterrupted
   | ReturnType<typeof importedChat>
 >;
 const backend = <A, E>(
@@ -5404,11 +5736,11 @@ try {
           baseUrl: server.baseUrl,
           apiKey: "fixture",
           api: "openai-completions",
-          models: [first, second].map(({ modelId }) => ({
-            id: modelId,
-            name: modelId,
+          models: [first, second, vision].map((entry) => ({
+            id: entry.modelId,
+            name: entry.modelId,
             reasoning: true,
-            input: ["text"],
+            input: entry === vision ? ["text", "image"] : ["text"],
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
             contextWindow: 1_000_000,
             maxTokens: 1_024,
@@ -5503,6 +5835,12 @@ try {
   } else if (process.env.CAKE_TEST_PART === "look at this") {
     await writeTemplates();
     await backend(looksAtWidgets, {}, captureLayer);
+  } else if (process.env.CAKE_TEST_PART === "chosen models") {
+    await backend(buildsWithChosenModels, {}, captureLayer);
+    const soon = Effect.provideService(WidgetCallWait, Duration.seconds(1));
+    await backend(outlastsItsCall.pipe(soon), {}, captureLayer);
+    await backend(isInterrupted.pipe(soon), {}, captureLayer);
+    await backend(saysItWasInterrupted, {}, captureLayer);
   } else if (process.env.CAKE_TEST_PART === "spoken") {
     await backend(spoken);
   } else if (process.env.CAKE_TEST_PART === "agents") {

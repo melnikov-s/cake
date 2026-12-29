@@ -57,6 +57,9 @@ export const SubagentRecord = Schema.Struct({
   /** A question to the parent chat's memory. It has no session, so `privateSessionId` names none,
    * and an answer that was not delivered is looked up again. */
   lookup: Schema.optionalKey(MemoryLookup),
+  /** A widget build by a model that the parent chose. It takes no messages and is never repeated.
+   * \`report\` is what it published, once it has. */
+  widgetBuild: Schema.optionalKey(Schema.Struct({ report: Schema.optionalKey(Schema.String) })),
 });
 export interface SubagentRecord extends Schema.Schema.Type<typeof SubagentRecord> {}
 
@@ -83,6 +86,8 @@ export const SubagentHistory = Schema.Struct({
   retainedReport: Schema.optionalKey(PendingReport),
   /** It answered from chat memory and had no session. */
   fromMemory: Schema.optionalKey(Schema.Literal(true)),
+  /** It built a widget, so its session holds no dialogue to remember. */
+  builtWidget: Schema.optionalKey(Schema.Literal(true)),
 });
 export interface SubagentHistory extends Schema.Schema.Type<typeof SubagentHistory> {}
 

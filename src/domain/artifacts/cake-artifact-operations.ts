@@ -12,7 +12,6 @@ import { readPrototypeSource } from "../../services/widgets/prototype-source";
 import { Schema } from "effect";
 import { WidgetCaptureViewport } from "../../contracts/widgets/widget-capture-viewport";
 import { inlineWidgetLanguageSchema } from "../../contracts/widgets/inline-widget-contract";
-import type { WidgetGenerationProgress } from "../../contracts/widgets/widget-generation";
 import { retainedWidgetPreviewEvidence } from "../../contracts/widgets/widget-view-evidence";
 import { jsonValueSchema } from "../../contracts/serialization/json-contract";
 import {
@@ -36,6 +35,13 @@ import {
   widgetSourceVariants,
 } from "../widgets/authoredWidgets";
 import { widgetConversationFromOperation } from "../widgets/widgetOperationContext";
+import { widgetProgressReporter } from "../widgets/widgetProgress";
+import {
+  ChosenModelHtmlResult,
+  chosenModelGuidance,
+  createChosenModelBuilds,
+} from "../widgets/chosenModelBuilds";
+import { CakeModelSelection } from "../../contracts/model-presets/cake-model-selection";
 import { ArtifactProjectionMetadata } from "../../contracts/artifacts/artifact-projection-data";
 import {
   cakeOperationImageResult,
@@ -70,13 +76,27 @@ const widgetFields = {
 };
 const widgetSchema = Schema.Struct({ ...widgetFields, data: Schema.optionalKey(Schema.Unknown) });
 
-const htmlPresentSchema = Schema.Struct({
+const htmlFields = {
   description: descriptionSchema,
   id: artifactIdSchema,
   title: titleSchema,
-  html: markdownSchema,
   height: Schema.optionalKey(htmlArtifactHeightSchema),
-});
+};
+const htmlPresentSchema = Schema.Struct({ ...htmlFields, html: markdownSchema });
+/** Another model writes it, so the caller sends what to say instead of the source. */
+const chosenModelField = {
+  model: CakeModelSelection.annotate({
+    description: "Another model builds it: a preset name, or a model as in sessions.create.",
+  }),
+};
+const briefFields = {
+  brief: widgetFields.brief,
+  data: Schema.optionalKey(jsonValueSchema),
+};
+const htmlBriefSchema = Schema.Struct({ ...htmlFields, ...briefFields, ...chosenModelField });
+const htmlPresentOrBuildSchema = Schema.Union([htmlPresentSchema, htmlBriefSchema]);
+const widgetBriefSchema = Schema.Struct({ ...widgetFields, ...briefFields });
+const chosenWidgetSchema = Schema.Struct({ widget: widgetBriefSchema, ...chosenModelField });
 
 const markdownCreateSchema = Schema.Struct({
   description: descriptionSchema,
@@ -148,13 +168,19 @@ const fileReplaceSchema = Schema.Struct({
   ...replacementFields,
   path: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4_096)),
 });
+const widgetInstructionsFields = {
+  ...replacementFields,
+  instructions: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(262_144)),
+};
+const chosenReplaceSchema = Schema.Struct({ ...widgetInstructionsFields, ...chosenModelField });
 const artifactReplaceSchema = Schema.Union([
   markdownReplaceSchema,
   fileReplaceSchema,
-  Schema.Struct({
-    ...replacementFields,
-    instructions: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(262_144)),
-  }),
+  Schema.Struct(widgetInstructionsFields),
+]);
+const artifactReplaceOrBuildSchema = Schema.Union([
+  ...artifactReplaceSchema.members,
+  chosenReplaceSchema,
 ]);
 /** Sessions whose own agent writes widgets send the revised source, never instructions. */
 const authoredReplaceSchema = Schema.Union([
@@ -162,9 +188,17 @@ const authoredReplaceSchema = Schema.Union([
   fileReplaceSchema,
   ...widgetSourceVariants({ ...replacementFields, state: Schema.optionalKey(jsonValueSchema) }),
 ]);
+const authoredReplaceOrBuildSchema = Schema.Union([
+  ...authoredReplaceSchema.members,
+  chosenReplaceSchema,
+]);
 const authoredPresentSchema = Schema.Union([
   Schema.Struct({ widget: Schema.Union(widgetSourceVariants(widgetFields)) }),
   Schema.Struct({ accept: Schema.String.check(Schema.isUUID()) }),
+]);
+const authoredPresentOrBuildSchema = Schema.Union([
+  ...authoredPresentSchema.members,
+  chosenWidgetSchema,
 ]);
 const artifactRestoreSchema = Schema.Struct({
   lineageId: artifactIdSchema,
@@ -225,17 +259,25 @@ function artifactPage(metadata: readonly ArtifactProjectionMetadata[], input: Ag
   };
 }
 
-/** Streams widget side-chat progress into the calling tool's live result. */
-function widgetProgressReporter(context: CakeOperationExecutionContext) {
-  return (progress: WidgetGenerationProgress) =>
-    context.onUpdate?.({
-      widgetGeneration: {
-        phase: progress.phase,
-        files: progress.files,
-        characters: progress.characters,
-      },
-    });
-}
+const noChosenModel = "Another model can’t build widgets in this session. Leave out model.";
+const exampleModel = {
+  integration: "cake.codex",
+  provider: "openai",
+  modelId: "gpt-5.5",
+  thinkingLevel: "off",
+} as const;
+const chosenWidgetExample = {
+  input: {
+    widget: {
+      id: "budget-explorer",
+      title: "Budget explorer",
+      brief: "Compare two monthly budgets with sliders. For a team lead.",
+      data: { currency: "EUR", budgets: [1200, 1500] },
+      fallback: { markdown: "Budgets: €1,200 and €1,500 a month." },
+    },
+    model: exampleModel,
+  },
+};
 
 function runtimeContext(context: CakeOperationExecutionContext) {
   const sessionId = context.runtime.sessionId;
@@ -359,6 +401,11 @@ export function createCakeArtifactOperations(
     };
   };
 
+  const builds = createChosenModelBuilds(options, {
+    persist,
+    ...(host ? { show: (record, origin) => show(record, origin) } : null),
+  });
+
   if (host?.on && options.hasLinkedArtifacts)
     host.on("before_agent_start", async (event) => {
       if (!(await options.hasLinkedArtifacts!())) return;
@@ -376,10 +423,13 @@ export function createCakeArtifactOperations(
         "For simple mockups, headers, layouts, and static visual explanations, author HTML/CSS directly here. No React, specialist or workspace file is needed.",
         "Self-contained HTML/CSS; supply colors/fonts, no host styles. Scripts/network/forms/parent access disabled. Use widgets.present for interaction/state and live theme.",
         "Use readable viewport/scrolling, not tiny screens. height: 120–1600px (default 240).",
+        ...(builds ? chosenModelGuidance.html : []),
         "Already shown inline; artifacts.present shows it again. Inspect every alternative's rendered pixels before visual claims. Static HTML has no retained preview; disclose missing checks as published, visually unverified.",
       ],
-      inputSchema: htmlPresentSchema,
-      outputSchema: presentedArtifactSchema,
+      inputSchema: builds ? htmlPresentOrBuildSchema : htmlPresentSchema,
+      outputSchema: builds
+        ? Schema.Union([presentedArtifactSchema, ChosenModelHtmlResult])
+        : presentedArtifactSchema,
       examples: [
         {
           input: {
@@ -389,13 +439,31 @@ export function createCakeArtifactOperations(
             html: "<style>header{padding:24px;margin:8px;border:1px solid #888}</style><header>Minimal Studio</header><header>Editorial</header><header>Modern Dark</header>",
           },
         },
+        ...(builds
+          ? [
+              {
+                input: {
+                  id: "launch-timeline",
+                  title: "Launch timeline",
+                  height: 320,
+                  brief: "A horizontal timeline of three milestones for the team.",
+                  data: [{ date: "2026-03-02", name: "Beta" }],
+                  model: exampleModel,
+                },
+              },
+            ]
+          : []),
       ],
       result:
         "Persisted exact-revision metadata; the static HTML renders inline in this conversation.",
       async execute(input, context) {
-        const draft = Schema.decodeUnknownSync(htmlPresentSchema)(input);
+        const draft = Schema.decodeUnknownSync(htmlPresentOrBuildSchema)(input);
         const sessionId = runtimeContext(context).sessionId;
         const origin = conversationRow(context);
+        if ("model" in draft) {
+          if (!builds) throw new Error(noChosenModel);
+          return builds.html({ ...draft, sessionId, origin }, context);
+        }
         if (context.signal.aborted) throw new Error("HTML presentation was cancelled");
         const record = await persist(
           {
@@ -690,8 +758,15 @@ export function createCakeArtifactOperations(
         authored
           ? "Markdown: complete replacement, or update for targeted edits. File: workspace-relative snapshot. Widget: the complete revised source, plus state only to change saved data. It returns a screenshot and a candidate to publish with widgets.present {accept}; see widgets.present.help. Language stays fixed."
           : "Markdown: complete replacement, or update for targeted edits. File: workspace-relative snapshot. Widget: revision instructions; rendered/reviewed before publication, returns PNG. Language stays fixed.",
+        ...(builds ? chosenModelGuidance.replace : []),
       ],
-      inputSchema: authored ? authoredReplaceSchema : artifactReplaceSchema,
+      inputSchema: builds
+        ? authored
+          ? authoredReplaceOrBuildSchema
+          : artifactReplaceOrBuildSchema
+        : authored
+          ? authoredReplaceSchema
+          : artifactReplaceSchema,
       examples: [
         {
           input: {
@@ -700,12 +775,24 @@ export function createCakeArtifactOperations(
             markdown: "# Revised design plan\n\nUpdated.",
           },
         },
+        ...(builds
+          ? [
+              {
+                input: {
+                  lineageId: "tap-counter",
+                  expectedRevision: 1,
+                  instructions: "Add a reset button. Keep the count.",
+                  model: exampleModel,
+                },
+              },
+            ]
+          : []),
       ],
       result: "Bounded newly published revision metadata and its read-only projection path.",
       async execute(input, context) {
-        // SAFETY: CakeOperationRegistry parsed input with one of these two schemas.
+        // SAFETY: CakeOperationRegistry parsed input with one of these schemas.
         const update = input as
-          | typeof artifactReplaceSchema.Type
+          | typeof artifactReplaceOrBuildSchema.Type
           | typeof authoredReplaceSchema.Type;
         const origin = conversationRow(context);
         const current = (await resolveArtifact(update.lineageId)).record;
@@ -748,13 +835,33 @@ export function createCakeArtifactOperations(
             throw new Error(
               `Artifact ${update.lineageId} is ${current.artifact.kind}; ${"instructions" in update ? "revision instructions are" : "widget source is"} only valid for widgets`,
             );
+          if ("model" in update) {
+            if (!builds) throw new Error(noChosenModel);
+            if (!options.readArtifactState) throw new Error("Artifact state access is unavailable");
+            const widget = current.artifact;
+            return builds.revision(
+              {
+                ...update,
+                sessionId,
+                origin,
+                widget,
+                state: await options.readArtifactState(update.lineageId),
+                check: (source) => assertPrototypeKept(widget.payload, source),
+              },
+              context,
+            );
+          }
           if (!("instructions" in update)) {
             if (!authored) throw new Error("Widget source replacement is unavailable");
             if (!options.readArtifactState) throw new Error("Artifact state access is unavailable");
             const { version, value } = await options.readArtifactState(update.lineageId);
             const widget = current.artifact;
             // Another author's private build history no longer describes this source.
-            const { generationSessionId: _history, ...retained } = widget.payload;
+            const {
+              generationSessionId: _history,
+              builder: _builder,
+              ...retained
+            } = widget.payload;
             const saved = version === 0 ? undefined : value;
             return authored.stage(
               {
@@ -818,11 +925,12 @@ export function createCakeArtifactOperations(
               expectedVersion: latestState.version,
               value: generated.state,
             };
+          const { builder: _builder, ...retained } = current.artifact.payload;
           artifact = {
             ...current.artifact,
             revision,
             payload: {
-              ...current.artifact.payload,
+              ...retained,
               source: generated.source,
               generationSessionId: generated.generationSessionId,
               preview: generated.preview,
@@ -1093,10 +1201,11 @@ export function createCakeArtifactOperations(
       guidance: [
         "Prefer inline Markdown when it is enough, and html.present for static HTML. Use a widget for interaction or saved state.",
         ...authoredWidgetGuidance,
+        ...(builds ? chosenModelGuidance.widget : []),
         "brief records the purpose, audience and facts for later revisions. initialState is the widget's first saved JSON.",
         "Data: artifacts.state.read/update. Show again: artifacts.present. Independent copy: widgets.instantiate. Change source or behavior: artifacts.replace with the new source.",
       ],
-      inputSchema: authoredPresentSchema,
+      inputSchema: builds ? authoredPresentOrBuildSchema : authoredPresentSchema,
       examples: [
         {
           input: {
@@ -1112,6 +1221,7 @@ export function createCakeArtifactOperations(
             },
           },
         },
+        ...(builds ? [chosenWidgetExample] : []),
       ],
       result:
         "For source: a candidate ID, render diagnostics and a screenshot; nothing is published. For accept: the published widget ID, revision, digest and exact reference, shown on this tool call.",
@@ -1121,8 +1231,15 @@ export function createCakeArtifactOperations(
         "The screenshot covers one initial state, not every interaction, theme or size.",
       ],
       async execute(input, context) {
-        const request = Schema.decodeUnknownSync(authoredPresentSchema)(input);
+        const request = Schema.decodeUnknownSync(authoredPresentOrBuildSchema)(input);
         const { sessionId } = runtimeContext(context);
+        if ("model" in request) {
+          if (!builds) throw new Error(noChosenModel);
+          return builds.widget(
+            { ...request, sessionId, origin: conversationRow(context) },
+            context,
+          );
+        }
         if ("accept" in request) {
           const origin = conversationRow(context);
           const record = await authored.publish(request.accept, sessionId, context.signal);
@@ -1172,10 +1289,13 @@ export function createCakeArtifactOperations(
         "language: html for inline CSS/JS without packages/JSX; react (default) for components/libraries/prototype manifests. Repairs preserve language.",
         "HTML: cakeArtifact read/getSnapshot/subscribe/replace(value,expectedVersion). React: @cake/artifact-sdk. Await hydration; JSON only; handle conflicts.",
         "Speech: globalThis.cakeSpeech (HTML) or useSpeech (React); speak/pause/resume/stop, sentence progress. Request in brief. One speaker; closes stop it.",
+        ...(builds ? chosenModelGuidance.widget : []),
         "Specialist uses domain skills/installed libraries. initialState is artifact JSON. Describe relationships/interactions, not pixel coordinates.",
         "Already shown inline. Show again with artifacts.present, not regeneration/duplicate embeds. Exact refs preserve historical content.",
       ],
-      inputSchema: Schema.Struct({ widget: widgetSchema }),
+      inputSchema: builds
+        ? Schema.Union([Schema.Struct({ widget: widgetSchema }), chosenWidgetSchema])
+        : Schema.Struct({ widget: widgetSchema }),
       examples: [
         {
           input: {
@@ -1187,6 +1307,7 @@ export function createCakeArtifactOperations(
             },
           },
         },
+        ...(builds ? [chosenWidgetExample] : []),
       ],
       result:
         "The persisted widget ID, revision, digest and exact reference plus its accepted review PNG as a native model-visible image; no generated source or private branch history.",
@@ -1200,7 +1321,21 @@ export function createCakeArtifactOperations(
       ],
       async execute(input, context) {
         // SAFETY: CakeOperationRegistry parsed this value with the definition's input schema.
-        const widget = (input as { widget: typeof widgetSchema.Type }).widget;
+        const request = input as
+          | { widget: typeof widgetSchema.Type }
+          | typeof chosenWidgetSchema.Type;
+        if ("model" in request) {
+          if (!builds) throw new Error(noChosenModel);
+          return builds.widget(
+            {
+              ...request,
+              sessionId: runtimeContext(context).sessionId,
+              origin: conversationRow(context),
+            },
+            context,
+          );
+        }
+        const { widget } = request;
         const serialized = JSON.stringify(widget);
         if (new TextEncoder().encode(serialized).byteLength > 262_144)
           throw new Error("Widget brief exceeds the 262144-byte limit");

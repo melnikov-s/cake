@@ -11,6 +11,7 @@ export const IntegrationCapabilities = Schema.Struct({
   queueSendNow: Schema.optionalKey(Schema.Boolean),
   queueSteer: Schema.optionalKey(Schema.Boolean),
   fork: Schema.optionalKey(Schema.Boolean),
+  onlyHostTools: Schema.optionalKey(Schema.Boolean),
   attachments: Schema.optionalKey(Schema.Boolean),
   configure: Schema.optionalKey(Schema.Boolean),
   receipts: Schema.optionalKey(Schema.Boolean),

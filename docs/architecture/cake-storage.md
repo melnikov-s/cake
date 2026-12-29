@@ -350,6 +350,10 @@ model from Settings, or on the utility model if none is chosen:
   a subagent's delivery, stop and restart recovery apply. Its record holds the question and the turns
   that asked it, but not the answer: an answer that was not delivered before a restart is looked up
   again. The handle is released as soon as the chat has the answer.
+- A widget that a named model builds is such a handle too (`widgetBuilds.ts`), but with a private session.
+  Its record's `widgetBuild.report` appears once the widget is published, so a restart can still
+  deliver it. Without a report, the restart says that nothing was built. Its history row has
+  `builtWidget`, which keeps the session out of chat memory.
 - Its tools are the four read operations above, on the `chatMemory` control of the chat that asks.
   So it sees what that chat can see.
 - After each search, Cake adds up to 5 matches that are newer than all those listed, because the best

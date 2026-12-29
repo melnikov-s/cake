@@ -7,6 +7,18 @@ import type {
   InlineWidgetRevisionRequest,
 } from "../widgets/widget-generation";
 
+import type {
+  ChosenModelHtml,
+  ChosenModelHtmlRequest,
+  ChosenModelWidget,
+  ChosenModelWidgetRequest,
+  WidgetBuildRequest,
+  WidgetBuildResult,
+} from "../widgets/widget-builder";
+import type {
+  CakeModelSelection,
+  ExplicitCakeModelSelection,
+} from "../model-presets/cake-model-selection";
 import type { LoadWidgetTemplate } from "../widgets/widget-template";
 import type { WidgetBrowserOutput } from "../widgets/widget-browser-output";
 import type { WidgetPreview } from "../widgets/widget-preview";
@@ -40,6 +52,19 @@ export interface CakeArtifactOperationOptions {
   reviseInlineWidget?(input: InlineWidgetRevisionRequest): Promise<InlineWidgetGenerationResult>;
   /** Compiles and renders source the calling agent wrote. Never runs a model. */
   renderAuthoredWidget?(input: AuthoredWidgetRequest): Promise<AuthoredWidgetRender>;
+  /** Build with the session that the request opens, which is the model that the caller chose. */
+  buildChosenModelWidget?(input: ChosenModelWidgetRequest): Promise<ChosenModelWidget>;
+  buildChosenModelHtml?(input: ChosenModelHtmlRequest): Promise<ChosenModelHtml>;
+  /** Absent where nobody would receive a build that outlasts its call. */
+  chosenModel?:
+    | {
+        resolve(selection: CakeModelSelection): ExplicitCakeModelSelection;
+        build<A>(
+          request: WidgetBuildRequest<A>,
+          call: { readonly signal: AbortSignal; readonly toolCallId: string },
+        ): Promise<WidgetBuildResult<A>>;
+      }
+    | undefined;
   /** Rejects when the caller could not see a screenshot returned from this call. */
   requireImageResults?(toolCallId: string): Promise<void>;
   resolveWidgetTemplate?: LoadWidgetTemplate;

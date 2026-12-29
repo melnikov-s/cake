@@ -6,7 +6,7 @@ import {
   retiredModelMessage,
 } from "../../../contracts/model-presets/retired-model";
 import type { ForkContinuation } from "../../storage/SessionBindingStorage";
-import type { IntegrationHost } from "../../../integration-sdk";
+import type { IntegrationHost, IntegrationTool } from "../../../integration-sdk";
 import { createSubagentParentTool } from "../subagent-parent-tool";
 import type { ParentMessage } from "../../../contracts/conversations/agent-update";
 import { abortCleanupNoticeId } from "../../../contracts/conversations/conversation-notice";
@@ -33,6 +33,7 @@ import type { IdleCompactionResult } from "../../../contracts/project-sessions/s
 
 import { resolve } from "node:path";
 import { recordedTools } from "./fork-continuation";
+import { privateToolDefinition } from "./private-tools";
 import { observeMessageBoardRequests } from "./message-board-extension";
 
 import {
@@ -225,6 +226,11 @@ export interface CakeSessionRuntimeOptions {
   isolatedSystemPrompt?: string;
   /** Explicit SDK tools available only to this runtime. */
   customTools?: ToolDefinition[];
+  /**
+   * Every tool of this session, in place of its agent's and Cake's own. With `isolatedSystemPrompt`
+   * it is also told nothing else. Only for integrations that declare `onlyHostTools`.
+   */
+  privateTools?: readonly IntegrationTool[];
   messageParent?: (message: ParentMessage) => Promise<void>;
   /** Offers the `cake` tool only once something was shared for it to read. */
   hasSharedInputs?(): Promise<boolean>;
@@ -404,7 +410,8 @@ export async function createCakeSessionRuntime(
   const { chatSource } = options;
   const agentDir = options.agentDir;
   // Check the backend root before acquiring any Pi resources.
-  const mcpExtensions = options.reportOnly ? [] : createCakeMcpExtensions({ runtime: options });
+  const mcpExtensions =
+    options.reportOnly || options.privateTools ? [] : createCakeMcpExtensions({ runtime: options });
   const settingsManager = options.reportOnly
     ? SettingsManager.inMemory()
     : SettingsManager.create(options.cwd, agentDir, { projectTrusted: true });
@@ -514,6 +521,9 @@ export async function createCakeSessionRuntime(
     resourceLoader: capabilities.resourceLoader,
     settingsManager,
     sessionManager,
+    ...(options.privateTools
+      ? { customTools: options.privateTools.map(privateToolDefinition) }
+      : null),
     ...(!options.reportOnly && (options.customTools || options.messageParent)
       ? {
           customTools: [
@@ -530,10 +540,12 @@ export async function createCakeSessionRuntime(
   };
   const isolatedInvestigation =
     options.projectInvestigation && options.isolatedSystemPrompt !== undefined;
-  const tools = options.fork
-    ? recordedTools(sessionManager)
-    : // Pi's MCP extension turns codemode on again if a server needs it.
-      (options.tools ?? (isolatedInvestigation ? ["-codemode"] : undefined));
+  const tools = options.privateTools
+    ? options.privateTools.map(({ name }) => name)
+    : options.fork
+      ? recordedTools(sessionManager)
+      : // Pi's MCP extension turns codemode on again if a server needs it.
+        (options.tools ?? (isolatedInvestigation ? ["-codemode"] : undefined));
   const { session, extensionsResult } = await createAgentSession(
     options.reportOnly
       ? { ...agentSessionOptions, noTools: "all" }

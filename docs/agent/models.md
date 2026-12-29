@@ -19,7 +19,7 @@ Built-ins: Claude (`cake.claude`), Codex (`cake.codex`) and Antigravity (`cake.a
 2. models.list {integration}: its models, their options and its default. query, offset and limit apply.
 3. sessions.create with model `{"integration":"aquifer","provider":"…","modelId":"…","thinkingLevel":"off","options":{…}}`. Omit provider and modelId for its default, options for theirs. thinkingLevel stays off; an integration's reasoning effort is one of its options.
 
-sessions.create-child, session.create and subagents.start take the same model.
+sessions.create-child, session.create and subagents.start take the same model. So do widgets.present, html.present and artifacts.replace, to [have it build a widget](widget-authoring.md#build-with-a-model-the-user-names).
 Not listed: settings.integrations.list says whether it is off, failed or missing. A refused launch creates nothing and says why. Report either; never fall back to Pi, a preset or another integration.
 Options that hold credentials are never listed. Only users set them, in a preset; a reference names them in withheldOptions and the launch reads them from that preset.
 

@@ -152,6 +152,7 @@ const releaseHandle = Effect.fn("Subagents.releaseHandle")(function* (
         fastMode: current.fastMode,
       };
       if (current.recovery.lookup) Object.assign(history, { fromMemory: true });
+      if (current.recovery.widgetBuild) Object.assign(history, { builtWidget: true });
       if (current.recovery.title) Object.assign(history, { title: current.recovery.title });
       if (current.projectPath) Object.assign(history, { projectPath: current.projectPath });
       if (current.error !== undefined) Object.assign(history, { error: current.error });

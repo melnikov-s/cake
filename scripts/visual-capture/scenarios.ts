@@ -2181,7 +2181,13 @@ export default function Visual() {
         payload: {
           language: "react",
           brief: "An interactive comparison using Cake's theme tokens",
-          generationSessionId: "visual-inline-generation",
+          builder: {
+            integration: "cake.codex",
+            integrationName: "Codex",
+            provider: "openai",
+            modelId: "gpt-5.5",
+            name: "GPT-5.5",
+          },
           source,
           browser: await retainArtifactBrowser(paths, "react", source),
           preview: {

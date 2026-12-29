@@ -11,7 +11,9 @@ import { createAttachmentReferenceOperations } from "../domain/conversations/cak
 import type {
   CakeModelSelection,
   CakeModelLaunch,
+  ExplicitCakeModelSelection,
 } from "../contracts/model-presets/cake-model-selection";
+import type { CakeArtifactOperationOptions } from "../contracts/artifacts/artifact-agent-control";
 import { createCakeThemeOperations } from "../domain/application/cake-theme-operations";
 import { createCakeSettingsOperations } from "../domain/application/cake-settings-operations";
 import { createCakeWidgetPackageOperations } from "../domain/application/cake-widget-package-operations";
@@ -73,6 +75,24 @@ import { createWidgetAttachmentOperations } from "../domain/widgets/cake-widget-
 import { createCakeMergeQueueOperations } from "../domain/worktrees/cake-merge-queue-operations";
 import { createCakeWorktreeOperations } from "../domain/worktrees/cake-worktree-operations";
 import { createCakeVscodeOperations } from "../domain/editor/cake-vscode-operations";
+
+/** Runs widget builds by a model that the caller names. */
+const chosenModel = (
+  { agentControl }: CakeOperationOptions,
+  sessionId: () => string | undefined,
+  resolveModel: (
+    selection: CakeModelSelection,
+    launch: CakeModelLaunch,
+  ) => ExplicitCakeModelSelection,
+): CakeArtifactOperationOptions["chosenModel"] =>
+  agentControl?.buildWidget && {
+    resolve: (selection) => resolveModel(selection, "session"),
+    build(request, { signal, toolCallId }) {
+      const parentSessionId = sessionId();
+      if (!parentSessionId) throw new Error("The Cake session is not ready");
+      return agentControl.buildWidget!(request, parentSessionId, signal, `tool-${toolCallId}`);
+    },
+  };
 
 export function projectCakeOperations(options: CakeOperationOptions): ProjectCakeOperations {
   return (bridge) => {
@@ -180,6 +200,7 @@ export function projectCakeOperations(options: CakeOperationOptions): ProjectCak
         ...options,
         persistArtifact,
         resolveWidgetTemplate: bridge.resolveWidgetTemplate,
+        chosenModel: chosenModel(options, bridge.sessionId, resolveApiModel),
       }),
       ...(options.messageBoardControl
         ? createMessageBoardOperations(options.messageBoardControl)
@@ -330,6 +351,7 @@ export function coordinatorCakeOperations(
         ...options,
         // The chat's sessions come and go, and their prompt is fixed when they start.
         widgetsFromBriefOnly: true,
+        chosenModel: chosenModel(options, () => bridge.sessionId, bridge.resolveModel),
         hasLinkedArtifacts: undefined,
         resolveWidgetTemplate: bridge.resolveWidgetTemplate,
         persistArtifact:

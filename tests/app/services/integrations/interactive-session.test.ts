@@ -31,6 +31,7 @@ import {
   temporaryRoot,
   type ToolPart,
 } from "../../helpers/integrationSession";
+import { options } from "../../helpers/piRuntimeFixture";
 
 // Every way Cake can run a Pi model for a widget. The test fails if any is reached.
 vi.mock("../../../../src/services/pi/runtime/sidecar-runtime", () => {
@@ -693,5 +694,38 @@ it.effect("closes the question at once, even while Cake is busy settling an earl
       }),
       yield* temporaryRoot,
     );
+  }),
+);
+
+it.effect("never opens a session with private tools for an agent that keeps its own", () =>
+  Effect.gen(function* () {
+    const root = yield* temporaryRoot;
+    const open = vi.fn(interactive.open);
+    const error = yield* runInBackend(
+      Effect.gen(function* () {
+        const { runtime, ...rest } = options({
+          cwd: root,
+          sessionDir: join(root, "sessions"),
+          agentDir: join(root, "agent"),
+          sessionId,
+          newSession: true,
+          initialConfiguration: {
+            integration: interactive.id,
+            provider: "fixture",
+            modelId: "fixture-model",
+            thinkingLevel: "off",
+            fastMode: false,
+          },
+        });
+        const sessions = yield* CakeSessionRuntimes;
+        return yield* Effect.flip(
+          sessions.acquire({ ...rest, runtime: { ...runtime, privateTools: [] } }),
+        );
+      }),
+      root,
+      { ...interactive, open },
+    );
+    expect(error.message).toMatch(/can’t limit its agent to the tools that Cake gives it/);
+    expect(open).not.toHaveBeenCalled();
   }),
 );

@@ -38,6 +38,7 @@ import type {
   MemoryRecallStarted,
 } from "../cake-chats/chat-memory-operations";
 import type { CakeChatInstructionsControl } from "../cake-chats/cake-chat-instructions";
+import type { WidgetBuildRequest, WidgetBuildResult } from "../widgets/widget-builder";
 import type { CakeChatProjectControl } from "../projects/agent-projects";
 import type { SubagentProjectReads } from "../subagents/subagent-project-reads";
 
@@ -154,6 +155,14 @@ export interface AgentOperationControl {
     signal: AbortSignal,
     anchorPartId?: string,
   ): Promise<MemoryRecallStarted>;
+  /** Builds with a model that the caller chose. A long build ends the call and goes on, and its
+   * result is delivered like a subagent's. */
+  buildWidget?<A>(
+    request: WidgetBuildRequest<A>,
+    parentSessionId: string,
+    signal: AbortSignal,
+    anchorPartId?: string,
+  ): Promise<WidgetBuildResult<A>>;
   parallel(
     input: ParallelSubagentInput,
     parentSessionId: string,

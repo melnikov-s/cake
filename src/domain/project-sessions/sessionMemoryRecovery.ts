@@ -148,9 +148,9 @@ const recoverWorkers = Effect.fn("SessionMemory.workers")(function* (
   const workers = yield* SubagentStorage;
   const memory = yield* ChatMemoryStorage;
   const saved = [
-    ...(yield* workers.history.list()).filter((row) => !row.fromMemory),
+    ...(yield* workers.history.list()).filter((row) => !row.fromMemory && !row.builtWidget),
     ...(yield* workers.list())
-      .filter((row) => !row.lookup)
+      .filter((row) => !row.lookup && !row.widgetBuild)
       .map((row) => ({ ...row, sessionDirectory: row.privateSessionDirectory ?? root })),
   ];
   for (const row of saved) {

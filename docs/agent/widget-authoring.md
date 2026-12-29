@@ -12,7 +12,23 @@ Permanent Project Chat and Global Chat publish directly with `widgets.present`; 
 
 ## Sessions run by another integration
 
-There is no specialist. `widgets.present` takes `source` (or a prototype's named `files`), renders it privately and returns a screenshot and a candidate. Check it, then call `widgets.present` with `{"accept":"<candidate>"}` to show it. `artifacts.replace` takes the complete revised `source`, not `instructions`. `widgets.present.help` has the source rules.
+Without a model that the user named, there is no specialist and no other model is involved. `widgets.present` takes `source` (or a prototype's named `files`), renders it privately and returns a screenshot and a candidate. Check it, then call `widgets.present` with `{"accept":"<candidate>"}` to show it. `artifacts.replace` takes the complete revised `source`, not `instructions`. `widgets.present.help` has the source rules.
+
+## Build with a model the user names
+
+"Build this widget with X" works in every chat, whichever integration runs it. Add `model` and send a brief instead of source:
+
+- `widgets.present {widget:{id,title,brief,data?,initialState?,fallback}, model}`: interactive widget.
+- `html.present {id,title,brief,data?,height?, model}`: static HTML.
+- `artifacts.replace {lineageId,expectedRevision,instructions, model}`: change a widget. Not for static HTML.
+
+model takes what sessions.create takes: a preset name, `{integration,provider,modelId,…}` from `models.list`, or the JSON of a `<cake-model>` reference unchanged. Without model, everything stays as described above.
+
+The model writes, sees its own screenshot and corrects it in a private session, with tools for the widget's files only. Its provider gets the brief, data, initialState and fallback, or for a revision the current source, brief, fallback, saved state and your instructions, plus Cake's widget rules. It gets nothing from this conversation, the project or a preset's prompt file, so write a complete brief.
+
+A build that takes longer than 4 minutes returns `status:"building"` with a handleId. It goes on: the result appears at that call, and a message tells you. Don't wait or start it again. `subagents.abort {handleId}` stops it, and so does stopping your turn while the call still runs. After a restart of Cake an unfinished build is reported, not repeated.
+
+Refused choices start nothing and say why: the integration is off, doesn't offer the model, or the model can't see images. Antigravity can't build, because its agent keeps its own tools; an installed integration can if it declares `onlyHostTools`. Report it; never choose another model yourself. The artifact shows "Built with <model> (<integration>)", and `models.token-usage` counts the work as a subagent's.
 
 ## Saved JSON state
 

@@ -15,7 +15,6 @@ import {
   Queue,
   RcMap,
   Ref,
-  Schema,
   Semaphore,
   Scope,
   Stream,
@@ -34,7 +33,9 @@ import {
 import {
   CakeSessionRuntimes,
   type CakeSessionRuntimeAcquireOptions,
+  type SessionRuntimeUpdate,
 } from "../../services/integrations/CakeSessionRuntimes";
+import type { ConversationSnapshot } from "../../contracts/conversations/session-contract";
 import {
   operationsSystemPrompt,
   readOnlySubagentSystemPrompt,
@@ -82,6 +83,49 @@ const blockedSubagent =
 const systemPrompt = (task: SubagentTask, cakeTools: boolean) =>
   subagentSystemPrompt(task.instructions, { cakeTools });
 
+/** What the worker's own session reports, on its handle. */
+export const withUpdate = (
+  handle: SubagentHandleState,
+  update: SessionRuntimeUpdate,
+): SubagentHandleState => {
+  const withSnapshot = (snapshot: ConversationSnapshot) => ({
+    ...handle,
+    streaming: snapshot.streaming,
+    parts: projectParts(snapshot.parts),
+    usage: snapshot.usage === undefined ? handle.usage : jsonValue(snapshot.usage),
+  });
+  if (update._tag === "Snapshot")
+    return { ...withSnapshot(update.snapshot), privateSessionId: update.snapshot.sessionId };
+  const { event } = update;
+  switch (event.type) {
+    case "snapshot-updated":
+      return withSnapshot(event.snapshot);
+    case "part-updated": {
+      const byId = new Map(
+        handle.parts.flatMap((part) => {
+          const id = projectedPartId(part);
+          return id === undefined ? [] : [[id, part] as const];
+        }),
+      );
+      byId.set(event.part.id, jsonValue(event.part));
+      return { ...handle, parts: [...byId.values()].slice(-10_000) };
+    }
+    case "part-removed":
+      return handle.status === "aborted"
+        ? handle
+        : {
+            ...handle,
+            parts: handle.parts.filter((part) => projectedPartId(part) !== event.partId),
+          };
+    case "streaming":
+      return { ...handle, streaming: event.streaming };
+    case "usage-updated":
+      return { ...handle, usage: jsonValue(event.usage) };
+    default:
+      return handle;
+  }
+};
+
 export const observeTurn = Effect.fn("Subagents.observeTurn")(function* (
   handleId: SubagentHandleId,
   delivery: "prompt" | "steer" | "follow-up",
@@ -106,17 +150,9 @@ export const observeTurn = Effect.fn("Subagents.observeTurn")(function* (
   const consume = runtimeHandle.updates.pipe(
     Stream.runForEach((update) =>
       Effect.gen(function* () {
+        const mirror = mutateHandle(handleId, (current) => withUpdate(current, update));
         if (update._tag === "Snapshot") {
-          yield* mutateHandle(handleId, (current) => ({
-            ...current,
-            privateSessionId: update.snapshot.sessionId,
-            streaming: update.snapshot.streaming,
-            parts: projectParts(update.snapshot.parts),
-            usage:
-              update.snapshot.usage === undefined
-                ? current.usage
-                : jsonValue(update.snapshot.usage),
-          }));
+          yield* mirror;
           yield* Deferred.succeed(ready, undefined);
           return;
         }
@@ -136,46 +172,8 @@ export const observeTurn = Effect.fn("Subagents.observeTurn")(function* (
             return;
           }
         }
-        if (event.type === "snapshot-updated")
-          yield* mutateHandle(handleId, (current) => ({
-            ...current,
-            streaming: event.snapshot.streaming,
-            parts: projectParts(event.snapshot.parts),
-            usage:
-              event.snapshot.usage === undefined ? current.usage : jsonValue(event.snapshot.usage),
-          }));
-        else if (event.type === "part-updated")
-          yield* mutateHandle(handleId, (current) => {
-            const partIdentity = Schema.Struct({ id: Schema.String });
-            const byId = new Map(
-              current.parts.flatMap((part) => {
-                const decoded = Schema.decodeUnknownOption(partIdentity)(part);
-                return Option.isSome(decoded) ? [[decoded.value.id, part] as const] : [];
-              }),
-            );
-            byId.set(event.part.id, jsonValue(event.part));
-            return { ...current, parts: [...byId.values()].slice(-10_000) };
-          });
-        else if (event.type === "part-removed")
-          yield* mutateHandle(handleId, (current) =>
-            current.status === "aborted"
-              ? current
-              : {
-                  ...current,
-                  parts: current.parts.filter((part) => projectedPartId(part) !== event.partId),
-                },
-          );
-        else if (event.type === "streaming")
-          yield* mutateHandle(handleId, (current) => ({
-            ...current,
-            streaming: event.streaming,
-          }));
-        else if (event.type === "usage-updated")
-          yield* mutateHandle(handleId, (current) => ({
-            ...current,
-            usage: jsonValue(event.usage),
-          }));
-        else if (event.type === "turn-settled") {
+        yield* mirror;
+        if (event.type === "turn-settled") {
           const settlement: { outcome: string; message?: string } =
             event.message === undefined
               ? { outcome: event.outcome }

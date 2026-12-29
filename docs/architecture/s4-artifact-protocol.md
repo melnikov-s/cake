@@ -474,7 +474,9 @@ choose HTML explicitly for simple native-DOM interactions, small calculators, or
 visualizations that need no component framework or installed libraries. Choose React for
 component-heavy experiences, installed widget packages, and prototype-ui module manifests.
 There is no automatic classifier or silent mode selection. Both are the existing `widget`
-artifact kind, not static `kind: "html"` artifacts. The primary agent does not author React or HTML. The brief remains in
+artifact kind, not static `kind: "html"` artifacts. The primary agent does not author React or HTML.
+If the user names a model, the agent passes it as `model`, and that model writes the source in a
+private session of its own integration; see [integrations](../development/integrations.md#questions-html-visuals-and-widgets). The brief remains in
 the Pi transcript. Publication supplies the accepted review PNG as a native model-visible
 image with its exact revision reference and digest. Generated implementation source is
 available selectively through exact-revision file reads; it is not automatically injected.

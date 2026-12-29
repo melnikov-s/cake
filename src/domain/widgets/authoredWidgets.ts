@@ -45,7 +45,7 @@ export const widgetSourceVariants = <Fields extends Schema.Struct.Fields>(fields
 export type WidgetSourceInput = { readonly source: string } | { readonly files: object };
 
 export const authoredWidgetGuidance = [
-  "You write this widget yourself; no other model is involved. Send the complete source. Cake compiles it, renders it in the sandbox and returns a screenshot without showing the user anything.",
+  "You write this widget yourself, unless the user names another model to build it. Send the complete source. Cake compiles it, renders it in the sandbox and returns a screenshot without showing the user anything.",
   'Check the screenshot. If it is right, publish it with {"accept":"<candidate>"}. Otherwise send corrected source, which makes a new candidate. Compile and runtime errors come back as errors with nothing published.',
   "Send source as one HTML document or one React module. Only a five-option prototype uses files instead: widget/chooser.tsx, widget/options/<id>.tsx and widget/shared/<id>.tsx.",
   `React: ${widgetRequirements("react")}`,

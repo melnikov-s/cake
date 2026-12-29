@@ -83,6 +83,8 @@ export const Thread = Schema.Struct({
   thread: Schema.Struct({ id: Schema.NonEmptyString }),
   model: Schema.String,
   reasoningEffort: text,
+  /** True only if Codex gave the thread no tools or instructions of its own. */
+  isolatedDynamicTools: Schema.optionalKey(Schema.Boolean),
 });
 export const Page = Schema.Struct({ data: Schema.Array(Turn), nextCursor: text });
 export const Notice = Schema.Struct({

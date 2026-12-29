@@ -1,5 +1,5 @@
 import { Effect, Option } from "effect";
-import type { CakeIntegration, IntegrationWorkspace } from "../integration-sdk";
+import type { CakeIntegration, IntegrationTool, IntegrationWorkspace } from "../integration-sdk";
 import type { ChatConfiguration } from "../contracts/conversations/session-contract";
 import { composePresetPrompt } from "../contracts/model-presets/preset-context";
 import {
@@ -29,6 +29,7 @@ interface HostOptions extends IntegrationToolOptions, AgentResourceOptions {
   handoffDialogue?(maxChars?: number): Promise<string>;
   cakeChatSystemPrompt?(): string;
   chatSource?: ChatSourceRuntime;
+  privateTools?: readonly IntegrationTool[];
 }
 
 const localWorkspace = Effect.fn("IntegrationHost.localWorkspace")(function* (
@@ -116,6 +117,7 @@ export const makeIntegrationHost = Effect.fn("IntegrationHost.make")(function* (
     access,
     () => {
       lifetime.throwIfAborted();
+      if (runtime.privateTools) return [...runtime.privateTools];
       if (runtime.reportOnly || !cakeTools) return [];
       granted ??= createIntegrationTools({
         options: runtime.chatSource

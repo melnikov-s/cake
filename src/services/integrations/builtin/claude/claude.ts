@@ -152,6 +152,26 @@ export async function within<A>(milliseconds: number, work: Promise<A>): Promise
   }
 }
 
+/** Leaves Claude the tools that Cake passes to it, and nothing that the user or project adds. */
+export async function withoutOwnTools(
+  managed = managedServers,
+): Promise<Pick<ClaudeOptions, "tools" | "skills" | "managedSettings" | "strictMcpConfig">> {
+  const hasManaged = await access(managed).then(
+    () => true,
+    () => false,
+  );
+  if (hasManaged)
+    throw new Error(
+      "This Mac’s administrator adds MCP servers to every Claude Code session, so Cake can’t limit Claude to its own tools here. Choose a model of another integration.",
+    );
+  return {
+    tools: [],
+    skills: [],
+    strictMcpConfig: true,
+    managedSettings: { disableAllHooks: true },
+  };
+}
+
 export const notOffered = (modelId: string) =>
   new Error(`Claude Code doesn’t offer ${modelId}. Choose another model.`);
 

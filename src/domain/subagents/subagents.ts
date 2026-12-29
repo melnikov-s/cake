@@ -14,8 +14,9 @@ import {
 import { subagentErrorMessage } from "./subagent-error-message";
 import type { SubagentRecord } from "../../services/storage/SubagentStorage";
 import { type SubagentParentRuntime, prepareTasks } from "./subagentTaskPreparation";
-import { refuseLookup, requireHandle } from "./subagentHandleState";
+import { refuseJob, requireHandle } from "./subagentHandleState";
 import { resumeLookup } from "./memoryLookups";
+import { resumeWidgetBuild } from "./widgetBuilds";
 import { jsonValue, parentResult, deliverCompletion } from "./subagentCompletion";
 import { startPrepared } from "./subagentExecution";
 import { close } from "./subagentLifetime";
@@ -30,6 +31,7 @@ export const restore = Effect.fn("Subagents.restore")(function* (
   const coordinator = yield* SubagentCoordinator;
   if ((yield* SubscriptionRef.get(coordinator.state)).handles.has(record.handleId)) return;
   if (record.lookup) return yield* resumeLookup(record, record.lookup, parent, activate);
+  if (record.widgetBuild) return yield* resumeWidgetBuild(record, parent, activate);
   const input: SubagentTask = {
     task: record.task,
     continuation: record.continuation ?? "none",
@@ -163,7 +165,7 @@ export const wait = Effect.fn("Subagents.wait")(function* (
   onUpdate?: (value: Schema.Schema.Type<typeof Schema.Json>) => void,
 ) {
   const handle = yield* requireHandle(parentSessionId, rawHandleId);
-  yield* refuseLookup(handle, "wait");
+  yield* refuseJob(handle, "wait");
   const coordinator = yield* SubagentCoordinator;
   const registered = yield* SubscriptionRef.modify(coordinator.state, (state) => {
     const current = state.handles.get(handle.handleId);
