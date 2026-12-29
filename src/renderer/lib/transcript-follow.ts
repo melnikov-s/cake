@@ -187,10 +187,17 @@ export function useTranscriptFollow({
     };
     // The list also stops following on input this owner does not classify (a
     // scrollbar press). It may stop and resume within one settle step.
+    // Before it has followed once, a stop is not the reader's: rows arrived while the list still
+    // placed its first ones, and it would stay where they ended.
+    let followed = current.getState().isFollowingEnd;
     const unlisten = current.getState().listen("isFollowingEnd", (following) => {
+      followed ||= following;
       if (following || state.current.paused) return;
       queueMicrotask(() => {
-        if (!state.current.paused && !list.current?.getState().isFollowingEnd) release();
+        if (state.current.paused || state.current.released) return;
+        if (list.current?.getState().isFollowingEnd) return;
+        if (followed) release();
+        else followEnd();
       });
     });
     state.current.lastScroll = scroller.scrollTop;

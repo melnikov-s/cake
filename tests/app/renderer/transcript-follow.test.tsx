@@ -8,13 +8,25 @@ import { useTranscriptFollow } from "../../../src/renderer/lib/transcript-follow
 afterEach(cleanup);
 
 function fakeList() {
+  let following = false;
+  const listeners = new Set<(following: boolean) => void>();
   // SAFETY: the follow hook only calls these.
   return {
     cancelScroll: vi.fn(),
     anchorVisibleContent: vi.fn(),
     scrollToEnd: vi.fn(async () => undefined),
-    getState: () => ({ listen: () => () => undefined }),
-  } as unknown as LegendListRef;
+    getState: () => ({
+      isFollowingEnd: following,
+      listen: (_event: string, listener: (following: boolean) => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    }),
+    async setFollowing(value: boolean) {
+      following = value;
+      for (const listener of listeners) listener(value);
+    },
+  } as unknown as LegendListRef & { setFollowing(value: boolean): Promise<void> };
 }
 
 function Transcript({ list }: { list: LegendListRef }) {
@@ -80,4 +92,16 @@ it("keeps following when the reader collapses content", () => {
   render(<Transcript list={fakeList()} />);
   act(() => fireEvent.click(screen.getByRole("button", { name: "Open report" })));
   expect(screen.getByRole("status")).toHaveProperty("textContent", "following");
+});
+
+it("goes to the end when rows arrive before the list has followed, and stops when the list stops later", async () => {
+  const list = fakeList();
+  render(<Transcript list={list} />);
+  await act(() => list.setFollowing(false));
+  expect(screen.getByRole("status")).toHaveProperty("textContent", "following");
+  expect(list.scrollToEnd).toHaveBeenCalledOnce();
+  await act(() => list.setFollowing(true));
+  await act(() => list.setFollowing(false));
+  expect(screen.getByRole("status")).toHaveProperty("textContent", "released");
+  expect(list.scrollToEnd).toHaveBeenCalledOnce();
 });
