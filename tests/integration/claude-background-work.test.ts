@@ -9,8 +9,9 @@ const run = promisify(execFile);
 const backend = backendBundle("claude-background-backend");
 
 /**
- * The scenarios of each backend. They mostly wait to see that nothing happens, so the backends run
- * at the same time, each with a home and a project of its own.
+ * The scenarios of each backend. They mostly wait to see that nothing happens, so the backends of a
+ * group run at the same time, each with a home and a project of its own. The groups take turns,
+ * because all seven beside the backends of other files bring a Mac with 16 GB to a memory warning.
  */
 const shares = [
   ["resumed", "late", "served", "failing", "cut", "halted"],
@@ -51,7 +52,9 @@ const runAll = async (all: readonly (readonly string[])[], env: Record<string, s
 beforeAll(async () => {
   directory = await mkdtemp(join(process.cwd(), ".headless-node-test-"));
   const direct = runAll(shares);
-  const queue = runAll(queueShares, { CAKE_TEST_MERGE_QUEUE: "1" });
+  const queue = Promise.allSettled([direct]).then(() =>
+    runAll(queueShares, { CAKE_TEST_MERGE_QUEUE: "1" }),
+  );
   backends = { direct, queue };
   // Each suite below reports the failures of its own backends.
   await Promise.allSettled([direct, queue]);

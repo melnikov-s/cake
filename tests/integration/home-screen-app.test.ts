@@ -156,7 +156,8 @@ it.each([
     // The home indicator itself reaches 13px up.
     const indicator = 13;
     // The transcript runs to the bottom edge, below the composer.
-    expect((await edges(page.locator(".transcript").first())).bottom).toBe(height);
+    const transcript = page.locator(".transcript").first();
+    await browserExpect.poll(async () => (await edges(transcript)).bottom).toBe(height);
     await expectClear(composer(page), indicator + 4);
     expect((await edges(composer(page))).bottom).toBeGreaterThan(height - insets.bottom);
 
