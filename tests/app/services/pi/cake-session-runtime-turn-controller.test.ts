@@ -6,6 +6,12 @@ import {
 import { fixtureModel } from "../../../fixtures/pi-model";
 import { artifactTarget } from "../../../fixtures/artifact-presentation";
 import {
+  namedWindows,
+  savedWindowNote,
+  withOpenWindows,
+} from "../../../fixtures/artifact-window-notes";
+import { internalInputEntryType } from "../../../../src/services/pi/runtime/internal-input-projection";
+import {
   addArtifactPresentationReminder,
   artifactTargetFromReminder,
 } from "../../../../src/contracts/artifacts/artifact-presentation-context";
@@ -503,6 +509,50 @@ describe("CakeSessionRuntime turn controller", () => {
     expect(manager.getBranch().filter((entry) => entry.type === "message")).toHaveLength(7);
     restored.controller.dispose();
     other.controller.dispose();
+  });
+
+  it("names the artifacts in their own windows only when they changed, and again after compaction", async () => {
+    const { controller, session } = createFixture();
+    const manager = session.sessionManager;
+    const send = async (...revisions: number[]) => {
+      const text = withOpenWindows("Look at this", ...revisions);
+      const origin = {
+        _tag: "UserWithReminders" as const,
+        text,
+        userText: "Look at this",
+        notices: [],
+      };
+      // Pi's transcript keeps what was prepared beside what was sent.
+      manager.appendCustomEntry(internalInputEntryType, { timestamp: 0, origin });
+      await controller.prompt(text, "prompt", []);
+      return namedWindows(vi.mocked(session.prompt).mock.calls.at(-1)![0]);
+    };
+    const compact = () => {
+      const kept = manager.appendMessage({ role: "user", content: "Kept", timestamp: 1 });
+      manager.appendCompaction("The user has a floor plan open.", kept, 100);
+    };
+    const first = ["cake://artifact/plan@r1"];
+    expect(await send()).toBeUndefined();
+    expect(await send(1)).toEqual(first);
+    expect(await send(1)).toBeUndefined();
+    expect(await send(1)).toBeUndefined();
+    compact();
+    expect(await send(1)).toEqual(first);
+    expect(await send(1)).toBeUndefined();
+    expect(await send(2)).toEqual(["cake://artifact/plan@r2"]);
+    compact();
+    expect(await send()).toEqual([]);
+    expect(await send()).toBeUndefined();
+    compact();
+    expect(await send()).toBeUndefined();
+    // A saved chat last heard in the earlier form of the note that the window is open.
+    manager.appendMessage({
+      role: "user",
+      content: `Earlier\n\n${savedWindowNote}`,
+      timestamp: 2,
+    });
+    expect(await send()).toEqual([]);
+    controller.dispose();
   });
 
   it("sends an ordinary attached input once without compaction", async () => {

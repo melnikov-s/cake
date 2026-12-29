@@ -39,6 +39,7 @@ export function splitContextReminders(text: string, origin?: InternalInput) {
     review && withoutPresentation.startsWith(review)
       ? withoutPresentation.slice(review.length)
       : withoutPresentation;
+  // What the user has open is for the agent. The user sees it on the screen.
   const artifact = splitArtifactPresentationReminder(bodyWithContext);
   const standalone = splitStandaloneArtifactsReminder(artifact.text);
   const references = splitReferenceNotifications(standalone.text);
@@ -51,10 +52,6 @@ export function splitContextReminders(text: string, origin?: InternalInput) {
     const block = withoutResponse.match(/^<system-reminder>[\s\S]*?<\/system-reminder>/)?.[0];
     if (block) reminders.push({ title: "Cake · presentation mode", text: block });
   }
-  if (artifact.reminder)
-    reminders.push({ title: "Cake · application view", text: artifact.reminder });
-  if (standalone.reminder)
-    reminders.push({ title: "Cake · open in its own window", text: standalone.reminder });
   if (references.reminder)
     reminders.push({ title: referenceNotificationsTitle, text: references.reminder });
   if (digest.reminder && sessionNotificationEntries(digest.reminder).length)

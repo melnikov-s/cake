@@ -1,10 +1,13 @@
 import { expect, it } from "vitest";
 import {
   addArtifactPresentationReminder,
-  applyArtifactExitTransition,
   artifactTargetFromReminder,
   splitArtifactPresentationReminder,
 } from "../../../src/contracts/artifacts/artifact-presentation-context";
+import {
+  toldNoArtifactViews,
+  withArtifactViewChanges,
+} from "../../../src/contracts/artifacts/artifact-view-changes";
 import { passiveNoticeContext } from "../../../src/contracts/conversations/passive-notice";
 import type { InternalInput } from "../../../src/contracts/conversations/internal-input";
 import { promptText } from "../../../src/services/pi/runtime/user-message-transport";
@@ -72,8 +75,10 @@ it("keeps passive updates model-visible while gating the artifact exit independe
     userText: "Outside",
     notices,
   };
-  expect(applyArtifactExitTransition(candidate + suffix, false, origin)).toBe("Outside" + suffix);
-  expect(applyArtifactExitTransition(candidate + suffix, true, origin)).toBe(candidate + suffix);
+  const sent = (target: boolean) =>
+    withArtifactViewChanges(candidate + suffix, { ...toldNoArtifactViews, target }, origin).text;
+  expect(sent(false)).toBe("Outside" + suffix);
+  expect(sent(true)).toBe(candidate + suffix);
   expect(artifactTargetFromReminder(candidate + suffix, origin)).toBe(false);
   const entered = addArtifactPresentationReminder("Inside", artifactTarget);
   expect(artifactTargetFromReminder(entered + suffix, { ...origin, text: entered })).toBe(true);

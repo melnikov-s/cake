@@ -18,6 +18,7 @@ import {
 } from "../../../src/services/pi/runtime/session-projection";
 import { recoveryInputEntryType } from "../../../src/services/pi/runtime/restart-recovery";
 import { fixtureAnswer } from "../../fixtures/pi-model";
+import { savedWindowNote, withOpenWindows } from "../../fixtures/artifact-window-notes";
 import { reviewChatReminder } from "../../../src/contracts/reviews/review-chat-context";
 import { splitContextReminders } from "../../../src/services/pi/runtime/session-context-reminders";
 import { updateBatchReminder } from "../../../src/contracts/conversations/update-batch";
@@ -115,6 +116,22 @@ it("hides only the admitted review context while preserving literal user-authore
   );
   expect(readMessageReference(session, { entryId }).text).toBe(text);
   expect(splitContextReminders(userText).text).toBe(userText);
+});
+
+it.each([
+  ["a saved", `Look at this\n\n${savedWindowNote}`],
+  ["a new", withOpenWindows("Look at this", 1)],
+])("shows %s message without the note about artifacts in their own windows", (_age, content) => {
+  const message = { role: "user" as const, timestamp: 1, content };
+  const session = SessionManager.inMemory("/project");
+  session.appendMessage(message);
+  for (const parts of [
+    createLiveMessageProjector()({ type: "message_start", message }),
+    projectSessionEntries(session.getEntries()),
+  ])
+    expect(parts).toEqual([
+      expect.objectContaining({ kind: "text", role: "user", text: "Look at this" }),
+    ]);
 });
 
 it("leaves answer tags out of the session tree, but not out of the message", () => {

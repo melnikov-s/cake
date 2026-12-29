@@ -29,6 +29,7 @@ import { DiagramContext } from "../../lib/diagram-context";
 import { supportsSyntaxHighlightLanguage, syntaxHighlighter } from "@/lib/syntax-highlighter";
 import { useEditorColorTheme } from "@/lib/resolved-color-theme";
 import { cn } from "@/lib/utils";
+import { isCakeOperationReference } from "../../../contracts/agent/cake-operation-names";
 import type { SourceLocation } from "../../../contracts/editor/source-location";
 import { subagentLink } from "../../../contracts/subagents/subagent-reference";
 import { sessionLink } from "../../../contracts/conversations/message-reference";
@@ -73,9 +74,6 @@ import { MarkdownCodeBlock, streamingCodeMarker } from "./markdown-code-block";
 const workspacePathPrefix = "/__cake_workspace__/";
 const cakeLinkPathPrefix = "/__cake_link__/";
 const modelReferencePathPrefix = "/__cake_model_reference__/";
-// Cake operation names are prose, not workspace files. Explicit paths/links remain authored.
-const cakeOperationReference =
-  /^(?:app|projects|sessions|session|session-labels|context|models|settings|interview|artifacts|boards|widgets|plugins|vscode|browser|subagents|notifications|worktrees|messages|attachments|todos)\.(?:abort|add|append|authoring|cancel|cdp|clear|close|compact|create|current|debug|delete|discard|enter|entry|events|follow|fork|get|help|history|info|link|list|merge|open|parallel|patch|pending|present|preview|project|prompt|proposeSquashMessage|queue|read|remove|rename|reorder|replace|reply|reports|resolve|restore|run|schedule|scheduled|script|search|select|selection|selections|send|session|set|settings|source|split|start|state|status|stop|thread|unlink|update|usage|user|wait|window)(?:[.-][a-z0-9-]+)*$/i;
 const bareArtifactReference =
   /(^|[\s(])(cake:\/\/artifact\/[A-Za-z0-9][A-Za-z0-9._:-]*(?:@r[1-9][0-9]*)?)(?=$|[\s),.;!?])/g;
 
@@ -239,7 +237,8 @@ function prepareMarkdownLinks(markdown: string, sourceLinks: boolean, workspaceI
       return withArtifacts.replace(
         bareSourceReference,
         (match, prefix: string, reference: string) =>
-          !cakeOperationReference.test(reference) && parseSourceLocation(reference)
+          // Command names are prose, not workspace files. Explicit paths and links stay links.
+          !isCakeOperationReference(reference) && parseSourceLocation(reference)
             ? `${prefix}[${reference}](${sourceHref(reference)})`
             : match,
       );

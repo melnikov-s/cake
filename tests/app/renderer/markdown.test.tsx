@@ -326,7 +326,7 @@ describe("Markdown rendering integration", () => {
   it("does not turn Cake tool names into files and leaves sentence punctuation outside document links", async () => {
     const open = vi.fn();
     using fixture = renderMarkdown(
-      "Read workgroups.md and sessions.md. Read it with boards.read before working. Use sessions.reports.read, messages.read, context.compact, boards.search and artifacts.present. Open src/main.ts:8. [Actual file](./boards.read).",
+      "Read workgroups.md and sessions.md. Read it with boards.read before working. Use sessions.reports.read, messages.read, context.compact, memory.recall, artifacts.capture and artifacts.present. Open src/main.ts:8. [Actual file](./boards.read).",
       { props: { onOpenSourceLocation: open } },
     );
     for (const label of [
@@ -334,7 +334,8 @@ describe("Markdown rendering integration", () => {
       "sessions.reports.read",
       "messages.read",
       "context.compact",
-      "boards.search",
+      "memory.recall",
+      "artifacts.capture",
       "artifacts.present",
     ])
       expect(screen.queryByRole("link", { name: label })).toBeNull();

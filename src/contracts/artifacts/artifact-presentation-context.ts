@@ -1,7 +1,7 @@
 import { Option, Schema } from "effect";
 import { attachmentSchema } from "../conversations/session-contract";
 import { isPiImageHint } from "../conversations/response-mode-reminders";
-import { withoutPassiveNotices, type InternalInput } from "../conversations/internal-input";
+import type { InternalInput } from "../conversations/internal-input";
 import { idSchema, type CakeArtifactV1 } from "./artifact-contract";
 
 /** Renderer-owned view identity only. The backend resolves all descriptive metadata and access. */
@@ -86,16 +86,4 @@ export function artifactTargetFromReminder(
   );
   if (!reminder) return undefined;
   return reminder.startsWith(`${prefix}${targetGuidance}`);
-}
-
-/** Outside is a clear candidate, not evidence that this conversation entered an artifact. */
-export function applyArtifactExitTransition(
-  text: string,
-  previouslyActive: boolean,
-  origin?: InternalInput,
-): string {
-  const body = withoutPassiveNotices(text, origin);
-  return !previouslyActive && artifactTargetFromReminder(body) === false
-    ? splitArtifactPresentationReminder(body).text + text.slice(body.length)
-    : text;
 }

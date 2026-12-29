@@ -1,8 +1,10 @@
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import {
-  applyArtifactExitTransition,
-  artifactTargetFromReminder,
-} from "../../../contracts/artifacts/artifact-presentation-context";
+  forgetArtifactViews,
+  readArtifactViews,
+  toldNoArtifactViews,
+  withArtifactViewChanges,
+} from "../../../contracts/artifacts/artifact-view-changes";
 import {
   originalInputOf,
   type InternalInput,
@@ -72,7 +74,7 @@ export function turnInputContent(input: {
   const previousModes = (delivery: "prompt" | "steer" | "follow-up") => {
     let presentation: ProjectSessionPresentationMode = "normal";
     let response: ConversationResponseMode = "text";
-    let artifactTarget = false;
+    let artifactViews = toldNoArtifactViews;
     const consume = (
       messages: readonly string[],
       origin?: (message: string) => InternalInput | undefined,
@@ -80,15 +82,16 @@ export function turnInputContent(input: {
       for (const message of messages) {
         presentation = presentationModeFromReminder(message) ?? presentation;
         response = responseModeFromReminder(message) ?? response;
-        artifactTarget =
-          artifactTargetFromReminder(
-            stripPresentationModeReminder(stripResponseModeReminder(message)),
-            origin?.(message),
-          ) ?? artifactTarget;
+        artifactViews = readArtifactViews(
+          artifactViews,
+          stripPresentationModeReminder(stripResponseModeReminder(message)),
+          origin?.(message),
+        );
       }
     };
     const branch = session.sessionManager.getBranch();
     const origins = internalInputOrigins(branch);
+    const inContext = new Set(session.sessionManager.buildContextEntries().map(({ id }) => id));
     for (const entry of branch) {
       if (entry.type !== "message" || entry.message.role !== "user") continue;
       const content =
@@ -99,6 +102,7 @@ export function turnInputContent(input: {
               .map((item) => item.text)
               .join("\n");
       consume([content], () => origins.get(entry.id));
+      if (!inContext.has(entry.id)) artifactViews = forgetArtifactViews(artifactViews);
     }
     if (delivery !== "prompt") {
       consume(session.getSteeringMessages(), (content) => input.internalInput(content));
@@ -116,7 +120,7 @@ export function turnInputContent(input: {
         (content) => input.internalInput(content),
       );
     }
-    return { presentation, response, artifactTarget };
+    return { presentation, response, artifactViews };
   };
 
   if (text.startsWith("/")) return promptText(text, attachments);
@@ -126,7 +130,7 @@ export function turnInputContent(input: {
       : delivery,
   );
   const content = promptText(
-    applyArtifactExitTransition(text, previous.artifactTarget, internal),
+    withArtifactViewChanges(text, previous.artifactViews, internal).text,
     attachments,
   );
   const presented =

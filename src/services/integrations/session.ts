@@ -90,6 +90,12 @@ import {
 } from "./projection";
 import { withVoiceGuidance, withoutVoiceMarkers } from "./voice-guidance";
 import {
+  forgetArtifactViews,
+  toldNoArtifactViews,
+  unknownArtifactViews,
+  withArtifactViewChanges,
+} from "../../contracts/artifacts/artifact-view-changes";
+import {
   responseModeFromReminder,
   type ResponseStyle,
 } from "../../contracts/conversations/response-mode-reminders";
@@ -150,6 +156,8 @@ interface AcceptedTurn {
   sender?: string;
   /** Its message tells the agent to answer for voice mode, or for text again. */
   guidance?: ResponseStyle;
+  /** Its message tells the agent which artifacts are open. */
+  tellsViews?: true;
   /** The last stop that the integration accepted. */
   stop?: TurnStop;
   /** Resolves once the integration has answered every stop. */
@@ -224,6 +232,14 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   for (const turn of stored?.pendingTurns ?? []) turns.set(turn.turnId, { ...turn });
   /** How the agent was last told to answer, by a message that it has read. */
   let toldMode = stored?.responseMode;
+  /** What it was last told about open artifacts. Not saved, so a reopened session hears it again. */
+  let toldViews = stored?.messageCount || stored?.fork ? unknownArtifactViews : toldNoArtifactViews;
+  let lastCompaction: string | undefined;
+  const noteCompaction = (part: { readonly kind: string; readonly id: string } | undefined) => {
+    if (part?.kind !== "compaction" || part.id === lastCompaction) return;
+    lastCompaction = part.id;
+    toldViews = forgetArtifactViews(toldViews);
+  };
   const savePending = () =>
     storage.updateMetadata(sessionId, {
       pendingTurns: Array.from(turns, ([turnId, { sender, guidance }]) => ({
@@ -268,6 +284,9 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       });
     runningTurns.observe(event);
     currentRun.observe(event);
+    if (event.type === "part-updated") noteCompaction(event.part);
+    if (event.type === "snapshot" || event.type === "snapshot-updated")
+      noteCompaction(event.snapshot.parts?.findLast(({ kind }) => kind === "compaction"));
     noteWork();
     // Noted at once, because Cake can read a newer snapshot before it handles these in turn.
     if (event.type === "snapshot" || event.type === "snapshot-updated")
@@ -1124,7 +1143,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         // The integration can end a turn before it answers the stop. Until then nobody knows
         // whether that stop ended it. Later events wait too, so that they stay in order.
         // A turn that finished or failed was not stopped.
-        const { stopping, guidance } = turn;
+        const { stopping, guidance, tellsViews } = turn;
         if (outcome === "aborted" && stopping)
           yield* Effect.promise(() => stopping).pipe(Effect.timeoutOption(stopAnswerTimeout));
         const stop = outcome === "aborted" ? turn.stop : undefined;
@@ -1213,9 +1232,9 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           savedNewestId = messages.at(-1)?.id;
           yield* changed;
         });
-        // Guidance in a withdrawn message was never read, so the next message repeats it.
+        // What a withdrawn message says was never read, so the next message repeats it.
         const read =
-          guidance !== undefined &&
+          (guidance !== undefined || tellsViews) &&
           (outcome === "complete" ||
             (yield* run("receipt", async () => session.receipt?.(turnId)).pipe(
               Effect.orElseSucceed(() => undefined),
@@ -1226,6 +1245,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
               yield* admissions.withPermit(
                 Effect.gen(function* () {
                   if (read) toldMode = turn.guidance ?? toldMode;
+                  if (tellsViews && !read) toldViews = unknownArtifactViews;
                   turns.delete(turnId);
                   noteWork();
                   status = { ...status, pending: active().length > 0 };
@@ -1442,7 +1462,20 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             Effect.mapError((e) => runtimeError("retain", e)),
           ),
         );
-        // Pi keeps the mode in its own transcript.
+        // It goes ahead of the queue, and of what the messages in it tell the agent.
+        const overtakes = delivery === "steer" && queuedIds.some((id) => turns.get(id)?.tellsViews);
+        // Pi keeps the mode and the open artifacts in its own transcript.
+        const known = overtakes ? unknownArtifactViews : toldViews;
+        const views =
+          integrationId !== "pi" && internal?._tag === "UserWithReminders"
+            ? withArtifactViewChanges(text, known, internal)
+            : { text };
+        if (internal?._tag === "UserWithReminders" && views.text !== text)
+          input = {
+            ...input,
+            text: views.text,
+            internal: { ...internal, text: withArtifactViewChanges(internal.text, known).text },
+          };
         const guided =
           integrationId === "pi"
             ? { input, guidance: undefined }
@@ -1465,6 +1498,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
           internal: input.internal,
           ...(sender ? { sender } : null),
           ...(guided.guidance ? { guidance: guided.guidance } : null),
+          ...(views.told ? { tellsViews: true } : null),
         });
         noteWork();
         yield* restore(
@@ -1488,6 +1522,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         if (response && response !== turnId)
           return yield* runtimeError("submit", "Wrong turn ID returned by integration");
         accepted = true;
+        // The queued messages come after this one and say again what they say.
+        if (views.told && !overtakes) toldViews = views.told;
         yield* savePending().pipe(
           Effect.catch((error) =>
             Effect.logError("Could not persist accepted turn metadata", error),
@@ -1705,6 +1741,10 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         const change = requested.pipe(
           Effect.tap(() => {
             const turn = edit && turns.get(edit.turnId);
+            if (turn?.tellsViews) {
+              delete turn.tellsViews;
+              toldViews = unknownArtifactViews;
+            }
             if (!turn?.guidance) return Effect.void;
             // The edit replaced the whole message, with the guidance in it.
             delete turn.guidance;

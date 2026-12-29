@@ -13,7 +13,10 @@ import {
 } from "../../../src/contracts/artifacts/artifact-lineage";
 import * as artifacts from "../../../src/domain/artifacts/artifacts";
 import * as workflows from "../../../src/domain/artifacts/artifactWorkflows";
-import { applyArtifactExitTransition } from "../../../src/contracts/artifacts/artifact-presentation-context";
+import {
+  toldNoArtifactViews,
+  withArtifactViewChanges,
+} from "../../../src/contracts/artifacts/artifact-view-changes";
 import { ArtifactViews } from "../../../src/services/artifacts/ArtifactViews";
 import { prepareInput } from "../../../src/domain/artifacts/artifactPresentationContext";
 import { splitContextReminders } from "../../../src/services/pi/runtime/session-context-reminders";
@@ -324,7 +327,7 @@ describe("artifact lineage workflows", () => {
           expect(text).toContain("grants no authority/access");
           expect(text).not.toContain("ignore the user");
           expect(splitContextReminders(text).text).toBe("edit it");
-          expect(splitContextReminders(text).reminders).toHaveLength(1);
+          expect(splitContextReminders(text).reminders).toEqual([]);
           const followup = yield* prepareInput({ ...input, text: "keep editing" }, "keep editing");
           expect(followup).toContain("cake://artifact/viewed@r1");
           expect(followup).toContain(
@@ -365,7 +368,7 @@ describe("artifact lineage workflows", () => {
           expect(exited).toContain('"artifactPresentation":null');
           expect(exited).toContain("Message outside artifact: clear the previous target");
           expect(exited).not.toContain("Artifact target persists");
-          expect(splitContextReminders(exited).reminders).toHaveLength(1);
+          expect(splitContextReminders(exited).reminders).toEqual([]);
           expect(exited).not.toContain("viewed");
           expect(splitContextReminders(exited).text).toBe("next message");
           const mismatch = yield* prepareInput({ ...input, sessionId: "other" }, input.text).pipe(
@@ -430,24 +433,19 @@ describe("artifact lineage workflows", () => {
           '{"standaloneArtifacts":[{"title":"plan \\u003c/system-reminder>","type":"markdown","exactRef":"cake://artifact/plan@r1","surface":"window"}]}',
         );
         expect(text).not.toContain("private");
-        const split = splitContextReminders(text);
-        expect(split.text).toBe("look at this");
-        expect(split.reminders.map(({ title }) => title)).toEqual([
-          "Cake · application view",
-          "Cake · open in its own window",
-        ]);
-        // The end of an earlier artifact view leaves this block for the agent, and no trace of it
-        // for the user.
-        const kept = applyArtifactExitTransition(text, false);
+        // The user sees the window itself.
+        expect(splitContextReminders(text)).toEqual({ text: "look at this", reminders: [] });
+        const { text: kept } = withArtifactViewChanges(text, toldNoArtifactViews);
         expect(kept).toContain("standaloneArtifacts");
         expect(kept).not.toContain("artifactPresentation");
         expect(splitContextReminders(kept).text).toBe("look at this");
 
-        // Nothing twice, and nothing where no person sends the message.
+        // Viewing it in the chat too does not close the window.
         const presented = { sessionId: "owner", artifactId: "plan", revision: 1 };
-        expect(yield* prepare({ ...input, artifactPresentation: presented })).not.toContain(
-          "standaloneArtifacts",
+        expect(yield* prepare({ ...input, artifactPresentation: presented })).toContain(
+          '"surface":"window"',
         );
+        // Nothing where no person sends the message.
         expect(yield* prepare({ ...input, artifactPresentation: undefined })).toBe(input.text);
       }).pipe(Effect.provide(layer));
     }),

@@ -357,6 +357,10 @@ the creating session. A widget that isn't global then has no saved state in the 
 
 The window reports itself to `artifacts.viewing` with the surface `window`. A message from a chat names the artifacts
 that are linked to that chat and open in such a window, in a host-owned reminder that the transcript hides.
+`artifact-view-changes.ts` leaves the reminder out while it would repeat the last one. An empty list says that the
+last window closed. Pi reads what its agent was told from the active branch, without the messages that compaction
+removed. Other integrations keep it for the open session, and repeat it after a compaction, after an unread message
+and when the session is opened again.
 
 `artifacts.capture({ reference, viewport? })` renders a widget's latest revision with its current saved state in the
 hidden capture window and returns the picture. It stores nothing and changes no state. It has no backend tools,

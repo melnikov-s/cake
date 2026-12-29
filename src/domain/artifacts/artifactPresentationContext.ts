@@ -16,16 +16,15 @@ import * as artifactWorkflows from "./artifactWorkflows";
 /** What the user has open outside the chat, as far as this chat may use it. */
 const standaloneArtifacts = Effect.fn("ArtifactPresentationContext.standaloneArtifacts")(function* (
   sessionId: string,
-  presented: string | undefined,
 ) {
   const storage = yield* Effect.serviceOption(ArtifactStorage);
   const views = yield* Effect.serviceOption(ArtifactViews);
-  if (Option.isNone(storage) || Option.isNone(views)) return [];
+  if (Option.isNone(storage) || Option.isNone(views)) return undefined;
   const { windows } = yield* views.value.read();
   const open = new Map(
     windows
       .flatMap(({ visible }) => visible)
-      .filter((view) => isStandaloneView(view) && view.lineageId !== presented)
+      .filter(isStandaloneView)
       .map((view) => [formatArtifactRef(view), view.surface] as const),
   );
   const linked = yield* Effect.forEach(open, ([exactRef, surface]) =>
@@ -51,10 +50,9 @@ export const prepareInput = Effect.fn("ArtifactPresentationContext.prepareInput"
   if (input.crossSession || input.artifactPresentation === undefined || /^[!/]/.test(input.text))
     return body;
   const view = input.artifactPresentation;
-  const text = addStandaloneArtifactsReminder(
-    body,
-    yield* standaloneArtifacts(input.sessionId, view?.artifactId),
-  );
+  const standalone = yield* standaloneArtifacts(input.sessionId);
+  // Each session leaves out what its agent already knows, which only the session can tell.
+  const text = standalone ? addStandaloneArtifactsReminder(body, standalone) : body;
   if (view === null) return addArtifactPresentationReminder(text, null);
   if (view.sessionId !== input.sessionId)
     return yield* new SessionChatError({
