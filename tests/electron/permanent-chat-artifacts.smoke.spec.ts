@@ -123,7 +123,7 @@ test("a Project Chat shows what its agent presents, on Claude and on Pi, also af
       await composer.press("Enter");
     };
     const choose = async (integration: string, model: RegExp) => {
-      await page.getByRole("button", { name: "Model configuration", exact: true }).click();
+      await page.getByRole("button", { name: /^Model configuration/ }).click();
       const picker = page.getByRole("dialog", { name: "Model configuration", exact: true });
       await picker.getByRole("combobox", { name: "Integration" }).click();
       await picker.getByRole("option", { name: integration, exact: true }).click();

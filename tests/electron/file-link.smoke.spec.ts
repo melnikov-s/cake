@@ -185,10 +185,9 @@ test("a file-path link opens IDE mode with VS Code and the shared Cake chat draw
     await hoverTooltip(websiteLink, "https://example.com/docs");
     await expect(websiteLink).toHaveAccessibleDescription("https://example.com/docs");
     const sessionLink = page.getByRole("link", { name: "this session" });
-    // Session links describe their label, the Session's title and then the reference (5c284c46).
-    const sessionDescription = new RegExp(`^this session.+cake://session/${sessionId}$`, "s");
-    await hoverTooltip(sessionLink, sessionDescription);
-    await expect(sessionLink).toHaveAccessibleDescription(sessionDescription);
+    // The tooltip names the Session. This one starts with an image, so its ID is its name.
+    await hoverTooltip(sessionLink, sessionId);
+    await expect(sessionLink).toHaveAccessibleDescription(sessionId);
     const presentation = (element: HTMLElement) => {
       const style = getComputedStyle(element);
       return { color: style.color, decoration: style.textDecorationLine };
@@ -196,8 +195,8 @@ test("a file-path link opens IDE mode with VS Code and the shared Cake chat draw
     const filePresentation = await link.evaluate(presentation);
     expect(filePresentation.decoration).toBe("underline");
     expect(await websiteLink.evaluate(presentation)).toEqual(filePresentation);
-    // Session links render as named pills rather than underlined prose (5c284c46).
-    expect(await sessionLink.evaluate(presentation)).toMatchObject({ decoration: "none" });
+    // Words of the agent's own stay an ordinary link; only the Session's title is a pill.
+    expect(await sessionLink.evaluate(presentation)).toEqual(filePresentation);
     const agentInput = page.getByRole("combobox", { name: "Message" });
     // The embedded editor is a separate WebContentsView. Its own content is not part of
     // the Cake page, so these checks read the view's geometry from the main process only.

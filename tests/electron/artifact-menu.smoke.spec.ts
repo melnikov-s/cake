@@ -61,7 +61,8 @@ for (const theme of ["light", "dark"] as const) {
           };
         });
         expect(Math.abs(geometry.titleOffset)).toBeLessThan(0.5);
-        expect(geometry.actions).toHaveLength(2);
+        // Its own window, fullscreen and close.
+        expect(geometry.actions).toHaveLength(3);
         for (const action of geometry.actions) {
           expect(action.width).toBe(geometry.actions[0]!.width);
           expect(action.height).toBe(action.width);

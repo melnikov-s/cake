@@ -520,9 +520,10 @@ test("Browser Mode embeds persistent Chromium, navigates, and attaches inspected
     await expect(
       second.locator(".transcript").getByRole("cell", { name: "Running", exact: true }),
     ).toBeVisible();
+    // A window opens on the chat; the browser does not cover it until the reader asks for it.
     const secondAddress = second.getByLabel("Browser address");
-    // Startup restores Browser Mode asynchronously; do not race it by clicking
-    // an Open button that is about to be replaced by the restored workspace.
+    await expect(secondAddress).toHaveCount(0);
+    await second.getByRole("button", { name: "Browser", exact: true }).click();
     await expect(secondAddress).toBeVisible();
     await secondAddress.fill(origin);
     await secondAddress.press("Enter");
@@ -535,6 +536,7 @@ test("Browser Mode embeds persistent Chromium, navigates, and attaches inspected
     const restoredPage = await application.firstWindow();
     await openSession(restoredPage, "Prepare the local app");
     const restoredAddress = restoredPage.getByLabel("Browser address");
+    await restoredPage.getByRole("button", { name: "Browser", exact: true }).click();
     await expect(restoredAddress).toHaveValue(`${origin}/changed-default`, { timeout: 20_000 });
     await restoredPage.getByRole("button", { name: "Close browser page", exact: true }).click();
     const closeConfirmation = restoredPage.getByRole("group", {

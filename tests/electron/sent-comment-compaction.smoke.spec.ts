@@ -130,7 +130,7 @@ test("a comment-only message leaves no sending row after a chat on Claude compac
     await capture("1-comment-answered");
 
     // The next message starts a new session, because the model changed.
-    const configuration = page.getByRole("button", { name: "Model configuration", exact: true });
+    const configuration = page.getByRole("button", { name: /^Model configuration/ });
     await configuration.click();
     const picker = page.getByRole("dialog", { name: "Model configuration", exact: true });
     await picker.getByRole("button", { name: "Change model" }).click();
