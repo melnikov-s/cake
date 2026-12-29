@@ -307,6 +307,16 @@ it.effect("limits what a browser can write, apart from what a desktop window can
       const { total, entries } = yield* page({ operation: "Window error" });
       expect(total).toBe(21);
       expect(entries[0]!.summary).toContain("Window error TypeError source=desktop");
+      yield* reports.record(connections.desktop(1), {
+        ...report,
+        kind: "widget",
+        artifactId: "drawing",
+        phase: "downloading",
+      });
+      yield* settle;
+      const [widget] = (yield* page({ operation: "Widget stopped" })).entries;
+      expect(widget!.summary).toContain("artifactId=drawing");
+      expect(widget!.summary).toContain("phase=downloading");
     }).pipe(Effect.provide(cake(directory)));
   }).pipe(Effect.provide(platform)),
 );
@@ -324,6 +334,8 @@ it("accepts only fixed forms from a browser", () => {
     { action: "click Buy milk" },
     { sessionId: "a sentence" },
     { partId: "x".repeat(161) },
+    { artifactId: "a sentence" },
+    { phase: "a sentence" },
     { trace: "../../etc" },
     { started: Array.from({ length: 9 }, () => "a.b") },
     { agoMs: -1 },

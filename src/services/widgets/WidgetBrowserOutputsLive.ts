@@ -6,9 +6,9 @@ import { WidgetBrowserOutput } from "../../contracts/widgets/widget-browser-outp
 import { InlineWidgetError } from "../../contracts/widgets/inline-widgets-errors";
 import { countDiskWrite } from "../diagnostics/disk-write-ledger";
 import { WidgetBrowserOutputs } from "./WidgetBrowserOutputs";
+import { widgetTokenPlaceholder } from "./inline-widget-frame-document";
 import type { CompiledInlineWidgetDocument } from "./inline-widget-service";
 
-const tokenPlaceholder = "__CAKE_WIDGET_TOKEN__";
 const maxBuildBytes = 96 * 1024 * 1024;
 const sha256 = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
 const AssetMetadata = Schema.Struct({
@@ -47,7 +47,7 @@ export const makeWidgetBrowserOutputsLive = (root: string) =>
       retain: Effect.fn("WidgetBrowserOutputs.retain")((compiled: CompiledInlineWidgetDocument) =>
         Effect.tryPromise({
           try: async () => {
-            const document = compiled.document.replaceAll(compiled.token, tokenPlaceholder);
+            const document = compiled.document.replaceAll(compiled.token, widgetTokenPlaceholder);
             const assets = compiled.assets ?? [];
             if (
               Buffer.byteLength(document) +
@@ -103,10 +103,10 @@ export const makeWidgetBrowserOutputsLive = (root: string) =>
             if (sha256(serialized) !== digest)
               throw new Error("Widget browser output manifest failed integrity verification");
             const manifest = Schema.decodeUnknownSync(Schema.fromJsonString(Manifest))(serialized);
-            const document = await readFile(join(directory, "document.html"), "utf8");
+            const document = await readFile(join(directory, "document.html"));
             if (sha256(document) !== manifest.documentDigest)
               throw new Error("Widget browser document failed integrity verification");
-            let bytes = Buffer.byteLength(document);
+            let bytes = document.byteLength;
             const assets = [];
             for (const asset of manifest.assets) {
               const data = await readFile(join(directory, asset.path));
@@ -116,7 +116,12 @@ export const makeWidgetBrowserOutputsLive = (root: string) =>
               assets.push({ path: asset.path, contentType: asset.contentType, data });
             }
             const token = randomUUID();
-            return { token, document: document.replaceAll(tokenPlaceholder, token), assets };
+            return {
+              token,
+              document: document.toString("utf8").replaceAll(widgetTokenPlaceholder, token),
+              assets,
+              output: { digest, document },
+            };
           },
           catch: (cause) => error("open-browser-output", cause),
         }),

@@ -18,6 +18,7 @@ const texts = new Map<string, RegExp>([
     "targetSessionId",
     "handleId",
     "partId",
+    "artifactId",
     "worktreeId",
     "savedTrace",
     "cake.rpc.correlation_id",

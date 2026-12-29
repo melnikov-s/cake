@@ -9,6 +9,10 @@ import { expect } from "vitest";
 import type { GoogleIdentityClaims } from "../../src/services/remote-access/GoogleSignIn";
 import type { RemoteAccessOptions } from "../../src/services/remote-access/RemoteAccess";
 import { openNetworkListener } from "../../src/server/NetworkListener";
+import {
+  publishInlineWidget,
+  revokeInlineWidget,
+} from "../../src/services/widgets/inline-widget-document-registry";
 import * as cakeChatLocations from "../../src/domain/cake-chats/cakeChatLocations";
 import { makeNetworkTestBackend } from "./fixtures/network-backend";
 import { rawClient } from "./fixtures/network-client";
@@ -197,10 +201,28 @@ it.live(
     Effect.gen(function* () {
       const f = yield* setup();
       expect(f.listener.editorPort).toBeUndefined();
+      const digest = "e".repeat(64);
+      const savedWidget = `/widget-assets/output/${digest}`;
+      const widget = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          publishInlineWidget({
+            token: crypto.randomUUID(),
+            document: "opened widget",
+            assets: [
+              { path: "assets/0/font.woff2", contentType: "font/woff2", data: Buffer.from("font") },
+            ],
+            output: { digest, document: Buffer.from("saved widget") },
+          }),
+        ),
+        ({ token }) => Effect.sync(() => revokeInlineWidget(token)),
+      );
       expect((yield* f.send("/")).location).toBe("/auth/login");
       for (const path of [
         "/assets/app.js",
         "/widget-assets/document/secret",
+        `/widget-assets/frame/${widget.token}`,
+        savedWidget,
+        `${savedWidget}/assets/0/font.woff2`,
         "/rpc",
         "/preview/lease/",
         "/editor/lease/",
@@ -214,6 +236,7 @@ it.live(
       const cookie = yield* f.signIn();
       expect((yield* f.send("/", { cookie })).body).toContain("Private Cake");
       expect((yield* f.send("/assets/app.js", { cookie })).status).toBe(200);
+      expect((yield* f.send(savedWidget, { cookie })).body).toBe("saved widget");
       expect((yield* f.send("/editor/lease/", { cookie })).status).toBe(403);
       expect((yield* f.send("/preview/lease/", { cookie })).status).toBe(403);
       expect((yield* f.send("/", { cookie, origin: "https://evil.example" })).status).toBe(403);

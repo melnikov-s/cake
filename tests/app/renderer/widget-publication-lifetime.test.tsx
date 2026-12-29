@@ -60,7 +60,7 @@ describe("mounted widget publication lifetime", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(15_000);
       });
-      expect(view.getByText("Widget stopped")).toBeDefined();
+      expect(view.getByText("Widget not loaded")).toBeDefined();
       expect(view.getByText(/did not finish loading/)).toBeDefined();
       expect(view.getByText("Widget fallback")).toBeDefined();
       await act(async () => {
@@ -105,7 +105,7 @@ describe("mounted widget publication lifetime", () => {
         await vi.advanceTimersByTimeAsync(60_000);
       });
       expect(view.container.querySelector('[data-widget-view-ready="true"]')).not.toBeNull();
-      expect(view.queryByText("Widget stopped")).toBeNull();
+      expect(view.queryByRole("alert")).toBeNull();
     } finally {
       view.unmount();
       fixture[Symbol.dispose]();

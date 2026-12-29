@@ -73,8 +73,10 @@ export function useInputEditHistory(
       pending.current = undefined;
     };
     const selected = () => state.select(inputSelection(element));
-    const keyDown = (event: KeyboardEvent) => {
+    const keyDown = (event: Event) => {
       if (
+        // Safari and password managers fill a field in with plain events that name no key.
+        !(event instanceof KeyboardEvent) ||
         !ownsShortcut(event) ||
         event.defaultPrevented ||
         event.isComposing ||

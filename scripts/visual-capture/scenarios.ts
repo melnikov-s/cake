@@ -1887,7 +1887,7 @@ const sessionReferencePills: VisualCaptureScenario = {
   region: (page) => page.locator(".transcript"),
 };
 
-async function retainArtifactBrowser(
+export async function retainArtifactBrowser(
   paths: ScenarioFixturePaths,
   language: "html" | "react",
   source: string,

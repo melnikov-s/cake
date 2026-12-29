@@ -91,12 +91,14 @@ export function browserAssetAt(assets: ReadonlyMap<string, BrowserAsset>, url: s
   return assets.get(url) ?? (parsePageAddress(url) ? assets.get("/") : undefined);
 }
 
-/** Emitted names contain a hash of the content, so a browser never has to ask for them again.
+/** For addresses that contain a hash of the content, so a browser never has to ask for them again.
  * `private` keeps them out of shared caches, which know nothing about the sign-in. */
+export const immutableCaching = "private, max-age=31536000, immutable";
 export const browserAssetCaching = (url: string) =>
-  url.startsWith("/assets/") ? "private, max-age=31536000, immutable" : undefined;
+  url.startsWith("/assets/") ? immutableCaching : undefined;
 
-const compressible = /^text\/|^font\/ttf|^image\/svg|^application\/manifest/;
+const compressible =
+  /^text\/|^font\/(?:ttf|otf)|^image\/svg|^application\/(?:manifest|json|wasm|octet-stream)/;
 type Encoding = "br" | "gzip";
 const encoders = {
   br: (body: Uint8Array) =>
@@ -106,7 +108,8 @@ const encoders = {
     }),
   gzip: (body: Uint8Array) => promisify(gzip)(body),
 };
-const encoded = new WeakMap<BrowserAsset, Partial<Record<Encoding, Promise<Uint8Array>>>>();
+/** By the bytes themselves, which are never changed. */
+const encoded = new WeakMap<Uint8Array, Partial<Record<Encoding, Promise<Uint8Array>>>>();
 
 /** Neither Tailscale nor most proxies compress, and the app is several megabytes of text. Each
  * asset is compressed once, when it is first asked for. */
@@ -122,7 +125,7 @@ export async function encodeBrowserAsset(
   const encoding = (["br", "gzip"] as const).find((name) => accepted.includes(name));
   if (!encoding || asset.body.byteLength < 1024 || !compressible.test(asset.contentType))
     return { body: asset.body };
-  const bodies = encoded.get(asset) ?? {};
-  encoded.set(asset, bodies);
+  const bodies = encoded.get(asset.body) ?? {};
+  encoded.set(asset.body, bodies);
   return { body: await (bodies[encoding] ??= encoders[encoding](asset.body)), encoding };
 }

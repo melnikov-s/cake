@@ -24,6 +24,12 @@ import type {
   WidgetItemOrigin,
 } from "../../contracts/widgets/widget-composer-item";
 import type { WidgetComposerStore, WidgetViewSession } from "./WidgetComposerStore";
+import type { ClientReport } from "../../contracts/diagnostics/client-report";
+import { isReportableId } from "../../contracts/diagnostics/client-report";
+import { ClientError } from "../client/Client";
+import { problemReports } from "../diagnostics/problem-reports";
+import { silenceLimit } from "../lib/silence-limit";
+import { widgetError } from "../lib/widget-error";
 
 export interface InlineWidgetState {
   language: InlineWidgetLanguage;
@@ -31,9 +37,20 @@ export interface InlineWidgetState {
   source: string;
   browser?: WidgetBrowserOutput;
   status: "building" | "ready" | "error";
+  /** The publication that the mounted frame shows. */
   compiled?: CompiledInlineWidget;
+  /** Keeps the widget's files available after a reconnect, while its frame stays as it is. */
+  renewed?: CompiledInlineWidget;
   diagnostic?: string;
+  /** `loading`: its files did not arrive. Changing its code would not help. */
+  failure?: "widget" | "loading";
+  /** The part of its files that has arrived, from 0 to 1. */
+  downloaded?: number;
+  /** The frame has shown its content. */
+  running?: boolean;
 }
+
+const LOADING_LIMIT_SECONDS = 15;
 
 /** Owns compilation state for sandboxed inline transcript widgets. */
 export class InlineWidgetStore extends Store<{
@@ -58,8 +75,11 @@ export class InlineWidgetStore extends Store<{
       const widgets = this.inlineWidgets;
       return () => {
         for (const [id, state] of Object.entries(this.states)) {
-          if (state.compiled) void widgets.release(state.compiled.token).catch(() => undefined);
-          this.clearBrowserReadyDeadline(id);
+          for (const { token } of [state.compiled, state.renewed].filter(
+            (item) => item !== undefined,
+          ))
+            void widgets.release(token).catch(() => undefined);
+          this.stopWaiting(id);
           delete this.states[id];
         }
         this.revisions.clear();
@@ -73,8 +93,9 @@ export class InlineWidgetStore extends Store<{
 
   /** Each mounted surface owns its compilation, including any still-pending result. */
   release(id: string) {
-    this.clearBrowserReadyDeadline(id);
+    this.stopWaiting(id);
     this.releaseCompiled(this.states[id]?.compiled);
+    this.releaseCompiled(this.states[id]?.renewed);
     delete this.states[id];
     this.revisions.delete(id);
   }
@@ -240,18 +261,98 @@ export class InlineWidgetStore extends Store<{
 
   readonly states: Record<string, InlineWidgetState> = observable({});
   private readonly revisions = observable(new Map<string, number>());
-  private readonly browserReadyDeadlines = observable(
-    new Map<string, ReturnType<typeof setTimeout>>(),
-  );
+  private readonly waiting = observable(new Map<string, ReturnType<typeof silenceLimit>>());
 
-  private clearBrowserReadyDeadline(id: string) {
-    clearTimeout(this.browserReadyDeadlines.get(id));
-    this.browserReadyDeadlines.delete(id);
+  private stopWaiting(id: string) {
+    this.waiting.get(id)?.stop();
+    this.waiting.delete(id);
   }
 
-  /** Only the owning frame's authenticated ready message completes a browser mount. */
-  browserViewReady(id: string, token: string) {
-    if (this.states[id]?.compiled?.token === token) this.clearBrowserReadyDeadline(id);
+  /** A published address is no proof that its frame loads, and a failed navigation says nothing. */
+  private waitForFrame(id: string) {
+    this.stopWaiting(id);
+    this.waiting.set(
+      id,
+      silenceLimit(LOADING_LIMIT_SECONDS, () =>
+        this.fail(id, {
+          failure: "loading",
+          diagnostic:
+            "The widget did not finish loading. Retry this view to open the same saved revision again.",
+          phase: "starting",
+          error: Object.assign(new Error(), { name: "WidgetDidNotStart" }),
+        }),
+      ),
+    );
+  }
+
+  /** Only the owning frame's authenticated messages prove that a browser mount succeeded. */
+  browserViewRunning(id: string, token: string) {
+    const state = this.states[id];
+    if (!state || state.compiled?.token !== token || state.running) return;
+    this.stopWaiting(id);
+    state.running = true;
+  }
+
+  get downloadsWidgets() {
+    return ClientContext.consume(this)!.widgetDownloads !== undefined;
+  }
+
+  /** What the frame of one opening shows. Undefined when that opening is over or has failed. */
+  async downloadDocument(id: string, token: string): Promise<string | undefined> {
+    const state = this.states[id];
+    const downloads = ClientContext.consume(this)!.widgetDownloads;
+    if (!downloads || !state?.browser || state.compiled?.token !== token) return undefined;
+    const current = () =>
+      !this.signal.aborted &&
+      this.states[id] === state &&
+      state.compiled?.token === token &&
+      state.status === "ready";
+    // The download has its own limit, which a slow connection does not reach.
+    this.stopWaiting(id);
+    // A frame that asks again has lost its page, for example because the browser needed its memory.
+    state.running = undefined;
+    try {
+      const document = await downloads.read(state.browser, (part) => {
+        if (current()) state.downloaded = part;
+      });
+      if (!current()) return undefined;
+      state.downloaded = 1;
+      this.waitForFrame(id);
+      return document;
+    } catch (error) {
+      if (current())
+        this.fail(id, {
+          failure: "loading",
+          diagnostic: error instanceof Error ? error.message : String(error),
+          phase: "downloading",
+          error,
+        });
+      return undefined;
+    }
+  }
+
+  private fail(
+    id: string,
+    problem: {
+      readonly failure: NonNullable<InlineWidgetState["failure"]>;
+      readonly diagnostic: string;
+      readonly phase: NonNullable<ClientReport["phase"]>;
+      readonly error: unknown;
+    },
+  ) {
+    const state = this.states[id];
+    // A widget that stopped often reports the same error again in another form.
+    if (!state || state.status === "error") return;
+    this.stopWaiting(id);
+    state.status = "error";
+    state.failure = problem.failure;
+    state.diagnostic = problem.diagnostic;
+    const artifactId = this.artifactStates[id]?.lineageId;
+    problemReports.report(problem.error, {
+      kind: "widget",
+      phase: problem.phase,
+      ...(artifactId !== undefined && isReportableId(artifactId) ? { artifactId } : null),
+    });
   }
 
   /** Retry the accepted immutable browser output, never regenerate or recompile source. */
@@ -271,12 +372,40 @@ export class InlineWidgetStore extends Store<{
     for (const [id, state] of Object.entries(this.states)) {
       const revision = (this.revisions.get(id) ?? 0) + 1;
       this.revisions.set(id, revision);
-      this.clearBrowserReadyDeadline(id);
+      if (state.browser && state.running && state.status === "ready" && this.downloadsWidgets) {
+        void this.renew(id, state, state.browser, revision);
+        continue;
+      }
+      this.stopWaiting(id);
       this.releaseCompiled(state.compiled);
       state.compiled = undefined;
       state.diagnostic = undefined;
+      state.failure = undefined;
+      state.downloaded = undefined;
+      state.running = undefined;
       state.status = "building";
       void this.compile(id, state, state.source, revision);
+    }
+  }
+
+  /**
+   * A running widget has everything it needs and may hold unsaved work, so its frame stays. A new
+   * publication lets it still load a font or image, whose addresses do not depend on the opening.
+   */
+  private async renew(
+    id: string,
+    state: InlineWidgetState,
+    browser: WidgetBrowserOutput,
+    revision: number,
+  ) {
+    try {
+      const renewed = await this.inlineWidgets.open(browser);
+      if (this.signal.aborted || this.revisions.get(id) !== revision || this.states[id] !== state)
+        return this.releaseCompiled(renewed);
+      this.releaseCompiled(state.renewed);
+      state.renewed = renewed;
+    } catch {
+      // The widget itself goes on, and the next reconnect tries again.
     }
   }
 
@@ -320,11 +449,14 @@ export class InlineWidgetStore extends Store<{
   }
 
   reportRuntimeError(id: string, diagnostic: string) {
-    const state = this.states[id];
-    if (!state) return;
-    this.clearBrowserReadyDeadline(id);
-    state.status = "error";
-    state.diagnostic = diagnostic;
+    // Browsers announce a harmless layout loop this way. Nothing failed.
+    if (diagnostic.startsWith("ResizeObserver loop")) return;
+    this.fail(id, {
+      failure: "widget",
+      diagnostic,
+      phase: this.states[id]?.running ? "running" : "starting",
+      error: widgetError(diagnostic),
+    });
   }
 
   private async compile(
@@ -348,26 +480,17 @@ export class InlineWidgetStore extends Store<{
       state.compiled = compiled;
       state.status = "ready";
       state.diagnostic = undefined;
-      if (state.browser) {
-        // A successful open publishes a URL, not proof that its iframe loaded.
-        // Navigation failures do not necessarily emit a widget runtime error.
-        this.browserReadyDeadlines.set(
-          id,
-          setTimeout(() => {
-            if (this.states[id] === state && state.compiled?.token === compiled.token)
-              this.reportRuntimeError(
-                id,
-                "The widget did not finish loading. Retry this view to open the same saved revision again.",
-              );
-          }, 15_000),
-        );
-      }
+      if (state.browser) this.waitForFrame(id);
     } catch (error) {
       if (this.signal.aborted || this.revisions.get(id) !== revision || this.states[id] !== state)
         return;
       state.compiled = undefined;
-      state.status = "error";
-      state.diagnostic = error instanceof Error ? error.message : String(error);
+      this.fail(id, {
+        failure: error instanceof ClientError && error.kind === "transport" ? "loading" : "widget",
+        diagnostic: error instanceof Error ? error.message : String(error),
+        phase: "opening",
+        error,
+      });
     }
   }
 }

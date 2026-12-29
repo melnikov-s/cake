@@ -28,6 +28,7 @@ import { DictationError } from "../../contracts/dictation/dictation-data";
 import { keepSharedRun } from "../../contracts/conversations/shared-run";
 import type { Attachment } from "../../contracts/conversations/session-contract";
 import type { BrowserFiles } from "./BrowserFiles";
+import type { WidgetDownloads } from "./widget-downloads";
 import { browserFileChunk } from "./BrowserFiles";
 import type { BrowserMenuStore } from "../stores/BrowserMenuStore";
 import { browserMenus } from "./BrowserMenus";
@@ -153,6 +154,7 @@ export function makeClient(
         connection: HostConnection;
         outboxStorage?: OutboxStorage;
         phoneDrafts?: Client["phoneDrafts"];
+        widgetDownloads?: WidgetDownloads;
         openExternalUrl(url: string): Promise<void>;
         files: BrowserFiles;
         menus: BrowserMenuStore;
@@ -500,6 +502,7 @@ export function makeClient(
   return {
     outbox,
     phoneDrafts: host?.kind === "browser" ? host.phoneDrafts : undefined,
+    widgetDownloads: host?.kind === "browser" ? host.widgetDownloads : undefined,
     speechOutput: {
       ...commands("speechOutput"),
       synthesize: (request, consume, options) =>

@@ -17,6 +17,8 @@ export interface CompiledInlineWidgetDocument {
   document: string;
   token: string;
   assets?: ReadonlyArray<WidgetBrowserAsset>;
+  /** Set for saved output: the same bytes every time it is opened, with a placeholder as token. */
+  output?: { readonly digest: string; readonly document: Uint8Array };
 }
 
 import { artifactStateWireError } from "../../contracts/widgets/artifact-state-wire";

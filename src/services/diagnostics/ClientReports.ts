@@ -14,6 +14,7 @@ const titles = {
   startup: "Window could not start",
   request: "Window request failed",
   conversation: "Conversation problem",
+  widget: "Widget stopped",
 } as const satisfies Record<ClientReport["kind"], string>;
 
 /** Writes what a window or browser reports to Cake's log, within fixed limits. */

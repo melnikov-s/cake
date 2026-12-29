@@ -803,3 +803,31 @@ button.work-log-step-trigger:enabled:hover {
     opacity: 0.38;
   }
 }
+
+/* A frame that a full-screen surface shows without moving it: src/renderer/lib/frame-in-place.ts.
+   Its ancestors must neither clip it nor hold its fixed position, and only it stays visible. */
+[data-frame-path] {
+  contain: none !important;
+  transform: none !important;
+  filter: none !important;
+  backdrop-filter: none !important;
+  perspective: none !important;
+  will-change: auto !important;
+  clip-path: none !important;
+}
+
+[data-frame-path="branch"] {
+  /* Just below the surface's 45, and above every pane that the surface covers. */
+  z-index: 44;
+  visibility: hidden;
+}
+
+[data-shown-in-place] {
+  position: fixed;
+  visibility: visible;
+  background: var(--background);
+}
+
+body:has([data-resizing]) [data-shown-in-place] iframe {
+  pointer-events: none;
+}

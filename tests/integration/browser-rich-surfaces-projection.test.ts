@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { chromium, expect as browserExpect } from "@playwright/test";
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { expect, it } from "vitest";
 import { decodeArtifactLineageId } from "../../src/contracts/artifacts/artifact-lineage";
 import * as cakeChatLocations from "../../src/domain/cake-chats/cakeChatLocations";
@@ -151,7 +151,7 @@ it("selects published widget and HTML artifacts through the real library project
           expect(await widgetFrame.getAttribute("sandbox")).toBe("allow-scripts allow-downloads");
           const widgetUrl = new URL((await widgetFrame.getAttribute("src")) ?? "");
           expect(`${widgetUrl.origin}${widgetUrl.pathname}`).toMatch(
-            new RegExp(`^http://127\\.0\\.0\\.1:${port}/widget-assets/document/[0-9a-f-]{36}$`),
+            new RegExp(`^http://127\\.0\\.0\\.1:${port}/widget-assets/frame/[0-9a-f-]{36}$`),
           );
           expect(widgetUrl.hash).toMatch(/^#cake-widget=/);
           expect(
@@ -162,7 +162,7 @@ it("selects published widget and HTML artifacts through the real library project
           });
           await widget.getByRole("link", { name: "Navigate widget" }).click();
           await browserExpect
-            .poll(() => page.frame({ url: /widget-assets\/document/ })?.url())
+            .poll(() => page.frame({ url: /widget-assets\/frame/ })?.url())
             .toContain("#visited");
           await page.getByRole("button", { name: /Browser HTML fixture/ }).click();
           const html = page.frameLocator('iframe[title="Browser HTML fixture"]');
@@ -179,6 +179,154 @@ it("selects published widget and HTML artifacts through the real library project
           await browser.close();
         }
       });
+    }).pipe(Effect.scoped),
+  );
+}, 60_000);
+
+it("downloads a widget once for reloads and Cake restarts, and a changed revision anew", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const directory = yield* Effect.acquireRelease(
+        Effect.promise(() => mkdtemp(join(tmpdir(), "cake-widget-caching-"))),
+        (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
+      );
+      const storageContext = yield* Layer.build(
+        makeArtifactStorageLive(directory).pipe(
+          Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
+        ),
+      );
+      const storage = Context.get(storageContext, ArtifactStorage);
+      const outputs = makeWidgetBrowserOutputsLive(join(directory, "browser-outputs"));
+      const controlled = browserBackendAdapter();
+      const lineageId = decodeArtifactLineageId("cached-widget");
+      const publish = Effect.fn(function* (revision: number, heading: string) {
+        const source = `<h1>${heading}</h1><!-- ${"large ".repeat(20_000)} -->`;
+        const compiled = yield* Effect.promise(() =>
+          compileInlineWidget("html", source, "artifact"),
+        );
+        const browser = yield* Effect.flatMap(WidgetBrowserOutputs, (service) =>
+          service.retain(compiled),
+        ).pipe(Effect.provide(outputs));
+        const snapshot = {
+          protocol: "cake.artifact/v1" as const,
+          id: "cached-widget",
+          sessionId: controlled.existingId,
+          revision,
+          kind: "widget" as const,
+          title: "Cached widget",
+          payload: {
+            language: "html" as const,
+            source,
+            browser,
+            brief: "Fixture",
+            generationSessionId: "generated",
+          },
+          fallback: { markdown: "Widget fallback" },
+          interaction: { mode: "present" as const },
+        };
+        const publication = {
+          lineageId,
+          expectedLatestRevision: revision - 1,
+          snapshot,
+          workingDirectory: "/project",
+        };
+        yield* revision === 1
+          ? storage.publishWithLink(publication, {
+              lineageId,
+              target: { type: "session", sessionId: controlled.existingId },
+              selection: { mode: "follow-latest" },
+              createdAt: new Date(0).toISOString(),
+            })
+          : storage.publish(publication);
+        return browser.digest;
+      });
+      /** Each start has a new backend, as after a restart of Cake, over the same files. */
+      const start = Effect.fn(function* (port: number) {
+        const scope = yield* Scope.make();
+        const listener = yield* Effect.gen(function* () {
+          const backend = yield* makeNetworkTestBackend({
+            adapter: controlled.adapter,
+            models: [browserTestModel],
+          });
+          const widgets = yield* Layer.build(
+            makeInlineWidgetsLive({
+              publish: publishInlineWidget,
+              revoke: revokeInlineWidget,
+            }).pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  outputs,
+                  Layer.mock(WidgetPackages, { directory: join(directory, "packages") }),
+                  Layer.succeed(ClientConnections, Context.get(backend.context, ClientConnections)),
+                ),
+              ),
+            ),
+          );
+          return yield* openNetworkListener(
+            { port, browserAssetsDirectory: resolve("out/browser") },
+            {
+              homeDirectory: "/home/test",
+              cakeChat: {
+                agentDirectory: "/agent",
+                location: cakeChatLocations.make({
+                  homeDirectory: "/home/test",
+                  sessionDirectory: "/chat",
+                }),
+              },
+            },
+          ).pipe(
+            Effect.provideContext(
+              Context.add(
+                Context.add(backend.context, ArtifactStorage, storage),
+                InlineWidgets,
+                Context.get(widgets, InlineWidgets),
+              ),
+            ),
+          );
+        }).pipe(Scope.provide(scope));
+        assert.equal(listener.address._tag, "InetAddressV4");
+        return { port: listener.address.port, stop: Scope.close(scope, Exit.void) };
+      });
+
+      const first = yield* publish(1, "First drawing");
+      const cake = yield* start(0);
+      const browser = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ channel: "chromium-headless-shell" })),
+        (value) => Effect.promise(() => value.close()),
+      );
+      const page = yield* Effect.promise(() => browser.newPage());
+      page.setDefaultTimeout(15_000);
+      let downloads: string[] = [];
+      yield* Effect.promise(async () => {
+        const session = await page.context().newCDPSession(page);
+        await session.send("Network.enable");
+        session.on("Network.responseReceived", ({ response }) => {
+          const digest = /\/widget-assets\/output\/([0-9a-f]{64})$/.exec(response.url)?.[1];
+          if (digest && !response.fromDiskCache) downloads.push(digest);
+        });
+      });
+      const open = (heading: string) =>
+        Effect.promise(async () => {
+          downloads = [];
+          await page.goto(`http://127.0.0.1:${cake.port}`);
+          await page.getByRole("button", { name: "Artifacts", exact: true }).click();
+          await page.mouse.move(640, 450);
+          await page.getByRole("button", { name: /Cached widget/ }).click();
+          await browserExpect(
+            page
+              .frameLocator('iframe[title="Cached widget"]')
+              .getByRole("heading", { name: heading }),
+          ).toBeVisible();
+          return downloads;
+        });
+      expect(yield* open("First drawing")).toEqual([first]);
+      expect(yield* open("First drawing")).toEqual([]);
+      yield* cake.stop;
+      const restarted = yield* start(cake.port);
+      yield* Effect.addFinalizer(() => restarted.stop);
+      expect(yield* open("First drawing")).toEqual([]);
+      const second = yield* publish(2, "Second drawing");
+      expect(yield* open("Second drawing")).toEqual([second]);
     }).pipe(Effect.scoped),
   );
 }, 60_000);

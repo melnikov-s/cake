@@ -16,12 +16,18 @@ import { Socket, SocketServer } from "effect/socket";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import {
   browserAssetAt,
+  type BrowserAsset,
   browserAssetCaching,
   encodeBrowserAsset,
+  immutableCaching,
   isPublicBrowserAsset,
   loadBrowserAssets,
 } from "./browserAssets";
-import { inlineWidgetResource } from "../services/widgets/inline-widget-document-registry";
+import {
+  inlineWidgetFrame,
+  inlineWidgetOutput,
+  inlineWidgetResource,
+} from "../services/widgets/inline-widget-document-registry";
 import { extensionCompanionModuleSource } from "../services/pi/runtime/extension-companion-module-registry";
 import { inlineWidgetContentSecurityPolicy } from "../services/electron/inline-widget-policy";
 import { VsCodeServer } from "../services/vscode/VsCodeServer";
@@ -91,6 +97,44 @@ const listenError =
           retryableBind: retryableBind(error.reason.cause),
           message: `Cannot listen on ${address}: ${String(error.reason.cause)}`,
         });
+
+/** Widget files have exact addresses: by the token of one opening, or by their content. */
+function widgetRoute(url = "") {
+  const match =
+    /^\/widget-assets\/(document|frame|output)\/([0-9a-f-]{36}|[0-9a-f]{64})(?:\/(assets\/[^?#]*))?$/.exec(
+      url,
+    );
+  if (!match) return undefined;
+  try {
+    return { kind: match[1]!, id: match[2]!, path: decodeURIComponent(match[3] ?? "") };
+  } catch {
+    return undefined;
+  }
+}
+
+function widgetFile({ kind, id, path }: NonNullable<ReturnType<typeof widgetRoute>>) {
+  if (kind === "document") return inlineWidgetResource(id, path);
+  if (kind === "output") return inlineWidgetOutput(id, path);
+  const frame = path ? undefined : inlineWidgetFrame(id);
+  return frame === undefined
+    ? undefined
+    : { data: Buffer.from(frame, "utf8"), contentType: "text/html; charset=utf-8" };
+}
+
+function sendAsset(request: IncomingMessage, response: ServerResponse, asset: BrowserAsset) {
+  response.setHeader("Content-Type", asset.contentType);
+  response.setHeader("Vary", "Accept-Encoding");
+  void encodeBrowserAsset(asset, request.headers["accept-encoding"]).then(
+    ({ body, encoding }) => {
+      if (response.destroyed) return;
+      if (encoding) response.setHeader("Content-Encoding", encoding);
+      response.setHeader("Content-Length", body.byteLength);
+      response.writeHead(200);
+      response.end(request.method === "HEAD" ? undefined : body);
+    },
+    () => response.destroy(),
+  );
+}
 
 /** Explicitly invoked by a host, never on import. Owns sockets/requests only.
  * Supply acquired backend Services in the caller's Context, NOT a new backend Layer.
@@ -228,17 +272,8 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
         !upgrade &&
         (request.method === "GET" || request.method === "HEAD")
       ) {
-        const resource = /^\/widget-assets\/document\/([0-9a-f-]{36})\/(assets\/[^?#]*)$/.exec(
-          request.url ?? "",
-        );
-        if (resource) {
-          try {
-            if (inlineWidgetResource(resource[1]!, decodeURIComponent(resource[2]!)))
-              return undefined;
-          } catch {
-            /* invalid URL remains refused */
-          }
-        }
+        const route = widgetRoute(request.url);
+        if (route?.path && widgetFile(route)) return undefined;
       }
       // Serving explicitly enables exact HTTP same-origin access. Explicit origins replace this default.
       const editorRoute = !isolatedEditor && request.url?.startsWith("/editor/") === true;
@@ -294,40 +329,31 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
       }
       // Exact, capability-addressed in-memory publications only. Never proxy a path or
       // read a workspace file on behalf of a sandboxed frame.
-      const widgetMatch =
-        /^\/widget-assets\/document\/([0-9a-f-]{36})(?:\/(assets\/[^?#]*))?$/.exec(
-          request.url ?? "",
-        );
-      let resourcePath: string | undefined;
-      try {
-        resourcePath = decodeURIComponent(widgetMatch?.[2] ?? "");
-      } catch {
-        resourcePath = undefined;
-      }
-      const resource =
-        widgetMatch && resourcePath !== undefined
-          ? inlineWidgetResource(widgetMatch[1]!, resourcePath)
-          : undefined;
+      const route = widgetRoute(request.url);
+      const resource = route && widgetFile(route);
       const moduleToken = /^\/widget-assets\/module\/([0-9a-f]{64})$/.exec(request.url ?? "")?.[1];
       const module = moduleToken ? extensionCompanionModuleSource(moduleToken) : undefined;
       if (resource !== undefined || module !== undefined) {
-        const body = resource ? Buffer.from(resource.data) : Buffer.from(module ?? "", "utf8");
-        response.setHeader(
-          "Content-Type",
-          resource?.contentType ?? "text/javascript; charset=utf-8",
-        );
-        response.setHeader("Content-Length", body.byteLength);
+        const asset = {
+          body: resource?.data ?? Buffer.from(module ?? "", "utf8"),
+          contentType: resource?.contentType ?? "text/javascript; charset=utf-8",
+        };
         response.setHeader("Referrer-Policy", "no-referrer");
         if (resource !== undefined) {
-          response.setHeader("Access-Control-Allow-Origin", "*");
+          if (route?.kind === "output") {
+            response.setHeader("Cache-Control", immutableCaching);
+            // The body can be compressed, and a download shows how far it is.
+            response.setHeader("Cake-Content-Length", asset.body.byteLength);
+          }
+          if (route?.kind !== "output" || route.path)
+            response.setHeader("Access-Control-Allow-Origin", "*");
           // Keep published content opaque even when opened outside its sandboxed iframe.
           response.setHeader(
             "Content-Security-Policy",
             `${inlineWidgetContentSecurityPolicy}; sandbox allow-scripts allow-downloads`,
           );
         }
-        response.writeHead(200);
-        response.end(request.method === "HEAD" ? undefined : body);
+        sendAsset(request, response, asset);
         return;
       }
       const asset = assets && browserAssetAt(assets, request.url ?? "");
@@ -336,8 +362,6 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
         response.end("Not found");
         return;
       }
-      response.setHeader("Content-Type", asset.contentType);
-      response.setHeader("Vary", "Accept-Encoding");
       const caching = browserAssetCaching(request.url ?? "");
       if (caching) response.setHeader("Cache-Control", caching);
       const browserHost = bracketHost(new URL(`http://${request.headers.host}`).hostname);
@@ -351,16 +375,7 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
         "Content-Security-Policy",
         `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; frame-src 'self' blob: ${frameOrigin}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`,
       );
-      void encodeBrowserAsset(asset, request.headers["accept-encoding"]).then(
-        ({ body, encoding }) => {
-          if (response.destroyed) return;
-          if (encoding) response.setHeader("Content-Encoding", encoding);
-          response.setHeader("Content-Length", body.byteLength);
-          response.writeHead(200);
-          response.end(request.method === "HEAD" ? undefined : body);
-        },
-        () => response.destroy(),
-      );
+      sendAsset(request, response, asset);
     };
     const http = yield* Effect.acquireRelease(
       Effect.sync(() =>

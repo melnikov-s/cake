@@ -18,7 +18,8 @@ export function createTestClient(overrides: TestClientOverrides = {}): Client {
   return new Proxy(target, {
     get(_target, group: string | symbol) {
       // These optional browser capabilities are absent, not RPC services, by default.
-      if (group === "outbox" || group === "phoneDrafts") return overrides[group];
+      if (group === "outbox" || group === "phoneDrafts" || group === "widgetDownloads")
+        return overrides[group];
       const existing = groups.get(group);
       if (existing) return existing;
 

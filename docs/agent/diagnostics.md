@@ -32,4 +32,5 @@ Something slow that you can repeat: do it once, list `{"kinds":["operation"],"op
 - An operation that waits, for example for a git process or a model, shows how long, not what the other side did.
 - Expected refusals and cancellations save no trace. Refused requests are in the log as `Window request failed`.
 - A chat that could not show an item, or could not apply an update, is in the log as `Conversation problem`, with its `sessionId` and, for an item, its `partId`. The chat itself shows what was wrong.
+- A widget that stopped or did not load is in the log as `Widget stopped`, with its `artifactId` and the `phase` it was in: `opening`, `downloading`, `starting` or `running`. Only `running` points at the widget's own code; the others are usually the connection.
 - The same problem is saved once an hour. `repeated N times before` counts the rest.

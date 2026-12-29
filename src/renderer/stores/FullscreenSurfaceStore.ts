@@ -1,4 +1,5 @@
 import { observable, Store } from "r-state-tree";
+import { surfaceContains } from "../lib/frame-in-place";
 import { fullscreenEscapeOverlay, fullscreenFrameEscapeEvent } from "../lib/fullscreen-escape";
 
 interface FullscreenSurfaceStoreProps {
@@ -68,7 +69,8 @@ export class FullscreenSurfaceStore extends Store<FullscreenSurfaceStoreProps> {
     if (
       !(event.target instanceof HTMLIFrameElement) ||
       document.activeElement !== event.target ||
-      !surface?.element.contains(event.target)
+      !surface ||
+      !surfaceContains(surface.element, event.target)
     )
       return;
     this.dismissOnEscape(event);
@@ -107,7 +109,7 @@ export class FullscreenSurfaceStore extends Store<FullscreenSurfaceStoreProps> {
     // the browser window center, which can be outside a constrained viewport).
     const { left, top, width, height } = surface.element.getBoundingClientRect();
     const hit = document.elementFromPoint?.(left + width / 2, top + height / 2);
-    if (hit && !surface.element.contains(hit)) return;
+    if (hit && !surfaceContains(surface.element, hit)) return;
 
     // Claim Escape before it can reach an input (e.g. stop a running response)
     // or bubble through the viewer's React portal into the underlying chat.

@@ -93,6 +93,7 @@ export function FullscreenSurface({
     // (e.g. a diagram's own fullscreen view) stack on top of it.
     <div
       ref={surfaceRef}
+      data-slot="fullscreen-surface"
       data-transcript-selection-owner={transcript?.selectionOwnerId}
       className={cn(
         "safe-x inset-0 z-45 flex flex-col bg-background text-foreground motion-safe:animate-fade-in",

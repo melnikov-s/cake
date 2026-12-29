@@ -1,6 +1,14 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { showInPlace } from "@/lib/frame-in-place";
 import { ResizeHandle } from "./resize-handle";
+
+/** Newer than the DOM declarations of our pinned TypeScript, and missing in Safari. */
+interface AtomicMoveTarget {
+  moveBefore(node: Node, child: Node | null): void;
+}
+const hasMoveBefore = (target: Element): target is Element & AtomicMoveTarget =>
+  "moveBefore" in target;
 
 /** View-local geometry; never stored in the document rendered by the surface. */
 export function ResizableSurface({
@@ -25,28 +33,28 @@ export function ResizableSurface({
     element.className = "h-full min-h-0 w-full overflow-hidden";
     return element;
   });
-  const move = useCallback(
+  // An ordinary move reloads the frame, and with it goes unsaved work. An atomic move keeps it.
+  // Safari has none, so there the frame stays where it is and only its layout changes.
+  const putBack = useRef<(() => void) | undefined>(undefined);
+  const show = useCallback(
     (target: HTMLDivElement | null) => {
       if (!target || mount.parentElement === target) return;
       if (!mount.isConnected) target.append(mount);
-      else {
-        // A normal append/reparent reloads iframe documents. Chromium's atomic
-        // move preserves the browsing context, including unsaved editor state.
-        // SAFETY: Electron 44's Chromium supports Element.moveBefore; our pinned
-        // TypeScript DOM declarations predate this standard DOM method.
-        (
-          target as HTMLDivElement & { moveBefore(node: Node, child: Node | null): void }
-        ).moveBefore(mount, null);
-      }
+      else if (hasMoveBefore(target)) target.moveBefore(mount, null);
+      else putBack.current = showInPlace(mount, target);
     },
     [mount],
   );
-  useLayoutEffect(() => move(inline.current), [move]);
+  useLayoutEffect(() => show(inline.current), [show]);
   // Ref detachment runs before removal of the fullscreen DOM subtree. Restore
   // the connected iframe atomically then, not in a later layout effect.
   const expandedRef = useCallback(
-    (node: HTMLDivElement | null) => move(node ?? inline.current),
-    [move],
+    (node: HTMLDivElement | null) => {
+      putBack.current?.();
+      putBack.current = undefined;
+      show(node ?? inline.current);
+    },
+    [show],
   );
   return (
     <div className={fill ? "relative h-full min-h-0 min-w-0" : "relative min-w-0"}>

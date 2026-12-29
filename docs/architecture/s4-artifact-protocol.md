@@ -561,6 +561,13 @@ Capture failure/cancellation publishes nothing; transient document tokens are
 released. Runtime JSON normalization belongs to the widget, just as for other
 live state edits. The capture proves one initial render, not all interactions.
 
+The browser app downloads retained output from an address based on its digest, compressed and with
+`Cache-Control: private, immutable`, so reloads and restarts of Cake do not download it again. The
+frame itself loads only a small page for its one-time token; the host hands it the document, which it
+writes into itself and so keeps the sandbox, origin and policy of that page. Output is served only while
+an opening of it is published, behind the same sign-in as the rest of Cake. A download fails after 15
+seconds without data, not after a total time.
+
 An implementation must actually read artifact state for new data to affect it;
 instantiation does not rewrite hardcoded source. Old implementations need an
 explicit source revision to adopt data-driven behavior. Reopening/presenting

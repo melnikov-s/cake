@@ -2,6 +2,8 @@ import { Option, Schema } from "effect";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Markdown } from "@/components/ai-elements/markdown";
 import { WidgetFailure } from "./widget-failure";
+import { WidgetLoading } from "./widget-loading";
+import { cn } from "@/lib/utils";
 import { useWidgetUpdates } from "../hooks/use-widget-updates";
 import type { ArtifactNavigationContext } from "../../contracts/artifacts/artifact-navigation-context";
 import { observer } from "r-state-tree/react";
@@ -69,6 +71,10 @@ export const WidgetArtifact = observer(function WidgetArtifact({
   const iframe = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(220);
   const [readyToken, setReadyToken] = useState<string>();
+  const loadDocument = useCallback(
+    async (token: string) => inlineWidgets?.downloadDocument(id, token),
+    [id, inlineWidgets],
+  );
   const activeToken = state?.status === "error" ? undefined : state?.compiled?.token;
   useWidgetSpeech(iframe, activeToken, inlineWidgets?.speech);
   useWidgetUpdates(iframe, activeToken, inlineWidgets, id);
@@ -147,10 +153,10 @@ export const WidgetArtifact = observer(function WidgetArtifact({
       // DOMContentLoaded's state handshake also delivers the latest navigation snapshot.
       if (parsed.value.type === "artifact-state-read" || parsed.value.type === "ready")
         postContext();
-      if (parsed.value.type === "ready") {
-        inlineWidgets.browserViewReady(id, state.compiled.token);
-        setReadyToken(state.compiled.token);
-      }
+      // The first size arrives as soon as the page is there. "ready" also waits for its fonts.
+      if (parsed.value.type === "height" || parsed.value.type === "ready")
+        inlineWidgets.browserViewRunning(id, state.compiled.token);
+      if (parsed.value.type === "ready") setReadyToken(state.compiled.token);
       if (parsed.value.type === "height")
         setHeight(Math.max(120, Math.min(1_200, Math.ceil(parsed.value.value))));
       if (parsed.value.type === "error")
@@ -309,8 +315,9 @@ export const WidgetArtifact = observer(function WidgetArtifact({
         <WidgetFailure
           diagnostic={state.diagnostic ?? "Widget view unavailable"}
           retry={() => inlineWidgets.retryBrowserView(id)}
+          loading={state.failure === "loading"}
           repair={
-            inlineWidgets.canRepair
+            inlineWidgets.canRepair && state.failure !== "loading"
               ? () => inlineWidgets.repair(artifact, state.diagnostic ?? "Widget view unavailable")
               : undefined
           }
@@ -318,10 +325,15 @@ export const WidgetArtifact = observer(function WidgetArtifact({
         <Markdown>{artifact.fallback.markdown}</Markdown>
       </div>
     );
-  if (!state?.compiled) return <div className="min-h-55" aria-busy="true" />;
+  if (!state?.compiled)
+    return (
+      <div className={cn("relative min-h-55", fill && "h-full")}>
+        <WidgetLoading title={artifact.title ?? artifact.id} />
+      </div>
+    );
   return (
     <div
-      className={fill ? "flex h-full min-h-0 flex-col" : "flex flex-col"}
+      className={cn("relative flex flex-col", fill && "h-full min-h-0")}
       data-widget-view-id={id}
       data-widget-view-ready={readyToken === state.compiled.token}
     >
@@ -331,9 +343,13 @@ export const WidgetArtifact = observer(function WidgetArtifact({
         title={artifact.title ?? artifact.id}
         compiled={state.compiled}
         downloads
+        loadDocument={inlineWidgets.downloadsWidgets ? loadDocument : undefined}
         presentation={presentation}
         style={fill ? undefined : { height }}
       />
+      {!state.running && (
+        <WidgetLoading title={artifact.title ?? artifact.id} downloaded={state.downloaded} />
+      )}
     </div>
   );
 });

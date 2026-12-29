@@ -9,6 +9,9 @@ it("maps only matching published capabilities on a browser origin", () => {
   expect(widgetDocumentUrl(compiled, browser)).toBe(
     `${browser.origin}/widget-assets/document/${token}`,
   );
+  expect(widgetDocumentUrl(compiled, browser, true)).toBe(
+    `${browser.origin}/widget-assets/frame/${token}`,
+  );
   expect(widgetDocumentUrl(compiled, { protocol: "file:", origin: "null" })).toBe(compiled.url);
   expect(
     widgetDocumentUrl({ ...compiled, url: "https://other.example/steal" }, browser),

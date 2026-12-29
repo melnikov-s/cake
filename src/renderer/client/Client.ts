@@ -31,6 +31,7 @@ import type {
 } from "../../contracts/filesystem/file-location";
 import type { CommandGroup } from "./command-group";
 import type { ComposerInputElement } from "../lib/composer-input-element";
+import type { WidgetDownloads } from "./widget-downloads";
 import type { WidgetBrowserOutput } from "../../contracts/widgets/widget-browser-output";
 import type {
   BoardDescriptionPage,
@@ -873,6 +874,8 @@ export interface Client {
   };
   readonly interviews: InterviewCommands;
   readonly inlineWidgets: InlineWidgetCommands;
+  /** Only in a browser. The desktop app's frames read saved widget output from the app itself. */
+  readonly widgetDownloads?: WidgetDownloads | undefined;
   readonly foundation: CommandGroup<CakeIpcClientService["foundation"]>;
 }
 

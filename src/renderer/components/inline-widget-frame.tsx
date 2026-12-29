@@ -14,6 +14,7 @@ import type { CompiledInlineWidget } from "../../contracts/widgets/inline-widget
 import { widgetDocumentUrl } from "../lib/widget-document-url";
 import { Option, Schema } from "effect";
 import {
+  inlineWidgetDocumentRequest,
   inlineWidgetEscapeMessage,
   inlineWidgetLinkMessage,
   inlineWidgetScrollInputMessage,
@@ -34,6 +35,8 @@ export const InlineWidgetFrame = forwardRef<
     sizing?: "viewport" | "content";
     /** Artifact-owned export controls may download generated local files. */
     downloads?: boolean;
+    /** Gets the saved document for a frame that asks for it. Without it, the frame loads its own. */
+    loadDocument?: (token: string) => Promise<string | undefined>;
   }
 >(function InlineWidgetFrame(
   {
@@ -44,6 +47,7 @@ export const InlineWidgetFrame = forwardRef<
     presentation = "workspace",
     sizing = "viewport",
     downloads = false,
+    loadDocument,
   },
   ref,
 ) {
@@ -74,13 +78,6 @@ export const InlineWidgetFrame = forwardRef<
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
   }, [compiled.token, linkActions]);
-  // The initial theme is carried before first paint. Live changes are posted,
-  // never assigned to src: reloading would erase widget interaction state.
-  const [initial] = useState(() =>
-    encodeURIComponent(
-      JSON.stringify({ theme: readWidgetTheme(colorTheme), presentation, sizing }),
-    ),
-  );
   const postPresentation = useCallback(() => {
     frame.current?.contentWindow?.postMessage(
       {
@@ -92,9 +89,41 @@ export const InlineWidgetFrame = forwardRef<
       "*",
     );
   }, [colorTheme, compiled.token, presentation, sizing]);
-  useEffect(postPresentation, [postPresentation]);
+  const latestPresentation = useRef(postPresentation);
+  useEffect(() => {
+    latestPresentation.current = postPresentation;
+    postPresentation();
+  }, [postPresentation]);
+  useEffect(() => {
+    if (!loadDocument) return;
+    const { token } = compiled;
+    const receive = (event: MessageEvent<unknown>) => {
+      const target = frame.current?.contentWindow;
+      if (!target || event.source !== target) return;
+      const request = Schema.decodeUnknownOption(inlineWidgetDocumentRequest)(event.data);
+      if (Option.isNone(request) || request.value.token !== token) return;
+      void loadDocument(token).then((document) => {
+        if (document === undefined || frame.current?.contentWindow !== target) return;
+        target.postMessage(
+          { source: "cake-widget-host", token, type: "document", value: document },
+          "*",
+        );
+        // The page that asked could not take over what changed during the download.
+        latestPresentation.current();
+      });
+    };
+    window.addEventListener("message", receive);
+    return () => window.removeEventListener("message", receive);
+  }, [compiled, loadDocument]);
+  // The initial theme is carried before first paint. Live changes are posted,
+  // never assigned to src: reloading would erase widget interaction state.
+  const [initial] = useState(() =>
+    encodeURIComponent(
+      JSON.stringify({ theme: readWidgetTheme(colorTheme), presentation, sizing }),
+    ),
+  );
   useImperativeHandle(ref, () => frame.current!, [compiled.token]);
-  const url = widgetDocumentUrl(compiled, window.location);
+  const url = widgetDocumentUrl(compiled, window.location, loadDocument !== undefined);
   if (!url) return null;
   const src = `${url}#cake-widget=${initial}`;
   return (

@@ -620,6 +620,42 @@ describe("Session artifact workflows", () => {
     },
   );
 
+  it("keeps a widget's frame and unsaved work through full screen without atomic moves, as in Safari", async () => {
+    Reflect.deleteProperty(Element.prototype, "moveBefore");
+    const token = "00000000-0000-4000-8000-000000000001";
+    await using fixture = renderSessionArtifacts(
+      { effective: async () => [visual(2)] },
+      [visual(2)],
+      [{ ...visualPart, artifactRevision: 2 }],
+      {
+        open: async () => ({ token, url: `cake-widget://document/${token}` }),
+        release: async () => undefined,
+      },
+    );
+    const widgetFrame = () =>
+      document.querySelector<HTMLIFrameElement>('iframe[title="Visual explanation"]');
+    await waitFor(() => expect(widgetFrame()).not.toBeNull());
+    const frame = widgetFrame();
+    // A frame that is taken out of the document gets a new page, in jsdom as in a browser.
+    const page = frame?.contentWindow;
+    expect(page).toBeTruthy();
+
+    await fixture.user.click(
+      screen.getByRole("button", { name: "View Visual explanation fullscreen" }),
+    );
+    const surface = await screen.findByRole("dialog", { name: /Visual explanation/ });
+    expect(widgetFrame()).toBe(frame);
+    expect(frame?.contentWindow).toBe(page);
+    expect(frame?.closest("[data-shown-in-place]")).not.toBeNull();
+
+    await fixture.user.click(within(surface).getByRole("button", { name: /^Exit fullscreen/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(widgetFrame()).toBe(frame);
+    expect(frame?.contentWindow).toBe(page);
+    // Nothing of the full-screen layout stays on the conversation.
+    expect(document.querySelector("[data-frame-path], [data-shown-in-place]")).toBeNull();
+  });
+
   it("expands a standalone Markdown embed without a publication tool", async () => {
     await using fixture = renderSessionArtifacts(
       { effective: async () => [visual(2)] },

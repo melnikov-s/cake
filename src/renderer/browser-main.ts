@@ -8,6 +8,7 @@ import { makeNetworkRuntime } from "./runtime";
 import { makeClient } from "./client/ClientLive";
 import { browserOutboxStorage } from "./persistence/outbox-storage";
 import { BrowserFiles } from "./client/BrowserFiles";
+import { makeWidgetDownloads } from "./client/widget-downloads";
 import { checkBrowserAuthentication } from "./client/BrowserAuthentication";
 import { BrowserMenuStore } from "./stores/BrowserMenuStore";
 import { ContextActionMenu } from "./components/ui/context-action-menu";
@@ -114,6 +115,7 @@ const client = makeClient(runtime, {
         }
       : undefined,
   kind: "browser",
+  widgetDownloads: makeWidgetDownloads(),
   files,
   menus,
   setFullscreenSurfaceOpen: async (surfaceId, open) => {

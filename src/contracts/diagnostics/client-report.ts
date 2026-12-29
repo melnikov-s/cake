@@ -14,7 +14,15 @@ export const isReportableId = Schema.is(itemId);
  * has a fixed form and none can carry a sentence.
  */
 export const ClientReport = Schema.Struct({
-  kind: Schema.Literals(["error", "rejection", "render", "startup", "request", "conversation"]),
+  kind: Schema.Literals([
+    "error",
+    "rejection",
+    "render",
+    "startup",
+    "request",
+    "conversation",
+    "widget",
+  ]),
   error: SafeError,
   /** Shared with the backend operations that the same user action started. */
   trace: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/))),
@@ -31,6 +39,9 @@ export const ClientReport = Schema.Struct({
   /** The conversation that could not show something, and the item in it. */
   sessionId: Schema.optionalKey(itemId),
   partId: Schema.optionalKey(itemId),
+  /** The widget that stopped, and what it was doing. */
+  artifactId: Schema.optionalKey(itemId),
+  phase: Schema.optionalKey(Schema.Literals(["opening", "downloading", "starting", "running"])),
   /** The requests the same action had started. */
   started: Schema.optionalKey(Schema.Array(request).check(Schema.isMaxLength(8))),
   /** How long ago it happened. A tab without a connection reports later. */

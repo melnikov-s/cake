@@ -14,6 +14,13 @@ export const inlineWidgetEscapeMessage = Schema.Struct({
   type: Schema.Literal("escape"),
 });
 
+/** The page of one opening asks its host for the saved document. */
+export const inlineWidgetDocumentRequest = Schema.Struct({
+  source: Schema.Literal("cake-inline-widget"),
+  token: Schema.String,
+  type: Schema.Literal("document-request"),
+});
+
 /** URL syntax is checked here; the existing host opener owns allowed schemes. */
 export const inlineWidgetLinkMessage = Schema.Struct({
   source: Schema.Literal("cake-inline-widget"),

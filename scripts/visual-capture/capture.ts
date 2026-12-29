@@ -19,6 +19,7 @@ import {
   preparePhoneDictation,
 } from "./phone-dictation.ts";
 import { browserBackgroundWorkScenario } from "./background-work.ts";
+import { drawingWidgetScenario, seedDrawingWidget } from "./drawing-widget.ts";
 import { browserModelPickerSettingsScenario } from "./model-picker-settings.ts";
 import { browserTodoRecommendationScenario } from "./todo-recommendation.ts";
 import { browserIncomingMessagesScenario } from "./incoming-messages.ts";
@@ -115,6 +116,8 @@ export async function captureVisual(
         await seedMergeQueueSessions(paths, options.theme);
       else if (browserScenario.name === messageTriggersScenario.name)
         await seedMessageTriggers(paths, options.state);
+      else if (browserScenario.name === drawingWidgetScenario.name)
+        await seedDrawingWidget(paths, options.theme);
       else if (sharedScenario(browserScenario.name))
         disposeScenario = await sharedScenario(browserScenario.name)!.seed(
           { ...paths, home: paths.cakeHome },

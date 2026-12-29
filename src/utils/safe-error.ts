@@ -36,8 +36,9 @@ const isIdentifier = (value: unknown, maximum = 80): value is string =>
 /** Engine messages that carry no data once their variable part is left out. */
 const hints: readonly (readonly [RegExp, string])[] = [
   [/^Cannot (?:read|set) propert(?:y|ies) of (?:undefined|null)/, "property of undefined or null"],
-  [/ is not a function$/, "not a function"],
-  [/ is not defined$/, "not defined"],
+  [/^(?:undefined|null) is not an object/, "property of undefined or null"],
+  [/ is not a function(?:$|\. \()/, "not a function"],
+  [/ is not defined$|^Can't find variable: /, "not defined"],
   [/ is not iterable/, "not iterable"],
   [/^Maximum call stack size exceeded/, "call stack exceeded"],
   [/^Invalid (?:array|string) length/, "invalid length"],
@@ -45,10 +46,21 @@ const hints: readonly (readonly [RegExp, string])[] = [
   [/^Failed to fetch dynamically imported module/, "module could not be loaded"],
 ];
 
+/** `name@address:row:column`: how Safari and Firefox write every line, without a message above. */
+const namedFrame = /^(?:([^@]{0,200})@)?(\S+?):(\d+):(\d+)$/;
+const isNamedStack = (stack: string) => {
+  const lines = stack.split("\n").filter((line) => line.trim());
+  return (
+    lines.length > 0 &&
+    lines.every((line) => namedFrame.test(line) || line.endsWith("[native code]")) &&
+    lines.some((line) => line.includes("@"))
+  );
+};
+
 /** Everything after the message, so that text inside a message cannot pass for a code location. */
 function stackBelowMessage(error: Error): string {
   const stack = Predicate.isString(error.stack) ? error.stack : "";
-  if (!error.message) return stack;
+  if (!error.message || isNamedStack(stack)) return stack;
   const message = stack.indexOf(error.message);
   return message < 0 ? "" : stack.slice(message + error.message.length);
 }
@@ -60,7 +72,7 @@ export function codeLocations(stack: string): readonly string[] {
     const frame =
       /^\s*at (?:async )?(?:(.{1,200}?) (?:\[as [^\]]*\] )?\()?([^()\s]+):(\d+):(\d+)\)?$/.exec(
         line,
-      );
+      ) ?? namedFrame.exec(line);
     if (!frame) continue;
     const [, name, source = "", row, column] = frame;
     const path = source

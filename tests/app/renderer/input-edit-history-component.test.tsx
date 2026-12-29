@@ -1,10 +1,12 @@
 /** @vitest-environment jsdom */
 import { StrictMode, useLayoutEffect, useState } from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { SlashCommandCombobox } from "../../../src/renderer/components/slash-command-combobox";
+import { useAppHotkeys } from "../../../src/renderer/hooks/use-app-hotkeys";
 import { applyInputEdit } from "../../../src/renderer/lib/input-edit";
+import { createRendererStoreFixture } from "./renderer-store-fixture";
 
 afterEach(cleanup);
 
@@ -101,4 +103,20 @@ it("groups application revisions, then ordinary typing/deletion, without sharing
   fireEvent.keyDown(input, { key: "z", metaKey: true });
   expect(input.value).toBe("Final");
   expect(other.value).toBe("Independent");
+});
+
+it("ignores the nameless key events with which Safari and password managers fill a field in", async () => {
+  using fixture = createRendererStoreFixture();
+  const failed = vi.fn((event: ErrorEvent) => event.preventDefault());
+  window.addEventListener("error", failed);
+  try {
+    renderHook(() => useAppHotkeys(fixture.root, () => {}));
+    render(<Editor value="Original" />);
+    const input = screen.getByRole("combobox", { name: "Draft" });
+    for (const type of ["keydown", "keyup"])
+      fireEvent(input, new Event(type, { bubbles: true, cancelable: true }));
+    expect(failed).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener("error", failed);
+  }
 });

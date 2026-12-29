@@ -63,6 +63,39 @@ it("ties an uncaught error to the click and the requests that led to it", async 
   expect(JSON.stringify(sent)).not.toMatch(/secret|milk/i);
 });
 
+it("reads where an error happened from Safari's stacks, and never the message", async () => {
+  const { reports, sent } = connected();
+  reports.report(
+    Object.assign(new TypeError("undefined is not an object (evaluating 'secret.text')"), {
+      stack: [
+        "draw@https://cake.example/assets/index-1a2b.js:7:31",
+        "https://cake.example/assets/index-1a2b.js:9:2",
+        "forEach@[native code]",
+        "@https://elsewhere.example/secret/page.js:1:1",
+      ].join("\n"),
+    }),
+    { kind: "error" },
+  );
+  // A message that looks like a stack is still only a message.
+  reports.report(
+    Object.assign(new RangeError("draw@https://x.example/assets/secret.js:1:1"), {
+      stack:
+        "RangeError: draw@https://x.example/assets/secret.js:1:1\n    at save (http://localhost/assets/app.js:7:3)",
+    }),
+    { kind: "error" },
+  );
+  await vi.advanceTimersByTimeAsync(0);
+  expect(sent.map(({ error }) => error)).toEqual([
+    {
+      type: "TypeError",
+      hint: "property of undefined or null",
+      at: ["draw assets/index-1a2b.js:7:31", "assets/index-1a2b.js:9:2"],
+    },
+    { type: "RangeError", at: ["save assets/app.js:7:3"] },
+  ]);
+  expect(JSON.stringify(sent)).not.toContain("secret");
+});
+
 it("ties a rejection to the click even though the browser announces it later", async () => {
   const { reports, sent } = connected();
   button().click();

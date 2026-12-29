@@ -71,6 +71,7 @@ export function WorkspaceChatLayout({
   return (
     <main
       ref={workspaceRef}
+      data-resizing={resizing || undefined}
       className={cn(
         "relative flex h-full min-h-0 w-full overflow-hidden text-foreground",
         inset ? "bg-chassis" : "bg-background",

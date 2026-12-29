@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { request as httpRequest } from "node:http";
+import { get as httpGet, request as httpRequest, type IncomingHttpHeaders } from "node:http";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { installFd } from "../helpers/fd";
 import { NodeWS } from "@effect/platform-node-shared";
 import { it } from "@effect/vitest";
@@ -129,6 +130,77 @@ it.live("network compiler publishes only live, capability-addressed rich content
     } finally {
       revokeInlineWidget(font.token);
     }
+  }).pipe(Effect.scoped),
+);
+
+it.live("saved widget output is compressed, kept privately by a browser, and never public", () =>
+  Effect.gen(function* () {
+    const { listener } = yield* start();
+    const host = `127.0.0.1:${listener.address._tag === "InetAddressV4" ? listener.address.port : 0}`;
+    const digest = "d".repeat(64);
+    const saved = `<html><head></head><body>${"A saved drawing. ".repeat(10_000)}</body></html>`;
+    const opening = publishInlineWidget({
+      token: crypto.randomUUID(),
+      document: "opened document",
+      assets: [
+        {
+          path: "assets/0/font.woff2",
+          contentType: "font/woff2",
+          data: Buffer.from("opaque-font"),
+        },
+      ],
+      output: { digest, document: Buffer.from(saved) },
+    });
+    const output = `/widget-assets/output/${digest}`;
+    // Node's fetch hides the compression, so this reads the response as it was sent.
+    const get = (path: string, headers: Record<string, string> = {}) =>
+      Effect.promise(
+        () =>
+          new Promise<{ status: number; headers: IncomingHttpHeaders; body: Buffer }>(
+            (resolve, reject) => {
+              httpGet(`http://${host}${path}`, { headers }, async (response) => {
+                const body = Buffer.concat(await response.toArray());
+                resolve({ status: response.statusCode ?? 0, headers: response.headers, body });
+              }).on("error", reject);
+            },
+          ),
+      );
+    try {
+      const file = yield* get(output, { "Accept-Encoding": "gzip" });
+      expect(file.status).toBe(200);
+      expect(file.headers["content-encoding"]).toBe("gzip");
+      expect(file.body.byteLength).toBeLessThan(saved.length / 10);
+      expect(gunzipSync(file.body).toString()).toBe(saved);
+      expect(file.headers["cake-content-length"]).toBe(String(saved.length));
+      expect(file.headers["cache-control"]).toBe("private, max-age=31536000, immutable");
+      // Opened directly it is only text, and no page elsewhere can read it.
+      expect(file.headers["content-type"]).toContain("text/plain");
+      expect(file.headers["content-security-policy"]).toContain("sandbox allow-scripts");
+      expect(file.headers["access-control-allow-origin"]).toBeUndefined();
+      expect((yield* get(output, { Origin: "null" })).status).toBe(403);
+      expect((yield* get(output, { Origin: "https://wrong.example" })).status).toBe(403);
+      // The sandboxed frame itself loads fonts and images.
+      const font = yield* get(`${output}/assets/0/font.woff2`, { Origin: "null" });
+      expect(font.status).toBe(200);
+      expect(font.headers["access-control-allow-origin"]).toBe("*");
+      expect(font.headers["cache-control"]).toContain("immutable");
+
+      const frame = yield* get(`/widget-assets/frame/${opening.token}`);
+      expect(frame.status).toBe(200);
+      expect(frame.headers["cache-control"]).toBe("no-store");
+      expect(frame.headers["content-security-policy"]).toContain(
+        "; sandbox allow-scripts allow-downloads",
+      );
+      expect(frame.body.toString()).not.toContain("A saved drawing.");
+    } finally {
+      revokeInlineWidget(opening.token);
+    }
+    for (const path of [
+      output,
+      `${output}/assets/0/font.woff2`,
+      `/widget-assets/frame/${opening.token}`,
+    ])
+      expect((yield* get(path)).status).toBe(404);
   }).pipe(Effect.scoped),
 );
 

@@ -67,8 +67,9 @@ export function useAppHotkeys(
           });
       } else root.commands.execute(action);
     };
-    const runHotkey = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+    const runHotkey = (event: Event) => {
+      // Safari and password managers fill a field in with plain events that name no key.
+      if (event.defaultPrevented || !(event instanceof KeyboardEvent)) return;
       const target = event.target;
       if (
         recordingHotkey() ||

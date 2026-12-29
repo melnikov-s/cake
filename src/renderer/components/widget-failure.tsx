@@ -4,10 +4,13 @@ import { Button } from "./ui/button";
 
 export function WidgetFailure({
   diagnostic,
+  loading = false,
   retry,
   repair,
 }: {
   diagnostic: string;
+  /** Its files did not arrive, so nothing is wrong with the widget itself. */
+  loading?: boolean;
   retry(): void;
   repair?: () => Promise<void>;
 }) {
@@ -16,7 +19,7 @@ export function WidgetFailure({
   const [error, setError] = useState<string>();
   return (
     <Callout variant="error" role="alert">
-      <strong>Widget stopped</strong>
+      <strong>{loading ? "Widget not loaded" : "Widget stopped"}</strong>
       <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words text-xs">
         {diagnostic}
       </pre>

@@ -222,8 +222,10 @@ Only its actual footprint intercepts input on the underlying canvas.
 [`ResizableSurface`](../../src/renderer/components/ui/resizable-surface.tsx) provides a
 600px initial canvas with a discoverable pointer/keyboard resize grip (240–1200px).
 Geometry is local to the mounted view, never artifact document data; fullscreen
-restores the same inline height. Its expanded target uses atomic DOM moves to
-preserve the live iframe browsing context rather than remounting an editor. Its
+restores the same inline height. A frame that moves in the document reloads and loses
+unsaved work, so the expanded target takes the live frame with an atomic DOM move.
+Safari has none: there the frame stays where it is and
+[`showInPlace`](../../src/renderer/lib/frame-in-place.ts) lays it out over the surface. Its
 `fill` mode fills a shared accessory pane without adding an inline height or resize
 grip; the owning pane supplies resizing and chrome.
 
