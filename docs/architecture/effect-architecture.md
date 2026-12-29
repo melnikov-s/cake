@@ -972,7 +972,18 @@ The declaration is the only record of who waits, so every existing invalidation 
 out of the queue. Membership, unlike a direct landing, does not depend on the app run or the
 authorization epoch; the current Auto-merge setting, delegation, policy, idleness and check command
 are read again at every step. A declaration without
-`validationPassed` carries `needsQueueCheck`, which keeps it from ever landing directly.
+`validationPassed` carries `needsQueueCheck`, which keeps it from landing directly unless Project Chat
+chose that.
+
+`mergeDirectly` of the launch in `SessionFamilyStorage` is that choice, and nothing else stores it.
+`mergesPastQueue` is the one rule for whether it applies now: no landing hold, no hold in the queue, and
+no `directMergeProblem` of the project, which covers a merge manager, manual batches and merging
+outside Cake. `autoMerge.runPass` asks it before it queues or lands a declaration, and again when the
+landing asks for authorization right before Git. For queued work `standingOf` answers `direct`, so no batch takes or keeps it. The
+queue's pass then removes `queuedAt` under the lock of the Auto-merge switch and gives the declaration
+the current app run and epoch, because it may have waited since an earlier run. It stays while a batch
+publication names it, until that is settled. From there it is an ordinary landing. A running batch sees
+the moved target like after any other merge.
 
 `mergeQueue.runPass` starts at most one worker per repository identity in the landing coordinator's
 fibers. A worker does one thing: it clears what an earlier app run left, resolves merged sessions, or

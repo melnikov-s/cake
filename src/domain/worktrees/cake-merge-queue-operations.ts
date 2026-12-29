@@ -28,8 +28,9 @@ export function createCakeMergeQueueOperations(
       guidance: [
         deciderOnly,
         "Project Chat can always read this. decides says whether you may also act, and mayStart whether you may start a batch. With batchStart manual only the user can.",
-        "waiting: can start now. held: keeps its place, reason says why it cannot start. unsettled: declared, its turn still runs. in-batch: being combined, checked or merged. returned: its session corrects it. failed: Cake or the session gave up; reason says why.",
+        "waiting: can start now. held: keeps its place, reason says why it cannot start. unsettled: declared, its turn still runs. in-batch: being combined, checked or merged. merging-directly: merges now without the queue. returned: its session corrects it. failed: Cake or the session gave up; reason says why.",
         "To review, read the changes in worktreePath, for example git diff <baseBranch>...<commit>, and the session's own report with sessions.read. Reading only: never commit, rebase or merge there.",
+        "mergeDirectly: Project Chat set it with sessions.set-merge-directly, so the work leaves the queue and merges without its check once nothing holds it.",
         "validationClaimed is the session's own claim. finding is what Cake found in your last batch with this commit: a replay conflict. A failed manager check stops the combination without assigning blame.",
         "work: sessions that repair something for the queue, sessions still at work that join it, and work that nobody repairs. batches: the latest ones with each check, its steps, its failed tests and logPath, the file with its output. A batch without endedAt runs now. estimate comes from earlier runs and is no promise.",
         "problem.checkId is the failed check in batches. With problem.batchCheckId the check failed both with the batch and on the target alone (checkId). The causes can differ, so read both logPath files.",

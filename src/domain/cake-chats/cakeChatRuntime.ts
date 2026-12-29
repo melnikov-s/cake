@@ -812,6 +812,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
               ? [
                   "todos.recommend",
                   "sessions.set-landing-hold",
+                  "sessions.set-merge-directly",
                   "sessions.handoff",
                   ...MERGE_QUEUE_OPERATIONS,
                 ]
@@ -1151,6 +1152,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                   "sessions.open",
                   "sessions.review",
                   "sessions.set-landing-hold",
+                  "sessions.set-merge-directly",
                   "sessions.abort",
                   "sessions.compact",
                   "sessions.compact-batch",
@@ -1230,6 +1232,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                           "sessions.thread",
                           "sessions.close-thread",
                           "sessions.set-landing-hold",
+                          "sessions.set-merge-directly",
                           "sessions.set-model",
                           "sessions.abort",
                         ].includes(forwarded.name)

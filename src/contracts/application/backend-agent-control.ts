@@ -101,6 +101,7 @@ export const BackendAgentInvocation = Schema.Union([
     /** Null releases the hold, also one for agent review. */
     Schema.Struct({ ...target, reason: Schema.NullOr(LandingHoldReason) }),
   ),
+  operation("sessions.set-merge-directly", Schema.Struct({ ...target, enabled: Schema.Boolean })),
   operation(
     "sessions.set-labels",
     Schema.Struct({
@@ -162,6 +163,7 @@ export const backendAgentCommands: ReadonlySet<string> = new Set([
   "sessions.set-purpose",
   "sessions.resolve",
   "sessions.set-landing-hold",
+  "sessions.set-merge-directly",
   "sessions.info",
   "sessions.abort",
   "sessions.set-model",

@@ -5,7 +5,11 @@ import { agentListPage } from "../../contracts/agent/agent-list-data";
 import type { AgentSessionListInput } from "../../contracts/project-sessions/agent-session-list";
 import type { CompletionInboxItem } from "../../contracts/conversations/completion-inbox";
 import { workflowRosterGroups as groups } from "../../contracts/project-sessions/workflow-roster";
-import { landingHoldReason } from "../../contracts/session-families/session-family-document";
+import {
+  landingHoldReason,
+  mergesDirectly,
+} from "../../contracts/session-families/session-family-document";
+import { directMergeProblem } from "../worktrees/mergeQueuePolicy";
 import { hasLanded } from "../../contracts/worktrees/managed-worktree-data";
 import { toJsonValue } from "../../utils/to-json-value";
 import { ApplicationState } from "../../services/storage/ApplicationState";
@@ -191,6 +195,9 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
       const busy = runtime?.streaming || runtime?.waitingForBackground || runtime?.pending;
       const reviewed = spawn.landingHold === "agent-review";
       const hold = landingHoldReason(state, spawn.sessionId);
+      const directProblem = directMergeProblem(
+        application.projects.find((item) => item.path === spawn.projectPath),
+      );
       const ready = !reviewed && currentResult?.kind === "ready" && !failed && !stopped && !blocked;
       const group: (typeof groups)[number] = wait
         ? "waiting-for-input"
@@ -282,6 +289,9 @@ export const launchWorkflowRoster = Effect.fn("AgentControl.launchWorkflowRoster
                 : hold !== undefined
                   ? `held: ${brief(hold)}`
                   : undefined,
+            !landed &&
+              mergesDirectly(state, spawn.sessionId) &&
+              `merges-directly${directProblem ? `, but not now: ${brief(directProblem)}` : ""}`,
             autoMerge &&
               `auto-merge ${autoMerge.state}${autoMergeMessage ? `: ${brief(autoMergeMessage)}` : ""}`,
           ]

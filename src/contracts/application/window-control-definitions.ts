@@ -53,6 +53,7 @@ const emptyArgumentsSchema = Schema.Struct({});
 
 const createSessionArgs = Schema.Struct({
   landingHold: Schema.optionalKey(LandingHold),
+  mergeDirectly: Schema.optionalKey(Schema.Boolean),
   purpose: Schema.optionalKey(SessionPurpose),
   ...sessionTodoFields,
   promptFiles: Schema.optionalKey(promptFilesSchema),
@@ -287,6 +288,7 @@ export const windowControlDefinitions = {
         sessionPurposeCreationGuidance,
         'Owning Project Chat only: set landingHold: "agent-review" with worktreeName for review you will manage before landing, because of a specific substantial risk. resultDelivery must be reply, also the default here, so that the result wakes you for the review. Never use for a human decision or blocker. After review, sessions.set-landing-hold {sessionId, reason: null}, then request fresh readiness; unchanged, already validated work needs no repeated checks.',
         'Owning Project Chat only: set landingHold: {reason: "Waiting for the full check of main"} with worktreeName if finished work must wait for something else. The worker declares readiness as usual, and Cake lands it after sessions.set-landing-hold {sessionId, reason: null}. Do not write such a hold into the assignment.',
+        "Owning Project Chat only: set mergeDirectly: true with worktreeName to let the finished work merge without the project's merge queue. Only when the user asks for it or has a standing rule for that kind of work, such as repairs of the queue or of a broken main. It merges without the queue's full check. The worker declares readiness as usual and needs no extra instructions. sessions.set-merge-directly changes it later.",
         'Default for implementation/code changes ("do work"): create a fresh independent Project Session with its own scoped task and Cake-managed worktree, never sessions.fork or family children. workspacePath must be an authorized registered Project root; Project Chat targets only its own project. Pass worktreeName and a focused initialPrompt with meaningful context, constraints, relevant findings and acceptance checks; fresh sessions do not inherit conversation history.',
         "Not for investigation: use subagents.start, also with a requested different model, then hand off findings here.",
         "Pass todoId for work on an existing outcome, the same ID from investigation to implementation/review, or newTodo: true for new work. Session-completed work reopens for the new wave, Human Done stays closed.",

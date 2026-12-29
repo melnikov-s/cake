@@ -107,6 +107,8 @@ export const SpawnedSession = Schema.Struct({
   requester: SessionRequester,
   /** Only the owning Project Chat sets or releases it. Independent of delivery and follow-ups. */
   landingHold: Schema.optionalKey(LandingHold),
+  /** Its finished work does not wait for the merge queue. Only the owning Project Chat sets it. */
+  mergeDirectly: Schema.optionalKey(Schema.Literal(true)),
   reportDelivered: Schema.Boolean,
   /** A factual stop notice is a settled handoff, but not a successful result report. */
   handoffSettled: Schema.Boolean,
@@ -306,6 +308,12 @@ export function landingHoldReason(
   const hold = spawnedSessions.find((spawn) => spawn.sessionId === sessionId)?.landingHold;
   return hold && hold !== "agent-review" ? hold.reason : undefined;
 }
+
+/** What Project Chat chose. Whether the project allows it is `directMergeProblem`. */
+export const mergesDirectly = (
+  { spawnedSessions }: Pick<SessionFamilyDocument, "spawnedSessions">,
+  sessionId: string,
+) => spawnedSessions.some((spawn) => spawn.sessionId === sessionId && spawn.mergeDirectly);
 
 export const landingHeld = (reason: string) => `Project Chat holds it: ${reason}`;
 

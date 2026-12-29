@@ -33,6 +33,7 @@ import type {
 import {
   landingHeld,
   landingHoldReason,
+  mergesDirectly,
 } from "../../contracts/session-families/session-family-document";
 import { recordActivity } from "../../services/storage/ActivityHistory";
 import { ApplicationState } from "../../services/storage/ApplicationState";
@@ -68,6 +69,7 @@ import { managerProblem } from "./mergeManagerStatus";
 import {
   batchRulesOf,
   batchStartOf,
+  directMergeProblem,
   mayGoOnWith,
   mayStartWith,
   mergeCheckOf,
@@ -101,7 +103,26 @@ type Standing =
       /** It does not end by itself. */
       readonly stuck?: true;
     }
+  /** Leaves the queue to merge by itself, and no batch takes it. */
+  | { readonly status: "direct"; readonly reason: string }
   | { readonly status: "gone"; readonly reason: string };
+
+/** Whether this work merges without the queue: Project Chat chose that, the project allows it, and
+ * nobody holds the work. */
+export const mergesPastQueue = Effect.fn("MergeQueue.mergesPastQueue")(function* (
+  request: AutoMergeRequest,
+) {
+  const document = yield* (yield* SessionFamilyStorage).state();
+  if (
+    !mergesDirectly(document, request.sessionId) ||
+    landingHoldReason(document, request.sessionId) !== undefined
+  )
+    return false;
+  const { projects } = (yield* ApplicationState).snapshot();
+  if (directMergeProblem(projects.find((item) => item.path === request.projectPath))) return false;
+  const { holds } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
+  return !holds.some((item) => item.sessionId === request.sessionId);
+});
 
 /** Whether a batch may take or keep a queued declaration at this moment. */
 export const standingOf = Effect.fn("MergeQueue.standingOf")(function* (
@@ -153,8 +174,10 @@ export const standingOf = Effect.fn("MergeQueue.standingOf")(function* (
   const landingHold = landingHoldReason(document, request.sessionId);
   if (landingHold !== undefined)
     return { status: "held", reason: landingHeld(landingHold), onPurpose: true };
+  const direct = yield* mergesPastQueue(request);
   const check = mergeCheckOf(project);
-  if (!check) return { status: "held", reason: "The project has no check command", stuck: true };
+  if (!check && !direct)
+    return { status: "held", reason: "The project has no check command", stuck: true };
   const operation = state.operations.get(request.workspacePath);
   if (operation && !["landed", "complete", "failed"].includes(operation.phase))
     return {
@@ -164,6 +187,7 @@ export const standingOf = Effect.fn("MergeQueue.standingOf")(function* (
     };
   if ((yield* workIn(request.workspacePath)) !== undefined)
     return { status: "held", reason: "Waiting for session to become idle" };
+  if (direct || !check) return { status: "direct", reason: "Merges directly, without the queue" };
   const minutes = project.settings?.mergeBatchMinutes ?? 0;
   return {
     status: "eligible",
@@ -1314,6 +1338,49 @@ const runBatch = Effect.fn("MergeQueue.runBatch")(function* (
   if (result && starter.by === "manager") yield* mergeBatchResults.report(starter, result);
 });
 
+/**
+ * Takes work that merges directly out of the queue, also out of a running batch, which then goes on
+ * without it. False if it has to stay for now. A merge that is just happening ends first, and one
+ * that was interrupted is settled first, so nothing merges twice.
+ */
+const leaveToMerge = Effect.fn("MergeQueue.leaveToMerge")(function* (
+  repository: string,
+  request: AutoMergeRequest,
+) {
+  const { sessionId, workspacePath, projectPath = workspacePath } = request;
+  const operationId = operationIdOf(request);
+  const left = yield* whileSwitchHeld(
+    [projectPath],
+    Effect.gen(function* () {
+      const records = yield* (yield* ManagedWorktrees).records();
+      if (
+        receiptIn(
+          records.find((item) => item.worktreePath === workspacePath),
+          request,
+        ) ||
+        records.some(({ mergeBatch }) =>
+          mergeBatch?.publishing?.members.some((member) => member.operationId === operationId),
+        ) ||
+        (yield* standingOf(request)).status !== "direct"
+      )
+        return false;
+      const { autoMergeRunId: runId, autoMergeProjects } = yield* SubscriptionRef.get(
+        (yield* WorktreeLandingCoordinator).state,
+      );
+      const epoch = autoMergeProjects?.find((item) => item.projectPath === projectPath)?.epoch;
+      if (runId === undefined || epoch === undefined) return false;
+      return yield* (yield* SessionFamilyStorage).unqueueAutoMerge(request, { runId, epoch });
+    }),
+  );
+  if (!left) return false;
+  yield* history.leave(repository, sessionId, { outcome: "left", reason: "Merges directly" });
+  yield* Effect.logInfo("Work left the merge queue to merge directly", {
+    sessionId,
+    commit: request.commit,
+  });
+  return true;
+});
+
 /** One look at every queue: does the next thing in each repository, and shows how it stands. */
 export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
   const storage = yield* SessionFamilyStorage;
@@ -1375,15 +1442,16 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
         yield* finish(request, "canceled", standing.reason, true);
         continue;
       }
+      if (standing.status === "direct" && (yield* leaveToMerge(repository, request))) continue;
       shown.push(request);
       if (standing.status !== "held" || !standing.onPurpose) wanted.push({ request, standing });
       if (standing.status === "held") {
         if (!standing.onPurpose) held ??= standing.reason;
-      } else if (!inBatch) waiting.push(standing.member);
+      } else if (standing.status === "eligible" && !inBatch) waiting.push(standing.member);
       yield* storage.updateAutoMerge(
         request.id,
         "ready",
-        standing.status === "held" ? standing.reason : "Waiting in the merge queue",
+        standing.status === "eligible" ? "Waiting in the merge queue" : standing.reason,
         undefined,
         request,
       );
@@ -1447,6 +1515,7 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
         return standing.stuck
           ? { problem: { summary: standing.reason, detail: `${standing.reason}.` } }
           : undefined;
+      if (standing.status === "direct") return undefined;
       if (active) {
         const blocked = batch?.running?.blocked;
         return blocked && { problem: blocked };

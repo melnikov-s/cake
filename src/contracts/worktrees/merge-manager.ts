@@ -101,7 +101,15 @@ export const ManagedMergeQueue = Schema.Struct({
       sessionId: Schema.String,
       title: Schema.String,
       /** Only `waiting` work can start. */
-      status: Schema.Literals(["unsettled", "waiting", "held", "in-batch", "returned", "failed"]),
+      status: Schema.Literals([
+        "unsettled",
+        "waiting",
+        "held",
+        "in-batch",
+        "merging-directly",
+        "returned",
+        "failed",
+      ]),
       reason: Schema.optionalKey(Schema.String),
       commit: Schema.String,
       worktreePath: Schema.String,
@@ -109,6 +117,8 @@ export const ManagedMergeQueue = Schema.Struct({
       queuedAt: Schema.optionalKey(Schema.String),
       /** Whether the session claims that its own checks passed. */
       validationClaimed: Schema.Boolean,
+      /** Project Chat lets it merge without the queue. */
+      mergeDirectly: Schema.optionalKey(Schema.Literal(true)),
       finding: Schema.optionalKey(MergeFinding),
     }),
   ),

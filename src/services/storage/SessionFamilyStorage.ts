@@ -66,6 +66,7 @@ import {
   isOwedResult,
   isWithdrawableRequest,
   landingHoldReason,
+  mergesDirectly,
   DELETED_UNANSWERED,
   RESOLVED_UNANSWERED,
   STALL_PREFIX,
@@ -119,6 +120,12 @@ export class SessionFamilyStorage extends Context.Service<
       request: AutoMergeRequest,
       queuedAt: number,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
+    /** Takes a waiting declaration out of the merge queue, so that it lands by itself. The queue
+     * outlives app runs, so the declaration gets the current authorization. */
+    readonly unqueueAutoMerge: (
+      request: AutoMergeRequest,
+      authorization: Pick<AutoMergeRequest, "runId" | "epoch">,
+    ) => Effect.Effect<boolean, SessionFamilyStorageError>;
     /** Tells a Project Chat once why its merge queue stopped with these declarations in it. */
     readonly recordMergeQueueStop: (
       requestIds: ReadonlyArray<string>,
@@ -204,6 +211,12 @@ export class SessionFamilyStorage extends Context.Service<
       sessionId: string,
       projectChatId: string,
       reason: string,
+    ) => Effect.Effect<string | undefined, SessionFamilyStorageError>;
+    /** Returns why it cannot be changed, or nothing once it is. */
+    readonly setMergeDirectly: (
+      sessionId: string,
+      projectChatId: string,
+      enabled: boolean,
     ) => Effect.Effect<string | undefined, SessionFamilyStorageError>;
     /** Returns nothing if this Project Chat has no hold to release now. */
     readonly releaseLanding: (
@@ -1065,6 +1078,44 @@ export const makeSessionFamilyStorageLive = (
             };
           }),
       );
+      const unqueueAutoMerge = Effect.fn("SessionFamilyStorage.unqueueAutoMerge")(function* (
+        request: AutoMergeRequest,
+        { runId, epoch }: Pick<AutoMergeRequest, "runId" | "epoch">,
+      ) {
+        let applied = false;
+        yield* update((document) => {
+          const current = document.autoMergeRequests?.find((item) => item.id === request.id);
+          if (
+            current?.state !== "ready" ||
+            !current.readyToMerge ||
+            current.attempt !== request.attempt ||
+            current.queuedAt === undefined ||
+            !mergesDirectly(document, current.sessionId) ||
+            landingHoldReason(document, current.sessionId) !== undefined
+          )
+            return document;
+          applied = true;
+          const direct = {
+            // A repair of an earlier landing became ordinary work when it joined the queue.
+            ...Struct.omit(current, [
+              "queuedAt",
+              "stopNoticeId",
+              "repairAttempt",
+              "repairOfRequestId",
+            ]),
+            runId,
+            epoch,
+            message: "Merging directly",
+          };
+          return {
+            ...document,
+            autoMergeRequests: document.autoMergeRequests?.map((item) =>
+              item === current ? direct : item,
+            ),
+          };
+        });
+        return applied;
+      });
       const recordMergeQueueStop = Effect.fn("SessionFamilyStorage.recordMergeQueueStop")(
         (requestIds: ReadonlyArray<string>, notice: CoordinatorDigestItem) =>
           update((document) => {
@@ -1354,7 +1405,7 @@ export const makeSessionFamilyStorageLive = (
               spawnedSessions: document.spawnedSessions.map((spawn) =>
                 spawn.sessionId === input.sessionId
                   ? {
-                      ...Struct.omit(spawn, ["landingHold"]),
+                      ...Struct.omit(spawn, ["landingHold", "mergeDirectly"]),
                       reportDelivered: true,
                       handoffSettled: true,
                     }
@@ -1448,6 +1499,48 @@ export const makeSessionFamilyStorageLive = (
           },
           projectChatId,
         );
+      /** Why this Project Chat cannot decide now how the session's work lands. */
+      const landingControlProblem = (
+        document: SessionFamilyDocument,
+        spawn: SpawnedSession | undefined,
+        projectChatId: string,
+      ) =>
+        !spawn || !ownsLanding(document, spawn, projectChatId)
+          ? "Only the Project Chat that delegated a session can decide how its work lands."
+          : spawn.workingDirectory === spawn.projectPath
+            ? "The session has no worktree, so nothing of it lands."
+            : // The queue's own `landing` means that the session repairs its work.
+              document.autoMergeRequests?.some(
+                  (item) =>
+                    item.sessionId === spawn.sessionId &&
+                    item.state === "landing" &&
+                    item.queuedAt === undefined,
+                )
+              ? "Cake is already landing its work."
+              : undefined;
+      const setMergeDirectly = Effect.fn("SessionFamilyStorage.setMergeDirectly")(function* (
+        sessionId: string,
+        projectChatId: string,
+        enabled: boolean,
+      ) {
+        let problem: string | undefined;
+        yield* update((document) => {
+          const spawn = document.spawnedSessions.find((item) => item.sessionId === sessionId);
+          problem = landingControlProblem(document, spawn, projectChatId);
+          if (problem !== undefined || (spawn?.mergeDirectly ?? false) === enabled) return document;
+          return {
+            ...document,
+            spawnedSessions: document.spawnedSessions.map((item) =>
+              item !== spawn
+                ? item
+                : enabled
+                  ? { ...item, mergeDirectly: true as const }
+                  : Struct.omit(item, ["mergeDirectly"]),
+            ),
+          };
+        });
+        return problem;
+      });
       const holdLanding = Effect.fn("SessionFamilyStorage.holdLanding")(function* (
         sessionId: string,
         projectChatId: string,
@@ -1457,21 +1550,10 @@ export const makeSessionFamilyStorageLive = (
         yield* update((document) => {
           const spawn = document.spawnedSessions.find((item) => item.sessionId === sessionId);
           problem =
-            !spawn || !ownsLanding(document, spawn, projectChatId)
-              ? "Only the Project Chat that delegated a session can hold its landing."
-              : spawn.workingDirectory === spawn.projectPath
-                ? "The session has no worktree, so nothing of it lands."
-                : spawn.landingHold === "agent-review"
-                  ? "It is already on hold for your review. Release that first."
-                  : // The queue's own `landing` means that the session repairs its work.
-                    document.autoMergeRequests?.some(
-                        (item) =>
-                          item.sessionId === sessionId &&
-                          item.state === "landing" &&
-                          item.queuedAt === undefined,
-                      )
-                    ? "Cake is already landing its work."
-                    : undefined;
+            landingControlProblem(document, spawn, projectChatId) ??
+            (spawn?.landingHold === "agent-review"
+              ? "It is already on hold for your review. Release that first."
+              : undefined);
           if (problem !== undefined) return document;
           return {
             ...document,
@@ -2610,6 +2692,7 @@ export const makeSessionFamilyStorageLive = (
         recordAutoMerge,
         updateAutoMerge,
         queueAutoMerge,
+        unqueueAutoMerge,
         recordMergeQueueStop,
         clearMergeQueueStops,
         invalidateAutoMerge,
@@ -2626,6 +2709,7 @@ export const makeSessionFamilyStorageLive = (
         fenceResolution,
         registerSpawn,
         holdLanding,
+        setMergeDirectly,
         releaseLanding,
         handoffOwnership,
         registerPurpose,

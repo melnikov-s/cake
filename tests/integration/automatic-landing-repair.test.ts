@@ -33,6 +33,7 @@ import { ManagedWorktrees } from "../../src/services/worktrees/ManagedWorktrees"
 import { fakeApplicationState } from "../helpers/fakes/applicationState";
 import { fakeCakeSessionRuntimes } from "../helpers/fakes/cakeSessionRuntimes";
 import { fakeClientEvents } from "../helpers/fakes/clientEvents";
+import { emptyMergeQueueStorage } from "../helpers/fakes/mergeQueueStorage";
 import { fakeRendererRequestCoordinator } from "../helpers/fakes/rendererRequestCoordinator";
 import { fakeSessionArchiveStorage } from "../helpers/fakes/sessionArchiveStorage";
 
@@ -137,6 +138,7 @@ it.each([
       };
       const dependencies = Layer.mergeAll(
         familyStorageHarness().layer,
+        emptyMergeQueueStorage(),
         WorktreeLandingCoordinatorLive,
         fakeApplicationState({
           snapshot: () => application,

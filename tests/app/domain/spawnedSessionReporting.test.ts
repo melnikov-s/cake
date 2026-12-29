@@ -16,7 +16,7 @@ import { SessionCoordinationStorage } from "../../../src/services/storage/Sessio
 import { CakeChatConfiguration } from "../../../src/services/cake-chats/CakeChatConfiguration";
 import { fixtureAnswer } from "../../fixtures/pi-model";
 import { it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Layer, Queue, Schema, Stream } from "effect";
+import { Deferred, Effect, Exit, Fiber, Layer, Queue, Schema, Stream } from "effect";
 import * as TestClock from "effect/testing/TestClock";
 import { describe } from "vitest";
 import * as boards from "../../../src/domain/artifacts/messageBoards";
@@ -34,6 +34,11 @@ import { createPrompted } from "../../../src/domain/project-sessions/projectSess
 import * as digest from "../../../src/domain/cake-chats/cakeChatDigest";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
 import { upsertProject } from "../../../src/domain/application/application";
+import {
+  defaultProjectSettings,
+  type ProjectRecord,
+} from "../../../src/contracts/application/application-data";
+import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import {
   CAKE_CHAT_SESSION_ID,
   isCakeChatSessionId,
@@ -1322,6 +1327,133 @@ it.effect.each(["at launch", "after it finished"] as const)(
           yield* makeReconciler();
           assert.notEqual((yield* todo).needsAttention, true);
           assert.ok(!(yield* Effect.promise(prompt)).includes(reason));
+        }).pipe(
+          Effect.provide(
+            Layer.merge(
+              WorktreeLandingCoordinatorLive,
+              fakeManagedWorktrees({
+                records: () => Effect.succeed([record]),
+                createCheckout: () => Effect.succeed(record),
+              }),
+            ),
+          ),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "only the owning Project Chat lets work merge without the queue, and only where the user allows it",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      const projectPath = "/project";
+      const record = {
+        projectPath,
+        worktreePath: "/tree",
+        branch: "agent/fix",
+        baseBranch: "main",
+        createdAt: "2026-01-01T00:00:00Z",
+      };
+      const owner = projectChatSessionId(projectPath);
+      yield* f.run(
+        Effect.gen(function* () {
+          const application = yield* ApplicationState;
+          const change = (changes: Partial<ProjectRecord>) =>
+            application.transact((state) =>
+              Effect.succeed({
+                ...state,
+                projects: state.projects.map((item) =>
+                  item.path === projectPath ? { ...item, ...changes } : item,
+                ),
+              }),
+            );
+          const withQueue = { ...defaultProjectSettings(), mergeCheckCommand: "pnpm check" };
+          yield* change({ settings: withQueue });
+          const control = (yield* assembleCoordinator(owner)).runtime.globalControl;
+          assert.ok(control);
+          const launch = Effect.promise(() =>
+            control.invoke(
+              {
+                name: "sessions.create",
+                arguments: {
+                  ...createArgs,
+                  workspacePath: projectPath,
+                  worktreeName: "fix",
+                  mergeDirectly: true,
+                },
+              },
+              new AbortController().signal,
+            ),
+          );
+          // The user has not switched Auto-merge on, so nothing starts that would not do as told.
+          assert.ok(Exit.isFailure(yield* Effect.exit(launch)));
+          assert.deepEqual((yield* f.storage.state()).spawnedSessions, []);
+          yield* setEnabled(projectPath, true);
+          const { sessionId } = yield* Schema.decodeUnknownEffect(
+            Schema.Struct({ sessionId: Schema.String, mergeDirectly: Schema.Literal(true) }),
+          )(yield* launch);
+          yield* Deferred.await(f.entered);
+          const isSet = Effect.map(
+            f.storage.state(),
+            (state) => state.spawnedSessions[0]?.mergeDirectly === true,
+          );
+          assert.equal(yield* isSet, true);
+          const prompt = f.runtimeOptionsById.get(sessionId)?.sessionRelationshipPrompt;
+          assert.ok(prompt);
+          assert.match(yield* Effect.promise(prompt), /merges directly/);
+
+          const chat = { kind: "cake-chat" as const, sessionId: owner, projectPath, title: "Chat" };
+          const set = (enabled: boolean, caller: agentControl.AgentControlCaller = chat) =>
+            agentControl
+              .invoke("sessions.set-merge-directly", { sessionId, enabled }, caller)
+              .pipe(Effect.map((result) => JSON.stringify(result)));
+          const listed = agentControl
+            .invoke("sessions.list", { projection: "workflow" }, chat)
+            .pipe(Effect.map((result) => JSON.stringify(result)));
+          assert.match(yield* listed, /merges-directly/);
+
+          assert.match(yield* set(false), /"ok":true/);
+          assert.equal(yield* isSet, false);
+          assert.doesNotMatch(yield* listed, /merges-directly/);
+          for (const caller of [
+            { ...chat, kind: "project-session" as const, sessionId },
+            { ...chat, kind: "project-session" as const },
+            { ...chat, sessionId },
+            { ...chat, sessionId: CAKE_CHAT_SESSION_ID },
+            { ...chat, sessionId: projectChatSessionId("/other"), projectPath: "/other" },
+          ])
+            assert.match(yield* set(true, caller), /"ok":false/);
+          assert.equal(yield* isSet, false);
+          // A worker cannot launch such work either.
+          const worker = { kind: "project-session" as const, sessionId, title: "Worker" };
+          const nested = yield* createPrompted({
+            ...createArgs,
+            projectPath,
+            worktreeName: "nested",
+            mergeDirectly: true,
+            source: worker,
+          }).pipe(Effect.flip);
+          assert.match(nested.message, /owning Project Chat/);
+
+          yield* change({ mergeManagerSessionId: "manager" });
+          assert.match(yield* set(true), /"ok":false.*merge manager/);
+          yield* application.transact((state) =>
+            Effect.succeed({
+              ...state,
+              projects: state.projects.map(({ mergeManagerSessionId: _, ...item }) => item),
+            }),
+          );
+          yield* change({ settings: { ...withQueue, worktreeLanding: "pull-request" } });
+          assert.match(yield* set(true), /"ok":false.*outside Cake/);
+          yield* change({ settings: withQueue });
+          assert.equal(yield* isSet, false);
+          assert.match(yield* set(true), /"ok":true/);
+          assert.equal(yield* isSet, true);
+          // What the user decides later still wins, and Project Chat can read that.
+          yield* change({ mergeManagerSessionId: "manager" });
+          assert.match(yield* listed, /merges-directly, but not now: .*merge manager/);
+          assert.doesNotMatch(yield* Effect.promise(prompt), /merges directly/);
         }).pipe(
           Effect.provide(
             Layer.merge(

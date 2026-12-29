@@ -1,4 +1,5 @@
 import { DateTime, Effect, SubscriptionRef } from "effect";
+import { mergesDirectly } from "../../contracts/session-families/session-family-document";
 import type { AutoMergeRequest } from "../../contracts/worktrees/auto-merge";
 import type { ManagedMergeQueue, MergeQueueControl } from "../../contracts/worktrees/merge-manager";
 import { ApplicationState } from "../../services/storage/ApplicationState";
@@ -112,7 +113,9 @@ export const inspect = Effect.fn("MergeManager.inspect")(function* (caller: Merg
           ? "waiting"
           : "held"
         : request.state === "landing"
-          ? "returned"
+          ? request.queuedAt === undefined
+            ? "merging-directly"
+            : "returned"
           : request.state === "failed"
             ? "failed"
             : "unsettled";
@@ -135,6 +138,7 @@ export const inspect = Effect.fn("MergeManager.inspect")(function* (caller: Merg
         ? null
         : { queuedAt: DateTime.formatIso(DateTime.makeUnsafe(request.queuedAt)) }),
       validationClaimed: request.needsQueueCheck !== true,
+      ...(mergesDirectly(document, request.sessionId) ? { mergeDirectly: true as const } : null),
       ...(finding ? { finding } : null),
     });
   }

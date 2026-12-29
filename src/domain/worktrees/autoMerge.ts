@@ -14,6 +14,7 @@ import type { ClientEvents } from "../../services/clients/ClientEvents";
 import type { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { ApplicationState } from "../../services/storage/ApplicationState";
+import type { MergeQueueStorage } from "../../services/storage/MergeQueueStorage";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
 import { WorktreeLandingAgent } from "../../services/worktrees/WorktreeLandingAgent";
 import { WorktreeLandingCoordinator } from "../../services/worktrees/WorktreeLandingCoordinator";
@@ -29,7 +30,7 @@ import {
 import { workIn } from "./workingDirectoryWork";
 import * as landings from "./worktreeLandings";
 import * as worktreeLifecycle from "./worktreeLifecycle";
-import { isWorkingOn } from "./mergeQueue";
+import { isWorkingOn, mergesPastQueue } from "./mergeQueue";
 import { joinsMergeQueue } from "./mergeQueuePolicy";
 
 const emptyRequests: ReadonlyArray<AutoMergeRequest> = [];
@@ -80,7 +81,9 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
   const services = yield* Effect.context<
     | CakeSessionRuntimes
     | ClientEvents
+    | ApplicationState
     | ManagedWorktrees
+    | MergeQueueStorage
     | RendererRequestCoordinator
     | SessionFamilyStorage
     | WorktreeLandingCoordinator
@@ -262,10 +265,13 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
     const project = current.autoMergeProjects?.find(
       (item) => item.projectPath === request.projectPath,
     );
-    const queued = joinsMergeQueue(
-      application.snapshot().projects.find((item) => item.path === request.projectPath),
-      owner,
-    );
+    const direct = yield* mergesPastQueue(request);
+    const queued =
+      !direct &&
+      joinsMergeQueue(
+        application.snapshot().projects.find((item) => item.path === request.projectPath),
+        owner,
+      );
     const document = yield* storage.state();
     const hold = landingHoldReason(document, request.sessionId);
     // The task's own settlement authorizes readiness; delivery to the requester is independent.
@@ -283,7 +289,7 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
                 : // The queue keeps held work in its place, as it does for its own holds.
                   !queued && hold !== undefined
                   ? landingHeld(hold)
-                  : request.needsQueueCheck && !queued
+                  : request.needsQueueCheck && !queued && !direct
                     ? "Nothing checked this work, and the project has no check command any more; fresh validated readiness required"
                     : undefined;
     if (reason) {
@@ -368,6 +374,8 @@ export const runPass = Effect.fn("AutoMerge.runPass")(function* () {
           authorization.operations.get(request.workspacePath)?.operationId !== operationId ||
           authorization.operations.get(request.workspacePath)?.cancellationRequested === true ||
           latest.commit !== request.commit ||
+          // Without that, it belongs in the queue.
+          (direct && !(yield* mergesPastQueue(request))) ||
           busy
         )
           return yield* new WorktreeLandingError({

@@ -229,6 +229,24 @@ const definitions = [
     },
   },
   {
+    command: "sessions.set-merge-directly",
+    scope: "global",
+    discovery: {
+      topic: "sessions",
+      summary: "Let a session your Project Chat delegated merge without the merge queue",
+      guidance: [
+        "Only when the user asks for it or has a standing rule for that kind of work, such as repairs of the queue or of a broken main. The work merges without the queue's full check, so nothing tests it together with other work first. At launch, pass sessions.create mergeDirectly: true instead.",
+        "The worker declares readiness as usual. Cake then merges and resolves at once, with the usual Git checks and conflict handling, also while the queue is stopped. Work that already waits in the queue leaves it, also out of a running batch, which goes on without it. enabled: false puts work that has not started to merge back under the queue.",
+        "It gives no other permission: a landing hold or a hold in the queue still keeps the work until it is released. Refused in a project with a merge manager, with Auto-merge off (mergeBatchStart manual) or that merges outside Cake. If the user changes to one of these later, the work goes through the queue again or waits.",
+        "Refused while Cake is landing the work. sessions.list projection:workflow and worktrees.mergeQueue show what is set. After a repair merged, a stopped queue still needs worktrees.restartMergeQueue.",
+      ],
+      examples: [
+        { input: { sessionId: "session-id", enabled: true } },
+        { input: { sessionId: "session-id", enabled: false } },
+      ],
+    },
+  },
+  {
     command: "sessions.send",
     scope: "global",
     discovery: {

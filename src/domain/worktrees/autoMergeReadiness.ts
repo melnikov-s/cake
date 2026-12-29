@@ -7,13 +7,16 @@ import {
 } from "../../services/integrations/CakeSessionRuntimes";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import { WorktreeLandingCoordinator } from "../../services/worktrees/WorktreeLandingCoordinator";
-import { landingHoldReason } from "../../contracts/session-families/session-family-document";
+import {
+  landingHoldReason,
+  mergesDirectly,
+} from "../../contracts/session-families/session-family-document";
 import { isDirectProjectChatDelegation } from "../../contracts/worktrees/auto-merge-delegation";
 import { removeProject } from "../application/application";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { ApplicationState } from "../../services/storage/ApplicationState";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
-import { joinsMergeQueue } from "./mergeQueuePolicy";
+import { directMergeProblem, joinsMergeQueue } from "./mergeQueuePolicy";
 import * as worktreeLifecycle from "./worktreeLifecycle";
 
 /** Restore only the preference, after ApplicationState hydration and before workers/endpoints.
@@ -392,7 +395,13 @@ export const report = Effect.fn("AutoMerge.reportReadiness")(function* (
         };
       // The worker separately enforces toggle/epoch authorization, settlement and Git safety.
       const landingHold = landingHoldReason(document, target.sessionId);
-      return { eligible: true as const, ...(landingHold === undefined ? null : { landingHold }) };
+      return {
+        eligible: true as const,
+        ...(landingHold === undefined ? null : { landingHold }),
+        ...(mergesDirectly(document, target.sessionId) && !directMergeProblem(owner)
+          ? { mergeDirectly: true as const }
+          : null),
+      };
     }),
   );
 });

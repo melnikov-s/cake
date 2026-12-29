@@ -73,6 +73,7 @@ import { fakeApplicationState } from "../../helpers/fakes/applicationState";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
 import { fakeClientEvents } from "../../helpers/fakes/clientEvents";
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
+import { emptyMergeQueueStorage } from "../../helpers/fakes/mergeQueueStorage";
 import { fakeRendererRequestCoordinator } from "../../helpers/fakes/rendererRequestCoordinator";
 import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveStorage";
 
@@ -212,6 +213,7 @@ function fixture(
   );
   const layer = Layer.mergeAll(
     family.layer,
+    emptyMergeQueueStorage(),
     WorktreeLandingCoordinatorLive,
     fakeClientEvents({
       broadcast: () => {

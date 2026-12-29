@@ -75,6 +75,23 @@ export const managedRemovalProblem = (
 export const batchStartOf = (project: ProjectRecord | undefined): MergeBatchStart =>
   project?.autoMergeEnabled ? "automatic" : "manual";
 
+/**
+ * Why no session of this project may merge past its queue, whatever Project Chat chose. All of these
+ * are the user's decisions, so they are asked again whenever something is about to merge.
+ */
+export const directMergeProblem = (project: ProjectRecord | undefined) => {
+  if (!project) return "The project is not registered.";
+  if (project.settings?.worktreeLanding === "pull-request")
+    return "This project merges outside Cake.";
+  if (project.mergeManagerSessionId !== undefined)
+    return `The user chose session ${project.mergeManagerSessionId} as merge manager, which decides what merges.`;
+  if (batchStartOf(project) === "manual")
+    return hasMergeQueue(project)
+      ? "Only the user starts merges in this project (mergeBatchStart is manual)."
+      : "The project's Auto-merge setting is off.";
+  return undefined;
+};
+
 /** Who decides about a project's work now. */
 export interface BatchRules {
   readonly managerSessionId: string | undefined;

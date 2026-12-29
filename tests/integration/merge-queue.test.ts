@@ -142,7 +142,13 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
   const families = familyStorageHarness();
   const prompts: Array<{ readonly sessionId: string; readonly text: string }> = [];
   /** Acts at an exact moment of the queue's work: just before or after one of its Git commands. */
-  const during: { before?: GitMoment; after?: GitMoment; saving?: () => Promise<void> } = {};
+  const during: {
+    before?: GitMoment;
+    after?: GitMoment;
+    saving?: () => Promise<void>;
+    /** What a session does with a prompt before its turn ends. */
+    prompted?: (sessionId: string) => Promise<void>;
+  } = {};
   const runGit: GitRunner = async (cwd, args) => {
     await during.before?.(cwd, args);
     const { stdout } = await promisify(execFile)("git", [...args], {
@@ -223,8 +229,9 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
           }),
           Layer.mock(WorktreeLandingAgent, {
             promptAndWait: (prompt) =>
-              Effect.sync(() => {
+              Effect.promise(async () => {
                 prompts.push(prompt);
+                await during.prompted?.(prompt.sessionId);
                 return "complete" as const;
               }),
           }),
@@ -386,7 +393,13 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
           minutesAgo = 60,
           project = projects[0] ?? root,
           queued = true,
-        }: { minutesAgo?: number; project?: string; queued?: boolean } = {},
+          needsQueueCheck = false,
+        }: {
+          minutesAgo?: number;
+          project?: string;
+          queued?: boolean;
+          needsQueueCheck?: boolean;
+        } = {},
       ) {
         const { worktreePath, checkoutPath } = yield* createCheckout(project);
         const checkout = checkoutPath ?? worktreePath;
@@ -427,6 +440,7 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
           epoch: autoMergeProjects?.find((item) => item.projectPath === project)?.epoch ?? "",
           state: "ready",
           readyToMerge: true,
+          ...(needsQueueCheck ? { needsQueueCheck: true as const } : null),
         };
         yield* storage.recordAutoMerge(
           queued ? { ...declaration, queuedAt: Date.now() - minutesAgo * minute } : declaration,
@@ -531,6 +545,7 @@ function gate() {
   };
 }
 const settled = (queue: MergeQueue | undefined) => queue === undefined;
+const isLanded = (request: AutoMergeRequest | undefined) => request?.state === "landed";
 const isStopped = (queue: MergeQueue | undefined) => queue?.stopped === "user";
 /** Someone acts in the middle of a Git command of the queue. */
 const actDuring = Effect.gen(function* () {
@@ -3876,4 +3891,263 @@ it("tells finished work that Cake lands or somebody holds from work that waits f
       expect(yield* cake.landing("never declared"), "nothing to land").toBeUndefined();
     }),
   );
+}, 60_000);
+
+it("merges chosen work directly while the queue is stopped, and the queue goes on after a restart", async () => {
+  const project = setup();
+  const chat = projectChatSessionId(project.root);
+  writeFileSync(join(project.root, "shared.txt"), "BROKEN\n");
+  git(project.root, "commit", "-qam", "Break main");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.until((queue) => queue?.stopped === "problem");
+      const checks = project.checks().length;
+
+      // As every session with a queue, it does not claim that the final checks passed.
+      yield* cake.join(
+        "repair",
+        { "shared.txt": "repaired\n" },
+        { queued: false, needsQueueCheck: true },
+      );
+      expect(yield* cake.storage.setMergeDirectly("repair", chat, true)).toBeUndefined();
+      yield* cake.until(() => cake.request("repair").pipe(Effect.map(isLanded)));
+      expect(project.subjects()).toEqual(["Work of repair", "Break main", "Base"]);
+      expect(project.checks()).toHaveLength(checks);
+      expect(
+        (yield* cake.records()).find((item) => item.automaticLandingReceipt?.sessionId === "repair")
+          ?.state,
+      ).toBe("resolved");
+      expect((yield* cake.request("repair"))?.outcome).toMatchObject({
+        merged: true,
+        resolutionSucceeded: true,
+      });
+      expect((yield* cake.pass)?.stopped).toBe("problem");
+
+      expect((yield* cake.restart).sessionIds).toEqual(["alpha"]);
+      yield* cake.until(settled);
+    }),
+  );
+  expect(project.prompts).toEqual([]);
+  expect(project.subjects()).toEqual(["Work of alpha", "Work of repair", "Break main", "Base"]);
+}, 60_000);
+
+it("takes chosen work out of the running batch, which checks the rest again on the moved main", async () => {
+  const project = setup();
+  const chat = projectChatSessionId(project.root);
+  writeFileSync(project.at("hold"), "");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.join("beta", { "beta.txt": "beta\n" });
+      yield* cake.until(() => project.checks().length === 1);
+      expect(yield* cake.storage.setMergeDirectly("beta", chat, true)).toBeUndefined();
+      // The check does not end before that, so nothing waits for it.
+      yield* cake.until(() => cake.request("beta").pipe(Effect.map(isLanded)));
+      expect(project.subjects()).toEqual(["Work of beta", "Base"]);
+      rmSync(project.at("hold"));
+      yield* cake.until(settled);
+      expect((yield* cake.batches)[0]?.sessions).toMatchObject([
+        { sessionId: "alpha", outcome: "merged" },
+        { sessionId: "beta", outcome: "left", reason: "Merges directly" },
+      ]);
+    }),
+  );
+  expect(project.prompts).toEqual([]);
+  expect(project.subjects()).toEqual(["Work of alpha", "Work of beta", "Base"]);
+  // What reached main is what was checked, on top of the direct merge.
+  expect(project.checks().at(-1)).toBe(git(project.root, "rev-parse", "main"));
+}, 60_000);
+
+it("combines a batch again when other work merges directly during its check", async () => {
+  const project = setup();
+  const chat = projectChatSessionId(project.root);
+  writeFileSync(project.at("hold"), "");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "left.txt": "alpha\n" });
+      yield* cake.until(() => project.checks().length === 1);
+      yield* cake.join("urgent", { "right.txt": "urgent\n" }, { queued: false });
+      yield* cake.storage.setMergeDirectly("urgent", chat, true);
+      yield* cake.until(() => cake.request("urgent").pipe(Effect.map(isLanded)));
+      rmSync(project.at("hold"));
+      // It passed on the old main, but does not fit to what merged meanwhile.
+      yield* cake.until(() =>
+        cake.request("alpha").pipe(Effect.map((item) => item?.state === "failed")),
+      );
+    }),
+  );
+  expect(project.prompts).toMatchObject([
+    { sessionId: "alpha", text: expect.stringContaining("left and right do not fit") },
+  ]);
+  expect(project.subjects()).toEqual(["Work of urgent", "Base"]);
+}, 60_000);
+
+it.each(["Project Chat", "the user"])(
+  "keeps work that merges directly while %s holds it, also after a restart",
+  async (holder) => {
+    const project = setup({ mergeBatchMinutes: 60 });
+    const chat = projectChatSessionId(project.root);
+    const reason = "Waiting for the release";
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        yield* cake.join("alpha", { "alpha.txt": "alpha\n" }, { minutesAgo: 0 });
+        if (holder === "Project Chat") yield* cake.storage.holdLanding("alpha", chat, reason);
+        else yield* cake.user.hold(["alpha"], true, reason);
+        expect(yield* cake.storage.setMergeDirectly("alpha", chat, true)).toBeUndefined();
+        for (let round = 0; round < 3; round += 1) yield* cake.pass;
+        // Newer readiness is held as well, and waits in the queue, which outlives the app.
+        yield* cake.redeclare("alpha");
+        for (let round = 0; round < 3; round += 1) yield* cake.pass;
+        expect((yield* cake.request("alpha"))?.message).toContain(reason);
+      }),
+    );
+    expectUntouched(project);
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        for (let round = 0; round < 3; round += 1) yield* cake.pass;
+        expectUntouched(project);
+        const [work] = (yield* cake.as(chat).inspect).sessions;
+        expect(work).toMatchObject({ sessionId: "alpha", status: "held", mergeDirectly: true });
+        if (holder === "Project Chat") yield* cake.storage.releaseLanding("alpha", chat);
+        else yield* cake.user.hold(["alpha"], false);
+        yield* cake.until(() => cake.request("alpha").pipe(Effect.map(isLanded)));
+      }),
+    );
+    expect(project.checks()).toEqual([]);
+    expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+  },
+  60_000,
+);
+
+it.each(["a merge manager", "batches that only the user starts"])(
+  "leaves chosen work in the queue of a project with %s, and merges it once the user ends that",
+  async (rule) => {
+    const project = setup({ mergeBatchMinutes: 60 });
+    const chat = projectChatSessionId(project.root);
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        if (rule === "a merge manager") yield* cake.choose("manager");
+        else yield* setEnabled(project.root, false);
+        yield* cake.join("queued", { "queued.txt": "queued\n" }, { minutesAgo: 0 });
+        yield* cake.join("new", { "new.txt": "new\n" }, { queued: false });
+        for (const sessionId of ["queued", "new"])
+          expect(yield* cake.storage.setMergeDirectly(sessionId, chat, true)).toBeUndefined();
+        for (let round = 0; round < 5; round += 1) yield* cake.pass;
+        expectUntouched(project);
+        for (const sessionId of ["queued", "new"])
+          expect(yield* cake.request(sessionId)).toMatchObject({
+            state: "ready",
+            queuedAt: expect.any(Number),
+          });
+
+        if (rule === "a merge manager") yield* cake.choose(null);
+        else yield* setEnabled(project.root, true);
+        for (const sessionId of ["queued", "new"])
+          yield* cake.until(() => cake.request(sessionId).pipe(Effect.map(isLanded)));
+      }),
+    );
+    expect(project.checks()).toEqual([]);
+    expect(project.subjects().toSorted()).toEqual(["Base", "Work of new", "Work of queued"]);
+  },
+  60_000,
+);
+
+it("has the session repair a conflict of its direct merge, and then merges that without the queue", async () => {
+  const project = setup({ mergeBatchMinutes: 60 });
+  const chat = projectChatSessionId(project.root);
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const workspace = yield* cake.join(
+        "alpha",
+        { "shared.txt": "alpha\n" },
+        { queued: false, needsQueueCheck: true },
+      );
+      writeFileSync(join(project.root, "shared.txt"), "main\n");
+      git(project.root, "commit", "-qam", "Change main");
+      yield* cake.storage.setMergeDirectly("alpha", chat, true);
+      const act = yield* actDuring;
+      project.during.prompted = () =>
+        act(
+          Effect.gen(function* () {
+            writeFileSync(join(workspace, "shared.txt"), "both\n");
+            git(workspace, "add", "shared.txt");
+            git(workspace, "-c", "core.editor=true", "rebase", "--continue");
+            const declared = yield* cake.request("alpha");
+            if (!declared) throw new Error("alpha did not declare");
+            yield* cake.storage.recordAutoMerge({
+              ...declared,
+              id: "repair-turn",
+              commit: git(workspace, "rev-parse", "HEAD"),
+              state: "ready",
+              readyToMerge: true,
+              repairAttempt: 1,
+              repairOfRequestId: declared.id,
+            });
+          }),
+        );
+      yield* cake.until(() => cake.request("alpha").pipe(Effect.map(isLanded)));
+      expect((yield* cake.request("alpha"))?.id).toBe("repair-turn");
+    }),
+  );
+  expect(project.prompts).toMatchObject([{ sessionId: "alpha" }]);
+  expect(project.checks()).toEqual([]);
+  expect(project.subjects()).toEqual(["Work of alpha", "Change main", "Base"]);
+}, 60_000);
+
+it("stops a direct merge when the user chooses a manager right before main moves", async () => {
+  const project = setup();
+  const chat = projectChatSessionId(project.root);
+  const measuring = gate();
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const workspace = yield* cake.join("alpha", { "alpha.txt": "alpha\n" }, { queued: false });
+      yield* cake.storage.setMergeDirectly("alpha", chat, true);
+      project.during.before = (cwd, args) => {
+        if (cwd === project.root && args[0] === "diff" && args[1] === "--numstat")
+          return measuring.wait();
+      };
+      yield* cake.pass;
+      yield* measuring.reached;
+      expect(yield* cake.storage.setMergeDirectly("alpha", chat, false)).toContain(
+        "already landing",
+      );
+      yield* cake.choose("manager");
+      measuring.open();
+      yield* cake.until(() =>
+        cake.operation(workspace).pipe(Effect.map((item) => item?.phase === "failed")),
+      );
+    }),
+  );
+  expectUntouched(project);
+}, 60_000);
+
+it("puts work back under the queue when Project Chat takes the choice back", async () => {
+  const project = setup({ mergeBatchMinutes: 60 });
+  const chat = projectChatSessionId(project.root);
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" }, { queued: false });
+      expect(yield* cake.storage.setMergeDirectly("alpha", "alpha", true)).toContain("Only the");
+      expect(yield* cake.storage.setMergeDirectly("alpha", chat, true)).toBeUndefined();
+      expect(yield* cake.storage.setMergeDirectly("alpha", chat, false)).toBeUndefined();
+      for (let round = 0; round < 3; round += 1) yield* cake.pass;
+      const queued = yield* cake.request("alpha");
+      expect(queued?.queuedAt).toBeDefined();
+
+      project.executing(["next-turn"]);
+      const declare = report(
+        {
+          sessionId: "alpha",
+          workingDirectory: queued?.workspacePath ?? "",
+          sessionDirectory: project.at("sessions"),
+        },
+        { readyToMerge: true, taskCompleted: true },
+      );
+      expect(yield* declare).toEqual({ eligible: true });
+      yield* cake.storage.setMergeDirectly("alpha", chat, true);
+      expect(yield* declare).toEqual({ eligible: true, mergeDirectly: true });
+    }),
+  );
+  expectUntouched(project);
 }, 60_000);

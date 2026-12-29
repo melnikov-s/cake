@@ -56,6 +56,7 @@ import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorag
 import {
   familyMember,
   familyMemberIds,
+  landingHoldReason,
 } from "../../contracts/session-families/session-family-document";
 import { SessionCoordination } from "../../services/session-catalogs/SessionCoordination";
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
@@ -88,7 +89,12 @@ import * as projects from "../projects/projects";
 import * as projectTodos from "../projects/projectTodos";
 import type { TriggerServices } from "../triggers/agentConditions";
 import { whileSwitchHeld } from "../worktrees/autoMergeReadiness";
-import { batchStartOf, hasMergeQueue, managedSettingsProblem } from "../worktrees/mergeQueuePolicy";
+import {
+  batchStartOf,
+  directMergeProblem,
+  hasMergeQueue,
+  managedSettingsProblem,
+} from "../worktrees/mergeQueuePolicy";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import type { acquireOptions } from "../project-sessions/projectSessionRuntime";
 import * as sessionChats from "../conversations/sessionChats";
@@ -514,6 +520,45 @@ export const invoke: (
           if (problem !== undefined) return fail(problem);
           yield* projectTodos.settleHeldResult(sessionId);
           return toJsonValue({ ok: true, command, sessionId, landingHold: { reason } });
+        }
+        case "sessions.set-merge-directly": {
+          if (
+            caller?.kind !== "cake-chat" ||
+            !caller.projectPath ||
+            caller.sessionId !== projectChatSessionId(caller.projectPath)
+          )
+            return fail("Only the owning Project Chat can decide how a session's work lands.");
+          const { enabled } = invocation.arguments;
+          const sessionId = yield* sessionReferences.resolve(
+            invocation.arguments.sessionId,
+            caller.sessionId,
+          );
+          const { projectPath } = caller;
+          const storage = yield* SessionFamilyStorage;
+          const application = yield* ApplicationState;
+          // A merge that is just happening is finished first.
+          const problem = yield* whileSwitchHeld(
+            [projectPath],
+            Effect.suspend(() => {
+              const refused = enabled
+                ? directMergeProblem(
+                    application.snapshot().projects.find((item) => item.path === projectPath),
+                  )
+                : undefined;
+              return refused === undefined
+                ? storage.setMergeDirectly(sessionId, caller.sessionId, enabled)
+                : Effect.succeed(refused);
+            }),
+          );
+          if (problem !== undefined) return fail(`Nothing changed. ${problem}`);
+          const hold = landingHoldReason(yield* storage.state(), sessionId);
+          return toJsonValue({
+            ok: true,
+            command,
+            sessionId,
+            mergeDirectly: enabled,
+            ...(hold === undefined ? null : { landingHold: { reason: hold } }),
+          });
         }
         case "sessions.set-purpose": {
           const sessionId = yield* sessionReferences.resolve(

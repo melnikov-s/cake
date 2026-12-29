@@ -30,7 +30,7 @@ Cake lands a branch by replaying its commits onto the target, which drops merge 
 
 A project with a check command (project setting `mergeCheckCommand`) merges its delegated work in batches. Without a command, each session merges on its own as described above. `project.settings.update` and `projects.settings.update` set the command, `mergeBatchMinutes` (default 30) and `mergeCheckTimeoutSeconds` (1 to 86400, default 3600).
 
-- **Joining:** a finished session joins when it declares readiness. It does not have to claim `validationPassed`, because Cake runs the final checks. Work declared without that claim only ever merges through the queue: if the project's check command is removed, it waits until there is one again or the session validates and declares readiness in a new turn. A worktree created from another worktree merges into that one directly and still needs the claim.
+- **Joining:** a finished session joins when it declares readiness. It does not have to claim `validationPassed`, because Cake runs the final checks. Work declared without that claim only ever merges through the queue, unless Project Chat lets it [merge directly](#merging-without-the-queue): if the project's check command is removed, it waits until there is one again or the session validates and declares readiness in a new turn. A worktree created from another worktree merges into that one directly and still needs the claim.
 - **Batches:** if batches start [automatically](#when-batches-start), the first session that joins starts the timer, and everything that joins before it runs out is in the same batch. A new `mergeBatchMinutes` also applies to the batch that is collecting: its start moves, and it starts at once if the new time is already over. Projects on one repository share a queue, and it runs one batch at a time.
 - **Check:** Cake replays all branches onto the target in a separate checkout and runs the command there once with `/bin/sh`, for each project that has work in the batch. Exit code 0 passes. The project's setup commands run once when Cake makes that checkout, so a command that needs the dependencies of the batch installs them itself. Only the exact commit that passed reaches the target, and then all its sessions resolve. If the target moved or the command changed meanwhile, Cake combines and checks again.
 - **Manager-started batches:** a failed check stops immediately. The [merge manager](merge-manager.md) gets the evidence and decides what to return, repair, investigate or check again. The automatic diagnosis and return rules below apply to other batches.
@@ -84,8 +84,22 @@ The view shows the running batch with each step of its check, the time and the l
 
 Merging with worktrees.merge or the Merge button does not go through the queue.
 
+### Merging without the queue
+
+Project Chat can let a session that it delegated merge directly: `mergeDirectly: true` on `sessions.create`, or `sessions.set-merge-directly {sessionId, enabled: true}` later. Use it only when the user asks for it or has a standing rule for that kind of work, such as repairs of the queue itself, repairs of a broken main, or urgent work. Such work merges without the full check, and nothing tests it together with other work first.
+
+- **Merging:** the worker declares readiness as usual, also without `validationPassed`. Cake then merges and resolves the session at once, like in a project without a queue, with the same Git checks, conflict handling and outcome. It waits for no batch, also while the queue is stopped.
+- **Work that is already in the queue** leaves it and merges. If it is in a running batch, it leaves that too, unless main is just moving: then that merge finishes first. The batch goes on without it.
+- **A running batch** notices that main moved. It combines its work again on the new main and checks that before it merges.
+- **Holds win:** under a [landing hold](#landing-holds) or a hold in the queue, the work keeps its place in the queue, and merges directly once it is released.
+- **The user's settings win:** it is refused in a project with a merge manager, with batches that only the user starts, with Auto-merge off, or that merges outside Cake. If the user changes to one of these later, the choice has no effect until that ends. Until then the work waits in the queue, or in a project that merges outside Cake, merges there.
+- **Limits:** of all agents, only the Project Chat that delegated the session can set or clear it, and not while Cake is landing the work. It survives a restart. `enabled: false` puts work that has not started to merge under the queue again.
+- **Reading it:** the merge column of `sessions.list projection:workflow` says `merges-directly`. `worktrees.mergeQueue` and the result of `worktrees.reportReadiness` have `mergeDirectly`.
+
+After such a repair merged, the stopped queue still waits for `worktrees.restartMergeQueue {}`.
+
 ### What agents can do with the queue
 
 `worktrees.mergeQueue {}` returns the facts of the view. Project Chat can always read it. The commands beside it start, stop, hold and send back, under the same rules and checks as the view: `worktrees.startMergeBatch`, `worktrees.stopMergeBatch`, `worktrees.holdMergeWork`, `worktrees.requestCorrection`, `worktrees.setMergeBatchStart` and `worktrees.assignQueueRepair`. Project Chat can use them while the project has no [merge manager](merge-manager.md), and otherwise only the merge manager can.
 
-After a stop, give a session the repair and name it with `worktrees.assignQueueRepair {sessionId}`. The user then sees who repairs what. Cake takes the task from the failed check.
+After a stop, give a session the repair and name it with `worktrees.assignQueueRepair {sessionId}`. The user then sees who repairs what. Cake takes the task from the failed check. The repair joins the queue like other work, or [merges directly](#merging-without-the-queue) if the user wants that for repairs.
