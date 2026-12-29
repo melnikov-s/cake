@@ -116,6 +116,13 @@ const rework: MergeQueueWork["workers"][number] = {
   since: ago(171),
   checkId: "part",
 };
+const rebase: MergeQueueWork["workers"][number] = {
+  sessionId: "libraries",
+  projectPath: path,
+  role: "rebase",
+  task: "Fixing a conflict in auto-merge.md",
+  since: ago(16),
+};
 const waiting = (...waitingIds: Id[]) =>
   waitingIds.map((sessionId) => ({ sessionId, inBatch: false }));
 const failure = {
@@ -247,7 +254,7 @@ const scenes: Record<string, Scene> = {
       agentSessionId: "repair",
       startsAt: now + 21.5 * 60_000,
     },
-    work: { workers: [repairing, rework], unfinished: ["retry"] },
+    work: { workers: [repairing, rework, rebase], unfinished: ["retry"] },
     batches: [failedBatch, ...earlier],
   },
   repaired: {

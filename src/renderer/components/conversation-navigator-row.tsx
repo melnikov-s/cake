@@ -31,8 +31,8 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
   mine?: boolean;
   /** Project identity already supplied by a containing Project Chat heading. */
   containingProjectPath?: string;
-  /** What this session does for the merge queue that it is listed under. */
-  task?: string;
+  /** What the merge queue has this session do. */
+  task?: string | undefined;
 }) {
   const root = useStore(RootStore);
   const store = root.conversationNavigatorStore;

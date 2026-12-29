@@ -888,14 +888,18 @@ export class ConversationNavigatorStore extends Store<{
     return projects;
   }
 
-  /** Sessions that work for the merge queue nest under its row, with everything below them. */
+  /**
+   * Sessions that work for the merge queue nest under its row, with everything below them. One that
+   * only rebases its own work stays in its group.
+   */
   private mergeQueueRows(path: string, projectPath: string, tree: ConversationNavigationTree) {
     const query = this.query(projectPath);
     const matching = query.trim() ? matchingConversationNavigationKeys(tree, query) : undefined;
-    const rows: Array<ConversationRow & { readonly task?: string }> = [];
+    const rows: ConversationRow[] = [];
     /** Every session that shows here and nowhere else, with whether it starts a row of its own. */
     const moved = new Map<string, boolean>();
-    for (const { sessionId, task } of this.props.metadata.mergeQueueWorkers(path)) {
+    for (const { sessionId, role, task } of this.props.metadata.mergeQueueWorkers(path)) {
+      if (role === "rebase") continue;
       const worker = tree.byKey.get(conversationNavigationKey(sessionId));
       if (!worker || moved.has(worker.key)) continue;
       const visit = (node: ConversationNavigationNode, depth: number, shown: boolean) => {
@@ -929,6 +933,12 @@ export class ConversationNavigatorStore extends Store<{
       if (kind === "user" ? isWorker : !handoff || handoff.currentSessionId === target.sessionId)
         counts[kind] -= 1;
     }
+    const rebasing = new Map(
+      this.props.metadata
+        .mergeQueueWorkers(path)
+        .filter(({ role }) => role === "rebase")
+        .map(({ sessionId, task }) => [conversationNavigationKey(sessionId), task]),
+    );
     return sessionKinds.flatMap((kind) => {
       const key = this.kindKey(path, kind);
       const matches = rows.filter(
@@ -961,7 +971,9 @@ export class ConversationNavigatorStore extends Store<{
           expanded,
           running,
           autoMerge: hasAutoMerge,
-          rows: expanded ? matches : [],
+          rows: expanded
+            ? matches.map((row) => ({ ...row, task: rebasing.get(row.node.key) }))
+            : [],
           hasMore: expanded && !searching && list.hasMoreActiveProjectSessions(path, kind),
         },
       ];
@@ -988,7 +1000,12 @@ const sessionKindLabels = {
   delegated: "Delegated",
 } satisfies Record<SessionKind, string>;
 
-type ConversationRow = { node: ConversationNavigationNode; depth: number };
+type ConversationRow = {
+  node: ConversationNavigationNode;
+  depth: number;
+  /** What the merge queue has this session do. */
+  task?: string | undefined;
+};
 
 export interface ConversationRowGroup {
   readonly kind: SessionKind;
@@ -1011,7 +1028,7 @@ export interface ConversationProjectGroup {
   readonly expanded: boolean;
   readonly active: readonly ConversationRowGroup[];
   /** Present if the project shows a merge queue: the sessions that work for it. */
-  readonly mergeQueue?: readonly (ConversationRow & { readonly task?: string })[];
+  readonly mergeQueue?: readonly ConversationRow[];
   readonly archive?: {
     readonly count?: number;
     readonly expanded: boolean;

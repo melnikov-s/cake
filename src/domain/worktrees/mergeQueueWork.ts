@@ -38,8 +38,9 @@ export const inspectWork = Effect.fn("MergeQueue.inspectWork")(function* () {
       if (projectPath !== project.path || queuedAt === undefined || !isOpen(workspacePath))
         continue;
       if (request.state === "landing" && returned) {
-        const { at, by: _by, ...reason } = returned;
-        workers.set(sessionId, { sessionId, projectPath, role: "rework", since: at, ...reason });
+        const { at, by, ...reason } = returned;
+        const role = by === "cake" ? "rebase" : "rework";
+        workers.set(sessionId, { sessionId, projectPath, role, since: at, ...reason });
       } else if (
         request.state === "failed" &&
         !request.outcome?.merged &&

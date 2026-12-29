@@ -2,10 +2,11 @@ import { Schema } from "effect";
 
 /**
  * What a session does for the merge queue. The queue's lists go by this role, whoever gave it.
- * `rework`: its own work came back. `repair-target`: the target branch fails its check.
- * `repair-batch`: something else stopped a batch.
+ * `rework`: its own work was sent back with a correction. `rebase`: its own work came back because
+ * Git could not replay it, which is no work for the queue. `repair-target`: the target branch
+ * fails its check. `repair-batch`: something else stopped a batch.
  */
-const MergeQueueRole = Schema.Literals(["rework", "repair-target", "repair-batch"]);
+const MergeQueueRole = Schema.Literals(["rework", "rebase", "repair-target", "repair-batch"]);
 
 export const MergeQueueWorker = Schema.Struct({
   sessionId: Schema.String,
@@ -24,6 +25,7 @@ export interface MergeQueueWorker extends Schema.Schema.Type<typeof MergeQueueWo
 /** Why finished work went back to its session, kept with the declaration that it ended. */
 export const MergeReturn = Schema.Struct({
   at: Schema.Number,
+  /** `cake` only if Git could not replay the work. A failed check goes to an agent, who decides. */
   by: Schema.Literals(["cake", "user", "agent"]),
   task: MergeQueueWorker.fields.task,
   note: MergeQueueWorker.fields.note,

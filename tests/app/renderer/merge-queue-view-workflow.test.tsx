@@ -753,3 +753,35 @@ it("lists a session that works for the queue only under the queue's row", async 
   fixture.show();
   expect(delegated().getByText("fixer")).toBeTruthy();
 });
+
+it("keeps a session that only fixes a conflict under Delegated, with its task", async () => {
+  using fixture = setup();
+  const group = (name: string) => within(list().getByRole("region", { name }));
+  const worker = { projectPath: cake, since: 1 };
+  const conflict = "Fixing a conflict in auto-merge.md";
+  fixture.show(undefined, {
+    workers: [
+      { ...worker, sessionId: "first", role: "rebase", task: conflict },
+      { ...worker, sessionId: "second", role: "rework", task: "Fixing 2 failing tests" },
+      { ...worker, sessionId: "fixer", role: "repair-batch", task: "Repairing the merge check" },
+    ],
+  });
+  expect(group("Delegated").getByText("first")).toBeTruthy();
+  expect(group("Delegated").getByText(conflict)).toBeTruthy();
+  expect(group("Merge queue").queryByText("first")).toBeNull();
+  for (const sessionId of ["second", "fixer"]) {
+    expect(group("Merge queue").getByText(sessionId)).toBeTruthy();
+    expect(group("Delegated").queryByText(sessionId)).toBeNull();
+  }
+  // "first" and "third".
+  expect(
+    list().getByRole("region", { name: "Delegated" }).querySelector('[data-slot="group-count"]')
+      ?.textContent,
+  ).toBe("2");
+
+  // The queue's own view still has all the work that came back.
+  await fixture.open();
+  const working = part("Working for the queue");
+  expect(working.getByRole("button", { name: "first" })).toBeTruthy();
+  expect(working.getByText(conflict)).toBeTruthy();
+});

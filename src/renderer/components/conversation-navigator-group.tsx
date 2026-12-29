@@ -37,11 +37,12 @@ export const ConversationNavigatorGroup = observer(function ConversationNavigato
             : undefined
         }
       />
-      {rows.map(({ node, depth }) => (
+      {rows.map(({ node, depth, task }) => (
         <ConversationNavigatorRow
           key={node.key}
           node={node}
           depth={depth}
+          task={task}
           containingProjectPath={containingProjectPath}
           projectPath={projectPath}
         />

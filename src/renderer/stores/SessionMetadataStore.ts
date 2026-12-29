@@ -186,7 +186,7 @@ export class SessionMetadataStore extends Store<{
     return this.todoAttentionReasons.get(sessionId);
   }
 
-  /** The sessions of a project that work for its merge queue, and what each of them does. */
+  /** The sessions that a project's merge queue spawned or sent back, and what each of them does. */
   mergeQueueWorkers(projectPath: string) {
     return (
       this.props.worktreeOperations?.mergeQueueWork.find((work) => work.projectPath === projectPath)

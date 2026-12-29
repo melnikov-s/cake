@@ -979,11 +979,21 @@ it("finishes the running batch when batches wait for the user from now on, and s
 
 it("gives back the later of two branches that conflict only together", async () => {
   const project = setup();
+  const correcting = gate();
+  project.during.prompted = correcting.wait;
   await project.start((cake) =>
     Effect.gen(function* () {
       yield* cake.join("second", { "shared.txt": "second\n" }, { minutesAgo: 50 });
       yield* cake.join("first", { "shared.txt": "first\n" }, { minutesAgo: 60 });
       yield* cake.join("third", { "third.txt": "third\n" }, { minutesAgo: 40 });
+      yield* cake.until(() =>
+        cake.request("second").pipe(Effect.map((item) => item?.returned !== undefined)),
+      );
+      yield* cake.pass;
+      expect((yield* cake.work)?.workers).toMatchObject([
+        { sessionId: "second", role: "rebase", task: "Fixing a conflict in shared.txt" },
+      ]);
+      correcting.open();
       yield* cake.until(() =>
         cake.request("second").pipe(Effect.map((item) => item?.state === "failed")),
       );
@@ -1652,6 +1662,8 @@ it("merges work that main once had and took back", async () => {
 
 it("gives back work whose changes are only in a merge commit, and merges what a plain merge brings", async () => {
   const project = setup();
+  const correcting = gate();
+  project.during.prompted = correcting.wait;
   await project.start((cake) =>
     Effect.gen(function* () {
       const amended = yield* cake.join("amended", { "amended.txt": "amended\n" });
@@ -1666,6 +1678,12 @@ it("gives back work whose changes are only in a merge commit, and merges what a 
       git(amended, "commit", "-qm", "Merge main and add a file");
       yield* cake.redeclare("amended");
       yield* cake.redeclare("plain");
+      yield* cake.until(() =>
+        cake.request("amended").pipe(Effect.map((item) => item?.returned !== undefined)),
+      );
+      yield* cake.pass;
+      expect((yield* cake.work)?.workers).toMatchObject([{ sessionId: "amended", role: "rebase" }]);
+      correcting.open();
       yield* cake.until(() =>
         cake.request("amended").pipe(Effect.map((item) => item?.state === "failed")),
       );
@@ -3553,6 +3571,8 @@ it("stops a batch on request, blames nobody, and merges the work in the next one
 
 it("sends selected work back with a note, and checks the rest of the running batch again", async () => {
   const project = setup();
+  const correcting = gate();
+  project.during.prompted = correcting.wait;
   writeFileSync(project.at("hold"), "");
   await project.start((cake) =>
     Effect.gen(function* () {
@@ -3573,6 +3593,14 @@ it("sends selected work back with a note, and checks the rest of the running bat
           note: "Rename the setting.\nAnd test it.",
         },
       });
+      yield* cake.pass;
+      expect(
+        (yield* cake.work)?.workers.map(({ sessionId, role }) => [sessionId, role]).sort(),
+      ).toEqual([
+        ["beta", "rework"],
+        ["gamma", "rework"],
+      ]);
+      correcting.open();
       rmSync(project.at("hold"));
       yield* cake.until(settled);
       expect((yield* cake.batches)[0]).toMatchObject({
@@ -4173,6 +4201,8 @@ it("waits for a session of the batch that is briefly busy, and ends when the age
 
 it("lets the agent look at main and send work back before the rest goes on", async () => {
   const project = setupSteps();
+  const correcting = gate();
+  project.during.prompted = correcting.wait;
   await project.start((cake) =>
     Effect.gen(function* () {
       yield* cake.join("alpha", { "alpha.txt": "BROKEN\n" });
@@ -4199,6 +4229,14 @@ it("lets the agent look at main and send work back before the rest goes on", asy
           }
           return "complete" as const;
         });
+      yield* cake.until(() =>
+        cake.request("alpha").pipe(Effect.map((item) => item?.returned !== undefined)),
+      );
+      yield* cake.pass;
+      expect((yield* cake.work)?.workers).toContainEqual(
+        expect.objectContaining({ sessionId: "alpha", role: "rework", task: "Use another word." }),
+      );
+      correcting.open();
       yield* cake.until(settled);
       expect(project.agent.asked[1]).toMatch(/Passed\.[^]*\nonly main\n/);
       expect(project.agent.asked[2]).toContain("BROKEN");
