@@ -207,8 +207,8 @@ The browser app has a phone layout. Size alone selects it (`phone:` in
 [styles.css](src/renderer/styles.css), `isPhoneLayout()` in
 [phone-layout.ts](src/renderer/lib/phone-layout.ts)), so it also applies without
 touch. A narrow window of the desktop app never gets it. Use `phone:` for phone
-sizes and `touch:` for hit areas that tablets need too; don't add other breakpoints
-for phones.
+sizes and `touch:` or `useTouchLayout()` for what tablets need too; don't add other
+breakpoints for phones.
 
 - One surface at a time, at full width. Chats and the composer keep 8–12px side
   margins. Projects and global utilities open in a drawer from the menu button; the
@@ -232,12 +232,29 @@ for phones.
   sizes equal to the tokens. A list that is still loading never says it is empty.
 - The page never scrolls sideways. Wide tables scroll inside themselves.
 - The composer and Send stay above the keyboard. When little height is left, the
-  conversation title moves into the title bar. Opening a conversation doesn't focus
-  the composer, since that would open the keyboard.
+  conversation title moves into the title bar.
 - Opened from the Home Screen, surfaces and scrolling content reach the screen's edges.
   Only controls and the last line of a list stay clear of the home indicator and cutout,
   with `pb-safe-*`, `safe-x` and the `--safe-*` variables in
   [styles.css](src/renderer/styles.css). These are zero in a browser tab and on desktop.
+
+### Tablets and other touch screens
+
+A tablet keeps the desktop's panes, but nothing on it may need hover. `touch:` and
+`useTouchLayout()` in [phone-layout.ts](src/renderer/lib/phone-layout.ts) decide this for
+the browser app, phones included. They ask for a touch screen, never for a width or a
+browser name: an iPad is as wide as a laptop and calls itself a Mac. An iPad with a
+trackpad still counts, because it can be touched at any time.
+
+- Projects and global utilities open in the phone's drawer. The menu button stays visible
+  over it and closes it again. The saved Auto-hide and Layout of the left toolbar don't
+  apply, aren't offered in Settings and are never changed.
+- Actions that hover reveals on desktop stay visible, in a row below the content instead of
+  a column beside it. A context menu has a visible button.
+- Cake never focuses the message box by itself, because that opens the keyboard. All
+  automatic focus goes through `focusAutomatically` in
+  [slash-command-combobox.tsx](src/renderer/components/slash-command-combobox.tsx); ask for
+  it with `ComposerDraftStore.requestFocus()`, not with `input.focus()`.
 
 ## Elevation & Depth
 

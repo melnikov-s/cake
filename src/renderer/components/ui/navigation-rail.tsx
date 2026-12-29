@@ -239,7 +239,7 @@ export function NavigationRail({
             "absolute bottom-0 left-0 z-50 flex max-w-[calc(100vw-1rem)] flex-col gap-1 overflow-hidden border-r border-transparent bg-chassis pt-2 text-sidebar-foreground transition-[width,box-shadow,background-color,border-color] duration-150 select-none motion-reduce:transition-none",
             !drawer && "top-title-bar",
             drawer &&
-              "top-0 w-[calc(min(20rem,100vw-3.5rem)+var(--safe-left))] pl-(--safe-left) transition-[translate,visibility] duration-200 [&_[data-slot=icon-button-label]]:text-sm",
+              "top-0 pt-(--title-bar-height) phone:pt-2 w-[calc(min(20rem,100vw-3.5rem)+var(--safe-left))] pl-(--safe-left) transition-[translate,visibility] duration-200 [&_[data-slot=icon-button-label]]:text-sm",
             // Too low for three separate scroll areas, a phone on its side scrolls the whole drawer.
             drawer &&
               "[@media(max-height:500px)]:overflow-y-auto [@media(max-height:500px)]:[&>div]:max-h-none [@media(max-height:500px)]:[&>div]:flex-none",

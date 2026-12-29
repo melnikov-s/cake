@@ -162,7 +162,7 @@ bar the session has (cloud, worktree, session start or resolved), or to a cap of
 
 ## Navigation and layout
 
-[`NavigationRail`](../../src/renderer/components/ui/navigation-rail.tsx) reveals project/action labels as an overlay on hover or focus-within, with a touch-only focus affordance and independently scrolling sections. `IconButton.label` supplies visible labels for the rail, including existing popover triggers. The transient `ProjectRailStore` reserves the overlay edge in native editor/browser bounds without moving the conversation layout.
+[`NavigationRail`](../../src/renderer/components/ui/navigation-rail.tsx) reveals project/action labels as an overlay on hover or focus-within, with a touch-only focus affordance and independently scrolling sections. On touch screens in the browser app it is a drawer behind the shell's menu button. `IconButton.label` supplies visible labels for the rail, including existing popover triggers. The transient `ProjectRailStore` reserves the overlay edge in native editor/browser bounds without moving the conversation layout.
 
 | Component                                                                                                                                                                                                    | Use for                                                                                   |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |

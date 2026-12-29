@@ -56,6 +56,7 @@ export const phoneScreensScenario = {
     "artifacts-menu",
     "settings",
     "settings-providers",
+    "settings-appearance",
     "draft",
     "draft-actions",
     "keyboard",
@@ -325,6 +326,8 @@ export async function seedPhoneScreens(paths: { cakeHome: string; project: strin
         version: 10,
         data: {
           ...defaultApplicationState(),
+          // Only a mouse can reveal a hidden toolbar; touch screens must ignore this choice.
+          leftToolbar: { autoHide: true, layout: "full", previousLayout: "dynamic" },
           projects: [
             {
               path: paths.project,
@@ -528,6 +531,11 @@ export async function preparePhoneScreen(page: Page, state: string) {
     const section = page.getByRole("combobox", { name: "Settings section" });
     if (state === "settings-providers" && (await section.isVisible()))
       await section.selectOption("providers");
+    if (state === "settings-appearance") {
+      if (await section.isVisible()) await section.selectOption("appearance");
+      else await page.getByRole("button", { name: "Appearance", exact: true }).click();
+      await page.getByText("Left toolbar", { exact: true }).scrollIntoViewIfNeeded();
+    }
     await expect(page.getByRole("button", { name: "Back to chat", exact: true })).toBeVisible();
   } else if (["draft", "draft-actions", "keyboard"].includes(state)) {
     await openSession();

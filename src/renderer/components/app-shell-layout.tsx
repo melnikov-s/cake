@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { RootStore } from "../stores/RootStore";
 import { ActivityHistoryDialog } from "./activity-history-dialog";
 import { ProjectRail } from "./project-rail";
-import { usePhoneLayout } from "../lib/phone-layout";
+import { usePhoneLayout, useTouchLayout } from "../lib/phone-layout";
 import { IconButton } from "./ui/icon-button";
 import { MenuIcon } from "./ui/icons";
 import { SourceUpdateButton } from "./source-update-button";
@@ -40,9 +40,10 @@ export const AppShellLayout = observer(function AppShellLayout({
 }) {
   const root = useStore(RootStore);
   const toolbar = root.settingsStore.appearance.leftToolbar.preferences;
-  // On phones the rail is a drawer, whatever the saved toolbar preference.
   const phone = usePhoneLayout();
-  const autoHideRail = phone || toolbar.autoHide;
+  // On touch screens the rail is a drawer, whatever the saved toolbar preference.
+  const railDrawer = useTouchLayout();
+  const autoHideRail = railDrawer || toolbar.autoHide;
   const nativeWindowControls = isMacPlatform && !root.props.browserHost;
   const store = root.projectWorkbenchStore;
   const shell = root.appShellStore;
@@ -97,7 +98,7 @@ export const AppShellLayout = observer(function AppShellLayout({
       "--conversation-header-height"?: string;
     } = {
     ...(titleInBar && { "--conversation-header-height": "0px" }),
-    // What the buttons over a phone's title bar take from it.
+    // What the buttons over a touch screen's title bar take from it.
     "--shell-navigation-width":
       updateInBar && root.sourceUpdateStore.update.status !== "none" ? "6rem" : "3.25rem",
     "--navigator-width": navigatorVisible ? `${accessoryWidth}px` : "0px",
@@ -158,7 +159,7 @@ export const AppShellLayout = observer(function AppShellLayout({
             <div
               data-slot="header-safe-inset"
               ref={setTitleTarget}
-              className="w-[max(0.5rem,var(--window-controls-width,0px))] phone:@container/shell-title phone:flex phone:h-full phone:w-full phone:min-w-0 phone:items-center phone:pl-[var(--shell-navigation-width)]"
+              className="w-[max(0.5rem,var(--window-controls-width,0px))] touch:w-[var(--shell-navigation-width)] phone:@container/shell-title phone:flex phone:h-full phone:w-full phone:min-w-0 phone:items-center phone:pl-[var(--shell-navigation-width)]"
             />
             <div
               ref={setModeTarget}
@@ -256,16 +257,17 @@ export const AppShellLayout = observer(function AppShellLayout({
             onResizeEnd={() => setResizingPanel(false)}
           />
         )}
-        {phone && !applicationView && (
+        {railDrawer && !applicationView && (
           <div
             data-slot="shell-navigation-controls"
-            className="absolute left-[calc(0.25rem+var(--safe-left))] top-0 z-40 flex h-title-bar items-center"
+            // A phone's drawer covers the button; a tablet's leaves it in place to close it again.
+            className="absolute left-[calc(0.25rem+var(--safe-left))] top-0 z-51 flex h-title-bar items-center phone:z-40"
           >
             <IconButton
               data-slot="shell-navigation-toggle"
-              tooltip="Open navigation"
+              tooltip={root.projectRailStore.revealed ? "Close navigation" : "Open navigation"}
               aria-expanded={root.projectRailStore.revealed}
-              onClick={() => root.projectRailStore.setRevealed(true)}
+              onClick={() => root.projectRailStore.setRevealed(!root.projectRailStore.revealed)}
             >
               <MenuIcon />
             </IconButton>

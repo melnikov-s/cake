@@ -111,7 +111,7 @@ export function SessionTree({
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="h-6 px-1.5 py-0 text-xs text-muted-foreground opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 hover:text-foreground"
+                  className="h-6 px-1.5 py-0 text-xs text-muted-foreground opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 touch:opacity-100 hover:text-foreground"
                   aria-label={`Fork from ${node.preview}`}
                   title="Fork from here"
                   onClick={(event) => {

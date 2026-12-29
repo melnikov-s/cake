@@ -112,6 +112,7 @@ Useful deterministic controls include:
 - `--capture native` (macOS) records the hidden capture window with `screencapture`, at display scale, including the native traffic lights that page captures omit. macOS draws a window that was never shown, so nothing appears on screen; the lights have their inactive color. `title-bar-alignment` uses it to measure the shared title-bar center line; every state also asserts the mode switcher is centered on the window (±1px) and every title-bar control is a 28px square on that line. `title-bar-side-chats` shows the always-present Side chats menu empty (`empty`) and with an open side chat (`items`).
 - `--engine chromium|webkit` for browser scenarios. `CAKE_VISUAL_WEBKIT` names the `pw_run.sh` of an installed Playwright WebKit when this version's is missing.
 - `--home-screen` for a browser scenario at iPhone size: Cake opened from the Home Screen, with simulated safe areas and a drawn status bar, camera cutout and home indicator. It shows Cake's layout, not iOS itself.
+- `--ipad` for a browser scenario on a touch screen that can't hover, at any size, such as `browser-phone-screens --ipad --engine webkit --width 834 --height 1194`. It is not a real iPad.
 - `--no-touch` for a phone-sized browser scenario without a touch device profile
 - `--output <file.png>` or `--output-dir <directory>`
 

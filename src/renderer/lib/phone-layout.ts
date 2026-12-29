@@ -12,15 +12,35 @@ export function isPhoneLayout() {
   );
 }
 
-function subscribe(listener: () => void) {
-  const query = window.matchMedia(phoneLayoutQuery);
+const subscribeTo = (media: string) => (listener: () => void) => {
+  const query = window.matchMedia(media);
   query.addEventListener("change", listener);
   return () => query.removeEventListener("change", listener);
-}
+};
+const subscribePhone = subscribeTo(phoneLayoutQuery);
 
 /** Presentation only: resizing never changes saved desktop/workspace state. */
 export function usePhoneLayout() {
-  return useSyncExternalStore(subscribe, isPhoneLayout, () => false);
+  return useSyncExternalStore(subscribePhone, isPhoneLayout, () => false);
+}
+
+// Keep in sync with the `touch:` Tailwind variant in styles.css. The size and the browser's name
+// say nothing here: an iPad is as wide as a laptop and calls itself a Mac. With a trackpad
+// attached it can hover, but `any-pointer` still reports the touch screen.
+const touchLayoutQuery = `(hover: none), (any-pointer: coarse), ${phoneLayoutQuery}`;
+
+/** The browser app on a phone or any other touch screen, where hover can't reveal anything. */
+export function isTouchLayout() {
+  return (
+    document.documentElement.dataset.host === "browser" &&
+    window.matchMedia(touchLayoutQuery).matches
+  );
+}
+
+const subscribeTouch = subscribeTo(touchLayoutQuery);
+
+export function useTouchLayout() {
+  return useSyncExternalStore(subscribeTouch, isTouchLayout, () => false);
 }
 
 // Keep in sync with the `narrow:` Tailwind variant in styles.css.

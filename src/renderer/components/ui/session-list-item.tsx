@@ -16,7 +16,7 @@ import {
   type SessionActivity,
 } from "../../lib/session-activity";
 import type { SessionWait } from "../../lib/session-wait";
-import { usePhoneLayout } from "../../lib/phone-layout";
+import { useTouchLayout } from "../../lib/phone-layout";
 import { cn } from "../../lib/utils";
 import { SessionPurposeIndicator } from "./session-purpose-indicator";
 import type { BackgroundJob } from "../../../contracts/conversations/background-work";
@@ -200,7 +200,7 @@ export const SessionListItem = observer(function SessionListItem({
   onDragStart,
   phoneActions,
 }: SessionListItemProps) {
-  const phoneMenu = usePhoneLayout() && phoneActions;
+  const phoneMenu = useTouchLayout() && phoneActions;
   const rowRef = useRef<HTMLDivElement>(null);
   const navigationRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -508,7 +508,11 @@ export const SessionListItem = observer(function SessionListItem({
               <div className="flex items-center">
                 {(hasStatus || canResolve || showIdleStatus) && (
                   <div
-                    className="session-meta relative grid size-6 shrink-0 place-items-center"
+                    className={cn(
+                      "session-meta relative grid size-6 shrink-0 place-items-center",
+                      // Beside a tablet's actions button, an empty place only costs the title room.
+                      phoneMenu && !hasStatus && "touch:hidden phone:grid",
+                    )}
                     data-slot="own-activity"
                     aria-label={hasStatus ? undefined : "Idle"}
                     title={hasStatus ? undefined : "Idle"}

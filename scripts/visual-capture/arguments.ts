@@ -19,6 +19,8 @@ export interface VisualCaptureOptions {
   readonly engine: (typeof visualCaptureEngines)[number];
   /** Browser scenarios only: emulate a phone's touch screen at phone sizes. */
   readonly touch: boolean;
+  /** Browser scenarios only: emulate an iPad's touch screen, which can't hover, at any size. */
+  readonly ipad: boolean;
   /** Browser scenarios only: the app opened from an iPhone's Home Screen. */
   readonly homeScreen: boolean;
   readonly output?: string;
@@ -36,6 +38,7 @@ const defaultOptions: VisualCaptureOptions = {
   capture: "region",
   engine: "chromium",
   touch: true,
+  ipad: false,
   homeScreen: false,
   outputDirectory: resolve(".visual-captures"),
   build: true,
@@ -58,6 +61,7 @@ export function parseVisualCaptureArguments(
     else if (argument === "--list") options = { ...options, list: true };
     else if (argument === "--no-build") options = { ...options, build: false };
     else if (argument === "--no-touch") options = { ...options, touch: false };
+    else if (argument === "--ipad") options = { ...options, ipad: true };
     else if (argument === "--home-screen") options = { ...options, homeScreen: true };
     else if (argument.startsWith("--")) {
       const equal = argument.indexOf("=");

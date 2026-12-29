@@ -31,7 +31,7 @@ import {
   splitComposerReferences,
   type ComposerReferenceSegment,
 } from "../../contracts/conversations/composer-references";
-import { isPhoneLayout } from "../lib/phone-layout";
+import { isTouchLayout } from "../lib/phone-layout";
 import type { ComposerInputElement } from "../lib/composer-input-element";
 
 type SlashCommand = ConversationSnapshot["commands"][number];
@@ -211,24 +211,32 @@ export function SlashCommandCombobox({
   parkFocusRef.current = parkFocusWhileDictating;
   const parkOnDraftRef = useRef(parkFocusOnDraft);
   parkOnDraftRef.current = parkFocusOnDraft;
-  const requestFocus = useCallback(() => {
-    const input = inputRef.current;
-    if (!focusEnabledRef.current || !input?.isConnected) return false;
-    // On a phone, focus opens the keyboard over the conversation. Leave that to a tap.
-    if (isPhoneLayout()) return document.activeElement === input;
-    // Read current intent at execution time, including after async submit/animation frames.
-    // Phase is deliberately irrelevant: enabled + unmuted can start listening on focus.
-    // The live preference decides whether that should suppress convenience refocusing.
-    if (
-      (parkFocusRef.current && dictation?.suppressAutomaticRefocus) ||
-      (parkOnDraftRef.current && input.value !== "")
-    ) {
-      focusAnchorRef.current?.focus({ preventScroll: true });
-      return false;
-    }
-    input.focus();
-    return true;
-  }, [dictation]);
+  // Every focus Cake gives the message box by itself goes through here. Call `input.focus()`
+  // directly only when the user just acted on the message's text, such as completing a command.
+  const focusAutomatically = useCallback(
+    (explicit: boolean) => {
+      const input = inputRef.current;
+      if (!focusEnabledRef.current || !input?.isConnected) return false;
+      // On a touch screen, focus opens the keyboard over the conversation. Leave that to a tap.
+      if (isTouchLayout()) return document.activeElement === input;
+      // Read current intent at execution time, including after async submit/animation frames.
+      // Phase is deliberately irrelevant: enabled + unmuted can start listening on focus.
+      // The live preference decides whether that should suppress convenience refocusing.
+      // An explicit request, such as moving a draft here, chooses writing despite both.
+      if (
+        !explicit &&
+        ((parkFocusRef.current && dictation?.suppressAutomaticRefocus) ||
+          (parkOnDraftRef.current && input.value !== ""))
+      ) {
+        focusAnchorRef.current?.focus({ preventScroll: true });
+        return false;
+      }
+      input.focus();
+      return true;
+    },
+    [dictation],
+  );
+  const requestFocus = useCallback(() => focusAutomatically(false), [focusAutomatically]);
   useImperativeHandle(
     focusRef,
     () => ({
@@ -305,13 +313,11 @@ export function SlashCommandCombobox({
       // Closing a pane restores input focus, unless the user has already moved
       // to another control before this frame. A removed close button leaves body.
       if (document.activeElement === focusedAtRequest || document.activeElement === document.body) {
-        // Editing a queued message explicitly chooses writing, even with dictation suppression.
-        if (focusRequestIsExplicit) inputRef.current?.focus();
-        else requestFocus();
+        focusAutomatically(focusRequestIsExplicit);
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [focusEnabled, focusRequestRevision, focusRequestIsExplicit, requestFocus]);
+  }, [focusEnabled, focusRequestRevision, focusRequestIsExplicit, focusAutomatically]);
 
   useLayoutEffect(() => {
     if (pendingCursor.current === undefined) return;

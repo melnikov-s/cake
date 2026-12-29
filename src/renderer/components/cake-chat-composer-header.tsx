@@ -136,7 +136,7 @@ const LineText = ({
   title,
   details,
   asks = false,
-  titleOnlyOnPhone = false,
+  titleOnlyOnTouch = false,
 }: {
   icon: ReactNode;
   label: ReactNode;
@@ -144,8 +144,8 @@ const LineText = ({
   details: string | undefined;
   /** The label is a question, which the user needs more than the details. */
   asks?: boolean;
-  /** Phones show up to two lines of the title instead of the details. */
-  titleOnlyOnPhone?: boolean;
+  /** Narrow touch screens show up to two lines of the title instead of the details. */
+  titleOnlyOnTouch?: boolean;
 }) => (
   <span className="flex min-w-0 flex-1 items-start gap-1.5">
     <span aria-hidden="true" className="flex h-[1lh] shrink-0 items-center">
@@ -157,8 +157,8 @@ const LineText = ({
         <span
           className={cn(
             "truncate text-foreground",
-            titleOnlyOnPhone &&
-              "phone:@max-[480px]/inset-strip:line-clamp-2 phone:@max-[480px]/inset-strip:whitespace-normal phone:@max-[480px]/inset-strip:wrap-anywhere",
+            "touch:@max-[480px]/inset-strip:line-clamp-2 touch:@max-[480px]/inset-strip:whitespace-normal touch:@max-[480px]/inset-strip:wrap-anywhere",
+            !titleOnlyOnTouch && "phone:@max-[480px]/inset-strip:line-clamp-1",
           )}
         >
           {title}
@@ -169,7 +169,7 @@ const LineText = ({
           className={cn(
             "line-clamp-2 font-normal text-muted-foreground",
             asks ? "@max-[480px]/inset-strip:hidden" : "@max-[480px]/inset-strip:line-clamp-3",
-            titleOnlyOnPhone && "phone:@max-[480px]/inset-strip:hidden",
+            titleOnlyOnTouch && "touch:@max-[480px]/inset-strip:hidden",
           )}
         >
           {details}
@@ -341,7 +341,7 @@ const RecommendedNext = observer(function RecommendedNext({
       title={title}
       details={details}
       asks={asksToClose}
-      titleOnlyOnPhone={!asksToClose}
+      titleOnlyOnTouch={!asksToClose}
     />
   );
   return (
@@ -386,7 +386,7 @@ const RecommendedNext = observer(function RecommendedNext({
           description={details}
           text={text}
           // Two lines of text fit the height of the controls, so the row is as tall for every title.
-          textClassName="phone:@max-[480px]/inset-strip:min-h-11 phone:@max-[480px]/inset-strip:py-0"
+          textClassName="touch:@max-[480px]/inset-strip:min-h-11 touch:@max-[480px]/inset-strip:py-0"
           count={
             <CountBadge
               count={todos.paneOpenCount}

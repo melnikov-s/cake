@@ -1,8 +1,9 @@
-import { usePhoneLayout } from "@/lib/phone-layout";
+import { useTouchLayout } from "@/lib/phone-layout";
 import { IconButton } from "./icon-button";
 import { MoreIcon } from "./icons";
 
-/** A visible route to a context menu on phones: iOS sends no `contextmenu` for a long press. */
+/** A visible route to a context menu on phones and other touch screens: iOS sends no
+ * `contextmenu` for a long press. */
 export function PhoneActionsButton({
   label,
   popup = "dialog",
@@ -14,7 +15,7 @@ export function PhoneActionsButton({
   className?: string;
   onOpen(x: number, y: number): void;
 }) {
-  if (!usePhoneLayout()) return null;
+  if (!useTouchLayout()) return null;
   return (
     <IconButton
       ariaLabel={label}

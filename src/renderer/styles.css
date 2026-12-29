@@ -4,12 +4,17 @@
 @source "../../node_modules/streamdown/dist/*.js";
 @source "../../node_modules/@streamdown/math/dist/*.js";
 
-/* Finger-sized targets: any touch screen, and phones without touch emulation. */
+/* Finger-sized targets, and nothing that only hover reveals: any touch screen, and phones
+   without touch emulation. In the browser app a tablet with a trackpad still counts, because
+   it can be touched at any time; keep that part in sync with lib/phone-layout.ts. */
 @custom-variant touch {
   @media (pointer: coarse) {
     @slot;
   }
-  @media (max-width: 620px), (max-width: 1000px) and (max-height: 500px) {
+  @media (hover: none),
+    (any-pointer: coarse),
+    (max-width: 620px),
+    (max-width: 1000px) and (max-height: 500px) {
     &:where([data-host="browser"], [data-host="browser"] *) {
       @slot;
     }
@@ -366,9 +371,13 @@
 :root {
   --title-bar-height: 34px;
 
-  /* Phones: room for 44px targets in the title bar, and text sized for arm's length. */
-  @variant phone {
+  /* Room for 44px targets in the title bar. */
+  @variant touch {
     --title-bar-height: 48px;
+  }
+
+  /* Phones: text sized for arm's length. */
+  @variant phone {
     --text-xs: 0.9375rem;
     --text-sm: 1rem;
     --text-base: 1.0625rem;

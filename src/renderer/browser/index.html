@@ -123,6 +123,20 @@
           display: none;
         }
       }
+      /* Touch screens have a menu button instead of the rail, in a taller title bar. */
+      @media (hover: none), (any-pointer: coarse) {
+        .page-loading {
+          padding-left: 8px;
+        }
+        .page-loading > div:first-child {
+          margin-top: 49px;
+        }
+      }
+      @media (width < 700px) and (hover: none), (width < 700px) and (any-pointer: coarse) {
+        .page-loading {
+          padding-left: 0;
+        }
+      }
       @media (max-width: 620px), (max-width: 1000px) and (max-height: 500px) {
         .page-loading {
           padding: env(safe-area-inset-top) 0 0;

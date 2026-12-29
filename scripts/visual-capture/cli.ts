@@ -23,6 +23,8 @@ Options:
                                browser always captures full page
   --engine <chromium|webkit>   Browser scenarios only (default: chromium)
   --no-touch                   Browser scenarios only: a phone-sized window without touch emulation
+  --ipad                       Browser scenarios only: an iPad's touch screen without hover, at any
+                               size; add --engine webkit for its browser engine
   --home-screen                Browser scenarios only: opened from an iPhone's Home Screen; the
                                size is the whole screen, with its safe areas and status bar drawn
   --output <file.png>          Exact output file

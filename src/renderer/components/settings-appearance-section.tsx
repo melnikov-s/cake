@@ -6,6 +6,7 @@ import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 import { FilePicker } from "./ui/file-picker";
 import { SegmentedControlButton, SegmentedControlGroup } from "./ui/segmented-control";
+import { useTouchLayout } from "../lib/phone-layout";
 import { SettingsThemeGallery } from "./settings-theme-gallery";
 import { SettingsToggle } from "./settings/settings-toggle";
 import type { AppearanceSettingsStore } from "../stores/AppearanceSettingsStore";
@@ -15,6 +16,8 @@ export const SettingsAppearanceSection = observer(function SettingsAppearanceSec
 }: {
   appearance: AppearanceSettingsStore;
 }) {
+  // The toolbar is a drawer there, so the saved Auto-hide and Layout have no effect to offer.
+  const toolbarDrawer = useTouchLayout();
   return (
     <SettingsSection titleId="appearance-title" title="Appearance">
       <SettingsGroup>
@@ -126,37 +129,41 @@ export const SettingsAppearanceSection = observer(function SettingsAppearanceSec
           <h3 id="left-toolbar-title" className="px-3.5 pb-1 text-xs font-semibold">
             Left toolbar
           </h3>
-          <SettingsToggle
-            id="setting-left-toolbar-auto-hide"
-            label="Auto-hide"
-            description="Reveal at the left edge, or use Shift+Tab to reach the toolbar controls."
-            checked={appearance.leftToolbar.preferences.autoHide}
-            onChange={(autoHide) => void appearance.leftToolbar.change({ autoHide })}
-          />
-          <SettingsRow
-            controlId="left-toolbar-layout"
-            label="Layout"
-            description="Dynamic shows icons and expands on hover or keyboard focus. It needs Auto-hide off."
-            help="Turning Auto-hide off restores your previous layout. In the native editor, tapping the left edge also shows the toolbar. Escape closes it after any open menu."
-          >
-            {(field) => (
-              <Select
-                {...field}
-                value={appearance.leftToolbar.preferences.layout}
-                onChange={(event) => {
-                  const layout = event.target.value;
-                  if (layout === "full" || layout === "slim" || layout === "dynamic")
-                    void appearance.leftToolbar.change({ layout });
-                }}
+          {!toolbarDrawer && (
+            <>
+              <SettingsToggle
+                id="setting-left-toolbar-auto-hide"
+                label="Auto-hide"
+                description="Reveal at the left edge, or use Shift+Tab to reach the toolbar controls."
+                checked={appearance.leftToolbar.preferences.autoHide}
+                onChange={(autoHide) => void appearance.leftToolbar.change({ autoHide })}
+              />
+              <SettingsRow
+                controlId="left-toolbar-layout"
+                label="Layout"
+                description="Dynamic shows icons and expands on hover or keyboard focus. It needs Auto-hide off."
+                help="Turning Auto-hide off restores your previous layout. In the native editor, tapping the left edge also shows the toolbar. Escape closes it after any open menu."
               >
-                <option value="full">Full (icons and names)</option>
-                <option value="slim">Slim (icons only)</option>
-                <option value="dynamic" disabled={appearance.leftToolbar.preferences.autoHide}>
-                  Dynamic
-                </option>
-              </Select>
-            )}
-          </SettingsRow>
+                {(field) => (
+                  <Select
+                    {...field}
+                    value={appearance.leftToolbar.preferences.layout}
+                    onChange={(event) => {
+                      const layout = event.target.value;
+                      if (layout === "full" || layout === "slim" || layout === "dynamic")
+                        void appearance.leftToolbar.change({ layout });
+                    }}
+                  >
+                    <option value="full">Full (icons and names)</option>
+                    <option value="slim">Slim (icons only)</option>
+                    <option value="dynamic" disabled={appearance.leftToolbar.preferences.autoHide}>
+                      Dynamic
+                    </option>
+                  </Select>
+                )}
+              </SettingsRow>
+            </>
+          )}
           <SettingsRow controlId="left-toolbar-recents" label="Recent conversations">
             {(field) => (
               <Select

@@ -217,8 +217,7 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
       }}
       onClick={() => (selected ? store.leaveConversation(item) : store.openConversation(item))}
       className={cn(
-        "relative -mx-2 grid w-[calc(100%+1rem)] items-start gap-x-2.5 gap-y-0 rounded-lg px-2 py-2 text-sm leading-5 [&>button:first-child]:col-start-2 [&>button:first-child]:row-start-1 [&>button:first-child]:items-start touch:[&>button:first-child]:pt-3 phone:[&>button:first-child]:pt-0 [&>[data-slot=nav-trailing]]:col-start-1 [&>[data-slot=nav-trailing]]:row-start-1 [&_a>svg]:hidden",
-        "grid-cols-[auto_minmax(0,1fr)] touch:grid-cols-[auto_minmax(0,1fr)_auto] phone:grid-cols-[auto_minmax(0,1fr)]",
+        "relative -mx-2 grid grid-cols-[auto_minmax(0,1fr)] w-[calc(100%+1rem)] items-start gap-x-2.5 gap-y-0 rounded-lg px-2 py-2 text-sm leading-5 [&>button:first-child]:col-start-2 [&>button:first-child]:row-start-1 [&>button:first-child]:items-start [&>[data-slot=nav-trailing]]:col-start-1 [&>[data-slot=nav-trailing]]:row-start-1 [&_a>svg]:hidden",
       )}
       label={
         <span
@@ -275,13 +274,13 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
         />
       )}
       {/* Float the hover/focus action pill over the top-right corner so titles use full width
-          without wrapping at rest or reflowing on hover; tablets keep a dedicated column and
-          phones a row below the text. */}
-      <div className="pointer-events-none absolute top-[3px] right-1 z-10 flex justify-end group-hover/nav-item:pointer-events-auto group-has-[:focus-visible]/nav-item:pointer-events-auto touch:pointer-events-auto touch:static touch:col-start-3 touch:row-start-1 touch:-mt-[5px] phone:col-start-2 phone:row-start-3 phone:mt-0 phone:justify-start">
+          without wrapping at rest or reflowing on hover; touch screens keep them in a row below
+          the text. */}
+      <div className="pointer-events-none absolute top-[3px] right-1 z-10 flex justify-end group-hover/nav-item:pointer-events-auto group-has-[:focus-visible]/nav-item:pointer-events-auto touch:pointer-events-auto touch:static touch:col-start-2 touch:row-start-3 touch:justify-start">
         <div
           data-slot="todo-actions"
           className={cn(
-            "flex items-center gap-0.5 rounded-md border border-hairline bg-card/95 p-0.5 shadow-xs backdrop-blur-sm transition-opacity phone:-ml-3 phone:border-0 phone:bg-transparent phone:p-0 phone:shadow-none phone:backdrop-blur-none",
+            "flex items-center gap-0.5 rounded-md border border-hairline bg-card/95 p-0.5 shadow-xs backdrop-blur-sm transition-opacity touch:-ml-3 touch:border-0 touch:bg-transparent touch:p-0 touch:shadow-none touch:backdrop-blur-none",
             hoverActionClassName,
           )}
         >
@@ -333,10 +332,7 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
           <ContextMenuPhoneButton label={`More actions: ${item.title}`} />
         </div>
       </div>
-      <div
-        id={detailsId}
-        className="@container/todo-update col-start-2 min-w-0 touch:col-span-2 phone:[grid-column:2]"
-      >
+      <div id={detailsId} className="@container/todo-update col-start-2 min-w-0">
         {latestUpdate && (
           <div
             id={updateId}
@@ -392,7 +388,7 @@ export const ProjectTodoItem = observer(function ProjectTodoItem({
               aria-label={`${linksExpanded ? "Hide" : "Show"} ${totalLinks} ${totalLinks === 1 ? "link" : "links"} for ${item.title}`}
               title={`${totalLinks} linked ${totalLinks === 1 ? "item" : "items"}`}
               className={cn(
-                "h-5 shrink-0 gap-1 rounded-full px-1.5 text-xs font-normal tabular-nums text-muted-foreground phone:min-w-11",
+                "h-5 shrink-0 gap-1 rounded-full px-1.5 text-xs font-normal tabular-nums text-muted-foreground touch:min-w-11",
                 linksExpanded && "bg-accent/15 text-accent hover:bg-accent/20 hover:text-accent",
               )}
               onClick={(event) => {

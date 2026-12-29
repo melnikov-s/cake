@@ -338,11 +338,13 @@ async function captureBrowserPage(
       // Overridden dimensions are CSS-pixel layout probes, not a claim about a physical S22.
       const phone = options.width <= 620 || (options.width <= 1000 && options.height <= 500);
       const context = await browser.newContext({
-        ...(phone && options.touch
-          ? devices[
-              `${options.engine === "webkit" ? "iPhone 15" : "Galaxy S24"}${options.width > options.height ? " landscape" : ""}`
-            ]
-          : {}),
+        ...(options.ipad
+          ? { hasTouch: true, isMobile: true }
+          : phone && options.touch
+            ? devices[
+                `${options.engine === "webkit" ? "iPhone 15" : "Galaxy S24"}${options.width > options.height ? " landscape" : ""}`
+              ]
+            : {}),
         viewport: options.homeScreen
           ? homeScreenViewport(options)
           : { width: options.width, height: options.height },

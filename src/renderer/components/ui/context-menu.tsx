@@ -23,7 +23,7 @@ export interface ContextMenuItem {
 
 const OpenContextMenu = createContext<((x: number, y: number) => void) | undefined>(undefined);
 
-/** Opens the surrounding ContextMenu on phones; nothing when it has no items. */
+/** Opens the surrounding ContextMenu on touch screens; nothing when it has no items. */
 export function ContextMenuPhoneButton({
   label,
   className,

@@ -3,7 +3,7 @@ import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import { cn } from "../lib/utils";
-import { usePhoneLayout } from "../lib/phone-layout";
+import { useTouchLayout } from "../lib/phone-layout";
 import { describeError } from "../lib/error-details";
 import { sessionActivityWithInheritedWorking } from "../lib/session-activity";
 import { useIntegrationIdentity } from "../lib/use-integration-identity";
@@ -46,8 +46,8 @@ const railRow = {
   content: "h-8 shrink-0 text-foreground aria-[current=page]:font-medium",
   action: "h-8 shrink-0",
   utility: "h-7 shrink-0",
-  /** Holds a row and its phone actions; it has no box elsewhere. */
-  withActions: "contents phone:relative phone:block phone:[&>button:first-child]:pr-11",
+  /** Holds a row and its touch actions; it has no box elsewhere. */
+  withActions: "contents touch:relative touch:block touch:[&>button:first-child]:pr-11",
   actions: "absolute right-0 top-0 h-full",
 } as const;
 
@@ -234,7 +234,7 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
   const projects = root.projectCatalogStore;
   const preferences = root.settingsStore.appearance.leftToolbar.preferences;
   const hide = autoHide ?? preferences.autoHide;
-  const drawer = usePhoneLayout();
+  const drawer = useTouchLayout();
   const [nativeMenuOpen, setNativeMenuOpen] = useState(false);
   useLayoutEffect(() => {
     root.projectRailStore.setRevealed(false);

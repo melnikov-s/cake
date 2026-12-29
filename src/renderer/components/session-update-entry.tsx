@@ -104,7 +104,7 @@ export const SessionUpdateEntry = observer(function SessionUpdateEntry({
               <MarkdownLink
                 href={sessionHref}
                 presentation="icon"
-                className="opacity-0 transition-opacity group-hover/session-update:opacity-100 group-focus-within/session-update:opacity-100"
+                className="opacity-0 transition-opacity group-hover/session-update:opacity-100 group-focus-within/session-update:opacity-100 touch:opacity-100"
                 aria-label="Open session"
                 title="Open session"
               >

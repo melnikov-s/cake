@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { cn } from "@/lib/utils";
-import { usePhoneLayout } from "@/lib/phone-layout";
+import { useTouchLayout } from "@/lib/phone-layout";
 import { IconSizeProvider } from "../ui/icon-size";
 import {
   messageActionPlacement,
@@ -27,7 +27,7 @@ export function MessageActions({
   header?: RefObject<HTMLElement | null>;
   children: ReactNode;
 }) {
-  const phone = usePhoneLayout();
+  const touch = useTouchLayout();
   const clearanceRef = useRef<HTMLDivElement>(null);
   const slotRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
@@ -36,7 +36,7 @@ export function MessageActions({
   const [clearanceHeight, setClearanceHeight] = useState(28);
 
   useLayoutEffect(() => {
-    if (inline || phone) return;
+    if (inline || touch) return;
     const slot = slotRef.current;
     const toolbar = toolbarRef.current;
     const message = slot?.parentElement;
@@ -171,7 +171,7 @@ export function MessageActions({
       layout?.disconnect();
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [align, children, header, inline, phone]);
+  }, [align, children, header, inline, touch]);
 
   if (inline)
     return (
@@ -187,7 +187,7 @@ export function MessageActions({
 
   // Without hover there is nothing to reveal the actions, so they stay in a quiet row
   // below the message and need no room above it.
-  if (phone)
+  if (touch)
     return (
       <div
         data-slot="message-actions"
