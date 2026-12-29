@@ -74,6 +74,11 @@ export const affectedTestRules: AffectedTestRule[] = [
     affects: ["tests/app/affected-tests.test.ts"],
   },
 
+  {
+    files: ["AGENTS.md"],
+    affects: ["tests/integration/cake-session-runtime-characterization.test.ts"],
+  },
+
   // Spawned, or bundled by path.
   {
     files: ["tests/fixtures/electron-queue-*.mjs", "src/main/electron-run-boundary.ts"],
@@ -126,12 +131,70 @@ export const affectedTestRules: AffectedTestRule[] = [
   },
 ];
 
-/** These change how every test is resolved or compiled. Vitest itself adds its config and setup files. */
-export const affectsEveryTest = ["pnpm-lock.yaml", "tsconfig.json"];
+export type TestSuite = "app" | "integration" | "electron";
+
+/** These change how tests are resolved, compiled, chosen or run, so all of a suite runs. */
+export const affectsEveryTest: { files: string[]; suites: TestSuite[] }[] = [
+  {
+    files: [
+      "pnpm-lock.yaml",
+      "tsconfig.json",
+      // What was chosen by a changed selection says nothing.
+      "scripts/{affected-*,merge-check*}.ts",
+    ],
+    suites: ["app", "integration", "electron"],
+  },
+  {
+    files: [
+      "scripts/vitest-*.ts",
+      "scripts/vite-standard-decorators.ts",
+      "scripts/real-git-path.ts",
+      "tests/setup.ts",
+    ],
+    suites: ["app", "integration"],
+  },
+  { files: ["vitest.config.ts"], suites: ["app"] },
+  {
+    files: ["vitest.integration.config.ts", "tests/integration/global-setup.ts"],
+    suites: ["integration"],
+  },
+  {
+    files: [
+      "electron.vite.config.ts",
+      "vite.browser.config.ts",
+      "scripts/{build,build-*,native-build-*}.mjs",
+    ],
+    suites: ["integration", "electron"],
+  },
+  {
+    files: [
+      "playwright.config.ts",
+      "scripts/{queued-electron,electron-*}.{ts,mjs,sh}",
+      "scripts/{vite-standard-decorators,real-git-path}.ts",
+      "scripts/used-code/**",
+    ],
+    suites: ["electron"],
+  },
+];
+
+/** No end-to-end spec uses these, unless it names or imports one. The merge check builds Cake
+ * without its native helpers. */
+const withoutElectron = [
+  "*.md",
+  "{docs,.agents,.github,tools,native,scripts}/**",
+  "tests/**",
+  "vitest*.config.ts",
+  "playwright.{churn,foreground,performance}.config.ts",
+  "{oxlint.config,knip}.ts",
+  "{components,package,.oxfmtrc}.json",
+  "electron-builder.yml",
+  ".gitignore",
+];
+export const outsideElectron = (path: string) => matchesAny(path, withoutElectron);
 
 /**
  * Integration tests that run without a build, a browser or a long wait: all of them together take
- * about 90 seconds. The others are only suggested. Add a new file here if it passes with no `out/`
+ * about 90 seconds. `pnpm test:affected` only suggests the others. Add a new file here if it passes with no `out/`
  * directory and takes at most a few seconds.
  */
 export const quickIntegrationTests = [
@@ -143,6 +206,7 @@ export const quickIntegrationTests = [
   "extension-provider-resolution",
   "local-mcp",
   "mcp-runtime-contract",
+  "merge-check",
   "message-board-runtime",
   "message-references",
   "model-catalog-background",
@@ -177,6 +241,12 @@ export const quickIntegrationTests = [
   "worktree-configured-lifecycle",
   "worktree-dirty-base-creation",
 ].map((name) => `tests/integration/${name}.test.ts`);
+
+/** The changed file that makes all of a suite run. */
+export const everyTestCause = (suite: TestSuite, changed: string[]) =>
+  changed.find((path) =>
+    affectsEveryTest.some(({ files, suites }) => suites.includes(suite) && matchesAny(path, files)),
+  );
 
 const matchesAny = (path: string, globs: string[]) => globs.some((glob) => matchesGlob(path, glob));
 

@@ -7,14 +7,12 @@ import {
   affectedTestRules,
   affectsEveryTest,
   applyRules,
+  everyTestCause,
   quickIntegrationTests,
 } from "../../scripts/affected-test-rules";
-import {
-  changedUiText,
-  changesSinceTarget,
-  onlyScriptsChanged,
-  specsWithText,
-} from "../../scripts/affected-tests";
+import { namedPaths } from "../../scripts/affected-programs";
+import { changesSinceTarget, onlyScriptsChanged } from "../../scripts/affected-changes";
+import { changedUiText, specsWithText } from "../../scripts/used-code/changed-text";
 
 const root = resolve(import.meta.dirname, "../..");
 const affectedBy = (path: string) => [...applyRules([path]).added.keys()];
@@ -48,12 +46,29 @@ describe("path rules", () => {
     });
   });
 
+  it.each([
+    ["pnpm-lock.yaml", ["app", "integration", "electron"]],
+    ["tests/setup.ts", ["app", "integration"]],
+    ["scripts/vitest-workers.ts", ["app", "integration"]],
+    ["scripts/merge-check.ts", ["app", "integration", "electron"]],
+    ["vitest.config.ts", ["app"]],
+    ["scripts/build-server.mjs", ["integration", "electron"]],
+    ["playwright.config.ts", ["electron"]],
+    ["scripts/used-code/recorder.mjs", ["electron"]],
+    ["src/renderer/styles.css", []],
+  ])("a change to %s runs all of %j", (path, suites) => {
+    const all = (["app", "integration", "electron"] as const).filter((suite) =>
+      everyTestCause(suite, [path]),
+    );
+    expect(all).toEqual(suites);
+  });
+
   it("names only files that exist", () => {
     const missing = [
       ...affectedTestRules.flatMap(({ affects }) => affects),
       ...quickIntegrationTests,
     ].filter((path) => !existsSync(join(root, path)));
-    const unused = affectedTestRules
+    const unused = [...affectedTestRules, ...affectsEveryTest]
       .flatMap(({ files }) => files)
       .filter((glob) => globSync(glob, { cwd: root }).length === 0);
     expect({ missing, unused }).toEqual({ missing: [], unused: [] });
@@ -68,44 +83,27 @@ describe("path rules", () => {
   });
 });
 
-/** Tests often write their own copies of these in a temporary directory. */
-const commonNames = new Set(["package.json", "README.md", "AGENTS.md", "DESIGN.md"]);
 const usesFilesOrPrograms = /from "(node:fs|node:fs\/promises|node:child_process|esbuild)"/;
-const importSpecifier =
-  /\bfrom\s+"[^"]+"|\bimport\s+"[^"]+"|\bimport\(\s*"[^"]+"|\bvi\.\w+(<[^(]*>)?\(\s*"[^"]+"/g;
 
-/** Repository files and directories that a source file names in a string, other than its imports. */
-function namedPaths(file: string, source: string) {
-  const found = new Set<string>();
-  for (const [, , text] of source
-    .replace(importSpecifier, "")
-    .matchAll(/(["'`])((?:\\.|(?!\1)[^\\\n])+)\1/g)) {
-    const path = text!.replace(/[*{].*$/, "");
-    if (!/^\.{0,2}[\w@.-]*\/|^[\w-]+\.[\w.-]+$/.test(path) || commonNames.has(path)) continue;
-    for (const from of [dirname(join(root, file)), root])
-      for (const extension of ["", ".ts", ".tsx"]) {
-        const target = relative(root, resolve(from, path + extension));
-        if (!target || target.startsWith("..") || target.startsWith("node_modules")) continue;
-        if (existsSync(join(root, target))) found.add(target);
-      }
-  }
-  return [...found];
-}
+const everyTest = affectsEveryTest
+  .filter(({ suites }) => suites.includes("app"))
+  .flatMap(({ files }) => files);
 
 function uncoveredPaths(file: string, source: string) {
   const patterns = affectedTestRules
     .filter(({ affects }) => affects.includes(file))
     .flatMap(({ files }) => files);
-  const covered = new Set([...globSync(patterns, { cwd: root }), ...affectsEveryTest]);
+  const ruled = globSync(patterns, { cwd: root });
+  const covered = new Set([...ruled, ...globSync(everyTest, { cwd: root })]);
   // A test that writes a file uses its own copy in a temporary directory.
   const written = new Set(
     [...source.matchAll(/\bwriteFile(?:Sync)?\([^"\n]*"([^"]+)"/g)].map(([, path]) => path),
   );
-  return namedPaths(file, source).filter(
+  return namedPaths(root, file, source).filter(
     (path) =>
       !written.has(path) &&
       !covered.has(path) &&
-      ![...covered].some((name) => name.startsWith(`${path}/`)),
+      !ruled.some((name) => name.startsWith(`${path}/`)),
   );
 }
 

@@ -83,6 +83,29 @@ export const validationCommands = {
     ],
   },
   test: { priority: 2, steps: [["vitest", "run"]] },
+  "check:merge": {
+    out: "writes",
+    priority: 2,
+    steps: [
+      ["pnpm", "format:check"],
+      ["pnpm", "lint"],
+      ["pnpm", "typecheck"],
+      ["pnpm", "test:merge"],
+    ],
+  },
+  // The daily check of main. A later step also says something when an earlier one fails.
+  "check:main": {
+    out: "writes",
+    priority: 2,
+    keepGoing: true,
+    steps: [
+      ["pnpm", "format:check"],
+      ["pnpm", "lint"],
+      ["pnpm", "typecheck"],
+      ["pnpm", "test:merge", "--record"],
+    ],
+  },
+  "test:merge": { out: "writes", priority: 2, steps: [["node", "scripts/merge-check.ts"]] },
   "test:affected": { priority: 2, steps: [["node", "scripts/affected-tests.ts"]] },
   "test:integration": {
     out: "writes",
@@ -284,7 +307,8 @@ export function validationLane(name, args, env = process.env) {
       ? quickTools.has(args[0])
       : validationCommands[name]?.lane === "quick" ||
         // Choosing tests takes seconds; running them does not.
-        (name === "test:affected" && args.some((arg) => /^--(list|why|help)(=|$)/.test(arg))) ||
+        (/^test:(affected|merge)$/.test(name) &&
+          args.some((arg) => /^--(list|why|help)(=|$)/.test(arg))) ||
         // Loads every spec, which takes 1 GB, but starts no application.
         (name === "test:electron:run" && args.includes("--list"));
   return quick && !args.some((arg) => /^(-w|--watch)(=|$)/.test(arg)) ? "quick" : "main";
@@ -319,8 +343,8 @@ if (process.argv[1] === modulePath) {
             ...(index === entry.steps.length - 1 ? args : []),
           ]);
           if (code !== 0) {
-            process.exitCode = code;
-            break;
+            process.exitCode ||= code;
+            if (!entry.keepGoing) break;
           }
         }
       } else {

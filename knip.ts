@@ -22,6 +22,8 @@ export default {
     "scripts/performance/backend-amplification.mjs",
     "scripts/performance/worktree-scale.ts",
     "scripts/performance/state-writes.ts",
+    // Added to every source file by the build that records used code.
+    "scripts/used-code/runtime.js",
     "tests/integration/fixtures/headless-backend.ts",
     // Bundled dynamically by the scripted integration tests.
     "tests/integration/fixtures/integration-acceptance-backend.ts",

@@ -2,6 +2,7 @@ import { _electron as playwrightElectron } from "@playwright/test";
 import electronExecutable from "electron";
 import { fileURLToPath, URL } from "node:url";
 import process from "node:process";
+import { recordedLaunch } from "./used-code/playwright.mjs";
 
 const executablePath = fileURLToPath(new URL("./electron-queue-executable.sh", import.meta.url));
 const shim = fileURLToPath(new URL("./electron-queue-executable.mjs", import.meta.url));
@@ -34,12 +35,14 @@ export const _electron = {
       );
     // A packaged app ignores `-r`; its own entry installs the same guard.
     const preload = foreground || options.executablePath ? [] : ["-r", background];
+    const recording = recordedLaunch();
     return playwrightElectron.launch({
       ...options,
-      args: [...preload, ...(options.args ?? []), "--disable-audio-output"],
+      args: [...preload, ...recording.args, ...(options.args ?? []), "--disable-audio-output"],
       executablePath,
       env: {
         ...(options.env ?? process.env),
+        ...recording.env,
         CAKE_ELECTRON_SMOKE: "1",
         CAKE_ELECTRON_FOREGROUND_TESTS: foreground ? "1" : "",
         CAKE_ELECTRON_QUEUE_SOCKET: socketPath,

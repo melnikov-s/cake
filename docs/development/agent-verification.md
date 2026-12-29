@@ -243,18 +243,80 @@ does: `tests` and `scripts` have old lint errors.
 ### Repo-wide checks
 
 `pnpm format:check`, `pnpm lint` (Oxlint, loading every Electron spec, and Knip's
-unused-code checks), `pnpm typecheck` and `pnpm test` run once on the combined work of
+unused-code checks), `pnpm typecheck` and the tests run once on the combined work of
 several tasks. The type check runs here too, because branches that pass alone can fail
 together:
 
 - With the [merge queue](../agent/auto-merge.md#merge-queue) on, its batch check runs the
-  project's check command.
-- Otherwise Project Chat starts one session on `main` after a group of merges. It runs the
-  checks and fixes what fails. `pnpm test:affected --list --base <last checked commit>`
-  suggests the integration tests and Electron specs to add.
+  project's check command, which chooses [the tests that the batch can break](#merge-check).
+- Otherwise Project Chat starts one session on `main` after a group of merges. It runs
+  `pnpm check:merge --base <last checked commit>` and fixes what fails.
+- Once a day `pnpm check:main` runs every test on `main`, to catch what the selection missed.
 
-A failure found there is expected. It does not make a task's readiness wrong. CI runs the
-same four commands on every PR and push to `main` as a backstop.
+A failure found there is expected. It does not make a task's readiness wrong. CI runs format,
+lint, types and `pnpm test` on every PR and push to `main` as a backstop.
+
+### Merge check
+
+```sh
+pnpm check:merge              # format, lint, types, then the affected app and integration tests
+pnpm check:merge --e2e        # also the affected end-to-end tests
+pnpm test:merge --e2e --list  # print which tests it would run, without running them
+pnpm check:main               # every check and test, and a new recording for the end-to-end tests
+```
+
+`pnpm test:merge` is the part with the tests. Suites run one after the other, and the first
+one that fails ends the check. It prints a line for each suite: how many files it chose, of
+how many, and why if it runs all of them. In the project's check command, name the steps one
+by one instead of `pnpm check:merge`, so that Cake shows each and searches for a failure only
+up to the step that failed:
+
+```sh
+pnpm format:check && pnpm lint && pnpm typecheck && pnpm test:merge --e2e
+```
+
+- **App tests** are chosen as described in [Affected tests](#affected-tests).
+- **Integration tests** also follow the programs that a test bundles or starts:
+  `scripts/affected-programs.ts` finds source files, the server and the browser client by the
+  paths that a test names. All affected ones run, also slow ones.
+- **End-to-end tests** are chosen by [a recording](#recording-of-the-end-to-end-tests).
+- **Everything in a suite runs** after a change to a file in `affectsEveryTest` in
+  `scripts/affected-test-rules.ts`, such as dependencies, test configuration, a build script or
+  the selection itself. All integration tests or specs also run if one of them imports something
+  that does not exist.
+- **The target alone:** after a failure the merge queue also checks `main` without the batch.
+  Nothing has changed there, so the check runs the tests that failed. It leaves their names in
+  the file that Cake gives it in `CAKE_MERGE_CHECK_FAILURE`; `scripts/merge-check-plan.ts` has
+  the rules. If the check ended before it chose tests, that whole suite runs. Without changes
+  outside the merge queue, everything runs.
+
+#### Recording of the end-to-end tests
+
+Every spec starts the whole app, so imports don't tell which spec a change can break. Instead
+`pnpm check:main` builds Cake so that each function in `src` reports its first call, in the
+main process, preload, windows, web workers, the server and its browser client. It runs every
+spec with that build and saves which functions each one called. The file,
+`cake-e2e-recording.json.gz`, is in the Git directory that all worktrees of the repository
+share (`git rev-parse --git-common-dir`), so it belongs to no commit. `pnpm test:merge --record`
+renews it without the other checks. It needs a clean checkout.
+
+A spec runs if
+
+- it called a function that changed, or one that mentions a changed constant, schema or import,
+  and at most half of all specs call that function,
+- it contains UI text that changed,
+- it, a test file that it uses, or code in a page that it bundles itself changed, also if the
+  test files changed since the recording, or
+- it has no recording: it is new, or failed while it was recorded.
+
+Code that more than half of the specs call runs in nearly every change and would choose nearly
+every spec. It chooses five basic specs instead (`basicSpecs` in
+`scripts/used-code/choose-specs.ts`). **This misses failures that only one spec notices in code
+that nearly all specs run.** The daily run catches those.
+
+All specs run after a change to a stylesheet or to a file that nothing is known about, and if
+the recording is missing, unreadable, older than 14 days, or of a commit that is not in the
+history of `main`.
 
 ### Affected tests
 
@@ -282,8 +344,8 @@ use the quick lane.
 - **Integration tests:** the affected ones in that file's `quickIntegrationTests` run
   too. They need no build. The others need the built app or take long, so they are only
   suggested, closest to the change first.
-- **Electron specs** are only suggested: those the branch edited, and those that contain
-  UI text it changed. That finds about half of the specs a change touches.
+- **Electron specs** are only suggested, by the rules of the
+  [merge check](#recording-of-the-end-to-end-tests).
 
 A change to widely shared code can select more than half of the unit tests. That is
 expected; do not narrow it by hand.

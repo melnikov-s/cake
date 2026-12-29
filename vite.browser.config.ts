@@ -3,6 +3,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { rStateTreeInspector } from "r-state-tree/devtools/vite";
+import { recordUsedCode } from "./scripts/used-code/instrument.ts";
 import { standardDecorators } from "./scripts/vite-standard-decorators.ts";
 
 export default defineConfig({
@@ -12,6 +13,7 @@ export default defineConfig({
   // Use Vite's esbuild CSS optimizer, which recognizes native ::highlight().
   server: { host: "127.0.0.1" },
   plugins: [
+    ...recordUsedCode(),
     react(),
     tailwindcss({ optimize: false }),
     rStateTreeInspector({
@@ -20,7 +22,7 @@ export default defineConfig({
     standardDecorators(),
   ],
   oxc: { target: "es2022" },
-  worker: { format: "es" },
+  worker: { format: "es", plugins: recordUsedCode },
   build: {
     outDir: resolve(import.meta.dirname, "out/browser"),
     emptyOutDir: true,

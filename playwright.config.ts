@@ -1,5 +1,5 @@
 import { globSync } from "node:fs";
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 import { defineConfig } from "@playwright/test";
 import { queueElectronEntrypoint } from "./scripts/electron-run-queue.mjs";
 import { electronSuite } from "./scripts/electron-suite";
@@ -24,6 +24,17 @@ if (cli && !process.argv.includes("--list"))
     ...(deadlineMinutes > 0 ? { timeoutMs: Math.round(deadlineMinutes * 60_000) } : {}),
   });
 
+// Projects share no worker. A recording needs that, to tell which spec file uses what.
+const projects = process.env.CAKE_USED_CODE_DIRECTORY
+  ? suite.projects.flatMap(({ workers, testMatch }) =>
+      testMatch.map((file) => ({
+        name: basename(file),
+        testMatch: [file],
+        ...(workers ? { workers } : null),
+      })),
+    )
+  : suite.projects;
+
 export default defineConfig({
   reporter: "line",
   globalSetup: "./scripts/electron-playwright-setup.ts",
@@ -33,7 +44,7 @@ export default defineConfig({
   // Tests of one file run in order in one worker, so they can share an application.
   fullyParallel: false,
   // Knip looks for these below testDir, so neither can be absolute.
-  projects: suite.projects.map((project) => ({
+  projects: projects.map((project) => ({
     ...project,
     testMatch: project.testMatch.map(
       (file) => `**/${relative(join(import.meta.dirname, testDir), file)}`,

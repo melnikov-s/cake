@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL, URL } from "node:url";
 import process from "node:process";
 
 import { buildIdentity } from "./build-identity.mjs";
+import { recordUsedCodeInServer } from "./used-code/instrument.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
@@ -18,6 +19,7 @@ export const serverBuildOptions = {
   format: "esm",
   target: "node22",
   plugins: [
+    ...recordUsedCodeInServer(),
     {
       name: "raw-prompts",
       setup(builder) {

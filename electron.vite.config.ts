@@ -5,6 +5,7 @@ import react from "@vitejs/plugin-react";
 import { rStateTreeInspector } from "r-state-tree/devtools/vite";
 import { defineConfig, externalizeDepsPlugin } from "electron-vite";
 
+import { recordUsedCode } from "./scripts/used-code/instrument";
 import { standardDecorators } from "./scripts/vite-standard-decorators";
 import { buildIdentity, sourceCommit } from "./scripts/build-identity.mjs";
 import { buildNativeAssets, nativeBuildMode } from "./scripts/native-build-mode.mjs";
@@ -20,6 +21,7 @@ export default defineConfig({
   main: {
     define: buildDefine,
     plugins: [
+      ...recordUsedCode(),
       externalizeDepsPlugin(),
       {
         name: "cake-source-build",
@@ -66,7 +68,7 @@ export default defineConfig({
     },
   },
   preload: {
-    plugins: [externalizeDepsPlugin({ exclude: ["zod"] })],
+    plugins: [...recordUsedCode(), externalizeDepsPlugin({ exclude: ["zod"] })],
     build: {
       rollupOptions: {
         input: resolve(import.meta.dirname, "src/preload/preload.ts"),
@@ -92,6 +94,7 @@ export default defineConfig({
     // Vite's esbuild CSS optimizer supports native ::highlight(); Tailwind's
     // redundant Lightning CSS pass reports this valid selector as unsupported.
     plugins: [
+      ...recordUsedCode(),
       react(),
       tailwindcss({ optimize: false }),
       rStateTreeInspector({
@@ -99,7 +102,7 @@ export default defineConfig({
       }),
       standardDecorators(),
     ],
-    worker: { format: "es" },
+    worker: { format: "es", plugins: recordUsedCode },
     build: {
       // Keep third-party editor assets as local files under Cake's intentionally narrow CSP.
       assetsInlineLimit: 0,
