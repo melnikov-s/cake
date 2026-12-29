@@ -7,7 +7,7 @@ import {
   type MergeCheckOutput,
   type MergeCheckRun,
 } from "../../contracts/worktrees/merge-queue-history";
-import { readLogTail } from "../../services/worktrees/log-tail";
+import { readLogTail, withoutSqliteWarning } from "../../services/worktrees/log-tail";
 import { MergeQueueStorage } from "../../services/storage/MergeQueueStorage";
 import { repositoryOf } from "./mergeQueueRepository";
 
@@ -51,7 +51,7 @@ export const observeOutput = Effect.fn("MergeBatchHistory.observeOutput")(functi
     const output = run?.logPath
       ? yield* readLogTail(files, run.logPath, OUTPUT_BYTES).pipe(
           Effect.map(({ text, truncated }) => ({
-            text: stripVTControlCharacters(text),
+            text: withoutSqliteWarning(stripVTControlCharacters(text)),
             truncated,
           })),
           Effect.option,
@@ -192,6 +192,29 @@ export const settleLate = Effect.fn("MergeBatchHistory.settleLate")(function* (
     yield* settle(batch.id, sessionId, { outcome: "merged" });
 });
 
+const batchOf = Effect.fn("MergeBatchHistory.batchOf")(function* (batchId: string) {
+  return (yield* SubscriptionRef.get((yield* MergeQueueStorage).state)).batches.find(
+    (batch) => batch.id === batchId,
+  );
+});
+/** Titles of the sessions that this batch has merged so far. */
+export const mergedIn = (batchId: string) =>
+  batchOf(batchId).pipe(
+    Effect.map((batch) =>
+      (batch?.sessions ?? []).flatMap(({ outcome, title }) =>
+        outcome === "merged" ? [title] : [],
+      ),
+    ),
+  );
+/** The check that ended because somebody stopped the batch. */
+export const stoppedCheckIn = (batchId: string) =>
+  batchOf(batchId).pipe(
+    Effect.map((batch) => {
+      const last = batch?.checks.at(-1);
+      return last?.result === "stopped" ? last : undefined;
+    }),
+  );
+
 export const end = Effect.fn("MergeBatchHistory.end")(function* (
   batchId: string,
   problem: MergeBatchRecord["problem"],
@@ -204,7 +227,13 @@ export const end = Effect.fn("MergeBatchHistory.end")(function* (
       session.outcome ? session : { ...session, outcome: "left" },
     ),
     ...(problem
-      ? { problem: { ...problem, detail: problem.detail.slice(0, DETAIL_LIMIT) } }
+      ? {
+          problem: {
+            ...problem,
+            detail: problem.detail.slice(0, DETAIL_LIMIT),
+            ...(problem.output ? { output: problem.output.slice(0, DETAIL_LIMIT) } : null),
+          },
+        }
       : null),
   }));
 });
@@ -294,14 +323,14 @@ export const watchCheck = Effect.fn("MergeBatchHistory.watchCheck")(function* (
     },
     finish: Effect.fn("MergeBatchHistory.finishCheck")(function* (
       result: NonNullable<MergeCheckRun["result"]>,
-      failedTests?: MergeCheckRun["failedTests"],
+      found: Pick<MergeCheckRun, "failedTests" | "error" | "slept"> = {},
     ) {
       const endedAt = yield* Clock.currentTimeMillis;
       yield* changeRun(batchId, run.id, ({ logPath, ...current }) => ({
         ...current,
         endedAt,
         result,
-        ...(failedTests ? { failedTests } : null),
+        ...found,
         ...(logPath && result !== "passed" ? { logPath } : null),
       }));
       return (yield* SubscriptionRef.get(state)).batches

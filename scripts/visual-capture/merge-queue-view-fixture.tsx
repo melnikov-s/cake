@@ -9,6 +9,7 @@ import type {
   MergeCheckRun,
 } from "../../src/contracts/worktrees/merge-queue-history";
 import type { MergeQueueWork } from "../../src/contracts/worktrees/merge-queue-work";
+import { agentProblem, checkProblem } from "../../src/domain/worktrees/mergeQueueProblems";
 import { App } from "../../src/renderer/components/app";
 import { applyDocumentTheme } from "../../src/renderer/lib/resolved-color-theme";
 import { applyWorktreeOperationCatalogUpdate } from "../../src/renderer/reducers/WorktreeOperationReducer";
@@ -125,19 +126,13 @@ const rebase: MergeQueueWork["workers"][number] = {
 };
 const waiting = (...waitingIds: Id[]) =>
   waitingIds.map((sessionId) => ({ sessionId, inBatch: false }));
-const failure = {
-  summary: "The agent stopped the batch",
-  detail:
-    "Both tests also fail on main, since the last change to the sidebar. Somebody has to repair main first.\n\nNothing was merged.",
-  cause: "batch" as const,
-  checkId: "again",
-};
 const failedTests = {
   names: [
     "tests/app/renderer/sidebar.test.tsx > counts the delegated sessions",
     "tests/app/renderer/sidebar.test.tsx > keeps the count when a session resolves",
   ],
 };
+const testError = "AssertionError: expected 'Delegated 2' to be 'Delegated 3'";
 /** The check failed, and so did its failed tests alone. Then an agent got the batch. */
 const failedBatch = batch({
   startedBy: "timer",
@@ -168,6 +163,7 @@ const failedBatch = batch({
       steps: [{ command: "pnpm test:unit", startedAt: ago(5) }],
       logPath: "/Users/me/.cake/logs/worktrees/merge-check-2c3fbd992ba6-d6ca0b10.log",
       failedTests,
+      error: testError,
     }),
   ],
 });
@@ -178,6 +174,56 @@ const repairing: MergeQueueWork["workers"][number] = {
   task: "Repairing the merge check: 2 failing tests",
   since: ago(4),
   checkId: "again",
+};
+/** A failed check, and what the backend knows about it. */
+const failedCheck = (
+  check: Partial<MergeCheckRun>,
+  more: Partial<Parameters<typeof checkProblem>[0]> = {},
+) => {
+  const failed = run({ result: "exit", ...check });
+  return {
+    passed: false as const,
+    reason: "exit" as const,
+    message: "Output",
+    logPath: failed.logPath ?? "",
+    failedTests: failed.failedTests,
+    error: failed.error,
+    slept: failed.slept,
+    run: failed,
+    ...more,
+  };
+};
+const limits = { runs: 3, timeLimit: 60 * 60_000 };
+const failure = {
+  ...agentProblem(
+    {
+      summary: "The agent stopped the batch",
+      detail:
+        "The merge check failed, and an agent had to find out how the batch goes on. It gave up, for this reason:\nBoth tests also fail on main, since the last change to the sidebar. Somebody has to repair main first.",
+      fix: "What the agent describes has to be solved, or the session that causes it left out.",
+      cause: "batch",
+    },
+    failedCheck(failedBatch.checks[1]!),
+    limits,
+  ),
+  merged: [],
+};
+const napped = failedCheck(
+  {
+    id: "napped",
+    result: "sleep",
+    slept: 60 * 60_000,
+    sessionIds: ["passkey", "usage"],
+    startedAt: ago(69),
+    endedAt: ago(4),
+    steps: steps(69, 68, 67, 66),
+    logPath: "/Users/me/.cake/logs/worktrees/merge-check-c5e5b66c44b0-13d22cb0.log",
+  },
+  { reason: "sleep" },
+);
+const slept = {
+  ...checkProblem(napped, limits),
+  merged: [],
 };
 
 interface Scene {
@@ -333,6 +379,25 @@ const scenes: Record<string, Scene> = {
         ],
         problem: failure,
       },
+      ...earlier,
+    ],
+  },
+  slept: {
+    automatic: true,
+    queue: { sessions: waiting("passkey", "usage"), problem: slept, stopped: "problem" },
+    work: { workers: [], unfinished: ["retry"] },
+    batches: [
+      batch({
+        startedBy: "timer",
+        startedAt: ago(200),
+        endedAt: ago(4),
+        sessions: [
+          { ...inBatch("passkey"), outcome: "left" },
+          { ...inBatch("usage"), outcome: "left" },
+        ],
+        checks: [napped.run],
+        problem: slept,
+      }),
       ...earlier,
     ],
   },

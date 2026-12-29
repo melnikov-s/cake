@@ -1,6 +1,7 @@
 import { computed, observable, Store } from "r-state-tree";
 import { defaultProjectSettings } from "../../contracts/application/application-data";
 import type { MergeBatchStart, MergeQueue } from "../../contracts/worktrees/auto-merge";
+import type { MergeQueueRestart } from "../../contracts/worktrees/merge-stop-text";
 import type { MergeBatchCatalog } from "../models/MergeBatchCatalog";
 import type { MergeCheckLog } from "../models/MergeCheckLog";
 import type { WorktreeOperationCatalog } from "../models/WorktreeOperationCatalog";
@@ -103,6 +104,15 @@ export class MergeQueueStore extends Store<{
       holdReasons: this.holdReasons(projectPath),
       left,
     });
+  }
+
+  /** Who gets the queue going again after a stop. */
+  restart(projectPath: string): MergeQueueRestart {
+    const { startsAt, stopped } = this.queue(projectPath);
+    if (startsAt !== undefined) return "timer";
+    if (this.batchStart(projectPath) === "manual") return "user";
+    if (this.managerOf(projectPath) !== undefined) return "manager";
+    return stopped === "user" || stopped === "agent" ? "whoever-wants" : "project-chat";
   }
 
   holdReasons(projectPath: string) {

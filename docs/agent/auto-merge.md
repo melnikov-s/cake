@@ -99,7 +99,7 @@ It is the project’s saved Auto-merge preference: on means Automatically. So a 
 
 ### When the queue stops
 
-Cake wakes Project Chat once for each stop that needs somebody: a batch whose agent failed or gave up, a check without a verdict, a batch that waits for files or a branch in the target checkout, an unfinished merge, a missing check command, or a merge manager that is gone. The notice gives the reason, the waiting sessions and the closed session of the batch's agent, and comes with Project Chat's next batch of updates. If the stop ends before that, the notice is dropped. A check that the user or an agent stopped is no such stop.
+Cake wakes Project Chat once for each stop that needs somebody: a batch whose agent failed or gave up, a check without a verdict, a batch that waits for files or a branch in the target checkout, an unfinished merge, a missing check command, or a merge manager that is gone. The user reads the notice too, so it says in plain words why the queue stopped, how that happened, what it means for the work and what happens next. `instructions` has the session IDs, also the one of the batch's closed agent, and what you can do, `output` the end of the raw output with the log path. The view and `worktrees.mergeQueue` give the same facts. The notice comes with Project Chat's next batch of updates. If the stop ends before that, the notice is dropped. A check that the user or an agent stopped is no such stop.
 
 After a stop, the waiting sessions have no next step. If Project Chat does not get the queue going or link a working repair session to their to-dos, those move to Needs attention.
 

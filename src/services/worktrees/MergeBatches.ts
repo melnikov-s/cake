@@ -14,7 +14,7 @@ import type {
   PublishResult,
 } from "./ManagedWorktrees";
 import { checkStepsOf } from "./check-steps";
-import { failedTestsIn } from "./failed-tests";
+import { checkFailureIn } from "./check-failure";
 import { readLogTail } from "./log-tail";
 import { matchesMerge, mergeCommitsIn } from "./merge-commit-changes";
 import { WorktreeCommands } from "./WorktreeCommands";
@@ -349,19 +349,19 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
             }),
           );
     if (result._tag === "Failure") {
-      const { reason, message, logPath } = result.failure;
+      const { reason, message, logPath, slept } = result.failure;
       const output = yield* readLogTail(fileSystem, logPath, FAILURE_TAIL_BYTES).pipe(
         Effect.orElseSucceed(() => ({ text: "", truncated: false })),
       );
-      // After a sleep they say nothing about the commit.
-      const failedTests =
-        reason === "sleep" ? undefined : failedTestsIn(output.text, output.truncated);
+      // After a sleep it says nothing about the commit.
+      const failure = reason === "sleep" ? {} : checkFailureIn(output.text, output.truncated);
       return {
         passed: false,
         reason,
         message,
         logPath,
-        ...(failedTests ? { failedTests } : null),
+        ...failure,
+        ...(slept === undefined ? null : { slept }),
         ...(failedStep === undefined ? null : { failedStep }),
         ...(failureNote === undefined ? null : { failureNote }),
       };
@@ -583,7 +583,8 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
             return {
               outcome: "blocked",
               summary: `Waiting for ${target.branch}`,
-              detail: `${target.path} is on ${head}. Switch it back to ${target.branch}, and the batch merges.`,
+              detail: `The work passed its check, but Cake cannot merge it into ${target.branch}, because ${target.path} is on ${head}.`,
+              fix: `Switch ${target.path} back to ${target.branch}.`,
             };
           const local = new Set((yield* changedFiles(target.path)).map((item) => item.file));
           const files: string[] = [];
@@ -598,7 +599,8 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
             return {
               outcome: "blocked",
               summary: `Waiting for ${files[0]}${files.length > 1 ? ` and ${files.length - 1} more` : ""}`,
-              detail: `The batch changes files that are not committed in ${target.path}: ${named(files)}. Commit them or move them away, and the batch merges.`,
+              detail: `The work passed its check, but it changes files that are not committed in ${target.path}: ${named(files)}. Merging would write over them.`,
+              fix: `Commit ${files.length > 1 ? "these files" : "this file"} or move ${files.length > 1 ? "them" : "it"} away.`,
             };
         }
         const transition = Effect.gen(function* (): Effect.fn.Return<PublishResult, unknown> {
@@ -626,7 +628,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
           return {
             outcome: "blocked",
             summary: "Waiting for the main checkout",
-            detail: `Git could not merge into ${target.path}: ${refused ?? `it reported success, but ${target.branch} is not at ${commit.slice(0, 12)}.`}`,
+            detail: `The work passed its check, but Git could not merge it into ${target.path}: ${refused?.trim() ?? `it reported success, but ${target.branch} is not at ${commit.slice(0, 12)}.`}`,
           };
         });
         return yield* authorization.whileSwitchHeld(transition.pipe(Effect.uninterruptible));

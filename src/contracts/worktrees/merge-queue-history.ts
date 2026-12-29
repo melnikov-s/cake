@@ -61,6 +61,10 @@ export const MergeCheckRun = Schema.Struct({
     ),
   ),
   failedTests: Schema.optionalKey(FailedTests),
+  /** The first error in the output, if Cake recognizes one. */
+  error: Schema.optionalKey(Schema.String),
+  /** About how long the computer slept while it ran. Only with result `sleep`. */
+  slept: Schema.optionalKey(Milliseconds),
   /** Cake keeps no output of a check that passed. */
   logPath: Schema.optionalKey(Schema.String),
 });
@@ -70,7 +74,18 @@ export interface MergeCheckRun extends Schema.Schema.Type<typeof MergeCheckRun> 
 export const MergeQueueProblem = Schema.Struct({
   /** A few words for a button. */
   summary: Schema.String,
+  /** Why it stopped, and how that happened, in plain words. Says so if the cause is unknown. */
   detail: Schema.String,
+  /** What has to happen before it can go on. Absent if it is enough to start again. */
+  fix: Schema.optionalKey(Schema.String),
+  /** Only the user can do that. */
+  needsUser: Schema.optionalKey(Schema.Literal(true)),
+  /** After that the queue goes on by itself. Otherwise somebody has to start it. */
+  resumes: Schema.optionalKey(Schema.Literal(true)),
+  /** Titles of the sessions of this batch that had merged before. Absent if Cake can't tell. */
+  merged: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** The end of what the check printed, and where all of it is. */
+  output: Schema.optionalKey(Schema.String),
   /** Whom it is about. Absent if nobody has to repair anything. */
   cause: Schema.optionalKey(Schema.Literals(["target", "batch"])),
   /** The check that found it. */

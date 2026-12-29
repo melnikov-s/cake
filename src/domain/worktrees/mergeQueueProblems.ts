@@ -1,0 +1,250 @@
+import {
+  checkSteps,
+  type FailedTests,
+  type MergeCheckRun,
+  type MergeQueueProblem,
+} from "../../contracts/worktrees/merge-queue-history";
+import type { MergeCheckResult } from "../../services/worktrees/ManagedWorktrees";
+
+/**
+ * Why the merge queue stopped, in words for somebody who does not open a log. The first paragraph
+ * says why, the next ones how it happened. They name a cause only if Cake has evidence for it.
+ * `mergeStopText` adds what that means for the work, and what happens next.
+ */
+
+type Failure = Extract<MergeCheckResult, { passed: false }> & {
+  readonly run: MergeCheckRun | undefined;
+};
+
+const durationText = (ms: number) => {
+  const seconds = Math.max(1, Math.round(ms / 1_000));
+  if (seconds < 90) return `${seconds} ${seconds === 1 ? "second" : "seconds"}`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 120) return `${minutes} minutes`;
+  const rest = minutes % 60;
+  return `${Math.floor(minutes / 60)} hours${rest ? ` ${rest} min` : ""}`;
+};
+const cut = (text: string, length: number) =>
+  text.length > length ? `${text.slice(0, length - 1).trimEnd()}…` : text;
+const sentence = (text: string) => `${text[0]!.toUpperCase()}${text.slice(1)}`;
+
+const kinds: ReadonlyArray<readonly [name: string, plural: boolean, pattern: RegExp]> = [
+  ["the format check", false, /format|fmt|prettier/i],
+  ["the lint check", false, /lint|knip/i],
+  ["the type check", false, /type-?check|check-?types|\btsc\b|\btsgo\b|\bmypy\b/i],
+  ["the tests", true, /test|jest|playwright|\bspec\b/i],
+];
+/** Its kind, only if the command leaves no doubt, and the command itself. */
+const commandText = (command: string) => {
+  const matching = kinds.filter(([, , pattern]) => pattern.test(command));
+  const [kind] = matching.length === 1 ? matching : [];
+  const text = cut(command.replace(/\s+/g, " ").trim(), 80);
+  return kind
+    ? { name: `${kind[0]} (${text})`, was: kind[1] ? "were" : "was" }
+    : { name: `the command “${text}”`, was: "was" };
+};
+
+/** The command that a check ended in. Without steps it is the whole check. */
+const endedIn = (run: MergeCheckRun) => {
+  const step = checkSteps(run).find(({ status }) => status === "failed" || status === "stopped");
+  return { ...commandText(step?.command ?? run.command), step };
+};
+const ranFor = (run: MergeCheckRun) =>
+  run.endedAt === undefined ? undefined : durationText(run.endedAt - run.startedAt);
+
+const failedTestText = ({ names, partial }: FailedTests, error: string | undefined) => {
+  const more = names.length - 1;
+  return [
+    names[0],
+    error,
+    more
+      ? `${partial ? "At least " : ""}${more} more ${more === 1 ? "test" : "tests"} failed.`
+      : partial && "More tests can have failed.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+};
+/** What failed, by what the check itself printed. */
+const errorText = ({ failedTests, error, lastLine }: Failure) =>
+  failedTests
+    ? failedTestText(failedTests, error)
+    : (error ??
+      (lastLine
+        ? `Cake does not recognize an error in the output. Its last line: ${lastLine}`
+        : "The check printed nothing."));
+
+const failureText = (failure: Failure) => {
+  const { run } = failure;
+  const time = run && ranFor(run);
+  const where = run ? `${endedIn(run).name} failed` : "the check failed";
+  const when = run?.retry
+    ? `. Cake ran only the failed tests again, and they failed again${time ? ` after ${time}` : ""}.`
+    : `${time ? `, ${time} after the check started` : ""}.`;
+  return `${where}${when}\n${errorText(failure)}`;
+};
+const checkIdOf = ({ run }: Failure) => (run ? { checkId: run.id } : null);
+const paragraphs = (...parts: ReadonlyArray<string | false | undefined>) =>
+  parts.filter(Boolean).join("\n\n");
+
+/** A check that is no verdict on the work, or that failed for all of it together. */
+export function checkProblem(
+  failure: Failure,
+  { runs, timeLimit }: { readonly runs: number; readonly timeLimit: number },
+): MergeQueueProblem {
+  const { reason, run, slept, message, failedTests } = failure;
+  const time = run && ranFor(run);
+  const ended = run && endedIn(run);
+  const during = ended && `${sentence(ended.name)} ${ended.was} running at that point.`;
+  const common = { cause: "batch" as const, output: message, ...checkIdOf(failure) };
+  /** Cake's own words for how the command ended, with its exit code. */
+  const how = message.split("\n", 1)[0]?.replace(/^The worktree check command/, "It");
+  switch (reason) {
+    case "sleep":
+      return {
+        summary: "Mac slept during the check",
+        detail: paragraphs(
+          "The Mac slept while the check was running. Tests and connections can time out during sleep, so this failure does not show whether the work is good.",
+          [
+            time &&
+              `The last check took ${time}${slept ? `, and the Mac was asleep for about ${durationText(slept)} of that` : ""}.`,
+            ended && `It ended in ${ended.name}.`,
+            `Cake ran the check ${runs} times, and the Mac slept each time.`,
+          ]
+            .filter(Boolean)
+            .join(" "),
+        ),
+        fix: "Keep the Mac awake, with the lid open, until the check is over.",
+        needsUser: true,
+        output: message,
+        ...checkIdOf(failure),
+      };
+    case "timeout": {
+      const step =
+        ended?.step?.startedAt !== undefined && ended.step.endedAt !== undefined
+          ? durationText(ended.step.endedAt - ended.step.startedAt)
+          : undefined;
+      return {
+        summary: "Check ran out of time",
+        detail: paragraphs(
+          `The check was not finished after ${durationText(timeLimit)}, which is its time limit, so Cake stopped it. Cake does not know why it took so long.`,
+          [
+            ended &&
+              `${sentence(ended.name)} ${ended.was} still running${step ? `, for ${step} by then` : ""}.`,
+            run?.estimate &&
+              `The whole check usually takes about ${durationText(run.estimate.duration)}.`,
+          ]
+            .filter(Boolean)
+            .join(" "),
+          failedTests &&
+            `Before that, a test failed:\n${failedTestText(failedTests, failure.error)}`,
+        ),
+        ...common,
+      };
+    }
+    case "crash":
+      return {
+        summary: "Check crashed",
+        detail: paragraphs(
+          "A program in the check crashed, so there is no result. Cake does not know why it crashed.",
+          [how, time && `The check had run for ${time}.`, during].filter(Boolean).join(" "),
+        ),
+        ...common,
+      };
+    case "start":
+      return {
+        summary: "Check could not start",
+        detail: paragraphs("Cake could not run the check command, so nothing was checked.", how),
+        ...common,
+      };
+    case "exit":
+      return {
+        summary: "Check failed",
+        detail: paragraphs(
+          "The check fails with the work of this batch together. Cake did not check the sessions one by one, so it does not know which one causes it.",
+          sentence(failureText(failure)),
+        ),
+        fix: "What fails has to be repaired, or the session that causes it left out.",
+        ...common,
+      };
+  }
+}
+
+/**
+ * The agent that had to decide about the batch cannot, or gave up. `lost` says why, `failure` is
+ * what it had to repair.
+ */
+export function agentProblem(
+  lost: MergeQueueProblem,
+  failure: Failure,
+  limits: Parameters<typeof checkProblem>[1],
+): MergeQueueProblem {
+  return {
+    ...lost,
+    detail: paragraphs(
+      lost.detail,
+      failure.reason === "exit"
+        ? sentence(failureText(failure))
+        : `The last check gave no result. ${checkProblem(failure, limits).detail}`,
+    ),
+    output: failure.message,
+    ...checkIdOf(failure),
+  };
+}
+
+export const unexpectedProblem = (message: string): MergeQueueProblem => ({
+  summary: "Batch stopped",
+  detail: paragraphs(
+    "Cake met an error of its own and could not finish the batch. This says nothing about the work.",
+    `The error: ${message}`,
+  ),
+  cause: "batch",
+});
+
+export const repairProblem = (reason: string): MergeQueueProblem => ({
+  summary: "Repair stopped",
+  detail: `The merge manager’s repair was not applied. ${reason}`,
+  fix: "The merge manager has to review the work again.",
+  cause: "batch",
+});
+
+export const unfinishedProblem = (message: string): MergeQueueProblem => ({
+  summary: "Unfinished merge",
+  detail: paragraphs(
+    "Cake was interrupted while it merged, and could neither finish that merge nor take it back. Nothing else merges before that.",
+    message.trim(),
+  ),
+  resumes: true,
+});
+
+/**
+ * `run` is the check that the stop ended, if one was running. `repairing` is what had failed before,
+ * if the agent of the batch had not repaired it yet.
+ */
+export function stoppedProblem(
+  by: "user" | "agent",
+  run: MergeCheckRun | undefined,
+  repairing?: Failure,
+): MergeQueueProblem {
+  const ended = run && endedIn(run);
+  const time = run && ranFor(run);
+  return {
+    summary: "Stopped",
+    detail: paragraphs(
+      `${by === "user" ? "The user" : "An agent"} stopped this batch.${
+        repairing
+          ? " Its check had failed before, and an agent had taken over the batch."
+          : " Nothing failed."
+      }`,
+      ended &&
+        `${sentence(ended.name)} ${ended.was} running${time ? `, ${time} after the check started` : ""}.`,
+      repairing?.reason === "exit" && `Before that, ${failureText(repairing)}`,
+    ),
+    ...(repairing && { output: repairing.message, ...checkIdOf(repairing) }),
+  };
+}
+
+/** Why the queue does not take the work at all, although nobody holds it. */
+export const heldProblem = (
+  summary: string,
+  about: Pick<MergeQueueProblem, "detail" | "fix" | "needsUser">,
+): MergeQueueProblem => ({ summary, ...about, merged: [], resumes: true });

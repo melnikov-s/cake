@@ -1,4 +1,4 @@
-import { Effect, Schedule } from "effect";
+import { Effect, Schedule, Struct } from "effect";
 import type { MergeRecheck } from "../../contracts/worktrees/merge-manager";
 import type {
   FailedTests,
@@ -111,7 +111,7 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
         .pipe(Effect.onError(() => watched.finish("stopped")));
       const record = yield* watched.finish(
         result.passed ? "passed" : result.reason,
-        result.passed ? undefined : result.failedTests,
+        result.passed ? undefined : Struct.pick(result, ["failedTests", "error", "slept"]),
       );
       const step = result.passed ? undefined : steps ? result.failedStep : 0;
       yield* Effect.logInfo("Merge queue check", {

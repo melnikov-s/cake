@@ -118,6 +118,24 @@ export const SessionUpdateEntry = observer(function SessionUpdateEntry({
             {outcome?.message ?? entry.text}
           </p>
         )}
+        {outcome?.output && (
+          <>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="-ml-2.5"
+              aria-expanded={store.expanded}
+              onClick={() => store.toggle()}
+            >
+              {store.expanded ? "Hide output" : "Show output"}
+            </Button>
+            {store.expanded && (
+              <pre className="max-h-80 overflow-auto rounded-md bg-muted/65 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere">
+                {outcome.output}
+              </pre>
+            )}
+          </>
+        )}
         {item && todos?.error && (
           <p role="alert" className="text-destructive">
             {todos.error}

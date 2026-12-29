@@ -35,7 +35,7 @@ const resultLabels = {
   exit: "Failed",
   crash: "Crashed",
   timeout: "Ran out of time",
-  sleep: "Failed while the Mac slept",
+  sleep: "Failed, and the Mac slept",
   start: "Could not start",
   stopped: "Stopped",
 } satisfies Record<NonNullable<MergeCheckRun["result"]>, string>;
@@ -83,6 +83,7 @@ export const MergeCheck = observer(function MergeCheck({
             check.commit && <code className="font-mono">{check.commit.slice(0, 9)}</code>,
             check.result && resultLabels[check.result],
             formatElapsed(elapsed),
+            check.slept && `Mac slept ${formatElapsed(check.slept)}`,
             estimate && <span title={estimate.source}>{estimate.text}</span>,
           ]}
         />
@@ -132,9 +133,10 @@ export const MergeCheck = observer(function MergeCheck({
       {estimate && (
         <ProgressBar value={estimate.portion} label="Estimated progress" text={estimate.text} />
       )}
-      {check.failedTests && (
-        <div className="text-xs">
+      {(check.failedTests || check.error) && (
+        <div className="grid gap-0.5 text-xs">
           <MergeCheckFailure tests={check.failedTests} command={undefined} />
+          {check.error && <p className="wrap-anywhere text-muted-foreground">{check.error}</p>}
         </div>
       )}
       <MergeCheckOutput check={check} />

@@ -661,6 +661,18 @@ function gate() {
 }
 const settled = (queue: MergeQueue | undefined) => queue === undefined;
 const isLanded = (request: AutoMergeRequest | undefined) => request?.state === "landed";
+/** What Project Chat shows to the user about each stop, in paragraphs. */
+const messages = <E>(cake: {
+  readonly notices: Effect.Effect<
+    ReadonlyArray<{ readonly autoMergeOutcome?: { readonly message: string } }>,
+    E
+  >;
+}) =>
+  cake.notices.pipe(
+    Effect.map((notices) =>
+      notices.map(({ autoMergeOutcome }) => autoMergeOutcome?.message.split("\n\n")),
+    ),
+  );
 const isStopped = (queue: MergeQueue | undefined) => queue?.stopped === "user";
 /** Someone acts in the middle of a Git command of the queue. */
 const actDuring = Effect.gen(function* () {
@@ -688,8 +700,11 @@ it("wakes Project Chat once when main fails its own check, and merges after its 
         },
       ]);
       expect(notices[0]).not.toHaveProperty("userInputOnly");
-      expect(notices[0]?.autoMergeOutcome?.message).toContain("alpha work (alpha)");
-      expect(notices[0]?.autoMergeOutcome?.message).toContain("worktrees.restartMergeQueue");
+      // The user reads the message. IDs and commands are only for Project Chat.
+      expect(notices[0]?.autoMergeOutcome?.message).toContain("“alpha work” keeps its place");
+      expect(notices[0]?.autoMergeOutcome?.message).not.toMatch(/\(alpha\)|worktrees\./);
+      expect(notices[0]?.autoMergeOutcome?.instructions).toContain("alpha work (alpha)");
+      expect(notices[0]?.autoMergeOutcome?.instructions).toContain("worktrees.restartMergeQueue");
       const before = project.checks().length;
       yield* cake.pass;
       yield* cake.pass;
@@ -727,7 +742,9 @@ it("stops without blame when the check runs out of time, and answers each restar
         sessions: [{ sessionId: "alpha", inBatch: false }],
         problem: { summary: "Check ran out of time" },
       });
-      const told = { autoMergeOutcome: { message: expect.stringContaining("timed out") } };
+      const told = {
+        autoMergeOutcome: { message: expect.stringContaining("Check ran out of time") },
+      };
       expect(yield* cake.notices).toMatchObject([told]);
       yield* cake.deliver;
       yield* cake.restart;
@@ -825,7 +842,9 @@ it("stops without blame when the Mac sleeps during every repeat, and merges afte
       yield* cake.join("beta", { "beta.txt": "beta\n" }, { minutesAgo: 50 });
       const queue = yield* cake.until((item) => item?.problem !== undefined);
       expect(queue?.problem?.summary).toBe("Mac slept during the check");
-      expect(queue?.problem?.detail).toContain("Open the lid");
+      expect(queue?.problem?.detail.replace(/sh '[^”]*…”/, "sh check.sh”")).toBe(
+        "The Mac slept while the check was running. Tests and connections can time out during sleep, so this failure does not show whether the work is good.\n\nThe last check took 20 minutes, and the Mac was asleep for about 20 minutes of that. It ended in the command “sh check.sh”. Cake ran the check 3 times, and the Mac slept each time.",
+      );
       expect(project.checks()).toHaveLength(3);
       expect(project.subjects()).toEqual(["Base"]);
       for (const sessionId of ["alpha", "beta"])
@@ -834,7 +853,7 @@ it("stops without blame when the Mac sleeps during every repeat, and merges afte
           readyToMerge: true,
         });
       expect(yield* cake.notices).toMatchObject([
-        { autoMergeOutcome: { message: expect.stringContaining("Open the lid") } },
+        { autoMergeOutcome: { message: expect.stringContaining("Keep the Mac awake") } },
       ]);
       yield* cake.restart;
       yield* cake.until(settled);
@@ -910,7 +929,14 @@ it("tells Project Chat of a batch that waits for uncommitted files, until they a
       yield* cake.join("alpha", { "shared.txt": "alpha\n" });
       yield* cake.until((item) => item?.problem?.summary === "Waiting for shared.txt");
       expect(yield* cake.stuck).toEqual(["alpha"]);
-      expect(yield* cake.notices).toHaveLength(1);
+      expect(yield* messages(cake)).toEqual([
+        [
+          "The merge queue stopped: Waiting for shared.txt.",
+          `The work passed its check, but it changes files that are not committed in ${project.root}: shared.txt. Merging would write over them.`,
+          "Nothing was merged. “alpha work” keeps its place and waits.",
+          "Commit this file or move it away. Then the queue goes on by itself.",
+        ],
+      ]);
       git(project.root, "checkout", "--", "shared.txt");
       yield* cake.until(settled);
       expect(yield* cake.notices).toEqual([]);
@@ -931,8 +957,13 @@ it("tells Project Chat of work that no check command or merge manager will ever 
       project.configure({ mergeCheckCommand: "" });
       yield* cake.pass;
       expect(yield* cake.stuck).toEqual(["alpha"]);
-      expect(yield* cake.notices).toMatchObject([
-        { autoMergeOutcome: { message: expect.stringContaining("no check command") } },
+      expect(yield* messages(cake)).toEqual([
+        [
+          "The merge queue stopped: The project has no check command.",
+          "The queue merges only what passed a check, and this project has no check command.",
+          "Nothing was merged. “alpha work” keeps its place and waits.",
+          "Add a check command in Project settings. Then the queue goes on by itself.",
+        ],
       ]);
 
       project.configure({ mergeCheckCommand: "true" });
@@ -946,8 +977,13 @@ it("tells Project Chat of work that no check command or merge manager will ever 
       project.closed.set("manager", "resolved");
       yield* cake.pass;
       expect(yield* cake.stuck).toEqual(["alpha"]);
-      expect(yield* cake.notices).toMatchObject([
-        { autoMergeOutcome: { message: expect.stringContaining("it is resolved") } },
+      expect(yield* messages(cake)).toEqual([
+        [
+          "The merge queue stopped: Merge manager is gone.",
+          "The merge manager cannot decide any more: it is resolved. Nothing merges by itself.",
+          "Nothing was merged. “alpha work” keeps its place and waits.",
+          "Choose another one in Project settings. Then the merge manager decides when it starts again, or you start it yourself.",
+        ],
       ]);
     }),
   );
@@ -1931,6 +1967,16 @@ it("keeps the record of a merge that it could not take back, says so, and finish
       yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
       const queue = yield* cake.until((item) => item?.problem?.summary === "Unfinished merge");
       expect(queue?.problem?.detail).toContain("index.lock");
+      const [message] = yield* messages(cake);
+      expect(message?.slice(0, 2)).toEqual([
+        "The merge queue stopped: Unfinished merge.",
+        "Cake was interrupted while it merged, and could neither finish that merge nor take it back. Nothing else merges before that.",
+      ]);
+      // Cake cannot tell yet whether this work has merged.
+      expect(message?.slice(-2)).toEqual([
+        "“alpha work” keeps its place and waits.",
+        "Cake keeps trying. As soon as it works, the queue goes on by itself.",
+      ]);
       // The timer of the work ran out, but nothing starts before this is settled.
       expect(queue?.startsAt).toBeUndefined();
       expect(project.subjects()).toEqual(["Base"]);
@@ -3210,7 +3256,17 @@ it("merges queued work whose session gave up its rebase", async () => {
       yield* worktreeLandings.inspect(target);
       yield* cake.pass;
       expect(yield* cake.stuck).toEqual(["alpha"]);
-      expect((yield* cake.request("alpha"))?.message).toContain("rebase is unfinished");
+      expect((yield* cake.request("alpha"))?.message).toBe(
+        "A rebase of this session is unfinished",
+      );
+      expect(yield* messages(cake)).toEqual([
+        [
+          "The merge queue stopped: A rebase of this session is unfinished.",
+          "The session began to rebase its branch, and Git has not finished that. Until then its work cannot merge.",
+          "Nothing was merged. “alpha work” keeps its place and waits.",
+          "The session has to finish the rebase and declare readiness again, or abort the rebase. Then the queue goes on by itself.",
+        ],
+      ]);
 
       git(workspace, "rebase", "--abort");
       git(project.root, "reset", "-q", "--hard", "HEAD~1");
@@ -3743,28 +3799,52 @@ it.each<{
   prepare?: (project: ReturnType<typeof setup>) => void;
   by?: "manager" | "user";
   problem: MergeQueue["problem"];
+  /** What the user reads. Numbers of seconds and paths of the test are left out. */
+  message: string[];
 }>([
   {
     stop: "the agent of a failed batch does not decide",
     prepare: breakMain,
     problem: { summary: "The agent did not decide", detail: "", cause: "batch" },
+    message: [
+      "The merge check failed, and an agent had to find out how the batch goes on. It ended its turn without a decision.",
+      "The command “sh check.sh” failed, N after the check started.\nCake does not recognize an error in the output. Its last line: this is BROKEN",
+      "Nothing was merged. “alpha work” and “beta work” keep their places and wait.",
+      "Project Chat is told about this and can start the queue again. You don’t have to do anything.",
+    ],
   },
   {
     stop: "the check runs out of time",
     settings: { mergeCheckTimeoutSeconds: 1 },
     prepare: ({ at }) => writeFileSync(at("hold"), ""),
     problem: { summary: "Check ran out of time", detail: "", cause: "batch" },
+    message: [
+      "The check was not finished after N, which is its time limit, so Cake stopped it. Cake does not know why it took so long.",
+      "The command “sh check.sh” was still running.",
+      "Nothing was merged. “alpha work” and “beta work” keep their places and wait.",
+      "Project Chat is told about this and can start the queue again. You don’t have to do anything.",
+    ],
   },
   {
     stop: "the check crashes",
     settings: { mergeCheckCommand: "sh -c 'kill -SEGV $$'" },
     problem: { summary: "Check crashed", detail: "", cause: "batch" },
+    message: [
+      "A program in the check crashed, so there is no result. Cake does not know why it crashed.",
+      "It was ended by SIGSEGV. The check had run for N. The command “sh -c 'kill -SEGV $$'” was running at that point.",
+      "Nothing was merged. “alpha work” and “beta work” keep their places and wait.",
+      "Project Chat is told about this and can start the queue again. You don’t have to do anything.",
+    ],
   },
   {
     stop: "a merge manager's batch fails",
     prepare: breakMain,
     by: "manager",
     problem: { summary: "Check failed", detail: "", cause: "batch" },
+    message: [
+      "The check fails with the work of this batch together. Cake did not check the sessions one by one, so it does not know which one causes it.",
+      "The command “sh check.sh” failed, N after the check started.\nCake does not recognize an error in the output. Its last line: this is BROKEN",
+    ],
   },
   {
     stop: "Cake cannot finish the batch",
@@ -3774,15 +3854,25 @@ it.each<{
       };
     },
     problem: { summary: "Batch stopped", detail: "", cause: "batch" },
+    message: [
+      "Cake met an error of its own and could not finish the batch. This says nothing about the work.",
+      "The error: No space left",
+      "Nothing was merged. “alpha work” and “beta work” keep their places and wait.",
+      "Project Chat is told about this and can start the queue again. You don’t have to do anything.",
+    ],
   },
   {
     stop: "the user stops it",
     prepare: ({ at }) => writeFileSync(at("hold"), ""),
     by: "user",
     problem: { summary: "Stopped", detail: "" },
+    message: [
+      "The user stopped this batch. Nothing failed.",
+      "The command “sh check.sh” was running, N after the check started.",
+    ],
   },
 ])(
-  "lets Project Chat read the queue after $stop, also after a restart",
+  "explains to the user and to Project Chat why the queue stopped after $stop, also after a restart",
   async (item) => {
     const project = setup(item.settings);
     item.prepare?.(project);
@@ -3808,6 +3898,18 @@ it.each<{
           batches: [{ problem }],
         });
         expect(queue.batches[0]?.problem).toEqual(queue.problem);
+        const [notice] = yield* cake.notices;
+        const text = notice
+          ? notice.autoMergeOutcome?.message.replace(/^The merge queue stopped: .*\n\n/, "")
+          : queue.problem?.detail;
+        expect(
+          text
+            ?.replace(/\d+ seconds?/g, "N")
+            .replace(/sh '[^”]*…”/g, "sh check.sh”")
+            .split("\n\n"),
+        ).toEqual(item.message);
+        // A stop that somebody wanted, or that the merge manager gets as its result, wakes nobody.
+        expect(notice === undefined).toBe(item.by !== undefined);
       }),
     );
     const stored = JSON.parse(readFileSync(project.at("state/merge-queue.json"), "utf8"));
@@ -4034,9 +4136,10 @@ it("gives the batch to an agent when the failed tests fail again, and runs nothi
         expect(project.agent.asked[0]).toContain(part);
       expect(queue).toMatchObject({
         stopped: "problem",
-        problem: { summary: "The agent did not decide", checkId: id },
+        problem: { summary: "The agent did not decide", checkId: id, merged: [] },
       });
-      expect(queue?.problem?.detail).toContain("Nothing was merged.");
+      expect(queue?.problem?.detail).toContain("a.test.ts > adds");
+      expect(queue?.problem?.detail).toContain("and they failed again after");
       expect((yield* cake.batches)[0]).toMatchObject({
         agent: { sessionId: "agent", worktreePath: project.agent.worktree },
       });
@@ -4250,6 +4353,9 @@ it("lets the agent look at main and send work back before the rest goes on", asy
         checks: [{ result: "exit" }, { result: "passed" }],
         sessions: [{ outcome: "returned", reason: "Use another word." }, { outcome: "merged" }],
       });
+      expect((yield* cake.notices)[0]?.autoMergeOutcome?.message).toContain(
+        "“a work” and “b work” had already merged. Nothing else was merged.",
+      );
     }),
   );
   // A failure without named tests goes to the agent at once.
@@ -4386,29 +4492,67 @@ it.each<{
   gives?: string;
   refuses?: true;
   summary: string;
+  /** What the user reads about it. */
+  says: string;
 }>([
-  { how: "fails", outcome: "failed", summary: "The agent failed" },
-  { how: "is stopped", outcome: "aborted", summary: "The agent was stopped" },
-  { how: "ends in a way that Cake cannot tell", summary: "The agent failed" },
-  { how: "gives up", gives: "Main is broken.", summary: "The agent stopped the batch" },
-  { how: "cannot start", refuses: true, summary: "No agent could start" },
+  {
+    how: "fails",
+    outcome: "failed",
+    summary: "The agent failed",
+    says: "Its turn ended with an error",
+  },
+  {
+    how: "is stopped",
+    outcome: "aborted",
+    summary: "The agent was stopped",
+    says: "Somebody stopped it",
+  },
+  {
+    how: "ends in a way that Cake cannot tell",
+    summary: "The agent failed",
+    says: "Cake cannot tell how its turn ended",
+  },
+  {
+    how: "gives up",
+    gives: "Main is broken.",
+    summary: "The agent stopped the batch",
+    says: "It gave up, for this reason:\nMain is broken.",
+  },
+  {
+    how: "cannot start",
+    refuses: true,
+    summary: "No agent could start",
+    says: "Cake could not start one",
+  },
   {
     how: "fails after its decision",
     outcome: "failed",
     later: "turn",
     summary: "The agent failed",
+    says: "Its turn ended with an error",
   },
   {
     how: "is stopped after its decision",
     outcome: "aborted",
     later: "turn",
     summary: "The agent was stopped",
+    says: "Somebody stopped it",
   },
-  { how: "is closed after its decision", later: "closed", summary: "The agent is gone" },
-  { how: "decided and the user stops the batch", later: "user", summary: "Stopped" },
+  {
+    how: "is closed after its decision",
+    later: "closed",
+    summary: "The agent is gone",
+    says: "It cannot go on: it is resolved",
+  },
+  {
+    how: "decided and the user stops the batch",
+    later: "user",
+    summary: "Stopped",
+    says: "Its check had failed before, and an agent had taken over",
+  },
 ])(
   "merges nothing when the agent $how",
-  async ({ outcome, later, gives, refuses, summary }) => {
+  async ({ outcome, later, gives, refuses, summary, says }) => {
     const project = setupSteps();
     if (refuses) project.agent.refuses = refuses;
     writeFileSync(project.at("hold-build"), "");
@@ -4450,13 +4594,16 @@ it.each<{
         const queue = yield* cake.until((item) => item?.stopped !== undefined);
         expect(queue).toMatchObject({
           stopped: later === "user" ? "user" : "problem",
-          problem: { summary },
+          problem: { summary, merged: [] },
         });
-        if (gives) expect(queue?.problem?.detail).toContain(gives);
+        // Why there is no decision, and what had failed.
+        expect(queue?.problem?.detail).toContain(says);
+        expect(queue?.problem?.detail).toContain("a.test.ts > adds");
         if (later === "user") expect(project.agent.stopped).toEqual(["agent"]);
         else {
-          expect(queue?.problem?.detail).toContain("Nothing was merged.");
-          expect(yield* cake.notices).toHaveLength(1);
+          const [notice, ...others] = yield* cake.notices;
+          expect(others).toEqual([]);
+          expect(notice?.autoMergeOutcome?.message).toContain(says);
         }
         expect(yield* cake.request("alpha")).toMatchObject({ state: "ready" });
         if (refuses) {
@@ -4525,7 +4672,8 @@ it.each(["merges", "fails", "is stopped by the user", "is cut off by a restart"]
         const [notice] = yield* cake.notices;
         expect(notice?.autoMergeOutcome).toMatchObject({
           agentSessionId: "agent",
-          message: expect.stringContaining("Cake gave this batch to session agent."),
+          message: expect.not.stringContaining("session agent"),
+          instructions: expect.stringContaining("Cake gave this batch to session agent."),
         });
       }),
     );

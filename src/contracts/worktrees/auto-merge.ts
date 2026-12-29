@@ -33,7 +33,12 @@ export const AutoMergeOutcome = Schema.Struct({
   landedCommit: Schema.optionalKey(Schema.String),
   merged: Schema.Boolean,
   resolutionSucceeded: Schema.Boolean,
+  /** What the user reads. */
   message: Schema.String,
+  /** What the agent that is told also needs to act. The user does not see it. */
+  instructions: Schema.optionalKey(Schema.String),
+  /** Raw output behind the message. */
+  output: Schema.optionalKey(Schema.String),
   /** The session that Cake gave the merge batch that this is about. */
   agentSessionId: Schema.optionalKey(Schema.String),
 });

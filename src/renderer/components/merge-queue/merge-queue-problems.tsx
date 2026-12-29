@@ -1,5 +1,6 @@
 import { observer, useStore } from "r-state-tree/react";
 import { failedCommand } from "../../../contracts/worktrees/merge-queue-history";
+import { mergeStopText } from "../../../contracts/worktrees/merge-stop-text";
 import { mergeManagerProblem, mergeQueueProblem } from "../../lib/merge-queue-status";
 import { RootStore } from "../../stores/RootStore";
 import { Button } from "../ui/button";
@@ -18,32 +19,39 @@ export const MergeQueueProblems = observer(function MergeQueueProblems({
   const root = useStore(RootStore);
   const store = root.mergeQueueStore;
   const queue = store.queue(projectPath);
-  const problem = mergeQueueProblem(queue);
+  const { problem } = queue;
+  // A stop that somebody wanted is explained too, but it is no problem.
+  const wanted = problem !== undefined && mergeQueueProblem(queue) === undefined;
   const managers = queue.managers?.filter((manager) => manager.problem) ?? [];
   const abandoned = store.abandoned(projectPath);
   if (!problem && !managers.length && !abandoned.length) return null;
   const check = store.check(projectPath, problem?.checkId);
-  // The rest is output, which has its own place once Cake knows the check.
-  const detail = check ? problem?.detail.split("\n\n", 1)[0] : problem?.detail;
+  const titleOf = (sessionId: string) =>
+    root.sessionMetadataStore.sessionTitle(sessionId) ?? "Session";
   const repairs = store
     .workers(projectPath)
     .filter((worker) => worker.role === "repair-target" || worker.role === "repair-batch");
   const nobodyWaits = !store.waiting(projectPath).some((session) => !session.held);
+  const text =
+    problem &&
+    mergeStopText(problem, {
+      waiting: queue.sessions.flatMap(({ sessionId, held }) => (held ? [] : [titleOf(sessionId)])),
+      restart: store.restart(projectPath),
+      repairing: repairs.map(({ sessionId }) => titleOf(sessionId)),
+    });
   return (
-    <MergeQueueSection title="Problems">
+    <MergeQueueSection
+      title={wanted && !managers.length && !abandoned.length ? "Why it stopped" : "Problems"}
+    >
       {problem && (
-        <Callout variant="error">
-          <p className="font-medium">{problem.summary}</p>
-          <p className="whitespace-pre-wrap wrap-anywhere">{detail}</p>
-          {check && <MergeCheckFailure tests={check.failedTests} command={failedCommand(check)} />}
-          {problem.cause && (
-            <p>
-              {repairs.length
-                ? `${repairs.map(({ sessionId }) => `“${root.sessionMetadataStore.sessionTitle(sessionId) ?? "A session"}”`).join(", ")} ${repairs.length === 1 ? "is" : "are"} repairing this.`
-                : "No session is assigned to repair this."}
+        <Callout variant={wanted ? "default" : "error"}>
+          {!wanted && <p className="font-medium">{problem.summary}</p>}
+          {[...problem.detail.split("\n\n"), text?.work, text?.next].filter(Boolean).map((part) => (
+            <p key={part} className="whitespace-pre-wrap wrap-anywhere">
+              {part}
             </p>
-          )}
-          {queue.activity === undefined && (
+          ))}
+          {!wanted && queue.activity === undefined && (
             <div className="pt-1">
               <Button
                 size="sm"
@@ -63,7 +71,19 @@ export const MergeQueueProblems = observer(function MergeQueueProblems({
           )}
         </Callout>
       )}
-      {check && <MergeCheckOutput check={check} />}
+      {check && (
+        <section aria-label="Failed check" className="grid min-w-0 gap-1 text-xs">
+          <MergeCheckFailure tests={check.failedTests} command={failedCommand(check)} />
+          <code className="font-mono wrap-anywhere text-muted-foreground">{check.logPath}</code>
+          <MergeCheckOutput check={check} />
+        </section>
+      )}
+      {/* The history has forgotten the check. */}
+      {!check && problem?.output && (
+        <pre className="max-h-80 overflow-auto rounded-md bg-muted/65 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere">
+          {problem.output}
+        </pre>
+      )}
       {managers.map(({ projectPath: path, problem }) => (
         <Callout key={path} variant="warning">
           {mergeManagerProblem(problem!)}

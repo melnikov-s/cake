@@ -115,8 +115,13 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
   let openTurns = 0;
   let ended: MergeQueueProblem | undefined;
 
-  const endWith = (summary: string, detail: string) => {
-    ended ??= { summary, detail, cause: "batch" };
+  const endWith = (summary: string, why: string, fix?: string) => {
+    ended ??= {
+      summary,
+      detail: `The merge check failed, and an agent had to find out how the batch goes on. ${why}`,
+      ...(fix ? { fix } : null),
+      cause: "batch",
+    };
   };
   const follow = Effect.fn("MergeBatchAgent.follow")(function* <R>(
     outcome: Effect.Effect<TurnOutcome, WorktreeLandingAgentError, R>,
@@ -127,16 +132,19 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
       Effect.match({
         onFailure: ({ message }) => {
           if (session === of)
-            endWith("The agent failed", `Cake could not reach the agent of this batch: ${message}`);
+            endWith("The agent failed", `Cake could not reach that agent: ${message}`);
         },
         onSuccess: (outcome) => {
           if (session !== of) return;
           if (outcome === "failed")
-            endWith("The agent failed", "The turn of this batch's agent ended with an error.");
+            endWith("The agent failed", "Its turn ended with an error before the batch was done.");
           else if (outcome === "aborted")
-            endWith("The agent was stopped", "Somebody stopped the agent of this batch.");
+            endWith("The agent was stopped", "Somebody stopped it before the batch was done.");
           else if (outcome === undefined)
-            endWith("The agent failed", "Cake cannot tell how the agent's turn ended.");
+            endWith(
+              "The agent failed",
+              "Cake cannot tell how its turn ended, so it does not rely on it.",
+            );
         },
       }),
       Effect.ensuring(
@@ -166,11 +174,15 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
     if (ended || !session) return ended;
     const decision = (yield* current)?.decision;
     if (decision?.kind === "stop") {
-      endWith("The agent stopped the batch", decision.reason);
+      endWith(
+        "The agent stopped the batch",
+        `It gave up, for this reason:\n${decision.reason}`,
+        "What the agent describes has to be solved, or the session that causes it left out.",
+      );
       return ended;
     }
     const gone = yield* managerProblem(session.projectPath, session.sessionId);
-    if (gone) endWith("The agent is gone", `The agent of this batch cannot go on: ${gone}.`);
+    if (gone) endWith("The agent is gone", `It cannot go on: ${gone}.`);
     return ended;
   });
 
@@ -224,10 +236,7 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
         );
       session = undefined;
       yield* history.recordAgent(batchId, undefined);
-      endWith(
-        "No agent could start",
-        `Cake could not start an agent for this batch: ${started.failure.message}`,
-      );
+      endWith("No agent could start", `Cake could not start one: ${started.failure.message}`);
       return;
     }
     const { sessionId, outcome } = started.success;
@@ -277,10 +286,7 @@ export const makeBatchAgent = Effect.fn("MergeBatchAgent.make")(function* (
           ? quiet + 1
           : 0;
       if (quiet >= QUIET_LOOKS) {
-        endWith(
-          "The agent did not decide",
-          "The agent of this batch ended its turn without saying how the batch goes on.",
-        );
+        endWith("The agent did not decide", "It ended its turn without a decision.");
         return undefined;
       }
       yield* Effect.sleep("1 second");

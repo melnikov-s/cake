@@ -74,6 +74,12 @@ export type MergeCheckResult =
       readonly message: string;
       readonly logPath: string;
       readonly failedTests?: FailedTests | undefined;
+      /** The first error in the output, if Cake recognizes one. */
+      readonly error?: string | undefined;
+      /** The last line that the command itself printed. */
+      readonly lastLine?: string | undefined;
+      /** About how long the computer slept, in milliseconds. */
+      readonly slept?: number | undefined;
       /** The index of the step that it ended in, if Cake can tell. */
       readonly failedStep?: number | undefined;
       /** What the command wrote into its failure note. */
@@ -96,7 +102,13 @@ export type PublishResult =
   | { readonly outcome: "changed" }
   /** The target has the merge, and already more on top. `recoverBatch` settles it. */
   | { readonly outcome: "unconfirmed" }
-  | { readonly outcome: "blocked"; readonly summary: string; readonly detail: string };
+  | {
+      readonly outcome: "blocked";
+      readonly summary: string;
+      readonly detail: string;
+      /** What the user can do about it, if Cake knows. */
+      readonly fix?: string;
+    };
 
 /** What lets a batch reach the target. Both are asked for right before Git moves it. */
 export interface MergeAuthorization {

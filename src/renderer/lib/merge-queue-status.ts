@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { MergeBatchStart, MergeQueue } from "../../contracts/worktrees/auto-merge";
 import type { MergeBatchRecord } from "../../contracts/worktrees/merge-queue-history";
+import { managerGoneProblem, mergeStopText } from "../../contracts/worktrees/merge-stop-text";
 import { batchStartLabel, missingSessionsLabel } from "../../utils/next-merge-batch";
 import type { Project } from "../models/Project";
 import { landingHoldLabel } from "./session-wait";
@@ -32,8 +33,10 @@ export const countOf = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`;
 
 /** Why a project's work stays in the queue once its merge manager is gone. */
-export const mergeManagerProblem = (problem: string) =>
-  `The merge manager cannot decide any more: ${problem}. Nothing merges by itself. Choose another one in Project settings, or start the batch yourself.`;
+export const mergeManagerProblem = (reason: string) => {
+  const problem = managerGoneProblem(reason);
+  return `${problem.detail} ${mergeStopText(problem, { waiting: [], restart: "manager" }).next}`;
+};
 
 /** What stopped the queue. A stop that somebody wanted is no problem. */
 export const mergeQueueProblem = (queue: MergeQueue) =>

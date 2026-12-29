@@ -28,6 +28,8 @@ export class WorktreeCommandError extends Schema.TaggedError<WorktreeCommandErro
      * it ran.
      */
     reason: Schema.Literals(["exit", "crash", "timeout", "sleep", "start"]),
+    /** About how long the computer slept, in milliseconds. With reason `sleep` only. */
+    slept: Schema.optionalKey(Schema.Number),
     logPath: Schema.String,
     message: Schema.String,
   },

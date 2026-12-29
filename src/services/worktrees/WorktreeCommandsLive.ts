@@ -1,3 +1,4 @@
+import { constants } from "node:os";
 import { Clock, DateTime, Duration, Effect, FileSystem, Layer, Option, Path } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { readLogTail, withoutSqliteWarning } from "./log-tail";
@@ -12,6 +13,8 @@ const TAIL_BYTES = 64 * 1_024;
 const MESSAGE_TAIL_CHARACTERS = 2_000;
 /** A shell reports a program that signal N ended as 128 + N. */
 const endedBySignal = (exitCode: number) => exitCode > 128 && exitCode <= 128 + 64;
+const signalName = (exitCode: number) =>
+  Object.entries(constants.signals).find(([, number]) => number === exitCode - 128)?.[0];
 
 const AWAKE_STEP_MS = 5_000;
 /**
@@ -21,11 +24,13 @@ const AWAKE_STEP_MS = 5_000;
  */
 const watchAwake = Effect.fn("WorktreeCommands.watchAwake")(function* () {
   const clock = yield* Clock.clockWith(Effect.succeed);
-  let slept = false;
+  let slept = 0;
   let looked = clock.monotonicTimeNanosUnsafe();
   const look = () => {
     const now = clock.monotonicTimeNanosUnsafe();
-    if (now - looked >= BigInt(AWAKE_STEP_MS * 2) * 1_000_000n) slept = true;
+    const passed = Number((now - looked) / 1_000_000n);
+    // The step under way was awake for up to its own length.
+    if (passed >= AWAKE_STEP_MS * 2) slept += passed - AWAKE_STEP_MS;
     looked = now;
   };
   return {
@@ -36,7 +41,7 @@ const watchAwake = Effect.fn("WorktreeCommands.watchAwake")(function* () {
         look();
       }
     }),
-    /** Whether the computer slept while `sleep` ran. The last step can be unfinished. */
+    /** About how long the computer slept while `sleep` ran. The last step can be unfinished. */
     slept: () => {
       look();
       return slept;
@@ -65,7 +70,7 @@ export const makeWorktreeCommandsLive = (
 
       const run = Effect.fn("WorktreeCommands.run")(function* (request: WorktreeCommandRequest) {
         const logPath = path.join(logDirectory, logFileName(request.logName));
-        const fail = (reason: WorktreeCommandError["reason"], summary: string) =>
+        const fail = (reason: WorktreeCommandError["reason"], summary: string, slept?: number) =>
           Effect.gen(function* () {
             const output = yield* readLogTail(fileSystem, logPath, TAIL_BYTES).pipe(
               Effect.map(({ text }) =>
@@ -76,6 +81,7 @@ export const makeWorktreeCommandsLive = (
             return yield* new WorktreeCommandError({
               label: request.label,
               reason,
+              ...(slept === undefined ? null : { slept }),
               logPath,
               message: [
                 `The worktree ${request.label} command ${summary}.`,
@@ -108,11 +114,12 @@ export const makeWorktreeCommandsLive = (
         const awake = yield* watchAwake();
         /** A sleep makes tests and connections time out, so it can be the cause of any failure. */
         const failed = (reason: WorktreeCommandError["reason"], summary: string) =>
-          Effect.suspend(() =>
-            request.timeout !== undefined && awake.slept()
-              ? fail("sleep", `${summary}, and the computer slept while it ran`)
-              : fail(reason, summary),
-          );
+          Effect.suspend(() => {
+            const slept = request.timeout === undefined ? 0 : awake.slept();
+            return slept
+              ? fail("sleep", `${summary}, and the computer slept while it ran`, slept)
+              : fail(reason, summary);
+          });
         const exit = yield* Effect.scoped(
           Effect.gen(function* () {
             const handle = yield* spawner.spawn(
@@ -129,7 +136,14 @@ export const makeWorktreeCommandsLive = (
             );
             // The script started, so without an exit code a signal ended the shell itself.
             const exitCode = handle.exitCode.pipe(
-              Effect.catch((cause) => failed("crash", `crashed: ${messageOf(cause)}`)),
+              Effect.catch((error) => {
+                const { cause } = error.reason;
+                const signal = /signal: '(SIG\w+)'/.exec(messageOf(cause))?.[1];
+                return failed(
+                  "crash",
+                  signal ? `was ended by ${signal}` : `crashed: ${messageOf(error)}`,
+                );
+              }),
             );
             // Closing this scope on timeout terminates the script's whole process group.
             return request.timeout === undefined
@@ -152,7 +166,10 @@ export const makeWorktreeCommandsLive = (
         }
         yield* note(`# ${request.label} exited with ${exit.value}`);
         if (endedBySignal(exit.value))
-          return yield* failed("crash", `crashed with exit code ${exit.value}`);
+          return yield* failed(
+            "crash",
+            `crashed with exit code ${[exit.value, signalName(exit.value)].filter(Boolean).join(", ")}`,
+          );
         if (exit.value !== 0) return yield* failed("exit", `failed with exit code ${exit.value}`);
         return logPath;
       });
