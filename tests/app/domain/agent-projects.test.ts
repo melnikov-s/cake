@@ -6,6 +6,8 @@ import type { ProjectCatalogUpdate } from "../../../src/contracts/application/ca
 import { Effect, Fiber, Layer, Queue, Stream } from "effect";
 import { afterEach, beforeEach, describe, expect } from "vitest";
 import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLocations";
+import { WorktreeLandingCoordinatorLive } from "../../../src/services/worktrees/WorktreeLandingCoordinator";
+import { fakeSessionFamilyStorage } from "../../helpers/fakes/sessionFamilyStorage";
 import { SubagentCoordinatorLive } from "../../../src/services/subagents/SubagentCoordinator";
 import { makeSubagentStorageTestLayer } from "../helpers/subagentStorageFixture";
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
@@ -64,6 +66,8 @@ function testLayer(records: () => ReadonlyArray<WorktreeRecord> = () => []) {
     SessionCatalogChanges.layer,
     fakeCakeSessionRuntimes(),
     fakeRendererRequestCoordinator(),
+    fakeSessionFamilyStorage(),
+    WorktreeLandingCoordinatorLive,
     SubagentCoordinatorLive.pipe(Layer.provide(makeSubagentStorageTestLayer())),
     makeProjectAccessLive({
       projectSessionDirectory: "/sessions",
@@ -85,7 +89,9 @@ describe("agent Project registration", () => {
       const received = yield* Queue.unbounded<ProjectCatalogUpdate>();
       const updates = yield* catalog.pipe(
         Stream.filter(
-          (update) => update._tag !== "Event" || update.event._tag !== "ActivityChanged",
+          (update) =>
+            update._tag !== "Event" ||
+            (update.event._tag !== "ActivityChanged" && update.event._tag !== "LandingsChanged"),
         ),
         Stream.runForEach((update) => Queue.offer(received, update)),
         Effect.forkChild,

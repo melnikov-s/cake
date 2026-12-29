@@ -47,6 +47,10 @@ export function applyProjectCatalogUpdate(model: ProjectCatalog, update: Project
     });
     return;
   }
+  if (event._tag === "LandingsChanged") {
+    model.landings = event.landings;
+    return;
+  }
   batch(() => {
     if (event._tag === "Upserted") {
       const existing = model.find(event.project.path);

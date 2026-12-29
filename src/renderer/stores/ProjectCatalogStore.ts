@@ -1,4 +1,5 @@
 import { Store, computed, observable, snapshot } from "r-state-tree";
+import type { LinkedWork } from "../../contracts/projects/todo-recommendations";
 import type { ProjectCatalog } from "../models/ProjectCatalog";
 import type { SessionCatalogStore } from "./SessionCatalogStore";
 
@@ -17,11 +18,14 @@ export class ProjectCatalogStore extends Store<{
     return this.props.model.find(path);
   }
 
-  /** The sessions and subagents at work, as to-dos name them. */
+  /** What the sessions and subagents that to-dos name do now. */
   @computed
-  get workingIds(): ReadonlySet<string> {
-    const { workingSessionIds, workingSubagentIds } = this.props.model;
-    return new Set([...workingSessionIds, ...workingSubagentIds]);
+  get linkedWork(): LinkedWork {
+    const { workingSessionIds, workingSubagentIds, landings } = this.props.model;
+    return {
+      working: new Set([...workingSessionIds, ...workingSubagentIds]),
+      landings: new Map(landings.map((landing) => [landing.sessionId, landing])),
+    };
   }
 
   get openedTodoIds(): readonly string[] {

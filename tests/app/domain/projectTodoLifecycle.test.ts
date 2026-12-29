@@ -1,5 +1,6 @@
 import { it } from "@effect/vitest";
 import { seedHistoricalTodo } from "../helpers/projectTodoHarness";
+import { WorktreeLandingCoordinatorLive } from "../../../src/services/worktrees/WorktreeLandingCoordinator";
 import { SubagentCoordinatorLive } from "../../../src/services/subagents/SubagentCoordinator";
 import { makeSubagentStorageTestLayer } from "../helpers/subagentStorageFixture";
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
@@ -51,6 +52,7 @@ function fixture() {
   const identities = [a, b];
   const metadata = Layer.mergeAll(
     SessionCatalogChanges.layer,
+    WorktreeLandingCoordinatorLive,
     SubagentCoordinatorLive.pipe(Layer.provide(makeSubagentStorageTestLayer())),
     fakeSessionArchiveStorage({
       resolutionSnapshot: () =>

@@ -1,3 +1,4 @@
+import * as sessionLandings from "../worktrees/sessionLandings";
 import { observeRunningWork } from "./projectActivity";
 import { stat } from "node:fs/promises";
 import { basename, isAbsolute, resolve } from "node:path";
@@ -602,7 +603,14 @@ export const observeCatalog = Effect.fn("Projects.observeCatalog")(function* () 
       }),
     ),
   );
-  return Stream.merge(registration, activity);
+  const landings = (yield* sessionLandings.observe()).pipe(
+    Stream.map((landings): ProjectCatalogUpdate => ({
+      _tag: "Event",
+      revision: 0,
+      event: { _tag: "LandingsChanged", landings },
+    })),
+  );
+  return registration.pipe(Stream.merge(activity), Stream.merge(landings));
 });
 
 const sameProjects = (left: ReadonlyArray<ProjectRecord>, right: ReadonlyArray<ProjectRecord>) =>

@@ -7,10 +7,16 @@ import {
   putFirst,
   recommendTodos,
   skipTodo,
+  type LinkedWork,
   type TodoRecommendations,
 } from "../../../src/contracts/projects/todo-recommendations";
+import type { SessionLanding } from "../../../src/contracts/worktrees/session-landing";
 
-const idle = new Set<string>();
+const idle: LinkedWork = { working: new Set(), landings: new Map() };
+const landing = (...landings: SessionLanding[]): LinkedWork => ({
+  ...idle,
+  landings: new Map(landings.map((item) => [item.sessionId, item])),
+});
 const todo = (id: string, fields: Partial<ProjectTodo> = {}): ProjectTodo => ({
   id,
   title: id,
@@ -27,11 +33,8 @@ const ranking = (...ids: string[]): TodoRecommendations => ({
   ...emptyTodoRecommendations(),
   ranked: ids.map((id) => ({ id, reason: `Why ${id}.`, nextStep: `Do ${id}.`, revision: 0 })),
 });
-const order = (
-  items: readonly ProjectTodo[],
-  saved = emptyTodoRecommendations(),
-  working: ReadonlySet<string> = idle,
-) => recommendTodos(items, saved, working).map(({ id }) => id);
+const order = (items: readonly ProjectTodo[], saved = emptyTodoRecommendations(), work = idle) =>
+  recommendTodos(items, saved, work).map(({ id }) => id);
 
 describe("without a ranking", () => {
   it("starts with ended work that needs a check, then goes from the oldest to the newest", () => {
@@ -77,9 +80,49 @@ describe("without a ranking", () => {
         ],
       }),
     ];
-    const working = new Set(["busy", "worker"]);
-    expect(order(items, emptyTodoRecommendations(), working)).toEqual([]);
+    const work = { ...idle, working: new Set(["busy", "worker"]) };
+    expect(order(items, emptyTodoRecommendations(), work)).toEqual([]);
     expect(order(items)).toEqual(["session at work", "subagent at work"]);
+  });
+});
+
+describe("while finished work of a to-do lands", () => {
+  const items = [
+    todo("old", { createdAt: "2026-11-02T12:00:00.000Z" }),
+    todo("landing", {
+      createdAt: "2026-12-02T12:00:00.000Z",
+      associations: [linked("ended"), linked("s")],
+      completionReviews: { ended: review, s: review },
+    }),
+  ];
+  const underway = landing({ sessionId: "s", state: "underway" });
+
+  it("leaves the to-do out, unless the chat's agent ranked it as it is now", () => {
+    expect(order(items, emptyTodoRecommendations(), underway)).toEqual(["old"]);
+    expect(recommendTodos(items, ranking("landing"), underway)[0]).toMatchObject({
+      id: "landing",
+      from: "you",
+      reason: "Why landing.",
+    });
+    const changed = items.map((item) => ({ ...item, revision: 1 }));
+    expect(order(changed, ranking("landing"), underway)).toEqual(["old"]);
+    // Two skips would ask whether to close it.
+    const skipped = skipTodo(skipTodo(emptyTodoRecommendations(), "landing"), "landing");
+    expect(order(items, skipped, underway)).toEqual(["old"]);
+  });
+
+  it.each([
+    ["waits-for-start", undefined, "only you start batches"],
+    ["stopped", undefined, "its merge batch was stopped"],
+    ["stopped", "main fails its check", "the merge queue stopped: main fails its check."],
+    ["unmerged", undefined, "Cake does not merge it by itself"],
+    ["failed", undefined, "could not be merged"],
+    ["unresolved", undefined, "its session is still open"],
+  ] as const)("puts it first with the reason when it is %s (%s)", (state, problem, reason) => {
+    const work = landing({ sessionId: "s", state, ...(problem ? { problem } : null) });
+    const [first] = recommendTodos(items, emptyTodoRecommendations(), work);
+    expect(first).toMatchObject({ id: "landing", from: "rule" });
+    expect(first?.reason).toContain(reason);
   });
 });
 

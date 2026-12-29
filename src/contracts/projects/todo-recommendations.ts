@@ -1,4 +1,5 @@
 import { Schema, Struct } from "effect";
+import type { SessionLanding } from "../worktrees/session-landing";
 import {
   attentionTodos,
   ProjectTodo,
@@ -110,8 +111,16 @@ export const emptyTodoRecommendations = (): TodoRecommendations => ({
 /** After this many skips the user is asked whether to close the to-do. */
 export const SKIPS_BEFORE_ASKING = 2;
 
-/** A to-do the user could act on now. `working` has the IDs of sessions and subagents at work. */
-const canRecommend = (item: ProjectTodo, working: ReadonlySet<string>) =>
+/** What the sessions and subagents that to-dos link do now. */
+export interface LinkedWork {
+  /** The IDs of those at work. */
+  readonly working: ReadonlySet<string>;
+  /** Of sessions with finished work that is not merged, by session ID. */
+  readonly landings: ReadonlyMap<string, SessionLanding>;
+}
+
+/** A to-do the user could act on now. */
+const canRecommend = (item: ProjectTodo, { working }: LinkedWork) =>
   projectTodoCategory(item) === "active" &&
   !item.associations.some(
     (link) =>
@@ -130,8 +139,54 @@ function awaitsReview(item: ProjectTodo) {
   );
 }
 
+const landingsOf = (item: ProjectTodo, { landings }: LinkedWork) =>
+  projectTodoSessionIds(item).flatMap((id) => landings.get(id) ?? []);
+
+/** Finished work that does not land by itself, so it is the user's turn. */
+const stuckLanding = (item: ProjectTodo, work: LinkedWork) =>
+  landingsOf(item, work).find(({ state }) => state !== "underway");
+
+function landingAdvice({ state, problem }: SessionLanding) {
+  switch (state) {
+    case "waits-for-start":
+      return {
+        reason: "Its finished work waits in the merge queue, and only you start batches.",
+        nextStep: "Start a batch in the merge queue.",
+      };
+    case "stopped":
+      return {
+        reason: problem
+          ? `Its finished work waits, because the merge queue stopped: ${problem}.`
+          : "Its finished work waits, because its merge batch was stopped.",
+        nextStep: problem
+          ? "Look at the merge queue, then say how to go on."
+          : "Start a batch in the merge queue when it can go on.",
+      };
+    case "failed":
+      return {
+        reason: "Its finished work could not be merged.",
+        nextStep: "Ask what went wrong, then say how to go on.",
+      };
+    case "unresolved":
+      return {
+        reason: "Its work is merged, but its session is still open.",
+        nextStep: "Check the result, then close it or say what is missing.",
+      };
+    default:
+      return {
+        reason: "Its finished work is not merged, and Cake does not merge it by itself.",
+        nextStep: "Merge it, or say what is missing.",
+      };
+  }
+}
+
 /** States only what Cake knows. It judges nothing. */
-function byRule(item: ProjectTodo): TodoRecommendation {
+function byRule(item: ProjectTodo, work: LinkedWork): TodoRecommendation {
+  const landing = stuckLanding(item, work);
+  if (landing) {
+    const { reason, nextStep } = landingAdvice(landing);
+    return { id: item.id, reason: reason.slice(0, 240).trim(), nextStep };
+  }
   if (awaitsReview(item))
     return {
       id: item.id,
@@ -151,11 +206,15 @@ function byRule(item: ProjectTodo): TodoRecommendation {
   };
 }
 
-/** Work that ended and waits for a check, then the oldest. Items without a date are older than any
+/** Work that ended and waits for the user, then the oldest. Items without a date are older than any
  * with one, and the list keeps the order in which they were added. */
-const orderByRule = (items: readonly ProjectTodo[]) =>
+const orderByRule = (items: readonly ProjectTodo[], work: LinkedWork) =>
   items
-    .map((item) => ({ item, review: awaitsReview(item) ? 0 : 1, created: item.createdAt ?? "" }))
+    .map((item) => ({
+      item,
+      review: stuckLanding(item, work) || awaitsReview(item) ? 0 : 1,
+      created: item.createdAt ?? "",
+    }))
     .toSorted(
       (left, right) =>
         left.review - right.review ||
@@ -172,20 +231,29 @@ export interface RecommendedTodo extends TodoRecommendation {
 
 /**
  * Every to-do the user could act on, the one to show first: one they skipped too often, then the
- * ranked ones, then those that only the rule knows, then those put off.
+ * ranked ones, then those that only the rule knows, then those put off. While Cake lands finished
+ * work of a to-do, only the reason of the chat's agent can recommend it.
  */
 export function recommendTodos(
   items: readonly ProjectTodo[],
   saved: TodoRecommendations,
-  working: ReadonlySet<string>,
+  work: LinkedWork,
 ): readonly RecommendedTodo[] {
   const ranked = new Map(saved.ranked.map((entry, index) => [entry.id, { entry, index }]));
   const later = new Map(saved.later.map((id, index) => [id, index]));
-  return orderByRule(items.filter((item) => canRecommend(item, working)))
+  const judged = (item: ProjectTodo) => ranked.get(item.id)?.entry.revision === item.revision;
+  return orderByRule(
+    items.filter(
+      (item) =>
+        canRecommend(item, work) &&
+        (judged(item) || !landingsOf(item, work).some(({ state }) => state === "underway")),
+    ),
+    work,
+  )
     .map((item) => {
       const entry = ranked.get(item.id)?.entry;
-      const current = entry?.revision === item.revision;
-      const { reason, nextStep } = entry && current ? entry : byRule(item);
+      const current = judged(item);
+      const { reason, nextStep } = entry && current ? entry : byRule(item, work);
       const from: RecommendedTodo["from"] = !entry ? "rule" : current ? "you" : "outdated";
       return { id: item.id, reason, nextStep, item, skips: saved.skips[item.id] ?? 0, from };
     })
@@ -207,12 +275,12 @@ export function recommendTodos(
 export const recommendedNext = (
   items: readonly ProjectTodo[],
   saved: TodoRecommendations,
-  working: ReadonlySet<string>,
+  work: LinkedWork,
   opened: ReadonlySet<string>,
 ): RecommendedTodo | undefined =>
   attentionTodos(items).length
     ? undefined
-    : recommendTodos(items, saved, working).find(({ id }) => !opened.has(id));
+    : recommendTodos(items, saved, work).find(({ id }) => !opened.has(id));
 
 /** Moves a to-do behind all others. */
 export const putOff = (saved: TodoRecommendations, id: string): TodoRecommendations => ({

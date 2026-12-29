@@ -277,7 +277,8 @@ describe("delegated sessions without a next step", () => {
               id: "declaration",
               sessionId: worker,
               projectPath: project,
-              workspacePath: "/tree",
+              // Where the worker was started. Cake lands nothing from elsewhere.
+              workspacePath: project,
               epoch: "epoch",
               commit: "a".repeat(40),
               runId: state.autoMergeRunId ?? "",

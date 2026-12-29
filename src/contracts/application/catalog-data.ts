@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import { ProjectRecord } from "./application-data";
 import { ProjectSessionSummary } from "../project-sessions/project-session-data";
 import { CakeChatSummary } from "../cake-chats/cake-chat-data";
+import { SessionLanding } from "../worktrees/session-landing";
 import { DiscussionThread } from "../discussion-sessions/discussion-session-data";
 
 const ProjectCatalogEvent = Schema.TaggedUnion({
@@ -17,6 +18,8 @@ const ProjectCatalogEvent = Schema.TaggedUnion({
     /** To-dos opened in a chat whose message waits in its queue or is being answered. */
     openedTodoIds: Schema.Array(Schema.String),
   },
+  /** Of the sessions that open to-dos link. */
+  LandingsChanged: { landings: Schema.Array(SessionLanding) },
 });
 
 export const ProjectCatalogUpdate = Schema.TaggedUnion({

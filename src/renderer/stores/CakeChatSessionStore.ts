@@ -365,12 +365,12 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
   @computed
   get composerRecommendation(): (RecommendedTodo & { readonly asksToClose: boolean }) | undefined {
     const project = this.isProjectChat ? this.props.project?.() : undefined;
-    if (!project) return undefined;
-    const working = ProjectCatalogContext.consume(this)?.workingIds ?? new Set<string>();
+    const catalog = ProjectCatalogContext.consume(this);
+    if (!project || !catalog) return undefined;
     const next = recommendedNext(
       project.todos.items,
       project.todoRecommendations,
-      working,
+      catalog.linkedWork,
       new Set([...this.openedTodoIds, ...(this.openedTodoId ? [this.openedTodoId] : [])]),
     );
     return next && { ...next, asksToClose: next.skips >= SKIPS_BEFORE_ASKING };

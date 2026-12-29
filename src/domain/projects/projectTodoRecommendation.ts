@@ -12,6 +12,7 @@ import {
   recommendedNext,
   recommendTodos,
   skipTodo,
+  type LinkedWork,
   type RecommendedTodo,
   type TodoRecommendationOrder,
   type TodoRecommendations,
@@ -24,6 +25,7 @@ import { toJsonValue } from "../../utils/to-json-value";
 import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { withDeliveryDeadline, withSendDeadline } from "../conversations/deliveryDeadlines";
 import { lookup } from "../project-sessions/projectSessionMetadata";
+import { sessionLandings } from "../worktrees/sessionLandings";
 import { todoActivity } from "./projectActivity";
 
 const fail = (operation: string) => (message: string) => new ProjectError({ operation, message });
@@ -67,19 +69,22 @@ const reorder = Effect.fn("TodoRecommendation.reorder")(function* <
 
 const inputs = Effect.fnUntraced(function* (scope: string) {
   const { working, opened } = yield* todoActivity();
+  const landings = new Map(
+    (yield* sessionLandings()).map((landing) => [landing.sessionId, landing] as const),
+  );
   const project = projectAt((yield* ApplicationState).snapshot(), scope);
   return [
     project?.todos?.items ?? [],
     project?.todoRecommendations ?? emptyTodoRecommendations(),
-    working,
+    { working, landings } satisfies LinkedWork,
     opened,
   ] as const;
 });
 
 /** Every to-do the user could act on, in order, also while Needs attention hides them. */
 export const recommended = Effect.fn("TodoRecommendation.recommended")(function* (scope: string) {
-  const [items, saved, working] = yield* inputs(scope);
-  return recommendTodos(items, saved, working);
+  const [items, saved, work] = yield* inputs(scope);
+  return recommendTodos(items, saved, work);
 });
 
 /** What the composer of this project's chat recommends now. */
@@ -137,8 +142,8 @@ export const recommend = Effect.fn("TodoRecommendation.recommend")(function* (
           );
     });
   const now = yield* inputs(scope);
-  const [todos, saved, working] = now;
-  const all = recommendTodos(todos, saved, working);
+  const [todos, saved, work] = now;
+  const all = recommendTodos(todos, saved, work);
   return {
     shown: recommendedNext(...now)?.id ?? null,
     order: yield* Effect.forEach(
@@ -222,11 +227,11 @@ const discussionText = ({ item, reason, nextStep }: RecommendedTodo) =>
 /** Opens a discussion, not a to-do view or an attention/report admission. */
 export const discuss = Effect.fn("TodoRecommendation.discuss")(
   function* (scope: string, id: string) {
-    const current = Effect.map(inputs(scope), ([items, saved, working, opened]) =>
+    const current = Effect.map(inputs(scope), ([items, saved, work, opened]) =>
       // Another window may have opened it just now.
       opened.has(id)
         ? undefined
-        : recommendTodos(items, saved, working).find((todo) => todo.id === id),
+        : recommendTodos(items, saved, work).find((todo) => todo.id === id),
     );
     if (!(yield* current)) return null;
     const sessionId = projectChatSessionId(scope);

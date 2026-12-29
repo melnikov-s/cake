@@ -51,6 +51,7 @@ import { resolutionNamespace } from "../project-sessions/projectSessionResolutio
 import { runningWorkChanges, workerActive, workingSessions } from "../projects/projectActivity";
 import * as todos from "../projects/projectTodos";
 import { watchedSessions } from "../triggers/sessionFacts";
+import { landingPending } from "../worktrees/sessionLandings";
 
 /**
  * The backstop for delegated work that nobody acts on: a report that got lost, a crash, or an
@@ -160,36 +161,6 @@ const gather = Effect.fn("DelegatedStalls.gather")(function* () {
   } satisfies Facts;
 });
 
-/** Cake lands it without another turn, or is at it. */
-function landingPending(
-  { sessionId, projectPath }: Delegation,
-  { document, landing }: Pick<Facts, "document" | "landing">,
-) {
-  for (const operation of landing.operations.values())
-    if (
-      operation.sessionId === sessionId &&
-      !["landed", "complete", "failed"].includes(operation.phase) &&
-      // Nobody finishes a stalled landing that Cake did not start.
-      (operation.phase !== "stalled" || operation.automatic)
-    )
-      return true;
-  // Nothing ends the hold by itself, so the readiness beneath it is no next step.
-  if (landingHoldReason(document, sessionId) !== undefined) return false;
-  // Its merge queue stopped, and nothing starts it again.
-  if (landing.stoppedWork?.has(sessionId)) return false;
-  const request = document.autoMergeRequests?.findLast((item) => item.sessionId === sessionId);
-  if (!request?.readyToMerge) return false;
-  if (request.state === "landing") return true;
-  if (request.state !== "ready") return false;
-  const preference = landing.autoMergeProjects?.find((item) => item.projectPath === projectPath);
-  return (
-    request.queuedAt !== undefined ||
-    (preference?.enabled === true &&
-      preference.epoch === request.epoch &&
-      landing.autoMergeRunId === request.runId)
-  );
-}
-
 /**
  * The stop of the merge queue that keeps this session's work. The queue itself tells Project Chat,
  * once for all sessions in it, so that notice counts as the wake of each.
@@ -272,7 +243,7 @@ function nextStep(delegation: Delegation, facts: Facts): string | undefined {
     )
   )
     return "board delivery";
-  if (landingPending(delegation, facts)) return "landing";
+  if (landingPending(sessionId, facts)) return "landing";
   if (holdContinues(delegation, facts)) return "held";
   const reference = shortId(sessionId);
   if (

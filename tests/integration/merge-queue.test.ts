@@ -21,6 +21,7 @@ import {
   defaultProjectSettings,
   type ProjectSettings,
 } from "../../src/contracts/application/application-data";
+import { emptyProjectTodos } from "../../src/contracts/projects/project-todos";
 import type {
   AutoMergeRequest,
   MergeBatchStart,
@@ -38,6 +39,7 @@ import { createCakeMergeQueueOperations } from "../../src/domain/worktrees/cake-
 import * as mergeManager from "../../src/domain/worktrees/mergeManager";
 import * as decisions from "../../src/domain/worktrees/mergeQueueDecisions";
 import * as mergeQueue from "../../src/domain/worktrees/mergeQueue";
+import { sessionLandings } from "../../src/domain/worktrees/sessionLandings";
 import * as worktreeLandings from "../../src/domain/worktrees/worktreeLandings";
 import * as worktreeMerges from "../../src/domain/worktrees/worktreeMerges";
 import { setProjectSettings } from "../../src/domain/projects/projects";
@@ -291,6 +293,27 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
             storage.removeDigest(coordinatorDigest.map(({ id }) => id)),
           ),
         ),
+      /** How finished work stands, as the to-do that links its session tells. */
+      landing: Effect.fn("landing")(function* (sessionId: string) {
+        const todo = {
+          id: "00000000-0000-4000-8000-000000000001",
+          title: "Task",
+          description: "",
+          status: "",
+          state: "open" as const,
+          revision: 0,
+          associations: [{ kind: "session" as const, sessionId, title: "Work" }],
+        };
+        application = {
+          ...application,
+          projects: application.projects.map((item) => ({
+            ...item,
+            todos: { ...emptyProjectTodos(), items: [todo] },
+          })),
+        };
+        const [landing] = yield* sessionLandings();
+        return landing?.state;
+      }),
       stuck: state.pipe(Effect.map(({ stoppedWork }) => [...(stoppedWork?.keys() ?? [])])),
       /** What the user does in Project settings. */
       choose: (sessionId: string | null) => mergeManager.assign(projects[0] ?? root, sessionId),
@@ -3807,4 +3830,50 @@ it("blames a session for an early step only, when main itself fails a later one"
   );
   expect(project.prompts.map(({ sessionId }) => sessionId)).toEqual(["b"]);
   expect(project.subjects()).toEqual(["Break the tests of main", "Base"]);
+}, 60_000);
+
+it("tells finished work that Cake lands or somebody holds from work that waits for the user", async () => {
+  const project = setup();
+  const chat = projectChatSessionId(project.root);
+  writeFileSync(project.at("hold"), "");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const passed = Effect.andThen(cake.pass, cake.landing("alpha"));
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" }, { minutesAgo: 0 });
+      expect(yield* passed, "its timer runs").toBe("underway");
+
+      yield* setEnabled(project.root, false);
+      expect(yield* passed).toBe("waits-for-start");
+      yield* cake.user.hold(["alpha"], true);
+      expect(yield* passed, "held in the queue").toBe("underway");
+      yield* cake.user.hold(["alpha"], false);
+      yield* cake.storage.holdLanding("alpha", chat, "Waiting for the full check of main");
+      expect(yield* passed, "held by Project Chat").toBe("underway");
+      yield* cake.storage.releaseLanding("alpha", chat);
+      expect(yield* passed).toBe("waits-for-start");
+
+      yield* cake.user.start(yield* cake.reviewed("alpha"));
+      expect(yield* passed, "chosen for the next batch").toBe("underway");
+      yield* cake.until(() => project.checks().length === 1);
+      expect(yield* passed, "in the running batch").toBe("underway");
+      yield* cake.user.stop;
+      yield* cake.until((queue) => queue?.activity === undefined);
+      expect(yield* passed).toBe("waits-for-start");
+      yield* setEnabled(project.root, true);
+      expect(yield* passed, "no timer takes what the user stopped").toBe("stopped");
+
+      rmSync(project.at("hold"));
+      yield* cake.startNow;
+      yield* cake.until(settled);
+      expect(yield* cake.landing("alpha")).toBeUndefined();
+
+      yield* cake.join("beta", { "beta.txt": "BROKEN\n" });
+      yield* cake.until(() =>
+        Effect.map(cake.request("beta"), (request) => request?.state === "failed"),
+      );
+      expect(project.prompts).toMatchObject([{ sessionId: "beta" }]);
+      expect(yield* cake.landing("beta")).toBe("failed");
+      expect(yield* cake.landing("never declared"), "nothing to land").toBeUndefined();
+    }),
+  );
 }, 60_000);

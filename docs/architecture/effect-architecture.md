@@ -994,6 +994,12 @@ Both decisions hold the lock of the Auto-merge switch, from that last look until
 saved or the session is told. So once the switch says off, no merge starts and none is half-done.
 Combining and checking never hold it.
 
+[`sessionLandings`](../../src/domain/worktrees/sessionLandings.ts) has the one rule for what Cake
+still lands by itself. `delegatedStalls` asks it for a next step. Recommended next asks it, for the
+sessions that open to-dos link, whether the user has anything to do; windows get that as
+`LandingsChanged` of the project catalog. `waitsForUser` in the coordinator state has the queued work
+that only the user starts, which is a next step for the first and the user's turn for the second.
+
 Every pass derives which queued work nothing will merge until somebody acts. `stoppedWork` in the
 coordinator state holds those sessions. `delegatedStalls` does not count them as landing. It takes
 the queue's notice for their wake, so its next step is Needs attention. `reportStops` adds one digest

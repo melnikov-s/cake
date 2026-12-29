@@ -86,6 +86,8 @@ export interface WorktreeLandingCoordinatorState {
   readonly mergeQueues?: ReadonlyArray<MergeQueue>;
   /** Sessions whose queued work nothing will merge until somebody acts, with the reason. */
   readonly stoppedWork?: ReadonlyMap<string, string>;
+  /** Sessions whose queued work only the user starts: always, or because somebody stopped it. */
+  readonly waitsForUser?: ReadonlyMap<string, "waits-for-start" | "stopped">;
   readonly mergeQueueWork?: ReadonlyArray<MergeQueueWork>;
   /** Current-run repair checkpoints keyed by immutable declaration ID. No restart replay. */
   readonly autoMergeRepairProgress?: ReadonlyMap<string, string>;

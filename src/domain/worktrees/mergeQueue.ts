@@ -1348,6 +1348,7 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
   const queues: MergeQueue[] = [];
   const stops: Stop[] = [];
   const stoppedWork = new Map<string, string>();
+  const waitsForUser = new Map<string, "waits-for-start" | "stopped">();
   for (const [repository, unordered] of repositories) {
     const key = workerKey(repository);
     const batch = (yield* SubscriptionRef.get(coordinator.state)).mergeBatches?.get(repository);
@@ -1466,10 +1467,34 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
           }
         : undefined;
     };
+    /** Why no batch takes this work until the user starts one. Undefined if one has it or will. */
+    const userWait = ({ request, standing }: (typeof wanted)[number]) => {
+      const id = operationIdOf(request);
+      if (
+        standing.status !== "eligible" ||
+        batch?.startNow ||
+        batch?.selected?.requestIds.has(id) ||
+        (active ? !batch?.running || batch.running.requestIds.has(id) : working)
+      )
+        return undefined;
+      const { batchStart, managerSessionId } = standing.member.rules;
+      if (batchStart === "manual") return "waits-for-start" as const;
+      // The timer of work that joined later takes the stopped work along.
+      return batch?.stopped?.by &&
+        batch.stopped.requestIds.has(id) &&
+        managerSessionId === undefined &&
+        startsAt === undefined
+        ? ("stopped" as const)
+        : undefined;
+    };
     for (const item of wanted) {
       const stop = stopOf(item);
-      if (!stop) continue;
       const { request } = item;
+      if (!stop) {
+        const wait = userWait(item);
+        if (wait) waitsForUser.set(request.sessionId, wait);
+        continue;
+      }
       const projectPath = request.projectPath ?? request.workspacePath;
       const managed = managers.some((manager) => manager.projectPath === projectPath);
       // The timer of work that joined later takes the stopped work along.
@@ -1553,9 +1578,10 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
       state.mergeQueues ?? [],
       state.mergeQueueWork ?? [],
       [...(state.stoppedWork ?? [])],
-    ]) === JSON.stringify([queues, mergeQueueWork, [...stoppedWork]])
+      [...(state.waitsForUser ?? [])],
+    ]) === JSON.stringify([queues, mergeQueueWork, [...stoppedWork], [...waitsForUser]])
       ? Option.none()
-      : Option.some({ ...state, mergeQueues: queues, mergeQueueWork, stoppedWork }),
+      : Option.some({ ...state, mergeQueues: queues, mergeQueueWork, stoppedWork, waitsForUser }),
   );
 });
 

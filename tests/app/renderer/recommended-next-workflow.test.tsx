@@ -25,6 +25,7 @@ import type {
   CakeSessionHandle,
   CakeSessionRuntimes,
 } from "../../../src/services/integrations/CakeSessionRuntimes";
+import { WorktreeLandingCoordinatorLive } from "../../../src/services/worktrees/WorktreeLandingCoordinator";
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
 import { projectTodoLayer } from "../helpers/projectTodoHarness";
 import { linkedSessionLayer, workLayer } from "../helpers/workLayer";
@@ -67,6 +68,7 @@ async function backend(items: ProjectTodo[]) {
     Layer.mergeAll(
       linkedSessionLayer(),
       projectTodoLayer({ initialTodos: { ...emptyProjectTodos(), items } }),
+      WorktreeLandingCoordinatorLive,
       fakeManagedWorktrees({ records: () => Effect.succeed([]) }),
       workLayer({
         // SAFETY: opening a recommendation only sends one message through the handle.
