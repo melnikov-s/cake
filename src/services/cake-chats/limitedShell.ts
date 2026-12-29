@@ -31,17 +31,21 @@ const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 const script = (shell: string, seconds: number, terminalOnly: boolean) => `#!/bin/sh
 ${terminalOnly ? `[ -t 1 ] || exec ${quote(shell)} "$@"\n` : ""}trap 'stop 124' ALRM
 trap 'stop 143' TERM INT HUP
-${quote(shell)} "$@" <&0 &
+# dash gives a command in the background /dev/null as input, so the input comes from a copy.
+# Without an open input there is nothing to copy, and the command would not start.
+{ true 9<&0; } 2>/dev/null || exec </dev/null
+{ ${quote(shell)} "$@" <&9 9<&- & } 9<&0
 shell=$!
 exec 2>/dev/null
 PATH=/usr/bin:/bin
-# If this program was killed, the timer ends what is left of its group.
+# If this program was killed, the timer ends what is left of its group. dash takes \`--\` only
+# after \`-s\`.
 (
   trap 'kill $nap; exit' TERM
   sleep ${seconds} &
   nap=$!
   wait $nap
-  kill -ALRM $$ || kill -KILL -- -$$
+  kill -ALRM $$ || kill -s KILL -- -$$
 ) </dev/null >/dev/null &
 timer=$!
 
@@ -70,7 +74,7 @@ stop() {
   signal=TERM
   for attempt in 1 2 3 4 5 6 7 8; do
     # A sandbox can forbid ps. The group is then all that can be ended, this program included.
-    left=$(running) || { explain "$1"; kill -KILL -- -$$; }
+    left=$(running) || { explain "$1"; kill -s KILL -- -$$; }
     [ -n "$left" ] || break
     [ $attempt -lt 5 ] || signal=KILL
     kill -$signal $left
