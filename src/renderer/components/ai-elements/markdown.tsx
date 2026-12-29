@@ -38,6 +38,7 @@ import {
   todoLink,
   type CakeLink,
 } from "../../../contracts/conversations/cake-link";
+import { fencedCodeRanges, markdownSegments } from "../../lib/markdown-segments";
 import { openCakeLink } from "../../lib/open-cake-link";
 import {
   bareSourceReference,
@@ -72,7 +73,6 @@ import { MarkdownCodeBlock, streamingCodeMarker } from "./markdown-code-block";
 const workspacePathPrefix = "/__cake_workspace__/";
 const cakeLinkPathPrefix = "/__cake_link__/";
 const modelReferencePathPrefix = "/__cake_model_reference__/";
-const protectedMarkdown = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`|!?\[[^\]]*\]\([^)]+\))/g;
 // Cake operation names are prose, not workspace files. Explicit paths/links remain authored.
 const cakeOperationReference =
   /^(?:app|projects|sessions|session|session-labels|context|models|settings|interview|artifacts|boards|widgets|plugins|vscode|browser|subagents|notifications|worktrees|messages|attachments|todos)\.(?:abort|add|append|authoring|cancel|cdp|clear|close|compact|create|current|debug|delete|discard|enter|entry|events|follow|fork|get|help|history|info|link|list|merge|open|parallel|patch|pending|present|preview|project|prompt|proposeSquashMessage|queue|read|remove|rename|reorder|replace|reply|reports|resolve|restore|run|schedule|scheduled|script|search|select|selection|selections|send|session|set|settings|source|split|start|state|status|stop|thread|unlink|update|usage|user|wait|window)(?:[.-][a-z0-9-]+)*$/i;
@@ -211,10 +211,10 @@ function workspaceImagePathFromSrc(src: string) {
 
 /** Makes bare Cake references and workspace source references parseable and clickable. */
 function prepareMarkdownLinks(markdown: string, sourceLinks: boolean, workspaceImages: boolean) {
-  return markdown
-    .split(protectedMarkdown)
-    .map((segment, index) => {
-      if (index % 2 === 1) {
+  return markdownSegments(markdown)
+    .map(({ kind, source: segment }) => {
+      if (kind === "code") return segment;
+      if (kind === "link") {
         return segment.replace(
           /\]\(([^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\)$/,
           (match, target: string) => {
@@ -254,63 +254,47 @@ function normalizeLatexMathDelimiters(markdown: string) {
       .replace(/\\\((.*?)\\\)/g, (_match, body: string) => `$${body}$`);
   let result = "";
   let text = "";
-  let fence: { marker: "`" | "~"; length: number } | undefined;
 
   const flushText = () => {
     result += normalizeText(text);
     text = "";
   };
 
-  for (const line of markdown.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
-    if (fence) {
-      flushText();
-      result += line;
-      const closingFence = line.match(/^ {0,3}(`+|~+)[ \t]*(?:\n|$)/)?.[1];
-      if (closingFence?.[0] === fence.marker && closingFence.length >= fence.length)
-        fence = undefined;
-      continue;
-    }
+  const addProse = (prose: string) => {
+    for (const line of prose.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
+      let cursor = 0;
+      while (cursor < line.length) {
+        const opening = line.indexOf("`", cursor);
+        if (opening < 0) break;
+        let openingEnd = opening + 1;
+        while (line[openingEnd] === "`") openingEnd += 1;
+        const delimiter = line.slice(opening, openingEnd);
+        let closing = line.indexOf(delimiter, openingEnd);
+        while (
+          closing >= 0 &&
+          (line[closing - 1] === "`" || line[closing + delimiter.length] === "`")
+        )
+          closing = line.indexOf(delimiter, closing + delimiter.length);
+        if (closing < 0) break;
 
-    const openingFence = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
-    if (
-      openingFence &&
-      (openingFence[0] === "~" ||
-        !line.slice(line.indexOf(openingFence) + openingFence.length).includes("`"))
-    ) {
-      flushText();
-      result += line;
-      fence = {
-        marker: openingFence.startsWith("`") ? "`" : "~",
-        length: openingFence.length,
-      };
-      continue;
+        text += line.slice(cursor, opening);
+        flushText();
+        const closingEnd = closing + delimiter.length;
+        result += line.slice(opening, closingEnd);
+        cursor = closingEnd;
+      }
+      text += line.slice(cursor);
     }
+    flushText();
+  };
 
-    let cursor = 0;
-    while (cursor < line.length) {
-      const opening = line.indexOf("`", cursor);
-      if (opening < 0) break;
-      let openingEnd = opening + 1;
-      while (line[openingEnd] === "`") openingEnd += 1;
-      const delimiter = line.slice(opening, openingEnd);
-      let closing = line.indexOf(delimiter, openingEnd);
-      while (
-        closing >= 0 &&
-        (line[closing - 1] === "`" || line[closing + delimiter.length] === "`")
-      )
-        closing = line.indexOf(delimiter, closing + delimiter.length);
-      if (closing < 0) break;
-
-      text += line.slice(cursor, opening);
-      flushText();
-      const closingEnd = closing + delimiter.length;
-      result += line.slice(opening, closingEnd);
-      cursor = closingEnd;
-    }
-    text += line.slice(cursor);
+  let end = 0;
+  for (const range of fencedCodeRanges(markdown)) {
+    addProse(markdown.slice(end, range.start));
+    result += markdown.slice(range.start, range.end);
+    end = range.end;
   }
-
-  flushText();
+  addProse(markdown.slice(end));
   return result;
 }
 
@@ -906,12 +890,11 @@ function MarkdownRenderer({
   const references = useMemo(() => {
     const models = new Map<string, ModelReferenceSelection>();
     const source = renderModelReferences
-      ? children
-          .split(protectedMarkdown)
-          .map((chunk, index) =>
-            index % 2
-              ? chunk
-              : splitModelReferences(chunk)
+      ? markdownSegments(children)
+          .map((segment) =>
+            segment.kind !== "text"
+              ? segment.source
+              : splitModelReferences(segment.source)
                   .map((part) => {
                     if (!part.model) return part.text;
                     const href = `${modelReferencePathPrefix}${models.size}`;

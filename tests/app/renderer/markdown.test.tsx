@@ -10,6 +10,7 @@ import {
   Markdown,
   MarkdownLinkProvider,
 } from "../../../src/renderer/components/ai-elements/markdown";
+import { ShellCommand } from "../../../src/renderer/components/ai-elements/shell-command";
 import { Tool } from "../../../src/renderer/components/ai-elements/tool";
 import { godotDiagram } from "../../fixtures/godot-diagram";
 import { installDiagramMeasurement } from "./diagram-browser-fixture";
@@ -658,6 +659,82 @@ describe("Markdown rendering integration", () => {
     expect(await screen.findByText("Loading image…")).toBeDefined();
     await fixture.update("Replacement prose.");
     expect(signal?.aborted).toBe(true);
+  });
+
+  describe("output that contains code fences of its own", () => {
+    const output = [
+      "Before cake://artifact/before",
+      "```md",
+      "Inside cake://artifact/inside ![shot](images/inside.png)",
+      "```",
+      "Between cake://artifact/between ![shot](images/between.png)",
+      "~~~",
+      "Tilde cake://artifact/tilde ![shot](images/tilde.png)",
+      "```",
+      "After cake://artifact/after ![shot](images/after.png)",
+    ].join("\n");
+    const command = { id: "command", kind: "command", command: "cat notes.md" } as const;
+    const tool = { id: "tool", kind: "tool", name: "bash", input: "cat notes.md" } as const;
+    const expansion = { open: true, toggle: () => undefined };
+
+    it.each([
+      ["running tool", <Tool part={{ ...tool, output, state: "running" }} expansion={expansion} />],
+      [
+        "finished tool",
+        <Tool part={{ ...tool, output, state: "success" }} expansion={expansion} />,
+      ],
+      [
+        "finished tool with content parts",
+        <Tool
+          part={{ ...tool, outputContent: [{ type: "text", text: output }], state: "success" }}
+          expansion={expansion}
+        />,
+      ],
+      [
+        "running ! command",
+        <ShellCommand part={{ ...command, output, excludeFromContext: false, state: "running" }} />,
+      ],
+      [
+        "finished ! command",
+        <ShellCommand part={{ ...command, output, excludeFromContext: false, state: "success" }} />,
+      ],
+    ])("shows the output of a %s exactly as written", (_name, content) => {
+      const { container } = render(
+        <MarkdownLinkProvider
+          actions={{
+            openSession: () => undefined,
+            openExternalUrl: () => undefined,
+            loadWorkspaceImage: async () => ({ data: "", mimeType: "image/png" }),
+          }}
+        >
+          {content}
+        </MarkdownLinkProvider>,
+      );
+      const lines = Array.from(
+        codeBodies(container).at(-1)!.querySelectorAll("code > span"),
+        (line) => line.textContent,
+      );
+      expect(lines).toEqual(output.split("\n"));
+    });
+  });
+
+  it("changes links and math around code in a list item, but not in the code", async () => {
+    const code = String.raw`\[x\] cake://artifact/inside [file](src/inside.ts)`;
+    const source = `- cake://artifact/before\n\n    \`\`\`\`text\n    \`\`\`\n    ${code}`;
+    const shownCode = () =>
+      Array.from(
+        codeBodies(fixture.container)[0]!.querySelectorAll("code > span"),
+        (line) => line.textContent,
+      );
+    using fixture = renderMarkdown(source, {
+      props: { streaming: true, onOpenSourceLocation: () => undefined },
+      actions: { renderArtifactReference: (reference) => <button>{reference}</button> },
+    });
+    expect(shownCode()).toEqual(["```", code]);
+    await fixture.update(`${source}\n    \`\`\`\`\n\nSee src/after.ts and cake://artifact/after`);
+    expect(shownCode()).toEqual(["```", code]);
+    expect(screen.getByRole("link", { name: "src/after.ts" })).toBeDefined();
+    expect(screen.getAllByRole("button", { name: /^artifact|^cake:/ })).toHaveLength(2);
   });
 
   it("resolves local images from any path without requiring an editor action, but never rewrites other schemes", async () => {
