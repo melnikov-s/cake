@@ -299,6 +299,8 @@ test("does not mount collapsed work-log activity until it is expanded", async ()
     await detail.selectOption("Full");
     await closeOptions();
     await expect(log).toHaveAttribute("open", "");
+    // The chat was closed for Settings, so the log shows its diff first again.
+    await content.getByRole("button", { name: /View steps/ }).click();
     await expect
       .poll(async () => {
         const tools = await log.locator('[data-slot="tool"]').count();

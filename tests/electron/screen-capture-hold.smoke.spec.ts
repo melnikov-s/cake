@@ -53,9 +53,9 @@ test("holds Enter to adjust automatic capture bounds and exports only the final 
         const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
         screen.getDisplayNearestPoint = () => ({
           ...display,
-          bounds: { x: -640, y: -480, width: 640, height: 480 },
-          workArea: { x: -640, y: -448, width: 640, height: 420 },
-          size: { width: 640, height: 480 },
+          bounds: { x: -960, y: -480, width: 960, height: 480 },
+          workArea: { x: -960, y: -448, width: 960, height: 420 },
+          size: { width: 960, height: 480 },
           scaleFactor: 2,
         });
         const bitmap = Buffer.alloc(2400 * 1200 * 4, 255);
@@ -150,7 +150,7 @@ test("holds Enter to adjust automatic capture bounds and exports only the final 
     await expect(overlay.getByRole("toolbar", { name: "Screen capture tools" })).toBeVisible();
     selection = overlay.getByRole("group", { name: "Capture bounds" });
     await overlay.keyboard.down("Enter");
-    await expect(selection).toHaveCSS("width", "640px");
+    await expect(selection).toHaveCSS("width", "960px");
     await expect(selection).toHaveCSS("top", macOS ? "32px" : "0px");
     await expect(selection).toHaveCSS("height", macOS ? "448px" : "480px");
     await overlay.keyboard.down("Enter"); // Native keyboard repeat must not capture.
@@ -165,9 +165,9 @@ test("holds Enter to adjust automatic capture bounds and exports only the final 
     await overlay.keyboard.up("Enter");
     await expect(selection).toHaveCount(0);
     await overlay.getByRole("button", { name: "Freehand", exact: true }).click();
-    await overlay.mouse.move(160, 192);
+    await overlay.mouse.move(240, 192);
     await overlay.mouse.down();
-    await overlay.mouse.move(320, 288);
+    await overlay.mouse.move(480, 288);
     await overlay.mouse.up();
     const autoLabel = overlay.getByRole("textbox", { name: "Annotation comment" });
     await expect(autoLabel).toBeFocused();
@@ -191,9 +191,9 @@ test("holds Enter to adjust automatic capture bounds and exports only the final 
     );
     await overlay.keyboard.down("Enter");
     // Union [600,480]..[1200,720], padded 300 screenshot pixels on each side.
-    await expect(selection).toHaveCSS("left", "80px");
+    await expect(selection).toHaveCSS("left", "120px");
     await expect(selection).toHaveCSS("top", "72px");
-    await expect(selection).toHaveCSS("width", "320px");
+    await expect(selection).toHaveCSS("width", "480px");
     await expect(selection).toHaveCSS("height", "336px");
     const dragBounds = async (name: string, dx: number, dy: number) => {
       const box = (await overlay.getByRole("button", { name, exact: true }).boundingBox())!;
@@ -204,17 +204,17 @@ test("holds Enter to adjust automatic capture bounds and exports only the final 
       await expect(selection).toBeVisible(); // Mouse release edits; only Enter release captures.
     };
     await dragBounds("Move capture bounds", 20, 20);
-    await expect(selection).toHaveCSS("left", "100px");
+    await expect(selection).toHaveCSS("left", "140px");
     await expect(selection).toHaveCSS("top", "92px");
     await dragBounds("Resize capture bounds e", 40, 0);
-    await expect(selection).toHaveCSS("width", "360px");
+    await expect(selection).toHaveCSS("width", "520px");
     await dragBounds("Resize capture bounds nw", -20, -20);
-    await expect(selection).toHaveCSS("left", "80px");
+    await expect(selection).toHaveCSS("left", "120px");
     await expect(selection).toHaveCSS("top", "72px");
-    await expect(selection).toHaveCSS("width", "380px");
+    await expect(selection).toHaveCSS("width", "540px");
     await expect(selection).toHaveCSS("height", "356px");
     await overlay.keyboard.down("Enter");
-    await expect(selection).toHaveCSS("width", "380px"); // Repeat must not reset bounds either.
+    await expect(selection).toHaveCSS("width", "540px"); // Repeat must not reset bounds either.
     await overlay.keyboard.up("Enter");
     await expect.poll(() => application.windows().length).toBe(1);
     await expect(preview).toHaveCount(previousImages + 1);
@@ -223,8 +223,8 @@ test("holds Enter to adjust automatic capture bounds and exports only the final 
       const image = nativeImage.createFromDataURL(data);
       return { size: image.getSize(), corner: [...image.toBitmap().subarray(0, 4)] };
     }, automaticImage!);
-    // Final rect is 1425x890 source pixels; maxDimension=1024 downsamples that exact crop.
-    expect(exported.size).toEqual({ width: 1024, height: 640 });
+    // Final rect is 1350x890 source pixels; maxDimension=1024 downsamples that exact crop.
+    expect(exported.size).toEqual({ width: 1024, height: 675 });
     // Top-left source is plain white: neither selection paint nor handles are exported.
     expect(exported.corner).toEqual([255, 255, 255, 255]);
     await expect(composer).toHaveValue(/1\. Auto crop/);
@@ -249,18 +249,19 @@ test("holds Enter to adjust automatic capture bounds and exports only the final 
     await overlay.keyboard.up("Enter");
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
 
-    await overlay.mouse.move(160, 192);
+    await overlay.mouse.move(240, 192);
     await overlay.mouse.down();
-    await overlay.mouse.move(320, 288);
+    await overlay.mouse.move(480, 288);
     await overlay.mouse.up();
-    await expect(overlay.getByRole("button", { name: "Edit annotation 1" })).toBeVisible();
+    // Marks are numbered on across the screenshots of one unsent message.
+    await expect(overlay.getByRole("button", { name: "Edit annotation 2" })).toBeVisible();
     await expect(overlay.getByRole("textbox", { name: "Annotation comment" })).toHaveCount(0);
     await overlay.keyboard.down("Enter");
     await expect(selection).toBeVisible();
     await overlay.keyboard.up("Enter");
     await expect.poll(() => application.windows().length).toBe(1);
     await expect(preview).toHaveCount(previousImages + 2);
-    await expect(composer).toHaveValue(/1\. \(No text\)$/);
+    await expect(composer).toHaveValue(/2\. \(No text\)$/);
   } finally {
     await application.close();
     await rm(temporaryRoot, { recursive: true, force: true });

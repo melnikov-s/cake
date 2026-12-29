@@ -200,7 +200,7 @@ test("Quake terminal runs a shell and retains tabs when a Project Session is res
         return view?.getBounds();
       });
     const editorHostBounds = await page.locator(".embedded-editor-pane").boundingBox();
-    await expect.poll(nativeEditorBounds, { timeout: 20_000 }).toEqual({
+    await expect.poll(nativeEditorBounds, { timeout: 40_000 }).toEqual({
       x: Math.round(editorHostBounds!.x),
       y: Math.round(editorHostBounds!.y),
       width: Math.round(editorHostBounds!.width),
@@ -313,7 +313,8 @@ test("Quake terminal runs a shell and retains tabs when a Project Session is res
           workingDirectory: project,
         })
       ).runningProgramCount;
-    await expect.poll(runningProgramCount).toBe(2);
+    // The other window's shell has only just started, which takes a while on a busy Mac.
+    await expect.poll(runningProgramCount, { timeout: 20_000 }).toBe(2);
     await rm(project, { recursive: true, force: true });
     await expect.poll(runningProgramCount).toBe(2);
     await callRpcHarness(otherWindow, "invokeNative", {

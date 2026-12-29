@@ -46,7 +46,10 @@ several times as long as alone. These patterns failed only under that load:
   with infinite `iterations`.
 - **A file that a fake process reads.** `writeFile` empties the file first, so the process can read
   half of it and crash. Write a second file and `rename` it over the first.
-- **The first answer of VS Code or of a capture command.** The default five seconds are too short.
+- **The first answer of VS Code, a new shell or a capture command, and a prepared review.** The
+  default five seconds are too short.
+- **A window that closes on a click.** It can close before the click has returned. Ignore that error
+  only if `page.isClosed()`.
 
 A longer wait is the last thing to try. Two failures that looked like slow steps were input that
 Cake lost: text typed into a terminal that was still opening, and a selection made during a send.

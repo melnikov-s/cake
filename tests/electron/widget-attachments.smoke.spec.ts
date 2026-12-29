@@ -54,10 +54,17 @@ for (const theme of ["light", "dark"] as const)
         .locator('[data-widget-attachment="dashboard-top"]')
         .getByText("Shared dashboard", { exact: true })
         .boundingBox();
+      const leftBounds = await left.boundingBox();
+      const rightBounds = await page
+        .locator('[data-widget-attachment="dashboard-right"]')
+        .boundingBox();
       expect(homeBounds).not.toBeNull();
       expect(titleBounds).not.toBeNull();
-      // The way home sits in the title bar (5c126c2a), clear of the widgets below it.
-      expect(titleBounds!.y).toBeGreaterThanOrEqual(homeBounds!.y + homeBounds!.height);
+      // The way home sits in the chat's header, clear of the widgets around the chat.
+      expect(homeBounds!.y).toBeGreaterThanOrEqual(titleBounds!.y + titleBounds!.height);
+      expect(homeBounds!.y).toBeGreaterThanOrEqual(leftBounds!.y);
+      expect(homeBounds!.x).toBeGreaterThanOrEqual(leftBounds!.x + leftBounds!.width);
+      expect(homeBounds!.x + homeBounds!.width).toBeLessThanOrEqual(rightBounds!.x);
       await page.screenshot({
         scale: "css",
         path: testInfo.outputPath(`widgets-four-slots-${theme}.png`),

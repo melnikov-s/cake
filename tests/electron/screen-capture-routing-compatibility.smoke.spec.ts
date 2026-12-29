@@ -168,7 +168,13 @@ test("capture initializes across old routing IPC and recovers from invalid snaps
       await overlay.screenshot({
         path: join(screenshots, `capture-routing-${mode}-initialized.png`),
       });
-      await overlay.getByRole("button", { name: "Cancel", exact: true }).click();
+      // The window can close before the click has returned.
+      await overlay
+        .getByRole("button", { name: "Cancel", exact: true })
+        .click()
+        .catch((error: unknown) => {
+          if (!overlay.isClosed()) throw error;
+        });
       await expect.poll(() => app.windows().length).toBe(1);
       await expect(composer).toHaveValue("Preserve this capture draft");
     }

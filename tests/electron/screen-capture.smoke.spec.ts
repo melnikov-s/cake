@@ -93,6 +93,15 @@ test("captures and annotates through the hidden native overlay into the existing
           };
           return menu;
         };
+        // A display with the shape of its image, which then fills the capture window.
+        const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+        const bounds = { x: 0, y: 0, width: 1440, height: 720 };
+        screen.getDisplayNearestPoint = () => ({
+          ...display,
+          bounds,
+          workArea: bounds,
+          size: { width: bounds.width, height: bounds.height },
+        });
         const bitmap = Buffer.alloc(2400 * 1200 * 4);
         for (let index = 0; index < bitmap.length; index += 4) {
           const x = (index / 4) % 2400;

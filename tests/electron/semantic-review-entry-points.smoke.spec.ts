@@ -20,6 +20,9 @@ import { openProjectChat, openSessionById, showSessions } from "./fixtures/works
 const targetId = "session-changes-review";
 const elsewhereId = "elsewhere";
 
+/** Before it opens a review, Cake compares the whole branch, which takes seconds on a busy Mac. */
+const prepared = { timeout: 20_000 };
+
 test("opens branch review from all entry points and reuses only matching preparation and saved discussions", async ({}, info) => {
   test.setTimeout(120_000);
   const followup = "Remember this discussion when I reopen the review.";
@@ -274,7 +277,7 @@ exec "$CAKE_TEST_REAL_GIT" "$@"
     if (!(await openBranch.isVisible()))
       await page.getByRole("button", { name: "Review changes, 3 commits", exact: true }).click();
     await openBranch.click();
-    await expect(dialog.getByText(followupReply)).toBeVisible();
+    await expect(dialog.getByText(followupReply)).toBeVisible(prepared);
     expect(await preparationCount()).toBe(2);
     expect(reviews).toHaveLength(1);
     await back.click();
@@ -312,7 +315,7 @@ exec "$CAKE_TEST_REAL_GIT" "$@"
     };
 
     await openSavedBranch();
-    await expect(reopenedDialog.getByText(followupReply)).toBeVisible();
+    await expect(reopenedDialog.getByText(followupReply)).toBeVisible(prepared);
     expect(await preparationCount()).toBe(3);
     expect(reviews).toHaveLength(1);
     await dismiss();
@@ -321,7 +324,7 @@ exec "$CAKE_TEST_REAL_GIT" "$@"
     await git("add", "fresh.ts");
     await git("commit", "--only", "fresh.ts", "-m", "Change committed review inputs");
     await openSavedBranch();
-    await expect(reopenedDialog.getByText(reviewReply(2))).toBeVisible();
+    await expect(reopenedDialog.getByText(reviewReply(2))).toBeVisible(prepared);
     await expect(reopenedDialog.getByText(followupReply)).toHaveCount(0);
     expect(await preparationCount()).toBe(4);
     expect(reviews).toHaveLength(2);
@@ -330,7 +333,7 @@ exec "$CAKE_TEST_REAL_GIT" "$@"
     // Restore only HEAD in this isolated fixture (not its index or working tree).
     await git("reset", "--soft", originalTip);
     await openSavedBranch();
-    await expect(reopenedDialog.getByText(followupReply)).toBeVisible();
+    await expect(reopenedDialog.getByText(followupReply)).toBeVisible(prepared);
     expect(await preparationCount()).toBe(5);
     expect(reviews).toHaveLength(2);
   } finally {
