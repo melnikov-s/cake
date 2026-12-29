@@ -2,48 +2,77 @@ import { execFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const run = promisify(execFile);
 
-async function runBackend(env: Record<string, string>) {
-  const home = await mkdtemp(join(process.cwd(), ".headless-node-test-"));
-  try {
-    const program = join(home, "claude-check.mjs");
-    await run(process.execPath, [
-      "--input-type=module",
-      "--eval",
-      `
+/**
+ * The scenarios of each backend. They mostly wait to see that nothing happens, so the backends run
+ * at the same time, each with a home and a project of its own.
+ */
+const shares = [
+  ["resumed", "late", "served", "failing", "cut", "halted"],
+  ["quick", "chained", "lost", "crashed", "dismissed", "resolved"],
+  ["settling", "fixed", "silent", "unheard", "revoked", "interrupted"],
+  ["unsaid", "vanished", "joined", "ended", "restarted"],
+];
+/** Whatever decides over landing, once more through the merge queue. */
+const queueShares = [
+  ["resumed", "late", "lost", "silent", "failing", "revoked"],
+  ["chained", "served", "vanished", "returned", "cut"],
+  ["managed", "unsaid", "unheard", "restarted"],
+];
+
+let directory = "";
+let backends: { direct: Promise<string>; queue: Promise<string> };
+
+async function runBackend(share: readonly string[], env: Record<string, string>) {
+  const home = await mkdtemp(join(directory, "home-"));
+  const { stdout } = await run(process.execPath, [join(directory, "claude-check.mjs")], {
+    env: {
+      PATH: process.env.PATH,
+      HOME: home,
+      CAKE_HOME: home,
+      CAKE_FAKE_CLAUDE_PROGRAM: join(process.cwd(), "tests/fixtures/fake-claude.ts"),
+      PI_CODING_AGENT_DIR: join(home, "pi"),
+      PI_CODING_AGENT_SESSION_DIR: "",
+      CAKE_TEST_SCENARIOS: share.join(),
+      ...env,
+    },
+    timeout: 590_000,
+  });
+  return stdout;
+}
+const runAll = async (all: readonly (readonly string[])[], env: Record<string, string> = {}) =>
+  (await Promise.all(all.map((share) => runBackend(share, env)))).join("");
+
+beforeAll(async () => {
+  directory = await mkdtemp(join(process.cwd(), ".headless-node-test-"));
+  await run(process.execPath, [
+    "--input-type=module",
+    "--eval",
+    `
       import { build } from "esbuild";
       import { serverBuildOptions } from "./scripts/build-server.mjs";
-      await build({ ...serverBuildOptions, entryPoints: ["tests/integration/fixtures/claude-background-backend.ts"], outfile: ${JSON.stringify(program)} });
+      await build({ ...serverBuildOptions, entryPoints: ["tests/integration/fixtures/claude-background-backend.ts"], outfile: ${JSON.stringify(join(directory, "claude-check.mjs"))} });
     `,
-    ]);
-    const { stdout } = await run(process.execPath, [program], {
-      env: {
-        PATH: process.env.PATH,
-        HOME: home,
-        CAKE_HOME: home,
-        CAKE_FAKE_CLAUDE_PROGRAM: join(process.cwd(), "tests/fixtures/fake-claude.ts"),
-        PI_CODING_AGENT_DIR: join(home, "pi"),
-        PI_CODING_AGENT_SESSION_DIR: "",
-        ...env,
-      },
-      timeout: 590_000,
-    });
-    return stdout;
-  } finally {
-    await rm(home, { recursive: true, force: true });
-  }
-}
+  ]);
+  const direct = runAll(shares);
+  const queue = runAll(queueShares, { CAKE_TEST_MERGE_QUEUE: "1" });
+  backends = { direct, queue };
+  // Each suite below reports the failures of its own backends.
+  await Promise.allSettled([direct, queue]);
+}, 600_000);
+afterAll(() => rm(directory, { recursive: true, force: true }));
+
 const outcomeOf = (output: string, name: string) =>
   output.split("\n").filter((line) => line.startsWith(`background-${name}-`));
 
 describe("a delegated task whose command goes on after its turn", () => {
   let output = "";
   beforeAll(async () => {
-    output = await runBackend({});
-  }, 600_000);
+    output = await backends.direct;
+  });
 
   it.each([
     ["no-report", "sends no reply yet"],
@@ -88,8 +117,8 @@ describe("a delegated task whose command goes on after its turn", () => {
 describe("such a task in a project with a merge queue", () => {
   let output = "";
   beforeAll(async () => {
-    output = await runBackend({ CAKE_TEST_MERGE_QUEUE: "1" });
-  }, 600_000);
+    output = await backends.queue;
+  });
 
   it.each([
     ["readiness", "is accepted without a claim that its checks passed"],

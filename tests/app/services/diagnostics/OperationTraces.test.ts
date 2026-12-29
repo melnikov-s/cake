@@ -70,6 +70,13 @@ const savedFiles = Effect.fn(function* (directory: string) {
     .readDirectory(path.join(directory, "traces"))
     .pipe(Effect.orElseSucceed((): string[] => []));
 });
+/** Waits for real file access only until there are this many files. */
+const savedCount = (directory: string, count: number) =>
+  TestClock.adjust("1 second").pipe(
+    Effect.andThen(Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)))),
+    Effect.andThen(savedFiles(directory)),
+    Effect.repeat({ until: (files) => files.length >= count, times: 200 }),
+  );
 const fail = (operation: string) =>
   Effect.fail(new ThingStorageError({ operation: "save", message: SECRET })).pipe(
     Effect.withSpan(operation),
@@ -116,8 +123,9 @@ it.effect(
         for (let hour = 0; hour < 8; hour++) {
           for (let index = 0; index < 20; index++) {
             yield* fail(`Things.save${hour}x${index}`);
-            yield* settle;
+            if (hour < 4 && index < 12) yield* savedCount(directory, hour * 12 + index + 1);
           }
+          yield* settle;
           if (hour === 0) expect(yield* savedFiles(directory)).toHaveLength(12);
           yield* TestClock.adjust("1 hour");
         }

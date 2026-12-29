@@ -44,6 +44,21 @@ afterAll(async () => {
   await new Promise((resolve) => setTimeout(resolve));
 });
 if (typeof document !== "undefined") {
+  const { installFastComputedStyle } = await import("./helpers/fast-computed-style");
+  installFastComputedStyle();
+  // React records a stack for each of the first 10,000 elements of every second, only to name their
+  // creator in its warnings. That took nine tenths of the time to create an element.
+  const { default: React } = await import("react");
+  const internals: unknown = Reflect.get(
+    React,
+    "__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE",
+  );
+  if (typeof internals === "object" && internals && "recentlyCreatedOwnerStacks" in internals)
+    Object.defineProperty(internals, "recentlyCreatedOwnerStacks", {
+      configurable: true,
+      get: () => Infinity,
+      set: () => {},
+    });
   const { cleanup } = await import("@testing-library/react");
   afterAll(() => {
     cleanup();

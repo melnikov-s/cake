@@ -650,36 +650,25 @@ const managed = Effect.gen(function* () {
   yield* landed(task);
   yield* mergeManager.assign(project, null);
 });
-/** Whatever decides over landing, once more through the merge queue. */
-const inQueue = [
-  "resumed",
-  "late",
-  "chained",
-  "failing",
-  "lost",
-  "served",
-  "unsaid",
-  "silent",
-  "vanished",
-  "cut",
-  "unheard",
-  "revoked",
-];
-type Scenario = (typeof scenarios)[keyof typeof scenarios] | typeof returned | typeof managed;
-const selected: Record<string, Scenario> = queued
-  ? {
-      ...Object.fromEntries(Object.entries(scenarios).filter(([name]) => inQueue.includes(name))),
-      returned,
-      managed,
-    }
-  : scenarios;
+const available: Record<
+  string,
+  (typeof scenarios)[keyof typeof scenarios] | typeof returned | typeof managed
+> = { ...scenarios, returned, managed };
+/** The scenarios for this backend. `restarted` is the one that outlives a restart of Cake. */
+const chosen = (process.env.CAKE_TEST_SCENARIOS ?? "").split(",");
+const selected = chosen
+  .filter((name) => name !== "restarted")
+  .map((name) => {
+    const scenario = available[name];
+    assert.ok(scenario, `Unknown scenario: ${name}`);
+    return [name, scenario] as const;
+  });
 
-let left: { task: SessionBinding; head: string; since: number } | undefined;
-try {
+const restarted = async () => {
+  let left: { task: SessionBinding; head: string; since: number } | undefined;
   await Effect.runPromise(
     Effect.gen(function* () {
       yield* ready;
-      for (const [name, scenario] of Object.entries(selected)) yield* attempt(name, scenario);
       const head = git("rev-parse", "HEAD");
       const task = yield* leave("restarted");
       yield* attempt(
@@ -707,6 +696,17 @@ try {
       );
     }).pipe(Effect.scoped, Effect.provide(backend)),
   );
+};
+
+try {
+  if (selected.length)
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* ready;
+        for (const [name, scenario] of selected) yield* attempt(name, scenario);
+      }).pipe(Effect.scoped, Effect.provide(backend)),
+    );
+  if (chosen.includes("restarted")) await restarted();
 } finally {
   await close();
 }

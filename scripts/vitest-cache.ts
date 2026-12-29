@@ -2,7 +2,7 @@ import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 /** About 230 MB. A branch that ran every test a few times wrote up to 10,800 files. */
-const maxFiles = 10_000;
+const defaultMaxFiles = 10_000;
 /** Longer than any test run, so no run still reads a folder when it is deleted. */
 const retireAfterMs = 3 * 60 * 60_000;
 
@@ -13,7 +13,7 @@ const retireAfterMs = 3 * 60 * 60_000;
  * folder full starts the next one. The full one is deleted later, because a test fails if a file
  * disappears while it is being loaded. If both are full before that, runs do without a cache.
  */
-export function vitestCache(checkout: string, now = Date.now()) {
+export function vitestCache(checkout: string, now = Date.now(), maxFiles = defaultMaxFiles) {
   const cache = join(checkout, ".vitest-cache");
   mkdirSync(cache, { recursive: true });
   const folder = (number: number) => join(cache, String(number));

@@ -16,7 +16,11 @@ afterEach(() => rmSync(checkout, { recursive: true, force: true }));
 const folder = (number: number) => join(checkout, ".vitest-cache", String(number));
 const use = (number: number) => ({ fsModuleCache: true, fsModuleCachePath: folder(number) });
 
-function fill(number: number, files = 10_000) {
+/** Creating 10,000 files takes seconds, so only the first test uses the real limit. */
+const limit = 100;
+const cache = (now = Date.now()) => vitestCache(checkout, now, limit);
+
+function fill(number: number, files = limit) {
   mkdirSync(folder(number), { recursive: true });
   for (let file = 0; file < files; file++) writeFileSync(join(folder(number), `${file}`), "");
 }
@@ -26,32 +30,34 @@ describe("the Vitest module cache", () => {
     expect(vitestCache(checkout)).toEqual(use(1));
     fill(1, 9_999);
     expect(vitestCache(checkout, Date.now() + 100 * hour)).toEqual(use(1));
+    fill(1, 10_000);
+    expect(vitestCache(checkout)).toEqual(use(2));
   });
 
   it("starts a new folder when full and keeps the old one for runs that still read it", () => {
     fill(1);
-    expect(vitestCache(checkout)).toEqual(use(2));
-    expect(vitestCache(checkout, Date.now() + 2 * hour)).toEqual(use(2));
-    expect(readdirSync(folder(1))).toHaveLength(10_000);
-    expect(vitestCache(checkout, Date.now() + 4 * hour)).toEqual(use(2));
+    expect(cache()).toEqual(use(2));
+    expect(cache(Date.now() + 2 * hour)).toEqual(use(2));
+    expect(readdirSync(folder(1))).toHaveLength(limit);
+    expect(cache(Date.now() + 4 * hour)).toEqual(use(2));
     expect(existsSync(folder(1))).toBe(false);
   });
 
   it("never has more than two folders, however fast they fill", () => {
     fill(1);
-    vitestCache(checkout);
+    cache();
     fill(2);
-    expect(vitestCache(checkout)).toEqual({ fsModuleCache: false });
-    expect(vitestCache(checkout, Date.now() + 4 * hour)).toEqual(use(3));
+    expect(cache()).toEqual({ fsModuleCache: false });
+    expect(cache(Date.now() + 4 * hour)).toEqual(use(3));
     expect(readdirSync(join(checkout, ".vitest-cache")).sort()).toEqual(["2", "3"]);
   });
 
   it("lets several runs start while an old folder is being deleted", async () => {
     fill(1);
-    vitestCache(checkout);
+    cache();
     const script = `
       import { vitestCache } from ${JSON.stringify(resolve(import.meta.dirname, "../../scripts/vitest-cache.ts"))};
-      console.log(JSON.stringify(vitestCache(${JSON.stringify(checkout)}, Date.now() + ${4 * hour})));`;
+      console.log(JSON.stringify(vitestCache(${JSON.stringify(checkout)}, Date.now() + ${4 * hour}, ${limit})));`;
     const runs = await Promise.all(
       Array.from({ length: 4 }, () =>
         promisify(execFile)(process.execPath, ["--input-type=module", "-e", script]),
