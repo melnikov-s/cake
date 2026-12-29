@@ -41,6 +41,10 @@ decides when that is safe. The check is full:
   some of these TypeScript 7.1.2 misses errors when it reuses results;
 - if `node_modules` does not have the TypeScript version that `package.json` asks for.
 
+It takes 1 to 2 seconds after no change, a change to only tests, or a second edit inside
+a function. A new or changed export makes TypeScript check every file that depends on it,
+directly or not, so most tasks that change `src` still cost 75 to 100% of a full check.
+
 Each checkout keeps its results in `.vitest-cache/typecheck`, which goes away with the
 worktree. A full check without errors in a worktree also saves them in the shared
 `node_modules/.cache/typecheck`, where other worktrees start. An error can stay after it
@@ -203,8 +207,8 @@ check is the one exception.
   readiness. Repeat it only after a fix that changes code, or after a rebase where the
   new work touches the same files. Changes to only docs, copy or styling without
   TypeScript changes don't need it. Fix every error your change causes, also in tests and
-  scripts. Report an error that `main` has by itself; don't fix it. It takes about 45
-  seconds; finding the branch with a type error in the merge queue takes far longer.
+  scripts. Report an error that `main` has by itself; don't fix it. It takes up to
+  40 seconds; finding the branch with a type error in the merge queue takes far longer.
 - Do not run `pnpm test:affected`, repo-wide format or lint, whole suites or test
   directories, or Electron specs, unless the user asks or the assignment states a
   specific risk that needs it. This also applies to shared code.
