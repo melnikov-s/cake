@@ -37,6 +37,7 @@ import { diagnosticId } from "../diagnostics/responsiveness-diagnostics";
 import { startupDiagnostics } from "../diagnostics/startup-diagnostics";
 import { makeRendererStartupReceiver } from "../diagnostics/renderer-startup-timing";
 import { CAKE_TITLE_BAR_HEIGHT, Electron, type ElectronWindowLifecycle } from "./Electron";
+import { type CakeMenuDestination, cakeMenuLabels } from "../../contracts/desktop/cake-menu";
 import type { CakeEvent } from "../../contracts/application/cake-rpc-contract";
 import { ElectronError } from "../../contracts/desktop/electron-errors";
 import { makeElectronContextMenus } from "./ElectronContextMenus";
@@ -57,6 +58,8 @@ export interface ElectronLiveOptions {
   readonly chatMenuIconPath: string;
   readonly preloadPath: string;
   readonly rendererPath: string;
+  /** This desktop shows the Cake of another computer, which it cannot share. */
+  readonly remote?: boolean;
 }
 
 const electronError = (cause: unknown) =>
@@ -88,6 +91,14 @@ const makeElectronService = (
     }),
   );
   let lastFocusedWindow: BrowserWindow | undefined;
+  /** The main window that the user is in, or was in last. */
+  const currentWindow = () => {
+    const focused = BrowserWindow.getFocusedWindow();
+    if (focused && windows.has(focused.id)) return focused;
+    return lastFocusedWindow && !lastFocusedWindow.isDestroyed()
+      ? lastFocusedWindow
+      : [...windows.values()].at(-1);
+  };
   const stopVoice = (
     window: BrowserWindow,
     cause: Extract<CakeEvent, { type: "voice-stop-requested" }>["cause"],
@@ -108,17 +119,8 @@ const makeElectronService = (
     rendererPath: options.rendererPath,
     rendererUrl: process.env.ELECTRON_RENDERER_URL,
     hidden: process.env.CAKE_ELECTRON_SMOKE === "1",
-    targetWindow: () => {
-      const focused = BrowserWindow.getFocusedWindow();
-      // While the drop-down is open, a capture belongs to the conversation it shows.
-      const dropDown = overlay.visibleWindow;
-      if (dropDown) return dropDown;
-      return focused && windows.has(focused.id)
-        ? focused
-        : lastFocusedWindow && !lastFocusedWindow.isDestroyed()
-          ? lastFocusedWindow
-          : [...windows.values()].at(-1);
-    },
+    // While the drop-down is open, a capture belongs to the conversation it shows.
+    targetWindow: () => overlay.visibleWindow ?? currentWindow(),
     requestCapture: (window) =>
       clientEvents.sendTo(connectionForWindow(window), { type: "screen-capture-requested" }),
     requestAttachment: (window, request) =>
@@ -502,6 +504,34 @@ const makeElectronService = (
   const onActivate = () => {
     if (!stopped && windows.size === 0) createWindow();
   };
+  const bringForward = (window: BrowserWindow) => {
+    if (process.env.CAKE_ELECTRON_SMOKE === "1") return;
+    // The overlay is a non-activating panel, so Cake may not be the active app yet.
+    if (process.platform === "darwin") options.application.focus({ steal: true });
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+  };
+  /** A newly created window subscribes once its renderer starts; retry briefly. */
+  const sendWhenReady = (window: BrowserWindow, event: CakeEvent) => {
+    let attempts = 0;
+    const deliver = () => {
+      if (window.isDestroyed()) return;
+      const delivered = clientEvents.sendTo(connectionForWindow(window), event);
+      if (!delivered && ++attempts < 60) setTimeout(deliver, 250);
+    };
+    deliver();
+  };
+  const cakeMenuItem = (destination: CakeMenuDestination): MenuItemConstructorOptions => ({
+    label: cakeMenuLabels[destination],
+    click: () => {
+      if (stopped) return;
+      overlay.hide();
+      const window = currentWindow() ?? createWindow();
+      bringForward(window);
+      sendWhenReady(window, { type: "cake-menu-requested", destination });
+    },
+  });
   let overlayMenuAccelerator = captureAccelerator(DEFAULT_CAKE_CHAT_OVERLAY_SHORTCUT);
   const installApplicationMenu = () => {
     const windowMenuTail: MenuItemConstructorOptions[] =
@@ -515,6 +545,14 @@ const makeElectronService = (
           submenu: [
             { role: "about", label: "About Cake" },
             updates.menuItem,
+            { type: "separator" },
+            { ...cakeMenuItem("settings"), accelerator: "CommandOrControl+," },
+            { type: "separator" },
+            cakeMenuItem("artifacts"),
+            cakeMenuItem("automations"),
+            cakeMenuItem("activity-history"),
+            cakeMenuItem("plan-usage"),
+            ...(options.remote ? [] : [cakeMenuItem("browser-sharing")]),
             { type: "separator" },
             { role: "services", submenu: [] },
             { type: "separator" },
@@ -722,27 +760,9 @@ const makeElectronService = (
           if (stopped) throw new Error("Cake is shutting down");
           overlay.hide();
           const window = windows.values().next().value ?? createWindow();
-          if (process.env.CAKE_ELECTRON_SMOKE !== "1") {
-            // The overlay is a non-activating panel, so Cake may not be the active app yet.
-            if (process.platform === "darwin") options.application.focus({ steal: true });
-            if (window.isMinimized()) window.restore();
-            window.show();
-            window.focus();
-          }
+          bringForward(window);
           const { link } = request;
-          if (link) {
-            // A newly created window subscribes once its renderer starts; retry briefly.
-            let attempts = 0;
-            const deliver = () => {
-              if (window.isDestroyed()) return;
-              const delivered = clientEvents.sendTo(connectionForWindow(window), {
-                type: "cake-link-open-requested",
-                link,
-              });
-              if (!delivered && ++attempts < 60) setTimeout(deliver, 250);
-            };
-            deliver();
-          }
+          if (link) sendWhenReady(window, { type: "cake-link-open-requested", link });
           return {};
         },
         catch: electronError,

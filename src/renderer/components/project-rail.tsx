@@ -2,6 +2,8 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
+import { cakeMenuLabels } from "../../contracts/desktop/cake-menu";
+import { openFromCakeMenu } from "../commands/cake-menu";
 import { cn } from "../lib/utils";
 import { useTouchLayout } from "../lib/phone-layout";
 import { describeError } from "../lib/error-details";
@@ -470,8 +472,8 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
           <>
             {!drawer && <SourceUpdateButton rail className={railRow.utility} />}
             <IconButton
-              tooltip="Artifacts"
-              label="Artifacts"
+              tooltip={cakeMenuLabels.artifacts}
+              label={cakeMenuLabels.artifacts}
               className={cn(
                 railRow.utility,
                 root.appShellStore.surface === "artifact-library" &&
@@ -479,40 +481,40 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
               )}
               aria-current={root.appShellStore.surface === "artifact-library" ? "page" : undefined}
               data-cake-hint-key="a"
-              onClick={() => root.navigationStore.showArtifactLibrary()}
+              onClick={() => openFromCakeMenu(root, "artifacts")}
             >
               <ArtifactIcon size={18} />
             </IconButton>
             <IconButton
-              tooltip="Automations"
-              label="Automations"
+              tooltip={cakeMenuLabels.automations}
+              label={cakeMenuLabels.automations}
               className={railRow.utility}
-              onClick={() => root.navigationStore.showAutomations()}
+              onClick={() => openFromCakeMenu(root, "automations")}
             >
               <LightningIcon size={18} />
             </IconButton>
             <IconButton
-              tooltip="Activity history"
-              label="Activity history"
+              tooltip={cakeMenuLabels["activity-history"]}
+              label={cakeMenuLabels["activity-history"]}
               className={railRow.utility}
-              onClick={() => root.activityHistoryStore.open()}
+              onClick={() => openFromCakeMenu(root, "activity-history")}
             >
               <ClockIcon />
             </IconButton>
             <IconButton
-              tooltip="Plan usage"
-              label="Plan usage"
+              tooltip={cakeMenuLabels["plan-usage"]}
+              label={cakeMenuLabels["plan-usage"]}
               className={railRow.utility}
-              onClick={() => root.navigationStore.showUsage()}
+              onClick={() => openFromCakeMenu(root, "plan-usage")}
             >
               <GaugeIcon size={18} />
             </IconButton>
             <IconButton
-              tooltip="Settings"
-              label="Settings"
+              tooltip={cakeMenuLabels.settings}
+              label={cakeMenuLabels.settings}
               hotkey="open-settings"
               className={railRow.utility}
-              onClick={() => root.navigationStore.showSettings()}
+              onClick={() => openFromCakeMenu(root, "settings")}
             >
               <SettingsIcon size={18} />
             </IconButton>

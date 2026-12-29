@@ -23,6 +23,14 @@ export class ProjectRailStore extends Store<{
   chats: CakeChatCollectionStore;
   toolbar: LeftToolbarSettingsStore;
 }> {
+  constructor(props: ProjectRailStore["props"]) {
+    super(props);
+    // Its button is gone then, and it must not open again with the left bar.
+    this.effect(() => {
+      if (this.props.shell.coversLeftBar) this.sharingOpen = false;
+    });
+  }
+
   @computed get recents(): RecentDestination[] {
     const { shell, catalog, projects, chats, toolbar } = this.props;
     const count = toolbar.preferences.recentCount ?? defaultRecentCount;
@@ -65,9 +73,14 @@ export class ProjectRailStore extends Store<{
 
   overlayRight = 0;
   revealed = false;
+  sharingOpen = false;
 
   setRevealed(revealed: boolean) {
     this.revealed = revealed;
+  }
+
+  setSharingOpen(open: boolean) {
+    this.sharingOpen = open;
   }
 
   setOverlayRight(right: number) {

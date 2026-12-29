@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { listenForModifierTap } from "../lib/modifier-tap";
+import { isMacPlatform } from "../lib/platform";
 import { requestAnnotationDismissal } from "../lib/annotation-dismissal";
 import { chatBottomNavigationTarget } from "../lib/chat-bottom-navigation";
 import {
@@ -76,6 +77,10 @@ export function useAppHotkeys(
         (target instanceof Element && target.closest('[data-slot="hotkey-recorder"]'))
       )
         return;
+      // Settings' shortcut in the Cake menu gets what is not handled here. Held down, it would
+      // open Settings again right after this closed them.
+      if (event.repeat && (isMacPlatform ? event.metaKey : event.ctrlKey) && event.code === "Comma")
+        return event.preventDefault();
       const action = settings.hotkeys.actionForEvent(event);
       if (!action || (action === "scroll-to-bottom" && !chatBottomNavigationTarget(target))) return;
       event.preventDefault();

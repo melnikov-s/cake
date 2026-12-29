@@ -7,6 +7,7 @@ import { CakeModelChoice } from "../model-presets/cake-model-selection";
 import { EditorDiffSelection } from "../editor/editor-selection";
 import { WindowControlRequest } from "./window-control";
 import { Schema } from "effect";
+import { CakeMenuDestination } from "../desktop/cake-menu";
 import { browserCdpTimeoutSchema } from "../browser/browser-deadlines";
 import { PrepareFileLocation, PreparedFileLocation } from "../filesystem/file-location";
 import { piSettingsSchema } from "../conversations/session-contract";
@@ -115,6 +116,10 @@ const cakeEventSchemas = {
   "cake-link-open-requested": Schema.Struct({
     type: Schema.Literal("cake-link-open-requested"),
     link: bounded(1, 4_096),
+  }),
+  "cake-menu-requested": Schema.Struct({
+    type: Schema.Literal("cake-menu-requested"),
+    destination: CakeMenuDestination,
   }),
   "renderer-events-ready": Schema.Struct({
     type: Schema.Literal("renderer-events-ready"),
@@ -384,6 +389,7 @@ export const applicationEventSchema = Schema.Union([
   cakeEventSchemas["screen-capture-requested"],
   cakeEventSchemas["voice-stop-requested"],
   cakeEventSchemas["cake-link-open-requested"],
+  cakeEventSchemas["cake-menu-requested"],
   cakeEventSchemas["cake-chat-overlay-requested"],
   cakeEventSchemas["cake-chat-overlay-shown"],
   cakeEventSchemas["renderer-events-ready"],
@@ -455,6 +461,7 @@ export const cakeEventSchema = Schema.Union([
   cakeEventSchemas["screen-capture-requested"],
   cakeEventSchemas["voice-stop-requested"],
   cakeEventSchemas["cake-link-open-requested"],
+  cakeEventSchemas["cake-menu-requested"],
   cakeEventSchemas["cake-chat-overlay-requested"],
   cakeEventSchemas["cake-chat-overlay-shown"],
   cakeEventSchemas["renderer-events-ready"],

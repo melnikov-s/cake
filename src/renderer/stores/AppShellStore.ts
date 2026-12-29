@@ -205,6 +205,11 @@ export class AppShellStore extends Store<AppShellStoreProps> {
     };
   }
 
+  /** The artifact library is the only application surface beside the left bar. */
+  get coversLeftBar() {
+    return this.applicationSurface !== undefined && this.applicationSurface !== "artifact-library";
+  }
+
   get selection(): AppSelection {
     if (this.applicationSurface) return { kind: this.applicationSurface };
     return (

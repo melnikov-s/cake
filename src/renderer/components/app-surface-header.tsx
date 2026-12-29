@@ -12,8 +12,7 @@ export const AppSurfaceHeader = observer(function AppSurfaceHeader() {
   const projectOpen = store.projectOpenStore;
   const session = store.activeSession;
   const surface = root.appShellStore.surface;
-  const applicationView =
-    surface === "usage" || surface === "settings" || surface === "automations";
+  const applicationView = root.appShellStore.coversLeftBar;
   const extensionUi = root.extensionUiStore;
   const terminal = root.terminalStore;
   const returnToWorkbench = () => root.navigationStore.returnToWorkbench();

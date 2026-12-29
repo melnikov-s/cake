@@ -4,6 +4,7 @@ import { respondWidgetCapture } from "./widget-capture-responder";
 import { createNativeRequestDispatch } from "./native-request-dispatch";
 import { cakeNativeHotkeyInputEventName } from "../lib/hotkeys";
 import { cakeChatOverlayShownEventName } from "../lib/cake-chat-overlay";
+import { openFromCakeMenu } from "../commands/cake-menu";
 import { receiveCakeChatOverlayContext } from "../bootstrap/start-cake-chat-overlay";
 import type { Runtime } from "../runtime";
 import type { RootStore } from "../stores/RootStore";
@@ -48,6 +49,10 @@ export const observeApplicationEvents = (
             message: error instanceof Error ? error.message : String(error),
           }),
         );
+        return;
+      }
+      if (event.type === "cake-menu-requested") {
+        openFromCakeMenu(root, event.destination);
         return;
       }
       if (event.type === "voice-stop-requested") {

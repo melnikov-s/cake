@@ -7,6 +7,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { queueElectronEntrypoint } from "./electron-run-queue.mjs";
+import { nameElectron } from "./name-electron.mjs";
 import { installedUpdate, superviseCake } from "./source-launcher.mjs";
 
 // Interactive app: never apply the validation run deadline.
@@ -121,6 +122,8 @@ const installed = await installedUpdate({ root, output, builds });
 const runDirectory = installed ? undefined : await createRunDirectory();
 try {
   if (runDirectory) await fillRunDirectory(runDirectory);
+  // Dependencies from before Cake named its Electron at installation. An update brings its own.
+  await nameElectron(installed ?? root);
   const cake = superviseCake({ directory: installed ?? runDirectory, spawn: spawnCake });
   process.once("SIGINT", () => cake.stop("SIGINT"));
   process.once("SIGTERM", () => cake.stop("SIGTERM"));

@@ -53,8 +53,7 @@ export const AppShellLayout = observer(function AppShellLayout({
   const conversationPaneVisible = Boolean(session) && !shell.applicationSurface;
   const titleInChat = conversationPaneVisible && !root.props.browserHost;
   const navigatorVisible = navigator.visible && !navigator.inCompanion && !shell.applicationSurface;
-  const applicationView =
-    shell.surface === "usage" || shell.surface === "settings" || shell.surface === "automations";
+  const applicationView = shell.coversLeftBar;
   const shellRef = useRef<HTMLElement>(null);
   const [resizingPanel, setResizingPanel] = useState(false);
   const [modeTarget, setModeTarget] = useState<HTMLDivElement | null>(null);

@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { RootStore } from "../stores/RootStore";
 import { Button } from "./ui/button";
@@ -18,7 +17,8 @@ export const BrowserSharingMenu = observer(function BrowserSharingMenu({
 }) {
   const root = useStore(RootStore);
   const sharing = root.settingsStore.desktopSharing;
-  const [open, setOpen] = useState(false);
+  const open = root.projectRailStore.sharingOpen;
+  const setOpen = (next: boolean) => root.projectRailStore.setSharingOpen(next);
   if (root.props.browserHost || root.desktopConnection?.remote) return null;
   const error = sharing.error ?? sharing.state?.error;
   const pending = sharing.pending;

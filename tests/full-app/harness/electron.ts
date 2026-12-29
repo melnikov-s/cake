@@ -161,8 +161,11 @@ interface MenuTemplateItem {
   click?(item: unknown, window: unknown, event: { triggeredByAccelerator: boolean }): void;
 }
 export class Menu {
-  static setApplicationMenu() {}
-  static getApplicationMenu = () => null;
+  private static application: Menu | null = null;
+  static setApplicationMenu(menu: Menu | null) {
+    Menu.application = menu;
+  }
+  static getApplicationMenu = () => Menu.application;
   static buildFromTemplate = (template: readonly MenuTemplateItem[]) => new Menu(template);
   constructor(readonly items: readonly MenuTemplateItem[]) {}
   closePopup() {}
@@ -179,6 +182,18 @@ export class Menu {
       options.callback?.();
     });
   }
+}
+
+/** Chooses an item in the menu bar, which works with and without a window. */
+export function chooseFromMenuBar(menu: string, label: string) {
+  const entries = Menu.getApplicationMenu()?.items.find((entry) => entry.label === menu)?.submenu;
+  const item = Array.isArray(entries)
+    ? (entries as MenuTemplateItem[]).find((entry) => entry.label === label)
+    : undefined;
+  if (!item?.click) throw new Error(`The menu bar has no ${menu} > ${label}`);
+  item.click(item, BrowserWindow.getFocusedWindow() ?? undefined, {
+    triggeredByAccelerator: false,
+  });
 }
 
 export class Notification extends EventEmitter {

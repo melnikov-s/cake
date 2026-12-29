@@ -10,6 +10,7 @@ import { constants, tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { nameElectron } from "./name-electron.mjs";
 import { cleanupGroup, groupAlive, identity, sameIdentity } from "./electron-process-cleanup.mjs";
 
 const modulePath = fileURLToPath(import.meta.url);
@@ -755,6 +756,7 @@ if (process.argv[1] === modulePath) {
   else if (mode === "job") await bootstrap();
   else {
     const { command, args, options } = electronCommandLine(process.argv.slice(2), process.env);
+    if (mode === "--interactive") await nameElectron();
     process.exitCode = await runElectronCommand(command, args, options);
   }
 }

@@ -25,6 +25,12 @@ Each update is an export of one commit in `~/.cake/source-builds/<checkout>/`, w
 
 `out/main/source-build.json` records a build's commit. An `out/` from before it existed offers no updates.
 
+## Name and icon
+
+macOS takes the name in the menu bar, the Dock and Activity Monitor from the application bundle, which is the unmodified Electron in `node_modules`. [`scripts/name-electron.mjs`](../../scripts/name-electron.mjs) puts Cake's name and icon into it. It runs when dependencies are installed, which includes every update, and before `pnpm start`, `start:direct` and `dev` for dependencies from before that.
+
+The bundle identifier, the executable and its signature stay as Electron made them. macOS ties permissions and the Keychain to these, so naming the bundle must not sign it again. A new Electron version has another executable, with or without the name.
+
 ## Restarting
 
 - Agents' turns are recovered as after any other restart, see [restart recovery](../architecture/cake-storage.md#primary-session-restart-recovery). Background commands and terminals end.

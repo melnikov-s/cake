@@ -116,6 +116,7 @@ export const ClientEventsLive = Layer.effect(
           "application-hotkey-input",
           "voice-stop-requested",
           "cake-link-open-requested",
+          "cake-menu-requested",
           "cake-chat-overlay-requested",
           "cake-chat-overlay-shown",
           "browser-entered",

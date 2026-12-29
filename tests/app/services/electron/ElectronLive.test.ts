@@ -16,7 +16,10 @@ import { ClientEventsLive } from "../../../../src/services/clients/ClientEventsL
 import { ClientWorkspaces } from "../../../../src/services/clients/ClientWorkspaces";
 import { ClientWorkspacesLive } from "../../../../src/services/clients/ClientWorkspacesLive";
 import { Electron } from "../../../../src/services/electron/Electron";
-import { makeElectronLive } from "../../../../src/services/electron/ElectronLive";
+import {
+  type ElectronLiveOptions,
+  makeElectronLive,
+} from "../../../../src/services/electron/ElectronLive";
 
 const native = vi.hoisted(() => ({
   power: new Map<string, () => void>(),
@@ -136,7 +139,7 @@ vi.mock("electron", () => ({
   webContents: { fromId: native.fromId },
 }));
 
-const live = makeElectronLive({
+const options: ElectronLiveOptions = {
   application: Object.assign(Object.create(null), { on: () => {}, removeListener: () => {} }),
   cakeIconPath: "/icon.png",
   annotationMenuIconPath: new URL("../../../../src/assets/menu-annotation.png", import.meta.url)
@@ -144,9 +147,9 @@ const live = makeElectronLive({
   chatMenuIconPath: new URL("../../../../src/assets/menu-chat.png", import.meta.url).pathname,
   preloadPath: "/preload.js",
   rendererPath: "/index.html",
-}).pipe(
-  Layer.provideMerge(Layer.mergeAll(ClientConnectionsLive, ClientEventsLive, ClientWorkspacesLive)),
-);
+};
+const Clients = Layer.mergeAll(ClientConnectionsLive, ClientEventsLive, ClientWorkspacesLive);
+const live = makeElectronLive(options).pipe(Layer.provideMerge(Clients));
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -1046,6 +1049,49 @@ describe("ElectronLive client state", () => {
         yield* electron.stop();
         expect(native.power.size).toBe(0);
       }),
+  );
+
+  it.effect("the Cake menu offers what the left bar does, in the usual macOS order", () =>
+    Effect.gen(function* () {
+      const cakeMenu = Effect.fnUntraced(function* (remote: boolean) {
+        native.destroyed = false;
+        const context = yield* Layer.build(
+          makeElectronLive({ ...options, remote }).pipe(Layer.provideMerge(Clients)),
+        );
+        const electron = Context.get(context, Electron);
+        yield* electron.start(windowLifecycle);
+        const items = native.template.find((item) => item.label === "Cake")?.submenu;
+        yield* electron.stop();
+        if (!Array.isArray(items)) throw new Error("Cake menu missing");
+        expect(items.filter((item) => item.accelerator)).toMatchObject([
+          { label: "Settings", accelerator: "CommandOrControl+," },
+        ]);
+        return items.map((item) => item.label ?? item.role ?? "-");
+      });
+      const local = yield* cakeMenu(false);
+      expect(local).toEqual([
+        "About Cake",
+        "Check for Updates…",
+        "-",
+        "Settings",
+        "-",
+        "Artifacts",
+        "Automations",
+        "Activity history",
+        "Plan usage",
+        "Browser sharing",
+        "-",
+        "services",
+        "-",
+        "hide",
+        "hideOthers",
+        "unhide",
+        "-",
+        "quit",
+      ]);
+      // Another computer's Cake cannot be shared from here, and the left bar has no such button.
+      expect(yield* cakeMenu(true)).toEqual(local.filter((label) => label !== "Browser sharing"));
+    }),
   );
 
   it.effect("the application menu shows the chosen Cake Chat shortcut", () =>
