@@ -50,7 +50,7 @@ brings the jobs back into view, that output opens at its newest line and that no
 renders the real chat the same way, because Cake's own projections never produce such items.
 
 `ephemeral-instructions` shows a Project Chat with three active skills: `closed` with the pill above the message
-box, and `open` with the list and one skill's text. It also renders the real chat over made-up backend updates.
+box, and `open` with the list, one skill's text and one skill kept until the next compaction. It also renders the real chat over made-up backend updates.
 
 `automation-list`, `workboard-list`, `artifact-library`, `activity-history` and `mcp-project-servers` seed realistic
 lists: long titles, every state, failures and a second page. Use them to compare list layouts.

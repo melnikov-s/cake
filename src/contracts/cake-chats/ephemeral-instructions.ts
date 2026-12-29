@@ -19,8 +19,8 @@ export const EphemeralInstruction = Schema.Struct({
   text: Schema.NonEmptyString,
   addedBy: By,
   addedAt: epochMillis,
-  /** From then on it counts as closed by the user. */
-  endsAt: Schema.optionalKey(epochMillis),
+  /** It stays active in the context that has it, and the next fresh context starts without it. */
+  untilCompaction: Schema.optionalKey(Schema.Literal(true)),
   /** Its text can still be in the agent's context, until the chat starts a fresh one. */
   closedBy: Schema.optionalKey(By),
   /** The session whose context has the text. Absent while it waits for the next user message. */
@@ -28,10 +28,8 @@ export const EphemeralInstruction = Schema.Struct({
 });
 export interface EphemeralInstruction extends Schema.Schema.Type<typeof EphemeralInstruction> {}
 
-export const isActiveInstruction = (
-  { closedBy, endsAt }: Pick<EphemeralInstruction, "closedBy" | "endsAt">,
-  now: number,
-) => closedBy === undefined && (endsAt === undefined || endsAt > now);
+export const isActiveInstruction = ({ closedBy }: Pick<EphemeralInstruction, "closedBy">) =>
+  closedBy === undefined;
 
 /** What the user can do with them. */
 export const EphemeralInstructionChange = Schema.TaggedUnion({
@@ -40,8 +38,7 @@ export const EphemeralInstructionChange = Schema.TaggedUnion({
       Schema.check(Schema.isMinLength(1), Schema.isMaxLength(EPHEMERAL_INSTRUCTION_MAX)),
     ),
   },
-  /** Without `endsAt` it stays active until someone closes it. */
-  SetEnd: { id: EphemeralInstruction.fields.id, endsAt: Schema.optionalKey(epochMillis) },
+  SetUntilCompaction: { id: EphemeralInstruction.fields.id, untilCompaction: Schema.Boolean },
   Close: { id: EphemeralInstruction.fields.id },
 });
 export type EphemeralInstructionChange = typeof EphemeralInstructionChange.Type;

@@ -398,6 +398,55 @@ describe("ChatMemoryStorage", () => {
       }),
   );
 
+  it.effect("closes what had reached its end time, and keeps the rest without one", () =>
+    Effect.gen(function* () {
+      const path = yield* directory;
+      const opened = <A, E>(use: (memory: ChatMemoryStorage["Service"]) => Effect.Effect<A, E>) =>
+        Effect.flatMap(ChatMemoryStorage, use).pipe(
+          Effect.provide(makeChatMemoryStorageLive(path)),
+        );
+      const item = (index: number, name: string) => ({
+        id: `00000000-0000-4000-8000-00000000000${index}`,
+        kind: "skill" as const,
+        name,
+        text: `Text of "${name}"\nwith a second line`,
+        addedBy: "user" as const,
+        addedAt: 20,
+        sourceSessionId: "s1",
+      });
+      const [passed, future, removed, endless] = [
+        item(1, "passed"),
+        item(2, "future"),
+        { ...item(3, "removed"), closedBy: "agent" as const },
+        item(4, "endless"),
+      ];
+      yield* opened((memory) => memory.changeEphemeralInstructions({ chatId }, () => [endless]));
+      const hour = 3_600_000;
+      const db = new DatabaseSync(join(path, CHAT_MEMORY_DATABASE));
+      db.prepare("UPDATE ephemeral_instructions SET items = ?").run(
+        JSON.stringify([
+          { ...passed, endsAt: Date.now() - hour },
+          { ...future, endsAt: Date.now() + hour },
+          { ...removed, endsAt: Date.now() - hour },
+          endless,
+        ]),
+      );
+      db.exec("PRAGMA user_version = 11;");
+      db.close();
+      expect(yield* opened((memory) => memory.ephemeralInstructions({ chatId }))).toEqual([
+        { ...passed, closedBy: "user" },
+        future,
+        removed,
+        endless,
+      ]);
+      const after = new DatabaseSync(join(path, CHAT_MEMORY_DATABASE));
+      expect(
+        JSON.stringify(after.prepare("SELECT items FROM ephemeral_instructions").all()),
+      ).not.toContain("endsAt");
+      after.close();
+    }),
+  );
+
   it.effect("stays on the to-do the user opened, but a late reply does not move the chat", () =>
     withMemory((memory) =>
       Effect.gen(function* () {

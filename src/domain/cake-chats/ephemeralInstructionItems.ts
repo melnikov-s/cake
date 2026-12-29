@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Struct } from "effect";
 import {
   isActiveInstruction,
   type EphemeralInstruction,
@@ -15,7 +15,8 @@ export interface LoadedSkill {
   readonly by: EphemeralInstructionActor;
 }
 
-/** Running a skill again renews its text. It is one item, however often it is run. */
+/** Running a skill again renews its text and shows that it is still needed. It is one item, however
+ * often it is run. */
 export function withSkill(
   items: Items,
   { name, text, by }: LoadedSkill,
@@ -23,8 +24,10 @@ export function withSkill(
   now: number,
 ): Items {
   const known = items.find((item) => item.kind === "skill" && item.name === name);
-  if (known && isActiveInstruction(known, now))
-    return items.map((item) => (item === known ? { ...item, text, sourceSessionId } : item));
+  if (known && isActiveInstruction(known))
+    return items.map((item) =>
+      item === known ? { ...Struct.omit(item, ["untilCompaction"]), text, sourceSessionId } : item,
+    );
   return [
     ...items.filter((item) => item !== known),
     {
@@ -39,29 +42,27 @@ export function withSkill(
   ];
 }
 
-const activeItem = (items: Items, id: string, now: number) => {
-  const found = items.find((item) => item.id === id && isActiveInstruction(item, now));
+const activeItem = (items: Items, id: string) => {
+  const found = items.find((item) => item.id === id && isActiveInstruction(item));
   if (!found) throw new Error("That skill or instruction is no longer active");
   return found;
 };
 
-export function withEnd(items: Items, id: string, endsAt: number | undefined, now: number): Items {
-  const found = activeItem(items, id, now);
-  if (endsAt !== undefined && endsAt <= now) throw new Error("The end time must be in the future");
-  const { endsAt: _, ...rest } = found;
+export function withUntilCompaction(items: Items, id: string, untilCompaction: boolean): Items {
+  const found = activeItem(items, id);
   return items.map((item) =>
-    item === found ? { ...rest, ...(endsAt === undefined ? null : { endsAt }) } : item,
+    item === found
+      ? {
+          ...Struct.omit(item, ["untilCompaction"]),
+          ...(untilCompaction ? { untilCompaction } : null),
+        }
+      : item,
   );
 }
 
 /** One that the agent never got is gone at once. */
-export function withClosed(
-  items: Items,
-  id: string,
-  closedBy: EphemeralInstructionActor,
-  now: number,
-): Items {
-  const found = activeItem(items, id, now);
+export function withClosed(items: Items, id: string, closedBy: EphemeralInstructionActor): Items {
+  const found = activeItem(items, id);
   return found.sourceSessionId === undefined
     ? items.filter((item) => item !== found)
     : items.map((item) => (item === found ? { ...item, closedBy } : item));
@@ -69,13 +70,16 @@ export function withClosed(
 
 /** Whether the next message needs a context without something the user closed. What the agent
  * removed itself can stay there until another reason starts a fresh one. */
-export const needsFreshContext = (items: Items, sourceSessionId: string, now: number) =>
-  items.some(
-    (item) =>
-      item.sourceSessionId === sourceSessionId &&
-      item.closedBy !== "agent" &&
-      !isActiveInstruction(item, now),
-  );
+export const needsFreshContext = (items: Items, sourceSessionId: string) =>
+  items.some((item) => item.sourceSessionId === sourceSessionId && item.closedBy === "user");
+
+/** What a fresh context goes on with, and what ends with the old one. An instruction that the agent
+ * never got is carried once, whatever was chosen for it. */
+export function forFreshContext(items: Items) {
+  const goesOn = (item: EphemeralInstruction) =>
+    isActiveInstruction(item) && !(item.untilCompaction && item.sourceSessionId !== undefined);
+  return { carried: items.filter(goesOn), dropped: items.filter((item) => !goesOn(item)) };
+}
 
 /** A new session got `carried` in its prompt, and was told that `dropped` are off. */
 export function inNewSource(

@@ -2,40 +2,38 @@ import { describe, expect, it } from "vitest";
 import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import {
   ephemeralInstructionsPrompt,
+  forFreshContext,
   inNewSource,
   needsFreshContext,
   withClosed,
-  withEnd,
   withSkill,
+  withUntilCompaction,
   type Items,
 } from "../../../src/domain/cake-chats/ephemeralInstructionItems";
 import { openedSkillFile } from "../../../src/domain/cake-chats/openedSkillFile";
 
 const now = 1_000;
 const skill = (name: string, items: Items = [], text = `Text of ${name}`) =>
-  withSkill(items, { name, text, by: "user" }, "source", now);
+  withSkill(items, { name, text, by: "user" }, "source");
 const idOf = (items: Items, name: string) => items.find((item) => item.name === name)!.id;
 
 describe("the skills and temporary instructions of a chat", () => {
   it("lists a skill once, with its newest text, and again after it was closed", () => {
     const twice = skill("plain", skill("plain"), "New text");
     expect(twice).toMatchObject([{ name: "plain", text: "New text" }]);
-    const closed = withClosed(twice, twice[0]!.id, "user", now);
+    const closed = withClosed(twice, twice[0]!.id, "user");
     const again = skill("plain", closed);
     expect(again).toHaveLength(1);
-    expect(needsFreshContext(again, "source", now)).toBe(false);
+    expect(needsFreshContext(again, "source")).toBe(false);
   });
 
-  it("needs a fresh context for what the user closed or what ended, not for the agent's own", () => {
+  it("needs a fresh context for what the user closed, not for the agent's own", () => {
     const items = skill("release", skill("plain"));
     const id = idOf(items, "plain");
-    expect(needsFreshContext(items, "source", now)).toBe(false);
-    expect(needsFreshContext(withClosed(items, id, "agent", now), "source", now)).toBe(false);
-    expect(needsFreshContext(withClosed(items, id, "user", now), "source", now)).toBe(true);
-    const timed = withEnd(items, id, now + 1, now);
-    expect(needsFreshContext(timed, "source", now)).toBe(false);
-    expect(needsFreshContext(timed, "source", now + 1)).toBe(true);
-    expect(needsFreshContext(withEnd(timed, id, undefined, now), "source", now + 1)).toBe(false);
+    expect(needsFreshContext(items, "source")).toBe(false);
+    expect(needsFreshContext(withClosed(items, id, "agent"), "source")).toBe(false);
+    expect(needsFreshContext(withClosed(items, id, "user"), "source")).toBe(true);
+    expect(needsFreshContext(withUntilCompaction(items, id, true), "source")).toBe(false);
   });
 
   it("forgets at once what the agent never got", () => {
@@ -48,23 +46,21 @@ describe("the skills and temporary instructions of a chat", () => {
         addedAt: now,
       },
     ];
-    expect(withClosed(waiting, waiting[0]!.id, "user", now)).toEqual([]);
+    expect(withClosed(waiting, waiting[0]!.id, "user")).toEqual([]);
   });
 
-  it("refuses to change what is no longer active, and an end time in the past", () => {
+  it("refuses to change what is no longer active", () => {
     const items = skill("plain");
     const id = idOf(items, "plain");
-    expect(() => withEnd(items, id, now, now)).toThrow("in the future");
-    const closed = withClosed(items, id, "user", now);
-    expect(() => withEnd(closed, id, now + 1, now)).toThrow("no longer active");
-    expect(() => withClosed(closed, id, "user", now)).toThrow("no longer active");
+    const closed = withClosed(items, id, "user");
+    expect(() => withUntilCompaction(closed, id, true)).toThrow("no longer active");
+    expect(() => withClosed(closed, id, "user")).toThrow("no longer active");
   });
 
   it("carries the active ones into a new session and names the others once", () => {
     const items = skill("release", skill("plain"));
-    const closed = withClosed(items, idOf(items, "plain"), "user", now);
-    const carried = closed.filter(({ name }) => name === "release");
-    const dropped = closed.filter(({ name }) => name === "plain");
+    const closed = withClosed(items, idOf(items, "plain"), "user");
+    const { carried, dropped } = forFreshContext(closed);
     const prompt = ephemeralInstructionsPrompt(carried, dropped);
     expect(prompt).toContain("Text of release");
     expect(prompt).toContain("These no longer apply: the skill plain.");
@@ -73,6 +69,43 @@ describe("the skills and temporary instructions of a chat", () => {
       { name: "release", sourceSessionId: "next" },
     ]);
     expect(ephemeralInstructionsPrompt([], [])).toBe("");
+  });
+});
+
+describe("what is kept only until the next compaction", () => {
+  const both = skill("release", skill("excalidraw"));
+  const marked = withUntilCompaction(both, idOf(both, "excalidraw"), true);
+  const names = (items: Items) => items.map(({ name, text }) => name ?? text);
+
+  it("ends with the next fresh context, which names it, while the others go on", () => {
+    const { carried, dropped } = forFreshContext(marked);
+    expect(names(carried)).toEqual(["release"]);
+    const prompt = ephemeralInstructionsPrompt(carried, dropped);
+    expect(prompt).toContain("These no longer apply: the skill excalidraw.");
+    expect(prompt).not.toContain("Text of excalidraw");
+    expect(names(inNewSource(marked, { carried, dropped }, "next"))).toEqual(["release"]);
+  });
+
+  it("goes on after all when it is undone or the skill runs again", () => {
+    expect(withUntilCompaction(marked, idOf(marked, "excalidraw"), false)).toEqual(both);
+    expect(skill("excalidraw", marked)).toEqual(both);
+  });
+
+  it("reaches the agent before it can end", () => {
+    const waiting: Items = [
+      {
+        id: "00000000-0000-4000-8000-000000000001",
+        kind: "instruction",
+        text: "Be brief",
+        addedBy: "user",
+        addedAt: now,
+        untilCompaction: true,
+      },
+    ];
+    const first = forFreshContext(waiting);
+    expect(first).toEqual({ carried: waiting, dropped: [] });
+    const received = inNewSource(waiting, first, "next");
+    expect(names(forFreshContext(received).dropped)).toEqual(["Be brief"]);
   });
 });
 

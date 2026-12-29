@@ -391,7 +391,7 @@ export class ChatMemoryStorage extends Context.Service<
 >()("cake/services/storage/ChatMemoryStorage") {}
 
 export const CHAT_MEMORY_DATABASE = "chat-memory.sqlite";
-const version = 11;
+const version = 12;
 const topicMovesSchema = `CREATE TABLE IF NOT EXISTS pending_topic_moves(
   topic TEXT PRIMARY KEY, chat TEXT NOT NULL, todo TEXT NOT NULL
 ) STRICT;
@@ -425,6 +425,14 @@ const capturedReportsSchema = `CREATE TABLE IF NOT EXISTS captured_reports (
 const ephemeralInstructionsSchema = `CREATE TABLE IF NOT EXISTS ephemeral_instructions (
   address TEXT PRIMARY KEY, items TEXT NOT NULL
 ) STRICT;`;
+/** Version 12 replaced end times. One that had passed had closed its item, as if the user had. */
+const withoutEndTimes = `UPDATE ephemeral_instructions SET items = (
+  SELECT json_group_array(json(CASE
+    WHEN value ->> 'closedBy' IS NULL AND value ->> 'endsAt' <= unixepoch('subsec') * 1000
+    THEN json_set(json_remove(value, '$.endsAt'), '$.closedBy', 'user')
+    ELSE json_remove(value, '$.endsAt') END) ORDER BY key)
+  FROM json_each(items)
+) WHERE items LIKE '%"endsAt"%';`;
 /** Version 2 added these. Nothing that version 1 saved changes. */
 const agentMessageSchema = `
   CREATE TABLE agent_messages (
@@ -516,7 +524,7 @@ function openDatabase(path: string) {
     if (saved < version)
       db.exec(
         `BEGIN IMMEDIATE; ${saved === 0 ? schema : ""} ${saved < 2 ? agentMessageSchema : ""}
-         ${saved < 3 ? openedTodoSchema : ""} ${projectMemorySchema} ${topicMovesSchema} ${shownTurnsSchema} ${reportedWorkSchema} ${capturedReportsSchema} ${ephemeralInstructionsSchema} PRAGMA user_version = ${version}; COMMIT;`,
+         ${saved < 3 ? openedTodoSchema : ""} ${projectMemorySchema} ${topicMovesSchema} ${shownTurnsSchema} ${reportedWorkSchema} ${capturedReportsSchema} ${ephemeralInstructionsSchema} ${saved < 12 ? withoutEndTimes : ""} PRAGMA user_version = ${version}; COMMIT;`,
       );
     return db;
   } catch (error) {

@@ -8,12 +8,9 @@ import {
 import { ChatMemoryStorage, type ChatScope } from "../../services/storage/ChatMemoryStorage";
 import { chatStorage } from "./chatForks";
 import { chatScope } from "./chatTranscript";
-import { withClosed, withEnd, type Items } from "./ephemeralInstructionItems";
+import { withClosed, withUntilCompaction, type Items } from "./ephemeralInstructionItems";
 
-/** The longest that one timer waits. Node ends a much longer one at once. */
-const longestWait = 24 * 60 * 60_000;
-
-/** What is active in a chat, now and after each change or end time. */
+/** What is active in a chat, now and after each change. */
 export const observe = Effect.fn("EphemeralInstructions.observe")(function* (sessionId: string) {
   const scope = chatScope(sessionId);
   const failed = (message: string) => new CakeChatError({ operation: "ephemeral", message });
@@ -22,23 +19,12 @@ export const observe = Effect.fn("EphemeralInstructions.observe")(function* (ses
     Effect.flatMap((storage) => Effect.provideContext(ChatMemoryStorage, storage)),
     Effect.mapError(({ message }) => failed(message)),
   );
-  const current: Stream.Stream<Items, CakeChatError> = Stream.unwrap(
-    Effect.gen(function* () {
-      const now = yield* Clock.currentTimeMillis;
-      const items = (yield* memory.ephemeralInstructions(scope)).filter((item) =>
-        isActiveInstruction(item, now),
-      );
-      const end = Math.min(...items.map(({ endsAt }) => endsAt ?? Infinity));
-      return end === Infinity
-        ? Stream.succeed(items)
-        : Stream.concat(
-            Stream.succeed(items),
-            Stream.unwrap(Effect.as(Effect.sleep(Math.min(end - now, longestWait)), current)),
-          );
-    }).pipe(Effect.mapError(({ message }) => failed(message))),
+  const current = memory.ephemeralInstructions(scope).pipe(
+    Effect.map((items) => items.filter(isActiveInstruction)),
+    Effect.mapError(({ message }) => failed(message)),
   );
   return memory.changes(scope.chatId).pipe(
-    Stream.switchMap(() => current),
+    Stream.mapEffect(() => current),
     Stream.changesWith((left, right) => JSON.stringify(left) === JSON.stringify(right)),
   );
 });
@@ -63,14 +49,12 @@ export const change = Effect.fn("EphemeralInstructions.change")(
                 addedAt: now,
               },
             ];
-          case "SetEnd":
-            return withEnd(items, wanted.id, wanted.endsAt, now);
+          case "SetUntilCompaction":
+            return withUntilCompaction(items, wanted.id, wanted.untilCompaction);
           case "Close":
-            // It can have ended just before the click.
-            return items.some(
-              ({ id, ...item }) => id === wanted.id && isActiveInstruction(item, now),
-            )
-              ? withClosed(items, wanted.id, "user", now)
+            // It can have left the list just before the click.
+            return items.some((item) => item.id === wanted.id && isActiveInstruction(item))
+              ? withClosed(items, wanted.id, "user")
               : items;
         }
       }),
@@ -89,54 +73,47 @@ export function makeEphemeralInstructionControl(
     options: { readonly signal: AbortSignal },
   ) => Promise<A>,
 ): EphemeralInstructionControl {
-  const update = (next: (items: Items, now: number) => Items) =>
-    Effect.gen(function* () {
-      const now = yield* Clock.currentTimeMillis;
-      const memory = yield* ChatMemoryStorage;
-      return yield* memory.changeEphemeralInstructions(scope, (items) => next(items, now));
-    });
+  const update = (next: (items: Items) => Items) =>
+    Effect.flatMap(ChatMemoryStorage, (memory) => memory.changeEphemeralInstructions(scope, next));
   return {
     list: (signal) =>
       run(
-        Effect.gen(function* () {
-          const now = yield* Clock.currentTimeMillis;
-          const items = yield* (yield* ChatMemoryStorage).ephemeralInstructions(scope);
-          return items.filter((item) => isActiveInstruction(item, now));
-        }),
+        Effect.flatMap(ChatMemoryStorage, (memory) => memory.ephemeralInstructions(scope)).pipe(
+          Effect.map((items) => items.filter(isActiveInstruction)),
+        ),
         { signal },
       ),
-    add: ({ text, endsAt }, signal) =>
+    add: ({ text, untilCompaction }, signal) =>
       run(
         Effect.gen(function* () {
           const id = crypto.randomUUID();
+          const addedAt = yield* Clock.currentTimeMillis;
           // The call has the text, so the agent has it already.
           const source = (yield* (yield* ChatMemoryStorage).sources(scope)).at(-1);
-          yield* update((items, now) => {
-            const added: Items = [
-              ...items,
-              {
-                id,
-                kind: "instruction",
-                text,
-                addedBy: "agent",
-                addedAt: now,
-                ...(source ? { sourceSessionId: source.sessionId } : null),
-              },
-            ];
-            return endsAt === undefined ? added : withEnd(added, id, endsAt, now);
-          });
+          yield* update((items) => [
+            ...items,
+            {
+              id,
+              kind: "instruction",
+              text,
+              addedBy: "agent",
+              addedAt,
+              ...(untilCompaction ? { untilCompaction } : null),
+              ...(source ? { sourceSessionId: source.sessionId } : null),
+            },
+          ]);
           return id;
         }),
         { signal },
       ),
-    setEnd: async ({ id, endsAt }, signal) =>
+    setUntilCompaction: async ({ id, untilCompaction }, signal) =>
       void (await run(
-        update((items, now) => withEnd(items, id, endsAt, now)),
+        update((items) => withUntilCompaction(items, id, untilCompaction)),
         { signal },
       )),
     remove: async (id, signal) =>
       void (await run(
-        update((items, now) => withClosed(items, id, "agent", now)),
+        update((items) => withClosed(items, id, "agent")),
         { signal },
       )),
   };

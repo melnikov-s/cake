@@ -40,11 +40,10 @@ function renderChat(sessionId: string, items: readonly EphemeralInstruction[], f
             ? [...current, item(4, { kind: "instruction", text: wanted.text })]
             : wanted._tag === "Close"
               ? current.filter(({ id }) => id !== wanted.id)
-              : current.map((each) =>
-                  each.id === wanted.id && wanted.endsAt !== undefined
-                    ? { ...each, endsAt: wanted.endsAt }
-                    : each,
-                );
+              : current.map(({ untilCompaction, ...each }) => {
+                  const chosen = each.id === wanted.id ? wanted.untilCompaction : untilCompaction;
+                  return { ...each, ...(chosen ? { untilCompaction: true as const } : null) };
+                });
       });
     },
   );
@@ -133,8 +132,8 @@ describe.each([
   it("closes several and removes the pill with the last one", async () => {
     using fixture = renderChat(sessionId, [plain, release]);
     await fixture.user.click(await screen.findByRole("button", { name: "2 skills active" }));
-    await fixture.user.click(screen.getByRole("button", { name: "Close: plain" }));
-    await fixture.user.click(await screen.findByRole("button", { name: "Close: release" }));
+    await fixture.user.click(screen.getByRole("button", { name: "Remove now: plain" }));
+    await fixture.user.click(await screen.findByRole("button", { name: "Remove now: release" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: /active$/ })).toBeNull());
     expect(fixture.change.mock.calls).toEqual(
       [plain, release].map(({ id }) => [{ sessionId, change: { _tag: "Close", id } }, option]),
@@ -142,16 +141,27 @@ describe.each([
     expect(fixture.prompt).not.toHaveBeenCalled();
   });
 
-  it("sets an end time and shows it", async () => {
-    using fixture = renderChat(sessionId, [plain]);
-    await fixture.user.click(await screen.findByRole("button", { name: "1 skill active" }));
-    await fixture.user.click(screen.getByRole("button", { name: "Set end time: plain" }));
-    await fixture.user.click(await screen.findByRole("menuitem", { name: "1 hour" }));
-    expect(fixture.change).toHaveBeenCalledExactlyOnceWith(
-      { sessionId, change: { _tag: "SetEnd", id: plain.id, endsAt: now + 3_600_000 } },
-      option,
+  it("keeps one only until the next compaction, and undoes that", async () => {
+    using fixture = renderChat(sessionId, [plain, release]);
+    await fixture.user.click(await screen.findByRole("button", { name: "2 skills active" }));
+    const control = () => screen.getByRole("button", { name: "Keep until next compaction: plain" });
+    const texts = () =>
+      within(list())
+        .getAllByRole("listitem")
+        .map((row) => row.textContent?.trim());
+    expect(control().getAttribute("aria-pressed")).toBe("false");
+    await fixture.user.click(control());
+    await waitFor(() => expect(control().getAttribute("aria-pressed")).toBe("true"));
+    expect(texts()).toEqual(["plainAdded by you Until next compaction", "releaseAdded by agent"]);
+    await fixture.user.click(control());
+    await waitFor(() => expect(control().getAttribute("aria-pressed")).toBe("false"));
+    expect(texts()).toEqual(["plainAdded by you", "releaseAdded by agent"]);
+    expect(fixture.change.mock.calls).toEqual(
+      [true, false].map((untilCompaction) => [
+        { sessionId, change: { _tag: "SetUntilCompaction", id: plain.id, untilCompaction } },
+        option,
+      ]),
     );
-    await waitFor(() => expect(list().textContent).toMatch(/Ends .*00/));
   });
 
   it("adds an instruction with /instruct and sends no message", async () => {

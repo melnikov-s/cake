@@ -32,8 +32,8 @@ export class EphemeralInstructionStore extends Store<{
     return `${names.join(", ")} active`;
   }
 
-  setEnd(id: string, endsAt: number | undefined) {
-    return this.change({ _tag: "SetEnd", id, ...(endsAt === undefined ? null : { endsAt }) });
+  setUntilCompaction(id: string, untilCompaction: boolean) {
+    return this.change({ _tag: "SetUntilCompaction", id, untilCompaction });
   }
 
   close(id: string) {

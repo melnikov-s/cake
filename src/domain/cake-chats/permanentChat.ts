@@ -538,7 +538,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
           ? {
               current: {
                 changesModel: next !== undefined && changesModel(next),
-                ...(ephemeral.needsFreshContext(instructions, current.source.sessionId, Date.now())
+                ...(ephemeral.needsFreshContext(instructions, current.source.sessionId)
                   ? { closedInstructions: true as const }
                   : null),
               },
@@ -843,10 +843,9 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     const configuration = configurationNow();
     if (!configuration) return yield* Effect.fail(new Error(missingCakeDefaultModel));
     const told = yield* guidance;
-    const saved = yield* memory.ephemeralInstructions(memoryScope);
-    const at = yield* now;
-    const carried = saved.filter((item) => isActiveInstruction(item, at));
-    const dropped = saved.filter((item) => !carried.includes(item));
+    const { carried, dropped } = ephemeral.forFreshContext(
+      yield* memory.ephemeralInstructions(memoryScope),
+    );
     const composed = yield* compose(configuration, [
       ...running.keys(),
       ...queue.map(({ turnId }) => turnId),
@@ -956,7 +955,6 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     if (!current) return yield* start("first", turnId);
     const before = yield* current.handle.snapshot();
     const started = current.setup?.configuration;
-    const at = yield* now;
     const reason = sessionEnd({
       snapshot: before,
       started,
@@ -968,9 +966,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         ephemeral.needsFreshContext(
           yield* memory.ephemeralInstructions(memoryScope),
           current.source.sessionId,
-          at,
         ),
-      now: at,
+      now: yield* now,
     });
     if (reason) yield* start(reason, turnId);
   });
@@ -979,9 +976,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     const subject = yield* memory.currentSubject(memoryScope);
     const [view] = subject ? yield* describeSubjects([subject]) : [];
     const pending = main ? yield* memory.pendingNotes(chatId) : [];
-    const at = yield* now;
     const added = (yield* memory.ephemeralInstructions(memoryScope)).filter(
-      (item) => isActiveInstruction(item, at) && item.sourceSessionId !== current?.source.sessionId,
+      (item) => isActiveInstruction(item) && item.sourceSessionId !== current?.source.sessionId,
     );
     const latest = yield* guidance;
     const changed = current && changedGuidance(current.told, latest);

@@ -3278,6 +3278,9 @@ const ephemeral = {
     });
   }),
 };
+const untilCompaction = Effect.map(activeInstructions, (items) =>
+  items.flatMap((item) => (item.untilCompaction ? [item.name ?? item.text] : [])),
+);
 const plainText = "Use very plain language.";
 const releaseText = "Release.";
 /** The system prompt of the chat's newest session. */
@@ -3365,19 +3368,23 @@ const keepsInstructions = Effect.fn("Test.keepsInstructions")(function* (
   );
   step("closing several makes one fresh context");
 
-  yield* ephemeral.change({
-    _tag: "SetEnd",
+  // Kept until the next compaction, it stays active and starts none by itself.
+  yield* send(chat, runPlain);
+  yield* callCake("ephemeral-instructions.set-until-compaction", {
     id: yield* ephemeral.id("release"),
-    endsAt: Date.now() + 60_000,
+    untilCompaction: true,
   });
-  yield* send(chat, "Before the end");
+  yield* send(chat, "Still in this context");
+  yield* ephemeral.are(["agent skill release", "user skill plain"]);
+  assert.deepEqual(yield* untilCompaction, ["release"]);
   assert.equal((yield* sources).length, 3);
-  ahead += 61_000;
-  yield* ephemeral.are([]);
-  yield* send(chat, "After the end");
+  yield* ephemeral.close("plain");
+  yield* send(chat, "In the next context");
   assert.deepEqual((yield* reasons).slice(3), ["instructions-closed"]);
   assert.equal(occurrences(newestSystem(configuration), `\n${releaseText}`), 0);
-  step("an end time closes");
+  assert.ok(isOff(newestSystem(configuration), "release"));
+  yield* ephemeral.are([]);
+  step("what is kept until the next compaction ends with it");
 
   // The user's own instruction goes with their next message.
   yield* ephemeral.change({ _tag: "Add", text: "Say yes or no." });
@@ -3400,14 +3407,23 @@ const keepsInstructions = Effect.fn("Test.keepsInstructions")(function* (
 
   if (onPi) yield* closesDuringWork(chat, runPlain);
 
-  // For the next run: one stays, and one is closed that its context still has.
+  // For the next run: one stays, one ends with the next compaction, and one is closed that its
+  // context still has.
   yield* send(chat, runPlain);
+  yield* callCake("ephemeral-instructions.add", {
+    text: "Only in this context.",
+    untilCompaction: true,
+  });
   if (onPi)
     script.push({
       reply: fixtureToolCall("again", "bash", { command: "cat .agents/skills/release/SKILL.md" }),
     });
   yield* send(chat, onPi ? "Read the steps again" : "Use the skill release");
-  yield* ephemeral.are(["user skill plain", "agent skill release"]);
+  yield* ephemeral.are([
+    "user skill plain",
+    "agent instruction Only in this context.",
+    "agent skill release",
+  ]);
   yield* ephemeral.close("release");
 });
 
@@ -3509,13 +3525,15 @@ const instructionsSurviveRestart = Effect.fn("Test.instructionsSurviveRestart")(
   configuration: typeof first,
 ) {
   const chat = yield* acquireAvailable(chatId);
-  yield* ephemeral.are(["user skill plain"]);
+  yield* ephemeral.are(["user skill plain", "agent instruction Only in this context."]);
+  assert.deepEqual(yield* untilCompaction, ["Only in this context."]);
   const before = (yield* sources).length;
   yield* send(chat, "After the restart");
   assert.deepEqual((yield* reasons).slice(before), ["instructions-closed"]);
   const system = newestSystem(configuration);
   assert.equal(occurrences(system, plainText), 1);
   assert.equal(occurrences(system, `\n${releaseText}`), 0);
+  assert.ok(isOff(system, "Only in this context"));
   yield* ephemeral.are(["user skill plain"]);
   yield* send(chat, "Go on");
   assert.equal((yield* sources).length, before + 1);

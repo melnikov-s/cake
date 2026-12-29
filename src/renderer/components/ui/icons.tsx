@@ -536,6 +536,12 @@ export const ClockIcon = () => (
     <path d="M12 7v5l3 2" />
   </Icon>
 );
+/** Goes on up to a line and stops there. */
+export const UntilIcon = () => (
+  <Icon size={13} strokeWidth={2}>
+    <path d="M3 12h13m-5-5 5 5-5 5M21 5v14" />
+  </Icon>
+);
 export const RepeatIcon = ({ size = 13 }: { size?: number } = {}) => (
   <Icon size={size} strokeWidth={2}>
     <path d="m17 2 4 4-4 4" />

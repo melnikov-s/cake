@@ -32,8 +32,6 @@ const skill = (
   addedAt: Date.now(),
   ...rest,
 });
-const endsAt = new Date();
-endsAt.setHours(18, 30, 0, 0);
 
 const fixture = createRendererStoreFixture({
   projects: [projectRecord({ path: "/project", name: "Cake" })],
@@ -78,7 +76,7 @@ conversation.ephemeralInstructions = [
     "plain-language",
     "Explain it the way you would to a friend who does not write software.\n\nUse short sentences and everyday words. Leave out code and file names.",
   ),
-  skill(2, "idea-review", "Ask one question at a time.", { endsAt: endsAt.getTime() }),
+  skill(2, "idea-review", "Ask one question at a time.", { untilCompaction: true }),
   skill(3, "cake:prototype-ui", "Compare five alternatives.", { addedBy: "agent" }),
 ];
 
