@@ -38,6 +38,7 @@ function customAgent({ reports = false }: AgentOptions = {}) {
   const submitted: IntegrationInput[] = [];
   let emit: (event: IntegrationEvent) => void = () => undefined;
   let refusesStop = false;
+  let onStop = () => end("aborted");
   let offline = false;
   const visible = ({ text, displayText = text }: IntegrationInput) => displayText;
   const snapshot = () => ({
@@ -76,6 +77,25 @@ function customAgent({ reports = false }: AgentOptions = {}) {
         ...(reports ? { read: turn.read } : null),
       });
   };
+  /** `reads` is what it reports about its steering, which it reads first unless that is false. */
+  const finish = (reads?: boolean) => {
+    if (reads !== false) readAll();
+    const ended = [...running];
+    const turnIds = ended.flatMap(([turnId, turn]) => (turn.read ? [turnId] : []));
+    running.clear();
+    for (const [turnId, turn] of ended) if (!turn.read) accepted.delete(turnId);
+    for (const turnId of turnIds)
+      messages.push({ id: `row-${messages.length}`, role: "assistant", text: "Done.", turnId });
+    publish();
+    for (const [turnId, { input }] of ended)
+      emit({
+        type: "settled",
+        turnId,
+        outcome: "complete",
+        result: "Done.",
+        ...(reads !== undefined && input.delivery === "steer" ? { read: reads } : null),
+      });
+  };
   const integration: CakeIntegration = {
     id: "custom.steered",
     name: "Harbor",
@@ -109,7 +129,7 @@ function customAgent({ reports = false }: AgentOptions = {}) {
         },
         async stop() {
           if (refusesStop) throw new Error("The agent did not stop");
-          end("aborted");
+          onStop();
         },
         receipt: async (turnId) => (accepted.has(turnId) ? "consumed" : undefined),
         close: async () => {
@@ -124,16 +144,8 @@ function customAgent({ reports = false }: AgentOptions = {}) {
     submitted,
     readAll,
     crash: () => end("failed"),
-    finish() {
-      readAll();
-      const turnIds = [...running.keys()];
-      running.clear();
-      for (const turnId of turnIds)
-        messages.push({ id: `row-${messages.length}`, role: "assistant", text: "Done.", turnId });
-      publish();
-      for (const turnId of turnIds)
-        emit({ type: "settled", turnId, outcome: "complete", result: "Done." });
-    },
+    finish,
+    finishOnStop: () => (onStop = () => finish(false)),
     refuseStop: (value: boolean) => (refusesStop = value),
     goOffline: (value: boolean) => (offline = value),
   };
@@ -570,3 +582,127 @@ for (const away of [false, true])
         );
       }),
   );
+
+it.live("sends steering by itself that a custom agent finished without reading, in order", () =>
+  steered({ reports: true }, (session, agent) =>
+    Effect.gen(function* () {
+      const { handle } = session;
+      yield* handle.submit(message(3, "And the docs", "steer"));
+      yield* handle.submit(message(4, "Later", "follow-up"));
+      agent.finish(false);
+      yield* answers(agent, 2);
+      yield* settles(session, "1 complete");
+      expect(session.settled).toEqual(["1 complete"]);
+      expect(yield* notices(session)).toEqual([]);
+      expect(yield* handle.snapshot()).toMatchObject({ streaming: true, queuePaused: false });
+      yield* answerAll(agent, 2, 4);
+      yield* settles(session, "2 complete", "3 complete", "4 complete");
+      expect(texts(agent)).toEqual([
+        "Run the tests",
+        "Hurry this up",
+        "And the docs",
+        "Hurry this up",
+        "And the docs",
+        "Later",
+      ]);
+      expect(agent.submitted[3]?.turnId).toBe(turnId(2));
+      const { parts } = yield* handle.snapshot();
+      expect(conversation(parts).filter((row) => row === "user: Hurry this up")).toHaveLength(1);
+    }),
+  ),
+);
+
+for (const reads of [true, undefined])
+  it.live(
+    `doesn't send steering again when a custom agent finished ${reads ? "and read it" : "without saying whether it read it"}`,
+    () =>
+      steered({ reports: reads === true }, (session, agent) =>
+        Effect.gen(function* () {
+          yield* session.handle.submit(message(3, "Later", "follow-up"));
+          agent.finish(reads);
+          yield* answerAll(agent, 2, 2);
+          yield* settles(session, "1 complete", "2 complete", "3 complete");
+          expect(texts(agent)).toEqual(["Run the tests", "Hurry this up", "Later"]);
+          expect(yield* waiting(session)).toEqual([]);
+          expect(yield* notices(session)).toEqual([]);
+        }),
+      ),
+  );
+
+it.live("sends only the unread steering while the user holds the queue of a custom agent", () =>
+  steered({ reports: true }, (session, agent) =>
+    Effect.gen(function* () {
+      const { handle } = session;
+      yield* handle.submit(message(3, "Later", "follow-up"));
+      yield* handle.setQueuePaused(true);
+      agent.finish(false);
+      yield* answerAll(agent, 2, 2);
+      yield* settles(session, "2 complete");
+      yield* Effect.sleep("100 millis");
+      expect((yield* waiting(session)).map((row) => row.split(": ")[1])).toEqual(["Later"]);
+      expect(yield* handle.snapshot()).toMatchObject({ streaming: false, queuePaused: true });
+      expect(texts(agent)).toEqual(inOrder.slice(0, 3));
+    }),
+  ),
+);
+
+it.live("sends another session's steering that a custom agent finished without reading", () =>
+  Effect.gen(function* () {
+    const root = yield* temporaryRoot;
+    const agent = customAgent({ reports: true });
+    yield* inBackend(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        yield* session.handle.submit(message(1, "Run the tests", "prompt"));
+        yield* session.handle.submit(delegated(2, "From the parent"));
+        agent.finish(false);
+        yield* answerAll(agent, 2, 2);
+        yield* settles(session, "1 complete", "2 complete");
+        expect(agent.submitted).toHaveLength(3);
+        settledOnce(session);
+      }),
+      root,
+      agent.integration,
+    );
+  }),
+);
+
+it.live("doesn't go on by itself when a custom agent finished just as the user stopped it", () =>
+  steered({ reports: true }, (session, agent) =>
+    Effect.gen(function* () {
+      const { handle } = session;
+      agent.finishOnStop();
+      yield* handle.abort({ by: "user" });
+      yield* settles(session, "1 complete");
+      yield* Effect.sleep("100 millis");
+      expect(yield* waiting(session)).toEqual(["steering: Hurry this up"]);
+      expect(yield* handle.snapshot()).toMatchObject({ streaming: false, queuePaused: true });
+      yield* handle.submit(typed(3, "continue"));
+      yield* answerAll(agent, 2, 3);
+      yield* settles(session, "2 complete", "3 complete");
+      expect(texts(agent)).toEqual(inOrder);
+    }),
+  ),
+);
+
+it.live("treats a Stop as before in the turn of steering that went out by itself", () =>
+  steered({ reports: true }, (session, agent) =>
+    Effect.gen(function* () {
+      agent.finish(false);
+      yield* answers(agent, 2);
+      yield* session.handle.submit(message(3, "And the docs", "steer"));
+      yield* session.handle.abort({ by: "user" });
+      yield* settles(session, "2 aborted");
+      expect(yield* waiting(session)).toEqual(["steering: And the docs"]);
+      yield* session.handle.submit(typed(4, "continue"));
+      yield* answerAll(agent, 3, 4);
+      yield* settles(session, "3 complete", "4 complete");
+      expect(texts(agent).slice(2)).toEqual([
+        "Hurry this up",
+        "And the docs",
+        "And the docs",
+        "continue",
+      ]);
+    }),
+  ),
+);

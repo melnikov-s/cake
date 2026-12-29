@@ -69,7 +69,11 @@ import {
   type CakeSessionRuntimeAcquireOptions,
   type SessionRuntimeUpdate,
 } from "../../services/integrations/CakeSessionRuntimes";
-import { isCrossSessionInput, withReadUnknown } from "../../services/integrations/input-context";
+import {
+  isCrossSessionInput,
+  readUnknownBy,
+  withReadUnknown,
+} from "../../services/integrations/input-context";
 import { trackSendStep } from "../../services/integrations/send-step";
 import { piSnapshot } from "../../services/pi/integration-projection";
 import { isTopicHumanInput } from "../../services/pi/runtime/internal-input-projection";
@@ -1565,8 +1569,10 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     yield* takeBackSteers();
     const returned = [...before].filter(([id]) => queue.some(({ turnId }) => turnId === id));
     if (!returned.length) return;
-    // Only a crash of the user's own reply is theirs to look at first.
-    if (returned.every(([, { inBackground }]) => inBackground)) spawn(next);
+    const unsure = queue.some((item) => before.has(item.turnId) && readUnknownBy(item));
+    // Only a crash of the user's own reply is theirs to look at first, and a message that the
+    // agent may have read already.
+    if (!unsure && returned.every(([, { inBackground }]) => inBackground)) spawn(next);
     else paused = true;
     yield* publish;
   });

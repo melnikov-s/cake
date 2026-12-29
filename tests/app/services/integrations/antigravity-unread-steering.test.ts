@@ -449,3 +449,269 @@ it.live("sends a steering message that Antigravity had not read when Cake itself
     );
   }),
 );
+
+type Timing = FakeAgyState["savesSteering"];
+/** When `agy` saves a prompt, which nobody has verified for the real one. */
+const timings: readonly [string, Timing][] = [
+  ["on arrival", "on-arrival"],
+  ["when the model reads it", undefined],
+  ["a little after the model read it", 300],
+];
+const longAfter = 60_000;
+
+/** Antigravity writes its reply, or has just written it, when the steering arrives. */
+const steeredLate = <E, R>(
+  state: FakeAgyState,
+  use: (session: Session, fake: Fake) => Effect.Effect<void, E, R>,
+  ...steering: readonly (ReturnType<typeof message> | ReturnType<typeof delegated>)[]
+) =>
+  Effect.gen(function* () {
+    const { fake, cake } = yield* setup(state);
+    yield* cake(
+      Effect.gen(function* () {
+        const session = yield* openWatched;
+        yield* session.handle.submit(message(1, "REPLY_SLOWLY", "prompt"));
+        yield* until(session.handle.snapshot(), ({ parts }) =>
+          conversation(parts).some((row) => row.startsWith("assistant: Here is")),
+        );
+        const given = steering.length ? steering : [message(2, "Hurry this up", "steer")];
+        for (const [index, input] of given.entries()) {
+          yield* session.handle.submit(input);
+          yield* until(
+            Effect.sync(() => prompts(fake)),
+            (all) => all.length === index + 2,
+          );
+        }
+        yield* use(session, fake);
+        settledOnce(session);
+      }),
+    );
+  });
+/** How often each prompt contains the text. */
+const sent = (fake: Fake, text: string) =>
+  prompts(fake).flatMap((prompt, index) => (JSON.stringify(prompt).includes(text) ? [index] : []));
+
+for (const [when, savesSteering] of timings) {
+  it.live(`never sends steering again that Antigravity read, if it saves it ${when}`, () =>
+    steered({ savesSteering }, (session, fake) =>
+      Effect.gen(function* () {
+        fake.set({ savesSteering, finishes: true });
+        yield* settles(session, "1 complete", "2 complete");
+        yield* Effect.sleep("400 millis");
+        expect(prompts(fake)).toHaveLength(2);
+        const { parts, queuePaused } = yield* session.handle.snapshot();
+        expect(queuePaused).toBe(false);
+        expect(yield* waiting(session)).toEqual([]);
+        expect(notices(parts)).toEqual([]);
+      }),
+    ),
+  );
+
+  it.live(`never sends steering again that got a turn of its own, if it is saved ${when}`, () =>
+    steeredLate({ savesSteering }, (session, fake) =>
+      Effect.gen(function* () {
+        const late = { savesSteering, runsLateSteering: true, answersLate: 200 };
+        fake.set({ ...late, finishes: true });
+        yield* settles(session, "1 complete", "2 complete");
+        yield* Effect.sleep("400 millis");
+        expect(prompts(fake)).toHaveLength(2);
+        const { parts } = yield* session.handle.snapshot();
+        expect(conversation(parts)).toEqual([
+          "user: REPLY_SLOWLY",
+          "assistant: Here is the answer.",
+          "user: Hurry this up",
+          "assistant: On it.",
+        ]);
+        expect(notices(parts)).toEqual([]);
+        expect(yield* waiting(session)).toEqual([]);
+      }),
+    ),
+  );
+
+  for (const saidAll of [false, true])
+    for (const answersLate of [undefined, 200])
+      it.live(
+        `${savesSteering === "on-arrival" ? "leaves steering alone" : "sends steering by itself"} that came ${saidAll ? "after" : "during"} the last words${answersLate ? " and was answered after the turn" : ""}, if it is saved ${when}`,
+        () =>
+          steeredLate(
+            { savesSteering, saidAll },
+            (session, fake) =>
+              Effect.gen(function* () {
+                const { handle } = session;
+                yield* handle.submit(message(4, "Later", "follow-up"));
+                fake.set({ savesSteering, answersLate, finishes: true });
+                const ends = ["1 complete", "2 complete", "3 complete", "4 complete"];
+                yield* settles(session, ...ends);
+                const { parts, queuePaused } = yield* handle.snapshot();
+                expect(queuePaused).toBe(false);
+                expect(notices(parts)).toEqual([]);
+                expect(yield* waiting(session)).toEqual([]);
+                if (savesSteering === "on-arrival") {
+                  expect(prompts(fake)).toHaveLength(4);
+                  return;
+                }
+                expect(sent(fake, "Hurry this up")).toEqual([1, 3]);
+                expect(sent(fake, "And the docs")).toEqual([2, 3]);
+                expect(sent(fake, "Later")).toEqual([4]);
+                expect(conversation(parts)).toEqual([
+                  "user: REPLY_SLOWLY",
+                  "assistant: Here is the answer.",
+                  "user: Hurry this up",
+                  "user: And the docs",
+                  "assistant: Echo (gemini-4-neon/high): And the docs",
+                  "user: Later",
+                  "assistant: Echo (gemini-4-neon/high): Later",
+                ]);
+              }),
+            message(2, "Hurry this up", "steer"),
+            message(3, "And the docs", "steer"),
+          ),
+      );
+}
+
+/** Nobody can tell, so the message waits, and only what the user does sends it again. */
+const waitsUnsure = Effect.fn("Test.waitsUnsure")(function* (session: Session, fake: Fake) {
+  const { handle } = session;
+  yield* settles(session, "1 complete");
+  yield* until(waiting(session), (rows) => rows.length > 0);
+  yield* Effect.sleep("300 millis");
+  expect(yield* waiting(session)).toEqual(["steering: Hurry this up"]);
+  const { parts, queuePaused, streaming } = yield* handle.snapshot();
+  expect({ queuePaused, streaming }).toEqual({ queuePaused: true, streaming: false });
+  expect(notices(parts)).toEqual([
+    expect.stringMatching(/^Cake can’t tell whether Antigravity read your message “Hurry/),
+  ]);
+  expect(prompts(fake)).toHaveLength(2);
+  yield* handle.submit(typed(3, "continue"));
+  yield* settles(session, "2 complete", "3 complete");
+  expect(sent(fake, "Hurry this up")).toEqual([1, 2]);
+  expect(notices((yield* handle.snapshot()).parts)).toEqual([]);
+});
+
+it.live("neither drops nor resends steering that may have been read, but isn't saved in time", () =>
+  steered({ savesSteering: longAfter }, (session, fake) =>
+    Effect.gen(function* () {
+      fake.set({ savesSteering: longAfter, finishes: true });
+      yield* waitsUnsure(session, fake);
+    }),
+  ),
+);
+
+for (const savesSteering of [longAfter, 300])
+  it.live(
+    `doesn't take steering for unread when the reply went on after it, saved after ${savesSteering} ms`,
+    () =>
+      steeredLate({}, (session, fake) =>
+        Effect.gen(function* () {
+          fake.set({ savesSteering, readsSteering: true, finishes: true });
+          if (savesSteering === longAfter) return yield* waitsUnsure(session, fake);
+          yield* settles(session, "1 complete", "2 complete");
+          expect(yield* waiting(session)).toEqual([]);
+          expect(prompts(fake)).toHaveLength(2);
+        }),
+      ),
+  );
+
+it.live("sends another session's steering that Antigravity finished without reading", () =>
+  steeredLate(
+    {},
+    (session, fake) =>
+      Effect.gen(function* () {
+        fake.set({ finishes: true });
+        yield* settles(session, "1 complete", "2 complete");
+        expect(sent(fake, "From the parent")).toEqual([1, 2]);
+      }),
+    delegated(2, "From the parent"),
+  ),
+);
+
+for (const answersLate of [undefined, 200])
+  it.live(
+    `keeps later steering behind steering that may have been read${answersLate ? ", also when both are answered after the turn" : ""}`,
+    () =>
+      steeredLate({ noTranscript: true }, (session, fake) =>
+        Effect.gen(function* () {
+          const { handle } = session;
+          fake.set({ noTranscript: true, saidAll: true });
+          yield* until(handle.snapshot(), ({ parts }) =>
+            conversation(parts).includes("assistant: Here is the answer."),
+          );
+          yield* handle.submit(message(3, "And the docs", "steer"));
+          yield* until(
+            Effect.sync(() => prompts(fake)),
+            (all) => all.length === 3,
+          );
+          fake.set({ noTranscript: true, saidAll: true, answersLate, finishes: true });
+          yield* until(waiting(session), (rows) => rows.length === 2);
+          yield* Effect.sleep("300 millis");
+          expect(yield* waiting(session)).toEqual([
+            "steering: Hurry this up",
+            "steering: And the docs",
+          ]);
+          const [notice, ...more] = notices((yield* handle.snapshot()).parts);
+          expect(more).toEqual([]);
+          expect(notice).toContain("Hurry this up");
+          expect(notice).not.toContain("And the docs");
+          yield* handle.submit(typed(4, "continue"));
+          yield* settles(session, "1 complete", "2 complete", "3 complete", "4 complete");
+          expect(sent(fake, "Hurry this up")).toEqual([1, 3]);
+          expect(sent(fake, "And the docs")).toEqual([2, 3]);
+        }),
+      ),
+  );
+
+it.live("answers another session apart from the user when both steered too late", () =>
+  steeredLate(
+    {},
+    (session, fake) =>
+      Effect.gen(function* () {
+        fake.set({ finishes: true });
+        yield* settles(session, "1 complete", "2 complete", "3 complete", "4 complete");
+        expect(sent(fake, "Hurry this up")).toEqual([1, 4]);
+        expect(sent(fake, "From the parent")).toEqual([2, 5]);
+        expect(sent(fake, "And the docs")).toEqual([3, 6]);
+      }),
+    message(2, "Hurry this up", "steer"),
+    delegated(3, "From the parent"),
+    message(4, "And the docs", "steer"),
+  ),
+);
+
+it.live("tells another session when Antigravity finished and may have read its message", () =>
+  steeredLate(
+    {},
+    (session, fake) =>
+      Effect.gen(function* () {
+        fake.set({ savesSteering: longAfter, readsSteering: true, finishes: true });
+        yield* settles(session, "1 complete", "2 failed");
+        expect(session.failures.get(turnId(2))).toMatch(
+          /^Cake can’t tell whether Antigravity read this message/,
+        );
+        expect(prompts(fake)).toHaveLength(2);
+        expect(yield* session.handle.snapshot()).toMatchObject({ queuePaused: false });
+      }),
+    delegated(2, "From the parent"),
+  ),
+);
+
+it.live("stops as before while Cake waits for the transcript of a finished turn", () =>
+  steered({ savesSteering: longAfter }, (session, fake) =>
+    Effect.gen(function* () {
+      fake.set({ savesSteering: longAfter, finishes: true });
+      yield* until(session.handle.snapshot(), ({ parts }) =>
+        conversation(parts).some((row) => row.startsWith("assistant: Read")),
+      );
+      yield* session.handle.abort({ by: "user" });
+      yield* until(
+        Effect.sync(() => session.settled),
+        (settled) => settled.some((entry) => entry.startsWith("1 ")),
+      );
+      yield* Effect.sleep("1200 millis");
+      expect(yield* waiting(session)).toEqual(["steering: Hurry this up"]);
+      expect(yield* session.handle.snapshot()).toMatchObject({ streaming: false });
+      yield* session.handle.submit(typed(3, "continue"));
+      yield* settles(session, "2 complete", "3 complete");
+      expect(prompts(fake)).toHaveLength(3);
+    }),
+  ),
+);

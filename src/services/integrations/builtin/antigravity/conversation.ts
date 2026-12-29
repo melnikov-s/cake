@@ -215,6 +215,8 @@ export class Conversation {
   #replySequence = 0;
   #activeTextId: string | undefined;
   #activeThinkingId: string | undefined;
+  #updates = 0;
+  #outputs = 0;
   model: string | undefined;
 
   get parts(): readonly IntegrationPart[] {
@@ -258,6 +260,41 @@ export class Conversation {
             (part.kind === "text" && part.role === "assistant"),
         )
     );
+  }
+
+  /** Counts everything that Antigravity reported about its work. */
+  get updates() {
+    return this.#updates;
+  }
+
+  /** Counts what its model said, thought or called. */
+  get outputs() {
+    return this.#outputs;
+  }
+
+  /**
+   * Whether this step of the model began before the message arrived, and was the last one. The
+   * model can't have read the message then. Text of two steps can share a row, so the row has to
+   * be exactly this step.
+   */
+  beganBefore(turnId: string, step: Pick<NativeEntry, "text" | "thinking" | "toolCalls">) {
+    const first = this.#inputs.get(turnId)?.[0];
+    const { parts } = this;
+    const message = parts.findIndex(({ id }) => id === first);
+    const own = parts.findLastIndex((part) => part.kind === "text" && part.role === "assistant");
+    const reply = parts[own];
+    const same = (text: string, saved = "") => text.trim() !== "" && text.trim() === saved.trim();
+    if (message < 0 || reply?.kind !== "text" || step.toolCalls || !same(reply.text, step.text))
+      return false;
+    const later = parts
+      .slice(Math.min(own, message))
+      .some((part) => part !== reply && (part.kind === "tool" || part.kind === "reasoning"));
+    if (later) return false;
+    if (own < message) return true;
+    const thinking = parts
+      .slice(0, message)
+      .findLast((part) => part.kind !== "text" || part.role !== "user");
+    return thinking?.kind === "reasoning" && same(thinking.text, step.thinking);
   }
 
   answerTo(turnId: string): string | undefined {
@@ -419,6 +456,16 @@ export class Conversation {
   /** Applies one live ACP `session/update` notification, returning changed parts if any. */
   applyUpdate(notification: AcpSessionNotification): readonly IntegrationPart[] {
     const { update, sessionId } = notification;
+    const { sessionUpdate, toolCallId = "" } = update;
+    if (
+      sessionUpdate !== "user_message_chunk" &&
+      sessionUpdate !== "notice" &&
+      !isForwardedChildToolCall(toolCallId, sessionId)
+    ) {
+      this.#updates += 1;
+      if (/^(?:agent_message_chunk|agent_thought_chunk|tool_call)$/.test(sessionUpdate))
+        this.#outputs += 1;
+    }
     if (update.sessionUpdate === "agent_thought_chunk") {
       const chunk = update.content && "text" in update.content ? update.content.text : undefined;
       if (!chunk) return [];

@@ -2,15 +2,15 @@
 
 **Host-managed queue (recommended for single-turn agents).** Declare `capabilities: { queue: true }` (and optionally `steer: true` / `recover: true`) and **omit `session.queue`**. Cake automatically wraps your session with its standard queue: single-turn serialization, edit, move, remove, pause/resume, `sendNow`, mid-turn `steer`, cross-session immediate failure, queued `/toolprune` (if `pruneTools` is present), and queued-turn restart recovery. Your `submit()` only handles one active turn at a time (plus `{ delivery: "steer" }` while active if `capabilities.steer` is true).
 
-**Report whether steering was read.** A stop or crash can come before the agent reads a steering message. Settle each input of that turn with `read`, so that Cake neither loses the message nor sends it twice:
+**Report whether steering was read.** A turn can end before the agent reads a steering message: after a stop or crash, or because the message came during its last words. Settle each input, also a `complete` one, of that turn with `read`, so that Cake neither loses the message nor sends it twice:
 
 ```ts
 emit({ type: "settled", turnId, outcome: "aborted", read: agentRead.has(turnId) });
 ```
 
-- `read: false`: the message waits in the queue and goes out ahead of the user's next one. Cake submits it again with the same `turnId`, so forget it: leave it out of snapshots, and return `undefined` from `receipt`.
+- `read: false`: after `complete`, Cake sends the message right away as the next turn, ahead of the queue. After `aborted` or `failed`, it waits in the queue and goes out ahead of the user's next one. Cake submits it again with the same `turnId`, so forget it: leave it out of snapshots, and return `undefined` from `receipt`.
 - `read: true`: it stays in the conversation and is never sent again.
-- Without `read`, Cake can't tell. It keeps the message waiting, tells the user that the agent may have read it, and submits it again with a new `turnId`. Guess neither value; leave it out if you don't know.
+- Without `read`, a `complete` input counts as read, so a message that came too late is lost. After `aborted` or `failed`, Cake can't tell. It keeps the message waiting, tells the user that the agent may have read it, and submits it again with a new `turnId`. Guess neither value; leave it out if you don't know.
 
 Returned messages arrive one at a time, as turns with the delivery "follow-up".
 

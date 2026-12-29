@@ -198,7 +198,7 @@ function readUnknownNotice(queue: readonly IntegrationInput[]): UiPart[] {
       id: "cake-read-unknown",
       tone: "warning",
       title: `Cake can’t tell whether ${agent} read ${your}`,
-      detail: `${quoted.join(", ")} ${was} sent before ${agent} stopped. ${waits} out again ahead of your next message. Remove ${it} there if ${agent} already acted on ${it}.`,
+      detail: `${quoted.join(", ")} ${was} sent before the turn ended. ${waits} out again ahead of your next message. Remove ${it} there if ${agent} already acted on ${it}.`,
     },
   ];
 }

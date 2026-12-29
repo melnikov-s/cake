@@ -830,16 +830,18 @@ export type IntegrationEvent =
        */
       readonly refusedByPlan?: true;
       /**
-       * Whether the agent read the input before it was aborted or failed. Report it for steering,
-       * which can arrive too late. Used when Cake holds the queue, so without `session.queue`.
+       * Whether the agent read the input before its turn ended. Report it for steering, which can
+       * arrive too late. Used when Cake holds the queue, so without `session.queue`.
        *
-       * - `false`: the input waits in the queue and goes out ahead of what the user sends next.
-       *   Cake then submits it again with the same `turnId`, so forget it: leave it out of your
-       *   snapshots, and answer `undefined` from `receipt`.
+       * - `false`: Cake submits the input again with the same `turnId`, so forget it: leave it out
+       *   of your snapshots, and answer `undefined` from `receipt`. After `complete`, steering goes
+       *   out right away as the next turn, ahead of the queue. After `aborted` or `failed`, it
+       *   waits and goes out ahead of what the user sends next.
        * - `true`: it stays in the conversation and is never sent again.
-       * - Left out, for steering: Cake can't tell, so it keeps the message waiting like an unread
-       *   one, and tells the user that the agent may have read it. It goes out again with a new
-       *   `turnId`. Any other input counts as read.
+       * - Left out: after `complete`, the input counts as read. After `aborted` or `failed`, Cake
+       *   can't tell about steering, so it keeps the message waiting like an unread one, and tells
+       *   the user that the agent may have read it. It goes out again with a new `turnId`. Any
+       *   other input counts as read.
        */
       readonly read?: boolean;
     }

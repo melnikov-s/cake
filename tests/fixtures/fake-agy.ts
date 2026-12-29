@@ -27,6 +27,17 @@ export interface FakeAgyState {
   readonly finishes?: boolean;
   /** What a cancel does to the held turn: nothing, or it reads the steering just before it stops. */
   readonly onCancel?: "hangs" | "reads";
+  /**
+   * When a steering prompt gets into the transcript: when it arrives, or this many milliseconds
+   * after the model read it. Without it, at the moment that the model reads it.
+   */
+  readonly savesSteering?: "on-arrival" | number;
+  /** The reply that begins slowly is complete, but its turn has not ended yet. */
+  readonly saidAll?: boolean;
+  /** Runs steering that came too late as turns of their own, and answers each at its end. */
+  readonly runsLateSteering?: boolean;
+  /** Answers steering this many milliseconds after the end of the turn. */
+  readonly answersLate?: number;
   /** Keeps no transcript, so that nobody can tell what it read. */
   readonly noTranscript?: boolean;
   /** What `agy usage --json` prints. Without it, the command fails. */
@@ -203,15 +214,43 @@ function readSteering(sessionId: string) {
   for (const prompt of steering) {
     if (readPrompts.has(prompt.id)) continue;
     readPrompts.add(prompt.id);
-    writeTranscriptStep(sessionId, { type: "USER_INPUT", content: prompt.text });
+    const { savesSteering } = readState();
+    const save = () => writeTranscriptStep(sessionId, { type: "USER_INPUT", content: prompt.text });
+    if (savesSteering === undefined) save();
+    else if (savesSteering !== "on-arrival") setTimeout(save, savesSteering).unref();
     record({ event: "read-steering", knows: known(sessionId) });
   }
 }
 
-function endSteering(stopReason: string) {
-  for (const { id, answered } of steering)
-    if (!answered) send({ jsonrpc: "2.0", id, result: { stopReason } });
+function endSteering(sessionId: string, stopReason: string) {
+  const ended = steering;
   steering = [];
+  const { runsLateSteering, answersLate } = readState();
+  const answer = () => {
+    for (const prompt of ended) {
+      if (runsLateSteering && !readPrompts.has(prompt.id)) {
+        steering = [prompt];
+        readSteering(sessionId);
+        steering = [];
+        replyWith(sessionId, "On it.");
+      }
+      if (!prompt.answered) send({ jsonrpc: "2.0", id: prompt.id, result: { stopReason } });
+    }
+  };
+  if (answersLate === undefined) answer();
+  else setTimeout(answer, answersLate);
+}
+
+function say(sessionId: string, text: string) {
+  notify(sessionId, {
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text },
+  });
+}
+
+function replyWith(sessionId: string, text: string) {
+  say(sessionId, text);
+  writeTranscriptStep(sessionId, { type: "PLANNER_RESPONSE", model: currentModel, content: text });
 }
 
 function writeTranscriptStep(sessionId: string, step: Record<string, unknown>) {
@@ -286,6 +325,8 @@ async function handlePrompt(id: number, params: Record<string, unknown>) {
     const answered = readState().acknowledgesSteering === true;
     if (answered) send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
     steering.push({ id, text: rawText, answered });
+    if (readState().savesSteering === "on-arrival")
+      writeTranscriptStep(sessionId, { type: "USER_INPUT", content: rawText });
     return;
   }
 
@@ -313,20 +354,42 @@ async function handlePrompt(id: number, params: Record<string, unknown>) {
         if (finishes || (canceled && onCancel !== "hangs")) break;
       }
       const stopReason = canceled ? "cancelled" : "end_turn";
-      if (!canceled) {
-        const reply = `Read: ${known(sessionId).join(" | ")}`;
-        notify(sessionId, {
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: reply },
-        });
-        writeTranscriptStep(sessionId, {
-          type: "PLANNER_RESPONSE",
-          model: currentModel,
-          content: reply,
-        });
-      }
+      if (!canceled) replyWith(sessionId, `Read: ${known(sessionId).join(" | ")}`);
       send({ jsonrpc: "2.0", id, result: { stopReason } });
-      endSteering(stopReason);
+      endSteering(sessionId, stopReason);
+      return;
+    }
+
+    // One step without tools. Steering that arrives now is read in another step, or not at all.
+    if (typedText.includes("REPLY_SLOWLY")) {
+      const thinking = "Which answer?";
+      notify(sessionId, {
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: thinking },
+      });
+      let { saidAll } = readState();
+      say(sessionId, saidAll ? "Here is the answer." : "Here is ");
+      while (true) {
+        const { finishes, saidAll: goesOn } = readState();
+        if (!saidAll && (finishes || goesOn)) {
+          say(sessionId, "the answer.");
+          saidAll = true;
+        }
+        if (finishes) break;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      writeTranscriptStep(sessionId, {
+        type: "PLANNER_RESPONSE",
+        model: currentModel,
+        thinking,
+        content: "Here is the answer.",
+      });
+      if (readState().readsSteering) {
+        readSteering(sessionId);
+        replyWith(sessionId, " And I hurry.");
+      }
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+      endSteering(sessionId, "end_turn");
       return;
     }
 

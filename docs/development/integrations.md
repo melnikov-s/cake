@@ -242,6 +242,12 @@ Cake looks for `agy` on `PATH`, then in `~/.local/bin`. To use one exact program
 - If the transcript is missing, damaged, or lacks a message that Antigravity visibly answered, Cake can't tell what was read. It keeps the message waiting and says so in the conversation, so the user can remove it. It never drops it.
 - An unread message from another session fails, and its sender is told.
 
+**Steering that comes too late for a turn that ends normally.** `agy` still runs then, and nobody has verified when it writes a message to its transcript, so a missing one isn't proof. `#sortSteering` in `session.ts` decides, in this order:
+
+1. The message is in the transcript, or `agy` worked on it after the other turn had ended: it was read, and is never sent again. If `agy` saves messages on arrival, an unread one looks read here and is lost.
+2. `agy` reported no work after the message arrived, or its last step in the transcript is exactly the reply that had begun before: it was not read. It goes out at once as the next turn, ahead of the queue, together with other unread ones.
+3. Otherwise Cake waits up to a second for the transcript. If the message still isn't there, nobody can tell. It waits in the queue, which pauses, and the conversation says so. Steering that came after it waits too, so that nothing overtakes it. If another session sent it, that session is told.
+
 **Plan usage.** Cake runs `agy usage --json`, which makes no model call and needs 1.5.22 or later. It reports the share left, and Cake shows the share used. The command ignores a custom `GEMINI_HOME` (checked with 1.6.4: with an empty one it still answered for the account in `~/.gemini`). Cake shows nothing for such a setup, because the numbers could be another account's. `/usage` over ACP has no documented format, so Cake doesn't use it. See [Plan usage](#plan-usage).
 
 **Where it lives:** `src/services/integrations/builtin/antigravity/`.
@@ -503,7 +509,7 @@ Cake saves the parent's instructions and the last inherited row in the copy's se
 
 **Host-managed queues (default).** Declare `capabilities.queue: true` and omit `session.queue` so Cake's integration host (`src/services/integrations/host-queue.ts`) owns the queue for you. Your session only needs to run one turn at a time (plus `submit({ delivery: "steer", ... })` if you also declare `capabilities.steer`). Cake automatically supplies serialization, `queue.edit`, `queue.move`, `queue.remove`, `queue.pause`, `queue.sendNow`, `queue.steer`, direct-prompt overtaking of paused queues, immediate failure of cross-session messages without pausing the user's queue, queued `/toolprune` when `pruneTools` is present, and queued-turn restart recovery when `capabilities.recover` is declared.
 
-_Steering that a Stop or crash came before._ Only your integration knows whether the agent read it. Say so with `read` when you settle a turn as `aborted` or `failed`:
+_Steering that the agent may not have read._ A Stop or crash can come first, or the message comes during the agent's last words. Only your integration knows. Say so with `read` when you settle a turn. After `aborted` or `failed`:
 
 | `read`                    | What Cake does with the user's message                                                                                                                                                |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -512,7 +518,9 @@ _Steering that a Stop or crash came before._ Only your integration knows whether
 | Left out, for steering    | Keeps it waiting too, and tells the user that the agent may have read it. It goes out again with a new `turnId`, because the agent may ignore one it knows.                           |
 | Left out, for other input | Counts it as read.                                                                                                                                                                    |
 
-Your session gets returned messages one at a time, each as a turn of its own with the delivery `follow-up`. An unread message from another session fails instead, and its sender is told.
+After `complete`, steering with `read: false` goes out right away as the next turn, with the same `turnId`, ahead of what the user queued and also while the queue is paused. If you leave `read` out, the message counts as read.
+
+Your session gets returned messages one at a time, each as a turn of its own with the delivery `follow-up`. After `aborted` or `failed`, an unread message from another session fails instead, and its sender is told.
 
 A send can be canceled: Cake gives up after 30 seconds, or later while the session reports `startingSince`, and then aborts the `signal` that it passed to `submit`. The user was told that the message was not sent, so never send it afterwards. The shared queue handles this for a start; honor `signal` in your own `submit` too.
 

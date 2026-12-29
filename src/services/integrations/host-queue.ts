@@ -121,6 +121,7 @@ type SessionQueueHooks<Prepared = void> = SessionQueueDispatch<Prepared> & {
  *
  * A waiting message with the delivery `steer` is one that the agent was given but never read. It
  * goes out with whatever the user sends next, ahead of it. One that the user queued does not.
+ * If the agent finished its turn normally, it goes out by itself (`sendUnread`).
  */
 export class SessionQueue<Prepared = void> {
   readonly #hooks: SessionQueueHooks<Prepared>;
@@ -318,7 +319,11 @@ export class SessionQueue<Prepared = void> {
   /** Takes what goes out next: one message, or those that were released together. */
   #takeNext(first: IntegrationInput) {
     const end = this.#pending.findIndex(
-      (item) => !this.#released.has(item.turnId) || this.#asksToPrune(item),
+      (item) =>
+        !this.#released.has(item.turnId) ||
+        this.#asksToPrune(item) ||
+        // Its sender gets an answer, or an error, of its own.
+        isCrossSessionInput(item),
     );
     const together = this.#hooks.readsTogether
       ? this.#pending.slice(0, end < 0 ? this.#pending.length : end)
@@ -527,6 +532,32 @@ export class SessionQueue<Prepared = void> {
       else this.#paused = true;
     }
     return { returned: human.length, undelivered };
+  }
+
+  /**
+   * The agent finished a turn without reading this steering. Nobody stopped anything, so it goes
+   * out next by itself, ahead of what the user queued and also while the user holds that.
+   */
+  sendUnread(inputs: readonly IntegrationInput[]) {
+    // Behind those of the same turn. Older steering that the agent may have read keeps waiting.
+    const at =
+      this.#pending.findLastIndex(
+        ({ turnId, delivery }) => delivery === "steer" && this.#released.has(turnId),
+      ) + 1;
+    this.#pending.splice(
+      at,
+      0,
+      ...inputs.map((input) => ({ ...input, delivery: "steer" as const })),
+    );
+    this.#released = new Set([...this.#released, ...inputs.map(({ turnId }) => turnId)]);
+  }
+
+  /** Whether steering among these waits for what the user sends next. */
+  holdsUnread(turnIds: ReadonlySet<string>) {
+    return this.#pending.some(
+      ({ turnId, delivery }) =>
+        delivery === "steer" && turnIds.has(turnId) && !this.#released.has(turnId),
+    );
   }
 
   /** Call when an active turn fails: clears release and pauses if any human message is waiting. */
@@ -812,12 +843,14 @@ export function withHostQueue(
       const { read, ...settled } = { ...event, turnId: cakeId(event.turnId) };
       const input = active.get(settled.turnId);
       active.delete(settled.turnId);
+      const complete = settled.outcome === "complete";
       const unread =
         input !== undefined &&
-        settled.outcome !== "complete" &&
-        (read === false || (read === undefined && input.delivery === "steer"));
+        (read === false || (read === undefined && !complete && input.delivery === "steer"));
       const newlyPaused = settled.outcome === "failed" && engine.onTurnFailed();
-      if (unread) takeBack(input, settled, read === undefined);
+      // Only steering, so that an agent which never reads anything doesn't get it forever.
+      if (unread && complete && !stopping && input.delivery === "steer") engine.sendUnread([input]);
+      else if (unread) takeBack(input, settled, read === undefined);
       else emit(settled);
       if (newlyPaused || unread) void publish();
       notifyIdle();

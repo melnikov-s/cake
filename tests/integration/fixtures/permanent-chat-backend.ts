@@ -78,6 +78,7 @@ import {
   startFixtureModelServer,
 } from "../../electron/fixtures/fixture-model";
 import { assistant, durableModel, user, writeDurableChat } from "../../helpers/durableChatDatabase";
+import { installFakeAgy } from "../../helpers/fakeAgy";
 import { installFakeClaude } from "../../helpers/fakeClaude";
 import { researchOrigin } from "../../fixtures/subagent-report";
 
@@ -91,7 +92,10 @@ const project = join(home, "project");
 const chatId = projectChatSessionId(project);
 const scope = { chatId };
 const fake = installFakeClaude(home, {}, helper);
-Object.assign(process.env, fake.env);
+const agyProgram = process.env.CAKE_FAKE_AGY_PROGRAM;
+assert.ok(agyProgram);
+const agy = installFakeAgy(home, {}, agyProgram);
+Object.assign(process.env, fake.env, agy.env);
 
 const model = (modelId: string, id: string, extra: object = {}) => ({
   id: `00000000-0000-4000-8000-0000000000${id}`,
@@ -106,6 +110,10 @@ const first = model("gpt-5.6-first", "a1");
 const second = model("gpt-5.6-second", "a2");
 const chatGpt = model("gpt-5.6-plan", "a5", { provider: "openai-codex" });
 const claude = model("default", "a3", { integration: "cake.claude", provider: "claude" });
+const antigravity = model("default", "a4", {
+  integration: "cake.antigravity",
+  provider: "antigravity",
+});
 const choose = ({ id, name, ...configuration }: typeof first) => ({
   ...configuration,
   preset: { id, name, ...configuration },
@@ -4165,6 +4173,92 @@ const shortenLimits = () => {
   });
 };
 /** Claude Code can take long to start, and a message waits for it. */
+/** On Antigravity, steering comes too late for a turn that ends normally. */
+const steersTooLate = Effect.gen(function* () {
+  const chat = yield* acquireAvailable(chatId);
+  const sessions = yield* CakeSessionRuntimes;
+  yield* (yield* IntegrationPlugins).setEnabled({ id: "cake.antigravity", enabled: true }, () =>
+    Effect.succeed(true),
+  );
+  yield* chat.applyConfiguration(choose(antigravity));
+  const prompts = () => agy.log().filter(({ event }) => event === "prompt");
+  const sent = (text: string) =>
+    prompts().filter((prompt) => JSON.stringify(prompt.blocks.at(-1)).includes(text)).length;
+  const recorded = (text: string) =>
+    Effect.map(saved, (all) => all.filter((item) => item.text === text).length);
+  /** Antigravity has the message while it writes its reply. */
+  const steerLate = Effect.fnUntraced(function* (
+    text: string,
+    start: Effect.Effect<unknown, unknown> = chat.prompt("REPLY_SLOWLY"),
+  ) {
+    agy.set({});
+    const before = prompts().length;
+    yield* start;
+    yield* until("the prompt", Effect.sync(prompts), (all) => all.length === before + 1);
+    yield* until(
+      "the reply",
+      chat.snapshot(),
+      ({ parts }) => words(parts).at(-1)?.startsWith("assistant: Here is") === true,
+    );
+    yield* chat.steer(text);
+    yield* until("the steering", Effect.sync(prompts), (all) => all.length === before + 2);
+  });
+
+  yield* steerLate("Mind the license");
+  yield* chat.followUp("Then publish");
+  agy.set({ finishes: true });
+  yield* idle;
+  assert.equal(sent("Mind the license"), 2);
+  assert.deepEqual(
+    prompts()
+      .slice(-2)
+      .map(({ blocks }) => blocks.at(-1).text),
+    ["Mind the license", "Then publish"],
+  );
+  for (const text of ["Mind the license", "Then publish"]) assert.equal(yield* recorded(text), 1);
+  const { parts, queuePaused } = yield* chat.snapshot();
+  assert.equal(queuePaused, false);
+  assert.equal(words(parts).filter((row) => row === "user: Mind the license").length, 1);
+  assert.match(words(parts).at(-3) ?? "", /^assistant: Echo .*: Mind the license$/);
+  step("antigravity: steering that was not read in time goes out once, by itself");
+
+  yield* steerLate("Mind the tag");
+  agy.set({ finishes: true, readsSteering: true });
+  yield* idle;
+  yield* Effect.sleep("300 millis");
+  assert.equal(sent("Mind the tag"), 1);
+  assert.equal(yield* recorded("Mind the tag"), 1);
+  step("antigravity: steering that was read is not sent again");
+
+  const text = "REPLY_SLOWLY to the report";
+  const update = { id: crypto.randomUUID(), text, source: { title: workerTask, href: workerLink } };
+  const report = chat.submit({
+    turnId: crypto.randomUUID(),
+    text,
+    delivery: "follow-up",
+    attachments: [],
+    markdown: false,
+    internal: { _tag: "AgentUpdate", update },
+  });
+  for (const [unsure, start] of [["Sign the build"], ["Sign the report", report]] as const) {
+    yield* steerLate(unsure, start);
+    agy.set({ finishes: true, readsSteering: true, savesSteering: 60_000 });
+    yield* until("the end", sessions.executingTurnIds(target), (ids) => ids.length === 0);
+    yield* Effect.sleep("300 millis");
+    assert.equal(sent(unsure), 1);
+    assert.deepEqual(
+      (yield* chat.pendingMessages()).items.map((item) => [item.text, item.lane]),
+      [[unsure, "steering"]],
+    );
+    assert.equal((yield* chat.snapshot()).queuePaused, true);
+    yield* send(chat, `Go on after ${unsure}`);
+    assert.equal(sent(`Go on after ${unsure}`), 1);
+    assert.equal(yield* recorded(unsure), 1);
+    assert.deepEqual((yield* chat.pendingMessages()).items, []);
+  }
+  step("antigravity: steering that may have been read waits for the user");
+});
+
 const slowClaude = Effect.gen(function* () {
   const chat = yield* acquireAvailable(chatId);
   const sessions = yield* CakeSessionRuntimes;
@@ -5020,6 +5114,7 @@ type Needs = Effect.Services<
   | ReturnType<typeof keepsInstructions>
   | ReturnType<typeof instructionsSurviveRestart>
   | typeof slowClaude
+  | typeof steersTooLate
   | ReturnType<typeof opensTodos>
   | typeof removesOpenedTodos
   | typeof removesOpenedTodosAfterRestart
@@ -5253,6 +5348,8 @@ try {
     assert.equal(await readFile(join(paths.cakeChat, "coordinator.sqlite"), "utf8"), "damaged");
   } else if (process.env.CAKE_TEST_PART === "slow-claude") {
     await backend(slowClaude);
+  } else if (process.env.CAKE_TEST_PART === "late steering") {
+    await backend(steersTooLate);
   } else if (process.env.CAKE_TEST_PART === "forks") {
     await backend(forkedWork);
   } else if (process.env.CAKE_TEST_PART === "lookups") {
