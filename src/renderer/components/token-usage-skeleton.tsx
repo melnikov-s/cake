@@ -92,7 +92,7 @@ function SkeletonSection({ children }: { children: ReactNode }) {
   );
 }
 
-export function SkeletonRows({ rows }: { rows: number }) {
+function SkeletonRows({ rows }: { rows: number }) {
   return (
     <div className="divide-y divide-border/60">
       {Array.from({ length: rows }, (_, index) => (
