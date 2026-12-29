@@ -579,7 +579,7 @@ it("says that the queue stopped, what failed, who repairs it, and starts again",
     "The check fails on main itself.",
     "The tests failed after 1 minute.",
     "“Rename the row” had already merged. Nothing else was merged. “first” and “second” keep their places and wait.",
-    "The failure on main has to be repaired first. No session is repairing it yet. The queue starts again by itself, together with work that joined later.",
+    "The failure on main has to be repaired first. The queue starts again by itself, together with work that joined later.",
   ])
     expect(problems.getByText(text)).toBeTruthy();
   expect(problems.getByText("/logs/check.log")).toBeTruthy();

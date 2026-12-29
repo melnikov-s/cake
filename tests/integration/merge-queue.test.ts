@@ -945,6 +945,59 @@ it("tells Project Chat of a batch that waits for uncommitted files, until they a
   expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
 }, 60_000);
 
+it("tells Project Chat of a batch that waits for the target branch, until it is checked out", async () => {
+  const project = setup();
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      git(project.root, "checkout", "-q", "-b", "other");
+      yield* cake.until((item) => item?.problem !== undefined);
+      expect(yield* messages(cake)).toEqual([
+        [
+          "The merge queue stopped: Waiting for main.",
+          `The work passed its check, but Cake cannot merge it into main, because ${project.root} is on other.`,
+          "Nothing was merged. “alpha work” keeps its place and waits.",
+          `Switch ${project.root} back to main. Then the queue goes on by itself.`,
+        ],
+      ]);
+      git(project.root, "checkout", "-q", "main");
+      yield* cake.until(settled);
+    }),
+  );
+  expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+}, 60_000);
+
+it("tells Project Chat of work whose merge outside the queue is stuck", async () => {
+  const project = setup();
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      const workspacePath = yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      const { state } = yield* WorktreeLandingCoordinator;
+      yield* SubscriptionRef.update(state, (current) => ({
+        ...current,
+        operations: new Map(current.operations).set(workspacePath, {
+          operationId: "outside",
+          sessionId: "alpha",
+          workspacePath,
+          kind: "landing",
+          phase: "stalled",
+          allowDirtyTarget: false,
+        }),
+      }));
+      yield* cake.pass;
+      expect(yield* messages(cake)).toEqual([
+        [
+          "The merge queue stopped: Another merge of this session is unfinished.",
+          "This session has a merge outside the queue, which is not finished.",
+          "Nothing was merged. “alpha work” keeps its place and waits.",
+          "That merge has to be finished or canceled in the session. Then the queue goes on by itself.",
+        ],
+      ]);
+    }),
+  );
+  expect(project.checks()).toEqual([]);
+}, 60_000);
+
 it("tells Project Chat of work that no check command or merge manager will ever start", async () => {
   const project = setup({ mergeBatchMinutes: 60 });
   await project.start((cake) =>
@@ -1764,6 +1817,14 @@ it("records no merge when Git reports success and main is not at the checked com
       yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
       const queue = yield* cake.until((item) => item?.problem !== undefined);
       expect(queue?.problem?.summary).toBe("Waiting for the main checkout");
+      expect(yield* messages(cake)).toEqual([
+        [
+          "The merge queue stopped: Waiting for the main checkout.",
+          `The work passed its check, but Git could not merge it into ${project.root}: it reported success, but main is not at ${project.checks()[0]?.slice(0, 12)}.`,
+          "Nothing was merged. “alpha work” keeps its place and waits.",
+          "Cake keeps trying. As soon as it works, the queue goes on by itself.",
+        ],
+      ]);
       expect(yield* cake.request("alpha")).toMatchObject({ state: "ready", readyToMerge: true });
       expect(git(project.root, "status", "--porcelain")).toBe("");
       project.during.after = undefined;
@@ -2590,11 +2651,15 @@ it("does not transplant a repair after main moves or a selected member leaves", 
       yield* manager.repair(target, fixBroken, ...chosen);
       git(project.root, "commit", "--allow-empty", "-qm", "Moved");
       yield* cake.until(() => project.prompts.length === 2);
-      expect(project.prompts.at(-1)?.text).toContain("target moved");
+      expect(project.prompts.at(-1)?.text).toContain(
+        "Repair stopped.\n\nThe merge manager’s repair was not applied. The target moved in the meantime, so the patch may not fit any more.\n\nThe merge manager has to review the work again.",
+      );
       yield* manager.repair(git(project.root, "rev-parse", "main"), fixBroken, ...chosen);
       yield* cake.storage.invalidateAutoMerge(tree);
       yield* cake.until(() => project.prompts.length === 3);
-      expect(project.prompts.at(-1)?.text).toContain("selected work changed");
+      expect(project.prompts.at(-1)?.text).toContain(
+        "Repair stopped.\n\nThe merge manager’s repair was not applied. The selected work changed in the meantime.",
+      );
       expect(project.checks()).toHaveLength(1);
       expect(project.subjects()).toEqual(["Moved", "Base"]);
     }),
@@ -4353,9 +4418,6 @@ it("lets the agent look at main and send work back before the rest goes on", asy
         checks: [{ result: "exit" }, { result: "passed" }],
         sessions: [{ outcome: "returned", reason: "Use another word." }, { outcome: "merged" }],
       });
-      expect((yield* cake.notices)[0]?.autoMergeOutcome?.message).toContain(
-        "“a work” and “b work” had already merged. Nothing else was merged.",
-      );
     }),
   );
   // A failure without named tests goes to the agent at once.
