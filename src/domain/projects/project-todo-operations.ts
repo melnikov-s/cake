@@ -47,7 +47,7 @@ export function createProjectTodoRecommendationOperation(
     guidance: [
       `Pass up to ${RANKING_LIMIT} open, non-snoozed to-dos of this Project Chat, best first, each with a short reason and a nextStep that the user can do or say. They go before the current order; replace: true drops the rest of it.`,
       "Call it with {} to only read the order. An entry holds for the to-do as it is when you rank it. After any later change to that to-do, the entry keeps its place but is outdated: the user sees a plain fact instead of your reason. So edit to-dos first, then rank, and judge outdated entries again.",
-      "While any to-do needs attention, the composer shows only Needs attention; the order is saved and applies after that. To-dos being worked on right now are passed over until that ends, and so are those whose finished work Cake is about to merge, unless you rank them: do not. This never edits a to-do, sends a notification or starts work.",
+      "While any to-do needs attention, the bar above the message box shows only that, as “Needs you”; the order is saved and applies after that, as “Suggested”. To-dos being worked on right now are passed over until that ends, and so are those whose finished work Cake is about to merge, unless you rank them: do not. This never edits a to-do, sends a notification or starts work.",
     ],
     inputSchema: TodoRecommendInput,
     outputSchema: TodoRecommendationOrder,

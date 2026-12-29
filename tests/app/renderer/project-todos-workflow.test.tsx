@@ -252,7 +252,10 @@ function renderTodos(
             root.cakeChatCollectionStore.registry.load(projectChat).conversationSessionStore
               .sideChatStore
           }
-          placement="strip"
+          chat={
+            root.cakeChatCollectionStore.registry.load(projectChat).conversationSessionStore
+              .chatStore
+          }
         />
         <SidebarNavigationControls />
         {root.workspaceNavigatorStore.visible && <WorkspaceNavigator />}
@@ -686,11 +689,11 @@ it("shows Auto-merge only in Activity, not in Ready to Merge", async () => {
     ],
     autoMergeRequests: [mergeRequest("ready")],
   });
-  const activity = screen.getByRole("button", { name: "Activity, 1 running" });
+  const activity = screen.getByRole("button", { name: "1 working" });
   expect(screen.queryByRole("switch", { name: /Auto-merge/ })).toBeNull();
-  expect(screen.queryByRole("region", { name: "Conversation activity" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Background activity" })).toBeNull();
   await fixture.user.click(activity);
-  const details = screen.getByRole("region", { name: "Conversation activity" });
+  const details = screen.getByRole("region", { name: "Background activity" });
   expect(within(details).getByRole("switch", { name: /Auto-merge/ })).toBeDefined();
   expect(screen.getAllByRole("switch", { name: /Auto-merge/ })).toHaveLength(1);
   const panel = screen.getByRole("complementary", { name: "Workspace" });

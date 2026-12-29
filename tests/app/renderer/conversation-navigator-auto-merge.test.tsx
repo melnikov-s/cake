@@ -177,27 +177,15 @@ it("keeps composer Activity controls with their owning pane as selection and run
       <section aria-label="Cake pane">
         <ConversationActivity
           sessionId={cakeSession.sessionId}
-          placement="strip"
+          chat={cakeSession.conversationSessionStore.chatStore}
           subagents={cakeSession.subagentActivityStore}
           sideChat={cakeSession.conversationSessionStore.sideChatStore}
-          composerSections={[
-            {
-              id: "attention",
-              label: "Needs attention",
-              count: 1,
-              icon: null,
-              summary: "to-do",
-              accessibleLabel: "Needs attention",
-              regionLabel: "Needs attention",
-              renderContent: () => "Review the work",
-            },
-          ]}
         />
       </section>
       <section aria-label="Other pane">
         <ConversationActivity
           sessionId={otherSession.sessionId}
-          placement="composer"
+          chat={otherSession.conversationSessionStore.chatStore}
           subagents={otherSession.subagentActivityStore}
           sideChat={otherSession.conversationSessionStore.sideChatStore}
         />
@@ -205,7 +193,7 @@ it("keeps composer Activity controls with their owning pane as selection and run
       <section aria-label="Global pane">
         <ConversationActivity
           sessionId={globalChat.sessionId}
-          placement="composer"
+          chat={globalChat.conversationSessionStore.chatStore}
           subagents={globalChat.subagentActivityStore}
           sideChat={globalChat.conversationSessionStore.sideChatStore}
         />
@@ -223,7 +211,6 @@ it("keeps composer Activity controls with their owning pane as selection and run
   const cakePane = pane("Cake pane");
   const otherPane = pane("Other pane");
   const globalPane = pane("Global pane");
-  expect(cakePane.getByRole("button", { name: "Needs attention" })).toBeTruthy();
   expect(cakePane.queryByRole("switch")).toBeNull();
   for (const owner of owners) publishWorker(owner, "running");
   // A click in one pane closes the lists of the others, so keys keep them all open.
@@ -232,10 +219,10 @@ it("keeps composer Activity controls with their owning pane as selection and run
     await fixture.user.keyboard(key);
   };
   for (const scope of [cakePane, otherPane, globalPane, pane("Cake header without composer")]) {
-    await press(scope.getByRole("button", { name: "Activity, 1 running" }), "{Enter}");
+    await press(scope.getByRole("button", { name: "1 working" }), "{Enter}");
   }
   const cakeSwitch = within(
-    cakePane.getByRole("region", { name: "Conversation activity" }),
+    cakePane.getByRole("region", { name: "Background activity" }),
   ).getByRole("switch", { name: "Auto-merge: on" });
   expect(otherPane.queryByRole("switch")).toBeNull();
   expect(globalPane.queryByRole("switch")).toBeNull();
@@ -247,7 +234,7 @@ it("keeps composer Activity controls with their owning pane as selection and run
   );
 
   fixture.select(otherChat);
-  expect(cakePane.getByRole("region", { name: "Conversation activity" })).toBeTruthy();
+  expect(cakePane.getByRole("region", { name: "Background activity" })).toBeTruthy();
   expect(cakePane.queryByRole("switch")).toBeNull();
   const otherSwitch = otherPane.getByRole("switch", { name: "Auto-merge: off" });
   await press(project(other).getByRole("switch"), " ");
@@ -272,10 +259,6 @@ it("keeps composer Activity controls with their owning pane as selection and run
   fixture.select(cakeChat);
   expect(cakePane.getByRole("switch", { name: "Auto-merge: off" })).toBeTruthy();
   publishWorker(cakeSession.sessionId, "complete");
-  await fixture.user.click(cakePane.getByRole("button", { name: "Needs attention" }));
-  expect(cakePane.getByRole("region", { name: "Needs attention" }).textContent).toContain(
-    "Review the work",
-  );
   expect(cakePane.queryByRole("switch")).toBeNull();
   expect(fixture.setAutoMerge.mock.calls).toEqual([
     [cake, false],

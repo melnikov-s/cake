@@ -137,7 +137,7 @@ afterEach(() => {
 });
 
 const openSchedules = () =>
-  fireEvent.click(screen.getByRole("button", { name: /^\d+ scheduled messages?$/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^\d+ scheduled$/ }));
 const rows = () =>
   within(screen.getByRole("list", { name: "Scheduled messages" })).getAllByRole("listitem");
 const clock = (iso: string) =>

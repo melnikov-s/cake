@@ -739,9 +739,9 @@ export function createChatFirstNavigationScenario(
               rail.getByRole("img", { name: "Work running in cake", exact: true }),
             ).toBeVisible();
           } else {
-            // Running workers are summarized by the composer Activity disclosure; the Side chats
+            // Running workers are behind the activity button in the message box; the Side chats
             // menu lists only side chats (3eebcea3).
-            await expect(page.getByRole("button", { name: /^Activity, 3 running/ })).toBeVisible();
+            await expect(page.getByRole("button", { name: /^3 working/ })).toBeVisible();
           }
           runningStarted = true;
           if (
@@ -1084,8 +1084,8 @@ export function createChatFirstNavigationScenario(
             await settle();
             return;
           }
-          // Running subagents open from the composer Activity disclosure (3eebcea3).
-          await page.getByRole("button", { name: /^Activity, \d+ running/ }).click();
+          // Running subagents open from the activity button in the message box (3eebcea3).
+          await page.getByRole("button", { name: /^\d+ working/ }).click();
           await page
             .getByRole("button", { name: "Inspect subagent: Breadcrumb audit", exact: true })
             .click();

@@ -951,7 +951,7 @@ it(
 
 /** What the composer of Project Chat recommends, and what its agent reads about the same. */
 const recommendationsOf = (project: Awaited<ReturnType<typeof startProject>>) => {
-  const shown = () => screen.queryByRole("group", { name: "Recommendation" })?.textContent ?? "";
+  const shown = () => screen.queryByRole("group", { name: "Next to-do" })?.textContent ?? "";
   const order = async () => {
     const [result] = await project.ask(cakeCall("todos.recommend"));
     return (JSON.parse(result!) as { order: { title: string; reason: string }[] }).order.map(

@@ -40,9 +40,9 @@ export function createBackgroundJobsScenario(base: VisualCaptureScenario): Visua
         phone ? { width: 390, height: 844 } : { width: 1280, height: 800 },
       );
       const jobs = view.locator('[data-slot="background-job"]');
-      const bar = view.getByRole("button", { name: /^Background jobs/ });
+      const activity = view.getByRole("button", { name: /^\d+ (working|queued)/ });
       await expect(jobs).toHaveCount(session ? 1 : 2);
-      await expect(bar).toBeVisible();
+      await expect(activity).toBeVisible();
       if (!phone)
         await view
           .getByRole("button", { name: /^Project Sessions/ })
@@ -54,10 +54,14 @@ export function createBackgroundJobsScenario(base: VisualCaptureScenario): Visua
         await expect(jobs.getByText("No output yet")).toBeInViewport();
       }
       if (state.endsWith("output")) {
-        // The bar brings back jobs that the reader scrolled away from.
+        // The activity list brings back jobs that the reader scrolled away from.
         await view.getByText("The change is in place").hover();
         await view.mouse.wheel(0, -2_000);
-        await bar.click();
+        await activity.click();
+        await view
+          .getByRole("button", { name: /^Show background job:/ })
+          .first()
+          .click();
         await jobs.first().getByRole("button").click();
         const code = view.getByRole("group", { name: /^Output of/ }).locator("pre");
         await expect(code).toContainText("[613/1184]");
@@ -73,7 +77,7 @@ export function createBackgroundJobsScenario(base: VisualCaptureScenario): Visua
         await expect
           .poll(async () => {
             const last = (await jobs.last().boundingBox())!;
-            return last.y + last.height <= (await bar.boundingBox())!.y;
+            return last.y + last.height <= (await activity.boundingBox())!.y;
           })
           .toBe(true);
       }

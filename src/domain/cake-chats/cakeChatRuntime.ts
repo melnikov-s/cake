@@ -757,7 +757,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                 scope !== "side-chat" &&
                 [
                   "## Composer recommendation",
-                  "While no to-do needs attention, the user sees one open to-do above the message box and opens, skips, snoozes or closes it there; the <cake-subject> note names it. While one needs attention, they see only Needs attention there.",
+                  "While no to-do needs attention, the user sees one open to-do above the message box, labelled “Suggested”, and opens, skips, snoozes or closes it there; the <cake-subject> note names it. While one needs attention, they see only that there, labelled “Needs you”.",
                   'You set the order: cake {command:"todos.recommend", input:{items:[{id, reason, nextStep}], replace?}}, best first. input:{} only reads it.',
                   "Unless the user told you otherwise: first what they said is urgent; then what only waits for them, a finished design that needs a yes before an open question; then confirmed problems, most harmful first; then what can be closed.",
                   "nextStep is something the user can do or say, never agent work described as theirs.",

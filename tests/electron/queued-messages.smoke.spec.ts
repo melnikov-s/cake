@@ -399,15 +399,15 @@ test("reorders both lanes, cancels one item, hands off without an error, and lin
     };
     await expectCompactRow();
     await send("/fixture-agent");
-    // The agent's message waits in the bar's list. A click elsewhere closes that list.
-    const bar = page.getByRole("button", {
-      name: "1 message from other sessions: Agent follow-up",
+    // The agent's message waits behind the activity button. A click elsewhere closes its list.
+    const activity = page.getByRole("button", {
+      name: "1 message",
       exact: true,
     });
-    await expect(bar).toBeVisible();
+    await expect(activity).toBeVisible();
     const messages = page.getByRole("region", { name: "Messages from other sessions" });
     const openMessages = async () => {
-      if ((await bar.getAttribute("aria-expanded")) !== "true") await bar.click();
+      if ((await activity.getAttribute("aria-expanded")) !== "true") await activity.click();
       await expect(messages.getByRole("listitem")).toHaveCount(1);
     };
     await send("Second user");
@@ -515,7 +515,7 @@ test("reorders both lanes, cancels one item, hands off without an error, and lin
     await stopAndSend.click();
     await expect.poll(() => responses.length).toBeGreaterThan(1);
     await expect(queue).toContainText("Keep queued");
-    await expect(bar).toHaveCount(0);
+    await expect(activity).toHaveCount(0);
     await expect(page.getByText("Model request failed", { exact: true })).toHaveCount(0);
     await expect(page.getByText(/Request.*aborted/)).toHaveCount(0);
     // Return to the still-held provenance card and follow the real session navigation link.
@@ -877,7 +877,7 @@ test("composer Enter targets the latest manual queue item with a future repeat w
     const input = page.getByRole("combobox", { name: "Message", exact: true });
     const queue = page.getByRole("list", { name: "Queued prompts" });
     const schedule = page.getByRole("region", { name: "Scheduled messages" });
-    const summary = page.getByRole("button", { name: "1 scheduled message" });
+    const summary = page.getByRole("button", { name: "1 scheduled" });
     const submit = async (text: string) => {
       await input.fill(text);
       await input.press("Enter");

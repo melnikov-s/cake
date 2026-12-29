@@ -26,7 +26,7 @@ export const createEphemeralInstructionOperations = (
     topic,
     summary: "List the skills and temporary instructions active in this chat",
     guidance: [
-      "Every skill that you or the user runs here is active until someone closes it. The user sees the same list above the message box.",
+      "Every skill that you or the user runs here is active until someone closes it. The user opens the same list from its number in the message box.",
       scope,
     ],
     inputSchema: Schema.Struct({}),
@@ -81,7 +81,7 @@ export const createEphemeralInstructionOperations = (
     summary: "Keep a skill or temporary instruction only until the next compaction, or undo that",
     guidance: [
       "Until then it stays active and you keep following it. It starts no fresh context by itself. The next one starts without it, whatever the reason, and names it as no longer active.",
-      "Running the skill again undoes it. The user has the same choice in the list above the message box.",
+      "Running the skill again undoes it. The user has the same choice in that list in the message box.",
     ],
     inputSchema: EphemeralInstructionSetUntilCompaction,
     outputSchema: EphemeralInstructionChanged,

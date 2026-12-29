@@ -166,7 +166,7 @@ test("Project Chat preserves explicit attention context without overriding norma
       const open = page.getByRole("button", { name: `Open attention: ${title}`, exact: true });
       // The line has the first one; the others are in the list.
       if (!(await open.count()))
-        await page.getByRole("button", { name: /^Needs attention, \d+ to-dos$/ }).click();
+        await page.getByRole("button", { name: /^1 of \d+ to-dos that need you$/ }).click();
       await open.click();
     };
     /** Streams the held answer, and checks its section before and after it is complete. */

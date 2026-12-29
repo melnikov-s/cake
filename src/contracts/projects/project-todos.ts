@@ -272,7 +272,7 @@ export const projectTodoCategory = (item: ProjectTodo) =>
         ? "attention"
         : "active";
 
-/** What Needs attention above the message box lists, the longest waiting first. */
+/** What the bar above the message box shows as “Needs you”, the longest waiting first. */
 export const attentionTodos = (items: readonly ProjectTodo[]) =>
   items
     .filter((item) => projectTodoCategory(item) === "attention")

@@ -76,7 +76,6 @@ export interface WorktreePillProps {
   /** An unsent session, which still chooses its checkout. */
   configuring?: boolean;
   onConfigured(): void;
-  header?: ReactNode;
   /** What the session runs on; absent for Pi. */
   integration?: IntegrationIdentity;
   /** One-line session statuses, sharing whichever bar this session shows. */
@@ -99,7 +98,6 @@ export const WorktreePill = observer(function WorktreePill({
   landing = "merge",
   configuring = false,
   onConfigured,
-  header,
   integration,
   status: sessionStatus,
   cloudWorkspace,
@@ -137,7 +135,6 @@ export const WorktreePill = observer(function WorktreePill({
         className="flex-row flex-wrap items-center gap-x-2 gap-y-1 text-xs"
         role="status"
       >
-        {header}
         {integrationIcon}
         <strong className="font-semibold text-foreground">Resolved session</strong>
         <span className="text-muted-foreground">
@@ -155,7 +152,6 @@ export const WorktreePill = observer(function WorktreePill({
         data-slot="worktree-pill"
         className="gap-1 text-xs"
       >
-        {header}
         <div className="flex min-w-0 items-center gap-1">
           <CloudWorkspaceBadge
             name={cloudWorkspace}
@@ -178,7 +174,6 @@ export const WorktreePill = observer(function WorktreePill({
         data-slot="worktree-pill"
         className="flex-row flex-wrap items-center gap-1 text-xs"
       >
-        {header}
         {integrationIcon}
         {creation.isPreparing(sessionId) && (
           <div className="mb-1 w-full" data-testid="worktree-creation-progress">
@@ -263,23 +258,20 @@ export const WorktreePill = observer(function WorktreePill({
   // older status request temporarily mask its landed state.
   const record = knownRecord ?? status?.record;
   if (!record)
-    return header || integration || sessionStatus ? (
+    return integration || sessionStatus ? (
       <ComposerCap>
-        {header}
-        {(integration || sessionStatus) && (
-          <div className="flex h-7.5 min-w-0 items-center gap-1.5 px-2 text-xs">
-            {integration && (
-              <span
-                data-testid="integration-badge"
-                className="flex min-w-0 items-center gap-1.5 text-foreground"
-              >
-                <IntegrationIcon integration={integration} decorative className="size-[18px]" />
-                <span className="min-w-0 truncate">{integration.name}</span>
-              </span>
-            )}
-            {sessionStatus}
-          </div>
-        )}
+        <div className="flex h-7.5 min-w-0 items-center gap-1.5 px-2 text-xs">
+          {integration && (
+            <span
+              data-testid="integration-badge"
+              className="flex min-w-0 items-center gap-1.5 text-foreground"
+            >
+              <IntegrationIcon integration={integration} decorative className="size-[18px]" />
+              <span className="min-w-0 truncate">{integration.name}</span>
+            </span>
+          )}
+          {sessionStatus}
+        </div>
       </ComposerCap>
     ) : null;
 
@@ -351,7 +343,6 @@ export const WorktreePill = observer(function WorktreePill({
 
   return (
     <ComposerCap data-testid="worktree-pill" data-slot="worktree-pill" className="gap-1">
-      {header}
       {/* Wrap rather than overflow: a nowrap end-aligned row spills out of the cap's start
           edge. The branch keeps a readable basis and takes nearly all shared free space, so
           actions sit at the end beside it but fill their own row, start-aligned, once wrapped. */}

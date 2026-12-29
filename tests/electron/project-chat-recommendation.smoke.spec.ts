@@ -12,7 +12,7 @@ import { readStateDocument } from "../helpers/state-document";
 
 const repository = resolve(import.meta.dirname, "../..");
 
-test("Recommended next queues one read-only discussion and keeps it reachable in Main and Browser", async ({}, testInfo) => {
+test("Opening a suggested to-do queues one read-only discussion and keeps it reachable in Main and Browser", async ({}, testInfo) => {
   test.setTimeout(65_000);
   const root = await mkdtemp(join(tmpdir(), "cake-next-todo-"));
   const project = join(root, "project");
@@ -189,7 +189,7 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
       await page.mouse.move(720, 350);
       return page;
     };
-    const pickLabel = `Recommended next: ${todo.title}`;
+    const pickLabel = `Suggested: ${todo.title}`;
     let page = await openChat();
     const composer = page.getByRole("combobox", { name: "Message Project Chat" });
     await expect(composer).toBeVisible();
@@ -230,7 +230,7 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
     await expect.poll(endGap).toBeGreaterThan(300);
     await recommended.press("Enter");
     await expect(recommended).toHaveCount(0);
-    const nextLabel = `Recommended next: ${other.title}`;
+    const nextLabel = `Suggested: ${other.title}`;
     await expect(page.getByRole("button", { name: nextLabel, exact: true })).toBeVisible();
     await expect(
       page.getByRole("button", { name: `View queued message: ${pickLabel}`, exact: true }),
@@ -242,11 +242,11 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
     await expect(transcript.getByText(discussion, { exact: true })).toBeInViewport();
     await expect.poll(endGap).toBeLessThanOrEqual(2);
     await expect(composer).toHaveValue("Keep this draft");
-    await expect(page.getByRole("button", { name: /^(Needs|Open) attention/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Open attention:/ })).toHaveCount(0);
     expect(requests).toHaveLength(4); // one discussion and its blocked tool continuation
     expect(requests[2]).toContain(todo.description);
     expect(requests[2]).not.toContain("Keep this draft");
-    expect(requests[3]?.match(/Recommended next starts no work\./g)).toHaveLength(2);
+    expect(requests[3]?.match(/Opening a suggested to-do starts no work\./g)).toHaveLength(2);
     expect((await saved()).todoRecommendations.later).toEqual([todo.id]);
     expect((await saved()).todos).toEqual(todos);
     const indicator = (scope: typeof page | ReturnType<typeof page.locator>) =>
@@ -313,7 +313,7 @@ test("Recommended next queues one read-only discussion and keeps it reachable in
     expect(await taskFields()).toEqual(todo);
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
     await expect(page.getByRole("combobox", { name: "Message Cake Chat" })).toBeVisible();
-    await expect(page.getByText("Recommended next", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Suggested", { exact: true })).toHaveCount(0);
     expect(requests).toHaveLength(8);
   } finally {
     finishPlanning.resolve();

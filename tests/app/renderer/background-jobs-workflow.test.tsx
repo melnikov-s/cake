@@ -94,14 +94,11 @@ function setup(jobs: readonly BackgroundJob[]) {
     user: userEvent.setup(),
     lines: () =>
       screen.queryAllByRole("listitem").filter((item) => item.dataset.slot === "background-job"),
-    bar: () => screen.queryByRole("button", { name: /^Background jobs/ }),
-    /** The dots of the first line, the bar and the sidebar row. */
+    /** The button for all background activity, in the message box. */
+    activity: () => screen.queryByRole("button", { name: /^\d+ (working|queued)/ }),
+    /** The dots of the first line and the sidebar row. */
     gray: () =>
-      [
-        document.querySelector('[data-slot="background-job"]'),
-        screen.getByRole("button", { name: /^Background jobs/ }),
-        row(),
-      ].map((place) =>
+      [document.querySelector('[data-slot="background-job"]'), row()].map((place) =>
         place!
           .querySelector(".session-status, .rounded-full.shrink-0")!
           .classList.contains("bg-muted-foreground"),
@@ -123,13 +120,22 @@ function setup(jobs: readonly BackgroundJob[]) {
   };
 }
 
-it("shows the same jobs in the chat, the bar and the sidebar until the last one ends", () => {
+it("shows the same jobs in the chat, its activity and the sidebar until the last one ends", async () => {
   using view = setup([suite(), captures()]);
   expect(view.lines().map((line) => line.textContent?.trim())).toEqual([
     expect.stringMatching(/^Run the full Electron suite.*Running 53 min$/),
     expect.stringMatching(/^Capture the composer screenshots.*Queued 26 min$/),
   ]);
-  expect(view.bar()?.getAttribute("aria-label")).toBe("Background jobs, 1 running, 1 queued");
+  expect(view.activity()?.getAttribute("aria-label")).toBe("1 working, 1 queued");
+  await view.user.click(view.activity()!);
+  expect(
+    within(screen.getByRole("region", { name: "Working now" }))
+      .getAllByRole("button", { name: /^Show background job:/ })
+      .map((row) => row.textContent),
+  ).toEqual([
+    "Run the full Electron suiteRunning 53 min",
+    "Capture the composer screenshotsQueued 26 min",
+  ]);
   expect(view.reason()?.textContent).toBe("1 running, 1 queued, 53 min");
   expect(view.reason()?.title).toBe(
     "Run the full Electron suite, running 53 min\nCapture the composer screenshots, queued 26 min",
@@ -141,16 +147,17 @@ it("shows the same jobs in the chat, the bar and the sidebar until the last one 
 
   view.publish();
   expect(view.lines()).toEqual([]);
-  expect(view.bar()).toBeNull();
+  expect(view.activity()).toBeNull();
   expect(view.reason()).toBeNull();
 });
 
 it("shows a gray dot everywhere while every job is queued", () => {
   using view = setup([captures()]);
   expect(view.reason()?.textContent).toBe("Queued 26 minCapture the composer screenshots");
-  expect(view.gray()).toEqual([true, true, true]);
+  expect(view.gray()).toEqual([true, true]);
+  expect(view.activity()?.getAttribute("aria-label")).toBe("1 queued");
   view.publish(suite(), captures());
-  expect(view.gray()).toEqual([false, false, false]);
+  expect(view.gray()).toEqual([false, false]);
 });
 
 it("says only that work goes on when the integration gives no details", () => {

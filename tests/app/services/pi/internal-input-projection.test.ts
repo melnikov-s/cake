@@ -97,7 +97,7 @@ it("shows which to-do the user opened, under the ID that the interface scrolls t
     { ...row, id: "task-discussion-turn" },
   ]);
   expect(project({ _tag: "RecommendedTodo", ...opened, reason })).toMatchObject([
-    { ...row, title: "You opened Recommended next", openedFrom: "recommended" },
+    { ...row, title: "You opened a suggested to-do", openedFrom: "recommended" },
   ]);
   expect(project({ _tag: "UpdateBatch", notices: [] })).not.toContainEqual(
     expect.objectContaining({ kind: "context" }),

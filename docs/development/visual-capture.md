@@ -26,7 +26,7 @@ The command starts at once and builds Cake before launching it. Only its build c
 `background-turn` shows Cake Chat while the agent works on a subagent's report and the user's message waits.
 
 `opened-todos`, and `browser-opened-todos` for the browser app and phones, show the rows for to-dos opened from
-Needs attention and Recommended next, each with a short and a long title.
+the bar above the message box, needed or suggested, each with a short and a long title.
 
 `settings-helper`, and `browser-settings-helper` for the browser app and phones, show the little guy in Settings with a
 scripted model: at rest (`default`), his open field (`asking`), a conversation with a follow-up (`follow-up`), a new

@@ -7890,12 +7890,12 @@ const cakeChatSessionUpdatesScenario: VisualCaptureScenario = {
     await startActivityFixtureSession(page, "docs-pass");
     await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
     await leaveRail(page);
-    const activity = page.getByRole("button", { name: "Activity, 1 running" });
+    const activity = page.getByRole("button", { name: "1 working" });
     await expect(activity).toBeVisible();
     if (state === "open") {
       await activity.click();
       await expect(
-        page.getByRole("region", { name: "Conversation activity", exact: true }),
+        page.getByRole("region", { name: "Background activity", exact: true }),
       ).toBeVisible();
     }
     await page.waitForFunction(() => document.fonts.status === "loaded");
@@ -7907,7 +7907,7 @@ const cakeChatSessionUpdatesScenario: VisualCaptureScenario = {
 const activityLongPromptTask = [
   "Read-only investigation: find why the Workspace Activity section renders a subagent's entire initial prompt.",
   "Trace which component renders each Activity entry and which field it shows (task, initial prompt, latest message).",
-  "Check whether the same preview is reused in the header pill, composer inset and workspace controls.",
+  "Check whether the same preview is reused in the header, message box and workspace controls.",
   "Do not edit files. Report the exact files, line numbers and the smallest fix, with any related tests that cover the row.",
 ].join("\n");
 
@@ -7984,8 +7984,8 @@ const activityLongPromptScenario: VisualCaptureScenario = {
       .getByRole("combobox", { name: "Message", exact: true })
       .fill("Investigate the Activity rows.");
     await page.getByRole("button", { name: "Send", exact: true }).click();
-    await page.getByRole("button", { name: "Activity, 1 running" }).click({ timeout: 20_000 });
-    const activity = page.getByRole("region", { name: "Conversation activity", exact: true });
+    await page.getByRole("button", { name: "1 working" }).click({ timeout: 20_000 });
+    const activity = page.getByRole("region", { name: "Background activity", exact: true });
     await expect(activity).toBeVisible();
     await expect(
       activity.getByRole("button", { name: `Inspect subagent: ${activityLongPromptTitle}` }),
@@ -7997,8 +7997,8 @@ const activityLongPromptScenario: VisualCaptureScenario = {
 };
 
 const activityWorktreeScenario: VisualCaptureScenario = {
-  name: "activity-worktree-cap",
-  description: "Attached activity band above real worktree tools and the shared composer",
+  name: "activity-worktree",
+  description: "The activity button in the message box below real worktree tools",
   states: ["default", "open"],
   async seed(paths, theme) {
     const cleanup = await cakeChatSessionUpdatesScenario.seed(paths, theme);
@@ -8066,14 +8066,16 @@ const activityWorktreeScenario: VisualCaptureScenario = {
     await search.getByRole("option").first().click();
     const cap = page.getByTestId("worktree-pill");
     await expect(cap.getByRole("button", { name: "Rebase", exact: true })).toBeVisible();
-    const activity = cap.getByRole("button", { name: "Activity, 1 running" });
+    const activity = page.getByRole("button", { name: "1 working" });
     await expect(activity).toBeVisible();
     await expect(activity).toHaveAttribute("aria-expanded", "false");
-    // Auto-merge belongs to the expanded Activity, not to its collapsed row.
-    const toggle = cap.getByRole("switch", { name: /^Auto-merge:/ });
+    // Auto-merge belongs to the opened list.
+    const toggle = page
+      .locator(".workbench-composer")
+      .getByRole("switch", { name: /^Auto-merge:/ });
     await expect(toggle).toHaveCount(0);
     await activity.click();
-    await expect(page.getByRole("region", { name: "Conversation activity" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Background activity" })).toBeVisible();
     await expect(toggle).not.toBeChecked();
     await toggle.click();
     await expect(toggle).toBeChecked();
@@ -8730,17 +8732,14 @@ const queuedAgentPromptsScenario: VisualCaptureScenario = {
       await expect(
         page.getByRole("list", { name: "Queued prompts" }).getByRole("listitem"),
       ).toHaveCount(1);
-      await expect(
-        page.getByRole("button", { name: /^1 message from other sessions/ }),
-      ).toBeVisible();
-      await page.getByRole("button", { name: "2 scheduled messages" }).click();
+      await page.getByRole("button", { name: "3 waiting: 1 message, 2 scheduled" }).click();
       await expect(
         page.getByRole("region", { name: "Scheduled messages" }).getByRole("listitem"),
       ).toHaveCount(2);
       await page.mouse.move(1, 1);
       return;
     }
-    await page.getByRole("button", { name: /^1 message from other sessions/ }).click();
+    await page.getByRole("button", { name: "1 message", exact: true }).click();
     const messages = page.getByRole("region", { name: "Messages from other sessions" });
     const queue = page.getByRole("list", { name: "Queued prompts" });
     const indicator = messages.getByRole("img", { name: "Agent-generated message" });
@@ -8760,7 +8759,7 @@ const queuedAgentPromptsScenario: VisualCaptureScenario = {
 const scheduledPromptsScenario: VisualCaptureScenario = {
   name: "scheduled-prompts",
   description:
-    "Cake Chat's own scheduled and recurring check-ins in the composer bar (states: idle, running, running-expanded)",
+    "Cake Chat's own scheduled and recurring check-ins behind the activity button (states: idle, running, running-expanded)",
   states: ["idle", "running", "running-expanded"],
   async seed(paths, theme) {
     await cakeChatScenario.seed(paths, theme);
@@ -8797,7 +8796,7 @@ const scheduledPromptsScenario: VisualCaptureScenario = {
   async prepare(page, state) {
     await cakeChatScenario.prepare(page, "default");
     const group = page.getByRole("region", { name: "Scheduled messages" });
-    const pill = page.getByRole("button", { name: "2 scheduled messages" });
+    const pill = page.getByRole("button", { name: "2 scheduled" });
     await expect(pill).toBeVisible();
     if (state !== "idle") {
       const input = page.getByRole("combobox", { name: "Message Cake Chat", exact: true });

@@ -21,7 +21,7 @@ import { createRendererStoreFixture } from "./renderer-store-fixture";
 afterEach(cleanup);
 
 function expandAttention() {
-  const trigger = screen.getByRole("button", { name: /^Needs attention, \d+ to-dos/ });
+  const trigger = screen.getByRole("button", { name: /^1 of \d+ to-dos that need you$/ });
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(trigger);
 }
@@ -77,8 +77,8 @@ it("shows changes only in the number: a closed list stays closed and an open one
   const view = render(header(chat));
   const publish = (items: ProjectTodo[]) =>
     act(() => applySnapshot(fixture.models.projects, { projects: [project(items), other] }));
-  const trigger = () => screen.getByRole("button", { name: /^Needs attention, \d+ to-dos/ });
-  const region = () => screen.queryByRole("region", { name: "Needs attention" });
+  const trigger = () => screen.getByRole("button", { name: /^1 of \d+ to-dos that need you$/ });
+  const region = () => screen.queryByRole("region", { name: "Needs you" });
   const number = () => trigger().querySelector<HTMLElement>('[data-slot="rolling-count"]')!;
   /** The digits that the dial shows once it has stopped. */
   const settled = () => {
@@ -86,7 +86,7 @@ it("shows changes only in the number: a closed list stays closed and an open one
     return number().textContent;
   };
   const expectList = (state: "open" | "closed", count: number) => {
-    expect(trigger().getAttribute("aria-label")).toBe(`Needs attention, ${count} to-dos`);
+    expect(trigger().getAttribute("aria-label")).toBe(`1 of ${count} to-dos that need you`);
     expect(trigger().ariaExpanded).toBe(String(state === "open"));
     expect(region() !== null).toBe(state === "open");
     if (state === "open") expect(list().getAllByRole("listitem")).toHaveLength(count);
@@ -118,7 +118,7 @@ it("shows changes only in the number: a closed list stays closed and an open one
 
   // One item has no list. The next one brings the list back closed.
   publish(todos(1));
-  expect(screen.queryByRole("button", { name: /^Needs attention/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^1 of/ })).toBeNull();
   publish(todos(2));
   expectList("closed", 2);
   publish([]);
@@ -133,24 +133,25 @@ it("shows changes only in the number: a closed list stays closed and an open one
 it("rolls the number past every value on the way, up when it rises and down when it falls", () => {
   const view = render(<RollingCount count={9} />);
   const number = view.container.querySelector<HTMLElement>('[data-slot="rolling-count"]')!;
-  const [tens, ones] = Array.from(number.children) as [HTMLElement, HTMLElement];
-  const digits = (place: HTMLElement) =>
+  const ones = number.lastElementChild as HTMLElement;
+  const digits = (place: Element) =>
     Array.from(place.children, (digit) => digit.textContent).join("");
-  // The empty tens place keeps room for a second digit.
-  expect([digits(tens), digits(ones)]).toEqual(["", "9"]);
+  const places = () => Array.from(number.children, digits);
+  expect(places()).toEqual(["9"]);
   view.rerender(<RollingCount count={10} />);
-  expect([digits(tens), digits(ones)]).toEqual(["1", "90"]);
+  expect(places()).toEqual(["1", "90"]);
   expect(ones.style.translate).toContain("10 * -1lh");
   view.rerender(<RollingCount count={12} />);
   // It turns back before it arrived.
   view.rerender(<RollingCount count={8} />);
   expect(digits(ones)).toBe("89012");
   expect(ones.style.translate).toContain("8 * -1lh");
-  fireEvent.transitionEnd(tens);
+  fireEvent.transitionEnd(number.firstElementChild!);
   expect(digits(ones)).toBe("89012");
   fireEvent.transitionEnd(ones);
-  expect([digits(tens), digits(ones)]).toEqual(["", "8"]);
-  expect([...number.children]).toEqual([tens, ones]);
+  // The tens leave with the roll.
+  expect(places()).toEqual(["8"]);
+  expect(number.lastElementChild).toBe(ones);
 });
 
 it.each(["send", "reader", "navigation", "none"])(
@@ -346,7 +347,7 @@ it("shows every own attention item even when focused or filtered; X never activa
     </StoreProvider>,
   );
   expandAttention();
-  const queue = screen.getByRole("region", { name: "Needs attention" });
+  const queue = screen.getByRole("region", { name: "Needs you" });
   expect(
     within(within(queue).getByRole("list", { name: "Needs attention items" })).getAllByRole(
       "button",
@@ -374,7 +375,7 @@ it("shows every own attention item even when focused or filtered; X never activa
   expect(items[1]?.state).toBe("open");
   await press("Open attention: Choose shortcut");
   expect(calls[1]).toEqual(["activate", { scope: "/cake", id: item.id, expectedRevision: 0 }]);
-  expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
   expect(items[0]?.state).toBe("open");
 });
 
@@ -404,13 +405,11 @@ it.each([2, 3, 10])("keeps all %i attention items in the inner list and in order
     </StoreProvider>,
   );
   expandAttention();
-  const queue = screen.getByRole("region", { name: "Needs attention" });
-  expect(screen.getByRole("button", { name: /^Needs attention,/ }).textContent).toBe(`${count}`);
+  const queue = screen.getByRole("region", { name: "Needs you" });
+  expect(screen.getByRole("button", { name: /^1 of/ }).textContent).toBe(`1 of ${count}`);
   // The first one is on the line itself, with its reason.
-  const line = within(screen.getByRole("group", { name: "Next to-do" }));
-  expect(line.getByRole("button", { name: "Open attention: Finding 1" }).textContent).toContain(
-    "Finding 1Review finding 1",
-  );
+  const [first] = screen.getAllByRole("button", { name: "Open attention: Finding 1" });
+  expect(first?.textContent).toContain("Finding 1Review finding 1");
   const rows = within(queue).getByRole("list", { name: "Needs attention items" });
   expect(within(rows).getAllByRole("listitem")).toHaveLength(count);
   expect(
@@ -632,7 +631,7 @@ it("never borrows the global chat's list and keeps a failed activation visible",
       <CakeChatComposerHeader session={global} />
     </StoreProvider>,
   );
-  expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
   const session = fixture.root.cakeChatCollectionStore.registry.load(chat);
   view.rerender(
     <StoreProvider store={fixture.root}>
@@ -704,7 +703,7 @@ it.each([
     expect.objectContaining({ id: item.id, expectedRevision: 0 }),
     expect.anything(),
   );
-  expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
   await act(async () =>
     receipt.resolve({
       todos,
@@ -788,7 +787,7 @@ it.each(["opens", "fails to open"])(
         />
       </StoreProvider>,
     );
-    const region = () => screen.queryByRole("region", { name: "Needs attention" });
+    const region = () => screen.queryByRole("region", { name: "Needs you" });
     expandAttention();
     await user.click(list().getByRole("button", { name: "Clear attention: Fourth" }));
     expect(screen.queryByRole("button", { name: "Open attention: Fourth" })).toBeNull();
@@ -797,7 +796,7 @@ it.each(["opens", "fails to open"])(
     list().getByRole("button", { name: "Open attention: First" }).focus();
     await user.keyboard("{Enter}");
     // The receipt is still pending: the list closes on the press, not on the result.
-    const trigger = screen.getByRole("button", { name: "Needs attention, 3 to-dos" });
+    const trigger = screen.getByRole("button", { name: "1 of 3 to-dos that need you" });
     expect(region()).toBeNull();
     expect(document.activeElement).toBe(trigger);
 
@@ -814,7 +813,7 @@ it.each(["opens", "fails to open"])(
     expect(region()).toBeNull();
     expect(document.activeElement).toBe(trigger);
     expect(trigger.getAttribute("aria-label")).toBe(
-      `Needs attention, ${outcome === "opens" ? 2 : 3} to-dos`,
+      `1 of ${outcome === "opens" ? 2 : 3} to-dos that need you`,
     );
     expect(fixture.root.toastStore.toasts.map((toast) => toast.title)).toEqual(
       outcome === "opens" ? [] : ["Could not open attention item"],

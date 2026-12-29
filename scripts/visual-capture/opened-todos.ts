@@ -30,7 +30,7 @@ export function createOpenedTodosScenario(base: VisualCaptureScenario): VisualCa
   return {
     name: "opened-todos",
     description:
-      "To-dos the user opened from Needs attention and Recommended next, with short and long titles",
+      "To-dos the user opened that needed the user or were suggested, with short and long titles",
     states,
     async seed(paths, theme) {
       const close = await base.seed(paths, theme);

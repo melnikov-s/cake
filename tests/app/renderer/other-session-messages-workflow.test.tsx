@@ -22,15 +22,11 @@ import { createRendererStoreFixture } from "./renderer-store-fixture";
 import { workerActivity } from "./subagent-activity-workflow-fixture";
 
 /*
- * Acceptance test for messages from other sessions, workers and Cake that wait in a chat. They
- * leave the queue above the message box and appear in the bar above it. Do not change this file
- * to make an implementation pass.
+ * Acceptance test for what goes on in a chat without the user: what works, messages from other
+ * sessions, workers and Cake, and scheduled messages. All of it is behind one button in the message
+ * box. Do not change this file to make an implementation pass.
  *
- * jsdom has no layout, so these agreed points need a look at the real app instead:
- * - The bar always stays as wide as the message box, and text that doesn't fit ends in an ellipsis.
- * - Needs attention takes most of the bar, the count beside it has an icon, and the running count
- *   is small. "Left" and "right" are tested here as the order of the buttons.
- * - The opened list is above the bar.
+ * jsdom has no layout. `pnpm visual:capture incoming-messages` shows the button and its list.
  */
 
 afterEach(cleanup);
@@ -38,7 +34,7 @@ afterEach(cleanup);
 const projectSessionId = "10000000-0000-4000-8000-000000000010";
 const projectChatId = `project-chat:${"a".repeat(64)}`;
 const sideChatId = cakeChatSideChatSessionId(2, CAKE_CHAT_SESSION_ID);
-const barTitle = "Messages from other sessions";
+const messagesTitle = "Messages from other sessions";
 const attention: ProjectTodo = {
   id: "00000000-0000-4000-8000-000000000011",
   title: "Choose the export shortcut",
@@ -241,7 +237,7 @@ async function openChat(
   );
   const user = userEvent.setup();
   if (kind === "worker chat") {
-    await user.click(screen.getByRole("button", { name: "Activity, 1 running" }));
+    await user.click(screen.getByRole("button", { name: "1 working" }));
     await user.click(screen.getByRole("button", { name: /^Inspect subagent:/ }));
   }
   const panel = { "side chat": "Side chat", "worker chat": "Subagent" }[kind as string];
@@ -270,19 +266,14 @@ function queued(chat: Chat) {
         .map((row) => row.textContent)
     : [];
 }
-const waitingName = (count: number) =>
-  new RegExp(`^${count} message${count === 1 ? "" : "s"} from other sessions`);
-const messagesButton = (chat: Chat, count: number) =>
-  chat.getByRole("button", { name: waitingName(count) });
+/** The one button for all background activity, which has this name. */
+const activityButton = (chat: Chat, name: string) => chat.getByRole("button", { name });
+const activity = (chat: Chat) => chat.queryByRole("region", { name: "Background activity" });
+/** One part of the opened list. */
+const part = (chat: Chat, name: string) =>
+  within(within(activity(chat)!).getByRole("region", { name }));
 
-/** Where these buttons are among all buttons of the chat, first to last. */
-function expectInOrder(chat: Chat, buttons: HTMLElement[]) {
-  const all = chat.getAllByRole("button");
-  const places = buttons.map((button) => all.indexOf(button));
-  expect(places).toEqual([...places].sort((left, right) => left - right));
-}
-
-it("keeps admitted messages in the queue and future schedules beside incoming messages", async () => {
+it("keeps the user's own and admitted messages in the queue", async () => {
   using view = await openChat("Project Session", { scheduled: "Check the build tomorrow" });
   view.publish([
     fromSession(1, "Steering from a session", "steering"),
@@ -310,60 +301,61 @@ it("keeps admitted messages in the queue and future schedules beside incoming me
     "Needs attention: Review merge fix",
     "My scheduled message",
   ]);
-  const queue = within(view.chat.getByRole("list", { name: "Queued prompts" }));
-  expect(queue.queryByRole("button", { name: /1 scheduled/ })).toBeNull();
-  const scheduled = view.chat.getByRole("button", { name: "1 scheduled message" });
-  const incoming = messagesButton(view.chat, 6);
-  await view.user.click(incoming);
-  expect(incoming.ariaExpanded).toBe("true");
-  await view.user.click(scheduled);
-  expect(incoming.ariaExpanded).toBe("false");
-  expect(view.chat.getByText("Check the build tomorrow")).toBeDefined();
+  const button = activityButton(view.chat, "7 waiting: 6 messages, 1 scheduled");
+  await view.user.click(button);
+  expect(part(view.chat, messagesTitle).getAllByRole("listitem")).toHaveLength(6);
+  expect(part(view.chat, "Scheduled messages").getByText("Check the build tomorrow")).toBeDefined();
   await view.user.keyboard("{Escape}");
-  expect(scheduled.ariaExpanded).toBe("false");
-  expect(document.activeElement).toBe(scheduled);
+  expect(activity(view.chat)).toBeNull();
+  expect(document.activeElement).toBe(button);
 });
 
-it.each(["Project Session", "Project Chat", "Cake Chat", "side chat", "worker chat"] as const)(
-  "shows the messages in the bar of a %s",
+it.each(["Project Session", "Project Chat"] as const)(
+  "lists what works, messages and schedules of a %s behind one button in the message box",
   async (kind) => {
-    using view = await openChat(kind);
+    using view = await openChat(kind, {
+      running: true,
+      needsAttention: kind === "Project Chat",
+      scheduled: "Check the build tomorrow",
+    });
+    const { chat, user } = view;
     view.publish([fromSession(1, "Review the API"), fromWorker(2, "Audit is complete")]);
-    expect(view.chat.getByRole("combobox")).toBeDefined();
-    expect(messagesButton(view.chat, 2).textContent).toContain("Review the API");
-    expect(queued(view.chat)).toEqual([]);
+    const button = activityButton(chat, "1 working, 2 messages, 1 scheduled");
+    // It says how much works, and stays out of the bar of the next to-do.
+    expect(button.textContent).toBe("1working");
+    expect(button.closest('[data-slot="next-todo"]')).toBeNull();
+    expect(chat.queryAllByRole("group", { name: "Next to-do" })).toHaveLength(
+      kind === "Project Chat" ? 1 : 0,
+    );
+    expect(activity(chat)).toBeNull();
+    await user.click(button);
+    expect(
+      within(activity(chat)!)
+        .getAllByRole("region")
+        .map((region) => region.ariaLabel ?? region.getAttribute("aria-label")),
+    ).toEqual(["Working now", messagesTitle, "Scheduled messages"]);
+    expect(
+      part(chat, "Working now").getByRole("button", { name: "Open session: Running child" }),
+    ).toBeDefined();
+    expect(part(chat, messagesTitle).getAllByRole("listitem")).toHaveLength(2);
+    expect(part(chat, "Scheduled messages").getByText("Check the build tomorrow")).toBeDefined();
   },
 );
 
-it("shows the messages above what needs attention, as without it", async () => {
-  using view = await openChat("Project Chat", { needsAttention: true });
-  view.publish([fromSession(1, "Review the API"), fromWorker(2, "Audit is complete")]);
-  const messages = messagesButton(view.chat, 2);
-  expect(messages.textContent).toContain("Review the API");
-  const open = view.chat.getByRole("button", { name: `Open attention: ${attention.title}` });
-  expect(open.textContent).toContain(attention.title);
-  const clear = view.chat.getByRole("button", { name: `Clear attention: ${attention.title}` });
-  expectInOrder(view.chat, [messages, open, clear]);
-});
-
-it("shows the title of the message delivered next, and a count only for several", async () => {
-  using view = await openChat("Project Session");
-  const own = queuePart(1, "My own task");
-  const first = fromSession(2, "Review the API");
-  const second = fromWorker(3, "Audit is complete");
-  // Steering is delivered before anything queued.
-  const steering = fromSession(4, "Stop the release", "steering");
-  view.publish([own, first, second, steering]);
-  expect(messagesButton(view.chat, 3).textContent).toContain("Stop the release");
-  expect(messagesButton(view.chat, 3).textContent).toContain("3");
-  view.publish([own, first, second]);
-  expect(messagesButton(view.chat, 2).textContent).toContain("Review the API");
-  expect(messagesButton(view.chat, 2).textContent).toContain("2");
-  view.publish([own, second]);
-  const last = messagesButton(view.chat, 1);
-  expect(last.textContent).toContain("Audit is complete");
-  expect(within(last).queryByText("1")).toBeNull();
-});
+it.each(["Project Session", "Project Chat", "Cake Chat", "side chat", "worker chat"] as const)(
+  "has the button in a %s only while something waits",
+  async (kind) => {
+    using view = await openChat(kind);
+    expect(view.chat.queryByRole("button", { name: /message/ })).toBeNull();
+    view.publish([fromSession(1, "Review the API"), fromWorker(2, "Audit is complete")]);
+    expect(activityButton(view.chat, "2 messages").textContent).toBe("2messages");
+    expect(queued(view.chat)).toEqual([]);
+    view.publish([fromSession(1, "Review the API")]);
+    expect(activityButton(view.chat, "1 message")).toBeDefined();
+    view.publish([]);
+    expect(view.chat.queryByRole("button", { name: /message$/ })).toBeNull();
+  },
+);
 
 it("opens a list of every waiting message with the actions of the queue", async () => {
   using view = await openChat("Project Session");
@@ -377,14 +369,13 @@ it("opens a list of every waiting message with the actions of the queue", async 
     fromSession(3, resultText),
     fromWorker(4, "Worker is blocked", "steering"),
   ]);
-  const messages = messagesButton(chat, 3);
-  expect(chat.queryByRole("region", { name: barTitle })).toBeNull();
-  await user.click(messages);
-  const list = () => within(chat.getByRole("region", { name: barTitle }));
+  await user.click(activityButton(chat, "3 messages"));
+  const list = () => part(chat, messagesTitle);
   const titles = () =>
     list()
       .getAllByRole("listitem")
       .map((row) => within(row).getByRole("button", { name: /^View queued message:/ }).textContent);
+  // Steering is delivered before anything queued.
   expect(titles()).toEqual(["Worker is blocked", long, result]);
 
   await user.click(list().getByRole("button", { name: `View queued message: ${long}` }));
@@ -410,39 +401,22 @@ it("opens a list of every waiting message with the actions of the queue", async 
 });
 
 it.each(["delivered", "canceled"])(
-  "removes the messages part when the last message is %s",
+  "removes the button and its list when the last message is %s",
   async (ending) => {
     using view = await openChat("Project Session");
     const own = queuePart(1, "My own task");
     view.publish([own, fromSession(2, "Review the API")]);
-    await view.user.click(messagesButton(view.chat, 1));
-    const list = within(view.chat.getByRole("region", { name: barTitle }));
+    await view.user.click(activityButton(view.chat, "1 message"));
     if (ending === "delivered") view.publish([own]);
     else
       await view.user.click(
-        list.getByRole("button", { name: "Cancel queued message: Review the API" }),
+        part(view.chat, messagesTitle).getByRole("button", {
+          name: "Cancel queued message: Review the API",
+        }),
       );
-    expect(view.chat.queryByRole("button", { name: /from other sessions/ })).toBeNull();
-    expect(view.chat.queryByRole("region", { name: barTitle })).toBeNull();
+    expect(view.chat.queryByRole("button", { name: "1 message" })).toBeNull();
+    expect(activity(view.chat)).toBeNull();
     expect(queued(view.chat)).toEqual(["My own task"]);
-  },
-);
-
-it.each(["Project Session", "Project Chat"] as const)(
-  "keeps the running count at the left end in a %s",
-  async (kind) => {
-    using view = await openChat(kind, { running: true, needsAttention: kind === "Project Chat" });
-    view.publish([fromSession(1, "Review the API"), fromWorker(2, "Audit is complete")]);
-    const running = view.chat.getByRole("button", { name: "Activity, 1 running" });
-    expect(running.textContent).toMatch(/1\s*running/);
-    expectInOrder(view.chat, [
-      running,
-      messagesButton(view.chat, 2),
-      ...view.chat.queryAllByRole("button", { name: /^Open attention:/ }),
-    ]);
-    await view.user.click(running);
-    const activity = within(view.chat.getByRole("region", { name: "Conversation activity" }));
-    expect(activity.getByRole("button", { name: "Open session: Running child" })).toBeDefined();
   },
 );
 

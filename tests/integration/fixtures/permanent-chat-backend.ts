@@ -1372,7 +1372,7 @@ const spoken = Effect.gen(function* () {
   assert.doesNotMatch(lastUser(request()), /Unrelated words|Released\.|The user added/);
   step("limit during a command and a report");
 
-  // Recommended next starts no work until the user answers, but its to-do can be closed.
+  // A suggested to-do starts no work until the user answers, but its to-do can be closed.
   const shell = (id: string) =>
     fixtureCakeCall(id, { command: `touch ${id}` }).replace('"name":"cake"', '"name":"bash"');
   const results = (from: Request) =>
@@ -1407,7 +1407,7 @@ const spoken = Effect.gen(function* () {
   say("I closed it, because the login page works.");
   yield* chat.submit({
     turnId: crypto.randomUUID(),
-    text: "The user opened Recommended next to discuss this to-do.",
+    text: "The user opened this suggested to-do to discuss it.",
     delivery: "prompt",
     attachments: [],
     markdown: false,
@@ -1415,8 +1415,8 @@ const spoken = Effect.gen(function* () {
   });
   yield* idle;
   const [shellResult, recommendResult, readResult, closedResult] = results(request()).slice(-4);
-  assert.match(shellResult ?? "", /Recommended next starts no work/);
-  assert.match(recommendResult ?? "", /Recommended next starts no work/);
+  assert.match(shellResult ?? "", /Opening a suggested to-do starts no work/);
+  assert.match(recommendResult ?? "", /Opening a suggested to-do starts no work/);
   assert.doesNotMatch(readResult ?? "", /starts no work/);
   assert.ok(!existsSync(join(project, "refused-shell")));
   // It is in the archive now.
@@ -2601,7 +2601,7 @@ const opensTodos = Effect.fn("Test.opensTodos")(function* (configuration: typeof
 
   yield* chat.submit({
     turnId: crypto.randomUUID(),
-    text: "The user opened Recommended next to discuss this to-do.",
+    text: "The user opened this suggested to-do to discuss it.",
     delivery: "prompt",
     attachments: [],
     markdown: false,
@@ -2804,7 +2804,7 @@ const openedHistory = [
   ["You opened Needs attention", "Fix the login page", "attention", attentionReason],
   ["report: Both pages work"],
   ["You opened Needs attention", "Fix the login page", "attention", attentionReason],
-  ["You opened Recommended next", "Fix the login page", "recommended", undefined],
+  ["You opened a suggested to-do", "Fix the login page", "recommended", undefined],
 ];
 /** The renderer refuses a whole snapshot in which two rows have the same ID. */
 const assertDistinctRows = (parts: readonly UiPart[]) => {

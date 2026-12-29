@@ -1022,7 +1022,7 @@ saved or the session is told. So once the switch says off, no merge starts and n
 Combining and checking never hold it.
 
 [`sessionLandings`](../../src/domain/worktrees/sessionLandings.ts) has the one rule for what Cake
-still lands by itself. `delegatedStalls` asks it for a next step. Recommended next asks it, for the
+still lands by itself. `delegatedStalls` asks it for a next step. The suggested to-do asks it, for the
 sessions that open to-dos link, whether the user has anything to do; windows get that as
 `LandingsChanged` of the project catalog. `waitsForUser` in the coordinator state has the queued work
 that only the user starts, which is a next step for the first and the user's turn for the second.

@@ -17,8 +17,8 @@ function queuedTexts() {
     .getAllByRole("listitem")
     .map((item) => within(item).getByRole("button", { name: /^View queued message:/ }).textContent);
 }
-const messagesName = /^\d+ messages? from other sessions/;
-/** The bar's list of messages from others, opened if it is closed. */
+const messagesName = /\b\d+ messages?(,|$)/;
+/** The list of messages from others, opened if it is closed. */
 function messageRows() {
   const button = screen.getByRole("button", { name: messagesName });
   if (button.getAttribute("aria-expanded") === "false") fireEvent.click(button);
@@ -182,7 +182,7 @@ describe("Prompt queue workflow", () => {
     },
   );
 
-  it("keeps the bar's list open while its only message moves to the steering lane", async () => {
+  it("keeps the list open while its only message moves to the steering lane", async () => {
     const waiting = queuePart(1, "Agent follow-up", { agent: true });
     const settled = Promise.withResolvers<void>();
     const steerQueuedMessage = vi.fn<Client["sessionChats"]["steerQueuedMessage"]>(async () => {
@@ -744,7 +744,7 @@ describe("Prompt queue workflow", () => {
     expect(queuedTexts()).toEqual([older.text]);
     expect(cancel).not.toHaveBeenCalled();
     expect(schedule).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "1 scheduled message" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "1 scheduled" })).toBeDefined();
   });
 
   it.each(["removed", "failed admission", "scheduled provenance"] as const)(
@@ -818,7 +818,7 @@ describe("Prompt queue workflow", () => {
     },
   );
 
-  it("shows a queued worker report in the bar as a row the user can steer or cancel but not edit", async () => {
+  it("shows a queued worker report in the activity list as a row the user can steer or cancel but not edit", async () => {
     const report = queuePart(3, "Background subagent complete: Audit", { report: true });
     const remove = vi.fn<Client["sessionChats"]["removeQueuedMessage"]>(async () =>
       fixture.publish([]),

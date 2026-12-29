@@ -637,8 +637,8 @@ it("names what Cake queued by itself instead of showing its instructions", () =>
   );
   expect(out.parts).toMatchObject([
     {
-      text: "Recommended next: Verify the build",
-      queuedInput: { text: "Recommended next: Verify the build", internal: "RecommendedTodo" },
+      text: "Suggested: Verify the build",
+      queuedInput: { text: "Suggested: Verify the build", internal: "RecommendedTodo" },
     },
     { text: "Instructions for the agent" },
   ]);

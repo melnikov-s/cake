@@ -29,10 +29,9 @@ const withTodos =
   });
 const utilityModel = { provider: "fixture", modelId: "fixture-model", thinkingLevel: "off" };
 
-const pill = () =>
-  within(screen.getByRole("group", { name: /^(Recommendation$|Next to-do$|Close this to-do\?)/ }));
+const pill = () => within(screen.getByRole("group", { name: "Next to-do" }));
 const recommends = (title: string) =>
-  waitFor(() => pill().getByRole("button", { name: `Recommended next: ${title}` }));
+  waitFor(() => pill().getByRole("button", { name: `Suggested: ${title}` }));
 /** Clicks once the line takes clicks: shortly after a to-do appears it ignores them. */
 const press = async ({ user }: RunningCake, name: string) =>
   user.click(
@@ -54,10 +53,10 @@ it("leads the user through every open to-do, also after a restart, without the a
   await recommends("Search");
 
   // Opening it starts a discussion in the chat. The next one shows meanwhile.
-  await press(cake, "Recommended next: Search");
+  await press(cake, "Suggested: Search");
   const turn = await cake.model.nextTurn();
   const message = text(turn.messages.at(-1));
-  expect(message).toContain("The user opened Recommended next to discuss this to-do.");
+  expect(message).toContain("The user opened this suggested to-do to discuss it.");
   expect(message).toContain("ask whether to start it or keep the to-do for later");
   await recommends("Build");
   turn.say("Search works. I suggest closing it.").end();
@@ -70,7 +69,7 @@ it("leads the user through every open to-do, also after a restart, without the a
   await recommends("Icons");
   // Its second skip, the first one was before the restart.
   await press(cake, "Skip for now");
-  await waitFor(() => pill().getByText("Close this to-do?"));
+  await waitFor(() => pill().getByText(/^Close it\?/));
   await press(cake, "Close");
   await recommends("Search");
   await waitFor(async () => {
@@ -84,7 +83,7 @@ it("leads the user through every open to-do, also after a restart, without the a
   await cake.user.click(todos.getByRole("button", { name: "Mark done: Search" }));
   await recommends("Build");
   await cake.user.click(todos.getByRole("button", { name: "Mark done: Build" }));
-  await waitFor(() => expect(screen.queryByRole("group", { name: "Recommendation" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Next to-do" })).toBeNull());
 });
 
 it("shows the user and the agent no recommendation while a to-do needs attention", async () => {
@@ -96,7 +95,8 @@ it("shows the user and the agent no recommendation while a to-do needs attention
   });
   await openProjectChat(cake);
   await screen.findByRole("button", { name: "Open attention: Decide" });
-  expect(screen.queryByRole("group", { name: "Recommendation" })).toBeNull();
+  expect(pill().getByText("Needs you")).toBeTruthy();
+  expect(pill().queryByText("Suggested")).toBeNull();
   const ask = async (message: string) => {
     await cake.user.type(await composer("Message Project Chat"), `${message}{Enter}`);
     const turn = await cake.model.nextTurn();

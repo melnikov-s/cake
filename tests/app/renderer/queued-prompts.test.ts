@@ -38,7 +38,7 @@ it("attributes every typed nonhuman source without treating noneditable human in
     ...opened,
     queuedInput: { ...opened.queuedInput!, internal: "AttentionItem" },
   };
-  const recommended = queuePart(12, "Recommended next: Review");
+  const recommended = queuePart(12, "Suggested: Review");
   const recommendation: TextPart = {
     ...recommended,
     queuedInput: { ...recommended.queuedInput!, internal: "RecommendedTodo" },

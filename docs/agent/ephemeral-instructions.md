@@ -1,6 +1,6 @@
 # Skills and temporary instructions
 
-Cake calls them ephemeral project instructions: what a permanent chat follows until someone closes it. A pill above the message box, such as "3 skills active", lists each with its full text, who added it and whether it ends with the next compaction. Project Sessions and subagents have no such list.
+Cake calls them ephemeral project instructions: what a permanent chat follows until someone closes it. A button in the message box, with an icon and their number, lists each with its full text, who added it and whether it ends with the next compaction. Project Sessions and subagents have no such list.
 
 ## What becomes active
 

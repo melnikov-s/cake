@@ -31,7 +31,7 @@ const provenanceLabel = {
 
 const queueRowKey = (entry: QueuedPrompt) => entry.turnId ?? entry.itemId ?? entry.id;
 
-/** Rows of waiting messages by delivery lane, for the queue and for the bar's list. */
+/** Rows of waiting messages by delivery lane, for the queue and for the list of background activity. */
 const QueuedPromptLanes = observer(function QueuedPromptLanes({
   store,
   entries,
@@ -42,7 +42,7 @@ const QueuedPromptLanes = observer(function QueuedPromptLanes({
 }: {
   store: ChatStore;
   showHeaders: boolean;
-  /** Titles wrap instead of ending in an ellipsis. */
+  /** Titles take two lines instead of one. */
   fullTitles?: boolean;
 } & ReturnType<typeof useOpenedPrompt>) {
   const interaction = useRef(false);
@@ -51,7 +51,7 @@ const QueuedPromptLanes = observer(function QueuedPromptLanes({
       {(["steering", "queued"] as const).map((state) => {
         const laneEntries = entries.filter((entry) => entry.state === state);
         if (!laneEntries.length) return null;
-        // Positions count the whole lane, which the queue and the bar share.
+        // Positions count the whole lane, which the queue and that list share.
         const lane = store.queuedPrompts.filter((entry) => entry.state === state);
         const admitted = lane.filter((entry) => !entry.pending);
         return (
@@ -129,7 +129,7 @@ const QueuedPromptLanes = observer(function QueuedPromptLanes({
                           "min-w-0",
                           !title.more && "flex-1",
                           // A whole report can be one message; the row opens it.
-                          fullTitles ? "line-clamp-8 [overflow-wrap:anywhere]" : "truncate",
+                          fullTitles ? "line-clamp-2 [overflow-wrap:anywhere]" : "truncate",
                         )}
                       >
                         {title.text}
@@ -332,7 +332,7 @@ export const QueuedPrompts = observer(function QueuedPrompts({ store }: { store:
   );
 });
 
-/** The bar's list: every message from another session, a worker or Cake. */
+/** The messages in the list of background activity: every one from another session, a worker or Cake. */
 export const IncomingPrompts = observer(function IncomingPrompts({ store }: { store: ChatStore }) {
   const prompts = store.incomingPrompts;
   return (

@@ -3,15 +3,24 @@ import { join } from "node:path";
 import { expect } from "@playwright/test";
 import { defaultApplicationState } from "../../src/contracts/application/application-data";
 import { CAKE_CHAT_SESSION_ID } from "../../src/contracts/cake-chats/cake-chat-identity";
+import { browserRail } from "../../tests/integration/fixtures/browser-navigation.ts";
 import { cakeWorkspaceSessionDirectory } from "../../src/services/pi/runtime/session-discovery";
 import { openRequestInspectorFixture } from "./request-inspector-fixture";
 import type { VisualCaptureScenario } from "./scenarios";
+import { expectOneCenterLine } from "./todo-recommendation.ts";
 
 const timestamp = new Date(0).toISOString();
 const sessionId = (index: number) => `${index + 3}f2a91c${index}-0000-4000-8000-000000000101`;
 /** Sessions whose replies wait for Cake Chat. Any of them can be the one that starts its turn. */
 const reporters = ["Checkout API review", "Release notes draft", "Search index audit"];
-const runners = ["Profile the startup path", "Update the icon set", "Migrate the settings page"];
+const runners = [
+  "Profile the startup path",
+  "Update the icon set",
+  "Migrate the settings page",
+  "Run only affected tests in the merge check",
+  "Redesign the usage pages to fill the space",
+  "Check the installer on a clean Mac",
+];
 const report = (title: string) =>
   `${title}: all callers of the price lookup now use the batch endpoint, the old single lookup is gone, and the tests for an empty basket, one currency and mixed currencies pass on both supported runtimes`;
 const attention = "Choose how long old prices stay visible while new ones load";
@@ -19,7 +28,7 @@ const attention = "Choose how long old prices stay visible while new ones load";
 /** The same chat in the browser app, which alone has the phone layout. */
 export const browserIncomingMessagesScenario = {
   name: "browser-incoming-messages",
-  description: "Messages from other sessions in the bar above the message box, at phone size",
+  description: "Background activity behind one button in the message box, at phone size",
   states: ["default", "attention", "list"],
 } as const;
 
@@ -28,7 +37,7 @@ export function createIncomingMessagesScenario(base: VisualCaptureScenario): Vis
   return {
     name: "incoming-messages",
     description:
-      "Messages from other sessions in the bar above the message box: alone, beside Needs attention and running work, and as the open list",
+      "Background activity behind one button in the message box: messages and a schedule while nothing works, running work below a to-do that needs the user, and the open list",
     states: ["default", "attention", "list"],
     async seed(paths, theme) {
       await base.seed(paths, theme);
@@ -102,6 +111,22 @@ export function createIncomingMessagesScenario(base: VisualCaptureScenario): Vis
           },
         }),
       );
+      await writeFile(
+        join(paths.cakeHome, "state", "scheduled-messages.json"),
+        JSON.stringify({
+          version: 1,
+          data: [
+            {
+              id: "6f0e3c43-9d0a-4f4e-8a55-0d5a3b7c2a11",
+              targetSessionId: CAKE_CHAT_SESSION_ID,
+              text: "Read the check results and report what failed.",
+              sendAt: new Date(Date.now() + 40 * 60_000).toISOString(),
+              createdAt: new Date().toISOString(),
+              createdBySessionId: CAKE_CHAT_SESSION_ID,
+            },
+          ],
+        }),
+      );
       const file = join(paths.cakeHome, "state", "application.json");
       const { data } = JSON.parse(await readFile(file, "utf8"));
       const item = {
@@ -134,9 +159,9 @@ export function createIncomingMessagesScenario(base: VisualCaptureScenario): Vis
     async prepare(page, state, application) {
       const composer = page.getByRole("combobox", { name: "Message Cake Chat", exact: true });
       await expect(composer).toBeVisible({ timeout: 20_000 });
-      const messages = page.getByRole("button", { name: /^2 messages from other sessions/ });
-      await expect(messages).toBeVisible({ timeout: 30_000 });
-      if (state === "attention") {
+      const idle = page.getByRole("button", { name: "3 waiting: 2 messages, 1 scheduled" });
+      await expect(idle).toBeVisible({ timeout: 30_000 });
+      if (state !== "default") {
         const { width, height } = await page.evaluate(() => ({
           width: innerWidth,
           height: innerHeight,
@@ -154,7 +179,10 @@ export function createIncomingMessagesScenario(base: VisualCaptureScenario): Vis
         // Navigate at desktop size, whatever size is captured.
         await resize(1280, 900);
         for (const title of runners) {
-          await page.getByRole("button", { name: "Search sessions", exact: true }).first().click();
+          await (application ? page : await browserRail(page))
+            .getByRole("button", { name: "Search sessions", exact: true })
+            .first()
+            .click();
           await page.keyboard.type(title);
           await page
             .getByRole("option", { name: new RegExp(title) })
@@ -169,39 +197,39 @@ export function createIncomingMessagesScenario(base: VisualCaptureScenario): Vis
           await page.getByRole("button", { name: "Send", exact: true }).click();
           await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
         }
-        await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
-        await expect(page.getByRole("button", { name: "Activity, 3 running" })).toBeVisible({
-          timeout: 20_000,
-        });
+        await (application ? page : await browserRail(page))
+          .getByRole("button", { name: "Open Cake Chat", exact: true })
+          .click();
+        const activity = page.getByRole("button", { name: "6 working, 2 messages, 1 scheduled" });
+        await expect(activity).toBeVisible({ timeout: 20_000 });
         await resize(width, height);
         await expect(
           page.getByRole("button", { name: `Open attention: ${attention}` }),
         ).toBeVisible();
-      } else {
-        await page.getByRole("button", { name: `Clear attention: ${attention}` }).click();
-        await expect(messages).toContainText("completed");
+        await expectOneCenterLine(page);
+        if (state === "list") {
+          await activity.click();
+          const list = page.getByRole("region", { name: "Background activity" });
+          await expect(list.getByRole("button", { name: /^Open session:/ })).toHaveCount(3);
+          await expect(
+            list.getByRole("list", { name: "Waiting messages" }).getByRole("listitem"),
+          ).toHaveCount(2);
+          await expect(
+            list.getByRole("list", { name: "Scheduled messages" }).getByRole("listitem"),
+          ).toHaveCount(1);
+          const edges = await page.locator(".workbench-composer form").evaluate((form) => {
+            const box = form.getBoundingClientRect();
+            const sheet = form.querySelector('[data-slot="inset-sheet"]')!.getBoundingClientRect();
+            return {
+              left: Math.abs(sheet.left - box.left) <= 1,
+              right: Math.abs(sheet.right - box.right) <= 1,
+              above: sheet.bottom <= box.top,
+              inside: sheet.top >= 0,
+            };
+          });
+          expect(edges).toEqual({ left: true, right: true, above: true, inside: true });
+        }
       }
-      if (state === "list") {
-        await messages.click();
-        await expect(
-          page
-            .getByRole("region", { name: "Messages from other sessions" })
-            .getByRole("list", { name: "Waiting messages" })
-            .getByRole("listitem"),
-        ).toHaveCount(2);
-        // The report that started this turn is in the chat.
-        await expect(
-          page.locator('.transcript [data-slot="background-work"][data-status="running"]'),
-        ).toHaveCount(1);
-      }
-      const edges = await page.locator(".workbench-composer").evaluate((element) => {
-        const bar = element
-          .querySelector('[data-slot="inset-disclosures"]')!
-          .parentElement!.getBoundingClientRect();
-        const box = element.querySelector("form")!.getBoundingClientRect();
-        return { left: bar.left - box.left, right: bar.right - box.right };
-      });
-      expect(edges).toEqual({ left: 0, right: 0 });
       await page.waitForFunction(() => document.fonts.status === "loaded");
       await page.mouse.move(1, 1);
     },

@@ -68,12 +68,11 @@ describe("messageSelectionKeyAction", () => {
       expect(messageSelectionKeyAction(key(get(id), "ArrowUp"), context)).toBeUndefined();
   });
 
-  it("leaves inset header navigation and panel Escape to their disclosure, even with a transcript selection", () => {
+  it("leaves the keys to an open inset sheet and its button, even with a transcript selection", () => {
     const { pane: root, composer } = pane();
     const stack = document.createElement("div");
-    stack.dataset.slot = "inset-disclosures";
     stack.innerHTML =
-      '<button>Activity</button><div role="region"><button>Open work</button></div>';
+      '<div data-slot="inset-sheet"><button>Open work</button></div><button data-slot="inset-sheet-trigger" aria-expanded="true">1 working</button>';
     root.append(stack);
     for (const hasSelection of [false, true]) {
       const context = { pane: root, composerInput: composer, hasSelection };

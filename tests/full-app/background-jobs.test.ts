@@ -56,10 +56,10 @@ it("shows what a Claude session left running, with its output, until it ends", a
   const list = within(await screen.findByRole("list", { name: "Background jobs" }));
   const row = (name: string) => list.getByRole("button", { name: new RegExp(`^${name}`) });
   await waitFor(() => expect(row(captures.description).textContent).toMatch(/Running \d+ s/));
-  await screen.findByRole("button", { name: "Background jobs, 2 running" });
+  await screen.findByRole("button", { name: "2 working" });
 
   await write("captures", "[cake:validation] queued #7 pnpm visual:capture, position 2\n");
-  await screen.findByRole("button", { name: "Background jobs, 1 running, 1 queued" });
+  await screen.findByRole("button", { name: "1 working, 1 queued" });
   await waitFor(() =>
     expect(row(captures.description).textContent).toMatch(/Queued \d+ s.*Last output \d+ s ago/),
   );
@@ -75,9 +75,9 @@ it("shows what a Claude session left running, with its output, until it ends", a
   await waitFor(() => expect(printed()).toBe("[611/1184] <b>undo</b>\n[612/1184] redo"));
 
   await leave(captures);
-  await screen.findByRole("button", { name: "Background jobs, 1 queued" });
+  await screen.findByRole("button", { name: "1 queued" });
   await waitFor(() => expect(screen.queryByText(suite.description)).toBeNull());
   await leave();
   await waitFor(() => expect(screen.queryByRole("list", { name: "Background jobs" })).toBeNull());
-  expect(screen.queryByRole("button", { name: /^Background jobs/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^\d+ (working|queued)/ })).toBeNull();
 });

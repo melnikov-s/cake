@@ -91,7 +91,7 @@ export interface QueuedPrompt {
   /** Cake admitted it for someone else (a worker report, batched updates, an opened attention
    * item, Workboard entries). */
   automatic?: boolean;
-  /** Another session, a worker or Cake sent it, so it waits in the bar and not in the queue. */
+  /** Another session, a worker or Cake sent it, so it waits in the list of background activity and not in the queue. */
   incoming?: boolean;
   /** Whether the prompt text can be pulled back into the composer; runtime-held prompts cannot. */
   editable?: boolean;
@@ -818,10 +818,10 @@ export class ChatStore extends Store<ChatStoreProps> {
   get ownQueuedPrompts(): readonly QueuedPrompt[] {
     return this.queuedPrompts.filter((entry) => !entry.incoming);
   }
-  /** Messages from others, next delivery first: the bar above the queue. */
+  /** Messages from others, next delivery first: the list of background activity. */
   get incomingPrompts(): readonly QueuedPrompt[] {
     const prompts = this.queuedPrompts.filter((entry) => entry.incoming);
-    // Changing lanes removes a message before it returns under a new ID. Without this, the bar
+    // Changing lanes removes a message before it returns under a new ID. Without this, the list
     // would lose its only message in between, and close the list the user is working in.
     const moving = this.steeringIncoming
       .filter((held) => !prompts.some((entry) => queuedInputKey(entry) === queuedInputKey(held)))

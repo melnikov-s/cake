@@ -27,7 +27,7 @@ const longTitle =
 
 it.each([
   { openedFrom: "attention", label: "You opened Needs attention", attentionIcons: 1 },
-  { openedFrom: "recommended", label: "You opened Recommended next", attentionIcons: 0 },
+  { openedFrom: "recommended", label: "You opened a suggested to-do", attentionIcons: 0 },
 ] as const)(
   "shows the full title of a to-do opened from $openedFrom, with its reason in the tooltip",
   ({ openedFrom, label, attentionIcons }) => {

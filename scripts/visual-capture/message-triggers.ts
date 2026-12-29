@@ -298,7 +298,7 @@ export async function prepareMessageTriggers(page: Page, state: string) {
       .getByRole("button", { name: "Open Project Chat for orchard-web", exact: true })
       .click();
     await page.mouse.move(700, 400);
-    await page.getByRole("button", { name: /^\d+ scheduled messages$/ }).click();
+    await page.getByRole("button", { name: /^\d+ scheduled$/ }).click();
     const list = page.getByRole("region", { name: "Scheduled messages" });
     await expect(list.getByText(/^Failing: /)).toBeVisible();
     // A small screen shows part of the list.

@@ -19,8 +19,8 @@ const scenarios: ReadonlyArray<{
   readonly captures: readonly Capture[];
 }> = [
   {
-    name: "activity-worktree-cap",
-    checks: "the worktree composer joins its Activity band",
+    name: "activity-worktree",
+    checks: "the activity button is in the message box of a worktree session",
     captures: [
       ["default", "light", 1280],
       ["open", "dark", 1280],

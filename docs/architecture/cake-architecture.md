@@ -162,8 +162,8 @@ projections needed by a surface. References do not transfer ownership.
   and queue mechanism. Worker reports, batched updates and Workboard deliveries are
   typed internal inputs in that same queue: visible rows that can be steered,
   sent now, reordered or removed like a user message, and that survive edits to other
-  rows. The renderer lists them in the bar above the composer and the user's own
-  messages in the queue; both lists share one delivery order. Empty-composer Enter escalates only the user's own latest message (queue,
+  rows. The renderer lists them with the other background activity, behind a button in the message box, and the
+  user's own messages in the queue; both lists share one delivery order. Empty-composer Enter escalates only the user's own latest message (queue,
   then steer, then send now), never another sender's row. Primary-session admission retains a durable recovery intent
   until settlement; it is not transcript history or a second execution queue.
   Regular Pi records input-consumption identities in its own transcript metadata,
@@ -605,8 +605,8 @@ is a refactoring signal, not precedent.
   Notification-mode reports linked to an explicitly
   flagged open to-do in the recipient permanent chat's own list wait in the existing report inbox
   under that request, preserving its reason. Other reports remain in the quiet inbox/digest;
-  structured blocked outcomes retain immediate escalation. Composer pills sit beneath Activity,
-  above the input, independent of Workspace search or transcript focus. Opening a pill admits its held
+  structured blocked outcomes retain immediate escalation. The first of them shows in the bar
+  above the input, independent of Workspace search or transcript focus. Opening it admits its held
   originals through the normal chat runtime as their own `AttentionItem` input, then clears only attention.
   While the agent runs, it queues as "Needs attention: <title>" with an attention marker. Canceling
   that queued input restores the flag, reason and held reports unless the item's attention changed

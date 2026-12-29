@@ -1086,7 +1086,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     for (const [turnId, { input, steers }] of [...running].toReversed()) {
       const given = yield* originalInput(input);
       if (given.internal?._tag === "RecommendedTodo")
-        return "Recommended next starts no work. You can read, and close what is finished with sessions.resolve or todos.update. Ask the user before anything else.";
+        return "Opening a suggested to-do starts no work. You can read, and close what is finished with sessions.resolve or todos.update. Ask the user before anything else.";
       // The agent has not read a steering message that still waits.
       const read =
         steers && current?.handle.inputReceipt

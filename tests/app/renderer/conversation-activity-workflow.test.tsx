@@ -193,35 +193,30 @@ it.each(["project", "cake-chat"] as const)(
 );
 
 it.each(["project", "cake-chat"] as const)(
-  "%s composer cap shows running but not queued subagents, inspects their chat, and disappears on release",
+  "%s message box shows running but not queued subagents, inspects their chat, and disappears on release",
   async (kind) => {
     using view = renderActivity(kind);
-    expect(screen.queryByRole("button", { name: /^Activity,/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^\d+ working/ })).toBeNull();
     view.publishWorker("queued");
-    expect(screen.queryByRole("button", { name: /^Activity,/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^\d+ working/ })).toBeNull();
     view.publishWorker("running");
-    const trigger = screen.getByRole("button", { name: "Activity, 1 running" });
+    const trigger = screen.getByRole("button", { name: "1 working" });
     expect(trigger.closest(".workbench-composer")).not.toBeNull();
-    expect(trigger.getAttribute("data-slot")).toBe("inset-disclosure-trigger");
-    const dock = trigger.closest('[data-slot="composer-dock"]')!;
-    const input = dock.querySelector('[data-slot="composer-input"]')!;
-    expect(trigger.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await view.user.click(trigger);
-    const menu = screen.getByRole("region", { name: "Conversation activity" });
+    const menu = screen.getByRole("region", { name: "Background activity" });
     expect(within(menu).getByRole("img", { name: "Temporary subagent" })).toBeTruthy();
     expect(
       within(menu)
         .getByRole("button", { name: "Inspect subagent: Inspect the boundary" })
         .querySelector(".bg-accent"),
     ).not.toBeNull();
-    expect(within(menu).getByText("Running")).toBeTruthy();
     await view.user.click(
       within(menu).getByRole("button", { name: "Inspect subagent: Inspect the boundary" }),
     );
     const panel = screen.getByRole("complementary", { name: "Subagent" });
     expect(within(panel).getByText("Inspecting now")).toBeTruthy();
     view.publishWorker("running", true);
-    expect(screen.queryByRole("button", { name: /^Activity,/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^\d+ working/ })).toBeNull();
     expect(within(panel).getByText("Inspecting now")).toBeTruthy();
   },
 );
@@ -232,14 +227,13 @@ it("caps a long subagent prompt to a medium preview while keeping the full promp
   view.publishWorkers([
     workerActivity({ parentSessionId: parentId, status: "running", streaming: true, task }),
   ]);
-  await view.user.click(screen.getByRole("button", { name: "Activity, 1 running" }));
-  const menu = screen.getByRole("region", { name: "Conversation activity" });
+  await view.user.click(screen.getByRole("button", { name: "1 working" }));
+  const menu = screen.getByRole("region", { name: "Background activity" });
   const row = within(menu).getByRole("button", { name: /^Inspect subagent: Read-only/ });
   const label = row.getAttribute("aria-label")!;
   expect(label).not.toContain("FINAL-SENTINEL");
   expect(label.endsWith("…")).toBe(true);
   const preview = within(row).getByText(/^Read-only investigation\. Trace/);
-  expect(preview.className).toContain("line-clamp-3");
   expect(preview.textContent).not.toContain("\n");
   expect(preview.textContent!.length).toBeLessThanOrEqual(240);
   expect(preview.textContent!.endsWith("…")).toBe(true);
@@ -254,8 +248,8 @@ it("labels a subagent row with its generated title once it arrives, keeping the 
   const task = `Read-only investigation.\n\n${"Trace every caller of the Activity row and report findings. ".repeat(20)}FINAL-SENTINEL`;
   const running = { parentSessionId: parentId, status: "running" as const, streaming: true, task };
   view.publishWorkers([workerActivity(running)]);
-  await view.user.click(screen.getByRole("button", { name: "Activity, 1 running" }));
-  const menu = screen.getByRole("region", { name: "Conversation activity" });
+  await view.user.click(screen.getByRole("button", { name: "1 working" }));
+  const menu = screen.getByRole("region", { name: "Background activity" });
   // Pending: the trimmed preview is the label; the row is usable immediately.
   expect(within(menu).getByText(/^Read-only investigation\. Trace/)).toBeTruthy();
   view.publishWorkers([
@@ -264,7 +258,7 @@ it("labels a subagent row with its generated title once it arrives, keeping the 
   const row = within(menu).getByRole("button", {
     name: "Inspect subagent: Trace Activity row callers",
   });
-  expect(within(row).getByText("Trace Activity row callers").className).toContain("line-clamp-3");
+  expect(within(row).getByText("Trace Activity row callers")).toBeTruthy();
   expect(within(row).queryByText(/^Read-only investigation/)).toBeNull();
   // The full prompt remains reachable from the hover title.
   expect(row.getAttribute("title")).toContain("FINAL-SENTINEL");
@@ -276,24 +270,19 @@ it("labels a subagent row with its generated title once it arrives, keeping the 
 });
 
 it.each(["project", "cake-chat"] as const)(
-  "%s inset activity toggles from its header and keyboard and closes on a click in the composer but not on typing",
+  "%s activity toggles from its button and keyboard and closes on a click in the composer but not on typing",
   async (kind) => {
     using view = renderActivity(kind);
     view.publishWorker("running");
-    const trigger = screen.getByRole("button", { name: "Activity, 1 running" });
+    const trigger = screen.getByRole("button", { name: "1 working" });
     const dock = trigger.closest('[data-slot="composer-dock"]')!;
-    const detailsId = trigger.getAttribute("aria-controls")!;
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByRole("region", { name: "Conversation activity" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Background activity" })).toBeNull();
 
-    expect(within(trigger).getAllByText("1")).toHaveLength(1);
-    expect(within(trigger).getByText("running")).toBeTruthy();
-    expect(trigger.getAttribute("aria-description")).toBe(
-      "0 Project Sessions and 1 Temporary subagents",
-    );
+    expect(trigger.textContent).toBe("1working");
     await view.user.click(trigger);
-    const details = screen.getByRole("region", { name: "Conversation activity" });
-    expect(details.id).toBe(detailsId);
+    const details = screen.getByRole("region", { name: "Background activity" });
+    expect(details.id).toBe(trigger.getAttribute("aria-controls"));
     expect(
       within(dock as HTMLElement).queryAllByRole("switch", { name: /^Auto-merge:/ }),
     ).toHaveLength(kind === "project" ? 1 : 0);
@@ -302,16 +291,16 @@ it.each(["project", "cake-chat"] as const)(
     const input = within(dock as HTMLElement).getByRole("combobox");
     act(() => input.focus());
     await view.user.keyboard("Keep this ");
-    expect(screen.getByRole("region", { name: "Conversation activity" })).toBe(details);
+    expect(screen.getByRole("region", { name: "Background activity" })).toBe(details);
     await view.user.click(input);
-    expect(screen.queryByRole("region", { name: "Conversation activity" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Background activity" })).toBeNull();
     expect(document.activeElement).toBe(input);
     await view.user.keyboard("draft");
     await view.user.click(trigger);
 
-    await view.user.click(within(trigger).getByText("Activity"));
+    await view.user.click(within(trigger).getByText("working"));
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByRole("region", { name: "Conversation activity" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Background activity" })).toBeNull();
     await view.user.keyboard("{Enter}");
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     await view.user.keyboard(" ");
@@ -324,7 +313,7 @@ it.each(["project", "cake-chat"] as const)(
   },
 );
 
-it("keeps worktree tools beneath the activity band when workers appear and finish", async () => {
+it("keeps worktree tools apart from the activity button when workers appear and finish", async () => {
   using view = renderActivity("project");
   act(() =>
     applySnapshot(view.fixture.models.worktrees, {
@@ -344,21 +333,16 @@ it("keeps worktree tools beneath the activity band when workers appear and finis
   expect(within(worktree).getByText("activity-bar-above-input")).toBeTruthy();
   expect(within(worktree).getByRole("button", { name: "Merge" })).toBeTruthy();
   view.publishWorker("running");
-  const trigger = within(worktree).getByRole("button", { name: "Activity, 1 running" });
-  const tools = screen.getByTestId("worktree-pill-toolbar");
-  expect(trigger.compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const trigger = screen.getByRole("button", { name: "1 working" });
+  expect(worktree.contains(trigger)).toBe(false);
   await view.user.click(trigger);
-  const details = screen.getByRole("region", { name: "Conversation activity" });
-  expect(worktree.contains(details)).toBe(true);
-  expect(details.compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  await view.user.click(trigger);
-  expect(screen.queryByRole("region", { name: "Conversation activity" })).toBeNull();
-  expect(within(worktree).getByRole("button", { name: "Merge" })).toBeTruthy();
-  await view.user.click(trigger);
+  expect(worktree.contains(screen.getByRole("region", { name: "Background activity" }))).toBe(
+    false,
+  );
   view.publishWorker("complete");
-  expect(within(worktree).queryByRole("button", { name: /^Activity,/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^\d+ working/ })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Background activity" })).toBeNull();
   expect(within(worktree).getByRole("button", { name: "Merge" })).toBeTruthy();
-  expect(screen.queryByRole("region", { name: "Conversation activity" })).toBeNull();
 });
 
 it("regular sessions show only running direct children and open the selected session", async () => {
@@ -368,8 +352,8 @@ it("regular sessions show only running direct children and open the selected ses
     child({ sessionId: grandchildId, familyParentSessionId: childId, title: "Grandchild" }),
     child({ sessionId: "unrelated", familyParentSessionId: "another-parent", title: "Other work" }),
   ]);
-  await view.user.click(screen.getByRole("button", { name: "Activity, 1 running" }));
-  const menu = screen.getByRole("region", { name: "Conversation activity" });
+  await view.user.click(screen.getByRole("button", { name: "1 working" }));
+  const menu = screen.getByRole("region", { name: "Background activity" });
   expect(
     within(menu)
       .getAllByRole("button", { name: /^(Open session|Inspect subagent):/ })
@@ -447,19 +431,16 @@ it.each(
         }),
       ),
     );
-    await view.user.click(screen.getByRole("button", { name: "Activity, 2 running" }));
-    const menu = screen.getByRole("region", { name: "Conversation activity" });
+    await view.user.click(screen.getByRole("button", { name: "2 working" }));
+    const menu = screen.getByRole("region", { name: "Background activity" });
     const rows = within(menu).getAllByRole("button", { name: /^(Open session|Inspect subagent):/ });
     expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
       "Open session: Activity UI review",
       "Inspect subagent: Worker running",
     ]);
-    // Type is conveyed without headings and independently of each running status dot.
-    expect(within(menu).queryByRole("heading")).toBeNull();
+    // Type is conveyed independently of each running status dot.
     const sessionIcon = within(rows[0]!).getByRole("img", { name: "Project Session" });
     const workerIcon = within(rows[1]!).getByRole("img", { name: "Temporary subagent" });
-    expect(sessionIcon.getAttribute("title")).toBe("Project Session");
-    expect(workerIcon.getAttribute("title")).toBe("Temporary subagent");
     const referenceIcons = render(
       <>
         {purpose === "user" ? <UserIcon /> : <BotIcon />}
@@ -469,20 +450,20 @@ it.each(
     expect(sessionIcon.querySelector("svg")?.innerHTML).toBe(referenceIcons[0]!.innerHTML);
     expect(workerIcon.querySelector("svg")?.innerHTML).toBe(referenceIcons[1]!.innerHTML);
     for (const row of rows) {
-      expect(row.lastElementChild?.querySelector(".bg-accent")).not.toBeNull();
-      expect(row.firstElementChild?.getAttribute("role")).toBe("img");
-      expect(row.textContent).toContain("Running");
-      expect(row.getAttribute("aria-description")).toMatch(/Project Session|Temporary subagent/);
+      expect(row.querySelector(".bg-accent")).not.toBeNull();
+      expect(row.getAttribute("aria-description")).toMatch(
+        /^(Project Session|Temporary subagent), Running/,
+      );
     }
     expect(within(menu).queryByText("Inspect", { exact: true })).toBeNull();
     view.publishSessions(nonRunning);
-    expect(screen.getByRole("button", { name: "Activity, 1 running" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "1 working" })).toBeTruthy();
     expect(
       within(menu).getAllByRole("button", { name: /^(Open session|Inspect subagent):/ }),
     ).toHaveLength(1);
     view.publishWorker("complete");
-    expect(screen.queryByRole("button", { name: /^Activity,/ })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Conversation activity" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^\d+ working/ })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Background activity" })).toBeNull();
   },
 );
 
@@ -500,12 +481,12 @@ it("a resumed Cake Chat launch runs without its earlier failure report", async (
       },
     }),
   ]);
-  await view.user.click(screen.getByRole("button", { name: "Activity, 1 running" }));
-  const row = within(screen.getByRole("region", { name: "Conversation activity" })).getByRole(
+  await view.user.click(screen.getByRole("button", { name: "1 working" }));
+  const row = within(screen.getByRole("region", { name: "Background activity" })).getByRole(
     "button",
     { name: "Open session: Activity UI review" },
   );
-  expect(row.textContent).toContain("Running in project");
+  expect(row.getAttribute("aria-description")).toBe("Project Session, Running in project");
   expect(row.textContent).not.toContain("Daily premium model limit reached");
 });
 
@@ -527,11 +508,11 @@ it.each(
       },
     }),
   ]);
-  expect(screen.queryByRole("button", { name: /^Activity,/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^\d+ working/ })).toBeNull();
   view.publishWorker("running");
-  expect(screen.getByRole("button", { name: "Activity, 1 running" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "1 working" })).toBeTruthy();
   view.publishWorker("complete");
-  expect(screen.queryByRole("button", { name: /^Activity,/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^\d+ working/ })).toBeNull();
 });
 
 it.each(["complete", "aborted", "error"] as const)(
@@ -539,21 +520,21 @@ it.each(["complete", "aborted", "error"] as const)(
   (status) => {
     using view = renderActivity("project");
     view.publishWorker(status);
-    expect(screen.queryByRole("button", { name: /^Activity,/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^\d+ working/ })).toBeNull();
     view.publishWorker("running");
-    expect(screen.getByRole("button", { name: "Activity, 1 running" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "1 working" })).toBeTruthy();
     view.publishWorker(status);
-    expect(screen.queryByRole("button", { name: /^Activity,/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^\d+ working/ })).toBeNull();
   },
 );
 
 it("an idle child alone does not keep Activity visible, and resolving active children removes their activity", async () => {
   using view = renderActivity("project", [child({ running: false })]);
-  expect(screen.queryByRole("button", { name: /^Activity,/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^\d+ working/ })).toBeNull();
   view.publishSessions([child()]);
-  expect(screen.getByRole("button", { name: "Activity, 1 running" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "1 working" })).toBeTruthy();
   view.publishSessions([child({ resolved: true })]);
-  expect(screen.queryByRole("button", { name: /^Activity,/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^\d+ working/ })).toBeNull();
 });
 
 it("does not show another conversation's running activity in the focused Session", () => {
@@ -563,7 +544,7 @@ it("does not show another conversation's running activity in the focused Session
     otherId,
   );
   view.publishWorker("running");
-  expect(screen.queryByRole("button", { name: /^Activity,/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^\d+ working/ })).toBeNull();
 });
 
 it("workers belonging to another conversation do not appear in this session's activity", () => {
@@ -582,5 +563,5 @@ it("workers belonging to another conversation do not appear in this session's ac
       },
     ),
   );
-  expect(screen.queryByRole("button", { name: /^Activity,/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^\d+ working/ })).toBeNull();
 });

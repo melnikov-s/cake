@@ -165,7 +165,6 @@ describe("WorktreePill", () => {
       sessionId="bound"
       projectPath="/project"
       onConfigured={() => undefined}
-      header={<span data-testid="activity-strip">Activity</span>}
       cloudWorkspace="Aquifer"
       {...props}
     />
@@ -188,9 +187,8 @@ describe("WorktreePill", () => {
     }
   });
 
-  it("keeps the activity strip and shows only a read-only badge", () => {
+  it("shows only a read-only badge", () => {
     using _view = unmountOnDispose(render(pill({})));
-    expect(screen.getByTestId("activity-strip")).toBeTruthy();
     expect(screen.getByTestId("cloud-workspace-badge").textContent).toBe(
       "Cloud workspace: Aquifer",
     );
@@ -234,7 +232,6 @@ describe("WorktreePill", () => {
 
   it("keeps the Resolved session banner and activity strip", () => {
     using _view = unmountOnDispose(render(pill({ resolved: true })));
-    expect(screen.getByTestId("activity-strip")).toBeTruthy();
     expect(screen.getByTestId("resolved-session-notice").textContent).toContain("Resolved session");
   });
 });

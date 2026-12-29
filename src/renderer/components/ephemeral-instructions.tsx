@@ -4,21 +4,48 @@ import type { EphemeralInstruction } from "../../contracts/cake-chats/ephemeral-
 import type { EphemeralInstructionStore } from "../stores/EphemeralInstructionStore";
 import { DisclosureTrigger } from "./ui/disclosure-trigger";
 import { IconButton } from "./ui/icon-button";
-import { RemoveIcon, UntilIcon } from "./ui/icons";
+import { RemoveIcon, SkillIcon, UntilIcon } from "./ui/icons";
+import { InsetSheet, InsetSheetHeading } from "./ui/inset-sheet";
 import { MetaList } from "./ui/meta-list";
 
-/** Every active skill and temporary instruction. Each opens to its full text. */
-export const EphemeralInstructionList = observer(function EphemeralInstructionList({
+/** Every active skill and temporary instruction, behind their number. Each opens to its full text. */
+export const EphemeralInstructionsButton = observer(function EphemeralInstructionsButton({
   store,
 }: {
   store: EphemeralInstructionStore;
 }) {
+  const { items, summary } = store;
+  if (!items.length) return null;
+  const label = "Active in this chat";
   return (
-    <div role="list" aria-label="Active skills and instructions" className="flex flex-col gap-1">
-      {store.items.map((item) => (
-        <InstructionRow key={item.id} store={store} item={item} />
-      ))}
-    </div>
+    <InsetSheet
+      name={summary}
+      title={summary}
+      label={label}
+      trigger={
+        <>
+          <span aria-hidden="true" className="flex shrink-0 text-muted-foreground">
+            <SkillIcon />
+          </span>
+          {items.length}
+        </>
+      }
+    >
+      {() => (
+        <>
+          <InsetSheetHeading label={label} count={items.length} />
+          <div
+            role="list"
+            aria-label="Active skills and instructions"
+            className="flex flex-col gap-1"
+          >
+            {items.map((item) => (
+              <InstructionRow key={item.id} store={store} item={item} />
+            ))}
+          </div>
+        </>
+      )}
+    </InsetSheet>
   );
 });
 

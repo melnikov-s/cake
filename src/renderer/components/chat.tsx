@@ -37,7 +37,8 @@ import { ArrowDownIcon, ContextRingIcon } from "@/components/ui/icons";
 import { ChatConversationControls, VoiceStopNotice } from "./chat-conversation-controls";
 import { RecordingBar, RecordingButton, RecordingNotice } from "./recorded-dictation";
 import { QueuedPrompts } from "@/components/queued-prompts";
-import { IncomingMessagesBar } from "@/components/incoming-messages";
+import { ActivityButton, ComposerActivity } from "./conversation-activity";
+import { EphemeralInstructionsButton } from "./ephemeral-instructions";
 import { SubmitProblemNotice } from "./submit-problem-notice";
 import { ScheduleMessageDialog } from "@/components/schedule-message-dialog";
 import { ModelSwitchDialog } from "@/components/model-switch-dialog";
@@ -257,7 +258,6 @@ const ChatView = observer(function ChatView({
   footer?: ReactNode;
   error?: { message: string; details?: string; title?: string };
   composerContent?: ReactNode;
-  /** Replaces the plain bar of waiting messages, so it must show them itself. */
   composerHeader?: ReactNode;
   widgets?: Partial<Record<"top" | "bottom" | "left" | "right", ReactNode>>;
   composerLeadingAccessory?: { content: ReactNode; visible: boolean };
@@ -457,7 +457,7 @@ const ChatView = observer(function ChatView({
           <ChatComposer
             className={embedded ? "chat-embedded-workbench-composer" : undefined}
             configuration={composerConfiguration}
-            header={composerHeader ?? <IncomingMessagesBar store={store} />}
+            header={composerHeader}
             onSubmit={(event) => {
               event.preventDefault();
               void submitMessage();
@@ -497,6 +497,8 @@ const ChatView = observer(function ChatView({
             }
             toolbarActions={
               <>
+                <EphemeralInstructionsButton store={store.ephemeralInstructions} />
+                <ComposerActivity chat={store} />
                 {showContextUsage &&
                   (store.contextInspector ? (
                     <ContextInspector store={store.contextInspector} usage />
@@ -718,8 +720,8 @@ const ChatView = observer(function ChatView({
             </ConversationErrorBoundary>
           </ContentTransition>
           {!composerVisible && store.scheduledMessageInteraction.messages.length > 0 && (
-            <div className="border-t border-border bg-background px-6 py-2 max-[620px]:px-2.5">
-              <IncomingMessagesBar store={store} />
+            <div className="relative border-t border-border bg-background px-6 py-2 max-[620px]:px-2.5">
+              <ActivityButton chat={store} />
             </div>
           )}
           {composer}

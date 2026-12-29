@@ -90,7 +90,7 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     const widgets = workspace.getByRole("button", { name: "Widgets", exact: true });
     const composer = page.getByRole("combobox", { name: "Message Project Chat" });
     const skip = page.getByRole("button", { name: "Skip for now" });
-    const recommended = page.getByRole("button", { name: `Recommended next: ${item.title}` });
+    const recommended = page.getByRole("button", { name: `Suggested: ${item.title}` });
     const companion = page.getByRole("complementary", { name: "Current conversation companion" });
     const main = page.locator('[data-slot="workspace-surface"]');
     const expectGeometry = async (primary = main, pane?: Locator) => {

@@ -129,8 +129,13 @@ async function backend(items: ProjectTodo[]) {
       fixture[Symbol.dispose]();
     });
     const ui = within(view.container);
-    const pill = () => ui.queryByRole("group", { name: /^(Recommendation|Close this to-do\?)/ });
-    const next = () => ui.queryByRole("group", { name: "Next to-do" });
+    /** The one bar, while it has this label. */
+    const bar = (label: "Suggested" | "Needs you") => () => {
+      const group = ui.queryByRole("group", { name: "Next to-do" });
+      return group && within(group).queryByText(label) ? group : null;
+    };
+    const pill = bar("Suggested");
+    const next = bar("Needs you");
     return {
       session,
       fixture,
@@ -190,7 +195,6 @@ it("always recommends one, goes on with X, and shows the same in every window", 
   };
   await both("Icons");
   expect(first.pill()?.textContent).toContain("Open since Nov 1, 2026.");
-  expect(first.ui.getByRole("img", { name: "3 open to-dos left" })).toBeTruthy();
   await first.press("Skip for now");
   await both("Search");
   await second.press("Skip for now");
@@ -200,23 +204,22 @@ it("always recommends one, goes on with X, and shows the same in every window", 
   await both("Icons");
   await second.press("Skip for now");
   await waitFor(() => expect(first.ui.getByRole("button", { name: "Keep" })).toBeTruthy());
-  await both("Close this to-do?Icons");
+  await both("IconsClose it?");
   expect(first.ui.queryByRole("button", { name: "Skip for now" })).toBeNull();
   await first.press("Keep");
   await both("Search");
   await first.press("Skip for now");
-  await both("Close this to-do?Search");
+  await both("SearchClose it?");
   await second.press("Close");
   await both("Build");
-  expect(first.ui.getByRole("img", { name: "2 open to-dos left" })).toBeTruthy();
   // Kept, so it takes two skips again.
   await first.press("Skip for now");
-  await both("Close this to-do?Build");
+  await both("BuildClose it?");
   await first.press("Close");
   await both("Icons");
   await first.press("Skip for now");
   await waitFor(() => expect(first.ui.getByRole("button", { name: "Skip for now" })).toBeTruthy());
-  await both("Recommended nextIcons");
+  await both("SuggestedIcons");
   expect(cake.submit).not.toHaveBeenCalled();
 });
 
@@ -305,7 +308,7 @@ it("shows only Needs attention while there is some, then the same recommendation
   await window.showsNothing();
   await flag(13);
   // The new one waits behind it.
-  await attention("Needs attention, 2 to-dos");
+  await attention("1 of 2 to-dos that need you");
   expect(window.next()?.textContent).toContain("Icons");
   await cake.change({
     _tag: "SetState",
@@ -350,7 +353,7 @@ it("dismisses one after another in the same place, but not one the user has not 
   // The second click of a double-click: aimed at Icons, but Search is there now.
   fireEvent.click(window.ui.getByRole("button", { name: "Clear attention: Search" }));
   fireEvent.click(window.ui.getByRole("button", { name: "Open attention: Search" }));
-  fireEvent.click(window.ui.getByRole("button", { name: "Snooze" }));
+  fireEvent.click(window.ui.getByRole("button", { name: "Later" }));
   expect(screen.queryByRole("menu")).toBeNull();
   expect(window.focusRequests()).toBe(1);
   await window.press("Clear attention: Search");
@@ -379,7 +382,7 @@ it("snoozes to the next one; the request returns behind the one that shows", asy
   ]);
   const window = await cake.openWindow();
   const snooze = async (time: string) => {
-    await window.press("Snooze");
+    await window.press("Later");
     fireEvent.click(await screen.findByRole("menuitem", { name: time }));
   };
   await window.attends("Icons");
@@ -402,7 +405,7 @@ it("snoozes to the next one; the request returns behind the one that shows", asy
 
   vi.setSystemTime(Date.parse("2026-12-01T12:15:00Z"));
   await act(() => cake.run(projectTodos.expireOverdue()));
-  const count = await window.ui.findByRole("button", { name: "Needs attention, 2 to-dos" });
+  const count = await window.ui.findByRole("button", { name: "1 of 2 to-dos that need you" });
   expect(count.ariaExpanded).toBe("false");
   expect(window.next()?.textContent).toContain("Build");
   await window.press("Clear attention: Build");
@@ -426,8 +429,8 @@ it("reaches and uses every control of the line with the keyboard", async () => {
   await window.attends("Icons");
   const names = [
     "Open attention: Icons",
-    "Needs attention, 2 to-dos",
-    "Snooze",
+    "1 of 2 to-dos that need you",
+    "Later",
     "Clear attention: Icons",
   ];
   for (const name of names) {
@@ -440,7 +443,7 @@ it("reaches and uses every control of the line with the keyboard", async () => {
     true,
   );
   await user.keyboard("{Escape}");
-  expect(document.activeElement).toBe(window.ui.getByRole("button", { name: "Snooze" }));
+  expect(document.activeElement).toBe(window.ui.getByRole("button", { name: "Later" }));
   await user.keyboard("{Enter}");
   await screen.findByRole("menuitem", { name: "15 minutes" });
   await user.keyboard("{ArrowDown}{Enter}");
@@ -476,12 +479,12 @@ it("brings back what the user removes from the queue, in every window, until it 
   const pick = "SearchYou asked for it. Try the new search.";
   await both(pick);
 
-  await first.press("Recommended next: Search");
+  await first.press("Suggested: Search");
   await both("Icons");
   // A window opened now, as after a restart, hears of the queue too.
   const third = await cake.openWindow();
   await third.shows("Icons");
-  await second.press("Recommended next: Icons");
+  await second.press("Suggested: Icons");
   await both("Build");
   cake.clearQueue();
   await both(pick);
@@ -493,7 +496,7 @@ it("brings back what the user removes from the queue, in every window, until it 
   await both("Icons");
   expect(saved()).toMatchObject({ later: [id(12)], skips: { [id(12)]: 1 } });
 
-  await second.press("Recommended next: Icons");
+  await second.press("Suggested: Icons");
   await both("Build");
   await act(() => cake.runQueue());
   await waitFor(() => expect(saved()?.later).toEqual([id(12), id(11)]));
@@ -501,7 +504,7 @@ it("brings back what the user removes from the queue, in every window, until it 
   expect(saved()?.skips).toEqual({ [id(12)]: 1 });
 
   // Closed while its message waited, so there is nothing to bring back.
-  await first.press("Recommended next: Build");
+  await first.press("Suggested: Build");
   await both("Search");
   await cake.change({ _tag: "SetState", id: id(13), expectedRevision: 0, state: "done" });
   cake.clearQueue();
@@ -525,7 +528,7 @@ it("opens one discussion, shows the next at once and leaves the draft alone", as
   cake.submit.mockImplementationOnce((input) =>
     Effect.promise(() => accepted.promise).pipe(Effect.andThen(cake.accept(input))),
   );
-  const open = window.ui.getByRole("button", { name: "Recommended next: Icons" });
+  const open = window.ui.getByRole("button", { name: "Suggested: Icons" });
   await waitFor(() => expect(open.ariaDisabled).not.toBe("true"));
   fireEvent.click(open);
   fireEvent.click(open);
@@ -551,12 +554,12 @@ it("opens one discussion, shows the next at once and leaves the draft alone", as
 
   // A chat that can't take the message leaves the recommendation where it was.
   cake.submit.mockImplementationOnce(() => Effect.die("Chat is broken"));
-  await window.press("Recommended next: Search");
+  await window.press("Suggested: Search");
   await waitFor(() =>
     expect(fixture.root.toastStore.toasts.map(({ title }) => title)).toContain(
       "Could not open recommendation",
     ),
   );
   await window.shows("Search");
-  expect(screen.queryByText("Close this to-do?")).toBeNull();
+  expect(screen.queryByText(/^Close it\?/)).toBeNull();
 });

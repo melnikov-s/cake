@@ -10,7 +10,8 @@ export function createEphemeralInstructionsScenario(
   let view: Page;
   return {
     name: "ephemeral-instructions",
-    description: "A Project Chat with active skills, as a pill and as the open list",
+    description:
+      "A Project Chat with active skills, as the button in the message box and as the open list",
     states: ["closed", "open"],
     async seed(paths, theme) {
       const close = await base.seed(paths, theme);

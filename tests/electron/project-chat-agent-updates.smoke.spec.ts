@@ -247,9 +247,7 @@ for (const timing of ["next-user", "timer"] as const)
         .toBe(1);
       await expandIncoming("Investigation findings");
       await expect(card("Investigation findings")).toHaveCount(1);
-      await expect(page.getByRole("region", { name: "Needs attention", exact: true })).toHaveCount(
-        0,
-      );
+      await expect(page.getByRole("button", { name: /^Open attention:/ })).toHaveCount(0);
       const taskState = await readStateDocument(join(cakeHome, "state", "application.json"));
       const task = taskState.data.projects[0].todos.items.find(
         (item: { id: string }) => item.id === todoId,
@@ -302,9 +300,7 @@ for (const timing of ["next-user", "timer"] as const)
       const verifyReport = async () => {
         await verifyProgress();
         await expandIncoming("Investigation findings");
-        await expect(
-          page.getByRole("region", { name: "Needs attention", exact: true }),
-        ).toHaveCount(0);
+        await expect(page.getByRole("button", { name: /^Open attention:/ })).toHaveCount(0);
         const update = card("Investigation findings");
         await expect(update).toHaveCount(1);
         await expect(

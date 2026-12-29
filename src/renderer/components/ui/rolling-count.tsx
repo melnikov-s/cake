@@ -33,8 +33,7 @@ export function RollingCount({
     });
   }, [count, changeKey]);
 
-  // Room for two digits from the start, so 9 to 10 moves nothing beside the number.
-  const places = Math.max(2, String(range.high).length);
+  const places = String(range.high).length;
   return (
     <span
       ref={root}

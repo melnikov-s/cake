@@ -158,7 +158,7 @@ export function queuedAutomaticInputPart(
           : origin._tag === "AttentionItem"
             ? attentionItemLabel(origin)
             : origin._tag === "RecommendedTodo"
-              ? `Recommended next: ${origin.title}`
+              ? `Suggested: ${origin.title}`
               : row.text;
   return {
     ...row,
@@ -184,7 +184,7 @@ export function openedTodoPart(
   return {
     id,
     kind: "context",
-    title: attention ? "You opened Needs attention" : "You opened Recommended next",
+    title: attention ? "You opened Needs attention" : "You opened a suggested to-do",
     text: title,
     taskTodoId: todoId,
     openedFrom: attention ? "attention" : "recommended",

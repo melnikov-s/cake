@@ -84,7 +84,7 @@ it("shows a Cake Chat's own recurring check-in in its pending list and cancels i
     ),
   );
 
-  await user.click(await screen.findByRole("button", { name: "1 scheduled message" }));
+  await user.click(await screen.findByRole("button", { name: "1 scheduled" }));
   const group = screen.getByRole("list", { name: "Scheduled messages" });
   const [row] = within(group).getAllByRole("listitem");
   expect(row?.textContent).toBe("Check the PR status and report progress.every 3min 3:00");
@@ -99,9 +99,7 @@ it("shows a Cake Chat's own recurring check-in in its pending list and cancels i
       name: `Cancel scheduled message: ${checkIn.text}`,
     }),
   );
-  await waitFor(() =>
-    expect(screen.queryByRole("button", { name: "1 scheduled message" })).toBeNull(),
-  );
+  await waitFor(() => expect(screen.queryByRole("button", { name: "1 scheduled" })).toBeNull());
   expect(fixture.client.scheduledMessages.cancel).toHaveBeenCalledWith(
     checkIn.id,
     expect.objectContaining({ signal: expect.any(AbortSignal) }),

@@ -225,7 +225,7 @@ test("Project Chat isolates history and restores its root workspace, while globa
       await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
       await input.press("Enter");
       await expect(input).toHaveValue("");
-      await page.getByRole("button", { name: "1 scheduled message" }).click();
+      await page.getByRole("button", { name: "1 scheduled" }).click();
       const scheduled = page.getByRole("region", { name: "Scheduled messages" });
       await expect(scheduled.getByText(label, { exact: true })).toBeVisible();
       expect(requests).toHaveLength(requestCount);

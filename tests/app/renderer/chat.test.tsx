@@ -200,9 +200,7 @@ describe("Chat composition", () => {
         sessionChats: { removeQueuedMessage: remove, steerQueuedMessage: steer },
       },
     });
-    await fixture.user.click(
-      screen.getByRole("button", { name: /^1 message from other sessions: # Child report/ }),
-    );
+    await fixture.user.click(screen.getByRole("button", { name: "1 message" }));
     const messages = within(screen.getByRole("region", { name: "Messages from other sessions" }));
     const queue = within(screen.getByRole("list", { name: "Queued prompts" }));
     expect(messages.getByLabelText("Message from Feature child")).toBeDefined();

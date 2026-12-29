@@ -269,7 +269,7 @@ export function recommendTodos(
 
 /**
  * The one to-do to show above the message box. The user gets one path to take, so there is none
- * while Needs attention lists something. `opened` has those whose discussion waits in the chat's
+ * while a to-do needs attention. `opened` has those whose discussion waits in the chat's
  * queue or runs. They keep their place until it ran, so that removing it brings them back.
  */
 export const recommendedNext = (

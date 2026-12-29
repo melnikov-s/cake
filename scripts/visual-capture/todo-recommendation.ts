@@ -9,17 +9,47 @@ import type { VisualCaptureScenario } from "./scenarios";
 
 const states = [
   "default",
-  "default-snooze",
+  "default-later",
   "long-title",
   "attention",
-  "attention-snooze",
+  "attention-long-title",
+  "attention-list",
+  "attention-later",
   "asks-to-close",
 ] as const;
+
+/** Every element of the bar has its vertical center on the center of the bar. */
+export async function expectOneCenterLine(page: Page) {
+  const bar = page.getByRole("group", { name: "Next to-do" });
+  const centers = await bar.evaluate((group) => {
+    const middle = (element: Element) => {
+      const { top, height } = element.getBoundingClientRect();
+      return Math.round((top + height / 2) * 100) / 100;
+    };
+    const cap = group.parentElement!;
+    const { height, width } = cap.getBoundingClientRect();
+    const buttons = [...group.querySelectorAll("button")]
+      // The open list floats above the bar.
+      .filter((button) => !button.closest('[data-slot="inset-sheet"]') && button.offsetWidth > 0)
+      .map((button) => [button.getAttribute("aria-label") ?? button.textContent, middle(button)]);
+    return {
+      size: `${Math.round(width)}x${Math.round(height)}`,
+      bar: middle(cap),
+      pill: middle(group.querySelector('[data-slot="next-todo-label"]')!),
+      text: middle(group.querySelector('[data-slot="next-todo-text"]')!),
+      ...Object.fromEntries(buttons),
+    } as Record<string, number | string>;
+  });
+  console.log(`centers ${JSON.stringify(centers)}`);
+  for (const [name, center] of Object.entries(centers))
+    if (typeof center === "number")
+      expect(Math.abs(center - Number(centers.bar)), name).toBeLessThanOrEqual(0.5);
+}
 
 /** The same chat in the browser app, which alone has the phone layout. */
 export const browserTodoRecommendationScenario = {
   name: "browser-todo-recommendation",
-  description: "The recommended to-do above the message box, at phone size",
+  description: "The next to-do above the message box, at phone size",
   states,
 } as const;
 
@@ -42,7 +72,10 @@ const long = todo(
 
 const waiting = [
   ["Remote access design", "Choose who can sign in"],
-  ["Release 1.4", "Test the signed build, then approve it"],
+  [
+    "Update Cake without interrupting sessions, side chats, running commands or the merge queue on any of the connected Macs",
+    "Decide whether to start building commands that keep running through a Cake update, or wait until every session is idle",
+  ],
   ["Plan usage chart", "Pick one of the three layouts"],
 ] as const;
 
@@ -52,7 +85,7 @@ export function createTodoRecommendationScenario(
   return {
     name: "todo-recommendation",
     description:
-      "The recommended to-do, only Needs attention while there is some, their Snooze menus, and after two skips",
+      "The next to-do above the message box: one that needs the user, else a suggested one, with their menus, long titles and after two skips",
     states,
     async seed(paths, theme) {
       const close = await base.seed(paths, theme);
@@ -100,39 +133,56 @@ export function createTodoRecommendationScenario(
     },
     async prepare(page, state) {
       await openProjectChat(page);
-      const pill = page.getByRole("group", { name: /^(Recommendation$|Close this to-do\?)/ });
-      const attention = page.getByRole("group", { name: "Next to-do" });
-      await expect(attention).toContainText(waiting[0][0]);
-      await expect(pill).toHaveCount(0);
+      const bar = page.getByRole("group", { name: "Next to-do" });
+      const later = bar.getByRole("button", { name: "Later", exact: true });
+      const putAside = async (action: "Clear attention" | "Skip for now") => {
+        await later.click({ timeout: 1_000 });
+        await page.getByRole("menuitem", { name: action }).click({ timeout: 1_000 });
+      };
+      await expect(bar).toContainText("Needs you");
+      await expect(bar).toContainText(waiting[0][0]);
+      if (state === "attention-long-title") {
+        await putAside("Clear attention");
+        await expect(bar).toContainText(waiting[1][0]);
+      }
       if (!state.startsWith("attention")) {
-        for (const [title] of waiting)
-          await attention.getByRole("button", { name: `Clear attention: ${title}` }).click();
-        await expect(attention).toHaveCount(0);
-        await expect(pill).toContainText(search.title);
+        for (const [title] of waiting) {
+          await expect(bar).toContainText(title);
+          await expect(later).not.toHaveAttribute("aria-disabled");
+          await putAside("Clear attention");
+          await expect(bar).not.toContainText(title);
+        }
+        await expect(bar).toContainText("Suggested");
+        await expect(bar).toContainText(search.title);
       }
       if (state === "long-title") {
-        await pill.getByRole("button", { name: "Skip for now" }).click();
-        await expect(pill).toContainText(long.title);
+        await expect(later).not.toHaveAttribute("aria-disabled");
+        await putAside("Skip for now");
+        await expect(bar).toContainText(long.title);
       }
       if (state === "asks-to-close") {
-        const keep = pill.getByRole("button", { name: "Keep" });
+        const keep = bar.getByRole("button", { name: "Keep" });
         // Every to-do once, then the first one again.
         await expect(async () => {
-          if (!(await keep.isVisible()))
-            await pill.getByRole("button", { name: "Skip for now" }).click({ timeout: 1_000 });
+          if (!(await keep.isVisible())) await putAside("Skip for now");
           await expect(keep).toBeVisible({ timeout: 300 });
         }).toPass({ timeout: 20_000 });
-        await expect(pill).toContainText(search.title);
+        await expect(bar).toContainText(search.title);
       }
       await page.waitForFunction(() => document.fonts.status === "loaded");
-      if (state.endsWith("snooze")) {
-        await page.getByRole("button", { name: "Snooze", exact: true }).click();
+      if (state.endsWith("later")) {
+        await later.click();
         await expect(page.getByRole("menuitem", { name: "15 minutes" })).toBeVisible();
       }
+      if (state === "attention-list") {
+        await bar.getByRole("button", { name: "1 of 3 to-dos that need you" }).click();
+        await expect(page.getByRole("region", { name: "Needs you" }).first()).toBeVisible();
+      }
       await page.mouse.move(1, 1);
+      await expectOneCenterLine(page);
       if (process.env.CAKE_VISUAL_PHONE_AUDIT)
         console.log(
-          `${state}: ${(await phoneLayoutProblems(page)).join("; ") || "no problems"}; row ${JSON.stringify(await (state.startsWith("attention") ? attention : pill).boundingBox())}`,
+          `${state}: ${(await phoneLayoutProblems(page)).join("; ") || "no problems"}; row ${JSON.stringify(await bar.boundingBox())}`,
         );
     },
     region: (page) => page.locator("body"),

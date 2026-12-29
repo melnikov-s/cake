@@ -158,13 +158,13 @@ test("canceling child reports retires their outbox entries and Stop stays stoppe
     // Launch starts in global Cake Chat; open the parent Session explicitly.
     await openSession(page, "Parent");
     await expect.poll(() => responses.length).toBe(1);
-    // Reports wait in the bar's list; the queue holds only what the user sent.
+    // Reports wait with the other background activity; the queue holds only what the user sent.
     const queue = page.getByRole("list", { name: "Queued prompts" });
-    const bar = page.getByRole("button", { name: /^\d+ messages? from other sessions/ });
-    await expect(bar).toHaveAccessibleName(/^20 messages from other sessions/);
+    const activity = page.getByRole("button", { name: /\b\d+ messages?$/ });
+    await expect(activity).toHaveAccessibleName(/\b20 messages$/);
     await expect(queue).toHaveCount(0);
-    await bar.click();
-    const reports = page.getByRole("region", { name: "Messages from other sessions" });
+    await activity.click();
+    const reports = page.getByRole("region", { name: "Background activity" });
     const waiting = page.getByRole("list", { name: "Waiting messages" }).getByRole("listitem");
     await expect(waiting).toHaveCount(20);
     // The report that started this turn is in the chat.
@@ -195,7 +195,7 @@ test("canceling child reports retires their outbox entries and Stop stays stoppe
         .click();
       await expect(waiting).toHaveCount(remaining - 1);
     }
-    await expect(bar).toHaveCount(0);
+    await expect(activity).toHaveCount(0);
     await page.getByRole("button", { name: "Stop", exact: true }).click();
     await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
     // A queue-only assertion would miss the retry. Check the persistent authority
@@ -210,7 +210,7 @@ test("canceling child reports retires their outbox entries and Stop stays stoppe
     await composer.press("Enter");
     await expect.poll(() => responses.length).toBe(2);
     await expect(queue.getByRole("listitem")).toHaveCount(0);
-    await expect(bar).toHaveCount(0);
+    await expect(activity).toHaveCount(0);
     await page.getByRole("button", { name: "Stop", exact: true }).click();
     await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
   } finally {

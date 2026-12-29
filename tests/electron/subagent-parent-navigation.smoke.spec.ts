@@ -125,7 +125,7 @@ test("global activity and tool inspection can return home through Back, breadcru
     await parent.click();
     await parent.pressSequentially("Retained parent draft");
     await expect(parent).toBeFocused();
-    const activity = page.getByRole("button", { name: "Activity, 1 running", exact: true });
+    const activity = page.getByRole("button", { name: "1 working", exact: true });
     const inspect = async () => {
       await activity.click();
       await page

@@ -96,44 +96,34 @@ Admission identity, not text or queue position, links the receipt to the runtime
 
 [`ReadableData`](../../src/renderer/components/ui/readable-data.tsx) renders complete literal values as readable documents, ordered arrays and definition lists, with optional section disclosure and embedded raster-image previews. It never fetches remote image references or interprets strings as Markdown. Use it for literal attachment previews; syntax-highlighted source remains owned by AI Elements.
 
-[`ActivityDisclosure`](../../src/renderer/components/ui/activity-disclosure.tsx) composes
-Button and StatusDot into a compact header pill or an inset composer disclosure.
-The composer uses [`InsetDisclosures`](../../src/renderer/components/ui/inset-disclosures.tsx):
-equal compact rows, inline counts, session/subagent breakdown and indented bounded lists.
-Only one section expands; all may collapse without acknowledging work. A finished click
+[`InsetSheet`](../../src/renderer/components/ui/inset-sheet.tsx) is a button and the list it
+opens, as wide as the nearest positioned ancestor and above it, so that it covers the
+transcript of its own pane and moves nothing. `InsetSheetHeading` titles a list with one part;
+`InsetSheetSection` is one named part of several. A finished click
 or tap outside an open list closes it and still does its normal thing, without moving
 focus. Popovers, menus and dialogs opened from the list count as part of it. Scrolling,
-typing, new items and window blur keep it open. Arrow keys,
-Home and End navigate headers; Escape inside the stack returns focus to its owner,
-never intercepting composer Escape. New or changed items never open or close a list or move
-focus; only the user opens one. The count that opens a section's list from its own line is a
-[`RollingCount`](../../src/renderer/components/ui/rolling-count.tsx): its digits roll up or down to a new
-count, and it nudges when `changeKey` changes but the count does not.
-A section with `onActivate` runs that action from the strip instead of opening a list.
-[`backgroundJobsSection`](../../src/renderer/components/background-jobs-section.tsx) does so: it
-scrolls to [`BackgroundJobRows`](../../src/renderer/components/background-job-rows.tsx) after the last
-message, the only place that lists the jobs and opens their command and output. Both, and
-[`BackgroundJobReason`](../../src/renderer/components/ui/background-job-reason.tsx) in a session's
-row, read `SessionMetadataStore.backgroundJobs`.
-Independent header actions remain outside the disclosure trigger. `MergeQueueNavigatorSection` is a
-section of its own above Delegated, and a project that has it shows no Auto-merge switch. Project Auto-merge
-uses the shared Switch with a visible label and a purple icon only when on. It
-appears in the expanded composer Activity panel only for a conversation with running
-work belonging to the selected eligible project. At narrow widths the decorative
-session/subagent breakdown can hide. Clicking a header toggles its list;
-Enter and Space toggle it, and Escape collapses it and returns focus to the trigger.
-Per-row type icons retain accessible labels and tooltips, separate from status dots.
-Conversation owners supply only currently running work and derive the summary/count
-from those same rows, omitting the disclosure when none remain. Activity-only caps
-join the composer without reserved vertical space.
+typing, new items and window blur keep it open. Enter and Space toggle it, and Escape in the
+list or on its button closes it and returns focus to the button, never intercepting composer
+Escape. New or changed items never open or close a list or move focus; only the user does.
 
-[`messageSections`](../../src/renderer/components/incoming-messages.tsx) gives the bar one
-pill for messages from other sessions that wait for the agent, and one for scheduled
-messages; the queue above the composer holds only what the user sent, scheduled or opened.
-The first pill shows the title of the message delivered next, and a count for several.
-Beside Needs attention it shrinks to an icon at the right end. It goes away when nothing
-waits: a delivered message has its place in the transcript. Chats without attention
-render `IncomingMessagesBar`.
+[`ConversationActivity`](../../src/renderer/components/conversation-activity.tsx) is the one place
+for what goes on in a chat without the user. Its button in the message box says how much works
+("12 working") or, while nothing does, what waits ("2 messages", "1 scheduled", "3 waiting");
+[`activitySummary`](../../src/renderer/lib/activity-summary.ts) has the rule, and the accessible name
+says all of it. The list has up to three parts: Working now, Messages from other sessions and
+Scheduled messages. The first shows three rows and "Show N more", so that the others stay in view.
+Nothing to list means no button. A chat without a message box has the same list in a popover of its
+header. Working now has only running sessions and subagents, and the session's background jobs; a row
+opens its chat, or scrolls to [`BackgroundJobRows`](../../src/renderer/components/background-job-rows.tsx)
+after the last message, the only place that opens a job's command and output. Both, and
+[`BackgroundJobReason`](../../src/renderer/components/ui/background-job-reason.tsx) in a session's
+row, read `SessionMetadataStore.backgroundJobs`. The type icon of a row keeps an accessible label,
+separate from its status dot. The queue above the message box holds only what the user sent,
+scheduled or opened. A delivered message leaves the list: it has its place in the transcript.
+Project Auto-merge uses the shared Switch with a visible label and a purple icon only when on. It
+appears in the list of a message box only while sessions or subagents of the selected eligible project
+work. `MergeQueueNavigatorSection` is a section of its own above Delegated, and a project that has
+it shows no Auto-merge switch.
 
 [`BackgroundWorkRow`](../../src/renderer/components/background-work.tsx) is one minimized
 line of the transcript for work that no message from the user started: what it was about,
@@ -342,7 +332,7 @@ envelope format in `cross-session-message.ts`. System/reminder context remains `
 | [TextareaProvisionalText](../../src/renderer/components/ui/textarea-provisional-text.tsx)                                                                                                                                                                                              | Decorative provisional text; the real textarea retains input and accessibility ownership.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | [VoiceConversationControls](../../src/renderer/components/ui/voice-conversation-controls.tsx)                                                                                                                                                                                          | Voice entry, input mute, countdown cancellation and exit presentation.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
-[`CakeChatComposerHeader`](../../src/renderer/components/cake-chat-composer-header.tsx) adds one line for the to-do to act on beneath Activity in the shared `ComposerCap`: the first item in Needs attention, or the recommendation if nothing needs attention. Both share `NextLine`, with the title and reason as one `Button`, then the count, Snooze and X at a fixed place above the message box, visible without hover. On phones the recommendation is one row as tall as its controls: up to two lines of the title, without the reason. X clears attention or skips the recommendation. Snooze is a `MenuButton` with the to-do list's times. After either, the next item takes the place and focus returns to the message box. The line ignores clicks for 400 ms after its item changes, so that a double-click can't act on an item the user has not seen. For two or more attention items the count opens the list, where X appears on hover or keyboard focus and always on touch devices.
+[`CakeChatComposerHeader`](../../src/renderer/components/cake-chat-composer-header.tsx) is the bar above the message box, a `ComposerCap` with one to-do to act on and nothing else: the first item in Needs attention, labelled "Needs you", or the recommendation, labelled "Suggested". Without either it renders nothing. Both share `NextText` and `NextLine`: the label, then the title over the reason as one `Button`, then the count, Later and X at a fixed place, visible without hover. Every part is on one center line at every width, however long the text is. In a narrow chat the title takes two lines, the reason is left out and X moves into the menu of Later; in a very narrow one the label is an icon. X clears attention or skips the recommendation. Later is a `MenuButton` with the to-do list's times for a snooze. After either, the next item takes the place and focus returns to the message box. The line ignores clicks for 400 ms after its item changes, so that a double-click can't act on an item the user has not seen. For two or more attention items the count ("1 of 5") opens the list, where X appears on hover or keyboard focus and always on touch devices. Its number is a [`RollingCount`](../../src/renderer/components/ui/rolling-count.tsx): the digits roll up or down to a new count, and it nudges when `changeKey` changes but the count does not.
 
 `AttachmentTile` uses `imageSrc` for contained image thumbnails and opens originals
 in the shared fullscreen preview; non-image attachments retain labels. Thumbnails

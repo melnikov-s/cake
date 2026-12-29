@@ -1,16 +1,17 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { observer } from "r-state-tree/react";
 import type { CakeChatSessionStore } from "../stores/CakeChatSessionStore";
-import { ConversationActivity } from "./conversation-activity";
 import { ConversationAttention } from "./conversation-attention";
 import { snoozeMenuItems } from "./project-todo-snooze-picker";
 import { MenuButton } from "./ui/context-menu";
-import { AttentionIcon, ClockIcon, CloseIcon, TodoIcon } from "./ui/icons";
+import { AttentionIcon, CloseIcon, TodoIcon } from "./ui/icons";
 import { IconButton } from "./ui/icon-button";
 import { Button } from "./ui/button";
-import { CountBadge } from "./ui/count-badge";
+import { ComposerCap } from "./ui/composer-cap";
 import { IconSizeProvider } from "./ui/icon-size";
+import { InsetSheet, InsetSheetHeading } from "./ui/inset-sheet";
 import { LoadingSpinner } from "./ui/loading-state";
+import { RollingCount } from "./ui/rolling-count";
 import { cn } from "../lib/utils";
 import { textPreview } from "../lib/text-preview";
 import {
@@ -38,16 +39,18 @@ function useNoticed(shown: string | undefined, busy: boolean) {
   return !busy && noticed === shown;
 }
 
-/** The owning durable chat's queue, shared by normal, Browser, VS Code and overlay surfaces. */
+/**
+ * The one to-do to act on next, shared by normal, Browser, VS Code and overlay surfaces: the first
+ * that needs the user, else the recommended one. What goes on without the user is not here, but
+ * behind the button of `ConversationActivity`.
+ */
 export const CakeChatComposerHeader = observer(function CakeChatComposerHeader({
   session,
 }: {
   session: CakeChatSessionStore;
 }) {
   const { todos } = session;
-  const { attentionItems } = todos;
-  const attentionCount = attentionItems.length;
-  const [attention] = attentionItems;
+  const [attention] = todos.attentionItems;
   const recommendation = session.composerRecommendation;
   const ready = useNoticed(
     attention
@@ -55,123 +58,111 @@ export const CakeChatComposerHeader = observer(function CakeChatComposerHeader({
       : recommendation && `${recommendation.asksToClose} ${recommendation.id}`,
     todos.busy || session.recommendationBusy,
   );
+  if (!attention && !recommendation) return null;
   return (
-    <ConversationActivity
-      placement="composer"
-      sessionId={session.sessionId}
-      subagents={session.subagentActivityStore}
-      sideChat={session.conversationSessionStore.sideChatStore}
-      chat={session.conversationSessionStore.chatStore}
-      composerNextAction={
-        recommendation && (
-          <RecommendedNext session={session} recommendation={recommendation} ready={ready} />
-        )
-      }
-      composerSections={
-        attention
-          ? [
-              {
-                id: "attention",
-                changeKey: JSON.stringify(
-                  attentionItems.map((item) => [
-                    item.id,
-                    item.title,
-                    projectTodoAttentionDetail(item),
-                  ]),
-                ),
-                label: "Needs attention",
-                count: attentionCount,
-                icon: (
-                  <span className="text-attention-ink">
-                    <AttentionIcon />
-                  </span>
-                ),
-                summary: "to-dos",
-                accessibleLabel: `Needs attention, ${attentionCount} to-dos`,
-                regionLabel: "Needs attention",
-                busy: todos.busy,
-                renderLine: (list) => (
-                  <NextAttention session={session} item={attention} list={list} ready={ready} />
-                ),
-                renderContent: (collapse) => (
-                  <ConversationAttention
-                    todos={todos}
-                    activate={(item) => {
-                      collapse();
-                      return session.activateAttention(item);
-                    }}
-                  />
-                ),
-              },
-            ]
-          : []
-      }
-    />
+    // Another chat starts with its list closed and its number at rest.
+    <ComposerCap key={session.sessionId}>
+      <div
+        role="group"
+        aria-label="Next to-do"
+        data-slot="next-todo"
+        className="@container/next-todo min-w-0"
+      >
+        {attention ? (
+          <NeedsYou session={session} item={attention} ready={ready} />
+        ) : (
+          recommendation && (
+            <Suggested session={session} recommendation={recommendation} ready={ready} />
+          )
+        )}
+      </div>
+    </ComposerCap>
   );
 });
 
-const textLayout = "flex min-h-10 min-w-0 flex-1 items-center px-2 py-1 text-left text-xs";
-
-const LineText = ({
-  icon,
-  label,
+/** Why the user sees this to-do, then its title over a line about it, all on one center line. */
+const NextText = ({
+  attention = false,
+  opening = false,
   title,
   details,
-  asks = false,
-  titleOnlyOnTouch = false,
+  question = false,
 }: {
-  icon: ReactNode;
-  label: ReactNode;
+  attention?: boolean;
+  opening?: boolean;
   title: string;
   details: string | undefined;
-  /** The label is a question, which the user needs more than the details. */
-  asks?: boolean;
-  /** Narrow touch screens show up to two lines of the title instead of the details. */
-  titleOnlyOnTouch?: boolean;
+  /** The details ask something, so they stay when there is little room. */
+  question?: boolean;
 }) => (
-  <span className="flex min-w-0 flex-1 items-start gap-1.5">
-    <span aria-hidden="true" className="flex h-[1lh] shrink-0 items-center">
-      {icon}
-    </span>
-    <span className="min-w-0 flex-1">
-      <span className={cn("flex min-w-0 gap-x-2", asks && "flex-wrap")}>
-        <span className={cn("shrink-0", !asks && "@max-[480px]/inset-strip:hidden")}>{label}</span>
+  <>
+    <span
+      data-slot="next-todo-label"
+      className={cn(
+        "relative flex shrink-0 items-center justify-center rounded-full px-2 py-0.5 font-semibold @max-[18rem]/next-todo:px-1",
+        attention
+          ? "bg-attention/20 text-attention-ink"
+          : "bg-foreground/[0.07] text-muted-foreground",
+      )}
+    >
+      <span className={cn("flex items-center", opening && "invisible")}>
         <span
-          className={cn(
-            "truncate text-foreground",
-            "touch:@max-[480px]/inset-strip:line-clamp-2 touch:@max-[480px]/inset-strip:whitespace-normal touch:@max-[480px]/inset-strip:wrap-anywhere",
-            !titleOnlyOnTouch && "phone:@max-[480px]/inset-strip:line-clamp-1",
-          )}
+          aria-hidden="true"
+          className="hidden h-[1lh] items-center @max-[18rem]/next-todo:flex"
         >
-          {title}
+          {attention ? <AttentionIcon /> : <TodoIcon />}
         </span>
+        <span className="@max-[18rem]/next-todo:sr-only">
+          {attention ? "Needs you" : "Suggested"}
+        </span>
+      </span>
+      {opening && (
+        <span className="absolute inset-0 grid place-items-center">
+          <LoadingSpinner />
+        </span>
+      )}
+    </span>
+    <span data-slot="next-todo-text" className="min-w-0 flex-1">
+      <span
+        className={cn(
+          "block truncate font-medium text-foreground",
+          // Two lines of the title say more than one line each of the title and the details.
+          !question &&
+            "@max-[30rem]/next-todo:line-clamp-2 @max-[30rem]/next-todo:whitespace-normal @max-[30rem]/next-todo:wrap-anywhere",
+        )}
+      >
+        {title}
       </span>
       {details && (
         <span
           className={cn(
-            "line-clamp-2 font-normal text-muted-foreground",
-            asks ? "@max-[480px]/inset-strip:hidden" : "@max-[480px]/inset-strip:line-clamp-3",
-            titleOnlyOnTouch && "touch:@max-[480px]/inset-strip:hidden",
+            "block truncate font-normal text-muted-foreground",
+            !question && "@max-[30rem]/next-todo:hidden",
           )}
         >
           {details}
         </span>
       )}
     </span>
-  </span>
+  </>
 );
 
-/** One to-do to act on: what it is, how many there are, and how to put it aside. The controls keep
- * their place above the message box from one item to the next, however long the text is. */
+const rowClassName =
+  "flex min-h-10 min-w-0 items-center gap-1 text-xs @max-[30rem]/next-todo:gap-0.5 touch:min-h-11";
+const textClassName =
+  "flex min-h-10 min-w-0 flex-1 items-center justify-start gap-2 px-1.5 py-1 text-left text-xs @max-[30rem]/next-todo:py-0 touch:min-h-11";
+
+/** One to-do to open or put aside. The controls keep their place above the message box from one
+ * item to the next, however long the text is. */
 const NextLine = observer(function NextLine({
   session,
   item,
   name,
   text,
-  textClassName,
   description,
-  count,
+  list,
   dismissLabel,
+  dismissMenuLabel,
   ready,
   opening = false,
   onOpen,
@@ -181,10 +172,10 @@ const NextLine = observer(function NextLine({
   item: ProjectTodo;
   name: string;
   text: ReactNode;
-  textClassName?: string;
   description: string | undefined;
-  count: ReactNode;
+  list?: ReactNode;
   dismissLabel: string;
+  dismissMenuLabel: string;
   ready: boolean;
   opening?: boolean;
   onOpen(): void;
@@ -194,18 +185,16 @@ const NextLine = observer(function NextLine({
     session.conversationSessionStore.composerStore.draftStore.requestFocus();
   // Unlike disabled, this keeps keyboard focus.
   const disabled = !ready || undefined;
-  const control =
-    "shrink-0 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground";
+  const dismiss = () => {
+    onDismiss();
+    toMessageBox();
+  };
   return (
-    <>
+    <div className={rowClassName}>
       <Button
         variant="ghost"
         iconSize="inline"
-        className={cn(
-          textLayout,
-          "h-auto justify-start whitespace-normal rounded-sm",
-          textClassName,
-        )}
+        className={cn(textClassName, "h-auto rounded-sm whitespace-normal")}
         aria-label={name}
         aria-description={description}
         aria-busy={opening || undefined}
@@ -217,93 +206,119 @@ const NextLine = observer(function NextLine({
       >
         {text}
       </Button>
-      <div className="mr-1 flex h-10 shrink-0 items-center gap-0.5 touch:h-11">
-        {count}
-        <MenuButton
-          // Another item closes the menu of this one.
-          key={item.id}
-          iconSize="inline"
-          tooltip="Snooze"
-          menuLabel={`Snooze ${textPreview(item.title)}`}
-          side="top"
-          items={snoozeMenuItems(item, session.todos, {
-            onLeave: toMessageBox,
-            notifyOnError: true,
-          })}
-          aria-disabled={disabled}
-          className={control}
-          onClick={(event) => {
-            if (!ready) event.preventDefault();
-          }}
-        >
-          <ClockIcon />
-        </MenuButton>
-        <IconButton
-          iconSize="inline"
-          tooltip={dismissLabel}
-          aria-disabled={disabled}
-          className={control}
-          onClick={() => {
-            if (!ready) return;
-            onDismiss();
-            toMessageBox();
-          }}
-        >
-          <CloseIcon size={12} />
-        </IconButton>
-      </div>
-    </>
-  );
-});
-
-const NextAttention = observer(function NextAttention({
-  session,
-  item,
-  list,
-  ready,
-}: {
-  session: CakeChatSessionStore;
-  item: ProjectTodo;
-  list: ReactNode;
-  ready: boolean;
-}) {
-  const { todos } = session;
-  const reason = projectTodoAttentionDetail(item);
-  return (
-    <div role="group" aria-label="Next to-do" className="flex min-w-0 items-end gap-0.5">
-      <NextLine
-        session={session}
-        item={item}
-        name={`Open attention: ${item.title}`}
-        description={reason}
-        text={
-          <LineText
-            icon={
-              todos.busy ? (
-                <LoadingSpinner />
-              ) : (
-                <span className="text-attention-ink">
-                  <AttentionIcon />
-                </span>
-              )
-            }
-            label={<span className="text-attention-ink">Needs attention</span>}
-            title={textPreview(item.title)}
-            details={reason && textPreview(reason, 480)}
-          />
-        }
-        count={list}
-        dismissLabel={`Clear attention: ${item.title}`}
-        ready={ready}
-        opening={todos.busy}
-        onOpen={() => void session.activateAttention(item)}
-        onDismiss={() => void todos.dismissAttention(item, { notifyOnError: true })}
-      />
+      {list}
+      <MenuButton
+        // Another item closes the menu of this one.
+        key={item.id}
+        tooltip="Show it again later"
+        ariaLabel="Later"
+        menuLabel={`Show later: ${textPreview(item.title)}`}
+        side="top"
+        items={[
+          ...snoozeMenuItems(item, session.todos, { onLeave: toMessageBox, notifyOnError: true }),
+          // Where there is no room for the button.
+          { label: dismissMenuLabel, onSelect: dismiss },
+        ]}
+        aria-disabled={disabled}
+        className="w-auto px-2 text-xs font-medium @max-[30rem]/next-todo:px-1.5"
+        onClick={(event) => {
+          if (!ready) event.preventDefault();
+        }}
+      >
+        Later
+      </MenuButton>
+      <IconButton
+        iconSize="inline"
+        tooltip={dismissLabel}
+        aria-disabled={disabled}
+        className="@max-[30rem]/next-todo:hidden"
+        onClick={() => {
+          if (ready) dismiss();
+        }}
+      >
+        <CloseIcon size={12} />
+      </IconButton>
     </div>
   );
 });
 
-const RecommendedNext = observer(function RecommendedNext({
+const NeedsYou = observer(function NeedsYou({
+  session,
+  item,
+  ready,
+}: {
+  session: CakeChatSessionStore;
+  item: ProjectTodo;
+  ready: boolean;
+}) {
+  const { todos } = session;
+  const { attentionItems, busy } = todos;
+  const count = attentionItems.length;
+  const reason = projectTodoAttentionDetail(item);
+  const label = "Needs you";
+  return (
+    <NextLine
+      session={session}
+      item={item}
+      name={`Open attention: ${item.title}`}
+      description={reason}
+      text={
+        <NextText
+          attention
+          opening={busy}
+          title={textPreview(item.title)}
+          details={reason && textPreview(reason, 480)}
+        />
+      }
+      list={
+        count > 1 && (
+          <InsetSheet
+            name={`1 of ${count} to-dos that need you`}
+            className="border border-hairline @max-[30rem]/next-todo:px-1.5"
+            label={label}
+            busy={busy}
+            trigger={
+              <span className="flex whitespace-pre">
+                <span className="@max-[18rem]/next-todo:hidden">1 of </span>
+                <RollingCount
+                  count={count}
+                  changeKey={JSON.stringify(
+                    attentionItems.map((todo) => [
+                      todo.id,
+                      todo.title,
+                      projectTodoAttentionDetail(todo),
+                    ]),
+                  )}
+                />
+              </span>
+            }
+          >
+            {(close) => (
+              <>
+                <InsetSheetHeading label={label} count={count} />
+                <ConversationAttention
+                  todos={todos}
+                  activate={(todo) => {
+                    close();
+                    return session.activateAttention(todo);
+                  }}
+                />
+              </>
+            )}
+          </InsetSheet>
+        )
+      }
+      dismissLabel={`Clear attention: ${item.title}`}
+      dismissMenuLabel="Clear attention"
+      ready={ready}
+      opening={busy}
+      onOpen={() => void session.activateAttention(item)}
+      onDismiss={() => void todos.dismissAttention(item, { notifyOnError: true })}
+    />
+  );
+});
+
+const Suggested = observer(function Suggested({
   session,
   recommendation,
   ready,
@@ -315,74 +330,51 @@ const RecommendedNext = observer(function RecommendedNext({
   const { todos } = session;
   const { item, reason, nextStep, asksToClose } = recommendation;
   const title = textPreview(item.title);
-  const details = asksToClose ? "You skipped it twice." : textPreview(`${reason} ${nextStep}`, 480);
-  const text = (
-    <LineText
-      icon={<TodoIcon />}
-      label={asksToClose ? "Close this to-do?" : "Recommended next"}
-      title={title}
-      details={details}
-      asks={asksToClose}
-      titleOnlyOnTouch={!asksToClose}
-    />
-  );
+  if (asksToClose)
+    return (
+      <div className={rowClassName}>
+        <IconSizeProvider size="inline">
+          <div className={textClassName} title={item.title}>
+            <NextText title={title} details="Close it? You skipped it twice." question />
+          </div>
+        </IconSizeProvider>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-disabled={!ready || undefined}
+          onClick={() => {
+            if (ready) void todos.setDone(item, { notifyOnError: true });
+          }}
+        >
+          Close
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-disabled={!ready || undefined}
+          onClick={() => {
+            if (!ready) return;
+            void session.answerRecommendation(recommendation, "keep");
+            session.conversationSessionStore.composerStore.draftStore.requestFocus();
+          }}
+        >
+          Keep
+        </Button>
+      </div>
+    );
+  const details = textPreview(`${reason} ${nextStep}`, 480);
   return (
-    <div
-      role="group"
-      aria-label={asksToClose ? `Close this to-do? ${title}` : "Recommendation"}
-      className={cn("flex min-w-0 gap-0.5", asksToClose ? "items-center" : "items-end")}
-    >
-      {asksToClose ? (
-        <>
-          <IconSizeProvider size="inline">
-            <div className={cn(textLayout, "font-medium text-muted-foreground")}>{text}</div>
-          </IconSizeProvider>
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-disabled={!ready || undefined}
-            onClick={() => {
-              if (ready) void todos.setDone(item, { notifyOnError: true });
-            }}
-          >
-            Close
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-disabled={!ready || undefined}
-            onClick={() => {
-              if (!ready) return;
-              void session.answerRecommendation(recommendation, "keep");
-              session.conversationSessionStore.composerStore.draftStore.requestFocus();
-            }}
-          >
-            Keep
-          </Button>
-        </>
-      ) : (
-        <NextLine
-          session={session}
-          item={item}
-          name={`Recommended next: ${title}`}
-          description={details}
-          text={text}
-          // Two lines of text fit the height of the controls, so the row is as tall for every title.
-          textClassName="touch:@max-[480px]/inset-strip:min-h-11 touch:@max-[480px]/inset-strip:py-0"
-          count={
-            <CountBadge
-              count={todos.paneOpenCount}
-              role="img"
-              aria-label={`${todos.paneOpenCount} open to-dos left`}
-              title={`${todos.paneOpenCount} open to-dos left`}
-            />
-          }
-          dismissLabel="Skip for now"
-          ready={ready}
-          onOpen={() => void session.openRecommendedTodo(item.id)}
-          onDismiss={() => void session.answerRecommendation(recommendation, "skip")}
-        />
-      )}
-    </div>
+    <NextLine
+      session={session}
+      item={item}
+      name={`Suggested: ${title}`}
+      description={details}
+      text={<NextText title={title} details={details} />}
+      dismissLabel="Skip for now"
+      dismissMenuLabel="Skip for now"
+      ready={ready}
+      onOpen={() => void session.openRecommendedTodo(item.id)}
+      onDismiss={() => void session.answerRecommendation(recommendation, "skip")}
+    />
   );
 });

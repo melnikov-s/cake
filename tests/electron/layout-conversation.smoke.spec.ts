@@ -87,10 +87,8 @@ for (const theme of ["dark", "light"] as const) {
       const line = page
         .getByRole("group", { name: "Next to-do" })
         .getByRole("button", { name: `Open attention: ${items[0]!.title}` });
-      const trigger = page.getByRole("button", { name: /^Needs attention,/ });
-      const panel = page
-        .locator(".workbench-composer")
-        .getByRole("region", { name: "Needs attention" });
+      const trigger = page.getByRole("button", { name: /^1 of \d+ to-dos that need you$/ });
+      const panel = page.locator(".workbench-composer").getByRole("region", { name: "Needs you" });
       await expect(panel).toHaveCount(0);
       const saved = async () => (await readStateDocument(file)).data.cakeChatTodos.items;
       if (count === 1) {
@@ -113,7 +111,7 @@ for (const theme of ["dark", "light"] as const) {
         await capture("resting");
         await clear.focus();
         await clear.press("Shift+Tab");
-        await expect(page.getByRole("button", { name: "Snooze", exact: true })).toBeFocused();
+        await expect(page.getByRole("button", { name: "Later", exact: true })).toBeFocused();
         await page.keyboard.press("Shift+Tab");
         await expect(line).toBeFocused();
       } else {

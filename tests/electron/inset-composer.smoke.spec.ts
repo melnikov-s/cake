@@ -1,5 +1,4 @@
-import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -78,25 +77,44 @@ async function launchInsetFixture(scenario = "") {
   }
 }
 
-test("production inset composer: exclusive disclosures, live counts, keyboard, focus and theme/width evidence", async () => {
+/** Where each part of the next to-do's bar is, and how far its text goes. */
+const measureBar = (bar: Locator) =>
+  bar.evaluate((element) => {
+    const center = (node: Element) => {
+      const { top, height } = node.getBoundingClientRect();
+      return top + height / 2;
+    };
+    const form = element.closest(".workbench-composer")!.querySelector("form")!;
+    const parts = [
+      ...element.querySelectorAll(
+        'button, [data-slot="next-todo-label"], [data-slot="next-todo-text"]',
+      ),
+    ].filter((node) => !node.closest('[role="region"]') && node.getClientRects().length > 0);
+    const middle = center(element);
+    return {
+      parts: parts.length,
+      offCenter: Math.max(...parts.map((node) => Math.abs(center(node) - middle))),
+      fits: parts.every((node) => node.getBoundingClientRect().right <= innerWidth),
+      gap: form.getBoundingClientRect().top - element.getBoundingClientRect().bottom,
+    };
+  });
+
+test("the next to-do is on one center line, and it and the activity button open one list at a time", async () => {
   test.setTimeout(90_000);
   await mkdir(output, { recursive: true });
   const { app, page, errors, close } = await launchInsetFixture();
   try {
-    const activity = page.getByRole("button", { name: /^Activity,/ });
-    const attention = page.getByRole("button", { name: /^Needs attention,/ });
-    const activityPanel = page.getByRole("region", { name: "Conversation activity" });
-    const attentionPanel = page.getByRole("region", { name: "Needs attention" });
+    const bar = page.getByRole("group", { name: "Next to-do" });
+    const activity = page.getByRole("button", { name: /^\d+ working/ });
+    const attention = page.getByRole("button", { name: /^1 of \d+ to-dos that need you$/ });
+    const activityPanel = page.getByRole("region", { name: "Background activity" });
+    const attentionPanel = page.getByRole("region", { name: "Needs you" });
     const composer = page.getByRole("combobox");
-    await expect(activity, errors.join("\n")).toHaveAttribute("aria-label", "Activity, 3 running");
-    await expect(activity).toHaveAttribute(
-      "aria-description",
-      "2 Project Sessions and 1 Temporary subagents",
-    );
-    await expect(attention).toHaveAttribute("aria-label", "Needs attention, 2 to-dos");
+    await expect(activity, errors.join("\n")).toHaveAttribute("aria-label", "3 working");
+    await expect(attention).toHaveAttribute("aria-label", "1 of 2 to-dos that need you");
     await composer.fill("Keep this unsent draft");
     for (const theme of ["light", "dark"] as const) {
-      for (const width of [820, 360]) {
+      for (const width of [820, 360, 260]) {
         await page.evaluate(
           ({ theme, width }) => {
             document.documentElement.dataset.theme = theme;
@@ -104,32 +122,19 @@ test("production inset composer: exclusive disclosures, live counts, keyboard, f
           },
           { theme, width },
         );
-        await expect(activity).toHaveAttribute("aria-expanded", "false");
-        await expect(attention).toHaveAttribute("aria-expanded", "false");
+        await page.waitForFunction(() => document.fonts.status === "loaded");
+        const metrics = await measureBar(bar);
+        // The label, the text, the to-do itself, its list, Later and, with enough room, X.
+        expect(metrics).toMatchObject({ parts: width === 820 ? 6 : 5, fits: true });
+        expect(metrics.offCenter, `${theme} ${width}`).toBeLessThan(0.5);
+        expect(metrics.gap).toBeGreaterThan(0);
         await page
           .locator("#root")
           .screenshot({ path: join(output, `${theme}-${width}-collapsed.png`) });
-        await activity.focus();
-        await activity.press("Enter");
-        await expect(activityPanel).toBeVisible();
-        expect(await activity.evaluate((element) => element.matches(":focus-visible"))).toBe(true);
-        expect(await activity.evaluate((element) => getComputedStyle(element).boxShadow)).not.toBe(
-          "none",
-        );
-        await page
-          .locator("#root")
-          .screenshot({ path: join(output, `${theme}-${width}-activity.png`) });
-        await activity.press("ArrowDown");
-        await expect(attention).toBeFocused();
-        await attention.press("Space");
-        await expect(activityPanel).toHaveCount(0);
-        await expect(attentionPanel).toBeVisible();
-        await attention.press("Home");
-        await expect(activity).toBeFocused();
-        await activity.press("End");
-        await expect(attention).toBeFocused();
-        await attention.press("ArrowUp");
-        await expect(activity).toBeFocused();
+
+        await attention.focus();
+        await attention.press("Enter");
+        await expect(attentionPanel).toBeInViewport({ ratio: 1 });
         await composer.focus();
         await composer.press("Escape");
         await expect(composer).toBeFocused();
@@ -137,41 +142,18 @@ test("production inset composer: exclusive disclosures, live counts, keyboard, f
         await page
           .locator("#root")
           .screenshot({ path: join(output, `${theme}-${width}-attention.png`) });
-        const metrics = await page
-          .locator('[data-slot="inset-disclosures"]')
-          .evaluate((element) => {
-            const headers = Array.from(element.querySelectorAll<HTMLElement>("[aria-expanded]"));
-            const panel = element.querySelector<HTMLElement>('[role="region"]:not([hidden])')!;
-            const form = element.closest(".workbench-composer")!.querySelector("form")!;
-            const input = form.querySelector('[role="combobox"]')!.getBoundingClientRect();
-            const strip = element.parentElement!.getBoundingClientRect();
-            const panelRect = panel.getBoundingClientRect();
-            const formRect = form.getBoundingClientRect();
-            return {
-              equal: headers.every(
-                (header) => Math.round(header.getBoundingClientRect().height) === 28,
-              ),
-              fit: headers.every((header) => header.scrollWidth <= header.clientWidth),
-              height: panelRect.height,
-              bound: Math.min(224, innerHeight * 0.3),
-              detached: formRect.top - strip.bottom >= 6,
-              aboveStrip: panelRect.bottom <= strip.top + 1,
-              topCorners: getComputedStyle(form).borderTopLeftRadius,
-              composerVisible: input.top > 0 && input.bottom < innerHeight,
-            };
-          });
-        expect(metrics).toMatchObject({
-          equal: true,
-          fit: true,
-          detached: true,
-          aboveStrip: true,
-          topCorners: "14px",
-          composerVisible: true,
-        });
-        expect(metrics.height).toBeLessThanOrEqual(metrics.bound + 1);
-        await attentionPanel.getByRole("button").first().press("Escape");
-        await expect(attention).toBeFocused();
+        // The list covers the transcript and moves nothing.
+        expect(await measureBar(bar)).toEqual(metrics);
+        await activity.click();
         await expect(attentionPanel).toHaveCount(0);
+        // This one takes the place of the bar while it is open.
+        await expect(activityPanel).toBeInViewport({ ratio: 1 });
+        await page
+          .locator("#root")
+          .screenshot({ path: join(output, `${theme}-${width}-activity.png`) });
+        await activityPanel.getByRole("button").first().press("Escape");
+        await expect(activity).toBeFocused();
+        await expect(activityPanel).toHaveCount(0);
       }
     }
     const update = async (activity: number, attention: number) =>
@@ -188,22 +170,12 @@ test("production inset composer: exclusive disclosures, live counts, keyboard, f
     await page.locator("#root").evaluate((root) => {
       root.style.width = "820px";
     });
-    await update(4, 10);
-    await expect(activity).toHaveAttribute("aria-label", "Activity, 4 running");
-    await expect(activity).toHaveAttribute(
-      "aria-description",
-      "3 Project Sessions and 1 Temporary subagents",
-    );
-    await expect(attention).toHaveAttribute("aria-label", "Needs attention, 10 to-dos");
-    await expect(composer).toBeFocused();
-    await expect(attention).toHaveAttribute("aria-expanded", "false");
-    await expect(attentionPanel).toHaveCount(0);
     await attention.click();
     await composer.focus();
     await update(5, 12);
-    await expect(attention).toHaveAttribute("aria-label", "Needs attention, 12 to-dos");
+    await expect(activity).toHaveAttribute("aria-label", "5 working");
+    await expect(attention).toHaveAttribute("aria-label", "1 of 12 to-dos that need you");
     await expect(composer).toBeFocused();
-    await expect(attention).toHaveAttribute("aria-expanded", "true");
     await attentionPanel.evaluate((panel) => {
       panel.scrollTop = 0;
     });
@@ -212,77 +184,18 @@ test("production inset composer: exclusive disclosures, live counts, keyboard, f
     await expect
       .poll(() => attentionPanel.evaluate((element) => element.scrollTop))
       .toBeGreaterThan(0);
-    await expect(composer).toHaveValue("Keep this unsent draft");
-    await update(0, 1);
-    await expect(activity).toHaveCount(0);
-    // One remaining item closes the list and opens from its line.
-    const single = page.getByRole("button", { name: /^Open attention:/ });
-    await expect(single).toHaveCount(1);
-    await expect(attention).toHaveCount(0);
-    await expect(attentionPanel).toHaveCount(0);
-    await expect(composer).toBeFocused();
-    await update(1, 0);
-    await expect(single).toHaveCount(0);
-    await expect(activity).toHaveAttribute("aria-expanded", "false");
+    // Nothing is left of either one without a reason to show it.
     await update(0, 0);
     await expect(activity).toHaveCount(0);
-    await expect(attention).toHaveCount(0);
-    // Without a live pick the strip collapses completely: no placeholder row or reserved cap.
-    await expect(page.getByText("Recommended next", { exact: true })).toHaveCount(0);
-    await expect(page.locator('[data-slot="inset-disclosures"]')).toHaveCount(0);
+    await expect(bar).toHaveCount(0);
+    await expect(composer).toBeFocused();
     await expect(composer).toHaveValue("Keep this unsent draft");
-    await update(3, 2);
-    await expect(activity).toHaveAttribute("aria-expanded", "false");
-    await expect(attention).toHaveAttribute("aria-expanded", "false");
     expect(
       await page.evaluate(
         () => (window as Window & { insetFixture: InsetFixtureControls }).insetFixture.calls,
       ),
     ).toEqual([]);
     expect(errors).toEqual([]);
-
-    // Optional comparison captures are pinned by source hash, never an artifact's "latest".
-    if (process.env.CAKE_INSET_REFERENCE) {
-      const source = await readFile(process.env.CAKE_INSET_REFERENCE, "utf8");
-      expect(createHash("sha256").update(source).digest("hex")).toBe(
-        "791d985e4e165cc9ec4c3f47b24ccec1c021f6da9669af708c50adccca9e467a",
-      );
-      const reference = join(directory, "reference.html");
-      await writeFile(
-        reference,
-        source.replace("</head>", `<link rel="stylesheet" href="${cssUrl}"></head>`),
-      );
-      await page.goto(pathToFileURL(reference).href);
-      for (const theme of ["light", "dark"]) {
-        for (const width of ["wide", "narrow"]) {
-          for (const open of [null, "activity", "attention"]) {
-            await page.evaluate(
-              ({ theme, width, open }) => {
-                const api = (
-                  window as Window & {
-                    prototypeReview: {
-                      selectVariant(v: number): void;
-                      setView(v: string): void;
-                      setWidth(v: string): void;
-                      setOpen(v: string | null): void;
-                    };
-                  }
-                ).prototypeReview;
-                document.documentElement.dataset.theme = theme;
-                api.selectVariant(5);
-                api.setView("conversation");
-                api.setWidth(width);
-                api.setOpen(open);
-              },
-              { theme, width, open },
-            );
-            await page.locator(".app").screenshot({
-              path: join(output, `reference-5-${theme}-${width}-${open ?? "collapsed"}.png`),
-            });
-          }
-        }
-      }
-    }
     expect(
       await app.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows().every((window) => !window.isVisible()),
@@ -342,8 +255,7 @@ test("warning contrast in the transcript and composer", async () => {
     const attention = page.getByRole("button", { name: /^Open attention:/ });
     const blocked = page.getByText("Merge blocked", { exact: true });
     const pending = page.locator('[data-pending-incoming="true"]');
-    const badge = attention.getByText("Needs attention", { exact: true });
-    const icon = attention.locator("svg").first();
+    const label = attention.getByText("Needs you", { exact: true });
     await openBackgroundWork(page);
     await expect(blocked).toHaveCount(2);
     // The composer covers the opened row until the reader scrolls, and the row is still growing.
@@ -360,7 +272,7 @@ test("warning contrast in the transcript and composer", async () => {
       expect(covered).toBe(false);
     }).toPass({ timeout: 10_000 });
     await expect(pending.getByText("Merge blocked")).toBeVisible();
-    await expect(badge).toBeVisible();
+    await expect(label).toBeVisible();
     await page.mouse.move(1, 1);
     await page.waitForFunction(() => document.fonts.status === "loaded");
     await mkdir(output, { recursive: true });
@@ -398,13 +310,9 @@ test("warning contrast in the transcript and composer", async () => {
           await page.mouse.move(1, 1);
           await attention.focus();
         }
-        const badgeRatio = await renderedContrast(badge);
-        const iconRatio = await renderedContrast(icon);
-        console.log(
-          `${theme} ${state}: badge ${badgeRatio.toFixed(2)}, icon ${iconRatio.toFixed(2)}`,
-        );
-        expect(badgeRatio, `${theme} ${state} badge`).toBeGreaterThanOrEqual(4.5);
-        expect(iconRatio, `${theme} ${state} icon`).toBeGreaterThanOrEqual(3);
+        const labelRatio = await renderedContrast(label);
+        console.log(`${theme} ${state}: label ${labelRatio.toFixed(2)}`);
+        expect(labelRatio, `${theme} ${state} label`).toBeGreaterThanOrEqual(4.5);
       }
       await attention.blur();
     }

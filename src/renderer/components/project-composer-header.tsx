@@ -4,7 +4,6 @@ import { ExtensionCompanionSlot } from "@/components/extension-companion-slot";
 import { RootStore } from "../stores/RootStore";
 import type { ProjectSessionStore } from "../stores/ProjectSessionStore";
 import { useIntegrationIdentity } from "../lib/use-integration-identity";
-import { ConversationActivity } from "./conversation-activity";
 import { DefaultModelNotice } from "./default-model-notice";
 import { ReadOnlyIntegrationNotice } from "./read-only-integration-notice";
 import { StatusStrip } from "./ui/status-strip";
@@ -51,16 +50,6 @@ export const ProjectComposerHeader = observer(function ProjectComposerHeader({
       <DefaultModelNotice session={session} />
       <ReadOnlyIntegrationNotice session={session} />
       <WorktreePill
-        header={
-          <ConversationActivity
-            placement="strip"
-            sessionId={session.sessionId}
-            subagents={session.subagentActivityStore}
-            jobs={session.backgroundJobsStore}
-            sideChat={session.conversationSessionStore.sideChatStore}
-            chat={session.conversationSessionStore.chatStore}
-          />
-        }
         status={
           statuses.length > 0 ? <StatusStrip label="Session status" items={statuses} /> : undefined
         }

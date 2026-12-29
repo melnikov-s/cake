@@ -285,7 +285,7 @@ async function inspectWorker(
   entry: "activity" | "tool",
 ) {
   if (entry === "activity") {
-    await fixture.user.click(screen.getByRole("button", { name: "Activity, 1 running" }));
+    await fixture.user.click(screen.getByRole("button", { name: "1 working" }));
     await fixture.user.click(
       screen.getByRole("button", { name: "Inspect subagent: Inspect the boundary" }),
     );
