@@ -187,6 +187,7 @@ describe("global artifact storage", () => {
     const catalogPath = join(root, "catalog.json");
     const old = JSON.parse(await readFile(catalogPath, "utf8"));
     old.version = 4;
+    old.data.states = [{ lineageId: id, version: 1, value: { count: 42 } }];
     for (const lineage of old.data.lineages) delete lineage.global;
     await writeFile(catalogPath, JSON.stringify(old));
     expect((await Effect.runPromise(storage.catalog())).lineages[0]?.global).toBe(false);
@@ -195,6 +196,6 @@ describe("global artifact storage", () => {
       version: 1,
       value: { count: 42 },
     });
-    expect(JSON.parse(await readFile(catalogPath, "utf8")).version).toBe(5);
+    expect(JSON.parse(await readFile(catalogPath, "utf8")).version).toBe(6);
   });
 });

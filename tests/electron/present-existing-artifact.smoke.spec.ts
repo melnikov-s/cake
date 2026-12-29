@@ -260,7 +260,12 @@ button.onclick = async () => {
           .getByText("Saved from HTML", { exact: true }),
       ).toBeVisible();
     }
-    expect(await readFile(join(artifactRoot, "catalog.json"), "utf8")).not.toBe(before);
+    // Saving the state writes only the state's own file.
+    expect(await readFile(join(artifactRoot, "catalog.json"), "utf8")).toBe(before);
+    const [state] = JSON.parse(before).data.states;
+    expect(
+      JSON.parse(await readFile(join(artifactRoot, "states", `${state.file}.json`), "utf8")).data,
+    ).toEqual({ lineageId: id, version: 2, value: { title: "Saved from HTML" } });
     await page.reload();
     // Reload starts in global Cake Chat; reopen the Session explicitly.
     await openSession(page, "Explain how Cake");

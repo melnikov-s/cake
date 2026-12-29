@@ -117,6 +117,12 @@ function locallyChangedFields(shown: ExcalidrawElement, local: ExcalidrawElement
     : changedFields(shown, local);
 }
 
+/** How long an erased shape stays stored, so that open copies learn that it is gone. */
+const keepErasedFor = 24 * 60 * 60 * 1000;
+/** Excalidraw sets `updated` when it erases a shape. */
+const erasedLongAgo = (element: ExcalidrawElement, now: number) =>
+  element.isDeleted && element.updated < now - keepErasedFor;
+
 const byId = (elements: readonly ExcalidrawElement[]) =>
   new Map(elements.map((element) => [element.id, element]));
 
@@ -303,7 +309,13 @@ function prepareElements(
     unique,
     (text) => changed(text.id) || changed(text.containerId),
     library,
-  );
+  ).map((element) => {
+    const before = shown.get(element.id);
+    // An agent may erase a shape without setting `updated`.
+    return element.isDeleted && before && !before.isDeleted
+      ? { ...element, updated: Date.now() }
+      : element;
+  });
   const original = byId(stored);
   const prepared = elements.some((element) => {
     const source = original.get(element.id);
@@ -336,21 +348,26 @@ function pickSettings(appState: Partial<AppState>, present: object = appState): 
 
 /** Returns the scene to store, or null when this copy has nothing to add to it. */
 function unsavedScene(state: EditorState, api: ExcalidrawImperativeAPI): Scene | null {
-  const elements = api.getSceneElementsIncludingDeleted();
+  const canvas = api.getSceneElementsIncludingDeleted();
   const { stored, shown } = state;
   // Excalidraw keeps deleted shapes, so an empty canvas here means it was torn down.
-  if (!elements.length && shown.elements.size) return null;
+  if (!canvas.length && shown.elements.size) return null;
+  const now = Date.now();
   const settings = Object.fromEntries(
     Object.entries(pickSettings(api.getAppState())).filter(
       ([key, value]) => !same(value, Reflect.get(shown.settings, key)),
     ),
   );
   const files = api.getFiles();
+  // Shapes erased long ago stay on this canvas after a save dropped them. That alone is no edit.
+  const present = new Set(canvas.map((element) => element.id));
   const edited =
-    elements.length !== shown.elements.size ||
-    elements.some((element) => {
+    [...shown.elements.keys()].some((id) => !present.has(id)) ||
+    canvas.some((element) => {
       const before = shown.elements.get(element.id);
-      return !before || locallyChangedFields(before, element).length > 0;
+      return before
+        ? locallyChangedFields(before, element).length > 0
+        : !erasedLongAgo(element, now);
     });
   if (
     !state.prepared &&
@@ -371,7 +388,7 @@ function unsavedScene(state: EditorState, api: ExcalidrawImperativeAPI): Scene |
   // Native elements may have own undefined fields, which postMessage would keep.
   return toJson({
     ...document,
-    elements,
+    elements: canvas.filter((element) => !erasedLongAgo(element, now)),
     files: { ...files, ...stored.files },
     appState: { ...appState, ...settings },
     savedVersion: state.version + 1,

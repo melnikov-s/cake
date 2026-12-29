@@ -1,5 +1,6 @@
 import { WidgetBrowserOutput } from "../../contracts/widgets/widget-browser-output";
 import { Cache, DateTime, Effect, Exit, FileSystem, Layer, Path, Schema, Semaphore } from "effect";
+import { randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import {
   ArtifactCatalog,
@@ -24,10 +25,14 @@ import {
 
 import {
   CATALOG_VERSION,
+  INLINE_STATE_CATALOG_VERSION,
+  type StoredState,
   StoredArtifactHeader,
   decodeBlob,
   decodeCatalog,
+  decodeStateFile,
   digest,
+  encodeStateFile,
   targetKey,
   linkKey,
   storageError,
@@ -35,7 +40,15 @@ import {
 } from "./artifactStorageCodec";
 import { makeLegacyArtifactMigration } from "./artifactLegacyMigration";
 
-export const makeArtifactStorageLive = (root: string) =>
+const STATE_FILE_NAME = /^([0-9a-f-]{36})\.json(\.[0-9a-f-]{36}\.tmp)?$/;
+
+const ownsState = (lineage: ArtifactLineage) => lineage.revisions.at(-1)?.kind === "widget";
+
+export const makeArtifactStorageLive = (
+  root: string,
+  /** False while an earlier build, which can only read inline states, may have to take over. */
+  maySeparateStates: () => boolean = () => true,
+) =>
   Layer.effect(
     ArtifactStorage,
     Effect.gen(function* () {
@@ -43,20 +56,23 @@ export const makeArtifactStorageLive = (root: string) =>
       const path = yield* Path.Path;
       const lock = yield* Semaphore.make(1);
       const catalogPath = path.join(root, "catalog.json");
+      const stateDirectory = path.join(root, "states");
+      const statePath = (file: string) => path.join(stateDirectory, `${file}.json`);
       // Transaction scratch, refreshed from disk under the same repository lock on every load.
-      // The envelope is replaced atomically; it contains only the current value, never state history.
-      let currentStates: ReadonlyArray<ArtifactState> = [];
-      const stateFor = (lineageId: ArtifactLineageId): ArtifactState =>
-        currentStates.find((state) => state.lineageId === lineageId) ?? {
-          lineageId,
-          version: 0,
-          value: null,
-        };
-      const replaceCurrentState = (next: ArtifactState) => {
-        currentStates = [
-          ...currentStates.filter((state) => state.lineageId !== next.lineageId),
+      let storedVersion = 0;
+      let storedStates: ReadonlyArray<StoredState> = [];
+      /** The state files that the catalog on disk names. */
+      let namedFiles: ReadonlySet<string> = new Set();
+      const setState = (next: StoredState) => {
+        storedStates = [
+          ...storedStates.filter((state) => state.lineageId !== next.lineageId),
           next,
         ];
+      };
+      const setStored = (version: number, states: ReadonlyArray<StoredState>) => {
+        storedVersion = version;
+        storedStates = states;
+        namedFiles = new Set(states.flatMap((state) => ("file" in state ? [state.file] : [])));
       };
       const blobDirectory = path.join(root, "blobs");
       const blobPath = (value: string) => path.join(blobDirectory, `${value}.json`);
@@ -70,6 +86,80 @@ export const makeArtifactStorageLive = (root: string) =>
           storageError(`${operation}:${stage}`, cause),
         );
 
+      /** Whether the names in a directory have reached the disk. Windows cannot tell. */
+      const syncDirectory = Effect.fn("ArtifactStorage.syncDirectory")(function* (target: string) {
+        if (process.platform === "win32") return false;
+        return yield* Effect.scoped(
+          Effect.flatMap(fileSystem.open(target, { flag: "r" }), (handle) => handle.sync),
+        ).pipe(
+          Effect.as(true),
+          Effect.catch((cause) =>
+            Effect.logWarning(
+              "An artifact directory could not be synced; durability unconfirmed",
+              cause.message,
+            ).pipe(Effect.as(false)),
+          ),
+        );
+      });
+      /** Only for files that the catalog on disk no longer names. Garbage collection repeats it. */
+      const removeStateFiles = (names: ReadonlyArray<string>) =>
+        Effect.forEach(
+          names,
+          (name) => fileSystem.remove(path.join(stateDirectory, name), { force: true }),
+          { discard: true },
+        ).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Unused artifact states were not removed", cause.message),
+          ),
+        );
+      const writeStateFile = (file: string, state: ArtifactState) =>
+        atomicWriteFile(
+          fileSystem,
+          path,
+          statePath(file),
+          encodeStateFile(state),
+          (stage, cause) => storageError(`saveState:${stage}`, cause),
+          { sync: true },
+        );
+      const readStateUnlocked = Effect.fn("ArtifactStorage.readStateUnlocked")(function* (
+        lineageId: ArtifactLineageId,
+        lineage: ArtifactLineage | undefined,
+      ) {
+        const stored = storedStates.find((state) => state.lineageId === lineageId);
+        if (!stored) {
+          if (storedVersion === CATALOG_VERSION && lineage && ownsState(lineage))
+            return yield* storageError(
+              "readState",
+              `The catalog names no saved state for artifact "${lineageId}"`,
+            );
+          return { lineageId, version: 0, value: null } satisfies ArtifactState;
+        }
+        if (!("file" in stored)) return stored;
+        const target = statePath(stored.file);
+        return yield* readText("readState", target).pipe(
+          Effect.flatMap((serialized) => decodeStateFile(serialized, lineageId)),
+          Effect.mapError(({ message }) =>
+            storageError(
+              "readState",
+              `The saved state of artifact "${lineageId}" is missing or damaged (${target}): ${message}`,
+            ),
+          ),
+        );
+      });
+      const readWidgetStateUnlocked = Effect.fn("ArtifactStorage.readWidgetStateUnlocked")(
+        function* (operation: string, catalog: ArtifactCatalog, lineageId: ArtifactLineageId) {
+          const lineage = catalog.lineages.find((item) => item.id === lineageId);
+          if (!lineage || !ownsState(lineage))
+            return yield* storageError(
+              operation,
+              "Mutable state requires an existing widget artifact",
+            );
+          return yield* readStateUnlocked(lineageId, lineage);
+        },
+      );
+
+      /** Replacing the catalog commits everything. A state that comes with it is a new file that
+       * only the new catalog names, so an interrupted save leaves the previous one in use. */
       const saveUnlocked = Effect.fn("ArtifactStorage.saveUnlocked")(function* (
         input: ArtifactCatalog,
       ) {
@@ -80,12 +170,58 @@ export const makeArtifactStorageLive = (root: string) =>
         const encoded = yield* Schema.encodeEffect(ArtifactCatalog)(catalog).pipe(
           Effect.mapError((cause) => storageError("save", cause)),
         );
-        yield* writeText(
-          "save",
-          catalogPath,
-          `${JSON.stringify({ version: CATALOG_VERSION, data: { ...encoded, states: currentStates.filter((state) => catalog.lineages.some((lineage) => lineage.id === state.lineageId)) } }, null, 2)}\n`,
+        const lineageIds = new Set(catalog.lineages.map((lineage) => lineage.id));
+        const retained = storedStates.filter((state) => lineageIds.has(state.lineageId));
+        const version =
+          storedVersion === CATALOG_VERSION || maySeparateStates()
+            ? CATALOG_VERSION
+            : INLINE_STATE_CATALOG_VERSION;
+        const added: Array<{ readonly file: string; readonly state: ArtifactState }> = [];
+        const states = retained.map((state): StoredState => {
+          if ("file" in state || version === INLINE_STATE_CATALOG_VERSION) return state;
+          const file = randomUUID();
+          added.push({ file, state });
+          return { lineageId: state.lineageId, file };
+        });
+        const namesConfirmed = yield* Effect.forEach(
+          added,
+          ({ file, state }) => writeStateFile(file, state),
+          { concurrency: 8, discard: true },
+        ).pipe(
+          // The new names must be on disk before the catalog that relies on them.
+          Effect.andThen(
+            Effect.forEach(added.length > 0 ? [stateDirectory, root] : [], syncDirectory),
+          ),
+          Effect.map((synced) => synced.every(Boolean)),
+          Effect.tap(() =>
+            atomicWriteFile(
+              fileSystem,
+              path,
+              catalogPath,
+              `${JSON.stringify({ version, data: { ...encoded, states } }, null, 2)}\n`,
+              (stage, cause) => storageError(`save:${stage}`, cause),
+              { sync: true },
+            ),
+          ),
+          // A full disk would otherwise collect another set of files with every attempt. A failed
+          // rename may still have happened on some filesystems, so then they stay.
+          Effect.tapError((error) =>
+            error.operation === "save:rename"
+              ? Effect.void
+              : removeStateFiles(added.map(({ file }) => `${file}.json`)),
+          ),
         );
-      });
+        const unused = [...namedFiles].filter(
+          (file) => !states.some((state) => "file" in state && state.file === file),
+        );
+        setStored(version, states);
+        if (added.length === 0 && unused.length === 0) return;
+        // Later saves of a state do not touch the catalog, so it must be certain which file counts.
+        // Until then the previous catalog may still need its files.
+        const catalogConfirmed = yield* syncDirectory(root);
+        if (namesConfirmed && catalogConfirmed)
+          yield* removeStateFiles(unused.map((file) => `${file}.json`));
+      }, Effect.uninterruptible);
 
       const migrateLegacyUnlocked = makeLegacyArtifactMigration({
         root,
@@ -95,19 +231,32 @@ export const makeArtifactStorageLive = (root: string) =>
         writeText,
       });
 
+      /** Every widget has a stored state from the start, so that its first save needs no catalog
+       * change and a missing file is never mistaken for a widget that was not saved yet. */
+      const addInitialStates = (lineages: ReadonlyArray<ArtifactLineage>) => {
+        const saved = new Set(storedStates.map((state) => state.lineageId));
+        storedStates = [
+          ...storedStates,
+          ...lineages
+            .filter((lineage) => ownsState(lineage) && !saved.has(lineage.id))
+            .map((lineage) => ({ lineageId: lineage.id, version: 0, value: null })),
+        ];
+      };
+
       const loadUnlocked = Effect.fn("ArtifactStorage.loadUnlocked")(function* () {
         const exists = yield* fileSystem
           .exists(catalogPath)
           .pipe(Effect.mapError((cause) => storageError("load", cause)));
         if (!exists) {
-          currentStates = [];
+          setStored(0, []);
           const migrated = yield* migrateLegacyUnlocked();
+          addInitialStates(migrated.lineages);
           yield* saveUnlocked(migrated);
           return migrated;
         }
         const decoded = yield* decodeCatalog(yield* readText("load", catalogPath));
         let current = decoded.catalog;
-        currentStates = decoded.states;
+        setStored(decoded.version, decoded.states);
         if (decoded.version < 4) {
           // Backfill catalog titles without rewriting immutable source or requiring
           // unrelated historical widgets to satisfy today's browser-output contract.
@@ -144,7 +293,13 @@ export const makeArtifactStorageLive = (root: string) =>
             ),
           };
         }
-        if (decoded.version < CATALOG_VERSION) yield* saveUnlocked(current);
+        if (
+          decoded.version < INLINE_STATE_CATALOG_VERSION ||
+          (decoded.version < CATALOG_VERSION && maySeparateStates())
+        ) {
+          addInitialStates(current.lineages);
+          yield* saveUnlocked(current);
+        }
         return yield* Effect.try({
           try: () => validateCatalog(current),
           catch: (cause) => storageError("load", cause),
@@ -206,12 +361,14 @@ export const makeArtifactStorageLive = (root: string) =>
                 lineageId: input.lineageId,
                 ...input.stagedState,
               }).pipe(Effect.mapError((cause) => storageError("publishState", cause)));
-        const previousState = stateFor(input.lineageId);
-        if (stagedState && previousState.version !== stagedState.expectedVersion)
+        const previousVersion = stagedState
+          ? (yield* readStateUnlocked(input.lineageId, lineage)).version
+          : 0;
+        if (stagedState && previousVersion !== stagedState.expectedVersion)
           return yield* new ArtifactStateConflict({
             lineageId: input.lineageId,
             expectedVersion: stagedState.expectedVersion,
-            actualVersion: previousState.version,
+            actualVersion: previousVersion,
           });
         if (stagedState && input.snapshot.kind !== "widget")
           return yield* storageError("publishState", "Only widgets own mutable state");
@@ -283,11 +440,12 @@ export const makeArtifactStorageLive = (root: string) =>
               revisions: [metadata],
             };
         if (stagedState)
-          replaceCurrentState({
+          setState({
             lineageId: input.lineageId,
-            version: previousState.version + 1,
+            version: previousVersion + 1,
             value: stagedState.value,
           });
+        else if (!lineage || !ownsState(lineage)) addInitialStates([nextLineage]);
         yield* saveUnlocked({
           lineages: lineage
             ? catalog.lineages.map((candidate) =>
@@ -647,6 +805,23 @@ export const makeArtifactStorageLive = (root: string) =>
                   .pipe(Effect.mapError((cause) => storageError("collectUnreachable", cause)));
               }
             }
+            // Left by a save that was interrupted, or that could not confirm the new catalog.
+            if (
+              yield* fileSystem
+                .exists(stateDirectory)
+                .pipe(Effect.mapError((cause) => storageError("collectUnreachable", cause)))
+            ) {
+              const unused = (yield* fileSystem
+                .readDirectory(stateDirectory)
+                .pipe(
+                  Effect.mapError((cause) => storageError("collectUnreachable", cause)),
+                )).filter((name) => {
+                const file = STATE_FILE_NAME.exec(name)?.[1];
+                return file !== undefined && (name !== `${file}.json` || !namedFiles.has(file));
+              });
+              if (unused.length > 0 && (yield* syncDirectory(root)))
+                yield* removeStateFiles(unused);
+            }
             // Resolve every surviving browser reference before deleting any output. The
             // repository lock also protects this decision from concurrent publication.
             const retainedBrowsers = yield* retainedBrowserDigests({
@@ -709,14 +884,7 @@ export const makeArtifactStorageLive = (root: string) =>
       const readState = Effect.fn("ArtifactStorage.readState")((lineageId: ArtifactLineageId) =>
         lock.withPermits(1)(
           Effect.gen(function* () {
-            const catalog = yield* loadUnlocked();
-            const lineage = catalog.lineages.find((item) => item.id === lineageId);
-            if (!lineage || lineage.revisions.at(-1)?.kind !== "widget")
-              return yield* storageError(
-                "readState",
-                "Mutable state requires an existing widget artifact",
-              );
-            return stateFor(lineageId);
+            return yield* readWidgetStateUnlocked("readState", yield* loadUnlocked(), lineageId);
           }),
         ),
       );
@@ -728,13 +896,11 @@ export const makeArtifactStorageLive = (root: string) =>
                 input,
               ).pipe(Effect.mapError((cause) => storageError("replaceState", cause)));
               const catalog = yield* loadUnlocked();
-              const lineage = catalog.lineages.find((item) => item.id === decoded.lineageId);
-              if (!lineage || lineage.revisions.at(-1)?.kind !== "widget")
-                return yield* storageError(
-                  "replaceState",
-                  "Mutable state requires an existing widget artifact",
-                );
-              const previous = stateFor(decoded.lineageId);
+              const previous = yield* readWidgetStateUnlocked(
+                "replaceState",
+                catalog,
+                decoded.lineageId,
+              );
               if (previous.version !== decoded.expectedVersion)
                 return yield* new ArtifactStateConflict({
                   lineageId: decoded.lineageId,
@@ -746,8 +912,12 @@ export const makeArtifactStorageLive = (root: string) =>
                 version: previous.version + 1,
                 value: decoded.value,
               };
-              replaceCurrentState(next);
-              yield* saveUnlocked(catalog);
+              const stored = storedStates.find((state) => state.lineageId === next.lineageId);
+              if (stored && "file" in stored) yield* writeStateFile(stored.file, next);
+              else {
+                setState(next);
+                yield* saveUnlocked(catalog);
+              }
               return next;
             }),
           ),

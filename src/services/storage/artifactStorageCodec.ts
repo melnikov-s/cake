@@ -16,7 +16,9 @@ import {
 } from "../../contracts/artifacts/artifact-contract";
 import { ArtifactStorageError } from "../../contracts/storage/artifact-storage-errors";
 
-export const CATALOG_VERSION = 5;
+export const CATALOG_VERSION = 6;
+/** The last version that holds every state itself, which is all that an earlier build can read. */
+export const INLINE_STATE_CATALOG_VERSION = 5;
 // Catalog migration reads identity/title only, never interprets historical payloads.
 export const StoredArtifactHeader = Schema.Struct({
   protocol: Schema.Literal("cake.artifact/v1"),
@@ -25,10 +27,24 @@ export const StoredArtifactHeader = Schema.Struct({
   title: ArtifactRevisionMetadata.fields.title,
 });
 const CatalogEnvelope = Schema.Struct({ version: Schema.Int, data: Schema.Unknown });
+/** Names the file that holds the current state of a lineage. */
+const ArtifactStateFile = Schema.Struct({
+  lineageId: ArtifactLineageId,
+  file: Schema.String.check(Schema.isUUID(4)),
+});
+export type StoredState = ArtifactState | typeof ArtifactStateFile.Type;
 const CurrentCatalogData = Schema.Struct({
+  ...ArtifactCatalog.fields,
+  states: Schema.Array(ArtifactStateFile),
+});
+const InlineStateCatalogData = Schema.Struct({
   ...ArtifactCatalog.fields,
   states: Schema.Array(ArtifactState),
 });
+const STATE_FILE_VERSION = 1;
+const StateFileEnvelope = Schema.fromJsonString(
+  Schema.Struct({ version: Schema.Literal(STATE_FILE_VERSION), data: ArtifactState }),
+);
 const LegacyLineage = Schema.Struct({
   id: ArtifactLineageId,
   createdAt: Schema.String,
@@ -83,6 +99,21 @@ export const storageError = (operation: string, cause: unknown) =>
     operation,
     message: cause instanceof Error ? cause.message : String(cause),
   });
+
+export const encodeStateFile = (state: ArtifactState) =>
+  `${JSON.stringify({ version: STATE_FILE_VERSION, data: state })}\n`;
+
+export const decodeStateFile = Effect.fn("ArtifactStorage.decodeStateFile")(function* (
+  serialized: string,
+  lineageId: ArtifactLineageId,
+) {
+  const { data } = yield* Schema.decodeUnknownEffect(StateFileEnvelope)(serialized).pipe(
+    Effect.mapError((cause) => storageError("readState", cause)),
+  );
+  if (data.lineageId !== lineageId)
+    return yield* storageError("readState", `The file belongs to artifact "${data.lineageId}"`);
+  return data;
+});
 
 const StoredBlob = Schema.Union([HistoricalArchitecture, cakeArtifactV1Schema]);
 
@@ -156,7 +187,7 @@ export const decodeCatalog = Effect.fn("ArtifactStorage.decodeCatalog")(function
     serialized,
   ).pipe(Effect.mapError((cause) => storageError("load", cause)));
   let current: ArtifactCatalog;
-  let currentStates: ReadonlyArray<ArtifactState> = [];
+  let currentStates: ReadonlyArray<StoredState> = [];
   if (envelope.version === 1) {
     const legacy = yield* Schema.decodeUnknownEffect(LegacyCatalogV1)(envelope.data).pipe(
       Effect.mapError((cause) => storageError("migrate", cause)),
@@ -181,18 +212,25 @@ export const decodeCatalog = Effect.fn("ArtifactStorage.decodeCatalog")(function
   } else if (
     envelope.version === 3 ||
     envelope.version === 4 ||
+    envelope.version === INLINE_STATE_CATALOG_VERSION ||
     envelope.version === CATALOG_VERSION
   ) {
     const decoded = yield* Schema.decodeUnknownEffect(
-      envelope.version === CATALOG_VERSION ? CurrentCatalogData : LegacyStateCatalog,
+      envelope.version === CATALOG_VERSION
+        ? CurrentCatalogData
+        : envelope.version === INLINE_STATE_CATALOG_VERSION
+          ? InlineStateCatalogData
+          : LegacyStateCatalog,
     )(envelope.data).pipe(Effect.mapError((cause) => storageError("load", cause)));
     current = {
       lineages: decoded.lineages.map((lineage) => ({ global: false, ...lineage })),
       links: decoded.links,
     };
     currentStates = decoded.states;
+    const files = currentStates.flatMap((state) => ("file" in state ? [state.file] : []));
     if (
       new Set(currentStates.map((state) => state.lineageId)).size !== currentStates.length ||
+      new Set(files).size !== files.length ||
       currentStates.some(
         (state) => !current.lineages.some((lineage) => lineage.id === state.lineageId),
       )

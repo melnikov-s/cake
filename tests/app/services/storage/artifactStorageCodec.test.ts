@@ -23,6 +23,8 @@ const lineage = {
   ],
 };
 const state = { lineageId: "scores", version: 2, value: { selected: "one" } };
+const stateFile = { lineageId: "scores", file: "0f8fad5b-d9cb-469f-a165-70867728950e" };
+const stored = (version: number) => (version === 6 ? stateFile : state);
 const link = {
   lineageId: "scores",
   target: { type: "session", sessionId: "reader" },
@@ -31,7 +33,7 @@ const link = {
 };
 
 describe("artifact persisted codecs", () => {
-  it.effect.each([1, 2, 3, 4, 5])(
+  it.effect.each([1, 2, 3, 4, 5, 6])(
     "decodes catalog v%i without changing lineage/link identity",
     (version) =>
       Effect.gen(function* () {
@@ -39,7 +41,7 @@ describe("artifact persisted codecs", () => {
           JSON.stringify({
             version,
             data: {
-              lineages: [version === 5 ? { ...lineage, global: true } : lineage],
+              lineages: [version >= 5 ? { ...lineage, global: true } : lineage],
               links: [
                 version === 1
                   ? {
@@ -50,22 +52,23 @@ describe("artifact persisted codecs", () => {
                     }
                   : link,
               ],
-              ...(version >= 3 ? { states: [state] } : {}),
+              ...(version >= 3 ? { states: [stored(version)] } : {}),
             },
           }),
         );
         expect(decoded.version).toBe(version);
         expect(validateCatalog(decoded.catalog)).toEqual({
-          lineages: [{ ...lineage, global: version === 5 }],
+          lineages: [{ ...lineage, global: version >= 5 }],
           links: [link],
         });
-        expect(decoded.states).toEqual(version >= 3 ? [state] : []);
+        expect(decoded.states).toEqual(version >= 3 ? [stored(version)] : []);
       }),
   );
 
-  it.effect.each([3, 4, 5])("rejects duplicate and orphaned current states in v%i", (version) =>
+  it.effect.each([3, 4, 5, 6])("rejects duplicate and orphaned current states in v%i", (version) =>
     Effect.gen(function* () {
-      for (const states of [[state, state], [{ ...state, lineageId: "missing" }]]) {
+      const saved = stored(version);
+      for (const states of [[saved, saved], [{ ...saved, lineageId: "missing" }]]) {
         const error = yield* decodeCatalog(
           JSON.stringify({
             version,
@@ -80,7 +83,7 @@ describe("artifact persisted codecs", () => {
 
   it.effect("rejects future catalog versions and malformed envelopes as typed load failures", () =>
     Effect.gen(function* () {
-      for (const text of ["not JSON", JSON.stringify({ version: 6, data: {} })]) {
+      for (const text of ["not JSON", JSON.stringify({ version: 7, data: {} })]) {
         const error = yield* decodeCatalog(text).pipe(Effect.flip);
         expect(error._tag).toBe("ArtifactStorageError");
         expect(error.operation).toBe("load");

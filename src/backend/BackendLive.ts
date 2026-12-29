@@ -197,9 +197,9 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     }),
   );
 
-  const mayStartJournal = () => !options.previousBuildMayReturn?.();
+  const mayChangeFormat = () => !options.previousBuildMayReturn?.();
   const applicationStorage = makeApplicationStorageLive(paths.state, paths.prompts, {
-    mayStartJournal,
+    mayStartJournal: mayChangeFormat,
   });
   const scheduledMessageStorage = makeScheduledMessageStorageLive(paths.state);
   const automationStorage = makeAutomationStorageLive(paths.state);
@@ -261,12 +261,12 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     ScheduledMessages.layer.pipe(Layer.provide(scheduledMessageStorage)),
     CheckRunner.layer,
     PlanLimits.layer.pipe(Layer.provide(makePlanLimitStorageLive(paths.state))),
-    makeSessionFamilyStorageLive(paths.sessionFamilies, mayStartJournal),
+    makeSessionFamilyStorageLive(paths.sessionFamilies, mayChangeFormat),
     makeSessionArchiveStorageLive(paths.resolvedProjectMetadata, {
       activeRoot: paths.piSessions,
       resolvedRoot: paths.piResolvedSessions,
     }).pipe(Layer.provide(BindingsLive)),
-    makeArtifactStorageLive(paths.artifacts),
+    makeArtifactStorageLive(paths.artifacts, mayChangeFormat),
     makeWidgetBrowserOutputsLive(join(paths.artifacts, "browser-outputs")),
     makeMessageBoardStorageLive(paths.artifacts),
     makeReviewStorageLive(paths.reviews, paths.piReviewSessions, (record) =>

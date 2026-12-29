@@ -813,7 +813,7 @@ still receive host-side validation; changing their source requires a new revisio
 Each lineage has one current JSON state, independent of immutable source revisions
 and Pi transcript history. It has only a compare-and-swap version, not document
 history, snapshots, patches, or an event log. The repository atomically overwrites
-current state in its private catalog envelope. State is shared across linked
+the lineage's own [state file](./cake-storage.md#artifact-state). State is shared across linked
 sessions and open instances, including views of older source revisions; restoring
 source does not restore old document data. Unrelated lineages remain isolated.
 

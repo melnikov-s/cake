@@ -378,11 +378,13 @@ but must not be described as attached connectors.
   `lastCommittedPoint: null`, and null arrowheads; omit arrow-only bindings and
   `elbowed`.
 - **Delete:** use native deletion semantics (`isDeleted: true`), not removal from
-  the array. Include a deleted shape's bound label and repair surviving reciprocal
+  the array, and set `updated` to the current Unix time in milliseconds: the editor
+  drops shapes that were erased more than 24 hours ago when it next saves. Include a deleted shape's bound label and repair surviving reciprocal
   references/connector bindings. Never delete connected objects by blindly removing
   one array item. Only clear the canvas on explicit request.
 - **Metadata:** keep `id` and `seed`. Leave an existing element's `version`,
-  `versionNonce` and `updated` alone; the open editor maintains them. Storage
+  `versionNonce` and `updated` alone, except when deleting; the open editor maintains
+  them. Storage
   `expectedVersion` is a separate number.
 
 ### Confirm and show the same drawing

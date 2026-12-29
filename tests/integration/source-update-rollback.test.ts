@@ -31,11 +31,12 @@ const read = (name, version) => {
 };
 const { todos } = read("application.json", 12).projects[0];
 const turns = read("session-families.json", 13).turns.map(({ turnId }) => turnId);
+const drawn = read("artifacts/catalog.json", 5).states[0].value;
 const archive = new DatabaseSync(join(state, "todo-archive.sqlite"), { readOnly: true });
 const saved = archive.prepare("SELECT total FROM revisions WHERE revision = ?").get(todos.archiveRevision);
 archive.close();
 appendFileSync(join(process.env.CAKE_HOME, "results.jsonl"), JSON.stringify({
-  mode: "previous", turns: turns.slice(200), open: todos.items.length, done: saved.total,
+  mode: "previous", turns: turns.slice(200), open: todos.items.length, done: saved.total, drawn,
   failure: launch.failure?.message,
 }) + "\\n");
 if (!launch.failure && !process.env.NEXT) process.send({ type: "cake:restart", directory: process.env.UPDATE, handoff: {} });
@@ -117,6 +118,37 @@ async function update(mode: Mode) {
     }),
   );
   const addedAt = "2026-01-01T00:00:00.000Z";
+  const digest = "a".repeat(64);
+  await mkdir(join(state, "artifacts", "blobs"), { recursive: true });
+  await writeFile(join(state, "artifacts", "blobs", `${digest}.json`), "{}");
+  await writeFile(
+    join(state, "artifacts", "catalog.json"),
+    JSON.stringify({
+      version: 5,
+      data: {
+        lineages: [
+          {
+            id: "drawing",
+            global: true,
+            createdAt: addedAt,
+            latestRevision: 1,
+            revisions: [
+              {
+                revision: 1,
+                digest,
+                kind: "widget",
+                publishedAt: addedAt,
+                publishedBySessionId: "root",
+                workingDirectory: project,
+              },
+            ],
+          },
+        ],
+        links: [],
+        states: [{ lineageId: "drawing", version: 7, value: "before" }],
+      },
+    }),
+  );
   await writeFile(
     join(state, "application.json"),
     JSON.stringify({
@@ -192,7 +224,7 @@ async function update(mode: Mode) {
   };
   const saved = async () => ({
     versions: await Promise.all(
-      ["application.json", "session-families.json"].map(
+      ["application.json", "session-families.json", "artifacts/catalog.json"].map(
         async (name) => JSON.parse(await readFile(join(state, name), "utf8")).version,
       ),
     ),
@@ -219,8 +251,8 @@ async function update(mode: Mode) {
 const turns = (...names: string[]) =>
   names.flatMap((name) => [0, 1, 2].map((index) => `${name}-${index}`));
 /** The previous build can still run. */
-const whole = { versions: [12, 13], journals: 0, builds: ["previous", "update"] };
-const journaled = { versions: [13, 14], journals: 2, builds: ["update"] };
+const whole = { versions: [12, 13, 5], journals: 0, builds: ["previous", "update"] };
+const journaled = { versions: [13, 14, 6], journals: 2, builds: ["update"] };
 
 it.each([
   ["exit", ["trial"], "previous"],
@@ -234,12 +266,13 @@ it.each([
   async (mode, names, chosen) => {
     const { started, results, afterUpdate, next } = await update(mode);
     expect(started).toEqual(["previous", "update", "previous"]);
-    expect(results[0]).toEqual({ mode: "previous", turns: [], open: 55, done: 5 });
+    expect(results[0]).toEqual({ mode: "previous", turns: [], open: 55, done: 5, drawn: "before" });
     expect(results.filter((result) => result.mode === "previous").at(1)).toEqual({
       mode: "previous",
       turns: turns(...names),
       open: 55 - names.length * 3,
       done: 5 + names.length * 3,
+      drawn: names.at(-1),
       failure: "The new version stopped while it was starting.",
     });
     expect(afterUpdate).toEqual(whole);
@@ -258,6 +291,7 @@ it("starts journals once the update is accepted and the next start uses it", asy
     mode: "next",
     turns: turns("trial", "settled", "next-settled"),
     open: 46,
+    drawn: "settled",
   });
 }, 60_000);
 
@@ -279,5 +313,6 @@ it("starts no journals when the next start would use the previous build", async 
     turns: turns("trial", "settled"),
     open: 49,
     done: 11,
+    drawn: "settled",
   });
 }, 60_000);

@@ -599,6 +599,26 @@ test("installed Excalidraw edits shared live state and reopens retained output w
   }
 });
 
+/** The editor with access to its canvas, and with saves that a test can hold back. */
+async function controlledTemplate() {
+  const source = inject(
+    await readTemplate(),
+    "const saved = await replace(scene, current.version);",
+    `const hold = Reflect.get(globalThis, "__cakeHeldSave");
+      if (hold) {
+        hold.waiting = true;
+        await hold.held;
+      }
+      const saved = await replace(scene, current.version);`,
+  );
+  return inject(
+    source,
+    "            api.current = next;",
+    `            api.current = next;
+            Reflect.set(globalThis, "__drawing", next);`,
+  );
+}
+
 type Drawing = {
   elements: SceneElement[];
   scrollX: number;
@@ -726,22 +746,7 @@ test("open copies and an agent draw together without losing anything or sharing 
     // Wide enough for the chat and the pane beside it.
     await resize(1800, 1000);
     await cake.packages("install", "@excalidraw/excalidraw@0.18.1");
-    let source = inject(
-      await readTemplate(),
-      "const saved = await replace(scene, current.version);",
-      `const hold = Reflect.get(globalThis, "__cakeHeldSave");
-      if (hold) {
-        hold.waiting = true;
-        await hold.held;
-      }
-      const saved = await replace(scene, current.version);`,
-    );
-    source = inject(
-      source,
-      "            api.current = next;",
-      `            api.current = next;
-            Reflect.set(globalThis, "__drawing", next);`,
-    );
+    const source = await controlledTemplate();
     // Written by the previous version of this editor, which also saved view and selection.
     const previous: Scene = JSON.parse(
       await readFile(
@@ -749,6 +754,8 @@ test("open copies and an agent draw together without losing anything or sharing 
         "utf8",
       ),
     );
+    // A shape that was erased more than a day ago would not be kept.
+    for (const element of previous.elements) element.updated = Date.now() - 60_000;
     await cake.publish(source, { artifactState: previous });
 
     const chat = drawingCopy(page, chatCopy(page));
@@ -963,6 +970,124 @@ test("open copies and an agent draw together without losing anything or sharing 
     await page.screenshot({
       path: join(repositoryRoot, ".visual-captures", "excalidraw-ipad-size.png"),
     });
+  } finally {
+    await cake.remove();
+  }
+});
+
+test("open copies drop shapes that were erased long ago and keep recently erased ones", async () => {
+  test.setTimeout(240_000);
+  const cake = await startCake();
+  const { invoke } = cake;
+  const stored = () => invoke<State>("artifacts.state.read", stateScope);
+  const ids = async () => (await stored()).value.elements.map((element) => element.id);
+  const isLive = (element: SceneElement) => element.isDeleted !== true;
+  /** The version stops rising: copies neither correct each other nor save dropped shapes again. */
+  const settles = async () => {
+    await expect(async () => {
+      const { version } = await stored();
+      await new Promise((resolve) => setTimeout(resolve, 1_200));
+      expect((await stored()).version).toBe(version);
+    }).toPass({ timeout: 15_000 });
+    return stored();
+  };
+  const shape = (id: string, x: number, hours: number, change: object) => ({
+    ...initialScene.elements[0]!,
+    angle: 0,
+    strokeStyle: "solid",
+    opacity: 100,
+    frameId: null,
+    roundness: null,
+    link: null,
+    locked: false,
+    boundElements: [],
+    id,
+    x,
+    width: 80,
+    height: 60,
+    updated: Date.now() - hours * 60 * 60 * 1_000,
+    ...change,
+  });
+  try {
+    const page = await cake.open();
+    await cake.running().evaluate(({ BrowserWindow }) => {
+      for (const window of BrowserWindow.getAllWindows()) window.setContentSize(1800, 1000);
+    });
+    await cake.packages("install", "@excalidraw/excalidraw@0.18.1");
+    await cake.publish(await controlledTemplate(), {
+      artifactState: {
+        ...initialScene,
+        // As the editor saved it, so opening has nothing to complete.
+        savedVersion: 1,
+        elements: [
+          shape("kept", 0, 72, { index: "a0" }),
+          shape("agent-erases", 120, 72, { index: "a1" }),
+          shape("erased-yesterday", 240, 25, { index: "a2", isDeleted: true }),
+          shape("erased-today", 360, 23, { index: "a3", isDeleted: true }),
+        ],
+      },
+    });
+    const chat = drawingCopy(page, chatCopy(page));
+    await expect(chat.canvas).toBeVisible();
+    const pane = drawingCopy(page, await openPaneCopy(page));
+    await expect(pane.canvas).toBeVisible();
+    for (const copy of [chat, pane])
+      await expect.poll(async () => (await copy.shows()).elements.length).toBe(4);
+    // Old erased shapes alone are no reason to save.
+    expect((await settles()).version).toBe(1);
+
+    // Both copies draw before either sees the other's shape, and both still hold the old one.
+    await chat.holdSaves();
+    await pane.holdSaves();
+    await chat.draw("r", [0.1, 0.75], [0.3, 0.85]);
+    await chat.waitsToSave();
+    await pane.draw("o", [0.6, 0.75], [0.8, 0.85]);
+    await pane.waitsToSave();
+    await chat.releaseSaves();
+    await expect.poll(ids).not.toContain("erased-yesterday");
+    await pane.releaseSaves();
+    await expect.poll(async () => (await ids()).length).toBe(5);
+    const both = (await settles()).value.elements;
+    expect(both.slice(0, 3)).toMatchObject([
+      { id: "kept", isDeleted: false },
+      { id: "agent-erases", isDeleted: false },
+      { id: "erased-today", isDeleted: true },
+    ]);
+    expect(both.slice(3).map((element) => element.type)).toEqual(
+      expect.arrayContaining(["rectangle", "ellipse"]),
+    );
+
+    // An agent erases a shape that was last changed three days ago. It counts as erased now.
+    const { version } = await stored();
+    await invoke("artifacts.state.update", {
+      ...stateScope,
+      expectedVersion: version,
+      edits: [
+        { op: "set", path: "/elements/1/isDeleted", value: true },
+        { op: "set", path: "/elements/1/version", value: 50 },
+      ],
+    });
+    for (const copy of [chat, pane])
+      await expect.poll(async () => (await copy.element("agent-erases"))?.isDeleted).toBe(true);
+    await pane.draw("d", [0.4, 0.75], [0.5, 0.85]);
+    await expect.poll(async () => (await ids()).length).toBe(6);
+    // So does the diamond, which its own copy erases again.
+    await pane.press("Delete");
+    await expect.poll(async () => (await stored()).value.elements.filter(isLive).length).toBe(3);
+    const last = (await settles()).value.elements;
+    const erased = last.filter((element) => !isLive(element));
+    expect(erased.slice(0, 2).map((element) => element.id)).toEqual([
+      "agent-erases",
+      "erased-today",
+    ]);
+    expect(erased.slice(2).map((element) => element.type)).toEqual(["diamond"]);
+    const live = last.filter(isLive).map((element) => element.id);
+    for (const copy of [chat, pane]) {
+      expect((await copy.shows()).elements.filter(isLive).map((element) => element.id)).toEqual(
+        live,
+      );
+      await expect(copy.frame.getByRole("alert")).toHaveCount(0);
+    }
   } finally {
     await cake.remove();
   }

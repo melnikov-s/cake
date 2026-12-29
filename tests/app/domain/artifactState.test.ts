@@ -115,8 +115,13 @@ describe("artifact mutable state vertical domain/storage slice", () => {
         });
       }).pipe(Effect.provide(f.layer)),
     );
-    const envelope = JSON.parse(await readFile(join(f.root, "catalog.json"), "utf8"));
-    expect(envelope.data.states).toEqual([{ lineageId: id, version: 2, value: { new: true } }]);
+    const [file, ...others] = await readdir(join(f.root, "states"));
+    expect(others).toEqual([]);
+    expect(JSON.parse(await readFile(join(f.root, "states", file!), "utf8")).data).toEqual({
+      lineageId: id,
+      version: 2,
+      value: { new: true },
+    });
     expect(await readdir(join(f.root, "blobs"))).toHaveLength(1);
     expect(f.events.map((event) => event.type)).toEqual([
       "artifact-state-invalidated",
@@ -313,6 +318,7 @@ describe("artifact mutable state vertical domain/storage slice", () => {
     expect(JSON.parse(await readFile(join(f.root, "catalog.json"), "utf8")).data.states).toEqual(
       [],
     );
+    expect(await readdir(join(f.root, "states"))).toEqual([]);
   });
 
   it("dispatches generic agent read/replace/update through validated Cake operations without artifact pointers", async () => {

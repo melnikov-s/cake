@@ -16,7 +16,7 @@ advanced scene/editor work.
   type: "excalidraw",
   version: 2,             // Excalidraw file format, NOT the storage CAS version
   source: "artifact",
-  elements: [...],        // native editable objects, including deletion tombstones
+  elements: [...],        // native editable objects, and those erased in the last 24 hours
   appState: { viewBackgroundColor: "#ffffff", gridSize: 20, gridModeEnabled: false, ... },
   files: { ... },         // native file IDs -> binary-file records with dataURL
   savedVersion: 12        // storage version the editor wrote; never set it yourself
@@ -31,8 +31,9 @@ Keep unknown document fields and element `customData`. Preserve element IDs,
 `seed`, native `version`/`versionNonce`, fractional ordering `index`, `groupIds`,
 `frameId`, `boundElements`, text `containerId`, connector bindings and files
 unless the requested edit specifically changes them. Excalidraw's file-export
-serializer drops deleted elements and unused files; the template deliberately
-retains those in live storage so native undo has its data. Do not serialize the
+serializer drops deleted elements and unused files. The template keeps unused files,
+and keeps an erased element for 24 hours after its `updated` time, so that other open
+copies learn that it is gone. Its next save after that drops the element. Do not serialize the
 entire runtime appState: collaborators, Maps, file handles, APIs, DOM references,
 hover/drag/edit state and viewport dimensions do not belong in storage.
 
@@ -91,8 +92,8 @@ const elements = convertToExcalidrawElements(
 Before using converter output as an initial seed or staged state, JSON-roundtrip
 the complete selected persistent scene: `JSON.parse(JSON.stringify(scene))`.
 Native elements may have own `customData: undefined`; postMessage does not remove
-it. Apply the same normalization to every save, preserving JSON metadata, deletion
-tombstones and files. The native export serializer alone drops undo data.
+it. Apply the same normalization to every save, preserving JSON metadata, recent deletion
+tombstones and files.
 
 The converter creates native defaults and reciprocal container/text/arrow
 bindings. Verify the resulting IDs, text bounds, arrows, and ordering; the
@@ -211,6 +212,8 @@ merges them per element and field:
 - If both sides changed the same field, the local value wins, because it is saved
   later. `boundElements` keeps the additions of both sides.
 - A deletion is the field `isDeleted`, so it survives a move of the same element.
+- An element erased more than 24 hours ago is left out of a save. That alone never
+  causes a save. A copy without own changes to such an element drops it as well.
 - An element being drawn, resized or typed into is updated in place; Excalidraw
   holds on to that object.
 - An arrow between two shapes that were moved on different devices keeps one

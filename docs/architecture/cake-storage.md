@@ -951,8 +951,8 @@ receive notes or note tooling.
 
 ## Artifact and review storage
 
-Artifacts use one global, atomically replaced, versioned catalog manifest plus
-SHA-256-addressed JSON blobs. The catalog records global lineages, immutable
+Artifacts use one global, atomically replaced, versioned catalog manifest,
+SHA-256-addressed JSON blobs, and one file for each widget's [current state](#artifact-state). The catalog records global lineages, immutable
 full-snapshot revision indexes, and explicit links to either sessions or Session
 Families. A link either follows latest or pins an exact revision. Links never copy
 a payload. Publishing uses `expectedLatestRevision` compare-and-swap while one
@@ -994,5 +994,39 @@ revision, and stale-link metadata, then deletes only blobs unused by every
 retained revision. All historical revisions of a retained lineage remain.
 Disposable projection caches are reconciled separately against surviving session
 and retained-lineage identities; cache deletion never affects authoritative blobs.
+
+### Artifact state
+
+The mutable state of each widget is one compact file, replaced as a whole by each save.
+Older values are not kept, which is also why it has no [journal](#large-documents).
+
+```text
+artifacts/catalog.json         {"version": 6, "data": {…, "states": [{"lineageId": "…", "file": "<id>"}]}}
+artifacts/states/<id>.json     {"version": 1, "data": {"lineageId": "…", "version": 12, "value": …}}
+```
+
+A save of a state writes and syncs only that file. Every widget gets its file when it is
+published, with version 0 until the first save, so a missing file is always an error and never
+looks like a widget without saved data.
+
+Replacing the catalog is what commits everything else. A revision that is published together with
+changed state writes the state to a new file, and only the new catalog names it. The replaced file
+is deleted once the new catalog is confirmed on disk.
+
+| Situation                                  | Result                                                                             |
+| ------------------------------------------ | ---------------------------------------------------------------------------------- |
+| Interrupted state save                     | The previous state stays                                                           |
+| Interrupted publication, copy or migration | The previous catalog still names the previous states. A new file is left unused    |
+| Interrupted deletion of an artifact        | Before the catalog is replaced, nothing is deleted. After that, the file is unused |
+| Damaged, missing or exchanged state file   | Reading and saving that state fail and name the file. Other artifacts still work   |
+| Directory sync fails, or Windows           | The change is saved. Replaced files stay                                           |
+
+Garbage collection deletes unused state files.
+
+Up to version 5 the catalog held every state itself. The first load moves them to files with their
+version numbers, then replaces the catalog. An older build refuses version 6 with "Unsupported
+artifact catalog version 6" and changes nothing: artifacts are unavailable in it until Cake is
+updated again. Until [an update is accepted](../development/source-updates.md#restarting), the new
+build therefore keeps a version 5 catalog as it is, with the states in it.
 
 Reviews store Cake-owned anchors and workflow metadata.

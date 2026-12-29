@@ -43,6 +43,8 @@ export const messageBoardHarness = (files = new Map<string, string>()) => {
         directories.add(target);
       }),
     chmod: () => Effect.void,
+    // Nothing to sync in memory.
+    open: () => Effect.succeed(Object.create(null, { sync: { value: Effect.void } })),
     readDirectory: (target) =>
       Effect.sync(() => {
         if (target.includes("/boards/")) discoveryReads++;

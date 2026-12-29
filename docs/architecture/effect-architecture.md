@@ -1089,8 +1089,9 @@ may implement atomic writes, but domain code uses focused storage Services.
 `ArtifactStorage` owns one global lineage catalog and content-addressed blobs.
 Its operations expose immutable exact reads, revision publication with a typed
 `expectedLatestRevision` conflict, and session/family links that either follow
-latest or pin a revision. A single Service-owned semaphore serializes atomic
-catalog replacements. Request records are not artifact-storage entities.
+latest or pin a revision. Each widget's current state is a separate file that the
+catalog names, so saving it replaces only that file. A single Service-owned semaphore
+serializes these replacements. Request records are not artifact-storage entities.
 
 Cake-owned documents default to versioned files; the envelope, migration order,
 and atomic-write contract are defined in [storage ownership](./cake-storage.md#versioning-and-migration).

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { appendFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { Effect, Layer, ManagedRuntime, Stream } from "effect";
+import { Effect, Layer, ManagedRuntime, Schema, Stream } from "effect";
 import { makeBackendLive } from "../../../src/backend/BackendLive";
 import { resolveCakePaths } from "../../../src/config/CakePaths";
+import { ArtifactLineageId } from "../../../src/contracts/artifacts/artifact-lineage";
 import type { ProjectTodo } from "../../../src/contracts/projects/project-todos";
 import * as todos from "../../../src/domain/projects/projectTodos";
 import { makeSourceUpdatesLive } from "../../../src/layers/SourceUpdatesLive";
@@ -18,6 +19,7 @@ import type { DesktopSharing } from "../../../src/services/electron/DesktopShari
 import { SourceUpdates } from "../../../src/services/electron/SourceUpdates";
 import { makeSourceBuildsLive } from "../../../src/services/source-builds/SourceBuildsLive";
 import { BackendRecovery } from "../../../src/services/startup/BackendRecovery";
+import { ArtifactStorage } from "../../../src/services/storage/ArtifactStorage";
 import { SessionFamilyStorage } from "../../../src/services/storage/SessionFamilyStorage";
 
 // One build of Cake that the source launcher started: its real backend and update service, with the
@@ -43,9 +45,14 @@ const runtime = ManagedRuntime.make(
 // SAFETY: without a handoff, settling only resumes sharing.
 const sharing = { resume: () => Effect.void } as unknown as DesktopSharing["Service"];
 
-/** Saves a session record, and completes to-dos so that older archive generations are deleted. */
+const drawing = Schema.decodeUnknownSync(ArtifactLineageId)("drawing");
+
+/** Saves a widget's state and a session record, and completes to-dos so that older archive generations are deleted. */
 const work = Effect.fnUntraced(function* (name: string) {
   const families = yield* SessionFamilyStorage;
+  const artifacts = yield* ArtifactStorage;
+  const { version } = yield* artifacts.readState(drawing);
+  yield* artifacts.replaceState({ lineageId: drawing, expectedVersion: version, value: name });
   for (let index = 0; index < 3; index++) {
     const turnId = `${process.env.NEXT ? "next-" : ""}${name}-${index}`;
     yield* families.recordTurn({
@@ -67,9 +74,10 @@ const work = Effect.fnUntraced(function* (name: string) {
 const report = Effect.fnUntraced(function* () {
   const turns = (yield* (yield* SessionFamilyStorage).state()).turns.map(({ turnId }) => turnId);
   const open = (yield* todos.list(project)).items.length;
+  const drawn = (yield* (yield* ArtifactStorage).readState(drawing)).value;
   appendFileSync(
     join(home, "results.jsonl"),
-    `${JSON.stringify({ mode, turns: turns.slice(200), open })}\n`,
+    `${JSON.stringify({ mode, turns: turns.slice(200), open, drawn })}\n`,
   );
 });
 
