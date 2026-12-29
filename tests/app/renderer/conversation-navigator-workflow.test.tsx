@@ -262,46 +262,54 @@ describe("Sessions navigator workflow", () => {
     expect(draft.focusRequestRevision).toBe(revision);
   });
 
-  it("leaves focus with someone who starts writing while the selected session finishes opening", async () => {
-    using fixture = renderNavigator();
-    const root = fixture.root;
-    await act(async () => {
-      await root.navigationStore.openSession("layout");
-    });
-    let finishOpen!: () => void;
-    vi.spyOn(fixture.client.projectSessions, "open").mockImplementation(
-      () =>
-        new Promise<void>((resolve) => {
-          finishOpen = resolve;
-        }),
-    );
-    const draft =
-      root.sessionRegistry.findSession("keyboard")!.conversationSessionStore.composerStore
-        .draftStore;
-    let opening!: Promise<void>;
-    act(() => {
-      root.workspaceNavigatorStore.show("sessions");
-      opening = root.navigationStore.openSessionFromNavigator({
-        kind: "project-session",
-        sessionId: "keyboard",
+  it.each([
+    { focus: "a text area", tag: "textarea", removed: false },
+    { focus: "a button", tag: "button", removed: false },
+    { focus: "a removed button", tag: "button", removed: true },
+  ])(
+    "requests focus only if the user has not moved to $focus while the selected session finishes opening",
+    async ({ tag, removed }) => {
+      using fixture = renderNavigator();
+      const root = fixture.root;
+      await act(async () => {
+        await root.navigationStore.openSession("layout");
       });
-    });
-    await waitFor(() => {
-      expect(root.appShellStore.activeConversation?.sessionId).toBe("keyboard");
-      expect(finishOpen).toBeTypeOf("function");
-    });
-    const writing = document.body.appendChild(document.createElement("textarea"));
-    onTestFinished(() => writing.remove());
-    writing.focus();
-    const revision = draft.focusRequestRevision;
-    await act(async () => {
-      finishOpen();
-      await opening;
-    });
-    expect(root.workspaceNavigatorStore.companionTab).toBe("chat");
-    expect(document.activeElement).toBe(writing);
-    expect(draft.focusRequestRevision).toBe(revision);
-  });
+      let finishOpen!: () => void;
+      vi.spyOn(fixture.client.projectSessions, "open").mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            finishOpen = resolve;
+          }),
+      );
+      const draft =
+        root.sessionRegistry.findSession("keyboard")!.conversationSessionStore.composerStore
+          .draftStore;
+      let opening!: Promise<void>;
+      act(() => {
+        root.workspaceNavigatorStore.show("sessions");
+        opening = root.navigationStore.openSessionFromNavigator({
+          kind: "project-session",
+          sessionId: "keyboard",
+        });
+      });
+      await waitFor(() => {
+        expect(root.appShellStore.activeConversation?.sessionId).toBe("keyboard");
+        expect(finishOpen).toBeTypeOf("function");
+      });
+      const control = document.body.appendChild(document.createElement(tag));
+      onTestFinished(() => control.remove());
+      control.focus();
+      if (removed) control.remove();
+      const revision = draft.focusRequestRevision;
+      await act(async () => {
+        finishOpen();
+        await opening;
+      });
+      expect(root.workspaceNavigatorStore.companionTab).toBe("chat");
+      expect(document.activeElement).toBe(removed ? document.body : control);
+      expect(draft.focusRequestRevision).toBe(revision + Number(removed));
+    },
+  );
 
   it.each(["normal", "vscode", "browser"] as const)(
     "retains the chosen tab on ordinary same-conversation navigation in %s",

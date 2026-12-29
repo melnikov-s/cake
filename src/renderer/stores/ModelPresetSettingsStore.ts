@@ -289,6 +289,18 @@ export class ModelPresetSettingsStore extends Store {
     this.lastUsedConfiguration = { ...configuration };
   }
 
+  /** Settles once every change made so far is saved or has failed. */
+  async flush() {
+    await this.commandQueue;
+  }
+
+  /** Stays the same when a new preset gets its saved id, so its row keeps a press in progress. */
+  rowKey(id: string) {
+    for (const [optimisticId, savedId] of this.authoritativeIds)
+      if (savedId === id) return optimisticId;
+    return id;
+  }
+
   requestSection() {
     this.sectionRequestRevision += 1;
   }

@@ -60,6 +60,8 @@ interface SlashCommandComboboxProps extends Omit<
   "data-cake-hint-key"?: string;
   commands: ReadonlyArray<SlashCommand>;
   focusEnabled?: boolean;
+  /** Asked once, when the input mounts: true keeps focus where the user has moved it. */
+  leaveFocus?(): boolean;
   parkFocusWhileDictating?: boolean;
   /** Keep arrows navigating between conversations instead of editing an existing draft. */
   parkFocusOnDraft?: boolean;
@@ -179,6 +181,7 @@ export function SlashCommandCombobox({
   focusRequestIsExplicit = false,
   focusRef,
   autoFocus = false,
+  leaveFocus,
   dictation: dictationEnabled = false,
   value,
   inputHistoryRevision = 0,
@@ -252,8 +255,8 @@ export function SlashCommandCombobox({
   useLayoutEffect(() => {
     if (!initialFocus.current) return;
     initialFocus.current = false;
-    requestFocus();
-  }, [requestFocus]);
+    if (!leaveFocus?.()) requestFocus();
+  }, [requestFocus, leaveFocus]);
   const suggestFilesRef = useRef(suggestFiles);
   const lastFocusRequestRevision = useRef(focusRequestRevision);
   const requestRevision = useRef(0);

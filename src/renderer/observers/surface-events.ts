@@ -13,6 +13,7 @@ export const observeSurfaceEvents = (runtime: Runtime, root: RootStore) =>
         void Promise.all([
           root.projectWorkbenchStore.acknowledgeSelectedSession(),
           root.dictationStore.voices.flush(),
+          root.settingsStore.modelPresets.flush(),
         ])
           .then(() => root.props.flushWindowState())
           .then(

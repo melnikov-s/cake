@@ -1,7 +1,8 @@
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { ipcRenderer } from "./harness/electron";
 import { chooseModel, newSession, openCakeChat, openSettings } from "./harness/navigation";
 import { type RunningCake, startCake } from "./harness/start-cake";
 
@@ -13,7 +14,7 @@ const shownNames = () =>
     .map((article) => article.querySelector("strong")!.textContent);
 const promptField = () => settings().getByRole<HTMLTextAreaElement>("textbox", { name: /^Prompt/ });
 
-async function createPreset(cake: RunningCake, name: string, prompt?: string) {
+async function submitPreset(cake: RunningCake, name: string, prompt?: string) {
   const { user } = cake;
   await user.click(settings().getByRole("button", { name: "New preset" }));
   await user.type(settings().getByRole("textbox", { name: "Name" }), name);
@@ -22,6 +23,10 @@ async function createPreset(cake: RunningCake, name: string, prompt?: string) {
   if (prompt) await user.type(promptField(), prompt);
   await user.click(settings().getByRole("button", { name: "Save preset" }));
   await settings().findByText(name);
+}
+
+async function createPreset(cake: RunningCake, name: string, prompt?: string) {
+  await submitPreset(cake, name, prompt);
   // The row appears at once and gets its lasting id when the preset is saved.
   await waitFor(async () => {
     const saved = (await cake.savedState()).modelPresets.map(({ id }) => id);
@@ -120,4 +125,52 @@ it("saves model presets and keeps them when their model is gone", async () => {
       plain!.id,
     ]),
   );
+});
+
+const savedDefault = async (cake: RunningCake) => {
+  const { modelPresets, defaultModelPresetId } = await cake.savedState();
+  return modelPresets.find(({ id }) => id === defaultModelPresetId)?.name;
+};
+
+/** Keeps the window's next request of this kind from reaching the main process until released. */
+function holdRequest(method: string) {
+  const send = ipcRenderer.send;
+  let held: (() => void) | undefined;
+  const spy = vi.spyOn(ipcRenderer, "send").mockImplementation((channel, message) => {
+    if (!held && JSON.stringify(message).includes(`"${method}"`))
+      held = () => send(channel, message);
+    else send(channel, message);
+  });
+  onTestFinished(() => spy.mockRestore());
+  return {
+    async release() {
+      await waitFor(() => expect(held, `the window sends ${method}`).toBeDefined());
+      held!();
+    },
+  };
+}
+
+it("keeps a press on a new preset that gets its lasting id before the release", async () => {
+  const cake = await startCake();
+  await openSettings(cake);
+  const save = holdRequest("modelPresets.create");
+  await submitPreset(cake, "Fresh");
+  const shownId = () => settings().getByText("Fresh").closest("article")!.dataset.presetId;
+  const button = () => card("Fresh").getByRole("button", { name: "Set default" });
+  const firstId = shownId();
+  await cake.user.pointer({ keys: "[MouseLeft>]", target: button() });
+  await save.release();
+  await waitFor(() => expect(shownId()).not.toBe(firstId));
+  await cake.user.pointer({ keys: "[/MouseLeft]", target: button() });
+  await waitFor(async () => expect(await savedDefault(cake)).toBe("Fresh"));
+});
+
+it("saves every preset change made right before quitting", async () => {
+  const cake = await startCake();
+  await openSettings(cake);
+  await submitPreset(cake, "Late");
+  // Without waiting: this change is queued behind the creation.
+  card("Late").getByRole("button", { name: "Set default" }).click();
+  await cake.restart();
+  expect(await savedDefault(cake)).toBe("Late");
 });

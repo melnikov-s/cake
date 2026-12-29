@@ -59,6 +59,10 @@ import type { SessionChatConfiguration } from "../../contracts/conversations/con
 import { isCakeChatTodoScope } from "../../contracts/projects/project-todos";
 import { workspaceAccessoryOverlays } from "../lib/phone-layout";
 
+/** Focus falls back to the body when the focused element is removed, so that is no move. */
+const focusMovedFrom = (element: Element | null) =>
+  document.activeElement !== element && document.activeElement !== document.body;
+
 /** Window-local navigation policy. Selection, history and layout stay with their existing owners.
  * Async session opening retains the workbench's concurrency policy; this Store adds no persisted state.
  */
@@ -248,10 +252,36 @@ export class NavigationStore extends Store<{
     } else await this.openSession(target.sessionId);
   }
 
+  /** The conversation being opened from a list, and what had focus when it was chosen. */
+  #opening: { target: ConversationNavigationTarget; focusedAtChoice: Element | null } | undefined;
+
+  /** Whether the user moved to another control after choosing this chat, which is still opening. */
+  focusMovedWhileOpening(chatId: string) {
+    if (!this.#opening) return false;
+    const { target, focusedAtChoice } = this.#opening;
+    const opens =
+      chatId === target.sessionId ||
+      (target.kind === "side-chat" && chatId === target.parentSessionId) ||
+      (target.kind === "subagent" && chatId === `subagent:${target.handleId}`);
+    return opens && focusMovedFrom(focusedAtChoice);
+  }
+
   /** Sessions-row activation reveals Chat, including when reselecting the current row. */
   async openSessionFromNavigator(target: ConversationNavigationTarget) {
+    const opening = { target, focusedAtChoice: document.activeElement };
+    this.#opening = opening;
+    try {
+      await this.openFromNavigator(target, opening.focusedAtChoice);
+    } finally {
+      if (this.#opening === opening) this.#opening = undefined;
+    }
+  }
+
+  private async openFromNavigator(
+    target: ConversationNavigationTarget,
+    focusedAtChoice: Element | null,
+  ) {
     const navigator = WorkspaceNavigatorContext.consume(this)!;
-    const focusedAtChoice = document.activeElement;
     navigator.showChat();
     // A narrow window's accessory covers the conversation; reveal the chosen one.
     if (workspaceAccessoryOverlays()) navigator.close();
@@ -280,9 +310,8 @@ export class NavigationStore extends Store<{
       return;
     // Opening can outlive a subsequent tab choice; do not take it back from the user.
     if (navigator.companionTab !== "chat" || navigator.showingWidget) return;
-    // Nor from someone already writing: with dictation on, this request moves focus out of the input.
-    const focused = document.activeElement;
-    if (focused !== focusedAtChoice && focused instanceof HTMLTextAreaElement) return;
+    // Nor from a control that the user has moved to since.
+    if (focusMovedFrom(focusedAtChoice)) return;
     const draft = primary
       ? conversation.composerStore.draftStore
       : secondary?.chatStore?.props.composerDraft?.();

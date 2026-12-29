@@ -172,7 +172,7 @@ export const ModelPresetSettings = observer(function ModelPresetSettings({
           const isDefault = isGoTo && settings.activeTemporaryDefaults.length === 0;
           return (
             <article
-              key={preset.id}
+              key={settings.rowKey(preset.id)}
               data-preset-id={preset.id}
               className={cn(
                 "flex items-center justify-between gap-4 px-3.5 py-2.5 transition-[opacity,background-color]",

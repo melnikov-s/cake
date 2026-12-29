@@ -325,6 +325,7 @@ export const ChatComposerInput = observer(function ChatComposerInput({
         }
         provisionalText={voiceOwnsInput ? conversation.workflow.provisionalInput : undefined}
         autoFocus={focusEnabled}
+        leaveFocus={() => root?.navigationStore.focusMovedWhileOpening(store.id) ?? false}
         focusEnabled={focusEnabled}
         parkFocusWhileDictating={parkFocusWhileDictating}
         parkFocusOnDraft={
