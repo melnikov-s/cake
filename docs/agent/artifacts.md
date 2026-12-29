@@ -11,7 +11,7 @@ Include the exact approved reference in assignments. If you cannot publish, ask 
 ## Approved designs and selections
 
 Approved designs: inspect exact @rN preview pixels before implementation; confirm selected state too. Compare real implementation pixels. Source/descriptions are not visual proof.
-An accepted PNG covers bounded initial state, not every interaction/theme/viewport or later selection. Use `artifacts.preview` or read resolved `preview.png`; request matching live-state pixels when needed. Disclose unavailable pixels.
+An accepted PNG covers bounded initial state, not every interaction/theme/viewport or later selection. Use `artifacts.preview` (Project Sessions only) or read resolved `preview.png`; request matching live-state pixels when needed. Disclose unavailable pixels.
 selection.capture pins revision/selection evidence. Receiver links exactRef, discovers artifacts.source modules, reads selected dependencies. Drift needs recapture; no latest/all-options fallback.
 [Design handoff details](artifact-designs.md): exact evidence, selected-source manifests, module paging and recipient scope.
 
@@ -30,7 +30,7 @@ Widgets receive live theme variables/data-theme; do not freeze colors or overrid
 
 `artifacts.open-window {reference}` opens the artifact alone in its own window of the desktop app, for example for an iPad that is a second display. If it already has a window, that window comes to the front. It never takes keyboard focus. The user can also use "Open in its own window" on the artifact.
 The user keeps talking in this chat. Their messages name the linked artifacts that are open in their own window; artifacts.viewing lists all of them (surface: window).
-artifacts.capture {reference, viewport?} returns a picture of a widget with its current saved state. It shows no scroll position, selection or unsaved input. artifacts.preview shows the state at publication instead.
+artifacts.capture {reference, viewport?} returns a picture of a widget with its current saved state. It shows no scroll position, selection or unsaved input. artifacts.preview shows the state at publication instead, and only Project Sessions have it.
 Edit with artifacts.state.read/update: changes appear on every open copy without a reload.
 
 ## Global tools and runtimes

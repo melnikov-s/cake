@@ -427,7 +427,7 @@ export function createCakeArtifactOperations(
       topic: "artifacts",
       summary: "List linked artifacts",
       guidance: [
-        "Lists return metadata, not payloads. Resolve exact-revision files and read only what you need. Widget publication and artifacts.preview supply a native image to the agent; the user's live inline rendering alone is not model-visible evidence.",
+        "Lists return metadata, not payloads. Resolve exact-revision files and read only what you need. Widget publication and artifacts.preview (Project Sessions only) supply a native image to the agent; the user's live inline rendering alone is not model-visible evidence.",
         "Stable cake://artifact/<id> references follow latest; exact @rN references are reproducible.",
       ],
       inputSchema: AgentListInput,
@@ -923,7 +923,7 @@ export function createCakeArtifactOperations(
         inputSchema: artifactCaptureSchema,
         guidance: [
           'Use this when the user says "look at this" about a widget, for example a drawing on their iPad, or to check your own artifacts.state.update. artifacts.viewing says what is open and where.',
-          "Cake renders the linked widget again with the saved state that every open view shares. artifacts.preview is only the picture from publication.",
+          "Cake renders the linked widget again with the saved state that every open view shares. The picture from publication is artifacts.preview, which only Project Sessions have.",
           "The picture is a new render: the user's scroll position, zoom, selection and unsaved input are not in it. Compare stateVersion with artifacts.state.read before you edit what you saw.",
           "Widgets only. Read other kinds with artifacts.resolve-reference; they have no state.",
         ],

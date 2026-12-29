@@ -5,7 +5,7 @@ For implementing a reviewed design, not ordinary artifact presentation. [Artifac
 ## Inspect exact pixels
 
 Publication returns the accepted review PNG as a native image; the user's live rendering is a separate surface and does not prove agent inspection.
-Inspect the approved exact `@rN` through `artifacts.preview` or resolved `preview.png`. The brief describes intent, not the approved visual. Read projected source selectively for ambiguous layout/behavior, not private generation history.
+Inspect the approved exact `@rN` through `artifacts.preview` (Project Sessions only) or resolved `preview.png`. The brief describes intent, not the approved visual. Read projected source selectively for ambiguous layout/behavior, not private generation history.
 Compare the implementation's real screenshot with that same revision and test relevant interactions. One preview covers one bounded initial state, not every theme, viewport or interaction.
 For interactive approval, confirm both revision and selected state: initial state A is not evidence for selected option C. Ask for matching live-state pixels when necessary; saved lineage state is advisory and cannot reveal unavailable local state.
 Source, descriptions and matching revision numbers alone are not visual proof. If nested tool forwarding gives only text, call the image tool directly or use an image-capable read. Disclose missing pixels rather than claiming inspection.
