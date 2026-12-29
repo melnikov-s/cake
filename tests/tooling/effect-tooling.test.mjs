@@ -39,6 +39,6 @@ test("workspace tsc accepts yielded Effects and rejects floating Effects", (t) =
 
   writeFileSync(source, 'import { Effect } from "effect";\nEffect.log("never executed");\n');
   const invalid = check();
-  assert.equal(invalid.status, 1, invalid.output);
+  assert.equal(invalid.status, 2, invalid.output);
   assert.match(invalid.output, /floatingEffect|must.*(?:yield|assign)/i);
 });

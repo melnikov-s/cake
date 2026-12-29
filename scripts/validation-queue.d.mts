@@ -10,6 +10,12 @@ export function runValidationCommand(
   },
 ): Promise<number>;
 
+export function runInherited(
+  command: string,
+  args: string[],
+  options?: { cwd?: string; env?: NodeJS.ProcessEnv },
+): Promise<number>;
+
 export function validationQueueState(path?: string): {
   capacity: number;
   running: number;

@@ -1148,7 +1148,7 @@ test("all heavy package entrypoints are gated; defaults bound workers and preser
     [],
   );
   assert.match(manifest.scripts["build:start:slim"], /pnpm build:slim && pnpm start/);
-  assert.deepEqual(validationCommands.typecheck.steps, [["tsc", "--noEmit", "--checkers", "1"]]);
+  assert.deepEqual(validationCommands.typecheck.steps, [["node", "scripts/typecheck.ts"]]);
   assert.match(
     readFileSync("playwright.config.ts", "utf8"),
     /workers: Number\(process\.env\.CAKE_ELECTRON_WORKERS \|\| 1\),/,

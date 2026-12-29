@@ -29,6 +29,25 @@ VS Code uses the patched workspace
 compiler through `.vscode/settings.json`. `pnpm test:validation` verifies that
 yielded Effects pass and floating Effects fail through the workspace `tsc`.
 
+On a session's branch `pnpm typecheck` is incremental: it checks the changed files and
+what depends on them, and repeats the saved errors of the others. `scripts/typecheck.ts`
+decides when that is safe. The check is full:
+
+- on `main`, on a detached commit (which is what the merge queue checks), in CI, and with
+  `pnpm typecheck --full`;
+- if there are no readable results, or a file that they cover no longer exists;
+- if the compiler, the installed packages, `package.json`, `tsconfig.json`, a `.d.ts` file,
+  or a file with `declare module`, `declare global` or `export as namespace` differs. For
+  some of these TypeScript 7.1.2 misses errors when it reuses results;
+- if `node_modules` does not have the TypeScript version that `package.json` asks for.
+
+Each checkout keeps its results in `.vitest-cache/typecheck`, which goes away with the
+worktree. A full check without errors in a worktree also saves them in the shared
+`node_modules/.cache/typecheck`, where other worktrees start. An error can stay after it
+is fixed, for example when a missing package is installed; `--full` clears it. Before
+updating TypeScript, run `pnpm test:validation`, which compares reused results with
+planted errors.
+
 ### Shared local validation lane
 
 Cake's repository tooling runs at most **three tests, builds or measurements at

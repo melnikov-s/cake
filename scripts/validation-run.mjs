@@ -98,6 +98,7 @@ export const validationCommands = {
         "--test-concurrency=1",
         "tests/tooling/validation-queue.test.mjs",
         "tests/tooling/effect-tooling.test.mjs",
+        "tests/tooling/typecheck.test.mjs",
       ],
     ],
   },
@@ -178,9 +179,7 @@ export const validationCommands = {
     priority: 2,
     steps: [["node", "scripts/measure-backend-amplification.mjs"]],
   },
-  // Beside other jobs, one checker finishes sooner than the default four, which repeat
-  // each other's work on shared types and take cores from running tests.
-  typecheck: { lane: "quick", priority: 1, steps: [["tsc", "--noEmit", "--checkers", "1"]] },
+  typecheck: { lane: "quick", priority: 1, steps: [["node", "scripts/typecheck.ts"]] },
   // Takes its own locks in run.mjs, for as long as the application runs.
   "visual:capture": { priority: 2, steps: [["node", "scripts/visual-capture/run.mjs"]] },
 };
