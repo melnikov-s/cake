@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { DOCUMENT_VERSION } from "../../src/services/storage/sessionFamilyDocumentCodec";
+import {
+  DOCUMENT_VERSION,
+  JOURNAL_VERSION,
+} from "../../src/services/storage/sessionFamilyDocumentCodec";
 
 const sessionId = (index: number) => `10000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
 const words = "Checked the change, ran the focused tests and recorded what remains open. ";
@@ -10,8 +13,7 @@ const words = "Checked the change, ran the focused tests and recorded what remai
 export const largeFamilyDocument = (reports = 2_000, journal?: string) =>
   `${JSON.stringify(
     {
-      version: DOCUMENT_VERSION,
-      ...(journal ? { journal } : null),
+      ...(journal ? { version: JOURNAL_VERSION, journal } : { version: DOCUMENT_VERSION }),
       data: {
         families: [],
         spawnedSessions: [],

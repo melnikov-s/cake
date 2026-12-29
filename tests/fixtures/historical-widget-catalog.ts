@@ -29,6 +29,14 @@ export async function addHistoricalWidgetToCatalog(root: string) {
   const catalogPath = join(root, "catalog.json");
   const envelope = JSON.parse(await readFile(catalogPath, "utf8"));
   envelope.version = 3;
+  // Version 3 holds every state itself; the current version names a file for each.
+  envelope.data.states = await Promise.all(
+    envelope.data.states.map(async (state: { file?: string }) =>
+      state.file
+        ? JSON.parse(await readFile(join(root, "states", `${state.file}.json`), "utf8")).data
+        : state,
+    ),
+  );
   for (const lineage of envelope.data.lineages)
     for (const revision of lineage.revisions) delete revision.title;
   envelope.data.lineages.push({

@@ -188,10 +188,12 @@ export class Room {
 function remoteRoom(directory: string) {
   const room = new Room(join(directory, "messages.json"));
   const inbox = join(directory, "colleagues.jsonl");
-  let read = 0;
+  const lines = () =>
+    existsSync(inbox) ? readFileSync(inbox, "utf8").split("\n").slice(0, -1) : [];
+  // After a restart, the room already has what colleagues did before.
+  let read = lines().length;
   setInterval(() => {
-    const lines = existsSync(inbox) ? readFileSync(inbox, "utf8").split("\n").slice(0, -1) : [];
-    for (const line of lines.slice(read)) {
+    for (const line of lines().slice(read)) {
       read += 1;
       const { from, text, finish, webUrl } = JSON.parse(line);
       if (webUrl) room.publish(webUrl);
