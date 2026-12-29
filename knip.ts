@@ -49,6 +49,7 @@ export default {
     "tests/fixtures/validation-queue-client.mjs",
     "tests/fixtures/validation-queue-job.mjs",
     "tests/tooling/effect-tooling.test.mjs",
+    "tests/tooling/typecheck.test.mjs",
   ],
   // Configs reached through the queue must be loaded before graph analysis so
   // these plugins discover browser HTML, test includes, setup and global setup.

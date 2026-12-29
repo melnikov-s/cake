@@ -421,7 +421,8 @@ const fixture = Effect.fn("TriggersTest.fixture")(function* (saved: Disk = disk(
   };
 });
 
-describe("a plan limit", () => {
+// Hours of the test clock run the workers' every second, which takes long on a busy computer.
+describe("a plan limit", { timeout: 60_000 }, () => {
   it.effect("goes on with the named model once when a plan runs out", () =>
     Effect.gen(function* () {
       const f = yield* fixture();

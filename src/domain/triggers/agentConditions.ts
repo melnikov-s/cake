@@ -61,7 +61,7 @@ export const commandDirectory = Effect.fn("Triggers.commandDirectory")(function*
 }, Effect.scoped);
 
 /** The agent asked for a condition that cannot be watched. The message tells it what to do. */
-export class TriggerConditionError extends Schema.TaggedError<TriggerConditionError>()(
+class TriggerConditionError extends Schema.TaggedError<TriggerConditionError>()(
   "TriggerConditionError",
   { reason: Schema.Literals(["unknown-plan", "no-command-access"]), message: Schema.String },
 ) {}

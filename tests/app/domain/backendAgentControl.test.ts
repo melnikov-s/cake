@@ -6292,7 +6292,15 @@ it.effect("a waiting message shows whether the user or the agent of its chat sch
       ["Older, from a session", true],
     ] as const) {
       yield* TestClock.adjust("10 seconds");
-      const delivered = yield* Queue.take(f.prompts);
+      // If the worker was still finishing the last delivery, its next look starts only now.
+      const delivered = yield* Queue.take(f.prompts).pipe(
+        Effect.raceFirst(
+          Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10))).pipe(
+            Effect.andThen(TestClock.adjust("1 second")),
+            Effect.forever,
+          ),
+        ),
+      );
       expect(delivered.sessionId).toBe(chat);
       // Pi holds its own queue. Cake holds that of a permanent chat and of other integrations.
       for (const parts of [

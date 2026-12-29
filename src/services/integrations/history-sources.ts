@@ -26,7 +26,7 @@ import { integrationMessages } from "./projection";
 import { IntegrationRegistry } from "./IntegrationRegistry";
 
 /** Why an integration's saved history gave no answer. */
-export class IntegrationHistoryError extends Schema.TaggedError<IntegrationHistoryError>()(
+class IntegrationHistoryError extends Schema.TaggedError<IntegrationHistoryError>()(
   "IntegrationHistoryError",
   {
     integrationId: Schema.String,

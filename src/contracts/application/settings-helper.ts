@@ -16,7 +16,7 @@ export const HELPER_TURN_LIMIT = 40;
 
 const say = Schema.optionalKey(text(1_000));
 
-export const settingsHelperTools = {
+const settingsHelperTools = {
   change_setting: Schema.Struct({ key: words(200), value: Schema.Json, say }),
   read_setting: Schema.Struct({ key: words(200) }),
   show_setting: Schema.Struct({ key: words(200), say }),

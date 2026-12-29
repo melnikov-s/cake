@@ -97,6 +97,12 @@ if (typeof SVGElement !== "undefined" && !("getBBox" in SVGElement.prototype)) {
     value: () => ({ x: 0, y: 0, width: 0, height: 0 }),
   });
 }
+if (typeof SVGElement !== "undefined" && !("getScreenCTM" in SVGElement.prototype)) {
+  Object.defineProperty(SVGElement.prototype, "getScreenCTM", {
+    configurable: true,
+    value: () => null,
+  });
+}
 
 // DOM-only tests default to reduced motion; real animation and media changes
 // are verified in Electron (focused primitive tests can override this boundary).

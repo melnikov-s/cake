@@ -33,7 +33,7 @@ const BATCH_SAMPLES = 12_800;
 /** The engine takes at most ten seconds at once. */
 const MAXIMUM_BATCH_SAMPLES = 8 * 16_000;
 const CLOSE_TIMEOUT_MS = 2_000;
-export const MAXIMUM_RECORDING_MS = 10 * 60_000;
+const MAXIMUM_RECORDING_MS = 10 * 60_000;
 
 /**
  * Records speech for one screenshot and tells when each word was spoken, on the same clock as the

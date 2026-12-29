@@ -72,8 +72,12 @@ function openPage(lookup = vi.fn<Client["cakeChats"]["lookup"]>(async () => summ
 
 it("loads the selected chat once the connection opens, without an error before or after", async () => {
   const page = openPage();
+  // A work log reads the home directory, to shorten its paths.
+  const { chatStore } = page.root.cakeChatCollectionStore.activeSession!.conversationSessionStore;
+  expect(chatStore.workLogPresentation.homeDirectory).toBeUndefined();
   await settle();
   expect(page.lookup).not.toHaveBeenCalled();
+  expect(page.getHomeDirectory).not.toHaveBeenCalled();
   expect(screen.queryByText("Operation failed")).toBeNull();
 
   act(() => page.connection.connectionChanged(true));

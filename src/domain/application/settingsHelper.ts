@@ -66,7 +66,7 @@ const turnText = ({ role, text, changes = [] }: SettingsHelperTurn) =>
     ...changes.map((change) => `  [${line(change)}]`),
   ].join("\n");
 
-export const helperPrompt = ({ settings, conversation, message }: SettingsHelperAsk) =>
+const helperPrompt = ({ settings, conversation, message }: SettingsHelperAsk) =>
   [
     `Settings now, as key | name | value | type | what it does:\n${settingsText(settings)}`,
     ...(conversation.length

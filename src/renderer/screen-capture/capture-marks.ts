@@ -107,7 +107,7 @@ const side = (a: CapturePoint, b: CapturePoint, c: CapturePoint) =>
 const cross = (a: CapturePoint, b: CapturePoint, c: CapturePoint, d: CapturePoint) =>
   side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
 
-export function captureBox(points: readonly CapturePoint[]): CaptureRect {
+function captureBox(points: readonly CapturePoint[]): CaptureRect {
   let left = Infinity;
   let top = Infinity;
   let right = -Infinity;
