@@ -953,6 +953,8 @@ export const ManagedWorktreesLive: Layer.Layer<
         ),
       batchChanges: (...input) =>
         mapError("ManagedWorktrees.batchChanges", mergeBatches.batchChanges(...input)),
+      checkOutBatch: (...input) =>
+        mapError("ManagedWorktrees.checkOutBatch", mergeBatches.checkOutBatch(...input)),
       checkBatch: (...input) =>
         mapError("ManagedWorktrees.checkBatch", mergeBatches.checkBatch(...input)),
       resumeCheck: (...input) =>

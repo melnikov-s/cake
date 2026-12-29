@@ -40,6 +40,8 @@ const commandText = (command: string) => {
     : { name: `the command “${text}”`, was: "was" };
 };
 
+/** One step that ran beside others, in a run of its own. */
+const isBeside = (run: MergeCheckRun) => run.round !== undefined && run.next === undefined;
 /** The command that a check ended in. Without steps it is the whole check. */
 const endedIn = (run: MergeCheckRun) => {
   const step = checkSteps(run).find(({ status }) => status === "failed" || status === "stopped");
@@ -75,23 +77,58 @@ const failureText = (failure: Failure) => {
   const where = run ? `${endedIn(run).name} failed` : "the check failed";
   const when = run?.retry
     ? `. Cake ran only the failed tests again, and they failed again${time ? ` after ${time}` : ""}.`
-    : `${time ? `, ${time} after the check started` : ""}.`;
+    : `${time ? (isBeside(run) ? ` after ${time}` : `, ${time} after the check started`) : ""}.`;
   return `${where}${when}\n${errorText(failure)}`;
 };
-const checkIdOf = ({ run }: Failure) => (run ? { checkId: run.id } : null);
+/** The first one says most about the work. More than one if steps ran at the same time. */
+type Failures = readonly [Failure, ...Failure[]];
+
+/** What else went wrong at the same time, in one paragraph each. */
+const besideText = (failure: Failure, { timeLimit }: Pick<Limits, "timeLimit">) => {
+  if (failure.reason === "exit") return sentence(failureText(failure));
+  const name = failure.run ? endedIn(failure.run).name : "another step";
+  return `${sentence(name)} gave no result: ${
+    {
+      crash: "a program in it crashed",
+      timeout: `it was not finished after ${durationText(timeLimit)}, which is its time limit`,
+      sleep: "it failed while the Mac slept",
+      start: "Cake could not start it",
+    }[failure.reason]
+  }.`;
+};
+/** The output of each and the checks that it belongs to. */
+const evidenceOf = (failures: Failures) => {
+  const [checkId, ...otherCheckIds] = failures.flatMap(({ run }) => run?.id ?? []);
+  return {
+    output: failures.map(({ message }) => message).join("\n\n"),
+    ...(checkId === undefined ? null : { checkId }),
+    ...(otherCheckIds.length ? { otherCheckIds } : null),
+  };
+};
+interface Limits {
+  readonly runs: number;
+  readonly timeLimit: number;
+}
 const paragraphs = (...parts: ReadonlyArray<string | false | undefined>) =>
   parts.filter(Boolean).join("\n\n");
 
 /** A check that is no verdict on the work, or that failed for all of it together. */
-export function checkProblem(
-  failure: Failure,
-  { runs, timeLimit }: { readonly runs: number; readonly timeLimit: number },
-): MergeQueueProblem {
+export function checkProblem(failures: Failures, limits: Limits): MergeQueueProblem {
+  const [failure, ...others] = failures;
+  const problem = firstProblem(failure, limits);
+  return {
+    ...problem,
+    detail: paragraphs(problem.detail, ...others.map((other) => besideText(other, limits))),
+    ...evidenceOf(failures),
+  };
+}
+
+function firstProblem(failure: Failure, { runs, timeLimit }: Limits): MergeQueueProblem {
   const { reason, run, slept, message, failedTests } = failure;
   const time = run && ranFor(run);
   const ended = run && endedIn(run);
   const during = ended && `${sentence(ended.name)} ${ended.was} running at that point.`;
-  const common = { cause: "batch" as const, output: message, ...checkIdOf(failure) };
+  const common = { cause: "batch" as const };
   /** Cake's own words for how the command ended, with its exit code. */
   const how = message.split("\n", 1)[0]?.replace(/^The worktree check command/, "It");
   switch (reason) {
@@ -111,8 +148,6 @@ export function checkProblem(
         ),
         fix: "Keep the Mac awake, with the lid open, until the check is over.",
         needsUser: true,
-        output: message,
-        ...checkIdOf(failure),
       };
     case "timeout": {
       const step =
@@ -127,7 +162,7 @@ export function checkProblem(
             ended &&
               `${sentence(ended.name)} ${ended.was} still running${step ? `, for ${step} by then` : ""}.`,
             run?.estimate &&
-              `The whole check usually takes about ${durationText(run.estimate.duration)}.`,
+              `${isBeside(run) ? "That step" : "The whole check"} usually takes about ${durationText(run.estimate.duration)}.`,
           ]
             .filter(Boolean)
             .join(" "),
@@ -166,24 +201,23 @@ export function checkProblem(
 }
 
 /**
- * The agent that had to decide about the batch cannot, or gave up. `lost` says why, `failure` is
+ * The agent that had to decide about the batch cannot, or gave up. `lost` says why, `failures` are
  * what it had to repair.
  */
 export function agentProblem(
   lost: MergeQueueProblem,
-  failure: Failure,
-  limits: Parameters<typeof checkProblem>[1],
+  failures: Failures,
+  limits: Limits,
 ): MergeQueueProblem {
   return {
     ...lost,
     detail: paragraphs(
       lost.detail,
-      failure.reason === "exit"
-        ? sentence(failureText(failure))
-        : `The last check gave no result. ${checkProblem(failure, limits).detail}`,
+      ...(failures[0].reason === "exit"
+        ? failures.map((failure) => besideText(failure, limits))
+        : [`The last check gave no result. ${checkProblem(failures, limits).detail}`]),
     ),
-    output: failure.message,
-    ...checkIdOf(failure),
+    ...evidenceOf(failures),
   };
 }
 
@@ -224,29 +258,35 @@ export const unfinishedProblem = (message: string): MergeQueueProblem => ({
 });
 
 /**
- * `run` is the check that the stop ended, if one was running. `repairing` is what had failed before,
+ * `runs` are what the stop ended, if a check was running. `repairing` is what had failed before,
  * if the agent of the batch had not repaired it yet.
  */
 export function stoppedProblem(
   by: "user" | "agent",
-  run: MergeCheckRun | undefined,
-  repairing?: Failure,
+  runs: ReadonlyArray<MergeCheckRun>,
+  repairing: ReadonlyArray<Failure> = [],
 ): MergeQueueProblem {
-  const ended = run && endedIn(run);
-  const time = run && ranFor(run);
+  const [first, ...others] = repairing;
+  const failed = repairing.filter(({ reason }) => reason === "exit").map(failureText);
   return {
     summary: "Stopped",
     detail: paragraphs(
       `${by === "user" ? "The user" : "An agent"} stopped this batch.${
-        repairing
+        first
           ? " Its check had failed before, and an agent had taken over the batch."
           : " Nothing failed."
       }`,
-      ended &&
-        `${sentence(ended.name)} ${ended.was} running${time ? `, ${time} after the check started` : ""}.`,
-      repairing?.reason === "exit" && `Before that, ${failureText(repairing)}`,
+      runs
+        .map((run) => {
+          const ended = endedIn(run);
+          const time = ranFor(run);
+          const since = isBeside(run) ? `for ${time}` : `${time} after the check started`;
+          return `${sentence(ended.name)} ${ended.was} running${time ? `, ${since}` : ""}.`;
+        })
+        .join(" "),
+      ...failed.map((text, index) => (index ? sentence(text) : `Before that, ${text}`)),
     ),
-    ...(repairing && { output: repairing.message, ...checkIdOf(repairing) }),
+    ...(first && evidenceOf([first, ...others])),
   };
 }
 

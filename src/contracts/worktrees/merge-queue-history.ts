@@ -247,8 +247,9 @@ export function stepsOfCheck(
       // What sets up the shell runs before it again.
       return [{ command: steps?.at(-1)?.command ?? command, status, startedAt, endedAt, run }];
     }),
-    ...(last.next ?? []).map(
-      (command): CheckStep => ({ command, status: waits ? "waiting" : "not-run" }),
-    ),
+    ...(last.next ?? []).map((command): CheckStep => ({
+      command,
+      status: waits ? "waiting" : "not-run",
+    })),
   ];
 }

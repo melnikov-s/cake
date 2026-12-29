@@ -103,6 +103,8 @@ export interface MergeCheckCommand {
    * what the note names. A command that ignores it runs everything, which is slower but as good.
    */
   readonly retry?: boolean | undefined;
+  /** The checkout is on the commit already, and other steps may run in it. */
+  readonly checkedOut?: boolean | undefined;
 }
 
 /** What a running check reports about itself. */
@@ -177,6 +179,12 @@ interface MergeBatchesService {
     from: string,
     to: string,
   ) => Effect.Effect<string, ManagedWorktreeError>;
+  /** Puts the checkout on a commit, before several checks of these steps start in it. */
+  readonly checkOutBatch: (
+    batchPath: string,
+    commit: string,
+    parts: ReadonlyArray<CheckPart>,
+  ) => Effect.Effect<void, ManagedWorktreeError>;
   /** The check goes on if this is interrupted. Only `stopCheck` ends it. */
   readonly checkBatch: (
     batchPath: string,

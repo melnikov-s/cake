@@ -124,6 +124,7 @@ function services(options: {
     repairBatch: () => Effect.fail(failure("repairBatch")),
     recordCombinedCommit: () => Effect.fail(failure("recordCombinedCommit")),
     batchChanges: () => Effect.fail(failure("batchChanges")),
+    checkOutBatch: () => Effect.fail(failure("checkOutBatch")),
     checkBatch: () => Effect.fail(failure("checkBatch")),
     resumeCheck: () => Effect.fail(failure("resumeCheck")),
     stopCheck: () => Effect.void,

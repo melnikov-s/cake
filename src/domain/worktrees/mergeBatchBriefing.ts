@@ -1,7 +1,7 @@
 import type { FailedTests, MergeBatchRecord } from "../../contracts/worktrees/merge-queue-history";
 import type { PromptContext } from "../../services/worktrees/WorktreeLandingAgent";
 import type { CheckedCommit } from "../../services/worktrees/WorktreeLandingCoordinator";
-import { stepsOf, type FailedCheck } from "./mergeBatchChecks";
+import { stepsOf, type FailedCheck, type FailedChecks } from "./mergeBatchChecks";
 
 /** What the agent of a batch gets to read. */
 
@@ -36,7 +36,15 @@ const testsOf = ({ names, partial }: FailedTests) =>
     ...(partial || names.length > TEST_LIMIT ? ["- and more, see the log"] : []),
   ].join("\n");
 
-export const failureOf = (failure: FailedCheck, script: string, commit: string) => {
+export const failureOf = (failures: FailedChecks, script: string, commit: string) =>
+  [
+    ...(failures.length > 1
+      ? [`${failures.length} steps of the merge check failed. They ran at the same time.`]
+      : []),
+    ...failures.map((failure) => oneFailureOf(failure, script, commit)),
+  ].join("\n\n");
+
+const oneFailureOf = (failure: FailedCheck, script: string, commit: string) => {
   const step = failure.step === undefined ? undefined : stepsOf(script)[failure.step];
   const { first, failedTests } = failure;
   return [

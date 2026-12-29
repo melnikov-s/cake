@@ -14,7 +14,7 @@ import type {
   ManagedWorktreesService,
   PublishResult,
 } from "./ManagedWorktrees";
-import { checkStepsOf } from "./check-steps";
+import { checkStepsOf, type CheckPart } from "./check-steps";
 import { checkFailureIn } from "./check-failure";
 import { commandFailureMessage, crashSummary, readLogTail } from "./log-tail";
 import { MergeCheckProcesses, type MergeCheckProcess } from "./MergeCheckProcesses";
@@ -156,6 +156,19 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     yield* gitMutation(cwd, "reset", "--hard", "--quiet");
     yield* gitMutation(cwd, "clean", "-ffdq", ...kept);
     yield* gitMutation(cwd, "checkout", "--quiet", "--detach", commit);
+  });
+  /** Steps after the first one can need files that it made on this commit, so those stay. */
+  const checkOutFor = Effect.fn("MergeBatches.checkOutFor")(function* (
+    cwd: string,
+    commit: string,
+    parts: MergeCheckCommand["parts"],
+  ) {
+    const goesOn =
+      parts?.every(({ step }) => step > 0) &&
+      !(yield* repository.rebaseInProgress(cwd)) &&
+      (yield* commitOf(cwd, "HEAD")) === commit;
+    if (goesOn) yield* gitMutation(cwd, "reset", "--hard", "--quiet");
+    else yield* checkOut(cwd, commit);
   });
 
   const replay = Effect.fn("MergeBatches.replay")(function* (
@@ -363,7 +376,7 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     observer: MergeCheckObserver,
   ): Effect.fn.Return<MergeCheckResult, unknown> {
     const record = yield* find(batchPath);
-    yield* checkOut(cwdOf(record), commit);
+    if (!command.checkedOut) yield* checkOutFor(cwdOf(record), commit, command.parts);
     const chosen = chosenSteps(command);
     const id = crypto.randomUUID();
     const directory = path.join(yield* gitDirectory(cwdOf(record)), `cake-check-${id}`);
@@ -731,6 +744,8 @@ export const makeMergeBatches = Effect.fn("ManagedWorktrees.makeMergeBatches")(f
     repairBatch,
     recordCombinedCommit,
     batchChanges,
+    checkOutBatch: (batchPath: string, commit: string, parts: ReadonlyArray<CheckPart>) =>
+      find(batchPath).pipe(Effect.flatMap((record) => checkOutFor(cwdOf(record), commit, parts))),
     checkBatch: check,
     resumeCheck: follow,
     stopCheck: processes.stop,

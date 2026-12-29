@@ -3,6 +3,7 @@ import { Clock, Effect, FileSystem, Option, Schedule, Stream, SubscriptionRef } 
 import {
   MERGE_BATCH_CHECK_LIMIT,
   agentsOf,
+  groupRuns,
   type MergeBatchRecord,
   type MergeCheckOutput,
   type MergeCheckRun,
@@ -243,12 +244,12 @@ export const mergedIn = (batchId: string) =>
       ),
     ),
   );
-/** The check that ended because somebody stopped the batch. */
-export const stoppedCheckIn = (batchId: string) =>
+/** What ended because somebody stopped the batch. Several runs if steps ran at the same time. */
+export const stoppedChecksIn = (batchId: string) =>
   batchOf(batchId).pipe(
     Effect.map((batch) => {
-      const last = batch?.checks.at(-1);
-      return last?.result === "stopped" ? last : undefined;
+      const { checks = [] } = batch ?? {};
+      return (groupRuns(checks).at(-1) ?? []).filter(({ result }) => result === "stopped");
     }),
   );
 

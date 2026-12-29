@@ -804,12 +804,14 @@ export const assignRepair = Effect.fn("MergeQueue.assignRepair")(function* (
     return yield* refuse(
       `Nothing changed: ${sessionId} is not a session that was started for work in this project.`,
     );
-  const { cause, checkId, summary } = stopped.problem;
+  const { cause, checkId, otherCheckIds = [], summary } = stopped.problem;
   const storage = yield* MergeQueueStorage;
   const batch = (yield* SubscriptionRef.get(storage.state)).batches.find(
     (item) => item.repository === repository,
   );
-  const run = batch?.checks.find((item) => item.id === checkId);
+  const runs = [checkId, ...otherCheckIds].flatMap(
+    (id) => batch?.checks.find((item) => item.id === id) ?? [],
+  );
   const targetRepair = cause === "target" || (decider.by === "manager" && repairTarget);
   const worker: MergeQueueWorker = {
     sessionId,
@@ -817,7 +819,7 @@ export const assignRepair = Effect.fn("MergeQueue.assignRepair")(function* (
     role: targetRepair ? "repair-target" : "repair-batch",
     task: repairTask(
       targetRepair ? (batch?.targetBranch ?? "the target branch") : "the merge check",
-      { command: failedCommand(run), failedTests: run?.failedTests },
+      runs.map((run) => ({ command: failedCommand(run), failedTests: run.failedTests })),
       cause === "target" ? "its check fails" : summary.toLowerCase(),
     ),
     since: yield* Clock.currentTimeMillis,

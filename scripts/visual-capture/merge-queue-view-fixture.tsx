@@ -203,7 +203,7 @@ const repairing: MergeQueueWork["workers"][number] = {
 /** A failed check, and what the backend knows about it. */
 const failedCheck = (
   check: Partial<MergeCheckRun>,
-  more: Partial<Parameters<typeof checkProblem>[0]> = {},
+  more: Partial<Parameters<typeof checkProblem>[0][0]> = {},
 ) => {
   const failed = run({ result: "exit", ...check });
   return {
@@ -228,7 +228,7 @@ const failure = {
       fix: "What the agent describes has to be solved, or the session that causes it left out.",
       cause: "batch",
     },
-    failedCheck(failedBatch.checks[1]!),
+    [failedCheck(failedBatch.checks[1]!)],
     limits,
   ),
   merged: [],
@@ -247,7 +247,7 @@ const napped = failedCheck(
   { reason: "sleep" },
 );
 const slept = {
-  ...checkProblem(napped, limits),
+  ...checkProblem([napped], limits),
   merged: [],
 };
 

@@ -133,11 +133,13 @@ const commandOf = (pid: number) => {
   }
 };
 const queueFile = (at: (name: string) => string) => at("state/merge-queue.json");
-/** The check that the next Cake finds in the saved batch. */
-const savedCheck = (at: (name: string) => string): RunningMergeBatch["check"] =>
+type SavedCheck = RunningMergeBatch["checks"][number];
+/** The checks that the next Cake finds in the saved batch. */
+const savedChecks = (at: (name: string) => string): ReadonlyArray<SavedCheck> =>
   existsSync(queueFile(at))
-    ? JSON.parse(readFileSync(queueFile(at), "utf8")).data.running?.[0]?.check
-    : undefined;
+    ? (JSON.parse(readFileSync(queueFile(at), "utf8")).data.running?.[0]?.checks ?? [])
+    : [];
+const savedCheck = (at: (name: string) => string) => savedChecks(at)[0];
 
 /** A repository, its projects, and a Cake that can "restart" on the same files. */
 function setup(settings: Partial<ProjectSettings> = {}, subprojects: string[] = []) {
@@ -147,10 +149,10 @@ function setup(settings: Partial<ProjectSettings> = {}, subprojects: string[] = 
   // A check outlives the Cake that started it, so it would also outlive the test.
   onTestFinished(async () => {
     rmSync(at("hold"), { force: true });
-    const check = savedCheck(at);
-    if (check && commandOf(check.process.pid).includes(temp))
-      signalGroup(check.process.pid, "SIGKILL");
-    if (check) await vi.waitFor(() => expect(isAlive(-check.process.pid)).toBe(false));
+    for (const { process: check } of savedChecks(at)) {
+      if (commandOf(check.pid).includes(temp)) signalGroup(check.pid, "SIGKILL");
+      await vi.waitFor(() => expect(isAlive(-check.pid)).toBe(false));
+    }
     rmSync(temp, { recursive: true, force: true });
   });
   mkdirSync(root);
@@ -3876,7 +3878,7 @@ async function closeDuringCheck(
   expect(isAlive(check.process.pid)).toBe(true);
   return check;
 }
-const ended = ({ process: { pid } }: NonNullable<RunningMergeBatch["check"]>) =>
+const ended = ({ process: { pid } }: SavedCheck) =>
   vi.waitFor(() => expect(isAlive(-pid)).toBe(false), { timeout: 15_000 });
 /** Merge queue checkouts, and what a check leaves for the next Cake. */
 const leftBehind = (project: ReturnType<typeof setup>) => ({
@@ -3990,7 +3992,7 @@ it.each([
       onTestFinished(() => void other.kill("SIGKILL"));
       const file = queueFile(project.at);
       const saved = JSON.parse(readFileSync(file, "utf8"));
-      const { process: check } = saved.data.running[0].check;
+      const { process: check } = saved.data.running[0].checks[0];
       Object.assign(check, { pid: other.pid, startedAt: check.startedAt - 60_000 });
       writeFileSync(file, JSON.stringify(saved));
       return other.pid;
@@ -4042,7 +4044,7 @@ it.each(["passed", "failed"])(
 );
 
 /** The processes of Cake's own script in the group of a check, with the leader last. */
-const supervisorsOf = ({ process: { pid } }: NonNullable<RunningMergeBatch["check"]>) =>
+const supervisorsOf = ({ process: { pid } }: SavedCheck) =>
   execFileSync("ps", ["-A", "-ww", "-o", "pgid=,pid=,command="], { encoding: "utf8" })
     .split("\n")
     .flatMap((line) => {
@@ -6119,4 +6121,458 @@ it("puts work back under the queue when Project Chat takes the choice back", asy
     }),
   );
   expectUntouched(project);
+}, 60_000);
+
+const besideNames = ["lint", "types", "tests"] as const;
+type StepName = "install" | (typeof besideNames)[number];
+/**
+ * A check that installs and then, with `# parallel`, runs three steps at the same time. Each notes
+ * the commits that it runs on, prints a line of its own, and waits while `hold-<name>` exists.
+ * `lint` fails on BROKEN. `tests` fails on FAILING, or as often as `failTests` says, and can repeat
+ * only what failed.
+ */
+function setupBeside(join: "# parallel" | "&&" = "# parallel") {
+  const project = setup();
+  const { at } = project;
+  const step = (name: StepName, script = "") => {
+    writeFileSync(
+      at(`${name}.sh`),
+      `echo "$(git rev-parse HEAD)\${CAKE_MERGE_CHECK_RETRY:+ again}" >> '${at(name)}'
+echo "output of ${name}"
+while [ -e '${at(`hold-${name}`)}' ]; do sleep 0.05; done
+${script}
+echo "end of ${name}"
+`,
+    );
+    return `sh '${at(`${name}.sh`)}'`;
+  };
+  const fail = `{ echo " FAIL  a.test.ts > adds"; echo a.test.ts > "$CAKE_MERGE_CHECK_FAILURE"; exit 1; }`;
+  const steps = {
+    // What it makes is neither committed nor ignored, and the other steps need it.
+    install: step("install", "echo made > installed.txt"),
+    lint: step(
+      "lint",
+      `[ -e installed.txt ] || exit 9
+if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi`,
+    ),
+    types: step("types", "[ -e installed.txt ] || exit 9"),
+    tests: step(
+      "tests",
+      `[ -e installed.txt ] || exit 9
+if [ -s '${at("flaky")}' ]; then sed -i.bak 1d '${at("flaky")}'; ${fail}; fi
+if [ -n "$CAKE_MERGE_CHECK_RETRY" ]; then grep -q a.test.ts "$CAKE_MERGE_CHECK_FAILURE" || exit 3; fi
+if git grep -l FAILING; then ${fail}; fi`,
+    ),
+  };
+  const commands = Object.values(steps);
+  project.configure({
+    mergeCheckCommand:
+      join === "&&" ? commands.join(" && ") : [commands[0], join, ...commands.slice(1)].join("\n"),
+  });
+  const ran = (name: StepName) =>
+    existsSync(at(name)) ? readFileSync(at(name), "utf8").trim().split("\n") : [];
+  return {
+    ...project,
+    steps,
+    ran,
+    hold: (...names: StepName[]) => names.forEach((name) => writeFileSync(at(`hold-${name}`), "")),
+    release: (...names: StepName[]) => names.forEach((name) => rmSync(at(`hold-${name}`))),
+    failTests: (times: number) => writeFileSync(at("flaky"), "fail\n".repeat(times)),
+    started: () => besideNames.filter((name) => ran(name).length > 0),
+  };
+}
+type BesideProject = ReturnType<typeof setupBeside>;
+/** The results of the last batch's runs, by the step that each of them ran. */
+const resultsOf = (project: BesideProject, batch: MergeBatchRecord | undefined) =>
+  batch?.checks.map(({ command, retry, result }) => [
+    Object.entries(project.steps).find(([, step]) => command.includes(step))?.[0],
+    ...(retry ? ["again"] : []),
+    result ?? "running",
+  ]);
+
+it("starts the steps after the mark together, once the ones before it passed", async () => {
+  const project = setupBeside();
+  project.hold("install", "lint", "types", "tests");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.until(() => project.ran("install").length === 1);
+      for (let round = 0; round < 10; round += 1) {
+        yield* cake.pass;
+        yield* Effect.sleep("50 millis");
+      }
+      expect(project.started()).toEqual([]);
+      expect((yield* cake.batches)[0]?.checks).toMatchObject([
+        { next: [project.steps.lint, project.steps.types, project.steps.tests] },
+      ]);
+
+      project.release("install");
+      yield* cake.until(() => project.started().length === 3);
+      yield* cake.until(() => savedChecks(project.at).length === 3);
+      const running = (yield* cake.batches)[0]?.checks ?? [];
+      expect(resultsOf(project, (yield* cake.batches)[0])).toEqual([
+        ["install", "passed"],
+        ["lint", "running"],
+        ["types", "running"],
+        ["tests", "running"],
+      ]);
+      expect(new Set(running.map(({ round }) => round)).size).toBe(1);
+      expect(new Set(running.map(({ commit }) => commit)).size).toBe(1);
+      for (const [index, name] of besideNames.entries()) {
+        const log = readFileSync(running[index + 1]?.logPath ?? "", "utf8");
+        expect(log.match(/output of \w+/g)).toEqual([`output of ${name}`]);
+      }
+
+      // Each ends by itself, and keeps its own time.
+      project.release("lint");
+      yield* cake.until(() =>
+        cake.batches.pipe(Effect.map(([batch]) => batch?.checks[1]?.result === "passed")),
+      );
+      expect(resultsOf(project, (yield* cake.batches)[0])?.slice(2)).toEqual([
+        ["types", "running"],
+        ["tests", "running"],
+      ]);
+      expect(project.subjects()).toEqual(["Base"]);
+      project.release("tests", "types");
+      yield* cake.until(settled);
+      yield* cleanedUp(project);
+    }),
+  );
+  const main = mainOf(project);
+  for (const name of ["install", ...besideNames] as const)
+    expect(project.ran(name)).toEqual([main]);
+  expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+}, 60_000);
+
+it("keeps the order of a plain chain, and ends it at the first failure", async () => {
+  const project = setupBeside("&&");
+  project.hold("lint");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "BROKEN\n" });
+      yield* cake.until(() => project.ran("lint").length === 1);
+      for (let round = 0; round < 10; round += 1) {
+        yield* cake.pass;
+        yield* Effect.sleep("50 millis");
+      }
+      expect(project.started()).toEqual(["lint"]);
+      expect(savedChecks(project.at)).toHaveLength(1);
+      project.release("lint");
+      yield* cake.until((queue) => queue?.stopped !== undefined);
+      const [batch] = yield* cake.batches;
+      expect(batch?.checks).toHaveLength(1);
+      expect(batch?.checks[0]).not.toHaveProperty("round");
+    }),
+  );
+  expect(project.started()).toEqual(["lint"]);
+  expect(project.agent.asked[0]).toContain(`not run: ${project.steps.tests}`);
+}, 60_000);
+
+it("lets every step finish when two fail at once, and gives the agent both failures", async () => {
+  const project = setupBeside();
+  project.hold("tests");
+  let combined = "";
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "BROKEN FAILING\n" });
+      const repairing = gate();
+      project.agent.act = () =>
+        Effect.gen(function* () {
+          yield* Effect.promise(repairing.wait);
+          combined = (yield* lastCheck(cake)).commit;
+          git(project.agent.worktree, "reset", "-q", "--hard", combined);
+          writeFileSync(join(project.agent.worktree, "alpha.txt"), "fixed\n");
+          git(project.agent.worktree, "commit", "-qam", "Fix both");
+          yield* cake.as("agent").goOn({
+            sessions: [yield* cake.reviewed("alpha")],
+            repair: {
+              target: mainOf(project),
+              commit: git(project.agent.worktree, "rev-parse", "HEAD"),
+              reason: "Use a word that passes",
+            },
+            recheck: {
+              commit: combined,
+              steps: [
+                { step: project.steps.install, run: "all" },
+                { step: project.steps.lint, run: "all" },
+                { step: project.steps.types, run: "keep", reason: "Only a text file changed" },
+                {
+                  step: project.steps.tests,
+                  run: "part",
+                  command: "! git grep -l FAILING",
+                  reason: "Nothing else reads it",
+                },
+              ],
+            },
+          });
+          return "complete" as const;
+        });
+      yield* cake.until(() =>
+        cake.batches.pipe(Effect.map(([batch]) => batch?.checks[1]?.result === "exit")),
+      );
+      // The failed lint neither ends the tests nor starts the repair before they are done.
+      for (let round = 0; round < 10; round += 1) {
+        yield* cake.pass;
+        yield* Effect.sleep("50 millis");
+      }
+      expect(project.agent.asked).toEqual([]);
+      expect(savedChecks(project.at)).toHaveLength(1);
+      project.release("tests");
+      yield* cake.until((queue) => queue?.activity === "repairing");
+      yield* repairing.reached;
+      yield* cake.pass;
+      expect((yield* cake.work)?.workers).toMatchObject([
+        { task: expect.stringMatching(/^Repairing the merge check: sh .* fails, 1 failing test$/) },
+      ]);
+      repairing.open();
+      yield* cake.until(settled);
+      expect(resultsOf(project, (yield* cake.batches)[0])).toEqual([
+        ["install", "passed"],
+        ["lint", "exit"],
+        ["types", "passed"],
+        ["tests", "exit"],
+        ["tests", "again", "exit"],
+        ["install", "passed"],
+        ["lint", "passed"],
+        [undefined, "passed"],
+      ]);
+      const checks = (yield* cake.batches)[0]?.checks ?? [];
+      expect(checks[1]?.logPath).not.toBe(checks[3]?.logPath);
+      expect(readFileSync(checks[1]?.logPath ?? "", "utf8")).not.toContain("a.test.ts");
+      expect(readFileSync(checks[3]?.logPath ?? "", "utf8")).not.toContain("this is BROKEN");
+      expect(checks[1]).not.toHaveProperty("failedTests");
+      expect(checks[5]?.decisions).toMatchObject([{ step: project.steps.types, from: combined }]);
+      expect(checks[7]?.decisions).toMatchObject([
+        { step: project.steps.tests, command: "! git grep -l FAILING" },
+      ]);
+    }),
+  );
+  const [asked = "", ...others] = project.agent.asked;
+  expect(others).toEqual([]);
+  for (const part of [
+    "2 steps of the merge check failed",
+    `Failed step:\n\n    ${project.steps.lint}`,
+    `Failed step:\n\n    ${project.steps.tests}`,
+    "this is BROKEN",
+    "a.test.ts > adds",
+    "they failed again",
+    `failed: ${project.steps.lint}`,
+    `passed: ${project.steps.types}`,
+    `failed: ${project.steps.tests}`,
+  ])
+    expect(asked).toContain(part);
+  expect(project.ran("types")).toEqual([combined]);
+  expect(project.ran("lint")).toEqual([combined, mainOf(project)]);
+  expect(project.ran("tests")).toEqual([combined, `${combined} again`]);
+  expect(project.subjects()[0]).toBe("Merge queue repair: Use a word that passes");
+}, 60_000);
+
+it("names every failed step in the problem when nobody repairs them", async () => {
+  const project = setupBeside();
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "BROKEN FAILING\n" });
+      const queue = yield* cake.until((item) => item?.stopped !== undefined);
+      const checks = (yield* cake.batches)[0]?.checks ?? [];
+      expect(queue?.problem).toMatchObject({
+        checkId: checks[1]?.id,
+        otherCheckIds: [checks[4]?.id],
+      });
+      expect(queue?.problem?.detail).toContain("2 steps of the check failed.");
+    }),
+  );
+  expect(project.subjects()).toEqual(["Base"]);
+}, 60_000);
+
+it("repeats only the failed tests, after everything beside them ended", async () => {
+  const project = setupBeside();
+  project.failTests(1);
+  project.hold("types");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.until(() =>
+        cake.batches.pipe(Effect.map(([batch]) => batch?.checks[3]?.result === "exit")),
+      );
+      yield* cake.pass;
+      yield* Effect.sleep("300 millis");
+      expect(project.ran("tests")).toHaveLength(1);
+      project.release("types");
+      yield* cake.until(settled);
+      const [batch] = yield* cake.batches;
+      expect(batch).toMatchObject({ unreliable: ["a.test.ts > adds"] });
+      expect(resultsOf(project, batch)?.slice(3)).toEqual([
+        ["tests", "exit"],
+        ["tests", "again", "passed"],
+      ]);
+    }),
+  );
+  const main = mainOf(project);
+  expect(project.ran("tests")).toEqual([main, `${main} again`]);
+  expect(project.ran("types")).toEqual([main]);
+  expect(project.agent.asked).toEqual([]);
+}, 60_000);
+
+it("keeps what the first steps of a plain chain made for the second run of failed tests", async () => {
+  const project = setupBeside("&&");
+  project.failTests(1);
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.until(settled);
+    }),
+  );
+  const main = mainOf(project);
+  expect(project.ran("install")).toEqual([main]);
+  expect(project.ran("tests")).toEqual([main, `${main} again`]);
+  expect(project.agent.asked).toEqual([]);
+}, 60_000);
+
+it("stops every step when the user stops the batch while several run", async () => {
+  const project = setupBeside();
+  project.hold(...besideNames);
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.until(
+        () => project.started().length === 3 && savedChecks(project.at).length === 3,
+      );
+      const checks = savedChecks(project.at);
+      yield* cake.user.stop.pipe(Effect.timeout("2 seconds"));
+      yield* cake.until(isStopped);
+      for (const check of checks) expect(isAlive(-check.process.pid)).toBe(false);
+      expect(resultsOf(project, (yield* cake.batches)[0])).toEqual([
+        ["install", "passed"],
+        ["lint", "stopped"],
+        ["types", "stopped"],
+        ["tests", "stopped"],
+      ]);
+      yield* cleanedUp(project);
+      project.release(...besideNames);
+      yield* cake.startNow;
+      yield* cake.until(settled);
+    }),
+  );
+  expect(project.ran("tests")).toHaveLength(2);
+  expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
+}, 60_000);
+
+it("goes on with all steps that ran when Cake closed, and counts what ended meanwhile", async () => {
+  const project = setupBeside();
+  project.hold(...besideNames);
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.until(
+        () => project.started().length === 3 && savedChecks(project.at).length === 3,
+      );
+    }),
+  );
+  const [lint, types, tests] = savedChecks(project.at);
+  if (!lint || !types || !tests) throw new Error("Not every check was saved");
+  for (const check of [lint, types, tests]) expect(isAlive(check.process.pid)).toBe(true);
+  project.release("lint");
+  await ended(lint);
+  signalGroup(types.process.pid, "SIGKILL");
+  await ended(types);
+  project.release("types");
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.until((queue) => queue?.activity === "checking");
+      expect(isAlive(tests.process.pid)).toBe(true);
+      project.release("tests");
+      yield* cake.until(settled);
+      expect(resultsOf(project, (yield* cake.batches)[0])).toEqual([
+        ["install", "passed"],
+        ["lint", "passed"],
+        ["types", "stopped"],
+        ["tests", "passed"],
+        ["types", "passed"],
+      ]);
+      yield* cleanedUp(project);
+    }),
+  );
+  const main = mainOf(project);
+  expect(project.ran("install")).toEqual([main]);
+  expect(project.ran("lint")).toEqual([main]);
+  expect(project.ran("types")).toEqual([main, main]);
+  expect(project.ran("tests")).toEqual([main]);
+}, 60_000);
+
+it("goes on with the check that a version with one step at a time saved", async () => {
+  const project = setup();
+  const check = await closeDuringCheck(project);
+  const file = queueFile(project.at);
+  const saved = JSON.parse(readFileSync(file, "utf8"));
+  const [batch] = saved.data.running;
+  const [first] = batch.checks;
+  delete batch.checks;
+  batch.check = first;
+  for (const item of batch.checked) {
+    delete item.open;
+    delete item.verdict;
+  }
+  writeFileSync(file, JSON.stringify(saved));
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.until((queue) => queue?.activity === "checking");
+      expect(isAlive(check.process.pid)).toBe(true);
+      rmSync(project.at("hold"));
+      yield* cake.until(settled);
+      yield* cleanedUp(project);
+    }),
+  );
+  expect(existsSync(`${file}.unreadable`)).toBe(false);
+  expect(project.checks()).toEqual([check.commit]);
+}, 60_000);
+
+it.each([
+  { beside: "passes", lint: "alpha\n", stopped: "Check ran out of time" },
+  { beside: "fails", lint: "BROKEN\n", stopped: "The agent did not decide" },
+])(
+  "ends only the step that runs out of time, while the one beside it $beside",
+  async ({ lint, stopped }) => {
+    const project = setupBeside();
+    project.configure({ mergeCheckTimeoutSeconds: 2 });
+    project.hold("tests");
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        yield* cake.join("alpha", { "alpha.txt": lint });
+        const queue = yield* cake.until((item) => item?.stopped !== undefined);
+        expect(queue?.problem?.summary).toBe(stopped);
+        expect(resultsOf(project, (yield* cake.batches)[0])).toEqual([
+          ["install", "passed"],
+          ["lint", lint === "BROKEN\n" ? "exit" : "passed"],
+          ["types", "passed"],
+          ["tests", "timeout"],
+        ]);
+      }),
+    );
+    // Only a failure is something to repair, and then the agent hears of both.
+    expect(project.agent.asked).toHaveLength(lint === "BROKEN\n" ? 1 : 0);
+    if (project.agent.asked[0]) expect(project.agent.asked[0]).toContain("(timeout)");
+    expect(project.prompts).toEqual([]);
+  },
+  60_000,
+);
+
+it("repeats only the step that failed while the Mac slept", async () => {
+  const project = checkWithNaps([1]);
+  const other = project.at("other");
+  project.configure({
+    mergeCheckCommand: `# parallel\nsh '${project.at("check.sh")}'\necho ran >> '${other}'`,
+  });
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.until(settled);
+      expect((yield* cake.batches)[0]?.checks.map(({ result }) => result)).toEqual([
+        "sleep",
+        "passed",
+        "passed",
+      ]);
+    }),
+  );
+  expect(readFileSync(other, "utf8")).toBe("ran\n");
+  expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
 }, 60_000);

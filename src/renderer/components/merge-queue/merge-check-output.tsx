@@ -68,9 +68,7 @@ export const MergeCheckOutputText = observer(function MergeCheckOutputText({
     );
   return (
     <>
-      {output.truncated && (
-        <p className="text-xs text-muted-foreground">Only the end is shown.</p>
-      )}
+      {output.truncated && <p className="text-xs text-muted-foreground">Only the end is shown.</p>}
       <pre
         ref={scroller}
         tabIndex={0}

@@ -52,7 +52,8 @@ interface Sequence {
 
 /** Whether a shell can run this line alone, and waits for all of it. */
 function isWholeCommand(line: string) {
-  if (compoundWords.has(line.split(/[\s(;]/, 1)[0] ?? "") && !/^\{\s.*[;\s]\}$/.test(line)) return false;
+  if (compoundWords.has(line.split(/[\s(;]/, 1)[0] ?? "") && !/^\{\s.*[;\s]\}$/.test(line))
+    return false;
   // The quotes of `$'…'` follow other rules.
   if (/^[\w-]+\s*\(\s*\)|\$'/.test(line)) return false;
   let depth = 0;
@@ -118,8 +119,7 @@ export function checkStepsOf(script: string): CheckSteps | undefined {
       const last = Math.max(...parts.map(({ step }) => step));
       const chosen = texts.flatMap((text, step) => {
         const part = parts.find((item) => item.step === step);
-        const setsUp =
-          step < Math.min(last, together ?? last) && changesShell.test(unquoted(text));
+        const setsUp = step < Math.min(last, together ?? last) && changesShell.test(unquoted(text));
         if (!part && !setsUp) return [];
         const command = part?.command;
         return [

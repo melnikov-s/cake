@@ -40,6 +40,12 @@ const FailedMergeCheck = Schema.Struct({
 });
 export interface FailedMergeCheck extends Schema.Schema.Type<typeof FailedMergeCheck> {}
 
+/** Versions that ran one step at a time had one or none. What is lost here is only checked again. */
+const Failures = Schema.Array(FailedMergeCheck).pipe(
+  Schema.catchDecoding(() => Effect.succeedSome([])),
+  Schema.withDecodingDefaultKey(Effect.succeed([])),
+);
+
 /** What finished runs showed about one commit, for one project's command. */
 const KnownMergeCheck = Schema.Struct({
   projectPath: Schema.String,
@@ -51,10 +57,10 @@ const KnownMergeCheck = Schema.Struct({
   results: Schema.Array(Schema.Literals(["passed", "failed", "not-run", "decided"])),
   /** What failed in a step on this commit, by name. */
   failures: Schema.Array(Schema.Tuple([Schema.Int, Schema.Array(Schema.String)])),
-  /** The last run failed, and nothing has followed from that yet. */
-  open: Schema.optionalKey(FailedMergeCheck),
+  /** Runs that failed last in their steps, while nothing has followed from that yet. */
+  open: Failures,
   /** The last word on this commit, unless somebody decides to check it again. */
-  verdict: Schema.optionalKey(FailedMergeCheck),
+  verdict: Failures,
 });
 export interface KnownMergeCheck extends Schema.Schema.Type<typeof KnownMergeCheck> {}
 
@@ -101,10 +107,15 @@ const RunningMergeBatch = Schema.Struct({
   /** The commit of the manager's repair, and the combined commit that it is on. */
   repaired: Schema.optionalKey(Schema.Struct({ onto: Schema.String, commit: Schema.String })),
   checked: Schema.Array(KnownMergeCheck),
-  /** Saved before the check starts and removed together with saving its result. */
+  /** Each is saved before it starts and removed together with saving its result. */
+  checks: Schema.Array(RunningMergeCheck).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  /** The same in files of versions that ran one step at a time. */
   check: Schema.optionalKey(RunningMergeCheck),
 });
-export interface RunningMergeBatch extends Schema.Schema.Type<typeof RunningMergeBatch> {}
+export interface RunningMergeBatch extends Omit<
+  Schema.Schema.Type<typeof RunningMergeBatch>,
+  "check"
+> {}
 
 const MergeQueueDocument = Schema.Struct({
   /** Newest first. */
@@ -140,6 +151,7 @@ export class MergeQueueStorage extends Context.Service<
   }
 >()("cake/services/storage/MergeQueueStorage") {}
 
+type StoredRunningBatch = Schema.Schema.Type<typeof RunningMergeBatch>;
 const StoredDocument = Schema.fromJsonString(
   Schema.Struct({ version: Schema.Literal(1), data: MergeQueueDocument }),
 );
@@ -205,7 +217,9 @@ export const makeMergeQueueStorageLive = (stateDirectory: string) =>
         ),
       );
       const now = yield* Clock.currentTimeMillis;
-      const running = stored?.running ?? [];
+      const running = (stored?.running ?? []).map(({ check, ...batch }: StoredRunningBatch) =>
+        check ? { ...batch, checks: [check] } : batch,
+      );
       const state = yield* SubscriptionRef.make<MergeQueueDocument>({
         batches:
           stored?.batches.map((batch) =>

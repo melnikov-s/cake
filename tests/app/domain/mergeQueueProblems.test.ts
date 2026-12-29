@@ -34,7 +34,10 @@ const run = (
   })),
   ...more,
 });
-const failure = (check: MergeCheckRun, more: Partial<Parameters<typeof checkProblem>[0]> = {}) => ({
+const failure = (
+  check: MergeCheckRun,
+  more: Partial<Parameters<typeof checkProblem>[0][0]> = {},
+) => ({
   passed: false as const,
   reason: check.result as "exit",
   message: "The worktree check command failed.\nLast output:\nraw",
@@ -47,7 +50,7 @@ const limits = { runs: 3, timeLimit: minutes(60) };
 describe("why a check stopped the queue", () => {
   it("says how long the Mac slept, and does not repeat what failed meanwhile", () => {
     const problem = checkProblem(
-      failure(run("sleep", [0, 1, 1.5, 3], 65), { reason: "sleep", slept: minutes(60) }),
+      [failure(run("sleep", [0, 1, 1.5, 3], 65), { reason: "sleep", slept: minutes(60) })],
       limits,
     );
     expect(problem.detail.split("\n\n")).toEqual([
@@ -62,7 +65,7 @@ describe("why a check stopped the queue", () => {
     const check = run("timeout", [0, 1, 1.5, 26], 60, {
       estimate: { duration: minutes(12), runs: 4 },
     });
-    const { detail } = checkProblem(failure(check, { reason: "timeout" }), limits);
+    const { detail } = checkProblem([failure(check, { reason: "timeout" })], limits);
     expect(detail.split("\n\n")).toEqual([
       "The check was not finished after 60 minutes, which is its time limit, so Cake stopped it. Cake does not know why it took so long.",
       "The tests (pnpm test) were still running, for 34 minutes by then. The whole check usually takes about 12 minutes.",
@@ -71,10 +74,12 @@ describe("why a check stopped the queue", () => {
 
   it("says that the check could not start", () => {
     const problem = checkProblem(
-      failure(run("start", [], 0), {
-        reason: "start",
-        message: "The worktree check command could not run to completion: no such directory",
-      }),
+      [
+        failure(run("start", [], 0), {
+          reason: "start",
+          message: "The worktree check command could not run to completion: no such directory",
+        }),
+      ],
       limits,
     );
     expect(problem.summary).toBe("Check could not start");
@@ -90,7 +95,7 @@ describe("why a check stopped the queue", () => {
     [[0, 1, 2, 3], "The tests (pnpm test)"],
   ])("names the step that failed", (started, step) => {
     const { detail } = checkProblem(
-      failure(run("exit", started, 4), { error: "src/a.ts(3,5): error TS2322: Wrong." }),
+      [failure(run("exit", started, 4), { error: "src/a.ts(3,5): error TS2322: Wrong." })],
       limits,
     );
     expect(detail).toContain(
@@ -102,7 +107,7 @@ describe("why a check stopped the queue", () => {
     const { steps: _, ...check } = run("exit", [], 4, {
       command: "pnpm lint && pnpm test || true",
     });
-    expect(checkProblem(failure(check), limits).detail).toContain(
+    expect(checkProblem([failure(check)], limits).detail).toContain(
       "The command “pnpm lint && pnpm test || true” failed",
     );
   });
@@ -118,7 +123,7 @@ describe("why a check stopped the queue", () => {
       detail: "It gave up.",
       fix: "Repair it.",
     };
-    const problem = agentProblem(lost, failedTest, limits);
+    const problem = agentProblem(lost, [failedTest], limits);
     expect(problem.detail.split("\n\n")).toEqual([
       "It gave up.",
       "The tests (pnpm test) failed, 5 minutes after the check started.\nsidebar.test.ts > counts rows\nAssertionError: expected 2 to be 3\n1 more test failed.",
@@ -132,31 +137,86 @@ describe("why a check stopped the queue", () => {
 
   it("says that the failed tests failed again alone", () => {
     const again = failure({ ...run("exit", [0], 1), retry: true }, { error: "Error: no" });
-    expect(agentProblem({ summary: "", detail: "Gone." }, again, limits).detail).toContain(
+    expect(agentProblem({ summary: "", detail: "Gone." }, [again], limits).detail).toContain(
       "failed. Cake ran only the failed tests again, and they failed again after 60 seconds.\nError: no",
     );
   });
 
   it("does not call a crash a failed test when the agent is lost", () => {
     const crash = failure(run("crash", [0, 1, 2, 3], 5), { reason: "crash" });
-    expect(agentProblem({ summary: "", detail: "Gone." }, crash, limits).detail).toContain(
+    expect(agentProblem({ summary: "", detail: "Gone." }, [crash], limits).detail).toContain(
       "The last check gave no result. A program in the check crashed",
     );
   });
 
   it("does not say that nothing failed when somebody stops a repair", () => {
-    expect(stoppedProblem("user", undefined, failedTest).detail).toBe(
+    expect(stoppedProblem("user", [], [failedTest]).detail).toBe(
       "The user stopped this batch. Its check had failed before, and an agent had taken over the batch.\n\nBefore that, the tests (pnpm test) failed, 5 minutes after the check started.\nsidebar.test.ts > counts rows\nAssertionError: expected 2 to be 3\n1 more test failed.",
     );
   });
 
   it("says who stopped it on purpose, and what was running", () => {
-    expect(stoppedProblem("agent", run("stopped", [0, 1, 2, 3], 5)).detail).toBe(
+    expect(stoppedProblem("agent", [run("stopped", [0, 1, 2, 3], 5)]).detail).toBe(
       "An agent stopped this batch. Nothing failed.\n\nThe tests (pnpm test) were running, 5 minutes after the check started.",
     );
-    expect(stoppedProblem("user", undefined).detail).toBe(
-      "The user stopped this batch. Nothing failed.",
-    );
+    expect(stoppedProblem("user", []).detail).toBe("The user stopped this batch. Nothing failed.");
+  });
+
+  describe("with steps that ran at the same time", () => {
+    const step = (
+      command: string,
+      result: NonNullable<MergeCheckRun["result"]>,
+      ended: number,
+      more: Partial<Parameters<typeof checkProblem>[0][0]> = {},
+    ) =>
+      failure(
+        {
+          ...run(result, [], ended),
+          id: command,
+          command,
+          steps: [{ command, startedAt: 0 }],
+          round: "round",
+        },
+        { reason: result as "exit", message: `Output of ${command}`, ...more },
+      );
+    const lint = step("pnpm lint", "exit", 2, { error: "src/a.ts: Unused variable" });
+    const tests = step("pnpm test", "exit", 20, { failedTests: { names: ["a.test.ts > adds"] } });
+    const types = step("pnpm typecheck", "timeout", 60);
+
+    it("explains each step that failed, and points to the output of all", () => {
+      const problem = checkProblem([lint, tests, types], limits);
+      expect(problem.detail.split("\n\n").slice(1)).toEqual([
+        "The lint check (pnpm lint) failed after 2 minutes.\nsrc/a.ts: Unused variable",
+        "The tests (pnpm test) failed after 20 minutes.\na.test.ts > adds",
+        "The type check (pnpm typecheck) gave no result: it was not finished after 60 minutes, which is its time limit.",
+      ]);
+      expect(problem).toMatchObject({
+        checkId: "pnpm lint",
+        otherCheckIds: ["pnpm test", "pnpm typecheck"],
+        output: "Output of pnpm lint\n\nOutput of pnpm test\n\nOutput of pnpm typecheck",
+      });
+    });
+
+    it("names all of them when the agent of the batch gives up", () => {
+      const { detail, otherCheckIds } = agentProblem(
+        { summary: "", detail: "Gone." },
+        [lint, tests],
+        limits,
+      );
+      expect(detail).toBe(
+        "Gone.\n\nThe lint check (pnpm lint) failed after 2 minutes.\nsrc/a.ts: Unused variable\n\nThe tests (pnpm test) failed after 20 minutes.\na.test.ts > adds",
+      );
+      expect(otherCheckIds).toEqual(["pnpm test"]);
+    });
+
+    it("names every step that a stop ended", () => {
+      const running = ["pnpm typecheck", "pnpm test"].map(
+        (command) => step(command, "stopped", 5).run,
+      );
+      expect(stoppedProblem("user", running).detail).toBe(
+        "The user stopped this batch. Nothing failed.\n\nThe type check (pnpm typecheck) was running, for 5 minutes. The tests (pnpm test) were running, for 5 minutes.",
+      );
+    });
   });
 });
 

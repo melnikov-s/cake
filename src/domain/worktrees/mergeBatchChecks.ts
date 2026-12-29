@@ -1,6 +1,9 @@
-import { Cause, Effect, Schedule, Struct } from "effect";
+import { Cause, Effect, Schedule } from "effect";
 import type { MergeRecheck } from "../../contracts/worktrees/merge-manager";
-import type { MergeStepDecision } from "../../contracts/worktrees/merge-queue-history";
+import type {
+  MergeCheckRun,
+  MergeStepDecision,
+} from "../../contracts/worktrees/merge-queue-history";
 import {
   MergeQueueStorage,
   type FailedMergeCheck,
@@ -34,6 +37,8 @@ export interface CheckSubject {
   readonly members: RunningMergeCheck["members"];
 }
 export type FailedCheck = FailedMergeCheck;
+/** More than one if steps failed beside each other. Those that say something about the commit first. */
+export type FailedChecks = readonly [FailedCheck, ...FailedCheck[]];
 /**
  * Whether a repair of the first failure did not help. Another step is another failure, and so are
  * other tests in the same step. If the output does not name all of them, nobody can tell, and the
@@ -48,6 +53,13 @@ export const isSameFailure = (before: FailedCheck, now: FailedCheck) => {
     later.names.some((name) => earlier.names.includes(name))
   );
 };
+/** The same for everything that failed: one of them that comes back is enough. */
+export const isAnotherFailure = (before: FailedChecks, now: FailedChecks) =>
+  !now.some(
+    (failure) =>
+      failure.reason === "exit" &&
+      before.some((known) => known.reason === "exit" && isSameFailure(known, failure)),
+  );
 /** What the agent of the batch decided for this commit, by the project that leaves it out. */
 export interface CheckPlan extends MergeRecheck {
   readonly projectPath: string;
@@ -57,14 +69,27 @@ interface Known extends Pick<KnownMergeCheck, "projectPath" | "script" | "commit
   readonly results: Array<KnownMergeCheck["results"][number]>;
   /** What failed in a step on this commit, by name. */
   readonly failures: Map<number, ReadonlyArray<string>>;
-  /** The last run failed, and nothing has followed from that yet. */
-  open?: FailedCheck;
+  /** Runs that failed last in their steps, while nothing has followed from that yet. */
+  open: ReadonlyArray<FailedCheck>;
   /** The plan whose decisions `results` has. */
   plan?: CheckPlan;
   /** The last word on this commit, unless somebody decides to check it again. */
-  verdict?: FailedCheck;
+  verdict: ReadonlyArray<FailedCheck>;
 }
 type CheckRun = Omit<RunningMergeCheck, "process">;
+/** What the history has to know about a run besides what runs. */
+type RunFacts = Pick<MergeCheckRun, "round" | "next" | "decisions">;
+type Verdict =
+  | { readonly passed: true }
+  | { readonly passed: false; readonly failures: FailedChecks };
+
+const failed = (failures: ReadonlyArray<FailedCheck>): Verdict | undefined => {
+  const [first, ...rest] = failures.toSorted(
+    (a, b) =>
+      Number(a.reason !== "exit") - Number(b.reason !== "exit") || (a.step ?? 0) - (b.step ?? 0),
+  );
+  return first && { passed: false, failures: [first, ...rest] };
+};
 
 export const stepsOf = (script: string) => checkStepsOf(script)?.commands ?? [script];
 
@@ -78,7 +103,7 @@ export const stepsOf = (script: string) => checkStepsOf(script)?.commands ?? [sc
  */
 export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
   batchId: string,
-  saved: Pick<RunningMergeBatch, "checked" | "check">,
+  saved: Pick<RunningMergeBatch, "checked" | "checks">,
   {
     onStart,
     whenUncertain,
@@ -94,21 +119,21 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
       { ...item, results: [...item.results], failures: new Map(item.failures) },
     ]),
   );
-  /** The only check that may run. It has a process from just before it starts. */
-  let current: (CheckRun & Partial<RunningMergeCheck>) | undefined = saved.check;
+  /** All checks that may run, by run. Each has a process from just before it starts. */
+  const current = new Map<string, CheckRun & Partial<RunningMergeCheck>>(
+    saved.checks.map((check) => [check.runId, check]),
+  );
 
   const save = Effect.suspend(() => {
-    const check = current?.process ? { ...current, process: current.process } : undefined;
+    const checks = [...current.values()].flatMap(({ process, ...check }) =>
+      process ? [{ ...check, process }] : [],
+    );
     const checked = [...known.values()].map(({ plan: _, failures, ...item }) => ({
       ...item,
       results: [...item.results],
       failures: [...failures],
     }));
-    return history.saveRunning(batchId, (batch) => ({
-      ...Struct.omit(batch, ["check"]),
-      checked,
-      ...(check ? { check } : null),
-    }));
+    return history.saveRunning(batchId, (batch) => ({ ...batch, checked, checks }));
   }).pipe(Effect.provideService(MergeQueueStorage, storage));
   /** What is not saved is only done again after a restart. */
   const keep = save.pipe(Effect.ignore({ log: "Warn" }));
@@ -127,6 +152,8 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
       target,
       results: stepsOf(script).map(() => "not-run" as const),
       failures: new Map(),
+      open: [],
+      verdict: [],
     };
     known.set(key, entry);
     return entry;
@@ -154,31 +181,42 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
         result.failedTests?.names ?? [stepsOf(check.script)[failedStep] ?? check.script],
       );
     }
-    if (result.passed) delete entry.open;
-    else if (result.reason !== "sleep") {
-      const before = check.retryNote === undefined ? undefined : entry.open;
-      // A crash of the second run does not take back what the first one showed.
-      entry.open = {
-        ...(before && result.reason !== "exit" ? before : result),
-        ...(before?.failedTests
-          ? { first: { failedTests: before.failedTests, logPath: before.logPath } }
-          : null),
-      };
-    }
+    if (!result.passed && result.reason === "sleep") return;
+    // A run without a known step had nothing beside it, so every later run follows from it.
+    const isSame = ({ step }: FailedCheck) =>
+      step === undefined || check.parts.some((part) => part.step === step);
+    const before = check.retryNote === undefined ? undefined : entry.open.find(isSame);
+    entry.open = entry.open.filter((failure) => !isSame(failure));
+    if (!result.passed)
+      entry.open = [
+        ...entry.open,
+        {
+          // A crash of the second run does not take back what the first one showed.
+          ...(before && result.reason !== "exit" ? before : result),
+          ...(before?.failedTests
+            ? { first: { failedTests: before.failedTests, logPath: before.logPath } }
+            : null),
+        },
+      ];
   });
 
-  /** Ends the check that runs, with everything it started. */
+  /** Ends every check that runs, with everything it started. */
   const stop = Effect.fn("MergeBatchChecks.stop")(function* () {
-    if (!current) return;
-    const { runId, process } = current;
-    if (process) yield* worktrees.stopCheck(process, whenUncertain);
-    current = undefined;
-    yield* (yield* history.followCheck(batchId, runId)).finish("stopped");
+    yield* Effect.forEach(
+      [...current.values()],
+      ({ runId, process }) =>
+        Effect.gen(function* () {
+          if (process) yield* worktrees.stopCheck(process, whenUncertain);
+          current.delete(runId);
+          yield* (yield* history.followCheck(batchId, runId)).finish("stopped");
+        }),
+      { concurrency: "unbounded", discard: true },
+    );
     yield* keep;
   });
   /**
-   * Undefined, without a check that still runs, once `wanted` is false. If Cake closes, the check
-   * goes on.
+   * Undefined, without a check that still runs, once `wanted` is false. If Cake closes, the checks
+   * go on.
    */
   const whileWanted = <A, E, R, E2, R2>(
     run: Effect.Effect<A, E, R>,
@@ -200,14 +238,15 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
   const follow = Effect.fn("MergeBatchChecks.follow")(function* (
     check: CheckRun,
     process?: RunningMergeCheck["process"],
+    checkedOut = false,
   ) {
-    current = { ...check, ...(process ? { process } : null) };
+    current.set(check.runId, { ...check, ...(process ? { process } : null) });
     const { projectPath, commit, script, parts, timeoutSeconds, retryNote } = check;
     const watched = yield* history.followCheck(batchId, check.runId);
     const observer: MergeCheckObserver = {
       ...watched.observer,
       save: (process) => {
-        current = { ...check, process };
+        current.set(check.runId, { ...check, process });
         return save;
       },
       whenUncertain,
@@ -218,12 +257,18 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
       parts,
       failureNote: retryNote ?? "",
       retry: retryNote !== undefined,
+      checkedOut,
     };
     const result: MergeCheckResult | undefined = process
       ? yield* worktrees.resumeCheck(process, command, observer)
       : yield* worktrees.checkBatch(check.worktreePath, commit, command, observer);
+    // A run of one step is about that one, also if what sets up its shell failed.
     const step =
-      !result || result.passed ? undefined : checkStepsOf(script) ? result.failedStep : 0;
+      !result || result.passed
+        ? undefined
+        : parts.length === 1
+          ? parts[0]?.step
+          : result.failedStep;
     yield* Effect.logInfo("Merge queue check", {
       batchId,
       projectPath,
@@ -234,7 +279,13 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
       result: !result ? "unknown" : result.passed ? "passed" : result.reason,
       ...(!result || result.passed ? null : { failedStep: step }),
     });
-    if (!result) return undefined;
+    if (!result) {
+      // Nothing of it runs any more, and nobody knows how it ended.
+      current.delete(check.runId);
+      yield* watched.finish("stopped");
+      yield* keep;
+      return undefined;
+    }
     const run = yield* watched.finish(
       result.passed ? "passed" : result.reason,
       result.passed ? undefined : Struct.pick(result, ["failedTests", "error", "slept"]),
@@ -242,72 +293,88 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
     );
     const outcome = result.passed ? { passed: true as const } : { ...result, run, step };
     yield* learn(check, outcome);
-    current = undefined;
+    current.delete(check.runId);
     yield* keep;
     return outcome;
   });
 
-  /** Waits for the check that ran when Cake ended, before anything else uses its checkout. */
+  /** Waits for the checks that ran when Cake ended, before anything else uses their checkout. */
   const settle = Effect.fn("MergeBatchChecks.settle")(function* <E, R>(
     wanted: Effect.Effect<boolean, E, R>,
   ) {
-    if (!saved.check) return;
-    const { process, ...check } = saved.check;
+    if (!saved.checks.length) return;
     yield* onStart;
-    yield* whileWanted(follow(check, process), wanted);
-  });
-
-  /**
-   * Runs steps of the command. A failure while the computer slept says nothing about the commit, so
-   * the run repeats. Once `wanted` is false, it ends without a result.
-   */
-  const run = Effect.fn("MergeBatchChecks.run")(function* <E, R>(
-    { projectPath, checkout, check, commit, target, sessionIds, members }: CheckSubject,
-    parts: ReadonlyArray<CheckPart>,
-    decisions: ReadonlyArray<MergeStepDecision>,
-    wanted: Effect.Effect<boolean, E, R>,
-    retryNote?: string,
-  ) {
-    const runOnce = Effect.gen(function* () {
-      yield* onStart;
-      const runId = yield* history.beginCheck(batchId, {
-        projectPath,
-        command:
-          checkStepsOf(check.script)?.only(parts).script ?? parts[0]?.command ?? check.script,
-        of: "batch",
-        commit,
-        sessionIds,
-        ...(retryNote === undefined ? null : { retry: true as const }),
-        ...(decisions.length ? { decisions } : null),
-      });
-      return yield* follow({
-        runId,
-        projectPath,
-        worktreePath: checkout,
-        commit,
-        target,
-        script: check.script,
-        timeoutSeconds: check.timeoutSeconds,
-        parts,
-        members: members.map(({ operationId, check }) => ({ operationId, check })),
-        ...(retryNote === undefined ? null : { retryNote }),
-      });
-    });
-    return yield* whileWanted(
-      runOnce.pipe(
-        Effect.repeat({
-          times: RUNS_WITH_SLEEP - 1,
-          while: (result) => result !== undefined && !result.passed && result.reason === "sleep",
-        }),
-      ),
+    yield* whileWanted(
+      Effect.forEach(saved.checks, ({ process, ...check }) => follow(check, process), {
+        concurrency: "unbounded",
+      }),
       wanted,
     );
   });
 
   /**
-   * Checks a commit, but only what does not count for it yet. If tests fail and the command says
-   * which, only these run again, once: they often fail because the computer is busy. The steps after
-   * them follow if they pass. Undefined if the check was not wanted any more.
+   * Runs steps of the command, one after the other. A failure while the computer slept says nothing
+   * about the commit, so the run repeats.
+   */
+  const run = Effect.fn("MergeBatchChecks.run")(function* (
+    { projectPath, checkout, check, commit, target, sessionIds, members }: CheckSubject,
+    parts: ReadonlyArray<CheckPart>,
+    {
+      checkedOut,
+      retryNote,
+      ...facts
+    }: RunFacts & {
+      readonly checkedOut?: boolean;
+      readonly retryNote?: string | undefined;
+    },
+  ) {
+    const steps = checkStepsOf(check.script);
+    const [first] = parts;
+    const alone =
+      first && steps?.together !== undefined && first.step >= steps.together
+        ? (first.command ?? steps.commands[first.step])
+        : undefined;
+    const runOnce = Effect.gen(function* () {
+      yield* onStart;
+      const runId = yield* history.beginCheck(batchId, {
+        projectPath,
+        command: alone ?? steps?.only(parts).script ?? first?.command ?? check.script,
+        of: "batch",
+        commit,
+        sessionIds,
+        ...facts,
+        ...(retryNote === undefined ? null : { retry: true as const }),
+      });
+      return yield* follow(
+        {
+          runId,
+          projectPath,
+          worktreePath: checkout,
+          commit,
+          target,
+          script: check.script,
+          timeoutSeconds: check.timeoutSeconds,
+          parts,
+          members: members.map(({ operationId, check }) => ({ operationId, check })),
+          ...(retryNote === undefined ? null : { retryNote }),
+        },
+        undefined,
+        checkedOut,
+      );
+    });
+    return yield* runOnce.pipe(
+      Effect.repeat({
+        times: RUNS_WITH_SLEEP - 1,
+        while: (result) => result !== undefined && !result.passed && result.reason === "sleep",
+      }),
+    );
+  });
+
+  /**
+   * Checks a commit, but only what does not count for it yet. Steps that the command lets run at the
+   * same time all finish, whatever the others show. If tests fail and the command says which, only
+   * these run again, once and with nothing beside them: they often fail because the computer is
+   * busy. Undefined if the check was not wanted any more.
    */
   const checkNew = Effect.fn("MergeBatchChecks.checkNew")(function* <E, R>(
     subject: CheckSubject,
@@ -317,10 +384,13 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
     const { projectPath, check, commit, target } = subject;
     const commands = stepsOf(check.script);
     const entry = entryOf({ projectPath, script: check.script, commit, target });
-    if (entry.verdict && (!plan || entry.plan === plan)) return entry.verdict;
+    if (!plan || entry.plan === plan) {
+      const verdict = failed(entry.verdict);
+      if (verdict) return verdict;
+    }
     if (plan && entry.plan !== plan) {
       entry.plan = plan;
-      delete entry.open;
+      entry.open = [];
       entry.results.forEach((result, step) => {
         if (result === "decided") entry.results[step] = "not-run";
       });
@@ -362,37 +432,98 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
     }
     for (const step of kept) entry.results[step] = "decided";
     if (!parts.length) return { passed: true as const };
+    const together = checkStepsOf(check.script)?.together ?? commands.length;
+    const before = parts.filter(({ step }) => step < together);
+    const beside = parts.filter(({ step }) => step >= together);
+    const round = beside.length ? { round: crypto.randomUUID() } : null;
+    /** Reasons for what does not run go with the first run. */
+    let untold = kept;
+    const factsOf = (some: ReadonlyArray<CheckPart>): RunFacts => {
+      const about = [...untold, ...some.map(({ step }) => step)].flatMap(
+        (step) => decisions.get(step) ?? [],
+      );
+      untold = [];
+      return { ...round, ...(about.length ? { decisions: about } : null) };
+    };
+    const left = (some: ReadonlyArray<CheckPart>) => some.filter(({ step }) => !counts(step));
+    const slept: FailedCheck[] = [];
+    const runNoting = (...input: Parameters<typeof run>) =>
+      run(...input).pipe(
+        Effect.tap((result) =>
+          Effect.sync(() => {
+            if (result && !result.passed && result.reason === "sleep") slept.push(result);
+          }),
+        ),
+      );
     const retried = new Set<number>();
-    let rest: ReadonlyArray<CheckPart> = parts;
-    let noted = [...decisions.values()];
-    while (true) {
-      const { open } = entry;
-      let result: { readonly passed: true } | FailedCheck | undefined;
-      if (!open) result = yield* run(subject, rest, noted, wanted);
-      else if (
-        open.reason === "exit" &&
-        open.step !== undefined &&
-        open.failedTests &&
-        open.failureNote?.trim() &&
-        !open.first &&
-        !retried.has(open.step) &&
-        !decisions.has(open.step)
-      ) {
-        retried.add(open.step);
-        result = yield* run(subject, [{ step: open.step }], [], wanted, open.failureNote);
-      } else {
-        delete entry.open;
-        return open;
+    /** Runs the failed tests of one step again. False if there are none that can. */
+    const retry = Effect.fnUntraced(function* () {
+      const failure = entry.open.find(
+        ({ reason, step, failedTests, failureNote, first }) =>
+          reason === "exit" &&
+          step !== undefined &&
+          failedTests &&
+          failureNote?.trim() &&
+          !first &&
+          !retried.has(step) &&
+          !decisions.has(step),
+      );
+      if (failure?.step === undefined) return false;
+      const { step, failureNote } = failure;
+      retried.add(step);
+      yield* runNoting(subject, [{ step }], { ...round, retryNote: failureNote });
+      return true;
+    });
+    const inOrder = Effect.fnUntraced(function* () {
+      const next = beside.map(({ step, command }) => command ?? commands[step] ?? check.script);
+      while (left(before).length) {
+        if (slept.length) return failed(slept);
+        if (entry.open.length) {
+          if (!(yield* retry())) return failed(entry.open);
+        } else
+          yield* runNoting(subject, left(before), {
+            ...factsOf(left(before)),
+            ...(next.length ? { next } : null),
+          });
       }
-      if (!result) return undefined;
-      if (!result.passed) {
-        if (result.reason === "sleep") return result;
-        continue;
-      }
-      rest = rest.filter((part) => !counts(part.step));
-      if (!rest.length) return result;
-      noted = rest.flatMap((part) => decisions.get(part.step) ?? []);
-    }
+      return undefined;
+    });
+    const atOnce = Effect.fnUntraced(function* (checkedOut: boolean) {
+      const open = left(beside).filter(
+        ({ step }) => !entry.open.some((item) => item.step === step),
+      );
+      if (open.length && !checkedOut)
+        yield* worktrees.checkOutBatch(subject.checkout, commit, open);
+      const runs = open.map((part) => ({ part, facts: factsOf([part]) }));
+      yield* Effect.forEach(
+        runs,
+        ({ part, facts }) => runNoting(subject, [part], { ...facts, checkedOut: true }),
+        { concurrency: "unbounded", discard: true },
+      );
+      while (yield* retry());
+      return failed([
+        ...entry.open.filter(({ step }) => !slept.some((item) => item.step === step)),
+        ...slept,
+      ]);
+    });
+    return yield* whileWanted(
+      Effect.gen(function* (): Effect.fn.Return<
+        Verdict,
+        Effect.Error<ReturnType<typeof run>>,
+        Effect.Services<ReturnType<typeof run>>
+      > {
+        // Only a result for every step lets the commit pass.
+        while (left(parts).length) {
+          const runsBefore = left(before).length > 0;
+          const failure = (yield* inOrder()) ?? (yield* atOnce(runsBefore));
+          if (!failure) continue;
+          entry.open = [];
+          return failure;
+        }
+        return { passed: true };
+      }),
+      wanted,
+    );
   });
 
   const check = Effect.fn("MergeBatchChecks.check")(function* <E, R>(
@@ -400,15 +531,11 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
     plan: CheckPlan | undefined,
     wanted: Effect.Effect<boolean, E, R>,
   ) {
-    const result: { readonly passed: true } | FailedCheck | undefined = yield* checkNew(
-      subject,
-      plan,
-      wanted,
-    );
+    const result: Verdict | undefined = yield* checkNew(subject, plan, wanted);
     const entry = known.get(keyOf(subject.projectPath, subject.check.script, subject.commit));
     if (entry && result) {
-      if (result.passed) delete entry.verdict;
-      else if (result.reason === "exit") entry.verdict = result;
+      if (result.passed) entry.verdict = [];
+      else if (result.failures[0].reason === "exit") entry.verdict = result.failures;
     }
     return result;
   });

@@ -56,7 +56,10 @@ function estimateOf(runs: readonly MergeCheckRun[], now: number, elapsed: number
   const usual = Math.max(1, Math.round(duration / 60_000));
   return {
     portion: left <= 0 ? 1 : elapsed / (elapsed + left),
-    text: left <= 0 ? `Longer than the usual ${usual} min` : `About ${Math.ceil(left / 60_000)} min left`,
+    text:
+      left <= 0
+        ? `Longer than the usual ${usual} min`
+        : `About ${Math.ceil(left / 60_000)} min left`,
     source: `Estimated from ${countOf(earlier, "earlier check")}`,
   };
 }
@@ -178,8 +181,7 @@ export const MergeCheck = observer(function MergeCheck({
       {/* The other steps have their buttons in their own boxes. */}
       {(!separate || check.next) && <MergeCheckOutput check={check} />}
       {steps.map(
-        ({ command, run }) =>
-          run && <MergeCheckOutputText key={run.id} check={run} of={command} />,
+        ({ command, run }) => run && <MergeCheckOutputText key={run.id} check={run} of={command} />,
       )}
     </section>
   );
