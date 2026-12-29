@@ -2,8 +2,9 @@ import { constants, watch, type FSWatcher } from "node:fs";
 import { open } from "node:fs/promises";
 import { isAbsolute, join, normalize } from "node:path";
 import type { SDKBackgroundTasksChangedMessage } from "@anthropic-ai/claude-agent-sdk";
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
 import type { IntegrationBackgroundJob } from "../../../../integration-sdk";
+import type { Block } from "./native";
 
 export type BackgroundTask = SDKBackgroundTasksChangedMessage["tasks"][number];
 
@@ -18,6 +19,17 @@ const LeftRunning = Schema.Struct({
   backgroundOutputPath: Schema.String,
 });
 export const leftRunning = Schema.decodeUnknownOption(LeftRunning);
+
+/** What a task was started with: a command, or what an agent was asked. */
+type Started = Pick<IntegrationBackgroundJob, "command" | "task">;
+
+/** The command of a call that can go on in the background, such as one of Bash or Monitor. */
+export const calledCommand = ({ type, input }: Block) =>
+  type === "tool_use" &&
+  Predicate.hasProperty(input, "command") &&
+  Predicate.isString(input.command)
+    ? input.command
+    : undefined;
 
 /**
  * The state that Cake's own queue for checks last printed. No other queue is known, so a command
@@ -50,6 +62,7 @@ async function readEnd(path: string, limit: number) {
 interface Job {
   readonly id: string;
   readonly description: string;
+  started?: Started;
   state: "running" | "queued";
   since: number;
   path?: string;
@@ -65,6 +78,8 @@ export class BackgroundJobs {
   readonly #jobs = new Map<string, Job>();
   /** Where the output goes, by task. Claude Code can say so before it lists the task. */
   readonly #paths = new Map<string, string>();
+  /** What each running task was started with. One in the foreground can still be moved. */
+  readonly #started = new Map<string, Started>();
   readonly #onChanged: () => void;
   readonly #onOutput: (jobId: string, at: number) => void;
 
@@ -74,9 +89,10 @@ export class BackgroundJobs {
   }
 
   get list(): readonly IntegrationBackgroundJob[] {
-    return [...this.#jobs.values()].map(({ id, description, state, since, path }) => ({
+    return [...this.#jobs.values()].map(({ id, description, started, state, since, path }) => ({
       id,
       ...(description ? { description } : null),
+      ...started,
       state,
       since: Math.round(since),
       ...(path ? { hasOutput: true } : null),
@@ -90,9 +106,11 @@ export class BackgroundJobs {
     for (const job of ended) this.#forget(job);
     const started = tasks.filter(({ task_id }) => !this.#jobs.has(task_id));
     for (const { task_id: id, description } of started) {
+      const started = this.#started.get(id);
       const job: Job = {
         id,
         description,
+        ...(started ? { started } : null),
         state: "running",
         since: Date.now(),
         again: false,
@@ -102,6 +120,20 @@ export class BackgroundJobs {
       this.#follow(job);
     }
     return ended.length > 0 || started.length > 0;
+  }
+
+  /** Claude Code says so just after it lists the task, or long before if it moves there later. */
+  noteStart(id: string, started: Started) {
+    this.#started.set(id, started);
+    const job = this.#jobs.get(id);
+    if (!job) return;
+    job.started = started;
+    this.#onChanged();
+  }
+
+  /** A task ended, in the background or not. */
+  noteEnd(id: string) {
+    this.#started.delete(id);
   }
 
   /** Learns from the result of a command where its output goes. */
@@ -126,6 +158,7 @@ export class BackgroundJobs {
   clear() {
     for (const job of this.#jobs.values()) this.#forget(job);
     this.#paths.clear();
+    this.#started.clear();
   }
 
   #forget(job: Job) {
@@ -133,6 +166,7 @@ export class BackgroundJobs {
     clearTimeout(job.pause);
     this.#jobs.delete(job.id);
     this.#paths.delete(job.id);
+    this.#started.delete(job.id);
   }
 
   #follow(job: Job) {

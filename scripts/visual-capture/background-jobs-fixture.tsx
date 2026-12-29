@@ -22,11 +22,38 @@ const job = (
   description: string,
   state: BackgroundJob["state"],
   started: number,
-): BackgroundJob => ({ id, description, state, since: now - started * minutes, hasOutput: true });
+): BackgroundJob => ({
+  id,
+  description,
+  state,
+  since: now - started * minutes,
+  hasOutput: true,
+  runs: "command",
+});
 
 const suite = job("suite", "Run the full Electron suite", "running", 53);
 const captures = job("captures", "Capture the composer screenshots", "queued", 26);
 const embedding = job("embedding", "Embed the message history for search", "running", 72);
+const checks = job("checks", "Run all five full checks once on the final commit", "running", 19);
+const commands: Record<string, string> = {
+  suite: "pnpm test:electron",
+  captures: "pnpm visual:capture",
+  embedding: "node scripts/embed-history.mjs --all",
+  checks: [
+    "set -u",
+    "commit=$(git rev-parse --short HEAD)",
+    'logs="$TMPDIR/final-checks-$commit"',
+    'mkdir -p "$logs"',
+    "",
+    "for check in typecheck lint format:check test test:electron; do",
+    '  if pnpm "$check" > "$logs/${check//:/-}.log" 2>&1; then',
+    '    echo "$check passed" >> "$logs/summary.txt"',
+    "  else",
+    '    echo "$check failed with exit code $?, see $logs/${check//:/-}.log for the complete output" >> "$logs/summary.txt"',
+    "  fi",
+    "done",
+  ].join("\n"),
+};
 const output: Record<string, string> = {
   suite: [
     "[cake:validation] running #2341 (4/4): pnpm test:electron",
@@ -55,6 +82,12 @@ const rows: readonly { id: string; title: string; branch: string; jobs?: Backgro
     title: "Align the composer toolbar",
     branch: "composer-toolbar",
     jobs: [captures],
+  },
+  {
+    id: "checks",
+    title: "Check the final commit",
+    branch: "final-checks",
+    jobs: [checks],
   },
   {
     id: "embedding",
@@ -96,6 +129,7 @@ const fixture = createRendererStoreFixture({
     projectSessions: {
       open: async () => undefined,
       readBackgroundJob: async ({ jobId }) => ({ text: output[jobId] ?? "" }),
+      readBackgroundJobCommand: async ({ jobId }) => ({ text: commands[jobId] ?? "" }),
     },
   },
 });

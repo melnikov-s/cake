@@ -196,6 +196,7 @@ export interface CakeSessionRuntimeAcquireOptions {
 import type { SessionModel } from "../../utils/chat-session-end";
 import type {
   BackgroundJob,
+  BackgroundJobCommand,
   BackgroundJobOutput,
   BackgroundWork,
 } from "../../contracts/conversations/background-work";
@@ -319,6 +320,8 @@ export interface CakeSessionHandle {
   readonly backgroundJobOutput?: (
     jobId: string,
   ) => Effect.Effect<BackgroundJobOutput, SessionRuntimeError>;
+  /** What such a job runs, if the integration told. */
+  readonly backgroundJobCommand?: (jobId: string) => BackgroundJobCommand | undefined;
   /** What of that a permanent chat would stop to go on with this model. */
   readonly workStoppedBy?: (next: SessionModel) => BackgroundWork | undefined;
   /** Fails as `abort` would, without stopping anything. Absent where runs are never shared. */

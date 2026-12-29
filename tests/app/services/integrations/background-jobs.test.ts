@@ -4,7 +4,11 @@ import { it } from "@effect/vitest";
 import { Effect, Stream } from "effect";
 import { afterEach, expect, vi } from "vitest";
 import type { CakeIntegration, IntegrationSnapshot } from "../../../../src/integration-sdk";
-import { backgroundJobs, plainOutput } from "../../../../src/services/integrations/background-jobs";
+import {
+  backgroundJobCommand,
+  backgroundJobs,
+  plainOutput,
+} from "../../../../src/services/integrations/background-jobs";
 import claude from "../../../../src/services/integrations/builtin/claude/adapter";
 import { queueState } from "../../../../src/services/integrations/builtin/claude/background";
 import { CakeSessionRuntimes } from "../../../../src/services/integrations/CakeSessionRuntimes";
@@ -103,8 +107,14 @@ it.live("lists what the session left running until each job ends", () =>
       yield* session.leave([suite, captures]);
       const jobs = yield* session.jobs;
       expect(jobs).toEqual([
-        { ...suite, state: "running", since: expect.any(Number), hasOutput: true },
-        { ...captures, state: "running", since: expect.any(Number), hasOutput: true },
+        { ...suite, state: "running", since: expect.any(Number), hasOutput: true, runs: "command" },
+        {
+          ...captures,
+          state: "running",
+          since: expect.any(Number),
+          hasOutput: true,
+          runs: "command",
+        },
       ]);
       expect(jobs?.[0]?.since).toBeGreaterThanOrEqual(before);
       // The user's own session doesn't wait for them, and still shows them.
@@ -215,6 +225,38 @@ it.live("reads nothing but the files of its own running jobs", () =>
   ),
 );
 
+it.live("tells what each job runs, apart from the list that is sent all the time", () =>
+  withSession((session) =>
+    Effect.gen(function* () {
+      const script = 'set -e\nfor file in *.ts; do\n  check "$file"\ndone > out.txt';
+      const review = { id: "review", description: "Review the change", task: "Read it.\nReport." };
+      yield* session.leave([
+        { ...suite, command: script },
+        { id: "unnamed", command: script },
+        review,
+      ]);
+      const jobs = yield* session.jobs;
+      const start = 'set -e for file in *.ts; do check "$file" done > out.txt';
+      expect(jobs?.map(({ description, runs }) => [description, runs])).toEqual([
+        [suite.description, "command"],
+        [start, "command"],
+        [review.description, "task"],
+      ]);
+      expect(JSON.stringify(jobs)).not.toContain("Read it.");
+      const read = session.handle.backgroundJobCommand!;
+      expect(read("suite")).toEqual({ text: script });
+      expect(read("review")).toEqual({ text: review.task });
+      expect(read("other")).toBeUndefined();
+
+      // Still known in later turns, and gone with the job.
+      yield* session.leave([suite]);
+      expect(read("suite")).toEqual({ text: script });
+      yield* session.leave([]);
+      expect(read("suite")).toBeUndefined();
+    }),
+  ),
+);
+
 const snapshot = (fields: Partial<IntegrationSnapshot>) => fields;
 
 it("says only what an integration reported", () => {
@@ -244,4 +286,25 @@ it.each([
 
 it("keeps Windows line ends and empty lines apart", () => {
   expect(plainOutput("a\r\n\r\nb\r\n")).toBe("a\n\nb");
+});
+
+it("names a job after its command only without a description", () => {
+  const command = "\n  pnpm build &&\n  pnpm test\n";
+  const list = (job: object) =>
+    backgroundJobs(snapshot({ backgroundJobs: [{ id: "a", ...job }] }), [], 5);
+  expect(list({ command, description: "Check" })).toEqual([
+    { id: "a", state: "running", description: "Check", runs: "command" },
+  ]);
+  expect(list({ command })[0]?.description).toBe("pnpm build && pnpm test");
+  expect(list({ command: "x".repeat(20_000) })[0]?.description).toHaveLength(500);
+  expect(list({ command: " \n" })).toEqual([{ id: "a", state: "running" }]);
+});
+
+it("cuts a long command visibly and marks characters that would hide what it does", () => {
+  const read = (command: string) => backgroundJobCommand([{ id: "a", command }], "a");
+  expect(read("\n  a \\\r\n\t--b\n\n  c\n")).toEqual({ text: "  a \\\n\t--b\n\n  c" });
+  expect(read("ls \u202e# \u001b[8mrm\r")).toEqual({ text: "ls �# �[8mrm" });
+  expect(read("x".repeat(16_000))).toEqual({ text: "x".repeat(16_000) });
+  expect(read(`${"x".repeat(15_999)}😀 more`)).toEqual({ text: "x".repeat(15_999), cut: true });
+  expect(read(" ")).toBeUndefined();
 });

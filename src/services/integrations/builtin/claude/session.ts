@@ -32,7 +32,7 @@ import {
   returnedNotice,
   SessionQueue,
 } from "../../host-queue";
-import { BackgroundJobs, leftRunning, type BackgroundTask } from "./background";
+import { BackgroundJobs, calledCommand, leftRunning, type BackgroundTask } from "./background";
 import {
   claudeSelection,
   contextIn,
@@ -283,6 +283,8 @@ export class ClaudeSession implements IntegrationSession {
     () => this.#publish(),
     (jobId, at) => this.#request.emit({ type: "background-output", jobId, at }),
   );
+  /** The commands of calls without a result yet, by call. */
+  readonly #calledCommands = new Map<string, string>();
   /** What ended in the background, by task, while Claude can still get a turn to read about it. */
   readonly #unreadReports = new Map<string, UnreadReport>();
   /** The one that the running turn is about, if Claude takes it by itself. */
@@ -832,6 +834,7 @@ export class ClaudeSession implements IntegrationSession {
     this.#backgroundCommands = false;
     this.#backgroundTasks = [];
     this.#jobs.clear();
+    this.#calledCommands.clear();
     this.#unreadReports.clear();
     this.#goesOn = false;
     this.#programState = undefined;
@@ -933,6 +936,11 @@ export class ClaudeSession implements IntegrationSession {
             const skill = skillCall(block);
             if (skill && block.id) this.#skillCalls.set(block.id, skill);
           }
+        if (!Predicate.isString(content))
+          for (const block of content) {
+            const command = calledCommand(block);
+            if (command && block.id) this.#calledCommands.set(block.id, command);
+          }
         const used = Option.getOrUndefined(cacheUse(message.message.usage));
         return this.#add({
           uuid: message.uuid,
@@ -958,6 +966,9 @@ export class ClaudeSession implements IntegrationSession {
         if (left) this.#jobs.noteResult(left, message.session_id ?? this.#nativeRef);
         const report = Option.getOrUndefined(toolReport(result));
         const content = Option.getOrElse(contentBlocks(message.message.content), () => "");
+        if (!Predicate.isString(content))
+          for (const { type, tool_use_id: id } of content)
+            if (type === "tool_result" && id) this.#calledCommands.delete(id);
         if (!message.parent_tool_use_id && hasToolResult(content))
           for (const [task, unread] of this.#unreadReports)
             this.#unreadReports.set(task, { ...unread, inTime: true });
@@ -1069,7 +1080,16 @@ export class ClaudeSession implements IntegrationSession {
         // It never says so between a report and the turn that reads it.
         if (message.state === "idle") this.#unreadReports.clear();
         return void this.#noteOver();
+      case "task_started": {
+        const { task_id: id, tool_use_id: call, task_type: type, prompt } = message;
+        // Other tools have a field with this name too, such as Cake's own.
+        const command = type === "local_bash" && call && this.#calledCommands.get(call);
+        if (command) this.#jobs.noteStart(id, { command });
+        else if (prompt) this.#jobs.noteStart(id, { task: prompt });
+        return;
+      }
       case "task_notification":
+        this.#jobs.noteEnd(message.task_id);
         if (message.ambient) return;
         return this.#noteReport(message.task_id, message.status !== "stopped");
       case "task_progress":

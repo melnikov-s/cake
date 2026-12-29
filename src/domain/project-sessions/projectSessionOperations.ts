@@ -889,22 +889,37 @@ export const getChangelog = Effect.fn("ProjectSessions.getChangelog")(function* 
   );
 });
 
-/** Reads only from the session that left the job running, and never opens it for that. */
+const jobEnded = (operation: string) =>
+  new ProjectSessionError({ operation, message: "This job isn’t running any more" });
+
+/** Only the session that left a job running can tell about it. It is never opened for that. */
+const sessionWithJob = Effect.fn("ProjectSessions.sessionWithJob")(function* (
+  target: ProjectSessionTarget,
+  operation: string,
+) {
+  const sessions = yield* CakeSessionRuntimes;
+  const runtime = { ...(yield* findLocation(target)), sessionId: target.sessionId };
+  if (!(yield* sessions.hasCurrent(runtime))) return yield* jobEnded(operation);
+  return yield* sessions.acquireCurrent(runtime).pipe(asError(operation));
+});
+
 export const readBackgroundJob = Effect.fn("ProjectSessions.readBackgroundJob")(function* ({
   jobId,
   ...target
 }: BackgroundJobTarget) {
-  const sessions = yield* CakeSessionRuntimes;
-  const runtime = { ...(yield* findLocation(target)), sessionId: target.sessionId };
-  const unavailable = new ProjectSessionError({
-    operation: "readBackgroundJob",
-    message: "This job isn’t running any more",
-  });
-  if (!(yield* sessions.hasCurrent(runtime))) return yield* unavailable;
-  const handle = yield* sessions.acquireCurrent(runtime).pipe(asError("readBackgroundJob"));
-  if (!handle.backgroundJobOutput) return yield* unavailable;
-  return yield* handle.backgroundJobOutput(jobId).pipe(asError("readBackgroundJob"));
+  const operation = "readBackgroundJob";
+  const handle = yield* sessionWithJob(target, operation);
+  if (!handle.backgroundJobOutput) return yield* jobEnded(operation);
+  return yield* handle.backgroundJobOutput(jobId).pipe(asError(operation));
 });
+
+export const readBackgroundJobCommand = Effect.fn("ProjectSessions.readBackgroundJobCommand")(
+  function* ({ jobId, ...target }: BackgroundJobTarget) {
+    const operation = "readBackgroundJobCommand";
+    const handle = yield* sessionWithJob(target, operation);
+    return handle.backgroundJobCommand?.(jobId) ?? (yield* jobEnded(operation));
+  },
+);
 
 export const navigate = Effect.fn("ProjectSessions.navigate")(function* (
   target: ProjectSessionTarget,

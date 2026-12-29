@@ -34,7 +34,7 @@ import type {
   BackgroundJob,
   BackgroundOutputTimes,
 } from "../../contracts/conversations/background-work";
-import { backgroundJobs, plainOutput } from "./background-jobs";
+import { backgroundJobCommand, backgroundJobs, plainOutput } from "./background-jobs";
 import type {
   CakeIntegration,
   IntegrationEvent,
@@ -296,6 +296,8 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   let backgroundWork = false;
   let backgroundCommand = false;
   let jobs: readonly BackgroundJob[] | undefined;
+  /** The same jobs as the integration gave them, with their whole commands. */
+  let reportedJobs: IntegrationSnapshot["backgroundJobs"];
   /** The jobs that the session list was last told about. */
   let announcedJobs = "[]";
   let outputTimes: BackgroundOutputTimes = {};
@@ -477,6 +479,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
     status = { ...status, streaming: value.streaming, pending: active().length > 0 };
     backgroundWork = value.backgroundWork === true;
     backgroundCommand = value.backgroundCommand === true;
+    reportedJobs = value.backgroundJobs;
     jobs = backgroundJobs(value, jobs, clock.currentTimeMillisUnsafe());
     outputTimes = Object.fromEntries(
       Object.entries(outputTimes).filter(([jobId]) => jobs?.some(({ id }) => id === jobId)),
@@ -1015,7 +1018,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
             streaming: value.streaming,
             backgroundWork,
             backgroundCommand,
-            ...(jobs ? { backgroundJobs: jobs } : null),
+            ...(reportedJobs ? { backgroundJobs: reportedJobs } : null),
           });
           yield* PubSub.publish(lifecycle, {
             _tag: "StreamingChanged",
@@ -1814,6 +1817,7 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
       const { text } = yield* run("backgroundJobOutput", () => read.call(session, jobId));
       return { text: plainOutput(text) };
     }),
+    backgroundJobCommand: (jobId: string) => backgroundJobCommand(reportedJobs, jobId),
     profile: options.profile._tag,
     reviewChat: options.profile._tag === "DiscussionSession" && runtime.reportOnly === true,
     snapshot,

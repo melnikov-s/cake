@@ -726,8 +726,16 @@ export interface IntegrationRun {
 export interface IntegrationBackgroundJob {
   /** Names this job only, for as long as the session is open. */
   readonly id: string;
-  /** What your agent said that it does. Never a guess from the command. */
+  /** What your agent said that it does. Never a guess from the command: without this, Cake names
+   * the job after the start of `command` or `task`. */
   readonly description?: string;
+  /**
+   * The full command that it runs, with its line breaks. Cake shows it as plain text when the user
+   * opens the job, at most the first 16,000 characters.
+   */
+  readonly command?: string;
+  /** For an agent instead of a command: what it was asked to do. Shown in the same place. */
+  readonly task?: string;
   /** `queued` only if you know that it waits for its turn. A quiet job is still running. */
   readonly state?: "running" | "queued";
   /** When it began to run or to wait, in milliseconds. */

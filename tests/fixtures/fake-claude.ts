@@ -649,7 +649,13 @@ async function refusal(name: string, input: Fields, id: string) {
   return undefined;
 }
 /** A tool that Claude Code runs itself. */
-async function tool(name: string, input: Fields, output: Json, report?: Fields) {
+async function tool(
+  name: string,
+  input: Fields,
+  output: Json,
+  report?: Fields,
+  started?: (call: string) => void,
+) {
   const id = `toolu_${randomUUID().slice(0, 12)}`;
   assistant(messageId(), { type: "tool_use", id, name, input }, {}, "tool_use");
   const refused = await refusal(name, input, id);
@@ -658,6 +664,7 @@ async function tool(name: string, input: Fields, output: Json, report?: Fields) 
     return id;
   }
   await pause();
+  started?.(id);
   result(id, output, report ? { tool_use_result: report } : {});
   await afterStep({ tool_name: name, tool_input: input, tool_use_id: id, tool_response: output });
   return id;
@@ -1189,9 +1196,17 @@ function reportTask(type: string, status: string, ...left: string[]) {
 }
 /**
  * The turn ends while exactly these commands go on. Each new one gets the file for its output,
- * which the test writes. `file` is another one that it names instead.
+ * which the test writes. `file` is another one that it names instead. One with a `task` is an agent.
  */
-async function leaveJobs(jobs: readonly { id: string; description: string; file?: string }[]) {
+async function leaveJobs(
+  jobs: readonly {
+    id: string;
+    description?: string;
+    command?: string;
+    task?: string;
+    file?: string;
+  }[],
+) {
   const directory = join(realpathSync(process.env.CLAUDE_CONFIG_DIR ?? ""), "jobs", sessionId);
   mkdirSync(join(directory, "tasks"), { recursive: true });
   send({
@@ -1199,24 +1214,43 @@ async function leaveJobs(jobs: readonly { id: string; description: string; file?
     subtype: "background_tasks_changed",
     uuid: randomUUID(),
     session_id: sessionId,
-    tasks: jobs.map(({ id, description }) => ({
+    tasks: jobs.map(({ id, description, command = id, task }) => ({
       task_id: id,
-      task_type: "local_bash",
-      description,
+      task_type: task ? "local_agent" : "local_bash",
+      description: description ?? command,
     })),
   });
-  for (const { id, description, file } of jobs) {
+  for (const { id, description, command = id, task, file } of jobs) {
+    const start = (call: string) =>
+      send({
+        type: "system",
+        subtype: "task_started",
+        uuid: randomUUID(),
+        session_id: sessionId,
+        task_id: id,
+        tool_use_id: call,
+        task_type: task ? "local_agent" : "local_bash",
+        description: description ?? command,
+        is_backgrounded: true,
+        ...(task ? { prompt: task } : null),
+      });
     const own = join(directory, "tasks", `${id}.output`);
     if (existsSync(own)) continue;
     appendFileSync(own, "");
-    const input = { command: id, description, run_in_background: true };
-    const output = file ?? own;
-    await tool("Bash", input, `Command running in background with ID: ${id}.`, {
+    const shared = { ...(description ? { description } : null), run_in_background: true };
+    if (task) {
+      const report = { isAsync: true, status: "async_launched", agentId: id, prompt: task };
+      await tool("Agent", { ...shared, prompt: task }, "Launched.", report, start);
+      continue;
+    }
+    const report = {
       stdout: "",
       stderr: "",
       backgroundTaskId: id,
-      backgroundOutputPath: output,
-    });
+      backgroundOutputPath: file ?? own,
+    };
+    const running = `Command running in background with ID: ${id}.`;
+    await tool("Bash", { ...shared, command }, running, report, start);
   }
   await say(text("Left them running."));
 }

@@ -13,7 +13,16 @@ export function createBackgroundJobsScenario(base: VisualCaptureScenario): Visua
     name: "background-jobs",
     description:
       "What a session left running: in its chat, above the message box and in the sidebar",
-    states: ["default", "output", "queued", "sidebar", "phone", "phone-output"],
+    states: [
+      "default",
+      "output",
+      "command",
+      "queued",
+      "sidebar",
+      "phone",
+      "phone-output",
+      "phone-command",
+    ],
     async seed(paths, theme) {
       const close = await base.seed(paths, theme);
       url = await buildRendererFixture("background-jobs", paths.userData, theme);
@@ -21,22 +30,29 @@ export function createBackgroundJobsScenario(base: VisualCaptureScenario): Visua
     },
     async prepare(_page, state, application) {
       const phone = state.startsWith("phone");
+      const command = state.endsWith("command");
+      const session = command ? "checks" : state === "queued" ? "queued" : undefined;
       view = await openRendererFixture(
         application!,
-        `${url}${phone ? "&phone" : ""}${state === "queued" ? "&session=queued" : ""}`,
+        `${url}${phone ? "&phone" : ""}${session ? `&session=${session}` : ""}`,
       );
       await view.setViewportSize(
         phone ? { width: 390, height: 844 } : { width: 1280, height: 800 },
       );
       const jobs = view.locator('[data-slot="background-job"]');
       const bar = view.getByRole("button", { name: /^Background jobs/ });
-      await expect(jobs).toHaveCount(state === "queued" ? 1 : 2);
+      await expect(jobs).toHaveCount(session ? 1 : 2);
       await expect(bar).toBeVisible();
       if (!phone)
         await view
           .getByRole("button", { name: /^Project Sessions/ })
           .first()
           .click();
+      if (command) {
+        await jobs.first().getByRole("button").click();
+        await expect(jobs.locator("pre")).toContainText("for check in typecheck");
+        await expect(jobs.getByText("No output yet")).toBeInViewport();
+      }
       if (state.endsWith("output")) {
         // The bar brings back jobs that the reader scrolled away from.
         await view.getByText("The change is in place").hover();

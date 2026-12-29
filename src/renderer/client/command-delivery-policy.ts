@@ -173,6 +173,7 @@ const deliveries = {
   "projectSessions.navigate": "action",
   "projectSessions.open": "routine",
   "projectSessions.readBackgroundJob": "read",
+  "projectSessions.readBackgroundJobCommand": "read",
   "projectSessions.rename": "action",
   "projectSessions.resolve": "action",
   "projectSessions.resolveWorkingDirectory": "action",

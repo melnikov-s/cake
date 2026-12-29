@@ -104,7 +104,7 @@ never intercepting composer Escape. New counts do not expand sections or move fo
 A section with `onActivate` runs that action from the strip instead of opening a list.
 [`backgroundJobsSection`](../../src/renderer/components/background-jobs-section.tsx) does so: it
 scrolls to [`BackgroundJobRows`](../../src/renderer/components/background-job-rows.tsx) after the last
-message, the only place that lists the jobs and opens their output. Both, and
+message, the only place that lists the jobs and opens their command and output. Both, and
 [`BackgroundJobReason`](../../src/renderer/components/ui/background-job-reason.tsx) in a session's
 row, read `SessionMetadataStore.backgroundJobs`.
 Independent header actions remain outside the disclosure trigger. `MergeQueueNavigatorSection` is a

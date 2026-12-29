@@ -43,7 +43,7 @@ it("shows what a Claude session left running, with its output, until it ends", a
     await user.click(screen.getByRole("button", { name: "Send" }));
   };
   const leave = (...jobs: object[]) => send(`Leave jobs ${JSON.stringify(jobs)}`);
-  const suite = { id: "suite", description: "Run the full Electron suite" };
+  const suite = { id: "suite", description: "Run the full Electron suite", command: "pnpm e2e" };
   const captures = { id: "captures", description: "Capture the composer screenshots" };
   const write = async (id: string, text: string) => {
     const jobs = join(fake.config, "jobs");
@@ -68,6 +68,8 @@ it("shows what a Claude session left running, with its output, until it ends", a
     await screen.findByRole("group", { name: `Output of ${suite.description}` }),
   );
   await output.findByText("No output yet");
+  const command = await screen.findByRole("group", { name: `Command of ${suite.description}` });
+  expect(command.querySelector("pre")?.textContent).toBe(suite.command);
   await write("suite", "[611/1184] <b>undo</b>\n");
   await output.findByText("[611/1184] <b>undo</b>");
   await write("suite", "[612/1184] redo\n");

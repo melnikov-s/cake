@@ -3,7 +3,10 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StoreProvider } from "r-state-tree/react";
 import { expect, it, vi } from "vitest";
-import type { BackgroundJob } from "../../../src/contracts/conversations/background-work";
+import type {
+  BackgroundJob,
+  BackgroundJobCommand,
+} from "../../../src/contracts/conversations/background-work";
 import { ConversationNavigator } from "../../../src/renderer/components/conversation-navigator";
 import { ProjectConversationSurface } from "../../../src/renderer/components/project-conversation-surface";
 import { applySessionCatalogGroupUpdate } from "../../../src/renderer/reducers/CatalogReducer";
@@ -30,6 +33,8 @@ const captures = (): BackgroundJob => ({
   hasOutput: true,
 });
 
+const script = "set -e\nfor check in lint test; do\n  pnpm $check\ndone > ```out```.txt";
+
 /** One delegated session that waits for these jobs: its row in the sidebar and its open chat. */
 function setup(jobs: readonly BackgroundJob[]) {
   const summary = (current: readonly BackgroundJob[]) =>
@@ -40,10 +45,19 @@ function setup(jobs: readonly BackgroundJob[]) {
   const readBackgroundJob = vi.fn(async (_: { sessionId: string; jobId: string }) => ({
     text: "[611/1184] undo.spec.ts",
   }));
+  const readBackgroundJobCommand = vi.fn(
+    async (_: { jobId: string }): Promise<BackgroundJobCommand> => ({ text: script }),
+  );
   const fixture = createRendererStoreFixture({
     projects: [projectRecord({ path: projectPath })],
     sessions: [summary(jobs)],
-    client: { projectSessions: { open: async () => undefined, readBackgroundJob } },
+    client: {
+      projectSessions: {
+        open: async () => undefined,
+        readBackgroundJob,
+        readBackgroundJobCommand,
+      },
+    },
   });
   const session = fixture.root.sessionRegistry.load(sessionId, projectPath);
   const showOutputTimes = (backgroundOutput: Record<string, number>) =>
@@ -76,6 +90,7 @@ function setup(jobs: readonly BackgroundJob[]) {
     view.container.querySelector<HTMLElement>('[data-slot="conversation-navigator-row"]')!;
   return {
     readBackgroundJob,
+    readBackgroundJobCommand,
     user: userEvent.setup(),
     lines: () =>
       screen.queryAllByRole("listitem").filter((item) => item.dataset.slot === "background-job"),
@@ -178,4 +193,51 @@ it("says so when Cake can’t read the output", async () => {
     (await screen.findByText("Cake can’t read this output.")).closest("[role=group]"),
   ).toBeTruthy();
   expect(screen.queryByText(/private/)).toBeNull();
+});
+
+it("shows the exact command above the output, and reads it only once", async () => {
+  using view = setup([{ ...suite(), runs: "command" }]);
+  const [line] = view.lines();
+  expect(line?.textContent).not.toContain("set -e");
+  await view.user.click(within(line!).getByRole("button"));
+  const command = await screen.findByRole("group", {
+    name: "Command of Run the full Electron suite",
+  });
+  const output = screen.getByRole("group", { name: "Output of Run the full Electron suite" });
+  expect(command.querySelector("pre")?.textContent).toBe(script);
+  await waitFor(() => expect(output.textContent).toContain("[611/1184] undo.spec.ts"));
+  expect(command.compareDocumentPosition(output)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(within(command).getByText("Command")).toBeTruthy();
+  expect(within(output).getByText("Output")).toBeTruthy();
+
+  await view.user.click(within(command).getByRole("button", { name: "Copy command" }));
+  expect(await navigator.clipboard.readText()).toBe(script);
+
+  view.showOutputTimes({ suite: Date.now() });
+  await waitFor(() => expect(view.readBackgroundJob).toHaveBeenCalledTimes(2));
+  expect(view.readBackgroundJobCommand).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the command of a job whose output is empty or can’t be read", async () => {
+  using view = setup([{ ...suite(), runs: "command" }]);
+  view.readBackgroundJob.mockResolvedValue({ text: "" });
+  await view.user.click(within(view.lines()[0]!).getByRole("button"));
+  await screen.findByText("No output yet");
+  expect(screen.queryByText("Output")).toBeNull();
+  view.readBackgroundJob.mockRejectedValue(new Error("Permission denied"));
+  view.showOutputTimes({ suite: Date.now() });
+  await screen.findByText("Cake can’t read this output.");
+  expect(view.lines()[0]?.querySelector("pre")?.textContent).toBe(script);
+});
+
+it("opens an agent without output to its task, and says when the text was cut off", async () => {
+  using view = setup([
+    { id: "review", description: "Review the change", state: "running", runs: "task" },
+  ]);
+  view.readBackgroundJobCommand.mockResolvedValue({ text: "x".repeat(16_000), cut: true });
+  await view.user.click(within(view.lines()[0]!).getByRole("button"));
+  const task = await screen.findByRole("group", { name: "Task of Review the change" });
+  expect(within(task).getByText("Cut off after 16,000 characters")).toBeTruthy();
+  expect(screen.queryByRole("group", { name: /^Output of/ })).toBeNull();
+  expect(view.readBackgroundJob).not.toHaveBeenCalled();
 });
