@@ -63,6 +63,11 @@ const output: Record<string, string> = {
       (_, index) =>
         `[${574 + index}/1184] tests/electron/composer-undo.smoke.spec.ts:${20 + index * 9}:3 › undo restores the text before edit ${index + 1}`,
     ),
+    // Markdown would change what stands between these fences.
+    "```md",
+    "**1 flaky** in cake://artifact/undo-report, see src/renderer/composer.tsx:12",
+    "![last screen](./shots/undo.png)",
+    "```",
   ].join("\n"),
   captures: [
     "[cake:validation] queued #2352 pnpm visual:capture, position 4 (4/4 running); Ctrl-C cancels",

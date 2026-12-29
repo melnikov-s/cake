@@ -1,4 +1,4 @@
-import { useId, useRef } from "react";
+import { useId, useRef, type RefObject } from "react";
 import { observer } from "r-state-tree/react";
 import type {
   BackgroundJob,
@@ -14,7 +14,6 @@ import {
 } from "../lib/background-jobs";
 import { cn } from "../lib/utils";
 import type { BackgroundJobsStore } from "../stores/BackgroundJobsStore";
-import { fencedCode, Markdown } from "./ai-elements/markdown";
 import { Button } from "./ui/button";
 import { CopyButton } from "./ui/copy-button";
 import { ChevronIcon } from "./ui/icons";
@@ -39,21 +38,49 @@ function JobFacts({ job, lastOutputAt }: { job: BackgroundJob; lastOutputAt?: nu
   );
 }
 
-function JobOutput({ text }: { text: string }) {
-  const container = useRef<HTMLDivElement>(null);
-  useNewestLine(container);
+/** Not Markdown, which can change text that has fences of its own. This text must be exact. */
+function PlainTextBox({
+  text,
+  label,
+  className,
+  scroller,
+}: {
+  text: string;
+  label: string;
+  className: string;
+  scroller?: RefObject<HTMLPreElement | null>;
+}) {
   return (
-    <div ref={container}>
-      <Markdown className="text-xs [&_[data-slot=code-snippet]]:my-1 [&_[data-streamdown=code-block-body]]:max-h-56 [&_[data-streamdown=code-block-body]]:overflow-y-auto phone:[&_[data-streamdown=code-block-body]]:max-h-44">
-        {fencedCode(text, "text noLineNumbers")}
-      </Markdown>
+    <div className="relative rounded-md border border-border bg-background">
+      <pre
+        ref={scroller}
+        className={cn(
+          "mr-9 overflow-y-auto py-2.5 pr-2 pl-4 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]",
+          className,
+        )}
+      >
+        {text}
+      </pre>
+      <CopyButton label={label} className="absolute top-1.5 right-1.5" getText={async () => text} />
     </div>
+  );
+}
+
+function JobOutput({ text }: { text: string }) {
+  const scroller = useRef<HTMLPreElement>(null);
+  useNewestLine(scroller);
+  return (
+    <PlainTextBox
+      text={text}
+      label="output"
+      className="max-h-56 phone:max-h-44"
+      scroller={scroller}
+    />
   );
 }
 
 const commandLabels = { command: "Command", task: "Task" } as const;
 
-/** Not Markdown, which can change text that has fences of its own. A command must be exact. */
 function JobCommand({
   command: { text, cut },
   label,
@@ -63,16 +90,7 @@ function JobCommand({
 }) {
   return (
     <>
-      <div className="relative rounded-md border border-border bg-background">
-        <pre className="mr-9 max-h-40 overflow-y-auto py-2.5 pr-2 pl-4 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">
-          {text}
-        </pre>
-        <CopyButton
-          label={label.toLowerCase()}
-          className="absolute top-1.5 right-1.5"
-          getText={async () => text}
-        />
-      </div>
+      <PlainTextBox text={text} label={label.toLowerCase()} className="max-h-40" />
       {cut && (
         <p className="mt-1">Cut off after {text.length.toLocaleString("en-US")} characters</p>
       )}

@@ -59,8 +59,9 @@ export function createBackgroundJobsScenario(base: VisualCaptureScenario): Visua
         await view.mouse.wheel(0, -2_000);
         await bar.click();
         await jobs.first().getByRole("button").click();
-        const code = view.locator('[data-streamdown="code-block-body"]');
+        const code = view.getByRole("group", { name: /^Output of/ }).locator("pre");
         await expect(code).toContainText("[613/1184]");
+        await expect(code).toContainText("\n![last screen](./shots/undo.png)\n");
         await expect
           .poll(() =>
             code.evaluate(

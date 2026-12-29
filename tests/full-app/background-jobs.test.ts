@@ -64,16 +64,15 @@ it("shows what a Claude session left running, with its output, until it ends", a
     expect(row(captures.description).textContent).toMatch(/Queued \d+ s.*Last output \d+ s ago/),
   );
   await user.click(row(suite.description));
-  const output = within(
-    await screen.findByRole("group", { name: `Output of ${suite.description}` }),
-  );
-  await output.findByText("No output yet");
+  const output = await screen.findByRole("group", { name: `Output of ${suite.description}` });
+  const printed = () => output.querySelector("pre")?.textContent;
+  await within(output).findByText("No output yet");
   const command = await screen.findByRole("group", { name: `Command of ${suite.description}` });
   expect(command.querySelector("pre")?.textContent).toBe(suite.command);
   await write("suite", "[611/1184] <b>undo</b>\n");
-  await output.findByText("[611/1184] <b>undo</b>");
+  await waitFor(() => expect(printed()).toBe("[611/1184] <b>undo</b>"));
   await write("suite", "[612/1184] redo\n");
-  await output.findByText("[612/1184] redo");
+  await waitFor(() => expect(printed()).toBe("[611/1184] <b>undo</b>\n[612/1184] redo"));
 
   await leave(captures);
   await screen.findByRole("button", { name: "Background jobs, 1 queued" });

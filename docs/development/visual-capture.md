@@ -45,7 +45,8 @@ updates instead of a seeded backend.
 `background-jobs` shows what a session left running, in the whole app over made-up backend updates: `default` and
 `output` with two jobs, `command` with a long script that has written nothing, `queued`, `sidebar`, `phone`,
 `phone-output` and `phone-command`. The output states also check that the bar
-brings the jobs back into view, that output opens at its newest line and that no job ends up under the bar.
+brings the jobs back into view, that output with Markdown of its own opens unchanged at its newest line and that no
+job ends up under the bar.
 
 `chat-item-errors` shows a Project Chat with two items that could not be shown, one with its details open. It
 renders the real chat the same way, because Cake's own projections never produce such items.

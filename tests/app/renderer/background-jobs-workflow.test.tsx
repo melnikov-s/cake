@@ -241,3 +241,32 @@ it("opens an agent without output to its task, and says when the text was cut of
   expect(screen.queryByRole("group", { name: /^Output of/ })).toBeNull();
   expect(view.readBackgroundJob).not.toHaveBeenCalled();
 });
+
+it("shows output with Markdown and links of its own exactly as printed", async () => {
+  using view = setup([suite()]);
+  const printed = [
+    "# Report",
+    "```md",
+    "cake://artifact/report-1 and src/app.ts:12",
+    "![shot](./shots/undo.png) [notes](docs/notes.md) cake://session/abc",
+    "\\(x\\) $$y$$ **bold** <b>tag</b>",
+    "```",
+    "  indented",
+  ].join("\n");
+  view.readBackgroundJob.mockResolvedValue({ text: printed });
+  await view.user.click(within(view.lines()[0]!).getByRole("button"));
+  const output = await screen.findByRole("group", {
+    name: "Output of Run the full Electron suite",
+  });
+  await waitFor(() => expect(output.querySelector("pre")?.textContent).toBe(printed));
+  await view.user.click(within(output).getByRole("button", { name: "Copy output" }));
+  expect(await navigator.clipboard.readText()).toBe(printed);
+
+  view.readBackgroundJob.mockResolvedValue({ text: `${printed}\n\n\`\`\`\ncake://artifact/two` });
+  view.showOutputTimes({ suite: Date.now() });
+  await waitFor(() =>
+    expect(output.querySelector("pre")?.textContent).toBe(
+      `${printed}\n\n\`\`\`\ncake://artifact/two`,
+    ),
+  );
+});
