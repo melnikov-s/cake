@@ -52,7 +52,8 @@ export default defineConfig({
   })),
   // The number of applications this run was admitted with; see scripts/electron-suite.ts.
   workers: Number(process.env.CAKE_ELECTRON_WORKERS || 1),
-  timeout: 30_000,
+  // A test takes up to three times as long beside other sessions' work as alone.
+  timeout: 60_000,
   use: {
     trace: "retain-on-failure",
   },

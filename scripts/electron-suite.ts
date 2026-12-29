@@ -14,6 +14,7 @@ export const serialSpecs = new Set([
   "orphaned-runner.smoke.spec.ts",
   "performance-navigation.smoke.spec.ts",
   "process-use.smoke.spec.ts",
+  "project-chat-first-render.smoke.spec.ts",
   "project-chat-streaming.smoke.spec.ts",
   "resource-monitors.smoke.spec.ts",
   "resource-use.smoke.spec.ts",

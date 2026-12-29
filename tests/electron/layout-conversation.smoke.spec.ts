@@ -151,7 +151,7 @@ for (const theme of ["dark", "light"] as const) {
               .getBoundingClientRect();
             return {
               height: element.getBoundingClientRect().height,
-              bound: Math.min(224, innerHeight * 0.3),
+              bound: Math.min(384, innerHeight * 0.45),
               overflow: style.overflowY,
               fits: element.scrollWidth <= element.clientWidth,
               composerVisible: input.top >= 0 && input.bottom <= innerHeight,

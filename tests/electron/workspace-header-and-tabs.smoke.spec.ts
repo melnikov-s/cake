@@ -89,7 +89,7 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     const todos = workspace.getByRole("button", { name: /^To-dos/ });
     const widgets = workspace.getByRole("button", { name: "Widgets", exact: true });
     const composer = page.getByRole("combobox", { name: "Message Project Chat" });
-    const skip = page.getByRole("button", { name: "Skip for now" });
+    const later = page.getByRole("button", { name: "Later", exact: true });
     const recommended = page.getByRole("button", { name: `Suggested: ${item.title}` });
     const companion = page.getByRole("complementary", { name: "Current conversation companion" });
     const main = page.locator('[data-slot="workspace-surface"]');
@@ -341,9 +341,11 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     );
     await modes.getByRole("button", { name: "Main", exact: true }).click();
     await expectGeometry(main, workspace);
-    await skip.press("Enter");
+    // A narrow chat has no room for the Skip button, so its menu has the action.
+    await later.press("Enter");
+    await page.getByRole("menuitem", { name: "Skip for now", exact: true }).press("Enter");
     await expect(recommended).toHaveCount(0);
-    await expect(skip).toBeVisible();
+    await expect(later).toBeVisible();
     await expect(composer).toBeFocused();
     await expect(composer).toHaveValue("Keep this Project Chat draft");
     await todos.click();

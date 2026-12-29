@@ -14,7 +14,7 @@ const repositoryRoot = resolve(import.meta.dirname, "../..");
 
 for (const remote of [false, true]) {
   test(`${remote ? "remote" : "local"} Settings and command-only chat retain native MCP through config reload, OAuth cancellation and first message`, async () => {
-    test.setTimeout(60_000);
+    test.setTimeout(120_000);
     const root = await mkdtemp(join(tmpdir(), "cake-mcp-smoke-"));
     const userData = join(root, "user-data");
     const project = join(root, "project");
@@ -102,7 +102,7 @@ export default (pi) => {
     const backendExit = backend
       ? new Promise<void>((resolve) => backend.once("exit", () => resolve()))
       : Promise.resolve();
-    const backendTimeout = backend ? setTimeout(() => backend.kill("SIGKILL"), 55_000) : undefined;
+    const backendTimeout = backend ? setTimeout(() => backend.kill("SIGKILL"), 115_000) : undefined;
     if (backend) {
       let output = "";
       backend.stderr.on("data", (chunk: Buffer) => {

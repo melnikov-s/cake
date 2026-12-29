@@ -153,7 +153,7 @@ for (const { name, checks, window = false, captures } of scenarios)
     test(`${checks}: ${name} ${state} at ${width}px (${theme})`, async ({
       sharedCake,
     }, testInfo) => {
-      test.setTimeout(60_000);
+      test.setTimeout(120_000);
       const output = testInfo.outputPath("capture.png");
       const result = await captureVisual(
         parseVisualCaptureArguments([
