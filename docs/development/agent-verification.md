@@ -81,8 +81,10 @@ scripts.
 starting the long-lived application. Development servers, interactive
 `dev/start/electron:run`, installation hooks, theme-independent metadata
 acceptance (`perf:accept`), and queue-control commands are not validation jobs.
-`theme:build` is gated. Unit tests use two workers, or one in CI; integration tests
-use one. More workers slow every job down when three run at once.
+`theme:build` is gated. A test run that starts as the only job in the main lane uses three
+workers. One that joins other jobs uses two for `pnpm test` and one for
+`pnpm test:integration`, because more workers slow every job down when three run at once.
+CI uses one (`scripts/vitest-workers.ts`).
 Playwright takes up to four, as far as the
 [Electron limit](electron-testing.md#shared-automated-run-queue) has room.
 
@@ -352,14 +354,16 @@ to debug a failure.
 
 Default `pnpm test` runs fast in-process tests, including React workflow integration tests. Files share a
 worker and its loaded modules; `tests/setup.ts` resets timers, globals, environment variables and the page
-between them. Files that mock modules or fake `Worker` get their own (`scripts/vitest-unit-projects.ts`).
+between them, and works out computed styles only when a test reads them
+(`tests/helpers/fast-computed-style.ts`). Files that mock modules or fake `Worker` get their own (`scripts/vitest-unit-projects.ts`).
 Vitest keeps compiled modules in `.vitest-cache` of each checkout; `scripts/vitest-cache.ts` limits its size,
 so it needs no cleanup.
 Tests that drive real external services (git, Vite/esbuild bundling, the Pi runtime) live in
 `tests/integration` and run with `pnpm test:integration <files>`. Its global setup builds
 the slim Electron/browser application and standalone server once before test workers
 start. Individual suites must not rebuild shared `out/` assets while other suites
-are serving them. A command that names a test of another suite, such as
+are serving them. A test that starts a backend from `tests/integration/fixtures` bundles it once per
+file with `backendBundle`. A command that names a test of another suite, such as
 `pnpm test tests/integration/example.test.ts`, stops before it runs anything and prints
 the right command.
 

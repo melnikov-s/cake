@@ -27,6 +27,7 @@ import {
   validationLane,
   validationPriority,
 } from "../../scripts/validation-run.mjs";
+import { testWorkers } from "../../scripts/vitest-workers.ts";
 import { identity, sameIdentity } from "../../scripts/electron-process-cleanup.mjs";
 // The shared supervisor's low-level cleanup cases belong to this validation suite.
 import "./electron-process-cleanup.test.mjs";
@@ -1099,6 +1100,28 @@ test(
   },
 );
 
+test(
+  "a test run uses more workers only when it is the only job",
+  { timeout: 30_000 },
+  async (t) => {
+    const f = fixture(t, { capacity: 2 });
+    const workers = (ci = false) => testWorkers(2, { ci, queuePath: f.path });
+    const own = f.start("own");
+    await f.started("own");
+    assert.equal(workers(), 3);
+    assert.equal(workers(true), 1);
+    const other = f.start("other");
+    await f.started("other");
+    assert.equal(workers(), 2);
+    f.release("own");
+    await success(own);
+    assert.equal(workers(), 3);
+    f.release("other");
+    await success(other);
+    assert.equal(testWorkers(2, { ci: false, queuePath: f.root }), 2);
+  },
+);
+
 test("all heavy package entrypoints are gated; defaults bound workers and preserve native tsc", () => {
   for (const [name, entry] of Object.entries(validationCommands)) {
     assert.equal(manifest.scripts[name], `node scripts/validation-run.mjs ${name}`, name);
@@ -1126,8 +1149,6 @@ test("all heavy package entrypoints are gated; defaults bound workers and preser
   );
   assert.match(manifest.scripts["build:start:slim"], /pnpm build:slim && pnpm start/);
   assert.deepEqual(validationCommands.typecheck.steps, [["tsc", "--noEmit", "--checkers", "1"]]);
-  assert.match(readFileSync("vitest.config.ts", "utf8"), /maxWorkers: process\.env\.CI \? 1 : 2,/);
-  assert.match(readFileSync("vitest.integration.config.ts", "utf8"), /maxWorkers:\s*1\b/);
   assert.match(
     readFileSync("playwright.config.ts", "utf8"),
     /workers: Number\(process\.env\.CAKE_ELECTRON_WORKERS \|\| 1\),/,

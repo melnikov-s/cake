@@ -9,3 +9,9 @@ export function runValidationCommand(
     label?: string;
   },
 ): Promise<number>;
+
+export function validationQueueState(path?: string): {
+  capacity: number;
+  running: number;
+  queued: number;
+};

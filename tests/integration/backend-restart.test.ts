@@ -236,7 +236,11 @@ it.each([
       }
       const recovered = await exec(
         process.execPath,
-        [backend(), stoppedWithQueue ? "continue" : hasQueue ? "recover-queued" : "recover", surface],
+        [
+          backend(),
+          stoppedWithQueue ? "continue" : hasQueue ? "recover-queued" : "recover",
+          surface,
+        ],
         {
           env: environment,
           timeout: 30_000,

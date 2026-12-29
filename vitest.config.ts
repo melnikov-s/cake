@@ -4,6 +4,7 @@ import { pathWithRealGit } from "./scripts/real-git-path.ts";
 import { standardDecorators } from "./scripts/vite-standard-decorators.ts";
 import { vitestCache } from "./scripts/vitest-cache.ts";
 import QuietReporter from "./scripts/vitest-quiet-reporter.ts";
+import { testWorkers } from "./scripts/vitest-workers.ts";
 import { unitTestProjects } from "./scripts/vitest-unit-projects.ts";
 
 /** The real backend and window in one jsdom process, on a stand-in for Electron itself. */
@@ -35,9 +36,8 @@ export default defineConfig({
   server: { watch: { ignored: ["**/.vitest-cache/**"] } },
   test: {
     ...vitestCache(import.meta.dirname),
-    // Three test runs may share a Mac with 10 cores and 16 GB. Under that load two workers
-    // finish first; three or more slow every run down. CI runners have fewer cores.
-    maxWorkers: process.env.CI ? 1 : 2,
+    // With three test runs at once two workers each finish first; more slow every run down.
+    maxWorkers: testWorkers(2),
     // A shared worker lives long enough to collect gigabytes of garbage without a limit.
     execArgv: ["--max-old-space-size=768"],
     coverage: { reporter: ["text", "html"] },
