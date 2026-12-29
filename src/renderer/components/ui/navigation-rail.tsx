@@ -49,6 +49,8 @@ export function NavigationRail({
   const ref = useRef<HTMLElement>(null);
   const focusBeforeRail = useRef<HTMLElement>(null);
   const [hovered, setHovered] = useState(false);
+  // Escape keeps the rail collapsed until the pointer leaves it.
+  const dismissed = useRef(false);
   const [canHover, setCanHover] = useState(() => window.matchMedia("(hover: hover)").matches);
   useLayoutEffect(() => {
     const media = window.matchMedia("(hover: hover)");
@@ -86,9 +88,14 @@ export function NavigationRail({
     const endDrag = () => setDragging(false);
     // Activating a rail control can replace the hovered node; Chromium then dispatches no
     // pointerleave/mouseleave for the rail, so entering any outside element ends hover.
+    // Movement inside brings back hover that a window blur ended: the pointer never left, so
+    // no enter event follows.
     const pointerOver = (event: PointerEvent) => {
-      if (!(event.target instanceof Node) || !ref.current?.contains(event.target))
+      const inside = event.target instanceof Node && !!ref.current?.contains(event.target);
+      if (!inside) {
+        dismissed.current = false;
         setHovered(false);
+      } else if (event.pointerType !== "touch" && !dismissed.current) setHovered(true);
     };
     const blur = () => {
       setHovered(false);
@@ -119,6 +126,7 @@ export function NavigationRail({
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || menuOpen || !dismissible) return;
       event.preventDefault();
+      dismissed.current = true;
       setHovered(false);
       onRevealChange?.(false);
       const activeElement = document.activeElement;

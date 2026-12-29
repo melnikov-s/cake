@@ -134,3 +134,43 @@ it("recognizes edge-revealed auto-hide rails without any fullscreen dependency",
   view.rerender(rail(true, true));
   expect(screen.getByRole("navigation").dataset.labelsVisible).toBe("true");
 });
+
+/** jsdom has no PointerEvent, and React takes a plain event without `relatedTarget` for an entry. */
+const moveBetweenControls = () =>
+  act(() => {
+    screen.getByRole("button", { name: "Project" }).dispatchEvent(
+      new MouseEvent("pointerover", {
+        bubbles: true,
+        relatedTarget: screen.getByRole("button", { name: "Cake Chat" }),
+      }),
+    );
+  });
+
+it("expands again under a pointer that stayed on the rail while the window lost focus", () => {
+  render(rail());
+  const nav = screen.getByRole("navigation");
+  fireEvent.pointerEnter(nav);
+  expect(nav.dataset.labelsVisible).toBe("true");
+  fireEvent.blur(window);
+  expect(nav.dataset.labelsVisible).toBe("false");
+  // The pointer never left, so the browser reports a move between controls and no new entry.
+  moveBetweenControls();
+  expect(nav.dataset.labelsVisible).toBe("true");
+});
+
+it("stays collapsed after Escape until the pointer leaves the rail", () => {
+  render(
+    <>
+      {rail()}
+      <main />
+    </>,
+  );
+  const nav = screen.getByRole("navigation");
+  fireEvent.pointerEnter(nav);
+  fireEvent.keyDown(document, { key: "Escape" });
+  moveBetweenControls();
+  expect(nav.dataset.labelsVisible).toBe("false");
+  fireEvent.pointerOver(screen.getByRole("main"));
+  fireEvent.pointerOver(screen.getByRole("button", { name: "Project" }));
+  expect(nav.dataset.labelsVisible).toBe("true");
+});
