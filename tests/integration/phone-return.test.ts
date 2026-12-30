@@ -188,7 +188,8 @@ const openWithoutAnswer = async (setup: Setup) => {
   await watch(page);
   setup.network.conditions.silentDown = true;
   const code = Promise.withResolvers<void>();
-  await page.route("**/*.js", async (route) => {
+  // Hold the app bundle, not the first-paint script that runs before the body is parsed.
+  await page.route("**/assets/index-*.js", async (route) => {
     await code.promise;
     await route.continue();
   });

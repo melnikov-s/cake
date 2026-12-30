@@ -414,13 +414,11 @@ export class BrowserHistoryStore extends Store<{
     if (sideChat?.target && !sideChats && !subagent) sideChat.close();
     while (current()) {
       try {
-        const opening = root.navigationStore.openSession(sessionId);
-        opening.catch(() => undefined);
-        if (visit.live) {
-          const summary = await root.sessionCatalogStore.lookup(sessionId);
-          if (current() && summary?.resolved) throw new SessionResolved();
-        }
-        await opening;
+        await root.navigationStore.openSession(sessionId);
+        // Opening already looks up the session. A second lookup would supersede that read
+        // before it can supply the working directory on a cold start.
+        if (visit.live && current() && root.sessionCatalogStore.find(sessionId)?.resolved)
+          throw new SessionResolved();
         if (this.props.connection.connected || root.sessionRegistry.findSession(sessionId)) return;
         await this.props.connection.whenConnected(this.signal);
       } catch (error) {

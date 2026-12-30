@@ -152,6 +152,24 @@ describe("browser history", () => {
     expect(tab.addresses).toEqual(["/session/one"]);
   });
 
+  it("restores a live session with one lookup when the catalog is still empty", async () => {
+    const tab = new Tab("/session/one");
+    placeMemory("owner", new MemoryStorage(), tab.browser).write({
+      address: tab.address,
+      home: projectChat,
+      live: true,
+    });
+    const lookup = vi.fn(async () => sessionSummary({ sessionId: "one", projectPath: "/work" }));
+    using page = open(tab, { sessions: [], client: { projectSessions: { lookup } } });
+    expect(page.active()).toBe("one");
+    page.connect();
+    await vi.waitFor(() => expect(page.root.sessionRegistry.findSession("one")).toBeDefined());
+    expect(lookup).toHaveBeenCalledOnce();
+    expect(page.active()).toBe("one");
+    expect(page.toasts()).toEqual([]);
+    expect(tab.addresses).toEqual(["/session/one"]);
+  });
+
   it("opens every kind of page from its address", async () => {
     for (const [address, surface] of [
       ["/cake-chat", "cake-chat"],
