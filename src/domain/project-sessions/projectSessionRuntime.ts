@@ -81,6 +81,8 @@ import {
 import type { IntegrationRegistry } from "../../services/integrations/IntegrationRegistry";
 import type { PlanUsages } from "../../services/integrations/PlanUsages";
 import { TokenUsages } from "../../services/integrations/TokenUsages";
+import type { GeneratedImages } from "../../services/filesystem/GeneratedImages";
+import { generateImage } from "../images/generateImage";
 import type { PiModels } from "../../services/pi/PiModels";
 import {
   CakeSessionRuntimes,
@@ -167,6 +169,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
   | IntegrationRegistry
   | PlanUsages
   | TokenUsages
+  | GeneratedImages
   | CakeSessionRuntimes
   | ProjectAccess
   | ProjectSessionConfiguration
@@ -222,6 +225,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
     | IntegrationRegistry
     | PlanUsages
     | TokenUsages
+    | GeneratedImages
     | CakeSessionRuntimes
     | ProjectAccess
     | ProjectSessionConfiguration
@@ -594,6 +598,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
           Effect.flatMap(TokenUsages, (usages) => usages.read(request)),
           signal,
         ),
+      generateImage: (request, signal) => run(generateImage(request), { signal }),
       // The Subagent default model setting is Cake Chat-only: Project Session subagents
       // resolve an omitted model exactly like session launches (the default preset).
       resolveModelSelection: (selection, caller) =>

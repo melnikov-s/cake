@@ -13,7 +13,7 @@ import {
   TemporaryModelDefaultsInput,
   ModelPresetValidationError,
 } from "../../contracts/model-presets/model-preset-data";
-import { PiNonChatModel } from "../../contracts/pi/model-data";
+import { NonChatModel } from "../../contracts/models/non-chat-model-catalog";
 import { ModelSelection, ModelDirectory } from "../../contracts/models/catalog";
 import { PlanUsage, PlanUsageRequest, PlanUsageSource } from "../../contracts/models/plan-usage";
 import {
@@ -44,7 +44,7 @@ const ModelPresetMutationError = Schema.Union([
 
 export const ModelRpc = RpcGroup.make(
   Rpc.make("nonChatModels.list", {
-    success: Schema.Array(PiNonChatModel),
+    success: Schema.Array(NonChatModel),
     error: ModelCatalogError,
   }),
   Rpc.make("nonChatModels.updatePreference", {

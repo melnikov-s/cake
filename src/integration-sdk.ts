@@ -1,4 +1,4 @@
-/** Public, standalone TypeScript contract. A trusted integration module default-exports a CakeIntegration or a CakeVoiceIntegration. */
+/** Public, standalone TypeScript contract. A trusted integration module default-exports a CakeIntegration, a CakeVoiceIntegration or a CakeImageIntegration. */
 export type Json =
   | null
   | boolean
@@ -1209,6 +1209,51 @@ export interface IntegrationVoices {
   }): Promise<void>;
   remove?(request: { readonly voice: string }): Promise<void>;
 }
+/**
+ * A model that makes images. Any session can use it, whichever integration runs that session. The
+ * user chooses a default in Settings → Images.
+ */
+export interface IntegrationImageModel {
+  /** Permanent, like `id`: the user's choice refers to both. */
+  readonly provider: string;
+  readonly id: string;
+  readonly name: string;
+  /** Where a prompt goes and what an image costs, in one sentence for the user and for agents. */
+  readonly terms?: string;
+  /** Why it can't make images now, in a short sentence for the user. */
+  readonly unavailable?: string;
+}
+export interface IntegrationImage {
+  /** PNG, JPEG, WebP or GIF, such as "image/png". */
+  readonly mimeType: string;
+  /** Base64 without a data URL prefix. */
+  readonly data: string;
+  /** What the image was really made from, if that isn't the prompt. */
+  readonly revisedPrompt?: string;
+}
+export interface IntegrationImages {
+  /** Cake asks before each image and when Settings or an agent lists models. Makes nothing. */
+  list(request?: { readonly signal?: AbortSignal }): Promise<readonly IntegrationImageModel[]>;
+  /**
+   * Makes one image. Never try again by yourself, because each try can cost the user something.
+   * `signal` aborts when the user stops it or after 4.5 minutes; stop the actual work then. Throw
+   * a short, plain reason on failure, which Cake shows. Cake saves the image.
+   */
+  generate(request: {
+    readonly provider: string;
+    readonly model: string;
+    readonly prompt: string;
+    readonly signal: AbortSignal;
+  }): Promise<IntegrationImage>;
+}
+/** Default-export this instead of a CakeIntegration to add image models without an agent. */
+export interface CakeImageIntegration extends IntegrationDescriptor {
+  readonly images: IntegrationImages;
+  readonly voices?: IntegrationVoices;
+  /** See `CakeIntegration.initialize`. */
+  initialize?(host: { readonly dataDir: string }): void | Promise<void>;
+  dispose?(): Promise<void>;
+}
 /** Default-export this instead of a CakeIntegration to add voices without an agent. */
 export interface CakeVoiceIntegration extends IntegrationDescriptor {
   readonly voices: IntegrationVoices;
@@ -1237,6 +1282,8 @@ export interface CakeIntegration extends IntegrationDescriptor {
   readonly history?: IntegrationHistory;
   /** Voices that Cake can speak with, in any session and not only this integration's. */
   readonly voices?: IntegrationVoices;
+  /** Models that make images for any session, not only this integration's. */
+  readonly images?: IntegrationImages;
   /** An alternate (remote) workspace service. Implies `capabilities.remoteWorkspace`. */
   workspace?(workingDirectory: string): Promise<IntegrationWorkspace>;
   /**

@@ -9,10 +9,31 @@ The snapshot contains provider/modelId/thinkingLevel/fastMode, optional preset:{
 Drafts/queues/recovery/Pi history store the same text, not separate chip state. Copying a chip copies canonical text; invalid tokens remain literal.
 A reference alone is not authorization to create an agent.
 
+## Make an image from text
+
+`images.generate {"prompt":"..."}` works in every Project Session and permanent chat, whichever integration runs it. It makes one image, saves the original and returns path, markdown and the model used. Put markdown in your reply; nothing is shown before that. Leave the file in place and copy it for other uses. It takes text only.
+
+Which model:
+
+1. model in the call, `{integration, provider, modelId}`. Name one only if the user did. Without integration it is Pi's.
+2. The user's Preferred image model in Settings → Images (`models.imagePreference`).
+3. Pi. If it has several usable models, the error lists them: call again with one.
+
+`settings.providers.list {"type":"image"}` lists the image models of every integration that is on. One that is off offers none; ask the user before you turn it on.
+
+| Integration | Where the prompt goes                            | What it costs                           |
+| ----------- | ------------------------------------------------ | --------------------------------------- |
+| Pi          | The model's provider, such as OpenRouter         | That provider bills each image          |
+| Codex       | OpenAI, through the user's own Codex and sign-in | Each image uses the user's ChatGPT plan |
+
+Keep secrets and private details out of the prompt. The call can take a few minutes. After an error, report it: neither repeat the call nor change to another integration without asking, because each try can cost.
+
+The rest of this page is for Pi's codemode, for reference images and classifiers.
+
 ## Resolve a preference
 
 Inside codemode, call tools.cake with command:models.select-non-chat and input:{type:"image"}. Typed return is {command,result}; use result.model with models.generateImages.
-If null, discover models.getAvailableOfType("image"). Explicit requested:{provider,modelId} overrides preference.
+If null, discover models.getAvailableOfType("image"). It fails if the preferred image model belongs to another integration, because codemode runs only Pi's. Explicit requested:{provider,modelId} overrides preference.
 Unavailable requested/preferred models require asking before billed substitution. Preferences are advisory, not access restrictions.
 For classifiers use type:"classifier", then models.classify(model,{state,questions}). Preferences do not enable automatic routing/background classification. Never select an image model as the chat model.
 

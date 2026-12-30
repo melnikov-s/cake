@@ -326,6 +326,7 @@ async function fixture(
                 logout: (provider) => Effect.promise((signal) => logout({ provider }, { signal })),
                 resolve: (selection) => Effect.succeed(selection),
                 complete: () => Effect.die("Unexpected completion"),
+                generateImage: () => Effect.die("Unexpected image"),
               }),
             ),
             Effect.provide(

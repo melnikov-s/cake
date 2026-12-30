@@ -22,6 +22,8 @@ export interface CakePaths {
   worktrees: string;
   /** Images that messages link to, copied from checkouts that Cake deleted. */
   savedImages: string;
+  /** Images that agents made with images.generate. */
+  generatedImages: string;
   /** Private writable directories for installed integrations (`<id>`, mode 0700). */
   integrationData: string;
   /** Retained host operational logs, not Pi transcripts. */
@@ -64,6 +66,7 @@ export function resolveCakePaths(options: ResolveCakePathsOptions): CakePaths {
     reviews: join(state, "reviews"),
     worktrees: join(state, "worktrees.json"),
     savedImages: join(state, "saved-images"),
+    generatedImages: join(state, "generated-images"),
     integrationData: join(state, "integration-data"),
     logs: join(home, "logs"),
     worktreeLogs: join(home, "logs", "worktrees"),

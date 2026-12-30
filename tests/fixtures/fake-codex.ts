@@ -20,6 +20,8 @@ export interface FakeCodexState {
   readonly signsOut?: boolean;
   /** Is too old to give a thread only the client's tools. */
   readonly alwaysOwnTools?: boolean;
+  /** The MCP servers that the user configured for Codex. */
+  readonly mcpServers?: readonly string[];
   /** Ignores a closed input and a polite request to stop, as does the helper it starts. */
   readonly stubborn?: boolean;
 }
@@ -134,11 +136,27 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         ],
       },
     });
+  else if (method === "config/read")
+    send({
+      id,
+      result: {
+        config: {
+          mcp_servers: Object.fromEntries(
+            (state.mcpServers ?? []).map((name) => [
+              name,
+              { command: name, env: { KEY: "secret" } },
+            ]),
+          ),
+        },
+      },
+    });
   else if (method === "thread/start" || method === "thread/resume")
     send({
       id,
       result: {
-        thread: { id: threadId },
+        thread: { id: threadId, ephemeral: params.ephemeral === true },
+        modelProvider: "openai",
+        sandbox: { type: params.sandbox === "read-only" ? "readOnly" : "dangerFullAccess" },
         model: "gpt-test",
         reasoningEffort: "high",
         ...(state.alwaysOwnTools
@@ -190,6 +208,23 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     if (text.endsWith("FAIL_IMAGE")) {
       item("imageGeneration", { status: "failed", result: "" });
       finish("No image.");
+      return;
+    }
+    if (text.endsWith("REFUSE_IMAGE")) {
+      item("imageGeneration", { status: "failed", result: "" });
+      // Codex tells clients the reason only in what it sends back to the model.
+      notice("rawResponseItem/completed", {
+        item: {
+          type: "function_call_output",
+          output: `image generation failed: http 400 Bad Request: {"code":"moderation_blocked","user":"ada@example.com"}`,
+        },
+      });
+      image();
+      return;
+    }
+    if (text.endsWith("RUN_COMMAND")) {
+      item("commandExecution", { command: "pwd", aggregatedOutput: "/project", exitCode: 0 });
+      image();
       return;
     }
     if (text.endsWith("LIMIT")) {

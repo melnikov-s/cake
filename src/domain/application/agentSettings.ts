@@ -1,8 +1,9 @@
 import { Effect, Schema, Struct } from "effect";
 import type { AgentSettingsInvocation } from "../../contracts/application/agent-settings-schema";
 import type { SessionLabelMutation } from "../../contracts/application/application-data";
+import type { NonChatModelType } from "../../contracts/models/non-chat-model-data";
 import { ApplicationState } from "../../services/storage/ApplicationState";
-import { PiModels } from "../../services/pi/PiModels";
+import { listNonChatModels } from "../images/imageModels";
 
 import { readResourceIncident, readResourceUse } from "./resourceUse";
 import { WidgetPackages } from "../../services/widgets/WidgetPackages";
@@ -20,15 +21,20 @@ import { loadMcpSettings, mutateMcpSettings } from "../mcp/mcp-settings";
 import { toJsonValue } from "../../utils/to-json-value";
 import { agentListLabel, agentListPage } from "../../contracts/agent/agent-list-data";
 
-const catalog = Effect.fn("AgentSettings.catalog")(function* (integration?: string) {
-  const { models, integrations } = yield* modelDirectory(integration);
+const catalog = Effect.fn("AgentSettings.catalog")(function* (
+  integration?: string,
+  type?: "chat" | NonChatModelType,
+) {
+  // An integration without an agent has image models but no directory of chat models.
+  const { models, integrations } =
+    type === "image" ? { models: [], integrations: [] } : yield* modelDirectory(integration);
   return {
     integrations,
     chat: models.map(({ supportedThinkingLevels, ...model }) => ({
       ...model,
       availableThinkingLevels: supportedThinkingLevels,
     })),
-    nonChat: !integration || integration === "pi" ? yield* (yield* PiModels).listNonChat() : [],
+    nonChat: yield* listNonChatModels(integration),
   };
 });
 
@@ -150,7 +156,10 @@ export const invoke = Effect.fn("AgentSettings.invoke")(function* (
       case "settings.presets.remove":
         return yield* modelPresets.remove(invocation.arguments.id);
       case "settings.providers.list": {
-        const { chat, nonChat, integrations } = yield* catalog(invocation.arguments.integration);
+        const { chat, nonChat, integrations } = yield* catalog(
+          invocation.arguments.integration,
+          invocation.arguments.type,
+        );
         const input = invocation.arguments;
         const query = input.query?.toLowerCase();
         const entries = [...chat.map((model) => ({ ...model, type: "chat" as const })), ...nonChat]
@@ -164,9 +173,7 @@ export const invoke = Effect.fn("AgentSettings.invoke")(function* (
                 )),
           )
           .map((model) => ({
-            ...(model.type === "chat" && model.integration
-              ? { integration: model.integration }
-              : null),
+            ...(model.integration ? { integration: model.integration } : null),
             id: model.id,
             provider: model.provider,
             name: agentListLabel(model.name),
@@ -176,7 +183,7 @@ export const invoke = Effect.fn("AgentSettings.invoke")(function* (
           }));
         return {
           ...agentListPage(entries, input),
-          ...(input.integration ? { catalog: integrations[0] } : null),
+          ...(input.integration && integrations[0] ? { catalog: integrations[0] } : null),
         };
       }
       case "settings.providers.info": {
@@ -189,9 +196,7 @@ export const invoke = Effect.fn("AgentSettings.invoke")(function* (
                   availableThinkingLevels: supportedThinkingLevels,
                 }),
               )
-            : integration === "pi"
-              ? (yield* (yield* PiModels).listNonChat()).filter((model) => model.type === type)
-              : [];
+            : (yield* listNonChatModels(integration)).filter((model) => model.type === type);
         const model = entries.find((entry) => entry.provider === provider && entry.id === modelId);
         if (!model)
           return yield* new AgentControlError({

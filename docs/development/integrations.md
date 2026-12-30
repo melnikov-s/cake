@@ -271,6 +271,25 @@ Cake looks for `agy` on `PATH`, then in `~/.local/bin`. To use one exact program
 
 **Testing it.** Never run the real `agy` in a test. `installFakeAgy` in `tests/helpers/fakeAgy.ts` installs `tests/fixtures/fake-agy.ts`, which speaks `agy acp` JSON-RPC 2.0 over stdio and writes real-looking `transcript_full.jsonl` files and SQLite trajectory databases. It names itself with `CAKE_ANTIGRAVITY_EXECUTABLE`, and `tests/setup.ts` and the Electron setup point that variable at `/nowhere/agy`, so a test that forgets the fake can never reach the real program or logged-in account.
 
+## Image models
+
+`images.generate` makes an image for any session or permanent chat, whichever integration runs it. The models come from integrations, as voices do, and form one list: **Settings → Images** and `settings.providers.list {"type":"image"}` show it.
+
+| Integration | Image models                                                                                                      |
+| ----------- | ----------------------------------------------------------------------------------------------------------------- |
+| Pi          | Those of its providers, such as OpenRouter. Each image is billed there.                                           |
+| Codex       | The image generation of the installed Codex, on the user's ChatGPT plan. Not with an API key.                     |
+| Claude      | None.                                                                                                             |
+| Antigravity | None. Its agent has a `generate_image` tool, but the CLI offers no way to make an image apart from an agent turn. |
+
+**An integration takes part by supplying `images`** (`IntegrationImages` in `src/integration-sdk.ts`): `list` and `generate`. One without an agent exports a `CakeImageIntegration`. The [guide for authors](../../src/services/agent/skills/create-integration/images.md) has an example. `imageSources` in `IntegrationRegistry` holds those that are on, so an integration that is off offers nothing.
+
+**Cake decides which one** in `src/domain/images/generateImage.ts`: the model in the call, else the user's Preferred image model, else Pi. If that one can't make the image, the agent gets the reason and the names of the others. Cake never changes to another integration and never repeats a request, because each can cost something. It stops a request after 4.5 minutes.
+
+**The image is saved** in `state/generated-images` under Cake home, readable only by the user. It belongs to no checkout, so it still shows after a restart and after its session's worktree is gone. Cake never deletes it.
+
+**Codex makes one image and nothing else** (`builtin/codex/image-generation.ts`). Cake starts it in a thread that is never saved, with no environment, a read-only sandbox, no approvals, no Cake tools, no project instructions, and the user's MCP servers and notify program off. It ends Codex at the first result, or as soon as Codex starts anything else. Three things stay outside Cake's control: Codex adds the user's global `AGENTS.md` to the request, keeps its own copy of the image in `~/.codex/generated_images`, and may itself repeat a request that failed with a server error.
+
 ## Plan usage
 
 **Plan usage** in the left toolbar shows how much of each limit is used and when it resets. It opens the same view on desktop, in the browser app and on a phone.

@@ -1,3 +1,7 @@
+/** One blue pixel. */
+export const fixtureImage =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPj/HwADAgH/p7Z6WQAAAABJRU5ErkJggg==";
+
 /** Deterministic native provider fixture. Never sends a network request. */
 export function nonChatProviderSource(tracePath: string): string {
   return `
@@ -31,7 +35,10 @@ export default (pi) => {
         appendFileSync(${JSON.stringify(tracePath)}, "cancelled\\n");
         return { provider: model.provider, model: model.id, output: [], stopReason: "aborted" };
       }
-      return { provider: model.provider, model: model.id, output: [{ type: "text", text: model.id }], stopReason: "stop" };
+      const { text } = context.input.find(p => p.type === "text");
+      if (text === "refuse") return { provider: model.provider, model: model.id, output: [], stopReason: "error", errorMessage: "Fixture credit is used up" };
+      const image = text === "fixture" ? [] : [{ type: "image", mimeType: "image/png", data: "${fixtureImage}" }];
+      return { provider: model.provider, model: model.id, output: [{ type: "text", text: model.id }, ...image], stopReason: "stop" };
     },
     async classify(model, context) {
       appendFileSync(${JSON.stringify(tracePath)}, JSON.stringify({ type: "classifier", model: model.id, context }) + "\\n");

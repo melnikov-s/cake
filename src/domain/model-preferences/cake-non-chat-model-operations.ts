@@ -48,6 +48,7 @@ export function createCakeNonChatModelOperations(
       result:
         "Structured {type, source, model}; model is {provider,id}, or null when no preference lets the agent choose. Unavailable references fail explicitly.",
       guidance: [
+        "To make an image from text, use images.generate. This is for codemode, such as for reference images. It fails if the user's image model isn't Pi's.",
         "Codemode: use result.model from models.select-non-chat with generateImages or classify. Inspect errors before substitution.",
         "Pass requested {provider,modelId} when the user explicitly asks for a model; it overrides the preference. A preference is not a restriction.",
         "When model is null, choose from native models.getAvailableOfType(type). If selection fails, report unavailable credentials/model and ask the user before substituting another billed model.",
@@ -59,6 +60,10 @@ export function createCakeNonChatModelOperations(
         const decoded = await Schema.decodeUnknownPromise(selectionInput)(input);
         const reference = decoded.requested ?? readPreferences()[decoded.type];
         if (!reference) return { type: decoded.type, source: "agent", model: null };
+        if ((reference.integration ?? "pi") !== "pi")
+          throw new Error(
+            `The ${decoded.requested ? "requested" : "preferred"} ${decoded.type} model belongs to ${reference.integration}, and codemode runs only Pi's models. For an image from text, use images.generate. No substitution was made.`,
+          );
         const available = await runtime.getAvailableOfType(decoded.type, undefined, {
           signal: context.signal,
         });

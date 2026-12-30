@@ -7,12 +7,12 @@ import {
 import { planUsageSources } from "../../domain/model-preferences/plan-usage";
 import { PlanUsages } from "../../services/integrations/PlanUsages";
 import { TokenUsages } from "../../services/integrations/TokenUsages";
-import { PiModels } from "../../services/pi/PiModels";
+import { listNonChatModels } from "../../domain/images/imageModels";
 import { ModelRpc } from "../protocol/ModelRpc";
 import { updateNonChatModelPreference } from "../../domain/model-preferences/non-chat-model-preferences";
 
 export const modelHandlers = ModelRpc.of({
-  "nonChatModels.list": () => Effect.flatMap(PiModels, (models) => models.listNonChat()),
+  "nonChatModels.list": () => listNonChatModels(),
   "nonChatModels.updatePreference": (input) => updateNonChatModelPreference(input),
   "models.list": () => modelDirectory(),
   "models.coordinatorList": () => modelDirectory("pi"),

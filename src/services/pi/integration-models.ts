@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect";
 import { ThinkingLevel, catalogRows } from "../../contracts/models/catalog";
 import type {
   IntegrationCatalog,
+  IntegrationImages,
   IntegrationModels,
   IntegrationProvider,
 } from "../../integration-sdk";
@@ -92,4 +93,30 @@ export const makePiModels = Effect.fn("Pi.integrationModels")(function* (
     inherit: async (selection) => selection,
   };
   return api;
+});
+
+/** Pi's image models, with the sign-ins and API keys that the user gave Pi. */
+export const makePiImages = Effect.fn("Pi.integrationImages")(function* () {
+  const pi = yield* PiModels;
+  const run = runInOperationWith(yield* Effect.context<never>());
+  const list = Effect.fn("Pi.imageModels")(function* () {
+    return (yield* pi.listNonChat())
+      .filter(({ type }) => type === "image")
+      .map(({ provider, providerName, id, name, available }) => ({
+        provider,
+        id,
+        name,
+        terms: `Prompts go to ${providerName}, which bills each image.`,
+        ...(available
+          ? null
+          : {
+              unavailable: `It needs a sign-in or API key for ${providerName} in Settings → Images.`,
+            }),
+      }));
+  });
+  return {
+    list: (request) => run(list(), { signal: request?.signal }),
+    generate: ({ provider, model, prompt, signal }) =>
+      run(pi.generateImage({ provider, modelId: model }, prompt), { signal }),
+  } satisfies IntegrationImages;
 });

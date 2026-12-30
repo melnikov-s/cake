@@ -58,7 +58,7 @@ it.live("speaks with the voice of an installed integration that has no agent", (
     yield* registry.register(yield* loadIntegration(source));
     // It adds voices, not an agent that sessions could use.
     expect((yield* registry.list()).map(({ id }) => id)).toEqual(["pi"]);
-    expect((yield* Effect.flip(registry.get("tone"))).message).toContain("only offers voices");
+    expect((yield* Effect.flip(registry.get("tone"))).message).toContain("has no agent");
 
     // Another integration, whose voice needs a download first.
     const model = { installed: false };

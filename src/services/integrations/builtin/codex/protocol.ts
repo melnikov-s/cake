@@ -76,7 +76,9 @@ export const Turn = Schema.Struct({
   id: Schema.String,
   status: Schema.String,
   items: Schema.Array(Schema.Unknown),
-  error: maybe(Schema.Struct({ message: Schema.String })),
+  error: maybe(
+    Schema.Struct({ message: Schema.String, codexErrorInfo: Schema.optionalKey(Schema.Unknown) }),
+  ),
 });
 export type Turn = typeof Turn.Type;
 export const Thread = Schema.Struct({

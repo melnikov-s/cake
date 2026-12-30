@@ -48,6 +48,7 @@ import {
   observeFastModeResponse,
   supportsFastMode,
 } from "../fast-mode";
+import type { NonChatModelReference } from "../../../contracts/models/non-chat-model-data";
 import { registerAgentDirectoryExtensionProviders } from "../runtime/extension-providers";
 import { safeError } from "../../../utils/safe-error";
 
@@ -608,6 +609,35 @@ export const makePiModelsLive = (agentDirectory: string) =>
         });
       });
 
+      const generateImage = Effect.fn("PiModelsLive.generateImage")(function* (
+        reference: NonChatModelReference,
+        prompt: string,
+      ) {
+        const runtime = yield* getRuntime();
+        return yield* Effect.tryPromise({
+          try: async (signal) => {
+            const model = runtime.getModelOfType("image", reference.provider, reference.modelId);
+            if (!model)
+              throw new Error(`Unknown image model ${reference.provider}/${reference.modelId}`);
+            const { output, stopReason, errorMessage } = await runtime.generateImages(
+              model,
+              { input: [{ type: "text", text: prompt }] },
+              { signal, maxRetries: 0 },
+            );
+            if (stopReason !== "stop") throw new Error(errorMessage ?? "The request was stopped");
+            const image = output.find((block) => block.type === "image");
+            if (!image) {
+              const said = output.flatMap((block) => (block.type === "text" ? [block.text] : []));
+              throw new Error(
+                `The model returned no image${said.length ? ` and answered: ${said.join(" ").slice(0, 500)}` : ""}`,
+              );
+            }
+            return { mimeType: image.mimeType, data: image.data };
+          },
+          catch: piSdkError("generateImage"),
+        });
+      });
+
       return makePiModels({
         defaults: Effect.fn("PiModelsLive.defaults")(() =>
           Effect.sync(() => {
@@ -630,6 +660,7 @@ export const makePiModelsLive = (agentDirectory: string) =>
         login,
         logout,
         complete,
+        generateImage,
       });
     }),
   );

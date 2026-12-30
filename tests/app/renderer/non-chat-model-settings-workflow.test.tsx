@@ -7,7 +7,8 @@ import { projectPiSettings } from "../../../src/services/pi/runtime/settings-tra
 import { cakeDefaultTools } from "../../../src/contracts/pi/native-tool-defaults";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
 import type { NonChatModelPreferences } from "../../../src/contracts/models/non-chat-model-data";
-import type { PiNonChatModel } from "../../../src/contracts/pi/model-data";
+import type { NonChatModel } from "../../../src/contracts/models/non-chat-model-catalog";
+import type { IntegrationPluginInfo } from "../../../src/contracts/integrations/plugins";
 import type { Client } from "../../../src/renderer/client/Client";
 import type { ModelOption } from "../../../src/contracts/conversations/session-contract";
 import { SettingsPage } from "../../../src/renderer/components/settings-page";
@@ -29,7 +30,13 @@ const chatModel: ModelOption = {
   available: true,
   authTypes: ["api_key"],
 };
-const catalog: PiNonChatModel[] = [
+const codexEntry: IntegrationPluginInfo = {
+  id: "cake.codex",
+  name: "Codex",
+  builtin: true,
+  enabled: true,
+};
+const catalog: NonChatModel[] = [
   {
     type: "image",
     provider: "openrouter",
@@ -90,8 +97,10 @@ function deferred<T>() {
 async function setup(
   updatePreference: Client["nonChatModels"]["updatePreference"],
   initial: NonChatModelPreferences = { image: reference("image-a") },
+  listed: NonChatModel[] = catalog,
+  integrations: IntegrationPluginInfo[] = [],
 ) {
-  let entries = catalog;
+  let entries = listed;
   let pi = projectPiSettings(SettingsManager.inMemory({ defaultTools: [...cakeDefaultTools] }));
   const login = vi.fn<Client["models"]["login"]>(async () => {
     entries = entries.map((entry) =>
@@ -109,6 +118,7 @@ async function setup(
   const fixture = createRendererStoreFixture({
     client: {
       nonChatModels: { list: async () => entries, updatePreference },
+      ...(integrations.length ? { integrationPlugins: { list: async () => integrations } } : null),
       models: { list: async () => [chatModel], refresh: async () => {}, login },
       piSettings: { get: async () => pi, update: updatePi },
     },
@@ -187,6 +197,48 @@ describe("Non-chat model settings workflow", () => {
     await h.user.click(screen.getByRole("button", { name: "Utility model" }));
     await screen.findByRole("button", { name: /Chat fixture/ });
     expect(screen.queryByRole("button", { name: /Jev|Image A|Image B/ })).toBeNull();
+  });
+
+  it("offers the image models of every integration, and keeps a choice whose integration is off", async () => {
+    const preference = {
+      integration: "cake.codex",
+      provider: "openai",
+      modelId: "image-generation",
+    };
+    const model: NonChatModel = {
+      type: "image",
+      integration: preference.integration,
+      integrationName: "Codex",
+      provider: preference.provider,
+      providerName: preference.provider,
+      id: preference.modelId,
+      name: "Codex image generation",
+      terms: "Prompts go to OpenAI, and each image uses your ChatGPT plan.",
+      input: ["text"],
+      authenticated: true,
+      available: true,
+      authTypes: [],
+    };
+    const update = vi.fn<Client["nonChatModels"]["updatePreference"]>(
+      async ({ type, preference }) => (preference ? { [type]: preference } : {}),
+    );
+    using h = await setup(update, {}, [...catalog, model], [codexEntry]);
+    await h.user.click(screen.getByRole("button", { name: /^Images\b/ }));
+    const names = [...selection().querySelectorAll("optgroup")].map(({ label }) => label);
+    expect(names).toEqual(["Pi", "Codex"]);
+    await h.user.selectOptions(selection(), nonChatModelChoiceValue(preference));
+    await screen.findByText(/uses your ChatGPT plan/);
+    expect(update).toHaveBeenCalledWith({ type: "image", preference }, expect.anything());
+    // Pi's accounts below don't include it.
+    expect(screen.queryByText("openai")).toBeNull();
+    h[Symbol.dispose]();
+
+    using off = await setup(update, { image: preference }, catalog, [
+      { ...codexEntry, enabled: false },
+    ]);
+    await off.user.click(screen.getByRole("button", { name: /^Images\b/ }));
+    expect(selection()).toHaveProperty("value", nonChatModelChoiceValue(preference));
+    expect(screen.getByText(/Codex is turned off\. Turn it on in Settings/)).toBeTruthy();
   });
 
   it("queues optimistic changes, adopts a newer backend event and ignores stale responses", async () => {

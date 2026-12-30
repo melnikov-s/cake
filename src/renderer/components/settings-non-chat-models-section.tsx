@@ -1,7 +1,10 @@
 import { SettingsGroup, SettingsSection } from "./settings/settings-section";
 import { SettingsRow } from "./settings/settings-row";
 import { observer } from "r-state-tree/react";
-import type { NonChatModelType } from "../../contracts/models/non-chat-model-data";
+import type {
+  NonChatModelReference,
+  NonChatModelType,
+} from "../../contracts/models/non-chat-model-data";
 import type { NonChatModelSettingsStore } from "../stores/NonChatModelSettingsStore";
 import type { ProviderSettingsStore } from "../stores/ProviderSettingsStore";
 import { SettingsProvidersSection } from "./settings-providers-section";
@@ -21,8 +24,12 @@ export const SettingsNonChatModelsSection = observer(function SettingsNonChatMod
   const models = providers.catalog.nonChatModels.filter((model) => model.type === type);
   const preference = preferences.preferences[type];
   const value = preference ? nonChatModelChoiceValue(preference) : "";
-  const modelValue = (model: (typeof models)[number]) =>
-    nonChatModelChoiceValue({ provider: model.provider, modelId: model.id });
+  const reference = (model: (typeof models)[number]): NonChatModelReference => ({
+    ...(model.integration ? { integration: model.integration } : null),
+    provider: model.provider,
+    modelId: model.id,
+  });
+  const modelValue = (model: (typeof models)[number]) => nonChatModelChoiceValue(reference(model));
   const selected = models.find((model) => modelValue(model) === value);
   const groups = providers.catalog.allModelsByProvider.flatMap((group) => {
     const entries = group.models.filter((model) => "type" in model && model.type === type);
@@ -31,6 +38,15 @@ export const SettingsNonChatModelsSection = observer(function SettingsNonChatMod
       : [];
   });
   const label = type === "image" ? "image" : "classifier";
+  const owners = Map.groupBy(models, (model) => model.integrationName ?? "Pi");
+  const { integrations } = providers.catalog;
+  const owner = preference?.integration;
+  // One that is off offers no models, so the choice stays but can't be used.
+  const missing = !preference
+    ? undefined
+    : integrations.turnedOff(owner)
+      ? `${integrations.nameOf(owner!)} is turned off`
+      : "not in current catalog";
   return (
     <div className="grid gap-5">
       <SettingsSection titleId={`setting-${type}-preference`} title="Default">
@@ -51,29 +67,35 @@ export const SettingsNonChatModelsSection = observer(function SettingsNonChatMod
                     const model = models.find(
                       (candidate) => modelValue(candidate) === event.target.value,
                     );
-                    if (model)
-                      void preferences.select(type, {
-                        provider: model.provider,
-                        modelId: model.id,
-                      });
+                    if (model) void preferences.select(type, reference(model));
                   }
                 }}
               >
-                <option value="">No preference — agent chooses</option>
+                <option value="">
+                  {type === "image"
+                    ? "No preference — Pi, agent chooses the model"
+                    : "No preference — agent chooses"}
+                </option>
                 {preference && !selected && (
                   <option value={value}>
-                    {preference.provider}/{preference.modelId} — not in current catalog
+                    {preference.provider}/{preference.modelId} — {missing}
                   </option>
                 )}
-                {models.map((model) => (
-                  <option key={modelValue(model)} value={modelValue(model)}>
-                    {model.providerName} / {model.name} ({model.id})
-                    {model.available
-                      ? ""
-                      : model.authenticated
-                        ? " — unavailable"
-                        : " — credentials required"}
-                  </option>
+                {[...owners].map(([name, owned]) => (
+                  <optgroup key={name} label={name}>
+                    {owned.map((model) => (
+                      <option key={modelValue(model)} value={modelValue(model)}>
+                        {model.integration
+                          ? model.name
+                          : `${model.providerName} / ${model.name} (${model.id})`}
+                        {model.available
+                          ? ""
+                          : model.authenticated || model.integration
+                            ? " — unavailable"
+                            : " — credentials required"}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </Select>
             )}
@@ -86,13 +108,15 @@ export const SettingsNonChatModelsSection = observer(function SettingsNonChatMod
         )}
         {preference && !selected?.available && (
           <Callout variant="warning">
-            This preference is not currently available. Connect its provider or choose another
-            model.
+            {selected?.unavailable ??
+              (integrations.turnedOff(owner)
+                ? `${integrations.unavailableReason(owner!)} Or choose another model.`
+                : "This preference is not currently available. Connect its provider or choose another model.")}
           </Callout>
         )}
         <p className="px-0.5 text-xs text-muted-foreground">
           {type === "image"
-            ? "Requires native codemode in Execution & resources. Generation may incur provider charges."
+            ? (selected?.terms ?? "Pi’s models bill each image.")
             : "Requires native codemode in Execution & resources. Choosing a preference does not enable background classification or Auto routing."}
         </p>
       </SettingsSection>

@@ -83,7 +83,7 @@ const decode = Schema.decodeUnknownOption(
   ),
 );
 
-interface Handlers {
+export interface Handlers {
   notice?(method: string, params: Json): void;
   call?(method: string, params: Json): Promise<Json>;
   exited?(error: Error): void;

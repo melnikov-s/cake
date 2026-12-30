@@ -36,6 +36,7 @@ import { AgentAvailability } from "../services/pi/AgentAvailability";
 import { ClientConnectionsLive } from "../services/clients/ClientConnections";
 import { ClientEventsLive } from "../services/clients/ClientEventsLive";
 import { ClientWorkspacesLive } from "../services/clients/ClientWorkspacesLive";
+import { makeGeneratedImagesLive } from "../services/filesystem/GeneratedImages";
 import { makeSavedImagesLive } from "../services/filesystem/SavedImages";
 import { makeWorkspaceFilesLive } from "../services/filesystem/WorkspaceFilesLive";
 import { makeAttachmentUploadsLive } from "../services/filesystem/AttachmentUploadsLive";
@@ -278,6 +279,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     ),
     makeWorktreeStorageLive(paths.worktrees),
     makeSavedImagesLive(paths.savedImages),
+    makeGeneratedImagesLive(paths.generatedImages),
     SessionCatalogChanges.layer,
     CakeChatComposerPresence.layer,
   ).pipe(Layer.provide(BootstrapLive));

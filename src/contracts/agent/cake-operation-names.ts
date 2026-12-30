@@ -22,6 +22,7 @@ const operations = {
   diagnostics: `search`,
   "ephemeral-instructions": `add list remove set-until-compaction`,
   html: `present`,
+  images: `generate`,
   interview: `open`,
   memory: `discussed health link outline query read recall related rename-topic search set-subject`,
   messages: `list open present read show-result`,

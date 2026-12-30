@@ -19,7 +19,7 @@ import {
 } from "../integrations/CakeSessionRuntimes";
 import { piActions } from "./integration-actions";
 import { makePiHistory } from "./integration-history";
-import { makePiModels } from "./integration-models";
+import { makePiImages, makePiModels } from "./integration-models";
 import { piMessages, piOptions, piSnapshot } from "./integration-projection";
 import {
   contextOfCall,
@@ -219,6 +219,7 @@ export const makePiIntegration = Effect.fn("PiIntegration.make")(function* (
 ) {
   const { sessionDirectory } = yield* ProjectSessionConfiguration;
   const models = yield* makePiModels(native);
+  const images = yield* makePiImages();
   // Pi's agent calls back long after this. Without this context its log messages are lost.
   const services = yield* Effect.context<never>();
   const run = runInOperationWith(services);
@@ -239,6 +240,7 @@ export const makePiIntegration = Effect.fn("PiIntegration.make")(function* (
     },
     history: makePiHistory(services, native, sessionDirectory),
     models,
+    images,
   };
   return {
     ...descriptor,

@@ -5,6 +5,7 @@ import {
 } from "../../../src/services/integrations/IntegrationRegistry";
 import { PlanUsages } from "../../../src/services/integrations/PlanUsages";
 import { TokenUsages } from "../../../src/services/integrations/TokenUsages";
+import { GeneratedImages } from "../../../src/services/filesystem/GeneratedImages";
 import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
 import { makePiHistory } from "../../../src/services/pi/integration-history";
 import { makePiModels as makeModelApi } from "../../../src/services/pi/integration-models";
@@ -49,6 +50,8 @@ export const withPiModelRegistry = <R, E, I>(layer: Layer.Layer<R | PiModels, E,
     // No fixture reads the plan usage or the transcripts of the person who runs the tests.
     Layer.merge(Layer.mock(PlanUsages, {})),
     Layer.merge(Layer.mock(TokenUsages, {})),
+    // No fixture saves an image in the Cake home of that person.
+    Layer.merge(Layer.mock(GeneratedImages, {})),
     Layer.provideMerge(layer),
   );
 

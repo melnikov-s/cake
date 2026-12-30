@@ -71,6 +71,7 @@ import { createCakeModelOperations } from "../domain/model-presets/cake-model-op
 import { createPlanUsageOperations } from "../domain/model-preferences/cake-plan-usage-operations";
 import { createTokenUsageOperations } from "../domain/model-preferences/cake-token-usage-operations";
 import { createCakeNonChatModelOperations } from "../domain/model-preferences/cake-non-chat-model-operations";
+import { createImageOperations } from "../domain/images/cake-image-operations";
 import { createWidgetAttachmentOperations } from "../domain/widgets/cake-widget-attachment-operations";
 import { createCakeMergeQueueOperations } from "../domain/worktrees/cake-merge-queue-operations";
 import { createCakeWorktreeOperations } from "../domain/worktrees/cake-worktree-operations";
@@ -184,6 +185,7 @@ export function projectCakeOperations(options: CakeOperationOptions): ProjectCak
         : []),
       ...(options.planUsage ? createPlanUsageOperations(options.planUsage) : []),
       ...(options.tokenUsage ? createTokenUsageOperations(options.tokenUsage) : []),
+      ...(options.generateImage ? createImageOperations(options.generateImage) : []),
       ...(!options.auxiliary && options.tools === undefined
         ? createWidgetAttachmentOperations((command, input, signal) =>
             bridge.api().invokeAppControl(command, input, signal),
@@ -329,6 +331,7 @@ export function coordinatorCakeOperations(
       ),
       ...(options.planUsage ? createPlanUsageOperations(options.planUsage) : []),
       ...(options.tokenUsage ? createTokenUsageOperations(options.tokenUsage) : []),
+      ...(options.generateImage ? createImageOperations(options.generateImage) : []),
       ...(options.agentControl
         ? createAgentControlOperations(
             options.agentControl,

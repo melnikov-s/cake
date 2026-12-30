@@ -44,6 +44,7 @@ export function everyCommand() {
     planUsage: present(),
     tokenUsage: present(),
     nonChatModelPreferences: present(),
+    generateImage: present(),
     vscodeControl: present(),
     browserControl: present(),
     worktreeLandingControl: present(),

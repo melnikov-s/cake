@@ -2,7 +2,7 @@ import type { IntegrationCatalogInfo } from "../../contracts/models/catalog";
 import { IntegrationsStore } from "./IntegrationsStore";
 import { Store, batch, child, createStore, observable } from "r-state-tree";
 import type { ModelOption } from "../../contracts/conversations/session-contract";
-import type { PiNonChatModel } from "../../contracts/pi/model-data";
+import type { NonChatModel } from "../../contracts/models/non-chat-model-catalog";
 import { describeError } from "../lib/error-details";
 import { ClientContext } from "./context/ClientContext";
 
@@ -61,7 +61,7 @@ export class ModelCatalogStore extends Store {
 
   readonly catalogs: IntegrationCatalogInfo[] = observable([]);
   readonly models: ModelOption[] = observable([]);
-  readonly nonChatModels: PiNonChatModel[] = observable([]);
+  readonly nonChatModels: NonChatModel[] = observable([]);
   loading = true;
   error: ReturnType<typeof describeError> | undefined;
   private loaded = false;
@@ -129,7 +129,7 @@ export class ModelCatalogStore extends Store {
   get allModelsByProvider() {
     return this.groupModels([
       ...this.models.filter((model) => (model.integration ?? "pi") === "pi"),
-      ...this.nonChatModels,
+      ...this.nonChatModels.filter((model) => (model.integration ?? "pi") === "pi"),
     ]);
   }
 
@@ -237,7 +237,7 @@ export class ModelCatalogStore extends Store {
     return failed && describeError(failed.reason);
   }
 
-  private groupModels<M extends ModelOption | PiNonChatModel>(models: readonly M[]) {
+  private groupModels<M extends ModelOption | NonChatModel>(models: readonly M[]) {
     const groups = new Map<string, { name: string; models: M[] }>();
     for (const model of models) {
       const group = groups.get(model.provider) ?? { name: model.providerName, models: [] };

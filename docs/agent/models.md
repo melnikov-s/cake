@@ -45,6 +45,8 @@ Project/Automation sessions, discussion Side Chats and permanent Global/Project 
 
 ## Images and classifiers
 
+To make an image from text, use [images.generate](model-generation.md#make-an-image-from-text), in any session. For reference images and classifiers, use Pi's codemode:
+
 models.select-non-chat: image/classifier preference; use result.model in Pi's codemode API. Null means discover available models. Unavailable requested/preferred model: ask before billed substitution.
 Read Pi's generation API when needed; do not invent auth/providers. Check stopReason/errorMessage; show native image blocks inline, never base64 prose.
 Save only when requested, using original bytes and verified destination; never silently regenerate billed images.

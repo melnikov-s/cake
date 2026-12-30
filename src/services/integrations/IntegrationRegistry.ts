@@ -3,6 +3,7 @@ import type {
   CakeIntegration,
   IntegrationDescriptor,
   IntegrationHistory,
+  IntegrationImages,
   IntegrationVoices,
 } from "../../integration-sdk";
 import type { CakeSessionRuntimeAcquireOptions } from "../integrations/CakeSessionRuntimes";
@@ -20,12 +21,17 @@ type SessionFactory = (
   scope: Scope.Scope,
 ) => CakeIntegration;
 export type IntegrationReader = Pick<CakeIntegration, "id" | "capabilities" | "history">;
-/** An integration that only adds voices has no agent, so nothing may offer or open its sessions. */
-type RegisteredIntegration = CakeIntegration & { readonly voicesOnly?: boolean };
+/** Without an agent, for one that only adds voices or image models, nothing may offer or open its sessions. */
+type RegisteredIntegration = CakeIntegration & { readonly noAgent?: boolean };
 export interface VoiceSource {
   readonly id: string;
   readonly name: string;
   readonly voices: IntegrationVoices;
+}
+export interface ImageSource {
+  readonly id: string;
+  readonly name: string;
+  readonly images: IntegrationImages;
 }
 interface LiveSessions {
   readonly count: (id: string) => number;
@@ -44,6 +50,8 @@ export class IntegrationRegistry extends Context.Service<
     readonly has: (id: string) => Effect.Effect<boolean>;
     /** Integrations that offer voices, now and after every change. */
     readonly voiceSources: () => Stream.Stream<readonly VoiceSource[]>;
+    /** Integrations that offer image models, with or without an agent. */
+    readonly imageSources: () => Effect.Effect<readonly ImageSource[]>;
     readonly register: (
       integration: RegisteredIntegration,
     ) => Effect.Effect<void, IntegrationUnavailable>;
@@ -93,10 +101,10 @@ export function makeIntegrationRegistry(
           missing.get(id) ??
           `Integration unavailable: ${id}. Install it in Settings → Integrations to use it.`,
       });
-    if (integration.voicesOnly)
+    if (integration.noAgent)
       return yield* new IntegrationUnavailable({
         integration: id,
-        message: `${integration.name} only offers voices, not sessions.`,
+        message: `${integration.name} has no agent, so it can’t run sessions.`,
       });
     return integration;
   });
@@ -144,7 +152,7 @@ export function makeIntegrationRegistry(
     list: () =>
       Effect.sync(() =>
         [...installed.values()]
-          .filter(({ voicesOnly }) => !voicesOnly)
+          .filter(({ noAgent }) => !noAgent)
           .map(({ id, name, capabilities }) => ({
             id,
             name,
@@ -174,6 +182,12 @@ export function makeIntegrationRegistry(
       watch(() =>
         [...installed.values()].flatMap(({ id, name, voices }) =>
           voices ? [{ id, name, voices }] : [],
+        ),
+      ),
+    imageSources: () =>
+      Effect.sync(() =>
+        [...installed.values()].flatMap(({ id, name, images }) =>
+          images ? [{ id, name, images }] : [],
         ),
       ),
     keepReadable: (id, history) =>

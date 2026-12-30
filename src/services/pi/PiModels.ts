@@ -22,7 +22,9 @@ import {
   type PiModelResolutionError,
 } from "../../contracts/pi/model-data";
 
-import type { PiSdkError } from "./PiSdkError";
+import type { IntegrationImage } from "../../integration-sdk";
+import type { NonChatModelReference } from "../../contracts/models/non-chat-model-data";
+import { piSdkError, type PiSdkError } from "./PiSdkError";
 import type {
   ProviderRequestObservation,
   ProviderUsageObservation,
@@ -59,6 +61,7 @@ export interface PiModelsAdapter {
     observeRequest?: ProviderRequestObservation,
     observeUsage?: ProviderUsageObservation,
   ) => Effect.Effect<string, PiSdkError | PiModelCompletionError>;
+  readonly generateImage?: PiModels["Service"]["generateImage"];
 }
 
 export class PiModels extends Context.Service<
@@ -93,6 +96,11 @@ export class PiModels extends Context.Service<
       string,
       PiModelCatalogError | PiModelResolutionError | PiModelCompletionError
     >;
+    /** One request to the provider, billed by it. Never repeated here. */
+    readonly generateImage: (
+      model: NonChatModelReference,
+      prompt: string,
+    ) => Effect.Effect<IntegrationImage, PiSdkError>;
   }
 >()("cake/services/pi/PiModels") {}
 
@@ -282,6 +290,9 @@ export const makePiModels = (adapter: PiModelsAdapter): PiModels["Service"] => {
     logout,
     resolve,
     complete,
+    generateImage:
+      adapter.generateImage ??
+      (() => Effect.fail(piSdkError("generateImage")("Pi cannot make images here"))),
   });
 };
 

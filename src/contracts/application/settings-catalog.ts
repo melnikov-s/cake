@@ -372,7 +372,8 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     key: "models.imagePreference",
     category: "Images",
     label: "Preferred image model",
-    description: "Advisory image-generation model {provider, modelId}; null clears it.",
+    description:
+      'What makes images when nobody names a model: {integration, provider, modelId} from settings.providers.list {type: "image"}. Without integration it is Pi\'s. null clears it.',
     value: Schema.NullOr(NonChatModelReference),
   }),
   setting({

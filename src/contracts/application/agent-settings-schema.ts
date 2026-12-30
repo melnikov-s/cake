@@ -25,7 +25,7 @@ import { NonChatModelPreferences } from "../models/non-chat-model-data";
 import { McpSettingsSnapshot, McpSettingsMutation } from "../pi/mcp-settings-data";
 import { IntegrationCatalogInfo } from "../models/catalog";
 import { IntegrationId } from "../models/integration-model-data";
-import { PiNonChatModel } from "../pi/model-data";
+import { NonChatModel } from "../models/non-chat-model-catalog";
 import {
   ModelPresetCreateInput,
   ModelPresetUpdateInput,
@@ -403,7 +403,7 @@ export const agentSettingsOperations = [
     }),
     "Inspect one exact model's capabilities, authentication status and login methods; never stored credentials.",
     { provider: "openai", modelId: "gpt-5.4", type: "chat" },
-    Schema.Union([modelOptionSchema, PiNonChatModel]),
+    Schema.Union([modelOptionSchema, NonChatModel]),
   ),
   setting(
     "settings.providers.refresh",

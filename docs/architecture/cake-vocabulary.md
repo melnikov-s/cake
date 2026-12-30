@@ -470,6 +470,10 @@ Eligible Project Session codemode scripts resolve it through
 changes chat presets or the utility model, enables tools, or starts background
 classification or Auto routing.
 
+The image preference can also name an image model of another integration, with
+`integration`. `images.generate` uses it in every session; without a preference it
+uses Pi. Image models are a list of their own, apart from agents and chat models.
+
 Use Pi's term **thinking level**, not `reasoning level`, in new contracts.
 
 ## Effect architecture

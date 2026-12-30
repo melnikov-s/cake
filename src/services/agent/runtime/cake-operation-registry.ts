@@ -126,6 +126,11 @@ const cakeTopics = [
     guide: "models.md",
   },
   {
+    name: "images",
+    summary: "Make images from text",
+    guide: "model-generation.md",
+  },
+  {
     name: "session-labels",
     summary: "Session labels",
   },
