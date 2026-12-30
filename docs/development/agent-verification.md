@@ -18,16 +18,26 @@ A task branch runs [the checks for its own change](#checks-on-a-task-branch) onc
 the work is finished, and again only after fixing something.
 [Repo-wide checks](#repo-wide-checks) run on the combined work.
 
-`pnpm typecheck` uses stable TypeScript 7's native Go compiler (the
-command is still named `tsc`), enhanced by `@effect/tsgo` for Effect diagnostics.
-`pnpm install` patches the matching native compiler in `postinstall`; after an
+`pnpm typecheck` uses `tsrs`, a Rust port of TypeScript 7 with the Effect checks. It is part
+of `@effect/tsgo`, and `scripts/typecheck.ts` names its version. On Cake it finds the same
+errors as `tsc` for less than half the work and memory. Don't add `--fast`: it can change
+which errors are found.
+
+The editor uses TypeScript's own native compiler, still named `tsc`, which `pnpm install`
+patches with the Effect checks in `postinstall`; after an
 install with scripts disabled, run `pnpm exec effect-tsgo patch --typescript`.
-Effect errors fail typechecking; warnings are advisory and suggestions remain
+Effect errors and warnings fail typechecking; suggestions remain
 available in the editor without printing in CLI checks. The unstable-API warning
 is disabled because Cake deliberately uses Effect's platform and RPC APIs.
 VS Code uses the patched workspace
 compiler through `.vscode/settings.json`. `pnpm test:validation` verifies that
-yielded Effects pass and floating Effects fail through the workspace `tsc`.
+yielded Effects pass and that Effect errors and warnings fail, with both `tsrs` and `tsc`.
+
+Before each update of `tsrs`, also when it comes with a new `@effect/tsgo`, change its version
+in `scripts/typecheck.ts` and run `pnpm typecheck --compare` and `pnpm test:validation`. The
+first checks Cake with `tsc` and `tsrs`, with stricter settings and every Effect rule on, and
+fails if their errors differ. The two must be of the same TypeScript version; the
+command prints both. The second compares reused results with planted errors.
 
 On a session's branch `pnpm typecheck` is incremental: it checks the changed files and
 what depends on them, and repeats the saved errors of the others. `scripts/typecheck.ts`
@@ -38,8 +48,8 @@ decides when that is safe. The check is full:
 - if there are no readable results, or a file that they cover no longer exists;
 - if the compiler, the installed packages, `package.json`, `tsconfig.json`, a `.d.ts` file,
   or a file with `declare module`, `declare global` or `export as namespace` differs. For
-  some of these TypeScript 7.1.2 misses errors when it reuses results;
-- if `node_modules` does not have the TypeScript version that `package.json` asks for.
+  some of these TypeScript 7.1.2 and `tsrs` miss errors when they reuse results;
+- if `node_modules` does not have the `@effect/tsgo` version that `package.json` asks for.
 
 It takes 1 to 2 seconds after no change, a change to only tests, or a second edit inside
 a function. A new or changed export makes TypeScript check every file that depends on it,
@@ -48,9 +58,7 @@ directly or not, so most tasks that change `src` still cost 75 to 100% of a full
 Each checkout keeps its results in `.vitest-cache/typecheck`, which goes away with the
 worktree. A full check without errors in a worktree also saves them in the shared
 `node_modules/.cache/typecheck`, where other worktrees start. An error can stay after it
-is fixed, for example when a missing package is installed; `--full` clears it. Before
-updating TypeScript, run `pnpm test:validation`, which compares reused results with
-planted errors.
+is fixed, for example when a missing package is installed; `--full` clears it.
 
 ### Shared local validation lane
 
@@ -59,8 +67,9 @@ once by default**, across this checkout and all linked worktrees on the same use
 account, plus **one typecheck**, **two light checks** (format, lint or Knip) and **two
 focused test runs**. These have their own slots so that they never wait behind a long
 run. [Screenshots](#screenshots-and-the-queue) don't wait at all. There is only one
-typecheck slot because one typecheck peaks at 5 GB and two at once at 10 GB
-([measurements](#the-merge-check-and-the-queue)). A light check peaks at 1 GB or less and
+typecheck slot because one typecheck with `tsc` peaks at 5 GB and two at once at 10 GB
+([measurements](#the-merge-check-and-the-queue)). With `tsrs` one peaks at about 1.3 GB, but
+older worktrees still use `tsc` in the same slot. A light check peaks at 1 GB or less and
 takes seconds, so two slots add at most 2 GB to a typecheck and still empty quickly when
 many sessions finish together. Measured in December 2026 on the whole repository:
 
@@ -175,7 +184,7 @@ workers of a run that is alone.
 
 The typecheck is the exception. It goes first in line in the typecheck lane, also before older
 scripts, so it waits for one running job at most. Measured in December 2026 on a Mac with
-16 GB, while other sessions ran tests:
+16 GB, with `tsc`, while other sessions ran tests:
 
 | Typechecks at once | Peak memory, all together | Time | macOS memory pressure |
 | ------------------ | ------------------------- | ---- | --------------------- |

@@ -239,7 +239,7 @@ test("changes that TypeScript can miss lead to a full check", async (t) => {
   await passes(work.check(), false);
 
   const manifest = JSON.parse(readFileSync(join(work.path, "package.json"), "utf8"));
-  manifest.devDependencies.typescript = "7.0.2";
+  manifest.devDependencies["@effect/tsgo"] = "0.67.1";
   work.write("package.json", JSON.stringify(manifest));
   await passes(work.check(), true);
   await passes(work.check(), true);
