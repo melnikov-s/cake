@@ -518,7 +518,13 @@ conflict checks and lifecycle rules remain unchanged.
 - Fake the external boundary at the highest practical level while retaining the
   implementation whose coordination is under test. For example, use a fake
   `ManagedWorktrees` Layer to test domain-to-renderer behavior, or use the real
-  worktree engine with a fake `GitRunner` when its queue is under test. Do not use
+  worktree engine with a fake `GitRunner` when its queue is under test. Tests of what
+  the merge queue decides use `setup` from `tests/helpers/merge-queue/memory.ts`: a
+  repository of plain data and a clock that the test moves. When its
+  `ManagedWorktrees` learns something new, add that to
+  `tests/integration/managed-worktrees-contract.test.ts`, which the real one passes too. Tests of what
+  Git or a check process does use the same `setup` from `tests/helpers/merge-queue/real.ts`, in
+  `tests/integration/merge-queue.test.ts` and `merge-queue-checks.test.ts`. Do not use
   real Git, Pi, subprocesses, elapsed-time sleeps, or Electron unless that
   integration is itself the behavior being verified.
 - Prefer reusable realistic state builders such as running, queued, stalled,

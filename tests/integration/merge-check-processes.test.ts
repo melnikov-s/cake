@@ -21,7 +21,7 @@ import {
 import { makeMergeCheckProcessesLive } from "../../src/services/worktrees/MergeCheckProcessesLive";
 import { backendBundle } from "./fixtures/backend-bundle";
 
-/** What only another process can show. `merge-queue.test.ts` covers what the queue does with it. */
+/** What only another process can show. `merge-queue-checks.test.ts` covers what the queue does with it. */
 
 const starter = backendBundle("merge-check-starter");
 const alive = (pid: number) => {
