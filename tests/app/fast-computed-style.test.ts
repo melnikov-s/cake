@@ -50,13 +50,28 @@ it("computes the same styles as jsdom, also after the page changed", () => {
       styles(plain.document, plain.getComputedStyle.bind(plain)),
     );
   };
-  change((root) => (root.body.innerHTML = page));
+  // Removing a focused control in an earlier test can leave the shared body matching :focus.
+  const clearFocus = (root: Document) => {
+    const field = root.querySelector("textarea")!;
+    field.focus();
+    field.blur();
+  };
+  change((root) => {
+    root.body.innerHTML = page;
+    clearFocus(root);
+  });
   change((root) => root.querySelector<HTMLElement>("p")!.style.setProperty("display", "none"));
   change((root) => root.querySelector("dialog")!.setAttribute("open", ""));
   change((root) => root.querySelector("[hidden]")!.removeAttribute("hidden"));
   change((root) => root.querySelector("ul")!.append(root.querySelector("b")!));
   change((root) => root.querySelector("style")!.remove());
   change((root) => root.querySelector("ul")!.setAttribute("style", "visibility: hidden"));
+  change((root) => {
+    const input = root.querySelector<HTMLInputElement>('input[type="search"]')!;
+    input.focus();
+    input.remove();
+  });
+  both.forEach(clearFocus);
 });
 
 it("shows later changes in a style that was read before, as a browser does", () => {
