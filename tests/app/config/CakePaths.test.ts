@@ -31,6 +31,7 @@ describe("resolveCakePaths", () => {
       artifacts: "/Users/fixture/.cake/state/artifacts",
       reviews: "/Users/fixture/.cake/state/reviews",
       savedImages: "/Users/fixture/.cake/state/saved-images",
+      generatedImages: "/Users/fixture/.cake/state/generated-images",
       worktrees: "/Users/fixture/.cake/state/worktrees.json",
       integrationData: "/Users/fixture/.cake/state/integration-data",
       logs: "/Users/fixture/.cake/logs",
