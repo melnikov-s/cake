@@ -751,6 +751,9 @@ it.each(["while the batch waits", "during the check", "before main moves", "afte
       await project.checkStarted(1);
       project.snapshot();
       await project.release();
+      // Restore the mid-check snapshot only once the original check is done reading its checkout.
+      // Otherwise crash() can delete it under the final git rev-parse and record an empty pass.
+      await eventually(() => expect(project.passed()).toEqual([project.checks()[0]!.commit]));
     } else {
       const copied = await project.snapshotWhenMainIs(
         moment === "before main moves" ? "prepared" : "committed",
