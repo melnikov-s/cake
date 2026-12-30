@@ -12,7 +12,7 @@ export const WidgetSurface = Schema.Literals([
 export type WidgetSurface = typeof WidgetSurface.Type;
 
 /** Cake's own controls (Stop, Fullscreen, own window, close) use glyphs that are not listed here. */
-export const widgetActionIcons = [
+const widgetActionIcons = [
   "check",
   "copy",
   "edit",
