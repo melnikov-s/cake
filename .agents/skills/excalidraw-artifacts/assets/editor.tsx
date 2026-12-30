@@ -41,6 +41,8 @@ type Scene = {
   files: BinaryFiles;
   selection?: AppState["selectedElementIds"];
   skeleton?: Parameters<ExcalidrawLibrary["convertToExcalidrawElements"]>[0];
+  /** Each copy shows the whole drawing until its user zooms or pans. */
+  fitToView?: boolean;
   /** Storage version this editor wrote. Any other storage version was written by an agent. */
   savedVersion?: number;
 };
@@ -352,6 +354,33 @@ function pickSettings(appState: Partial<AppState>, present: object = appState): 
       .filter((key) => Reflect.get(present, key) !== undefined)
       .map((key) => [key, appState[key]]),
   );
+}
+
+type Fitted = { width: number; height: number; scrollX: number; scrollY: number; zoom: number };
+
+/** Room for Excalidraw's own buttons and hints around a fitted drawing, in screen pixels. */
+const fitMargin = { x: 40, y: 84 };
+
+/** The view that shows all of the bounds in the middle, never enlarged. */
+function fitBounds(
+  [left, top, right, bottom]: readonly [number, number, number, number],
+  width: number,
+  height: number,
+): Fitted {
+  const zoom = Math.min(
+    (width - 2 * fitMargin.x) / (right - left),
+    (height - 2 * fitMargin.y) / (bottom - top),
+    1,
+  );
+  // Excalidraw's own smallest zoom.
+  const shown = Math.max(zoom, 0.1);
+  return {
+    width,
+    height,
+    scrollX: width / 2 / shown - (left + right) / 2,
+    scrollY: height / 2 / shown - (top + bottom) / 2,
+    zoom: shown,
+  };
 }
 
 /** Returns the scene to store, or null when this copy has nothing to add to it. */
@@ -1666,6 +1695,7 @@ export default function ExcalidrawArtifact() {
 
 function ExcalidrawEditor({ library }: { library: ExcalidrawLibrary }) {
   const { CaptureUpdateAction, Excalidraw } = library;
+  const cake = useCake();
   const { value: storedValue, hydrated, version, error, replace, read } = useArtifact();
   // Native converters can leave own customData: undefined. postMessage preserves
   // it; normalize the seed as well as snapshots before crossing the JSON boundary.
@@ -1706,6 +1736,46 @@ function ExcalidrawEditor({ library }: { library: ExcalidrawLibrary }) {
     timer: null,
   });
   const flushRef = useRef<() => Promise<void>>(async () => undefined);
+  const following = useRef(true);
+  const fitted = useRef<Fitted | null>(null);
+
+  /** Fits a drawing that asks for it, when it opens and when its view changes size. */
+  const keepFitted = useCallback(() => {
+    const canvas = api.current;
+    if (!canvas || !state.current.ready || !following.current) return;
+    const appState = canvas.getAppState();
+    const { width, height, scrollX, scrollY } = appState;
+    const zoom = appState.zoom.value;
+    const last = fitted.current;
+    // Any other view than the fitted one is the user's own.
+    const moved =
+      last && (last.scrollX !== scrollX || last.scrollY !== scrollY || last.zoom !== zoom);
+    if (moved || latest.current.value.fitToView !== true) {
+      following.current = false;
+      return;
+    }
+    if (!width || !height || (last?.width === width && last.height === height)) return;
+    // The next change after the stroke, the text or the recording catches up.
+    const busy =
+      appState.cursorButton === "down" || appState.multiElement || appState.editingTextElement;
+    if (busy || cake.dictation.getSnapshot().phase !== "idle") return;
+    const elements = canvas.getSceneElements();
+    const next = elements.length
+      ? fitBounds(library.getCommonBounds(elements), width, height)
+      : { width, height, scrollX, scrollY, zoom };
+    fitted.current = next;
+    canvas.updateScene({
+      appState: {
+        scrollX: next.scrollX,
+        scrollY: next.scrollY,
+        zoom: { value: next.zoom },
+      } as AppState,
+      captureUpdate: CaptureUpdateAction.NEVER,
+    });
+  }, [CaptureUpdateAction, cake, library]);
+  useEffect(() => {
+    if (!talking) keepFitted();
+  }, [keepFitted, talking]);
 
   const schedule = useCallback(() => {
     const current = state.current;
@@ -1867,6 +1937,7 @@ function ExcalidrawEditor({ library }: { library: ExcalidrawLibrary }) {
         };
         takeIn();
       }
+      keepFitted();
       // Runs for every pointer move, so compare counters here and contents only when saving.
       const change = JSON.stringify([
         elements.length,
@@ -1878,7 +1949,7 @@ function ExcalidrawEditor({ library }: { library: ExcalidrawLibrary }) {
       current.lastChange = change;
       schedule();
     },
-    [library, schedule, takeIn],
+    [keepFitted, library, schedule, takeIn],
   );
 
   useEffect(() => {
