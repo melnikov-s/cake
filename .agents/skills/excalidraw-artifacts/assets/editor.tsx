@@ -420,6 +420,7 @@ export type Word = { text: string; startMs: number; endMs: number };
 /** Lifting the pen between two strokes of one mark takes well under a second. */
 const strokePause = 1_000;
 const strokeGap = 40;
+const outlinePoints = 64;
 
 export function boxOf(points: readonly Point[]): Rect {
   let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
@@ -492,14 +493,26 @@ function joins(group: readonly Stroke[], next: Stroke) {
   return group.some(({ points }) => lineDistance(points, next.points) <= strokeGap);
 }
 
+/** The form of a stroke in few points: strokes are compared with each other for every new point. */
+function outline(stroke: Stroke): Stroke {
+  const { points } = stroke;
+  const last = points.length - 1;
+  if (last < outlinePoints) return stroke;
+  const at = (index: number) => points[Math.round((index * last) / (outlinePoints - 1))]!;
+  return { ...stroke, points: Array.from({ length: outlinePoints }, (_, index) => at(index)) };
+}
+
 export function groupMarks(strokes: readonly Stroke[]): Mark[] {
-  const groups: Stroke[][] = [];
+  const groups: { strokes: Stroke[]; outlines: Stroke[] }[] = [];
   for (const stroke of strokes) {
+    const outlined = outline(stroke);
     const group = groups.at(-1);
-    if (group && joins(group, stroke)) group.push(stroke);
-    else groups.push([stroke]);
+    if (group && joins(group.outlines, outlined)) {
+      group.strokes.push(stroke);
+      group.outlines.push(outlined);
+    } else groups.push({ strokes: [stroke], outlines: [outlined] });
   }
-  return groups.map((group, index) => ({
+  return groups.map(({ strokes: group }, index) => ({
     number: index + 1,
     strokes: group,
     start: group[0]!.start,
@@ -1079,6 +1092,13 @@ export class MarkLayer {
     if (this.strokes !== before) this.history.push(before);
     this.canvas.changed();
   }
+  /** Takes the gesture back, because the user never meant it. */
+  drop() {
+    if (!this.drag) return;
+    this.strokes = this.drag.before;
+    this.drag = undefined;
+    this.canvas.changed();
+  }
   wheel(point: Point, dx: number, dy: number, zooming: boolean) {
     if (this.drag) return;
     const { x, y, zoom } = this.canvas.view();
@@ -1111,7 +1131,7 @@ const keptInterruptions = 5;
  */
 export function followPen(
   canvas: HTMLCanvasElement,
-  layer: Pick<MarkLayer, "begin" | "move" | "end">,
+  layer: Pick<MarkLayer, "begin" | "move" | "end" | "drop">,
   panning: () => boolean,
   interrupted: (interruption: Interruption) => void,
 ) {
@@ -1155,7 +1175,14 @@ export function followPen(
     });
   };
   const down = (event: PointerEvent) => {
-    if (event.button > 1 || (active && !active.lost && !belongs(event))) return;
+    if (event.button > 1) return;
+    if (active?.type === "touch" && event.pointerType === "pen") {
+      // The hand came to rest before the pen did.
+      active = undefined;
+      layer.drop();
+    }
+    if (active?.type === "pen" && event.pointerType === "touch") return;
+    if (active && !active.lost && !belongs(event)) return;
     finish(event);
     event.preventDefault();
     canvas.focus();
@@ -1172,8 +1199,10 @@ export function followPen(
   const move = (event: PointerEvent) => {
     if (!belongs(event)) return;
     // Nothing is pressed any more, so the end of the stroke was missed.
-    if (event.buttons === 0) finish(event);
-    else layer.move(at(event), event.timeStamp);
+    if (event.buttons === 0) return finish(event);
+    // A busy page gets several positions in one event.
+    const merged = event.getCoalescedEvents?.() ?? [];
+    for (const each of merged.length ? merged : [event]) layer.move(at(each), each.timeStamp);
   };
   const up = (event: PointerEvent) => {
     if (!belongs(event)) return;
@@ -1187,12 +1216,19 @@ export function followPen(
   const lost = (event: PointerEvent) => {
     if (event.pointerId === active?.id) active.lost = true;
   };
+  // iPadOS can take the pen for a gesture of its own, which cancels the pointer. WebKit asks only the
+  // touch events whether it may: neither touch-action nor a prevented pointer event is enough.
+  const keepTouch = (event: TouchEvent) => event.preventDefault();
+  canvas.addEventListener("touchstart", keepTouch, { passive: false });
+  canvas.addEventListener("touchmove", keepTouch, { passive: false });
   canvas.addEventListener("pointerdown", down);
   canvas.addEventListener("lostpointercapture", lost);
   window.addEventListener("pointermove", move, true);
   window.addEventListener("pointerup", up, true);
   window.addEventListener("pointercancel", cancel, true);
   return () => {
+    canvas.removeEventListener("touchstart", keepTouch);
+    canvas.removeEventListener("touchmove", keepTouch);
     canvas.removeEventListener("pointerdown", down);
     canvas.removeEventListener("lostpointercapture", lost);
     window.removeEventListener("pointermove", move, true);
@@ -1524,8 +1560,7 @@ function TalkAndDraw({
       layer,
       () => space.current,
       (interruption) => {
-        if (interruptions.current.length === keptInterruptions) return;
-        interruptions.current.push(interruption);
+        interruptions.current = [...interruptions.current, interruption].slice(-keptInterruptions);
         console.warn("A Talk & Draw stroke was interrupted", interruption);
       },
     );

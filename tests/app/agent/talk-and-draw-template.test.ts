@@ -39,6 +39,7 @@ interface MarkLayer {
   begin(point: Point, timeStamp: number): void;
   move(point: Point, timeStamp: number): void;
   end(): void;
+  drop(): void;
   wheel(point: Point, dx: number, dy: number, zooming: boolean): void;
 }
 interface Module {
@@ -50,7 +51,7 @@ interface Module {
   ): MarkData[];
   followPen(
     canvas: HTMLCanvasElement,
-    layer: Pick<MarkLayer, "begin" | "move" | "end">,
+    layer: Pick<MarkLayer, "begin" | "move" | "end" | "drop">,
     panning: () => boolean,
     interrupted: (interruption: Record<string, unknown>) => void,
   ): () => void;
@@ -157,6 +158,22 @@ it("counts the strokes of one gesture as one mark", () => {
   );
   const circleThenArrow = strokes([loop(0, 0, 40), 0, 500], [line([45, 0], [300, 0]), 900, 1_200]);
   expect(template.groupMarks(circleThenArrow)).toHaveLength(2);
+});
+
+it("keeps the points of long strokes, and groups them like short ones", () => {
+  const circle = Array.from({ length: 2_000 }, (_, i) => ({
+    x: 100 * Math.cos(i / 300),
+    y: 100 * Math.sin(i / 300),
+  }));
+  const long = (from: number, to: number, y: number) =>
+    Array.from({ length: 1_000 }, (_, i) => ({ x: from + ((to - from) * i) / 999, y }));
+  const sizes = (line: Point[]) =>
+    template
+      .groupMarks(strokes([circle, 0, 900], [line, 1_200, 1_500]))
+      .map((mark) => mark.strokes.map(({ points }) => points.length));
+  // The line inside the circle belongs to it. One that leaves it is a mark of its own.
+  expect(sizes(long(-80, 80, 0))).toEqual([[2_000, 1_000]]);
+  expect(sizes(long(0, 900, 60))).toEqual([[2_000], [1_000]]);
 });
 
 it("gives distant marks close-ups of their own", () => {
@@ -434,6 +451,29 @@ it("keeps every stroke that the system interrupts, and says how, but never where
   kept(...six, 1930);
   expect(interrupted).not.toHaveBeenCalled();
 
+  // Also when the capture of the pen is lost.
+  draw(pen, 2100);
+  send("lostpointercapture", pen, 2120);
+  draw([8, "touch"], 2500);
+  send("pointermove", pen, 2140);
+  send("pointerup", pen, 2140, 0);
+  kept(...six, 1930, 2140);
+  marks.undo();
+
+  // A hand that was there first leaves no mark, and lifting it doesn't end the stroke.
+  interrupted.mockClear();
+  draw([9, "touch"], 2500);
+  draw(pen, 2100);
+  kept(...six, 1930, 2120);
+  send("pointermove", [9, "touch"], 2600);
+  send("pointercancel", [9, "touch"], 2600, 0);
+  send("pointermove", pen, 2150);
+  send("pointerup", pen, 2150, 0);
+  kept(...six, 1930, 2150);
+  expect(interrupted).not.toHaveBeenCalled();
+  marks.undo();
+  kept(...six, 1930);
+
   // One step each, also in the middle of a stroke.
   marks.undo();
   kept(...six);
@@ -464,4 +504,54 @@ it("keeps every stroke that the system interrupts, and says how, but never where
   stop();
   draw(pen, 3000);
   expect(marks.strokes).toEqual(placed);
+});
+
+it("leaves iPadOS no touch to take the pen with, and draws a long stroke in one piece", () => {
+  const { marks } = layer();
+  // Like WebKit: a touch that the page does not prevent goes to a gesture of the system.
+  const canvas = Object.assign(new EventTarget(), {
+    getBoundingClientRect: () => ({ left: 0, top: 0 }),
+    setPointerCapture: () => undefined,
+    focus: () => undefined,
+  }) as unknown as HTMLCanvasElement;
+  const interrupted = vi.fn();
+  const pointer = (type: string, x: number, buttons = 1, merged: readonly number[] = []) =>
+    (type === "pointerdown" ? canvas : template.window).dispatchEvent(
+      Object.assign(new Event(type, { cancelable: true }), {
+        pointerId: 2,
+        pointerType: "pen",
+        button: 0,
+        buttons,
+        clientX: x,
+        clientY: 0,
+        getCoalescedEvents: () => merged.map((clientX) => ({ clientX, clientY: 0, timeStamp: 0 })),
+      }),
+    );
+  const prevented = (type: string) => !canvas.dispatchEvent(new Event(type, { cancelable: true }));
+  const draw = () => {
+    pointer("pointerdown", 0);
+    let taken = !prevented("touchstart");
+    for (let x = 1; x <= 300; x++) {
+      if (taken) return pointer("pointercancel", 0, 0);
+      pointer("pointermove", x);
+      taken = !prevented("touchmove");
+    }
+    return pointer("pointerup", 300, 0);
+  };
+
+  const stop = template.followPen(canvas, marks, () => false, interrupted);
+  draw();
+  expect(marks.strokes).toHaveLength(1);
+  expect(marks.strokes[0]!.points.at(-1)!.x).toBe(300);
+  expect(interrupted).not.toHaveBeenCalled();
+
+  // A page that was busy gets several positions in one event, and the line follows each of them.
+  pointer("pointerdown", 1000);
+  pointer("pointermove", 1030, 1, [1010, 1020, 1030]);
+  pointer("pointerup", 1030, 0);
+  expect(marks.strokes[1]!.points.map(({ x }) => x)).toEqual([1000, 1010, 1020, 1030, 1030]);
+
+  // Without the marks layer, touches are the drawing's own again.
+  stop();
+  expect(prevented("touchstart")).toBe(false);
 });

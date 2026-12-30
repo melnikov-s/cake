@@ -450,8 +450,8 @@ enough, for example to see where an arrow begins and ends:
   `shapes` adds the full elements of the shapes that the marks are on or near.
 - `messages` in the result lists what can still be read: the last 10 messages of this view.
   They are gone when the view closes or reloads. The message itself then has the facts.
-- `interruptions` says how the system cut strokes short, for example a pen that ended as the
-  mouse. The strokes stay. Use it when the user says that lines are missing or broken.
+- `interruptions` says how the system cut the last 5 such strokes short, for example a pen that
+  ended as the mouse. The strokes stay. Use it when the user says that lines are missing or broken.
 - `artifacts.tools` lists the open views of a drawing. If several are open, pass `view`.
 
 ## Installation and renderer changes (not ordinary creation)
@@ -473,8 +473,9 @@ the drawing, its links and its ID stay. Never change its source by hand for that
 
 Talk & Draw is code of this template too. It uses the widget SDK's toolbar actions,
 dictation, chat messages and view tools; Cake has no code for drawings. Keep these properties: marks
-stay in scene coordinates, a pen stroke survives an interruption, and a failed send keeps
-marks and words for a retry with the same message ID.
+stay in scene coordinates, a pen stroke survives an interruption, the marks canvas prevents its
+own touch events so that iPadOS leaves the pen alone, a resting hand never ends or replaces a pen
+stroke, and a failed send keeps marks and words for a retry with the same message ID.
 
 Keep local fonts/resources, hydration, JSON normalization, native text layout,
 merging, single-flight/debounce, failed-save retry and reconnect behavior. Never
