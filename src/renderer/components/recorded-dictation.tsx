@@ -166,12 +166,15 @@ export const RecordingBar = observer(function RecordingBar({
 });
 
 /** Unlike a chat, a transient field may disappear or opt out while audio is in flight.
- * Its recording is insert-only: the form still owns Save, Add or Send. */
+ * Its recording is insert-only: the form still owns Save, Add or Send, and must wait for
+ * `finishFor` before it reads the field. */
 export const FieldRecording = observer(function FieldRecording({
   id,
+  form,
   insert,
 }: {
   id: string;
+  form(): string | undefined;
   insert(text: string): void;
 }) {
   const dictation = useOptionalStore(RootStore)?.recordedDictationStore;
@@ -193,7 +196,7 @@ export const FieldRecording = observer(function FieldRecording({
           onClick={() => {
             closeKeyboard();
             controller.current = new AbortController();
-            dictation.start({ id, signal: controller.current.signal, insert });
+            dictation.start({ id, signal: controller.current.signal, form: form(), insert });
           }}
         >
           <MicrophoneIcon />

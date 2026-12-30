@@ -189,6 +189,7 @@ export function useDictationInput(
   return {
     id,
     store: enabled ? store : null,
+    submissionOwner: () => input.current?.dataset.dictationSubmissionOwner,
     insertRecording(text: string) {
       // Use the current selection and value, including edits made during transcription.
       target.current.begin();

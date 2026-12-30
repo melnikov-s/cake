@@ -357,6 +357,10 @@ discard filters of a desktop window do not reach the phone.
 `RecordingTarget` is all the recorder knows about a field: an ID, how to insert text, how to send,
 and a signal for when the field is gone. A field other than a chat supplies its own.
 
+A field that closes cancels its recording, so a form must not read the field while it is recorded
+into. An annotation waits for `RecordedDictationStore.finishFor` when it is added or saved. It stays
+open if the text does not come or no speech was heard, and asks before it is left.
+
 ### Problems
 
 | What happens                                                                                     | What Cake does                                                    |

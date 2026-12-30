@@ -27,6 +27,9 @@ const SHORTEST_MS = 500;
 
 interface Recording {
   readonly target: RecordingTarget;
+  /** Settles when its words are in the field, or could not be put there. */
+  transcribing?: Promise<void>;
+  inserted?: boolean;
   readonly abort: AbortController;
   readonly upload: RecordingUpload;
   /** Gives up a microphone that did not open yet. */
@@ -180,6 +183,24 @@ export class RecordedDictationStore extends Store<{
     if (this.recording && this.phase === "failed") this.complete(this.recording.delivery);
   }
 
+  /** The form has words that are not in its field yet. */
+  isRecordingFor(form: string) {
+    return this.recording?.target.form === form;
+  }
+  /**
+   * For a form that is being submitted: puts the words into its field first. False when they are
+   * not there, and then the field shows why.
+   */
+  async finishFor(form: string) {
+    const { recording } = this;
+    if (!recording || !this.isRecordingFor(form)) return true;
+    if (this.phase !== "transcribing" && !this.canFinish)
+      this.end(recording, "empty", this.emptyMessage("insert"));
+    else this.complete("insert");
+    await recording.transcribing;
+    return recording.inserted === true;
+  }
+
   private targetRemoved(recording: Recording) {
     if (!this.signal.aborted && this.recording === recording) this.complete("insert");
   }
@@ -256,7 +277,7 @@ export class RecordedDictationStore extends Store<{
     }
     this.phase = "transcribing";
     this.problem = undefined;
-    void this.transcribe(recording);
+    recording.transcribing = this.transcribe(recording);
   }
 
   private async transcribe(recording: Recording) {
@@ -305,6 +326,7 @@ export class RecordedDictationStore extends Store<{
       return this.end(recording, "not-sent");
     }
     target.insert(text);
+    recording.inserted = true;
     if (delivery === "insert" || !target.send) return this.end(recording, "inserted");
     // The words are safe in the field, so the composer takes over while the message goes out.
     const report = this.release(recording);

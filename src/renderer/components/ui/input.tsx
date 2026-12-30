@@ -80,7 +80,9 @@ export const Input = observer(function Input({
           onClick,
         })}
       />
-      {eligible && <FieldRecording id={voice.id} insert={voice.insertRecording} />}
+      {eligible && (
+        <FieldRecording id={voice.id} form={voice.submissionOwner} insert={voice.insertRecording} />
+      )}
       {/* Anchored rather than wrapped, so the input stays its parent's own flex or grid item.
           One name is enough: only one field can dictate at a time. */}
       {voice.store && active && (

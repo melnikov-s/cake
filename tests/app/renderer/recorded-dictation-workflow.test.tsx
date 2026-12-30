@@ -1,10 +1,11 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createStore, mount, toSnapshot, type StoreSnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
+import type { UiPart } from "../../../src/contracts/conversations/session-contract";
 import { unframePackets } from "../../../src/contracts/dictation/opus-packets";
 import {
   RecordedDictationError,
@@ -17,6 +18,7 @@ import type {
   OpusRecorder,
   OpusRecorderEvents,
 } from "../../../src/renderer/dictation/opus-recorder";
+import { projectTranscriptBehaviorFor } from "../../../src/renderer/lib/project-transcript-behavior";
 import { applyConversationUpdate } from "../../../src/renderer/reducers/ConversationReducer";
 import { ConnectionStore } from "../../../src/renderer/stores/ConnectionStore";
 import { RootStore } from "../../../src/renderer/stores/RootStore";
@@ -115,7 +117,9 @@ function fakeRecorder() {
   return recorder;
 }
 
-function openPhone(options: { snapshot?: StoreSnapshot; problem?: string | null } = {}) {
+function openPhone(
+  options: { snapshot?: StoreSnapshot; problem?: string | null; parts?: UiPart[] } = {},
+) {
   const connection = mount(createStore(ConnectionStore, {}));
   connection.connectionChanged(true);
   const mac = fakeMac(connection);
@@ -151,7 +155,7 @@ function openPhone(options: { snapshot?: StoreSnapshot; problem?: string | null 
       snapshot: {
         sessionId,
         sessionFile: `/project/${sessionId}.jsonl`,
-        parts: [],
+        parts: options.parts ?? [],
         models: [],
         thinkingLevel: "off",
         availableThinkingLevels: ["off"],
@@ -169,7 +173,15 @@ function openPhone(options: { snapshot?: StoreSnapshot; problem?: string | null 
   };
   const surface = (sessionId: string) => (
     <StoreProvider store={root}>
-      <Chat store={load(sessionId)} embedded composerFocusEnabled={false} />
+      <Chat
+        store={load(sessionId)}
+        embedded
+        composerFocusEnabled={false}
+        transcriptBehavior={projectTranscriptBehaviorFor(
+          root,
+          root.sessionRegistry.findSession(sessionId)!,
+        )}
+      />
     </StoreProvider>
   );
   vi.stubGlobal(
@@ -657,4 +669,174 @@ it("says that a reloaded page lost its recording", async () => {
   expect(screen.getByText(/so that recording is lost/)).toBeTruthy();
   await phone.tap("Dismiss");
   expect(screen.queryByText(/so that recording is lost/)).toBeNull();
+});
+
+const REPLY = "Build widget modes first. Leave the editor as it is.";
+const ADD = "Add annotation";
+
+/** A chat with a reply to annotate. jsdom has no layout, so every selection gets the same place. */
+function openReply() {
+  const rect = { top: 80, right: 220, bottom: 100, left: 120, width: 100, height: 20 } as DOMRect;
+  Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+    configurable: true,
+    value: () => rect,
+  });
+  Object.defineProperty(Range.prototype, "getClientRects", {
+    configurable: true,
+    value: () => [rect],
+  });
+  const phone = openPhone({
+    parts: [
+      {
+        id: "reply",
+        kind: "text",
+        role: "assistant",
+        entryId: "7",
+        text: REPLY,
+        status: "complete",
+      },
+    ],
+  });
+  const chat = phone.root.sessionRegistry.findSession(FIRST)!.conversationSessionStore.chatStore;
+  act(() => chat.transcriptInteraction.setTranscriptScrollPosition({ kind: "top" }));
+  return Object.assign(phone, {
+    chat,
+    async highlight(passage: string) {
+      const text = await waitFor(() => {
+        const content = document.querySelector(
+          '[data-part-id="reply"] [data-slot="message-content"]',
+        );
+        const node = content && document.createTreeWalker(content, NodeFilter.SHOW_TEXT).nextNode();
+        expect(node?.textContent).toContain(passage);
+        return node!;
+      });
+      const start = REPLY.indexOf(passage);
+      window.getSelection()!.setBaseAndExtent(text, start, text, start + passage.length);
+      act(() => void document.dispatchEvent(new Event("selectionchange")));
+      const pill = within(await screen.findByRole("group", { name: "Text selection" }));
+      await phone.user.click(pill.getByRole("button", { name: ADD }));
+      return within(await screen.findByRole("dialog", { name: ADD }));
+    },
+    async dictate(note: Pick<ReturnType<typeof within>, "getByRole">, text: string) {
+      phone.mac.text = text;
+      await phone.user.click(note.getByRole("button", { name: "Dictate" }));
+      await phone.recorder.speak(150);
+    },
+  });
+}
+const noteField = () => screen.queryByRole("textbox", { name: "Annotation comment" });
+
+it("sends the words of notes that were added while they were still being dictated", async () => {
+  using phone = openReply();
+  for (const [passage, words] of [
+    ["widget modes", "how much of an issue is that"],
+    ["Leave the editor", "I do not need that as a widget"],
+  ] as const) {
+    const note = await phone.highlight(passage);
+    await phone.dictate(note, words);
+    await phone.user.click(note.getByRole("button", { name: ADD }));
+    await waitFor(() => expect(noteField()).toBeNull());
+  }
+  expect(message().value).toBe("");
+  await phone.tap("Send");
+  await settle();
+  expect(phone.prompt.mock.calls.map(([input]) => input)).toMatchObject([
+    {
+      text: "",
+      attachments: [
+        {
+          kind: "annotation",
+          annotations: [
+            { selectedText: "widget modes", comment: "how much of an issue is that" },
+            { selectedText: "Leave the editor", comment: "I do not need that as a widget" },
+          ],
+        },
+      ],
+    },
+  ]);
+  expect(phone.mac.reports.map(({ outcome }) => outcome)).toEqual(["inserted", "inserted"]);
+});
+
+it("keeps an edited note open until its words arrive, also when the Mac fails first", async () => {
+  using phone = openReply();
+  await phone.highlight("widget modes");
+  await phone.user.type(noteField()!, "First.{Enter}");
+  await phone.tap("View annotation 1");
+  await phone.tap("Edit annotation");
+  const details = within(screen.getByRole("dialog", { name: "Annotation details" }));
+  const field = details.getByRole<HTMLTextAreaElement>("textbox");
+  field.setSelectionRange(6, 6);
+  phone.mac.failFinish = refused("engine", "The speech engine stopped.");
+  await phone.dictate(details, "And then this.");
+  await phone.tap("Save annotation");
+  await settle();
+  expect(details.getByRole("alert").textContent).toContain("Your recording is kept.");
+  expect(phone.chat.annotations).toMatchObject([{ comment: "First." }]);
+
+  phone.mac.failFinish = undefined;
+  await phone.tap("Save annotation");
+  await settle();
+  expect(phone.chat.annotations).toMatchObject([{ comment: "First. And then this." }]);
+});
+
+it("asks before it leaves a note that is being dictated, and adds the words on Submit", async () => {
+  using phone = openReply();
+  const answer = Promise.withResolvers<void>();
+  phone.mac.finishing = answer.promise;
+  const note = await phone.highlight("widget modes");
+  await phone.dictate(note, "do not lose this");
+  await phone.user.click(message());
+  const question = () =>
+    within(screen.getByRole("alertdialog", { name: "Unsubmitted annotation" }));
+  await phone.user.click(question().getByRole("button", { name: "Keep editing" }));
+  expect(phone.recorder.starts[0]!.stop).not.toHaveBeenCalled();
+
+  // Leaving again takes back a Submit that still waits for the words.
+  await phone.user.click(note.getByRole("button", { name: ADD }));
+  await phone.user.keyboard("{Escape}");
+  answer.resolve();
+  await settle();
+  expect(phone.chat.annotations).toEqual([]);
+  expect(noteField()).toHaveProperty("value", "do not lose this");
+  await phone.user.click(question().getByRole("button", { name: "Submit" }));
+  expect(phone.chat.annotations).toMatchObject([{ comment: "do not lose this" }]);
+  expect(noteField()).toBeNull();
+});
+
+it("says that it heard nothing before it adds a note without words", async () => {
+  using phone = openReply();
+  const note = await phone.highlight("widget modes");
+  await phone.dictate(note, " ");
+  await phone.user.click(note.getByRole("button", { name: ADD }));
+  await settle();
+  expect(note.getByText("No speech was heard.")).toBeTruthy();
+  expect(phone.chat.annotations).toEqual([]);
+
+  await phone.user.click(note.getByRole("button", { name: ADD }));
+  expect(phone.chat.annotations).toMatchObject([{ selectedText: "widget modes" }]);
+});
+
+it("sends notes with the words for the message box, and keeps words that arrive after Enter", async () => {
+  using phone = openReply();
+  await phone.highlight("widget modes");
+  await phone.user.type(noteField()!, "This one{Enter}");
+  await phone.dictate(screen, "and the rest");
+  await phone.tap(SEND);
+  await settle();
+  const sent = () => phone.prompt.mock.calls.map(([input]) => input);
+  const attachments = [{ kind: "annotation", annotations: [{ comment: "This one" }] }];
+  expect(sent()).toMatchObject([{ text: "and the rest", attachments }]);
+
+  const answer = Promise.withResolvers<void>();
+  phone.mac.finishing = answer.promise;
+  await phone.highlight("Leave the editor");
+  await phone.user.type(noteField()!, "That one{Enter}");
+  await phone.dictate(screen, "too late for this message");
+  await phone.tap(DONE);
+  await phone.user.type(message(), "{Enter}");
+  await settle();
+  answer.resolve();
+  await settle();
+  expect(sent()).toHaveLength(2);
+  expect(message().value).toBe("too late for this message");
 });

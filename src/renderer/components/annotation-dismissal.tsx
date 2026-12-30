@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useId, useRef, useState, type RefObject } from "react";
 import { useOptionalStore } from "r-state-tree/react";
 import { DictationStore, type DictationSubmission } from "../stores/DictationStore";
+import { RootStore } from "../stores/RootStore";
 import { Button } from "./ui/button";
 import { annotationDismissalEvent } from "../lib/annotation-dismissal";
 import { isTouchPress } from "../lib/last-press";
@@ -39,6 +40,7 @@ export function useAnnotationDismissal({
     };
   }, []);
   const voice = useOptionalStore(DictationStore);
+  const recorded = useOptionalStore(RootStore)?.recordedDictationStore;
   const [confirming, setConfirming] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -46,6 +48,8 @@ export function useAnnotationDismissal({
   const keepButton = useRef<HTMLButtonElement>(null);
   const ticket = useRef<DictationSubmission | undefined>(undefined);
   const pending = useRef<Promise<void> | undefined>(undefined);
+  /** The Submit that waits for a recording's words. Dismissing withdraws it. */
+  const waitingSubmit = useRef<object | undefined>(undefined);
   const selection = useRef({ start: 0, end: 0 });
   const state = useRef({ enabled, changed, onDismiss, onSubmit, confirming });
   state.current = { enabled, changed, onDismiss, onSubmit, confirming };
@@ -63,6 +67,7 @@ export function useAnnotationDismissal({
     return (
       state.current.enabled &&
       ((state.current.changed && !!input.current?.value.trim()) ||
+        !!recorded?.isRecordingFor(owner) ||
         (!!voice?.activeTargetId &&
           voice.hasSpeechToFinish(voice.activeTargetId) &&
           input.current?.dataset.dictationSubmissionOwner === owner))
@@ -110,6 +115,7 @@ export function useAnnotationDismissal({
   }
   function dismiss() {
     if (pending.current) return;
+    waitingSubmit.current = undefined;
     if (!hasDraft()) {
       state.current.onDismiss();
       return;
@@ -119,13 +125,23 @@ export function useAnnotationDismissal({
     setConfirming(true);
     finalize(() => {});
   }
-  function submit() {
+  function submitField() {
     finalize(() => {
       // Read after recognition/cleanup, never from the render that initiated Submit.
       if (state.current.onSubmit(input.current?.value ?? "") === false) return;
       voice?.completeSubmission(ticket.current, true);
       ticket.current = undefined;
       setConfirming(false);
+    });
+  }
+  function submit() {
+    if (!recorded?.isRecordingFor(owner)) return submitField();
+    const waiting = {};
+    waitingSubmit.current = waiting;
+    // The field shows how the transcription goes and offers to cancel or retry it.
+    setConfirming(false);
+    void recorded.finishFor(owner).then((inserted) => {
+      if (inserted && waitingSubmit.current === waiting && mounted.current) submitField();
     });
   }
 

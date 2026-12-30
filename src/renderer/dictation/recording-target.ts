@@ -5,6 +5,8 @@ export interface RecordingTarget {
   readonly id: string;
   /** Aborted when the text field no longer exists. */
   readonly signal: AbortSignal;
+  /** The form that reads the field when it is submitted. */
+  readonly form?: string;
   insert(text: string): void;
   /** Resolves to whether the message was accepted. */
   send?(): Promise<boolean>;
