@@ -94,21 +94,24 @@ never beside the project icon. The left rail names it only in the tooltip. Paren
 search reveals matching descendants and their ancestors. Unread settled roots come
 first, then read settled and idle roots, then running roots. Sort settled roots
 newest completion first within each group;
-legacy sessions fall back to their last activity time. A delegated session that needs
+legacy sessions fall back to their last activity time. Under the title, keep the compact status,
+known line counts (including +0 −0) and worktree together. Shorten long text before it crowds out
+the counts or worktree. A delegated session that needs
 something says so in place of its last activity time: "Waiting on you" with the amber dot, then
 its place in the merge queue. That text always names the queue: "In merge queue" with the minutes
 left or what its batch does, "Queue stopped" after a problem with the reason in the tooltip, or
 "Held in queue". Work held in the queue for a reason, and finished work whose merge Project Chat
-holds, says "On hold:" with the reason, in muted gray and cut at the end of the line, with all of it
-in the tooltip. The to-do of work that Project Chat holds says the same, and is not "Ready to merge".
+holds, says "On hold" with the reason on a third line, in muted gray and cut at the end of the line,
+with all of it in the tooltip. The to-do of work that Project Chat holds says "On hold:" with the reason,
+and is not "Ready to merge".
 A queued session shows the merge icon where the status dot goes, not a dot in another color. It is
 muted gray and still while the session waits, is held or its queue stopped. While its batch runs,
 the icon has the accent color and a thin ring with a brighter arc that turns slowly around it; with
 reduced motion the ring stands still. The ring, not the color, tells it from waiting work and from
 the blue dot of a working session. The status icon of a to-do shows its queued work the same way. Amber and blue dots replace the icon; the
 icon replaces a green one, because a queued session needs nothing from the user. A session that
-waits for background work says "Running 53 min" or "Queued 26 min" and what the agent called it, with
-all of it in the tooltip. Its dot is blue, or gray while everything is queued. Without any such text,
+waits for background work says "Running 53 min" or "Queued 26 min" and shows the command description
+on a third line when available, with all of it in the tooltip. Its dot is blue, or gray while everything is queued. Without any such text,
 the time stays; it is the only sign of how long the session has been idle. A row in My Sessions says "Waiting on you"
 only after the session asked a question. A collapsed Delegated group shows the amber dot too, but nothing for the merge queue.
 The permanent global Cake Chat
@@ -118,7 +121,7 @@ switch keeps that place while Delegated is empty. Its
 conversations also show the switch in the opened list of background activity while work is
 running. A project with a merge queue has no such switch. It shows a Merge queue row above
 Delegated instead, with the sessions that work for the queue under it, each with its task in
-place of the metadata line. Those sessions appear only there and do not count as Delegated.
+place of the activity time. Those sessions appear only there and do not count as Delegated.
 Beside its name the row counts down to the next batch ("3 in 12 min · 1 held"), in seconds during the
 last minute, or says what the running batch does. When no batch starts by itself, a second muted line
 says why, cut at the end with all of it in the tooltip: "On hold:" with the reason, "Waits for you to

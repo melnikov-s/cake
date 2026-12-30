@@ -67,6 +67,8 @@ function setup(
     /** What the row says in place of, or as, its last activity time. */
     status: (sessionId: string) =>
       row(sessionId).querySelector('[data-slot="session-wait"], time')?.textContent,
+    detail: (sessionId: string) =>
+      row(sessionId).querySelector('[data-slot="session-detail"]')?.textContent,
     dot: (sessionId: string) => row(sessionId).querySelector(".session-status"),
     icon: (sessionId: string) =>
       row(sessionId).querySelector('[data-slot="merge-queue-indicator"]'),
@@ -334,7 +336,8 @@ it("says that the merge queue stopped, and why", () => {
   expect(view.status("worker")).toBe("Held in queue");
   const holdReason = "Waiting for the full check of main";
   view.showQueue({ sessions: [{ sessionId: "worker", inBatch: false, held: true, holdReason }] });
-  expect(view.status("worker")).toBe(`On hold: ${holdReason}`);
+  expect(view.status("worker")).toBe("On hold");
+  expect(view.detail("worker")).toBe(holdReason);
   expect(view.tooltip("worker")).toBe(`On hold: ${holdReason}`);
 });
 
@@ -404,12 +407,15 @@ it("says why Project Chat holds finished work, but not while the session works o
       ],
     }),
   );
-  expect(view.status("worker")).toBe(`On hold: ${hold}`);
+  expect(view.status("worker")).toBe("On hold");
+  expect(view.detail("worker")).toBe(hold);
   expect(view.tooltip("worker")).toBe(`On hold: ${hold}`);
   expect(view.dot("worker")).toBeNull();
   expect(view.status("busy")).not.toContain(hold);
+  expect(view.detail("busy")).toBeUndefined();
   view.showTodos(attention(["worker"]));
   expect(view.status("worker")).toBe("Waiting on you");
+  expect(view.detail("worker")).toBeUndefined();
 });
 
 it("names the session whose work another one waits for, unless it works or needs the user", () => {

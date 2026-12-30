@@ -37,7 +37,7 @@ export function SessionActivityTime({
   return (
     <time
       className={cn(
-        "session-time shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground",
+        "session-time truncate text-xs tabular-nums text-muted-foreground",
         focusMode && "text-xs",
       )}
       dateTime={

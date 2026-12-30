@@ -69,7 +69,7 @@ describe("session row metadata", () => {
         }}
       />,
     );
-    expect(screen.queryByRole("img", { name: "Contribution: +0 −0" })).toBeNull();
+    expect(screen.getByRole("img", { name: "Contribution: +0 −0" })).toBeDefined();
   });
 
   it("removes the entire source without changing branch, stats or activity", () => {
@@ -103,23 +103,16 @@ describe("session row metadata", () => {
     expect(container.querySelector('[data-slot="session-description"]')).toBeNull();
   });
 
-  it.each([undefined, { additions: 0, deletions: 0 }])(
-    "hides absent and empty contribution stats (%j)",
-    (contributionStats) => {
-      const { container } = render(
-        <SessionListItem
-          {...props}
-          managedWorktree={{
-            branch: "agent/task",
-            baseBranch: "main",
-            state: "active",
-            contributionStats,
-          }}
-        />,
-      );
-      expect(container.querySelector('[data-slot="contribution-stats"]')).toBeNull();
-    },
-  );
+  it("keeps the worktree without inventing missing counts", () => {
+    const { container } = render(
+      <SessionListItem
+        {...props}
+        managedWorktree={{ branch: "agent/task", baseBranch: "main", state: "active" }}
+      />,
+    );
+    expect(screen.getByTitle("task")).toBeDefined();
+    expect(container.querySelector('[data-slot="contribution-stats"]')).toBeNull();
+  });
 
   it.each([
     ["time only", "1 day ago", undefined, undefined, "1 day ago"],

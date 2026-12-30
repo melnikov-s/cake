@@ -15,7 +15,7 @@ import {
   isBackgroundActivity,
   type SessionActivity,
 } from "../../lib/session-activity";
-import type { SessionWait } from "../../lib/session-wait";
+import { sessionHoldReason, type SessionWait } from "../../lib/session-wait";
 import { useTouchLayout } from "../../lib/phone-layout";
 import { cn } from "../../lib/utils";
 import { SessionPurposeIndicator } from "./session-purpose-indicator";
@@ -246,13 +246,29 @@ export const SessionListItem = observer(function SessionListItem({
       ? wait
       : undefined;
   const hasStatus = Boolean(activity || queueWait);
-  const reason = !wait && isBackgroundActivity(activity) && backgroundJobs.length > 0;
+  const showJobs = !wait && isBackgroundActivity(activity) && backgroundJobs.length > 0;
+  const detail = wait
+    ? sessionHoldReason(wait)
+    : showJobs
+      ? backgroundJobs
+          .map((job) => job.description)
+          .filter(Boolean)
+          .join("; ")
+      : undefined;
   const contributionStats = managedWorktree?.contributionStats;
-  const hasStats = Boolean(contributionStats?.additions || contributionStats?.deletions);
+  // In narrow rows let metadata use the space under the avatar and status, keeping
+  // their controls beside the title. Handoff rails span the full height.
+  const underAvatar = branch && avatarsEnabled && !handoff && !session.familyDepth;
+  const underStatus = branch && !phoneMenu && (hasStatus || canResolve || showIdleStatus);
   const titleSource =
     source?.kind === "project" && source.placement === "title" ? source : undefined;
   const hasDescription = Boolean(
-    handoff || integration || (source && !titleSource) || hasActivityTime || branch || hasStats,
+    handoff ||
+    integration ||
+    (source && !titleSource) ||
+    hasActivityTime ||
+    branch ||
+    contributionStats,
   );
   return (
     <div
@@ -265,7 +281,7 @@ export const SessionListItem = observer(function SessionListItem({
       data-associated={associated && !selected ? "true" : undefined}
       data-family-role={isFamilyChild ? "child" : isFamilyParent ? "parent" : "root"}
       className={cn(
-        "session-item group group/session relative grid min-h-11 w-full items-center rounded-md text-sm tracking-[-0.005em] select-none transition-colors duration-200 ease-out motion-reduce:transition-none",
+        "session-item @container/session group group/session relative grid min-h-11 w-full items-center rounded-md text-sm tracking-[-0.005em] select-none transition-colors duration-200 ease-out motion-reduce:transition-none",
         focusMode && "min-h-14 text-sm",
         focusMode && charactersEnabled && "[&_[data-slot=avatar]]:size-7",
         avatarsEnabled
@@ -297,6 +313,8 @@ export const SessionListItem = observer(function SessionListItem({
           className={cn(
             "relative grid h-full min-w-0 grid-cols-[1.25rem_minmax(0,1fr)] items-center justify-items-center",
             !avatarsEnabled && "grid-cols-1",
+            underAvatar &&
+              "@max-[18rem]/session:mt-1 @max-[18rem]/session:h-6 @max-[18rem]/session:self-start",
           )}
         >
           <DepthRails
@@ -371,6 +389,8 @@ export const SessionListItem = observer(function SessionListItem({
           }
           className={cn(
             "session-row col-start-2 h-full bg-transparent py-1.5 hover:bg-transparent [&>button]:h-full",
+            underStatus &&
+              "@max-[22rem]/session:[&>[data-slot=nav-trailing]]:self-start @max-[22rem]/session:[&>[data-slot=nav-trailing]]:-mt-0.5",
             focusMode && "py-2 text-sm",
             handoff?.previousIndex &&
               !selected &&
@@ -411,83 +431,90 @@ export const SessionListItem = observer(function SessionListItem({
           description={
             hasDescription && (
               <span
-                data-slot="session-description"
                 className={cn(
-                  "flex w-full min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-xs font-normal leading-none",
-                  focusMode && "text-xs leading-tight",
-                  handoff && "gap-1",
-                  selected ? "text-sidebar-selection-foreground/80" : "text-muted-foreground/80",
+                  "block",
+                  underAvatar && "@max-[18rem]/session:-ml-8",
+                  underStatus && "@max-[22rem]/session:-mr-7",
                 )}
               >
-                {integration && <IntegrationIcon integration={integration} className="size-3.5" />}
-                {handoff && (
-                  <span className="truncate">
-                    {integration?.name ??
-                      (handoff.integration && handoff.integration !== "pi"
-                        ? handoff.integration
-                        : "Pi")}
-                    {hasActivityTime && " ·"}
-                  </span>
-                )}
-                {wait ? (
-                  <SessionWaitStatus wait={wait} reason={waitReason}>
-                    <ContributionStatsText stats={contributionStats} />
-                  </SessionWaitStatus>
-                ) : reason ? (
-                  <BackgroundJobReason jobs={backgroundJobs} />
-                ) : task ? (
-                  <span
-                    data-slot="session-task"
-                    className="min-w-0 truncate text-xs text-muted-foreground"
-                    title={task}
-                  >
-                    {task}
-                  </span>
-                ) : (
-                  hasActivityTime && (
-                    <SessionActivityTime
-                      modifiedAt={session.modifiedAt}
-                      workingStartedAt={session.workingStartedAt}
-                      activity={activity}
-                      childrenWorking={childrenWorking}
-                      activityTime={activityTime}
-                      focusMode={focusMode}
-                    />
-                  )
-                )}
-                {handoff?.previousIndex ? (
-                  <span>· #{handoff.previousIndex}</span>
-                ) : handoff?.showCurrent ? (
-                  <span>· Current</span>
-                ) : null}
-                {hasStats && !wait && !reason && (
-                  <ContributionStatsText stats={contributionStats} />
-                )}
-                {branch && !reason && (
-                  <>
+                <span
+                  data-slot="session-description"
+                  className={cn(
+                    "flex w-full min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-xs font-normal leading-none @max-[22rem]/session:gap-1",
+                    focusMode && "text-xs leading-tight",
+                    handoff && "gap-1",
+                    selected ? "text-sidebar-selection-foreground/80" : "text-muted-foreground/80",
+                  )}
+                >
+                  {integration && (
+                    <IntegrationIcon integration={integration} className="size-3.5" />
+                  )}
+                  {handoff && (
+                    <span className="truncate">
+                      {integration?.name ??
+                        (handoff.integration && handoff.integration !== "pi"
+                          ? handoff.integration
+                          : "Pi")}
+                      {hasActivityTime && " ·"}
+                    </span>
+                  )}
+                  {wait ? (
+                    <SessionWaitStatus wait={wait} reason={waitReason} />
+                  ) : showJobs ? (
+                    <BackgroundJobReason jobs={backgroundJobs} />
+                  ) : task ? (
+                    <span
+                      data-slot="session-task"
+                      className="min-w-0 truncate text-xs text-muted-foreground"
+                      title={task}
+                    >
+                      {task}
+                    </span>
+                  ) : (
+                    hasActivityTime && (
+                      <SessionActivityTime
+                        modifiedAt={session.modifiedAt}
+                        workingStartedAt={session.workingStartedAt}
+                        activity={activity}
+                        childrenWorking={childrenWorking}
+                        activityTime={activityTime}
+                        focusMode={focusMode}
+                      />
+                    )
+                  )}
+                  {handoff?.previousIndex ? (
+                    <span className="truncate">· #{handoff.previousIndex}</span>
+                  ) : handoff?.showCurrent ? (
+                    <span className="truncate">· Current</span>
+                  ) : null}
+                  <ContributionStatsText stats={contributionStats} showZero />
+                  {branch && (
                     <span
                       data-slot="session-worktree"
-                      className="inline-flex min-w-0 items-center gap-1"
-                      title={branch}
+                      className="@container/branch inline-flex min-w-[min(23%,5rem)] flex-1 items-center gap-1"
+                      title={showBaseBranch ? `${branch} → ${baseBranch}` : branch}
                     >
                       {managedWorktree && (
-                        <WorktreeStatusIcon state={managedWorktree.state} className="shrink-0" />
+                        <WorktreeStatusIcon
+                          state={managedWorktree.state}
+                          className="shrink-0 @max-[4.5rem]/branch:sr-only"
+                        />
                       )}
-                      <span className="min-w-0 truncate">{branch}</span>
-                      {showBaseBranch && (
-                        <>
-                          <span aria-hidden="true">→</span>
-                          <span className="truncate">{baseBranch}</span>
-                        </>
-                      )}
+                      <span className="truncate">
+                        <span>{branch}</span>
+                        {showBaseBranch && (
+                          <>
+                            <span aria-hidden="true"> → </span>
+                            <span>{baseBranch}</span>
+                          </>
+                        )}
+                      </span>
                     </span>
-                  </>
-                )}
-                {source && !titleSource && !reason && (
-                  <>
+                  )}
+                  {source && !titleSource && !showJobs && (
                     <span
                       data-slot="session-source"
-                      className="flex min-w-0 items-center gap-1"
+                      className="flex min-w-0 items-center gap-1 overflow-hidden"
                       title={source.name}
                     >
                       {source.kind === "cake-chat" ? (
@@ -503,7 +530,12 @@ export const SessionListItem = observer(function SessionListItem({
                       ) : null}
                       <span className="truncate">{source.name}</span>
                     </span>
-                  </>
+                  )}
+                </span>
+                {detail && (
+                  <span data-slot="session-detail" className="mt-0.5 block truncate" title={detail}>
+                    {detail}
+                  </span>
                 )}
               </span>
             )

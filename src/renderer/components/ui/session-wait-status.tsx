@@ -1,25 +1,17 @@
-import type { ReactNode } from "react";
 import { missingSessionsLabel } from "../../../utils/next-merge-batch";
 import { mergeQueueActivityLabels, useTimeLeft } from "../../lib/merge-queue-status";
-import { sessionWaitLabel, type MergeQueueWait, type SessionWait } from "../../lib/session-wait";
+import {
+  sessionHoldReason,
+  sessionWaitLabel,
+  type MergeQueueWait,
+  type SessionWait,
+} from "../../lib/session-wait";
 import { cn } from "../../lib/utils";
 import { IconSizeProvider } from "./icon-size";
 import { MergeIcon } from "./icons";
 
-/**
- * Takes the place of the last activity time. Only this leaf follows the queue's countdown. In a
- * narrow list the queue's progress and `children` wrap out of its single line, so none is cut in
- * half.
- */
-export function SessionWaitStatus({
-  wait,
-  reason,
-  children,
-}: {
-  wait: SessionWait;
-  reason?: string;
-  children?: ReactNode;
-}) {
+/** Only this leaf follows the countdown. Drop progress as a unit before shortening the label. */
+export function SessionWaitStatus({ wait, reason }: { wait: SessionWait; reason?: string }) {
   const queued = wait.for === "merge-queue" ? wait : undefined;
   const left = useTimeLeft(queued?.startsAt);
   const label = sessionWaitLabel(wait);
@@ -39,16 +31,13 @@ export function SessionWaitStatus({
         ? `starts in ${left}`
         : progress;
   return (
-    <span className="flex h-[1lh] max-w-full shrink-0 flex-wrap gap-x-2 overflow-hidden text-xs tabular-nums">
-      <span
-        data-slot="session-wait"
-        className="flex h-[1lh] max-w-full flex-wrap gap-x-1 overflow-hidden text-muted-foreground"
-        title={reason ?? (fullProgress ? `${label} · ${fullProgress}` : label)}
-      >
-        <span className="max-w-full truncate">{label}</span>
-        {progress && <span> · {progress}</span>}
-      </span>
-      {children}
+    <span
+      data-slot="session-wait"
+      className="flex h-[1lh] min-w-0 flex-wrap gap-x-1 overflow-hidden text-xs tabular-nums text-muted-foreground"
+      title={reason ?? (fullProgress ? `${label} · ${fullProgress}` : label)}
+    >
+      <span className="max-w-full truncate">{sessionHoldReason(wait) ? "On hold" : label}</span>
+      {progress && <span> · {progress}</span>}
     </span>
   );
 }

@@ -14,7 +14,7 @@ import { createRendererStoreFixture } from "./renderer-store-fixture";
 
 afterEach(cleanup);
 
-it("shares live stats across session lists and distinct to-do session links, hiding empty/missing ranges", async () => {
+it("shares live stats and shows known zero counts only in the session list", async () => {
   const ids = ["committed", "other", "empty", "plain", "missing"];
   using fixture = createRendererStoreFixture({
     projects: [projectRecord({ path: "/project" })],
@@ -74,6 +74,12 @@ it("shares live stats across session lists and distinct to-do session links, hid
     </StrictMode>,
   );
   const row = view.container.querySelector<HTMLElement>('[data-session-id="committed"]')!;
+  const empty = view.container.querySelector<HTMLElement>('[data-session-id="empty"]')!;
+  expect(within(empty).getByRole("img", { name: "Contribution: +0 −0" })).toBeDefined();
+  const plain = view.container.querySelector<HTMLElement>('[data-session-id="plain"]')!;
+  expect(
+    plain.querySelector('[data-slot="session-worktree"], [data-slot="contribution-stats"]'),
+  ).toBeNull();
   const todo = view.container.querySelector<HTMLElement>('[data-todo-id="todo"]')!;
   await userEvent
     .setup()

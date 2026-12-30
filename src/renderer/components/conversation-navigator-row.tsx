@@ -106,6 +106,9 @@ export const ConversationNavigatorRow = observer(function ConversationNavigatorR
         // Rows outside the view skip layout and paint. That clips a row's overflow, so the
         // focused one opts out to keep its whole focus ring.
         "[contain-intrinsic-block-size:auto_54px] [content-visibility:auto] focus-within:[content-visibility:visible] phone:[contain-intrinsic-block-size:auto_57px]",
+        // Measure three-line rows up front. Replacing a two-line placeholder above a newly
+        // selected session would push the selection below the viewport.
+        "has-[[data-slot=session-detail]]:[content-visibility:visible]",
         hideRunningSubtitle ? "min-h-9" : "min-h-11",
         selected ? "bg-sidebar-active" : "hover:bg-sidebar-hover",
       )}

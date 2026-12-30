@@ -38,6 +38,12 @@ export type SessionWait =
 
 export type MergeQueueWait = Extract<SessionWait, { for: "merge-queue" }>;
 
+export function sessionHoldReason(wait: SessionWait) {
+  if (wait.for === "project-chat") return wait.reason;
+  if (wait.for === "merge-queue" && !wait.merged && !wait.stopped) return wait.holdReason;
+  return undefined;
+}
+
 /** Always with the reason: only that tells the user that nothing is asked of them. */
 export const landingHoldLabel = (reason: string) => `On hold: ${reason}`;
 

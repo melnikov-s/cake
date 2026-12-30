@@ -1,6 +1,6 @@
 import type { BackgroundJob } from "../../contracts/conversations/background-work";
 
-const stateLabels = { running: "Running", queued: "Queued" } as const;
+export const backgroundJobStateLabels = { running: "Running", queued: "Queued" } as const;
 
 /** Gray means that everything still waits for its turn. */
 export const backgroundJobsDotStatus = (jobs: readonly BackgroundJob[]) =>
@@ -16,7 +16,9 @@ export function shortDuration(milliseconds: number) {
 
 /** "Running 53 min", or without the time if Cake doesn't know when it began. */
 export const backgroundJobTime = ({ state, since }: BackgroundJob, now: number) =>
-  since === undefined ? stateLabels[state] : `${stateLabels[state]} ${shortDuration(now - since)}`;
+  since === undefined
+    ? backgroundJobStateLabels[state]
+    : `${backgroundJobStateLabels[state]} ${shortDuration(now - since)}`;
 
 export const backgroundJobName = ({ description }: BackgroundJob) =>
   description ?? "Background work";

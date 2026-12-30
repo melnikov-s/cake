@@ -26,6 +26,7 @@ const rows = [
   { id: "waiting", title: "Run the merge check in parallel", branch: "parallel-check", age: 30 },
   { id: "working", title: "Remove duplicate Electron tests", branch: "electron-tests", age: 31 },
   { id: "background", title: "Update vulnerable libraries", branch: "update-libraries", age: 35 },
+  { id: "tests", title: "Test merge queue changes", branch: "test-queue", age: 36 },
   { id: "idle", title: "Investigate a flaky test", branch: "flaky-test", age: 95 },
 ];
 const sessions = rows.map(({ id, title, age }) =>
@@ -42,7 +43,22 @@ const sessions = rows.map(({ id, title, age }) =>
       ...(id === "blocked" ? { recoveryIssue: "Interrupted" } : null),
       ...(id === "working" ? { workingStartedAt: now - 3 * minutes } : null),
     }),
-    id === "background" ? { waitingForBackground: true } : null,
+    id === "background" || id === "tests"
+      ? {
+          waitingForBackground: true,
+          backgroundJobs: [
+            {
+              id,
+              state: "running",
+              since: now - (id === "tests" ? 8 : 1) * minutes,
+              description:
+                id === "tests"
+                  ? "Run all merge queue integration tests"
+                  : "Commit, then run the full-app merge batch tests and check for regressions",
+            },
+          ],
+        }
+      : null,
   ),
 );
 const mine = sessionSummary({
@@ -94,13 +110,24 @@ applyManagedWorktreeCatalogUpdate(fixture.models.worktrees, {
     baseBranch: "main",
     createdAt: ago(age),
     state: "active",
-    contributionStats: { additions: age * 7, deletions: age * 2 },
+    contributionStats:
+      id === "tests"
+        ? { additions: 0, deletions: 0 }
+        : id === "checking"
+          ? { additions: 3001, deletions: 435 }
+          : { additions: age * 7, deletions: age * 2 },
   })),
 });
 applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
   operations: [],
   autoMergeProjects: [{ projectPath: path, enabled: true, epoch: "one", status: "" }],
-  landingHolds: [{ sessionId: "held", reason: "Waiting for the full check of main" }],
+  landingHolds: [
+    {
+      sessionId: "held",
+      reason:
+        "Waiting for the open merge queue changes to land because they replace the test file this session edits",
+    },
+  ],
   mergeWaits: [
     { sessionId: "waiting", waitsFor: { sessionId: "working", title: "Remove duplicate tests" } },
   ],
@@ -127,12 +154,13 @@ applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {
   ],
 });
 
+if (!query.has("collapsed")) fixture.root.navigationStore.selectProjectSession("held");
 applyDocumentTheme(query.get("theme") === "dark" ? "dark" : "light");
 createRoot(document.getElementById("root")!).render(
   <StoreProvider store={fixture.root}>
     <aside
       data-slot="session-waits"
-      className="flex h-[640px] flex-col bg-sidebar text-foreground"
+      className="flex h-full flex-col bg-sidebar text-foreground"
       style={{ width: Number(query.get("width")) }}
     >
       <ConversationNavigator projectPath={query.has("collapsed") ? undefined : path} />

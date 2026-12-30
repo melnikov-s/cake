@@ -2,15 +2,17 @@ import type { ContributionStats } from "../../../contracts/worktrees/worktree-ch
 import { cn } from "@/lib/utils";
 import { ChangeStats } from "./change-stats";
 
-/** Lines changed by a session's commits, without uncommitted edits. Nothing to show when both are zero. */
+/** Lines changed by a session's commits, without uncommitted edits. Session rows distinguish zero from unknown. */
 export function ContributionStatsText({
   stats,
+  showZero = false,
   className,
 }: {
   stats?: ContributionStats;
+  showZero?: boolean;
   className?: string;
 }) {
-  if (!stats || (stats.additions === 0 && stats.deletions === 0)) return null;
+  if (!stats || (!showZero && stats.additions === 0 && stats.deletions === 0)) return null;
   return (
     <span
       data-slot="contribution-stats"

@@ -103,6 +103,7 @@ function setup(jobs: readonly BackgroundJob[]) {
           .querySelector(".session-status, .rounded-full.shrink-0")!
           .classList.contains("bg-muted-foreground"),
       ),
+    detail: () => row().querySelector<HTMLElement>('[data-slot="session-detail"]'),
     reason: () => row().querySelector<HTMLElement>('[data-slot="background-job-reason"]'),
     showOutputTimes: (times: Record<string, number>) => act(() => showOutputTimes(times)),
     publish: (...next: BackgroundJob[]) =>
@@ -137,23 +138,29 @@ it("shows the same jobs in the chat, its activity and the sidebar until the last
     "Capture the composer screenshotsQueued 26 min",
   ]);
   expect(view.reason()?.textContent).toBe("1 running, 1 queued, 53 min");
+  expect(view.detail()?.textContent).toBe(
+    "Run the full Electron suite; Capture the composer screenshots",
+  );
   expect(view.reason()?.title).toBe(
     "Run the full Electron suite, running 53 min\nCapture the composer screenshots, queued 26 min",
   );
 
   view.publish(suite());
   expect(view.lines()).toHaveLength(1);
-  expect(view.reason()?.textContent).toBe("Running 53 minRun the full Electron suite");
+  expect(view.reason()?.textContent).toBe("Running 53 min");
+  expect(view.detail()?.textContent).toBe("Run the full Electron suite");
 
   view.publish();
   expect(view.lines()).toEqual([]);
   expect(view.activity()).toBeNull();
   expect(view.reason()).toBeNull();
+  expect(view.detail()).toBeNull();
 });
 
 it("shows a gray dot everywhere while every job is queued", () => {
   using view = setup([captures()]);
-  expect(view.reason()?.textContent).toBe("Queued 26 minCapture the composer screenshots");
+  expect(view.reason()?.textContent).toBe("Queued 26 min");
+  expect(view.detail()?.textContent).toBe("Capture the composer screenshots");
   expect(view.gray()).toEqual([true, true]);
   expect(view.activity()?.getAttribute("aria-label")).toBe("1 queued");
   view.publish(suite(), captures());
@@ -166,6 +173,7 @@ it("says only that work goes on when the integration gives no details", () => {
   expect(line?.textContent?.trim()).toBe("Background workRunning");
   expect(within(line!).queryByRole("button")).toBeNull();
   expect(view.reason()?.textContent).toBe("Background work");
+  expect(view.detail()).toBeNull();
 });
 
 it("reads the output of an opened job again only when it grew, and forgets it when closed", async () => {
