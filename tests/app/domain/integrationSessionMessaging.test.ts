@@ -9,6 +9,11 @@ import { defaultApplicationState } from "../../../src/contracts/application/appl
 import { CAKE_CHAT_SESSION_ID } from "../../../src/contracts/cake-chats/cake-chat-identity";
 import { parseCrossSessionMessage } from "../../../src/contracts/conversations/cross-session-message";
 import type { JsonObject } from "../../../src/contracts/serialization/json-contract";
+import {
+  getState,
+  setProjectSessionLabels,
+  setUtilityModel,
+} from "../../../src/domain/application/application";
 import * as agentControl from "../../../src/domain/application/agentControl";
 import * as sessionChats from "../../../src/domain/conversations/sessionChats";
 import * as projectSessionOperations from "../../../src/domain/project-sessions/projectSessionOperations";
@@ -28,6 +33,7 @@ import {
   makeIntegrationRegistry,
 } from "../../../src/services/integrations/IntegrationRegistry";
 import { CakeSessionRuntimes } from "../../../src/services/integrations/CakeSessionRuntimes";
+import { PiModels } from "../../../src/services/pi/PiModels";
 import { makeCakeSessionRuntimesLayer } from "../../../src/services/pi/CakeSessionRuntimes";
 import { ScheduledMessages } from "../../../src/services/scheduled-messages/ScheduledMessages";
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
@@ -76,7 +82,7 @@ interface SavedConversation {
  * leaves a command running after the answer, which ends when the agent's program does. Messages
  * that arrive meanwhile wait in its queue, and Stop leaves them there.
  */
-const scriptedAgent = ({ closes = Promise.resolve() } = {}) => {
+const scriptedAgent = ({ closes = Promise.resolve(), keepMessages = true } = {}) => {
   const saved: SavedConversation = { messages: [], receipts: {}, queue: [] };
   const calls = { opens: 0, nativeRefs: new Set<string>(), submits: [] as IntegrationInput[] };
   let open = 0;
@@ -112,7 +118,7 @@ const scriptedAgent = ({ closes = Promise.resolve() } = {}) => {
       const settle = (turnId: string, outcome: "complete" | "aborted", result?: string) => {
         running = undefined;
         state.receipts[turnId] = outcome === "aborted" ? "canceled" : "consumed";
-        if (result)
+        if (keepMessages && result)
           state.messages.push({ id: `${turnId}:a`, role: "assistant", turnId, text: result });
         emit({ type: "snapshot", snapshot: snapshot() });
         emit({ type: "settled", turnId, outcome, ...(result ? { result } : null) });
@@ -132,7 +138,7 @@ const scriptedAgent = ({ closes = Promise.resolve() } = {}) => {
           }
           const text = parseCrossSessionMessage(input.text)?.text ?? input.text;
           state.receipts[turnId] = "consumed";
-          state.messages.push({ id: `${turnId}:u`, role: "user", turnId, text });
+          if (keepMessages) state.messages.push({ id: `${turnId}:u`, role: "user", turnId, text });
           running = turnId;
           backgroundCommand = text.startsWith("Leave");
           emit({ type: "snapshot", snapshot: snapshot() });
@@ -283,6 +289,93 @@ const eventually = Effect.fn("IntegrationMessagingTest.eventually")(function* (
     yield* Effect.sleep("5 millis");
   }
   assert.fail(`Timed out waiting for: ${what}`);
+});
+
+describe("initial labels for a non-Pi Project Session", () => {
+  for (const choice of [
+    "automatic",
+    "manual before",
+    "manual during",
+    "no match",
+    "empty transcript",
+  ] as const)
+    it.effect(`selects only once and respects the user's labels: ${choice}`, () =>
+      Effect.gen(function* () {
+        const f = yield* fixture(
+          yield* temporaryRoot,
+          scriptedAgent({ keepMessages: choice !== "empty transcript" }),
+        );
+        const [feature, bug] = defaultApplicationState().globalSessionLabels;
+        assert.ok(feature && bug);
+        const manual = setProjectSessionLabels(location.projectPath, sessionId, [feature.id]);
+        const requests: string[] = [];
+        const selecting = yield* Deferred.make<void>();
+        const result = yield* Deferred.make<string>();
+        const finished = Promise.withResolvers<void>();
+        const open = Effect.gen(function* () {
+          const options = yield* acquireOptions({
+            location,
+            sessionId,
+            newSession: true,
+            initialConfiguration: {
+              integration: "scripted",
+              provider: "",
+              modelId: "",
+              thinkingLevel: "off",
+              fastMode: false,
+            },
+          });
+          const label = options.runtime.autoLabelSession;
+          assert.ok(label);
+          options.runtime.autoLabelSession = (input) => label(input).finally(finished.resolve);
+          return yield* (yield* CakeSessionRuntimes).acquire(options);
+        }).pipe(
+          Effect.updateService(PiModels, (models) => ({
+            ...models,
+            complete: ({ context }) =>
+              Effect.gen(function* () {
+                requests.push(context);
+                yield* Deferred.succeed(selecting, undefined);
+                return yield* Deferred.await(result);
+              }),
+          })),
+        );
+        yield* f.run(
+          Effect.gen(function* () {
+            yield* setUtilityModel({
+              provider: "fixture",
+              modelId: "labels",
+              thinkingLevel: "off",
+            });
+            const handle = yield* open;
+            if (choice === "manual before") yield* manual;
+            yield* handle.prompt("Fix the crash", [], false, undefined, false);
+            if (choice !== "manual before") yield* Deferred.await(selecting);
+            yield* f.agent.settled;
+            if (choice === "manual during") {
+              yield* handle.prompt("Another question while selecting");
+              yield* manual;
+            }
+            yield* Deferred.succeed(result, JSON.stringify(choice === "no match" ? [] : [bug.id]));
+            yield* Effect.promise(() => finished.promise);
+            const assignments = (yield* getState()).projects[0]?.workflow?.assignments ?? [];
+            expect(assignments).toEqual(
+              choice === "no match"
+                ? []
+                : [{ sessionId, labelIds: [choice.startsWith("manual") ? feature.id : bug.id] }],
+            );
+            yield* setProjectSessionLabels(location.projectPath, sessionId, []);
+            if (choice !== "manual during") yield* handle.prompt("After clearing labels");
+          }),
+        );
+        yield* f.agent.closed;
+        // A window can still submit through start after the session has already been saved.
+        yield* f.run(Effect.flatMap(open, (handle) => handle.prompt("Reopened")));
+        expect(requests).toHaveLength(choice === "manual before" ? 0 : 1);
+        if (choice !== "manual before")
+          expect(requests[0]).toContain('"userRequest":"Fix the crash"');
+      }).pipe(Effect.scoped, Effect.provide(platform)),
+    );
 });
 
 describe("messaging a custom-integration session after its turn ended, with no pane open", () => {

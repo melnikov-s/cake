@@ -12,6 +12,7 @@ import {
   type UtilityModel,
 } from "../../../contracts/conversations/session-contract";
 import type { CakeSessionRuntimeOptions } from "./cake-session-runtime";
+import { makeInitialSessionLabeler } from "../../integrations/initial-session-labels";
 import { projectConversationForkDisplay } from "./conversation-display-projection";
 import { appendForkBoundary } from "./fork-boundary";
 import {
@@ -92,6 +93,11 @@ export function createCakeSessionRuntimeContinuations(input: {
     handleSettledTurn,
     reportAgentAction,
   } = input;
+  const initialLabels = makeInitialSessionLabeler(
+    options,
+    options.newSession ??
+      !session.sessionManager.getEntries().some((entry) => entry.type === "message"),
+  );
   let sessionNamingInFlight = false;
   const sessionNamingController = new AbortController();
   let forkOnSettle: PendingSessionFork | undefined;
@@ -165,11 +171,7 @@ export function createCakeSessionRuntimeContinuations(input: {
                   await emitSnapshot();
                 })
             : Promise.resolve();
-        const labelWork = options.autoLabelSession?.({
-          utilityModel,
-          firstUserMessage: userText,
-          signal,
-        });
+        const labelWork = initialLabels(userText, utilityModel)?.(signal);
         await Promise.allSettled([titleWork, labelWork]);
       } finally {
         sessionNamingInFlight = false;

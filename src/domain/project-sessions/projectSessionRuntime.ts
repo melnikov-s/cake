@@ -567,7 +567,7 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
           { signal },
         ),
       autoLabelSession: async ({ utilityModel, firstUserMessage, signal }) => {
-        if (subject) return;
+        if (subject || sideChatSessionId) return;
         const state = application.snapshot();
         const project = state.projects.find((candidate) => candidate.path === location.projectPath);
         const workflow = project?.workflow;

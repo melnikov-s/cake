@@ -304,8 +304,16 @@ describe("automatic session titles", () => {
     expect(autoLabelSession).toHaveBeenCalledOnce();
     expect(sessionManager.getSessionName()).toBeUndefined();
     await continuations.initializeSessionFromFirstMessage("Investigate naming");
+    expect(autoLabelSession).toHaveBeenCalledOnce();
     expect(generateSessionTitle).toHaveBeenCalledOnce();
     expect(sessionManager.getSessionName()).toBe("Generated title");
+  });
+
+  it("does not backfill labels when a saved session gets another message", async () => {
+    const autoLabelSession = vi.fn(async () => undefined);
+    const { continuations } = fixture({ newSession: false, autoLabelSession });
+    await continuations.initializeSessionFromFirstMessage("Continue the work");
+    expect(autoLabelSession).not.toHaveBeenCalled();
   });
 
   it("cancels naming on disposal and does not commit a result that races cancellation", async () => {

@@ -75,6 +75,7 @@ import {
 } from "./cards";
 import { integrationDialogue } from "./dialogue";
 import { snapshotTitle } from "./attach";
+import { makeInitialSessionLabeler } from "./initial-session-labels";
 import { withHostQueue } from "./host-queue";
 import { trackRunningTurns } from "./running-turns";
 import { trackSendStep } from "./send-step";
@@ -230,6 +231,16 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
   const reconciled = new Set<string>();
   const stored = retain ? yield* storage.get(sessionId) : undefined;
   for (const turn of stored?.pendingTurns ?? []) turns.set(turn.turnId, { ...turn });
+  // Repeated starts can still say newSession. A settled turn stamps modifiedAt even if
+  // the integration kept no messages; a pending turn already had its chance to label.
+  const initialLabels = makeInitialSessionLabeler(
+    runtime,
+    runtime.newSession === true &&
+      !stored?.messageCount &&
+      stored?.modifiedAt === undefined &&
+      !stored?.fork &&
+      turns.size === 0,
+  );
   /** How the agent was last told to answer, by a message that it has read. */
   let toldMode = stored?.responseMode;
   /** What it was last told about open artifacts. Not saved, so a reopened session hears it again. */
@@ -1522,6 +1533,19 @@ export const openIntegrationSession = Effect.fn("Integrations.open")(function* (
         if (response && response !== turnId)
           return yield* runtimeError("submit", "Wrong turn ID returned by integration");
         accepted = true;
+        // Pi returns before this retained-integration path and labels at message consumption.
+        // Use the request before voice/artifact guidance, never an internal delivery or a replay.
+        const userText = !internal
+          ? text
+          : internal._tag === "UserWithReminders"
+            ? internal.userText
+            : undefined;
+        const label = userText && initialLabels(userText);
+        if (label)
+          yield* run("autoLabelSession", label).pipe(
+            Effect.catch((error) => Effect.logWarning("Could not label the new session", error)),
+            Effect.forkIn(cleanupScope),
+          );
         // The queued messages come after this one and say again what they say.
         if (views.told && !overtakes) toldViews = views.told;
         yield* savePending().pipe(
