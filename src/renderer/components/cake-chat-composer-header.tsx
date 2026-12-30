@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { observer } from "r-state-tree/react";
+import type { RecommendedNext } from "../../contracts/projects/todo-recommendations";
 import type { CakeChatSessionStore } from "../stores/CakeChatSessionStore";
 import { ConversationAttention } from "./conversation-attention";
 import { snoozeMenuItems } from "./project-todo-snooze-picker";
@@ -305,17 +306,33 @@ const NeedsYou = observer(function NeedsYou({
   );
 });
 
+/** Refresh a suggestion that stays on screen through its first day. */
+function useSuggestionDetails({ reason, reasonVisibleAt, nextStep }: RecommendedNext) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (reasonVisibleAt === undefined || now >= reasonVisibleAt) return;
+    const delay = Math.min(reasonVisibleAt - Date.now(), 24 * 60 * 60_000);
+    const timer = setTimeout(() => setNow(Date.now()), delay);
+    return () => clearTimeout(timer);
+  }, [reasonVisibleAt, now]);
+  return textPreview(
+    reasonVisibleAt !== undefined && now < reasonVisibleAt ? nextStep : `${reason} ${nextStep}`,
+    480,
+  );
+}
+
 const Suggested = observer(function Suggested({
   session,
   recommendation,
   ready,
 }: {
   session: CakeChatSessionStore;
-  recommendation: NonNullable<CakeChatSessionStore["composerRecommendation"]>;
+  recommendation: RecommendedNext;
   ready: boolean;
 }) {
   const { todos } = session;
-  const { item, reason, nextStep, asksToClose, canSkip } = recommendation;
+  const { item, asksToClose, canSkip } = recommendation;
+  const details = useSuggestionDetails(recommendation);
   const title = textPreview(item.title);
   if (asksToClose)
     return (
@@ -349,7 +366,6 @@ const Suggested = observer(function Suggested({
         </Button>
       </div>
     );
-  const details = textPreview(`${reason} ${nextStep}`, 480);
   return (
     <NextLine
       item={item}

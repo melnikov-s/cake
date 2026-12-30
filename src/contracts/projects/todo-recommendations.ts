@@ -191,28 +191,27 @@ function landingAdvice({ state, problem }: SessionLanding) {
 }
 
 /** States only what Cake knows. It judges nothing. */
-function byRule(item: ProjectTodo, work: LinkedWork): TodoRecommendation {
+function byRule(item: ProjectTodo, work: LinkedWork) {
   const landing = stuckLanding(item, work);
   if (landing) {
     const { reason, nextStep } = landingAdvice(landing);
-    return { id: item.id, reason: reason.slice(0, 240).trim(), nextStep };
+    return { reason: reason.slice(0, 240).trim(), nextStep };
   }
   if (awaitsReview(item))
     return {
-      id: item.id,
       reason: "Its linked work has ended.",
       nextStep: "Check the result, then close it or say what is missing.",
     };
+  const nextStep = item.remainingWork
+    ? `Still to do: ${item.remainingWork}`.slice(0, 240).trim()
+    : "Start it, or close it if it is no longer needed.";
   const created = Date.parse(item.createdAt ?? "");
+  // Only to-dos from before Cake recorded dates have none.
+  if (!Number.isFinite(created)) return { reason: "One of the oldest open to-dos.", nextStep };
   return {
-    id: item.id,
-    // Only to-dos from before Cake recorded dates have none.
-    reason: Number.isFinite(created)
-      ? `Open since ${new Intl.DateTimeFormat("en-US", { dateStyle: "medium" }).format(created)}.`
-      : "One of the oldest open to-dos.",
-    nextStep: item.remainingWork
-      ? `Still to do: ${item.remainingWork}`.slice(0, 240).trim()
-      : "Start it, or close it if it is no longer needed.",
+    reason: `Open since ${new Intl.DateTimeFormat("en-US", { dateStyle: "medium" }).format(created)}.`,
+    reasonVisibleAt: created + 24 * 60 * 60_000,
+    nextStep,
   };
 }
 
@@ -235,6 +234,8 @@ const orderByRule = (items: readonly ProjectTodo[], work: LinkedWork) =>
 export interface RecommendedTodo extends TodoRecommendation {
   readonly item: ProjectTodo;
   readonly skips: number;
+  /** The composer waits until this time to show the automatic opening date. */
+  readonly reasonVisibleAt?: number;
   /** Whose reason and next step these are. Those of an outdated entry are the rule's. */
   readonly from: TodoRecommendationOrder["order"][number]["from"];
 }
@@ -263,9 +264,10 @@ export function recommendTodos(
     .map((item) => {
       const entry = ranked.get(item.id)?.entry;
       const current = judged(item);
-      const { reason, nextStep } = entry && current ? entry : byRule(item, work);
+      const advice =
+        entry && current ? { reason: entry.reason, nextStep: entry.nextStep } : byRule(item, work);
       const from: RecommendedTodo["from"] = !entry ? "rule" : current ? "you" : "outdated";
-      return { id: item.id, reason, nextStep, item, skips: saved.skips[item.id] ?? 0, from };
+      return { id: item.id, ...advice, item, skips: saved.skips[item.id] ?? 0, from };
     })
     .toSorted(
       (left, right) =>

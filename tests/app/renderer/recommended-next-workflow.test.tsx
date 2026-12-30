@@ -93,7 +93,7 @@ async function backend(items: ProjectTodo[]) {
   onTestFinished(() => runtime.dispose());
 
   /** One window, in its own part of the document. */
-  const openWindow = async () => {
+  const openWindow = async (now?: number) => {
     const fixture = createRendererStoreFixture({
       client: {
         projectTodos: {
@@ -118,6 +118,11 @@ async function backend(items: ProjectTodo[]) {
       sessions: [{ sessionId: chat, title: "Project Chat", projectPath: scope }],
     });
     const session = fixture.root.cakeChatCollectionStore.registry.load(chat);
+    // Start the controlled clock after the catalog has loaded, before the first render.
+    if (now !== undefined) {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now });
+      onTestFinished(() => void vi.useRealTimers());
+    }
     const view = render(
       <StoreProvider store={fixture.root}>
         <CakeChatComposerHeader session={session} />
@@ -184,6 +189,44 @@ async function backend(items: ProjectTodo[]) {
     },
   };
 }
+
+it("adds the automatic date to a visible suggestion at 24 elapsed hours, not at midnight", async () => {
+  const cake = await backend([todo(11, "Icons", { remainingWork: "Check contrast." })]);
+  const window = await cake.openWindow(Date.parse("2026-11-02T11:59:59.999Z"));
+  const button = window.ui.getByRole("button", { name: "Suggested: Icons" });
+  const check = (details: string) => {
+    expect(button.textContent).toBe(`SuggestedIcons${details}`);
+    expect(button.title).toBe(`Icons — ${details}`);
+    expect(button.getAttribute("aria-description")).toBe(details);
+  };
+  check("Still to do: Check contrast.");
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  check("Open since Nov 1, 2026. Still to do: Check contrast.");
+});
+
+it("keeps a recent to-do's ranked reason until outdated, then shows only the next step", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-11-02T12:05:00Z") });
+  onTestFinished(() => void vi.useRealTimers());
+  const cake = await backend([todo(11, "Icons"), todo(12, "Search")]);
+  const window = await cake.openWindow();
+  const entry = {
+    id: id(12),
+    reason: "Open since the last release and blocking sign-in.",
+    nextStep: "Try it.",
+  };
+  await act(() => cake.run(recommend(scope, { items: [entry] })));
+  await window.shows(`Search${entry.reason} ${entry.nextStep}`);
+  await act(() =>
+    cake.run(
+      projectTodos.update(scope, {
+        id: id(12),
+        expectedRevision: 0,
+        description: "Updated.",
+      }),
+    ),
+  );
+  await window.shows("SearchStart it, or close it if it is no longer needed.");
+});
 
 it("always recommends one, goes on with Skip, and shows the same in every window", async () => {
   const cake = await backend([todo(11, "Icons"), todo(12, "Search"), todo(13, "Build")]);

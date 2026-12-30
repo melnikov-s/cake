@@ -9,6 +9,7 @@ import type { VisualCaptureScenario } from "./scenarios";
 
 const states = [
   "default",
+  "recent",
   "long-title",
   "attention",
   "attention-long-title",
@@ -60,7 +61,7 @@ const todo = (index: number, title: string, fields: object = {}) => ({
   state: "open",
   revision: 0,
   associations: [],
-  createdAt: `2026-11-0${index % 10}T12:00:00.000Z`,
+  createdAt: new Date(Date.now() - (20 - index) * 60_000).toISOString(),
   ...fields,
 });
 const search = todo(11, "Search misses files in new worktrees");
@@ -68,6 +69,8 @@ const long = todo(
   12,
   "Recover the unsent message after a cold start on phones when the connection to the Mac drops during sign-in",
 );
+
+const recent = todo(13, "Merge the two settings pages");
 
 const waiting = [
   ["Remote access design", "Choose who can sign in"],
@@ -99,7 +102,7 @@ export function createTodoRecommendationScenario(
         items: [
           search,
           long,
-          todo(13, "Merge the two settings pages"),
+          recent,
           ...waiting.map(([title, attentionReason], index) =>
             todo(14 + index, title, {
               needsAttention: true,
@@ -155,10 +158,17 @@ export function createTodoRecommendationScenario(
         await expect(bar).toContainText("Suggested");
         await expect(bar).toContainText(search.title);
       }
-      if (state === "long-title") {
+      if (state === "long-title" || state === "recent") {
         await expect(skip).not.toHaveAttribute("aria-disabled");
         await skip.click();
         await expect(bar).toContainText(long.title);
+      }
+      if (state === "recent") {
+        await expect(skip).not.toHaveAttribute("aria-disabled");
+        await skip.click();
+        await expect(bar).toContainText(recent.title);
+        await expect(bar).toContainText("Start it, or close it if it is no longer needed.");
+        await expect(bar).not.toContainText("Open since");
       }
       if (state === "asks-to-close") {
         const keep = bar.getByRole("button", { name: "Keep" });
