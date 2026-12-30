@@ -399,6 +399,9 @@ Choose widget operations by what changes, not by whether the user says "edit":
   retained source/browser output and captures that new initial state without
   request-time generation. A skill template is compiled at most once per session. It needs no prior artifact
   or editor link.
+- `widgets.update-from-template` gives a widget the current program of the skill template it was
+  made from, and keeps its saved state. See
+  [Updating a widget from its template](#updating-a-widget-from-its-template).
 - `widgets.present` generates a new implementation from a semantic brief with
   audience, verified facts, bounded data, and readable fallback.
 - `artifacts.replace` changes widget source/behavior (or content that an old
@@ -435,7 +438,9 @@ output through the same content-addressed store as generated widgets. Missing
 libraries or invalid templates produce an explicit error when requested; Cake
 never installs packages, changes settings, or generates a substitute. Preparation
 is internal compilation, not a no-compilation-ever guarantee. Start a
-fresh session after adding/changing a skill or its widget libraries.
+fresh session after adding/changing a skill or its widget libraries, or use
+`widgets.update-from-template`, which prepares the current files again; the session
+then uses that version for new documents too.
 
 The loaded skill name is the template key. Its instructions should include the
 complete minimal `widgets.instantiate` call and scene/data format, so ordinary
@@ -453,6 +458,38 @@ The existing opaque sandbox, local resources, CSP and scoped state bridge are
 unchanged. Native editing, persistence and reopening remain widget responsibilities.
 A template has no invented generation conversation ID; a deliberate source/behavior
 revision starts a new reviewed generation branch with the current source/state.
+
+### Updating a widget from its template
+
+A widget keeps the program it was created with. `widgets.update-from-template
+{lineageId, template?}` publishes the template's current program as the next revision
+of the same lineage, through the same path and access rules as `artifacts.replace`:
+the calling chat needs an effective link, open views follow the publication event, a
+running backend runtime reloads, and earlier revisions stay in history. ID, links,
+attachments, title, description, fallback, brief and `payload.runtime` stay as they are.
+
+**Finding the template.** `widgets.instantiate` and this command store
+`payload.template: {skill, sourceDigest}`. Only the skill name identifies the
+template, never its folder, so a skill may move to another place that the calling chat
+can use templates from. The origin counts only while the digest matches the revision's
+source; commands that change the source need not clear it. A copy made with `reference`
+inherits it. Widgets from before this field are recognized by the brief of revision one
+(`Reused implementation from skill:<name>`), if the source still equals that revision's.
+
+**Refusals.** A widget without a template, or with changed source, is refused unless
+the caller names the `template` to adopt. Adoption replaces the program and records the
+new origin. A five-option prototype must keep its option IDs, as in every revision.
+
+**Preparation.** The skill's files are read and compiled again, not taken from the
+session's prepared copy. If language, source and browser output all match, the result is
+`updated: false` and nothing is published. Browser output includes the widget libraries
+and Cake's widget runtime, so a new version of those is an update too.
+
+**State.** The new program is rendered with the current saved state before publication,
+and that picture becomes the revision's preview. The publication carries no state: Cake
+does not convert, reset or rewrite it, and what the user saves during the update stays.
+If another revision is published meanwhile, the update fails with a conflict. A missing
+template, a compile error or a failed render publishes nothing.
 
 ## Trusted built-ins and untrusted HTML
 
@@ -607,7 +644,8 @@ seconds without data, not after a total time.
 An implementation must actually read artifact state for new data to affect it;
 instantiation does not rewrite hardcoded source. Old implementations need an
 explicit source revision to adopt data-driven behavior. Reopening/presenting
-never silently rewrites an immutable implementation.
+never silently rewrites an immutable implementation, and a changed skill template
+reaches existing widgets only through `widgets.update-from-template`.
 
 HTML generation writes `widget/widget.html` containing one complete
 `<!doctype html><html><head>...</head><body>...</body></html>` document, with inline

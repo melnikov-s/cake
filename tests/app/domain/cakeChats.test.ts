@@ -908,6 +908,7 @@ describe("permanent Cake Chat", () => {
         expect(commands).toEqual(
           expect.arrayContaining([
             "widgets.instantiate",
+            "widgets.update-from-template",
             "artifacts.replace",
             "artifacts.state.replace",
             "artifacts.state.update",

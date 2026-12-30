@@ -238,6 +238,12 @@ describe("skill-supplied widget templates", () => {
       expect(f.compile).not.toHaveBeenCalled();
       expect(f.records).toHaveLength(1);
       expect(f.records[0]?.artifact.sessionId).toBe(runtime.getReviewParentContext?.().sessionId);
+      const help = await runtime.callCakeOperation?.(
+        "widgets.update-from-template.help",
+        {},
+        new AbortController().signal,
+      );
+      expect(JSON.stringify(help)).toContain("keeps its ID, links, attachments");
     } finally {
       await runtime.dispose();
     }
@@ -288,7 +294,32 @@ describe("skill-supplied widget templates", () => {
     ]);
     expect(second).toBe(first);
     expect(compile).toHaveBeenCalledTimes(2);
-    await expect(load("another-skill")).rejects.toThrow(/not loaded.*widgets\.present/);
+    await expect(load("another-skill")).rejects.toThrow("not loaded");
+  });
+
+  it("compiles the skill's current files on request, then uses them for new documents too", async () => {
+    const f = await fixture();
+    const startup = await prepareSkillWidgetTemplates(f.skills, f.compile);
+    const load = loadSkillWidgetTemplates(() => f.skills, f.compile, startup);
+    f.compile.mockClear();
+    const first = await load("excalidraw-artifacts");
+    expect(first).toBe(startup("excalidraw-artifacts"));
+    expect(f.compile).not.toHaveBeenCalled();
+
+    await writeFile(join(f.directory, "changed.html"), "<h1>Changed</h1>");
+    await writeFile(
+      join(f.directory, "widget.json"),
+      JSON.stringify({ language: "html", source: "changed.html" }),
+    );
+    expect(await load("excalidraw-artifacts")).toBe(first);
+    f.compile.mockRejectedValueOnce(new Error("The compiler stopped"));
+    await expect(load("excalidraw-artifacts", { current: true })).rejects.toThrow(
+      "The compiler stopped",
+    );
+    expect(await load("excalidraw-artifacts")).toBe(first);
+    const current = await load("excalidraw-artifacts", { current: true });
+    expect(current).toMatchObject({ language: "html", source: "<h1>Changed</h1>" });
+    expect(await load("excalidraw-artifacts")).toBe(current);
   });
 
   it("keeps template file access inside the discovered skill", async () => {

@@ -2,7 +2,7 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Result, Schema } from "effect";
 import {
-  withoutTemplate,
+  WidgetTemplateMissing,
   type LoadWidgetTemplate,
   type ResolveWidgetTemplate,
   type WidgetTemplate,
@@ -67,34 +67,45 @@ export async function prepareSkillWidgetTemplates(
   return (skill) => {
     const entry = entries.get(skill);
     if (!entry)
-      throw new Error(
-        `Widget template skill ${JSON.stringify(skill)} is not loaded in this session. ${withoutTemplate}`,
+      throw new WidgetTemplateMissing(
+        `Widget template skill ${JSON.stringify(skill)} is not loaded in this session.`,
       );
     if (entry.status === "rejected")
       throw new Error(
         `Widget template ${JSON.stringify(skill)} could not be prepared: ${String(entry.reason)}`,
       );
     if (!entry.value)
-      throw new Error(
-        `Skill ${JSON.stringify(skill)} does not supply widget.json. ${withoutTemplate}`,
+      throw new WidgetTemplateMissing(
+        `Skill ${JSON.stringify(skill)} does not supply widget.json.`,
       );
     return entry.value;
   };
 }
 
-/** Prepares a skill's template when it is first used, so opening a session costs nothing extra. */
+/**
+ * Prepares a skill's template when it is first used, so opening a session costs nothing extra.
+ * `startup` has the templates that the session prepared before it opened, if it did.
+ */
 export function loadSkillWidgetTemplates(
   skills: () => ReadonlyArray<TemplateSkill> | Promise<ReadonlyArray<TemplateSkill>>,
   compile: CompileTemplate | undefined,
+  startup?: ResolveWidgetTemplate,
 ): LoadWidgetTemplate {
   const prepared = new Map<string, Promise<WidgetTemplate>>();
-  return (name) => {
+  const prepare = async (name: string) => {
+    const skill = (await skills()).find((candidate) => candidate.name === name);
+    return (await prepareSkillWidgetTemplates(skill ? [skill] : [], compile))(name);
+  };
+  return async (name, options) => {
+    if (options?.current) {
+      const template = await prepare(name);
+      prepared.set(name, Promise.resolve(template));
+      return template;
+    }
     const existing = prepared.get(name);
     if (existing) return existing;
-    const template = (async () => {
-      const skill = (await skills()).find((candidate) => candidate.name === name);
-      return (await prepareSkillWidgetTemplates(skill ? [skill] : [], compile))(name);
-    })();
+    if (startup) return startup(name);
+    const template = prepare(name);
     prepared.set(name, template);
     template.catch(() => prepared.delete(name));
     return template;

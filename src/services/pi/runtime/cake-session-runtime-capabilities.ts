@@ -237,7 +237,8 @@ export async function createCakeSessionRuntimeCapabilities(input: {
   let widgetTemplates: LoadWidgetTemplate = () => {
     throw new Error("Widget templates are not ready");
   };
-  const resolveWidgetTemplate: LoadWidgetTemplate = (skill) => widgetTemplates(skill);
+  const resolveWidgetTemplate: LoadWidgetTemplate = (skill, options) =>
+    widgetTemplates(skill, options);
   const currentApi = () => {
     if (!operationApi.current) throw new Error("The Cake session is not ready");
     return operationApi.current;
@@ -361,9 +362,13 @@ export async function createCakeSessionRuntimeCapabilities(input: {
           }),
   });
   const { compileArtifactBrowser: compile } = options;
-  widgetTemplates = chatSource
-    ? loadSkillWidgetTemplates(() => resourceLoader.getSkills().skills, compile)
-    : await prepareSkillWidgetTemplates(resourceLoader.getSkills().skills, compile);
+  widgetTemplates = loadSkillWidgetTemplates(
+    () => resourceLoader.getSkills().skills,
+    compile,
+    chatSource
+      ? undefined
+      : await prepareSkillWidgetTemplates(resourceLoader.getSkills().skills, compile),
+  );
   return {
     resourceLoader,
     fixedPrompt: savedInstructions,

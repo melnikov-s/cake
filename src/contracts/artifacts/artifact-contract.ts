@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { ArtifactRuntimeDescriptor } from "./artifact-runtime-descriptor";
 import { WidgetBuilderModel } from "../widgets/widget-builder";
+import { WidgetTemplateOrigin } from "../widgets/widget-template";
 import { WidgetPreview } from "../widgets/widget-preview";
 import { WidgetBrowserOutput } from "../widgets/widget-browser-output";
 
@@ -114,6 +115,8 @@ const widgetArtifactSchema = Schema.Struct({
     browser: WidgetBrowserOutput,
     // Historical snapshots predate retained captures; never synthesize their preview.
     preview: Schema.optionalKey(WidgetPreview),
+    /** Absent on widgets from before Cake recorded it, even if a template made them. */
+    template: Schema.optionalKey(WidgetTemplateOrigin),
     /** The model that the caller chose for this revision. Absent if it wrote or built it itself. */
     builder: Schema.optionalKey(WidgetBuilderModel),
   }),

@@ -30,6 +30,7 @@ export function toolImageCaption(part: ToolPart) {
   return [
     "widgets.present",
     "widgets.instantiate",
+    "widgets.update-from-template",
     "artifacts.preview",
     "artifacts.replace",
     "artifacts.restore",

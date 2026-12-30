@@ -1,14 +1,19 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NodeFileSystem, NodePath } from "@effect/platform-node-shared";
 import { Context, Effect, Exit, Layer, ManagedRuntime, Schema, Scope, Stream } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as artifactWorkflows from "../../../../src/domain/artifacts/artifactWorkflows";
-import { ArtifactLineageId } from "../../../../src/contracts/artifacts/artifact-lineage";
+import {
+  ArtifactLineageId,
+  ArtifactRevisionNumber,
+} from "../../../../src/contracts/artifacts/artifact-lineage";
 import type { CakeArtifactV1 } from "../../../../src/contracts/artifacts/artifact-contract";
 import type { CakeEvent } from "../../../../src/contracts/application/cake-rpc-contract";
 import { ArtifactProjection } from "../../../../src/services/artifacts/ArtifactProjection";
+import { folderSkills } from "../../../../src/services/agent/runtime/agent-resources";
+import { loadSkillWidgetTemplates } from "../../../../src/services/pi/runtime/skill-widget-templates";
 import { CakeOperationRegistry } from "../../../../src/services/agent/runtime/cake-operation-registry";
 import { createCakeArtifactOperations } from "../../../../src/domain/artifacts/cake-artifact-operations";
 import { makeArtifactProjectionLive } from "../../../../src/services/artifacts/ArtifactProjectionLive";
@@ -846,5 +851,350 @@ describe("ProjectSessionRuntimeHostLive artifact events", () => {
         event.type === "artifact-updated" ? event.record.artifact.revision : undefined,
       ),
     ).toEqual([1, 2]);
+  });
+});
+
+describe("widgets.update-from-template", () => {
+  const page = (text: string) => `<!doctype html><html><body><p>${text}</p></body></html>`;
+  const skillFolder = (place: string, name = "notes-board") =>
+    join(place, ".agents", "skills", name);
+  const writeTemplate = async (place: string, source: string, name = "notes-board") => {
+    const folder = skillFolder(place, name);
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, "SKILL.md"), `---\nname: ${name}\ndescription: Notes\n---\n`);
+    await writeFile(
+      join(folder, "widget.json"),
+      JSON.stringify({ language: "html", source: "board.html" }),
+    );
+    await writeFile(join(folder, "board.html"), source);
+  };
+  type Capture = RenderedWidgetCapture["Service"]["capture"];
+  /** Real files, compiler and storage. Only the desktop window that takes the picture is fake. */
+  const makeBoard = async () => {
+    const rendered: { document: string; state: unknown }[] = [];
+    let during: (() => Promise<unknown>) | undefined;
+    const capture: Capture = (_sessionId, widget, _signal, state) =>
+      Effect.gen(function* () {
+        const document = inlineWidgetDocument(widget.token) ?? "";
+        rendered.push({ document, state });
+        if (document.includes("cannot start"))
+          return yield* new RenderedWidgetCaptureError({
+            kind: "widget",
+            message: "ReferenceError: board is not defined",
+          });
+        yield* Effect.promise(async () => during?.());
+        return { pngBase64: "cG5n", diagnostics: [] };
+      });
+    const harness = await makeHarness(capture);
+    const { host, root, runtime, artifacts } = harness;
+    const project = join(root, "project");
+    const home = join(root, "home");
+    await writeTemplate(project, page("version one"));
+    const session = async (sessionId: string) => {
+      const { integrations } = await runtime.runPromise(host.prepare(project, sessionId));
+      const cards = vi.fn();
+      const registry = new CakeOperationRegistry(
+        createCakeArtifactOperations(
+          { appendEntry: cards },
+          {
+            ...integrations,
+            persistArtifact: integrations.persistArtifact!,
+            generateInlineWidget: undefined,
+            resolveWidgetTemplate: loadSkillWidgetTemplates(
+              async () =>
+                [...(await folderSkills(project)), ...(await folderSkills(home))].map((skill) => ({
+                  name: skill.name,
+                  baseDir: join(skill.path, ".."),
+                })),
+              integrations.compileArtifactBrowser,
+            ),
+          },
+        ),
+      );
+      const call = (command: string, input: object) =>
+        registry.invoke(
+          { command, input },
+          {
+            toolCallId: "call",
+            signal: new AbortController().signal,
+            runtime: { sessionId, entryId: "assistant" },
+          },
+        );
+      return { integrations, cards, call };
+    };
+    const owner = await session("owner");
+    await owner.call("widgets.instantiate", {
+      template: "notes-board",
+      id: "my-notes",
+      title: "My notes",
+      initialState: { notes: ["first"] },
+      fallback: { markdown: "Notes" },
+    });
+    const lineageId = Schema.decodeUnknownSync(ArtifactLineageId)("my-notes");
+    const read = (revision?: number) =>
+      runtime.runPromise(
+        artifacts.read(
+          lineageId,
+          revision === undefined
+            ? undefined
+            : Schema.decodeUnknownSync(ArtifactRevisionNumber)(revision),
+        ),
+      );
+    const widget = async (revision?: number) => {
+      const snapshot = (await read(revision))?.snapshot;
+      if (snapshot?.kind !== "widget") throw new Error("Expected a widget");
+      return snapshot;
+    };
+    /** Publishes the next revision with a changed payload, as another command would. */
+    const revise = async (
+      change: Partial<Extract<CakeArtifactV1, { kind: "widget" }>["payload"]>,
+      title?: string,
+    ) => {
+      const current = await widget();
+      return owner.integrations.persistArtifact!({
+        ...current,
+        ...(title === undefined ? null : { title }),
+        revision: current.revision + 1,
+        payload: { ...current.payload, ...change },
+      });
+    };
+    rendered.length = 0;
+    owner.cards.mockClear();
+    return {
+      ...harness,
+      ...owner,
+      project,
+      home,
+      rendered,
+      session,
+      lineageId,
+      widget,
+      revise,
+      update: (template?: string) =>
+        owner.call("widgets.update-from-template", {
+          lineageId,
+          ...(template === undefined ? null : { template }),
+        }),
+      state: () => runtime.runPromise(artifacts.readState(lineageId)),
+      whileRendering: (action: () => Promise<unknown>) => {
+        during = action;
+      },
+    };
+  };
+
+  it("publishes the current program under the same ID, with links, runtime, saved state and history kept", async () => {
+    const board = await makeBoard();
+    const backend = { source: "return {tools:{}};", tools: [] };
+    await board.revise({ runtime: backend });
+    await board.integrations.updateArtifactState!({
+      lineageId: board.lineageId,
+      expectedVersion: 1,
+      edits: [{ op: "set", path: "/notes/1", value: "second" }],
+    });
+    const { links } = await board.runtime.runPromise(board.artifacts.catalog());
+    const before = await board.widget();
+    await writeTemplate(board.project, page("version two"));
+    board.events.length = 0;
+
+    const { json, content } = await board.update();
+
+    expect(json).toMatchObject({
+      updated: true,
+      template: "notes-board",
+      previousRef: "cake://artifact/my-notes@r2",
+      exactRef: "cake://artifact/my-notes@r3",
+    });
+    expect(content[1]).toEqual({ type: "image", mimeType: "image/png", data: "cG5n" });
+    expect(board.rendered).toEqual([
+      {
+        document: expect.stringContaining("version two"),
+        state: { notes: ["first", "second"] },
+      },
+    ]);
+    const after = await board.widget();
+    expect(after).toMatchObject({
+      id: "my-notes",
+      title: "My notes",
+      revision: 3,
+      payload: { source: page("version two"), runtime: backend, brief: before.payload.brief },
+    });
+    expect(await board.state()).toMatchObject({
+      version: 2,
+      value: { notes: ["first", "second"] },
+    });
+    expect((await board.runtime.runPromise(board.artifacts.catalog())).links).toEqual(links);
+    expect(await board.widget(2)).toEqual(before);
+    // The event that moves open views to any new revision.
+    expect(board.events).toEqual([
+      expect.objectContaining({
+        type: "artifact-updated",
+        record: expect.objectContaining({ artifact: expect.objectContaining({ revision: 3 }) }),
+      }),
+    ]);
+    expect(board.cards).toHaveBeenCalledExactlyOnceWith(
+      "cake.artifact/v1",
+      expect.objectContaining({ exactRef: "cake://artifact/my-notes@r3" }),
+    );
+
+    // The updated widget still follows its template.
+    await writeTemplate(board.project, page("version three"));
+    expect((await board.update()).json).toMatchObject({ updated: true });
+  });
+
+  it("publishes nothing when the widget already has the current program", async () => {
+    const board = await makeBoard();
+    expect((await board.update()).json).toMatchObject({
+      updated: false,
+      exactRef: "cake://artifact/my-notes@r1",
+    });
+    expect((await board.widget()).revision).toBe(1);
+    expect(board.rendered).toEqual([]);
+    expect(board.cards).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "is missing",
+      async (project: string) => rm(skillFolder(project), { recursive: true }),
+      /"notes-board" is not loaded in this session\.$/,
+    ],
+    [
+      "does not compile",
+      async (project: string) => {
+        await writeTemplate(project, "export default function Board() { return <p>; }");
+        await writeFile(
+          join(skillFolder(project), "widget.json"),
+          JSON.stringify({ language: "react", source: "board.html" }),
+        );
+      },
+      /"notes-board" could not be prepared/,
+    ],
+    [
+      "does not render",
+      async (project: string) => writeTemplate(project, page("cannot start")),
+      /board is not defined/,
+    ],
+  ])("changes nothing when the template %s", async (_reason, damage, message) => {
+    const board = await makeBoard();
+    const before = await board.widget();
+    const state = await board.state();
+    await damage(board.project);
+    await expect(board.update()).rejects.toThrow(message);
+    expect(await board.widget()).toEqual(before);
+    expect(await board.state()).toEqual(state);
+    expect(board.cards).not.toHaveBeenCalled();
+  });
+
+  it("refuses a widget with its own source until the caller names the template to adopt", async () => {
+    const board = await makeBoard();
+    await board.revise({ source: page("my own change"), generationSessionId: "private-history" });
+    await writeTemplate(board.project, page("version two"));
+    await expect(board.update()).rejects.toThrow(
+      /source of widget my-notes was changed after it came from template "notes-board"/,
+    );
+    expect((await board.widget()).revision).toBe(2);
+
+    expect((await board.update("notes-board")).json).toMatchObject({ updated: true });
+    const adopted = await board.widget();
+    expect(adopted.payload.source).toBe(page("version two"));
+    expect(adopted.payload).not.toHaveProperty("generationSessionId");
+    expect(await board.state()).toMatchObject({ version: 1, value: { notes: ["first"] } });
+    // From now on it follows the adopted template.
+    expect((await board.update()).json).toMatchObject({ updated: false });
+  });
+
+  it("refuses a widget that no template made, and other kinds of artifact", async () => {
+    const board = await makeBoard();
+    const { template: _template, ...payload } = (await board.widget()).payload;
+    await board.integrations.persistArtifact!({
+      ...(await board.widget()),
+      id: "hand-written",
+      payload: { ...payload, brief: "A board. Reused implementation from skill:notes-board." },
+    });
+    const update = (input: object) => board.call("widgets.update-from-template", input);
+    await expect(update({ lineageId: "hand-written" })).rejects.toThrow(
+      /was not made from a skill's template.*name the skill in template/,
+    );
+    await writeTemplate(board.project, page("other"), "other-board");
+    expect(
+      (await update({ lineageId: "hand-written", template: "other-board" })).json,
+    ).toMatchObject({ updated: true, template: "other-board" });
+    await board.integrations.persistArtifact!(markdown("text", "owner", 1, "Text"));
+    await expect(update({ lineageId: "text", template: "notes-board" })).rejects.toThrow(
+      "Only widgets can be updated",
+    );
+  });
+
+  it("recognizes a widget from before Cake recorded the template, unless its source changed", async () => {
+    const board = await makeBoard();
+    const { template: _template, ...payload } = (await board.widget()).payload;
+    const original = await board.widget();
+    for (const id of ["older", "older-changed"])
+      await board.integrations.persistArtifact!({ ...original, id, payload });
+    await board.integrations.persistArtifact!({
+      ...original,
+      id: "older-changed",
+      revision: 2,
+      payload: { ...payload, source: page("my own change") },
+    });
+    await writeTemplate(board.project, page("version two"));
+    const update = (lineageId: string) => board.call("widgets.update-from-template", { lineageId });
+    expect((await update("older")).json).toMatchObject({
+      updated: true,
+      template: "notes-board",
+      exactRef: "cake://artifact/older@r2",
+    });
+    await expect(update("older-changed")).rejects.toThrow("was changed after it came from");
+  });
+
+  it("keeps what the user saves while the new program renders", async () => {
+    const board = await makeBoard();
+    await writeTemplate(board.project, page("version two"));
+    board.whileRendering(() =>
+      board.integrations.updateArtifactState!({
+        lineageId: board.lineageId,
+        expectedVersion: 1,
+        edits: [{ op: "set", path: "/notes/0", value: "edited meanwhile" }],
+      }),
+    );
+    expect((await board.update()).json).toMatchObject({ updated: true });
+    expect(await board.state()).toMatchObject({
+      version: 2,
+      value: { notes: ["edited meanwhile"] },
+    });
+  });
+
+  it("does not overwrite a revision published while the new program renders", async () => {
+    const board = await makeBoard();
+    await writeTemplate(board.project, page("version two"));
+    board.whileRendering(() => board.revise({}, "Renamed meanwhile"));
+    await expect(board.update()).rejects.toThrow(/is at revision 2, not 1/);
+    expect(await board.widget()).toMatchObject({
+      revision: 2,
+      title: "Renamed meanwhile",
+      payload: { source: page("version one") },
+    });
+  });
+
+  it("finds the template by name after its skill moved to another allowed folder", async () => {
+    const board = await makeBoard();
+    await mkdir(join(board.home, ".agents", "skills"), { recursive: true });
+    await rename(skillFolder(board.project), skillFolder(board.home));
+    expect((await board.update()).json).toMatchObject({ updated: false });
+    await writeTemplate(board.home, page("version two"));
+    expect((await board.update()).json).toMatchObject({ updated: true });
+    expect((await board.widget()).payload.source).toBe(page("version two"));
+  });
+
+  it("denies a session that the widget is not linked to", async () => {
+    const board = await makeBoard();
+    await writeTemplate(board.project, page("version two"));
+    const stranger = await board.session("stranger");
+    for (const template of [{}, { template: "notes-board" }])
+      await expect(
+        stranger.call("widgets.update-from-template", { lineageId: "my-notes", ...template }),
+      ).rejects.toThrow(/not linked/i);
+    expect((await board.widget()).revision).toBe(1);
+    expect(board.rendered).toEqual([]);
   });
 });

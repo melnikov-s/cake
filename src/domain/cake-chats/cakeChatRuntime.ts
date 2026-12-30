@@ -169,6 +169,7 @@ const CAKE_CHAT_OPERATIONS = [
   "html.present",
   "widgets.present",
   "widgets.instantiate",
+  "widgets.update-from-template",
   "widgets.attach",
   "widgets.detach",
   "widgets.attachments",

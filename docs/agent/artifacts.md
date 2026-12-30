@@ -18,6 +18,7 @@ selection.capture pins revision/selection evidence. Receiver links exactRef, dis
 ## Widgets
 
 Loaded skill templates: call widgets.instantiate directly; no extra discovery/generation/install.
+Existing widget, newer template: `widgets.update-from-template {lineageId}` keeps its ID, links and saved data. [Details](widget-authoring.md#update-a-widget-to-its-templates-current-version).
 HTML widgets use cakeArtifact state; React uses @cake/artifact-sdk. Preserve language on repairs. Await hydration and handle version conflicts.
 [Widget authoring](widget-authoring.md): language, saved state, links, speech and skill-template behavior.
 

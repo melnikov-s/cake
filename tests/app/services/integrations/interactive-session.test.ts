@@ -507,6 +507,19 @@ it.effect("instantiates a project skill's widget template from an integration se
         expect(missing.result).toContain("is not loaded in this session");
         const made = yield* session.call("widgets.instantiate", instance("board"));
         expect(made.row).toMatchObject({ artifactId: "my-board", artifactRevision: 1 });
+
+        yield* Effect.promise(() =>
+          writeFile(
+            join(skill, "board.html"),
+            "<!doctype html><html><body><h1>Better board</h1></body></html>",
+          ),
+        );
+        const updated = yield* session.call("widgets.update-from-template", {
+          lineageId: "my-board",
+        });
+        expect(updated.row).toMatchObject({ artifactId: "my-board", artifactRevision: 2 });
+        const state = yield* session.call("artifacts.state.read", { lineageId: "my-board" });
+        expect(state.result).toMatchObject({ version: 1, value: { notes: [] } });
         noPi();
       }),
       root,

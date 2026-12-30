@@ -236,7 +236,11 @@ export const invoke: (
     const input = Schema.is(jsonObjectSchema)(request)
       ? yield* agentIds.expand(command, request)
       : request;
-    if (command === "artifacts.replace" || command === "artifacts.restore") {
+    if (
+      command === "artifacts.replace" ||
+      command === "artifacts.restore" ||
+      command === "widgets.update-from-template"
+    ) {
       const target = yield* Schema.decodeUnknownEffect(
         Schema.Struct({ lineageId: ArtifactLineageId }),
       )(input);

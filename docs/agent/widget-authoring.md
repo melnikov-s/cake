@@ -62,3 +62,11 @@ Only one speaker runs; unmount/close stops it. Missing output configuration give
 A loaded skill may supply widget.json with language and skill-relative source. Cake prepares its renderer once per session, at startup or on first use, from already-added widget libraries; ordinary creation reuses retained output. If Cake refuses the template, use widgets.present.
 Use the skill's complete `widgets.instantiate({template,id,title,initialState,fallback})` call and data instructions directly. Each instance is an independent document.
 No artifact/editor search, extra renderer reads, codemode generation, package/settings discovery or silent install/substitute. Setup failures remain explicit. This is generic skill/library support, not a built-in drawing-library integration.
+
+## Update a widget to its template's current version
+
+A widget keeps the program it was made with, so a fixed template doesn't reach it by itself. `widgets.update-from-template {lineageId}` publishes the template's current program as a new revision of the same widget. ID, links, attachments, backend runtime and saved state stay, and open views change to it.
+Cake finds the template by its recorded skill name, also after the skill moved, and renders the new program with the current saved state first. A missing, broken or failing template changes nothing. `updated: false` means that the widget was already current.
+Look at the returned picture. Cake doesn't convert saved data; if the new program needs another format, use `artifacts.state.update`.
+A widget that no template made, or whose source was changed since, is refused. `template: "<skill>"` adopts that template anyway: the widget's own program is replaced, the saved state stays. Ask the user first unless they already want that.
+Update only the widgets the user means; there is no automatic or bulk update.
