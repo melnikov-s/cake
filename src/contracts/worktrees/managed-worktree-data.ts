@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { ContributionStats } from "./worktree-changes";
+import { ContributionStats, WorktreeStats } from "./worktree-changes";
 
 const bounded = (minimum: number, maximum: number) =>
   Schema.String.check(Schema.isMinLength(minimum), Schema.isMaxLength(maximum));
@@ -132,7 +132,7 @@ export interface ManagedWorktreeContext extends Schema.Schema.Type<typeof Manage
 export const WorktreeCatalogEntry = WorktreeRecord.pipe(
   Schema.fieldsAssign({
     defaultBranch: Schema.optional(bounded(1, 512)),
-    contributionStats: Schema.optional(ContributionStats),
+    contributionStats: Schema.optional(WorktreeStats),
   }),
 );
 export interface WorktreeCatalogEntry extends Schema.Schema.Type<typeof WorktreeCatalogEntry> {}

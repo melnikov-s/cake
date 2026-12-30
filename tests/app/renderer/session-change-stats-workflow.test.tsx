@@ -113,13 +113,37 @@ it("shares live stats and shows known zero counts only in the session list", asy
         _tag: "Upserted",
         worktree: {
           ...record,
-          contributionStats: { additions: 130, deletions: 36 },
+          contributionStats: {
+            additions: 130,
+            deletions: 36,
+            split: {
+              committed: { additions: 120, deletions: 35 },
+              uncommitted: { additions: 14, deletions: 5 },
+            },
+          },
         },
+      },
+    });
+  });
+  const parts = "+120 −35 committed, +14 −5 uncommitted";
+  for (const place of [row, todo]) {
+    const edited = within(place).getByRole("img", { name: `Contribution: +130 −36 (${parts})` });
+    expect(edited.title).toContain(parts);
+    expect(edited.textContent).toBe("+130−36");
+    expect(place.querySelectorAll('[data-slot="uncommitted-marker"]')).toHaveLength(1);
+  }
+  await act(async () => {
+    applyManagedWorktreeCatalogUpdate(fixture.models.worktrees, {
+      _tag: "Event",
+      event: {
+        _tag: "Upserted",
+        worktree: { ...record, contributionStats: { additions: 130, deletions: 36 } },
       },
     });
   });
   expect(within(row).getByRole("img", { name: "Contribution: +130 −36" })).toBeDefined();
   expect(within(todo).getByRole("img", { name: "Contribution: +130 −36" })).toBeDefined();
+  expect(view.container.querySelector('[data-slot="uncommitted-marker"]')).toBeNull();
   await act(async () => {
     applyManagedWorktreeCatalogUpdate(fixture.models.worktrees, {
       _tag: "Event",

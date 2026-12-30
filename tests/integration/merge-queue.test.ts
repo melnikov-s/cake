@@ -64,6 +64,7 @@ import * as mergeQueue from "../../src/domain/worktrees/mergeQueue";
 import { resolveBranchComparison } from "../../src/domain/worktrees/semanticReview";
 import { sessionLandings } from "../../src/domain/worktrees/sessionLandings";
 import * as worktreeCatalog from "../../src/domain/worktrees/worktreeCatalog";
+import { workLayer } from "../app/helpers/workLayer";
 import * as worktreeChanges from "../../src/domain/worktrees/worktreeChanges";
 import * as worktreeLandings from "../../src/domain/worktrees/worktreeLandings";
 import * as worktreeMerges from "../../src/domain/worktrees/worktreeMerges";
@@ -5234,7 +5235,10 @@ const shownChanges = Effect.fn("shownChanges")(
         Stream.runHead,
         Effect.flatMap(Effect.fromOption),
         Effect.provide(
-          Layer.mock(SessionCatalogChanges, { initialThenChanges: () => Stream.empty }),
+          Layer.merge(
+            workLayer(),
+            Layer.mock(SessionCatalogChanges, { initialThenChanges: () => Stream.empty }),
+          ),
         ),
       );
     if (update._tag !== "Snapshot") throw new Error("Expected a snapshot");

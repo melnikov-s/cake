@@ -6,6 +6,18 @@ const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const ContributionStats = Schema.Struct({ additions: count, deletions: count });
 export interface ContributionStats extends Schema.Schema.Type<typeof ContributionStats> {}
 
+/** Lines between where a branch left its base and the files on disk. */
+export const WorktreeStats = ContributionStats.pipe(
+  Schema.fieldsAssign({
+    /** Present while there are uncommitted edits. The parts can add up to more than the total: a
+     * line that was committed and then edited again is in both. */
+    split: Schema.optionalKey(
+      Schema.Struct({ committed: ContributionStats, uncommitted: ContributionStats }),
+    ),
+  }),
+);
+export interface WorktreeStats extends Schema.Schema.Type<typeof WorktreeStats> {}
+
 /** Git numstat uses null counts for binary files. */
 export const ChangedFile = Schema.Struct({
   path: Schema.NonEmptyString,

@@ -2,7 +2,7 @@
 import { cleanup, render, within } from "@testing-library/react";
 import { StoreProvider } from "r-state-tree/react";
 import { afterEach, expect, it } from "vitest";
-import { Effect, Layer, Schema, Stream } from "effect";
+import { Effect, FileSystem, Layer, Schema, Stream } from "effect";
 import { CaptureSessionOption } from "../../../src/contracts/desktop/screen-capture-data";
 import { ManagedWorktreeCatalogUpdate } from "../../../src/contracts/worktrees/managed-worktree-data";
 import { observe } from "../../../src/domain/worktrees/worktreeCatalog";
@@ -12,7 +12,9 @@ import { ConversationNavigator } from "../../../src/renderer/components/conversa
 import { applyManagedWorktreeCatalogUpdate } from "../../../src/renderer/reducers/WorktreeCatalogReducer";
 import { projectRecord, sessionSummary } from "./fixtures/catalog-fixtures";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
+import { fakeApplicationState } from "../../helpers/fakes/applicationState";
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
+import { workLayer } from "../helpers/workLayer";
 
 afterEach(cleanup);
 
@@ -47,6 +49,9 @@ it.each([
         Stream.runCollect,
         Effect.provide(
           Layer.mergeAll(
+            workLayer(),
+            fakeApplicationState(),
+            FileSystem.layerNoop({ exists: () => Effect.succeed(false) }),
             Layer.mock(SessionCatalogChanges, { initialThenChanges: (initial) => initial }),
             fakeManagedWorktrees({
               observe: () => Stream.make({ _tag: "Snapshot", worktrees: [record] }),

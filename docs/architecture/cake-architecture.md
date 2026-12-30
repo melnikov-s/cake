@@ -383,8 +383,20 @@ and its changes count from the nearest one in its history. Before its first own 
 
 When Cake merges a branch it stores the added and removed lines in the worktree record
 (`landedStats`). The session list shows them until there is new work, and after the checkout and
-branch are removed. Without a readable branch and saved numbers it shows nothing. Uncommitted
-edits and binary files are not counted.
+branch are removed. Without a readable branch and saved numbers it shows nothing. Binary files are
+not counted.
+
+The session list counts uncommitted work too: one net diff from that commit to the files on disk,
+with untracked files (`worktreeStats`). While there are uncommitted edits, the row shows a dot, and
+its tooltip gives the committed and the uncommitted part. An edit of a committed line is in both, so
+the parts can add up to more than the total. These numbers are only for display and are never
+stored; merging and readiness do their own checks for uncommitted files.
+
+Edits send no notice. While a session works in a worktree, Cake reads that worktree every 7 seconds,
+once more when the work ends, and sends the numbers only if they changed. Idle worktrees are read
+only on the existing session and worktree updates. During a merge or rebase the row keeps its last
+numbers. These reads never write the index, so they cannot get in the way of the agent's own commit.
+`git diff` needs `diff.autoRefreshIndex=false` for that; `--no-optional-locks` alone does not stop it.
 
 While Cake removes a checkout, `refs/cake/retiring/<branch>` keeps the source commit. A configured
 remove command may delete the branch, and an interrupted removal must still be able to restore it.

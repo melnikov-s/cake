@@ -6,7 +6,7 @@ import {
 
 export const sessionChangesScenario = {
   name: "session-changes",
-  description: "Session commit badge and Changes accessory pane backed by real Git history",
+  description: "Session line counts and Changes accessory pane backed by real Git history",
   states: ["closed", "open", "expanded", "sessions", "grouped-global", "todos"],
   async seed(
     paths: { project: string; cakeHome: string; userData: string },
@@ -37,7 +37,10 @@ export const sessionChangesScenario = {
       if (state === "todos")
         await workspace.getByRole("button", { name: /^Show \d+ links for / }).click();
       await expect(
-        workspace.getByRole("img", { name: "Contribution: +2 −2", exact: true }),
+        workspace.getByRole("img", {
+          name: "Contribution: +6 −2 (+2 −2 committed, +4 −0 uncommitted)",
+          exact: true,
+        }),
       ).toBeVisible();
       await expect(workspace.getByText("Worktree commit history", { exact: true })).toHaveCount(0);
       if (state === "grouped-global") {

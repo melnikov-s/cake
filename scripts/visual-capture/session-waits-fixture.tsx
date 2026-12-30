@@ -115,7 +115,19 @@ applyManagedWorktreeCatalogUpdate(fixture.models.worktrees, {
         ? { additions: 0, deletions: 0 }
         : id === "checking"
           ? { additions: 3001, deletions: 435 }
-          : { additions: age * 7, deletions: age * 2 },
+          : {
+              additions: age * 7,
+              deletions: age * 2,
+              // Sessions that still edit, also one with a long status beside the counts.
+              ...(id === "working" || id === "background" || id === "decision"
+                ? {
+                    split: {
+                      committed: { additions: age * 6, deletions: age * 2 },
+                      uncommitted: { additions: age * 2, deletions: age },
+                    },
+                  }
+                : null),
+            },
   })),
 });
 applyWorktreeOperationCatalogUpdate(fixture.models.worktreeOperations, {

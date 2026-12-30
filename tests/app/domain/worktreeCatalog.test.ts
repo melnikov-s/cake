@@ -1,13 +1,22 @@
 import { it } from "@effect/vitest";
 import { expect } from "vitest";
-import { Effect, Layer, Queue, Stream } from "effect";
+import { Effect, FileSystem, Layer, Queue, Stream } from "effect";
 import type { ManagedWorktreeCatalogUpdate } from "../../../src/contracts/worktrees/managed-worktree-data";
 import type { WorktreeRecord } from "../../../src/contracts/worktrees/managed-worktree-data";
 import { observe } from "../../../src/domain/worktrees/worktreeCatalog";
 import { Git, GitError } from "../../../src/services/git/Git";
 import { SessionCatalogChanges } from "../../../src/services/session-catalogs/SessionCatalogChanges";
 import { changeFeedResync } from "../../../src/services/change-feeds/ChangeFeed";
+import { fakeApplicationState } from "../../helpers/fakes/applicationState";
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
+import { workLayer } from "../helpers/workLayer";
+
+/** No session works, and no checkout is on disk. */
+const idle = Layer.mergeAll(
+  workLayer(),
+  fakeApplicationState(),
+  FileSystem.layerNoop({ exists: () => Effect.succeed(false) }),
+);
 
 it.effect(
   "reads the local default once per Project per update and preserves ordered lifecycle facts",
@@ -27,6 +36,7 @@ it.effect(
         Stream.runCollect,
         Effect.provide(
           Layer.mergeAll(
+            idle,
             Layer.mock(SessionCatalogChanges, { initialThenChanges: (initial) => initial }),
             fakeManagedWorktrees({
               observe: () =>
@@ -106,6 +116,7 @@ it.effect(
         Stream.runForEach((update) => Queue.offer(updates, update)),
         Effect.provide(
           Layer.mergeAll(
+            idle,
             fakeManagedWorktrees({
               records: () => Effect.succeed([record]),
               observe: () =>
@@ -138,6 +149,14 @@ it.effect(
                     );
                   }
                   if (args[0] === "merge-base") return Effect.succeed("base");
+                  if (args[0] === "ls-files")
+                    return Effect.fail(
+                      new GitError({
+                        operation: "read",
+                        workingDirectory: cwd,
+                        message: "No checkout",
+                      }),
+                    );
                   if (args[0] === "diff") {
                     additions += 10;
                     return Effect.succeed(`${additions}\t35\tcode.ts\0`);
@@ -209,6 +228,7 @@ it.effect("refreshes every worktree after the catalog dropped activity changes",
       Stream.runCollect,
       Effect.provide(
         Layer.mergeAll(
+          idle,
           // The missed notices could have named any worktree, so none may keep stale stats.
           Layer.mock(SessionCatalogChanges, {
             initialThenChanges: () => Stream.make(changeFeedResync),

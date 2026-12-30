@@ -4,6 +4,7 @@ import { ManagedWorktreeError } from "../../contracts/worktrees/managed-worktree
 import { WorktreeChanges, commitListLimit } from "../../contracts/worktrees/worktree-changes";
 import { Git, GitError } from "../../services/git/Git";
 import { parseNumstat } from "../../services/git/git-numstat";
+import { untrackedFiles } from "../../services/git/untracked-files";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { ManagedWorktrees } from "../../services/worktrees/ManagedWorktrees";
 import { inferBase } from "./worktreeChangesBase";
@@ -102,28 +103,10 @@ export const inspect = Effect.fn("WorktreeChanges.inspect")(
       "--",
     ]);
     const unstagedOutput = yield* run(["diff", "--raw", "--numstat", "-z", "--no-renames", "--"]);
-    const untrackedPaths = (yield* run(["ls-files", "--others", "--exclude-standard", "-z"]))
-      .split("\0")
-      .filter(Boolean);
-    const fs = yield* FileSystem.FileSystem;
-    const untracked = yield* Effect.forEach(untrackedPaths, (path) =>
-      fs.readFile(`${workspacePath}/${path}`).pipe(
-        Effect.map((bytes) => {
-          // Git's default binary heuristic scans the first 8000 bytes for NUL.
-          const binary = bytes.subarray(0, 8000).includes(0);
-          let lines = 0;
-          for (const byte of bytes) if (byte === 10) lines++;
-          if (bytes.length > 0 && bytes.at(-1) !== 10) lines++;
-          return {
-            path,
-            deleted: false,
-            workingTreeExists: true,
-            additions: binary ? null : lines,
-            deletions: binary ? null : 0,
-          };
-        }),
-      ),
-    );
+    const untracked = (yield* untrackedFiles(workspacePath)).map((file) => ({
+      ...file,
+      workingTreeExists: true,
+    }));
     const tracked = yield* Effect.try({
       try: () => ({
         files: fromRoot(parseNumstat(filesOutput)),
@@ -134,6 +117,7 @@ export const inspect = Effect.fn("WorktreeChanges.inspect")(
     });
     // Earlier commits may name a file deleted by a later commit. Preserve that
     // distinction from deletion *in* the listed commit for existing revision navigation.
+    const fs = yield* FileSystem.FileSystem;
     const paths = new Set(
       [
         ...tracked.files,

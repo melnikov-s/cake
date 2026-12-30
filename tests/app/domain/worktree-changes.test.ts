@@ -1,6 +1,6 @@
 import { describe, expect } from "vitest";
 import { it } from "@effect/vitest";
-import { Effect, FileSystem, Layer } from "effect";
+import { Effect, FileSystem, Layer, Stream } from "effect";
 import { inspect } from "../../../src/domain/worktrees/worktreeChanges";
 import { Git, GitError } from "../../../src/services/git/Git";
 import { parseNumstat } from "../../../src/services/git/git-numstat";
@@ -116,8 +116,8 @@ function dependencies(
       FileSystem.makeNoop({
         exists: (path) =>
           Effect.succeed(!path.endsWith("old name.ts") && !path.endsWith("file\tname.ts")),
-        readFile: (path) =>
-          Effect.succeed(options.untracked?.[path.replace("/checkout/", "")] ?? new Uint8Array()),
+        stream: (path) =>
+          Stream.make(options.untracked?.[path.replace("/checkout/", "")] ?? new Uint8Array()),
       }),
     ),
   );

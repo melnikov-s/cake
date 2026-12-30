@@ -95,7 +95,8 @@ first, then read settled and idle roots, then running roots. Sort settled roots
 newest completion first within each group;
 legacy sessions fall back to their last activity time. Under the title, keep the compact status,
 known line counts (including +0 −0) and worktree together. Shorten long text before it crowds out
-the counts or worktree. A delegated session that needs
+the counts or worktree. The counts are one total of committed and uncommitted lines; a small gray
+dot after them means that some are uncommitted, and the tooltip gives both parts. A delegated session that needs
 something says so in place of its last activity time: "Waiting on you" with the amber dot, then
 its place in the merge queue. That text always names the queue: "In merge queue" with the minutes
 left or what its batch does, "Queue stopped" after a problem with the reason in the tooltip, or

@@ -1,18 +1,28 @@
-import type { ContributionStats } from "../../../contracts/worktrees/worktree-changes";
+import type {
+  ContributionStats,
+  WorktreeStats,
+} from "../../../contracts/worktrees/worktree-changes";
 import { cn } from "@/lib/utils";
 import { ChangeStats } from "./change-stats";
+import { StatusDot } from "./status-dot";
 
-/** Lines changed by a session's commits, without uncommitted edits. Session rows distinguish zero from unknown. */
+const lines = ({ additions, deletions }: ContributionStats) => `+${additions} −${deletions}`;
+
+/** Lines a session's worktree changes, with a dot while some are uncommitted. Session rows distinguish zero from unknown. */
 export function ContributionStatsText({
   stats,
   showZero = false,
   className,
 }: {
-  stats?: ContributionStats;
+  stats?: WorktreeStats;
   showZero?: boolean;
   className?: string;
 }) {
-  if (!stats || (!showZero && stats.additions === 0 && stats.deletions === 0)) return null;
+  if (!stats || (!showZero && !stats.split && stats.additions === 0 && stats.deletions === 0))
+    return null;
+  const split =
+    stats.split &&
+    `${lines(stats.split.committed)} committed, ${lines(stats.split.uncommitted)} uncommitted`;
   return (
     <span
       data-slot="contribution-stats"
@@ -21,14 +31,15 @@ export function ContributionStatsText({
         className,
       )}
       role="img"
-      aria-label={`Contribution: +${stats.additions} −${stats.deletions}`}
-      title="Lines changed by this worktree's commits, without uncommitted edits or binary files"
+      aria-label={`Contribution: ${lines(stats)}${split ? ` (${split})` : ""}`}
+      title={`Lines this worktree changes, without binary files${split ? `: ${split}` : ""}`}
     >
       <ChangeStats
         additions={stats.additions}
         deletions={stats.deletions}
         className="gap-1 font-sans"
       />
+      {split && <StatusDot data-slot="uncommitted-marker" size="sm" />}
     </span>
   );
 }

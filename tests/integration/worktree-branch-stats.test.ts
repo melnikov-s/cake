@@ -1,9 +1,19 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NodeFileSystem } from "@effect/platform-node-shared";
-import { Effect, Layer, Stream } from "effect";
+import { Effect, FileSystem, Layer, Queue, type Scope, Stream, SubscriptionRef } from "effect";
+import { TestClock } from "effect/testing";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   defaultProjectSettings,
@@ -14,6 +24,9 @@ import { observe } from "../../src/domain/worktrees/worktreeCatalog";
 import * as worktreeChanges from "../../src/domain/worktrees/worktreeChanges";
 import { makeGitLive } from "../../src/services/git/GitLive";
 import { SessionCatalogChanges } from "../../src/services/session-catalogs/SessionCatalogChanges";
+import { workLayer } from "../app/helpers/workLayer";
+import { fakeApplicationState } from "../helpers/fakes/applicationState";
+import { fakeManagedWorktrees } from "../helpers/fakes/managedWorktrees";
 import { fakeProjectAccess } from "../helpers/fakes/projectAccess";
 import { makeTestWorktreeService, type TestWorktreeService } from "../helpers/worktree-service";
 
@@ -48,6 +61,9 @@ const stats = async (worktreePath: string) => {
       Effect.provide(
         Layer.mergeAll(
           makeGitLive(),
+          NodeFileSystem.layer,
+          workLayer(),
+          fakeApplicationState(),
           Layer.mock(SessionCatalogChanges, { initialThenChanges: () => Stream.empty }),
         ),
       ),
@@ -93,7 +109,6 @@ it("counts a new branch from where it left a base that has since moved on", asyn
   commit(worktreePath, "base.txt", "changed\n");
   expect(await stats(worktreePath)).toEqual({ additions: 3, deletions: 1 });
   commit(project, "upstream.txt", "upstream\n");
-  writeFileSync(join(worktreePath, "task.txt"), "uncommitted\n");
   expect(await stats(worktreePath)).toEqual({ additions: 3, deletions: 1 });
   expect(refs()).toEqual([]);
 });
@@ -224,4 +239,314 @@ it("restores a removal that was interrupted after its command deleted the branch
   await service.restoreResolved(worktreePath);
   expect(git(worktreePath, "rev-parse", "HEAD")).toBe(source);
   expect(refs()).toEqual([]);
+});
+
+const write = (cwd: string, path: string, text: string | Uint8Array) =>
+  writeFileSync(join(cwd, path), text);
+
+it("counts uncommitted edits, and an edit of a committed line once", async () => {
+  const { worktreePath } = await service.create(project);
+  write(worktreePath, "base.txt", "changed\n");
+  expect(await stats(worktreePath)).toEqual({
+    additions: 1,
+    deletions: 1,
+    split: {
+      committed: { additions: 0, deletions: 0 },
+      uncommitted: { additions: 1, deletions: 1 },
+    },
+  });
+  git(worktreePath, "add", ".");
+  expect((await stats(worktreePath))?.split?.uncommitted).toEqual({ additions: 1, deletions: 1 });
+  git(worktreePath, "commit", "-m", "Change the line");
+  expect(await stats(worktreePath)).toEqual({ additions: 1, deletions: 1 });
+
+  write(worktreePath, "base.txt", "changed again\n");
+  expect(await stats(worktreePath)).toEqual({
+    additions: 1,
+    deletions: 1,
+    split: {
+      committed: { additions: 1, deletions: 1 },
+      uncommitted: { additions: 1, deletions: 1 },
+    },
+  });
+  // Back to the base: nothing is left of the commit, but undoing it is still uncommitted.
+  write(worktreePath, "base.txt", "base\n");
+  expect(await stats(worktreePath)).toMatchObject({
+    additions: 0,
+    deletions: 0,
+    split: { uncommitted: { additions: 1, deletions: 1 } },
+  });
+});
+
+it("counts untracked text files, but no ignored or binary ones", async () => {
+  const { worktreePath } = await service.create(project);
+  commit(worktreePath, ".gitignore", "ignored.txt\n");
+  write(worktreePath, "ignored.txt", "ignored\n");
+  expect(await stats(worktreePath)).toEqual({ additions: 1, deletions: 0 });
+
+  mkdirSync(join(worktreePath, "new"));
+  write(worktreePath, "new/one [a]*.txt", "one\ntwo");
+  write(worktreePath, "image.png", new Uint8Array([1, 0, 10, 10]));
+  symlinkSync("new", join(worktreePath, "link"));
+  const counted = {
+    additions: 4,
+    deletions: 0,
+    split: {
+      committed: { additions: 1, deletions: 0 },
+      uncommitted: { additions: 3, deletions: 0 },
+    },
+  };
+  expect(await stats(worktreePath)).toEqual(counted);
+  // Git counts the same once it tracks them.
+  git(worktreePath, "add", ".");
+  expect(await stats(worktreePath)).toEqual(counted);
+});
+
+it("compares a file that Git stopped tracking with what is still on disk", async () => {
+  commit(project, "kept [a]*.txt", "one\ntwo\nthree\n");
+  const { worktreePath } = await service.create(project);
+  git(worktreePath, "rm", "--cached", "--", ":(literal)kept [a]*.txt");
+  expect(await stats(worktreePath)).toBeUndefined();
+  write(worktreePath, "kept [a]*.txt", "one\ntwo\nthree\nfour\n");
+  expect(await stats(worktreePath)).toMatchObject({ additions: 1, deletions: 0 });
+});
+
+it.each(["preserve", "squash"] as const)(
+  "shows edits after a %s merge in place of what landed",
+  async (strategy) => {
+    const { worktreePath } = await service.create(project);
+    commit(worktreePath, "task.txt", "one\ntwo\n");
+    await service.land(worktreePath, { request: { strategy, message: "Land the task" } });
+    expect(await stats(worktreePath)).toEqual({ additions: 2, deletions: 0 });
+
+    write(worktreePath, "task.txt", "one\ntwo\nthree\n");
+    const none = { additions: 0, deletions: 0 };
+    const edit = { additions: 1, deletions: 0 };
+    expect(await stats(worktreePath)).toEqual({
+      ...edit,
+      split: { committed: none, uncommitted: edit },
+    });
+    expect((await service.records())[0]?.landedStats).toEqual({ additions: 2, deletions: 0 });
+
+    write(worktreePath, "task.txt", "one\ntwo\n");
+    expect(await stats(worktreePath)).toEqual({ additions: 2, deletions: 0 });
+  },
+);
+
+const session = (workingDirectory: string, working: boolean, sessionId = "session") => ({
+  sessionId,
+  workingDirectory,
+  working,
+  lastEventAt: 0,
+});
+/** The session list's updates for real checkouts, with a clock that the test moves. */
+const follow = Effect.fn("Test.follow")(function* () {
+  const records = yield* Effect.promise(() => service.records());
+  const live = yield* SubscriptionRef.make<ReadonlyArray<ReturnType<typeof session>>>([]);
+  const updates = yield* Queue.unbounded<{ path: string; stats: unknown }>();
+  /** The checkouts that Git read, one entry for each command. */
+  const reads: string[] = [];
+  const runGit = async (cwd: string, args: ReadonlyArray<string>) => {
+    reads.push(cwd);
+    return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  };
+  /** File reads that have not finished. Everything else here runs without waiting. */
+  let open = 0;
+  const begin = Effect.sync(() => void (open += 1));
+  const end = Effect.sync(() => void (open -= 1));
+  const files = Layer.effect(
+    FileSystem.FileSystem,
+    Effect.map(FileSystem.FileSystem, (fs) => ({
+      ...fs,
+      exists: (path: string) =>
+        Effect.acquireUseRelease(
+          begin,
+          () => fs.exists(path),
+          () => end,
+        ),
+      readLink: (path: string) =>
+        Effect.acquireUseRelease(
+          begin,
+          () => fs.readLink(path),
+          () => end,
+        ),
+      stream: (path: string) =>
+        Stream.unwrap(Effect.as(begin, Stream.ensuring(fs.stream(path), end))),
+    })),
+  ).pipe(Layer.provide(NodeFileSystem.layer));
+  yield* observe().pipe(
+    Stream.runForEach((update) =>
+      Queue.offerAll(
+        updates,
+        (update._tag === "Snapshot" ? update.worktrees : [update.event.worktree]).map((entry) => ({
+          path: entry.worktreePath,
+          stats: entry.contributionStats,
+        })),
+      ),
+    ),
+    Effect.provide(
+      Layer.mergeAll(
+        makeGitLive(runGit),
+        files,
+        fakeApplicationState(),
+        workLayer({
+          liveSessions: () => SubscriptionRef.get(live),
+          liveSessionChanges: () => SubscriptionRef.changes(live).pipe(Stream.map(() => undefined)),
+        }),
+        fakeManagedWorktrees({
+          records: () => Effect.succeed(records),
+          observe: () =>
+            Stream.concat(
+              Stream.succeed({ _tag: "Snapshot" as const, worktrees: records }),
+              Stream.never,
+            ),
+        }),
+        Layer.mock(SessionCatalogChanges, { initialThenChanges: () => Stream.never }),
+      ),
+    ),
+    Effect.forkScoped,
+  );
+  /** Until the catalog waits for time or for work. */
+  const quiet = Effect.promise(async () => {
+    for (let turns = 0, before = -1; turns < 20; turns += 1) {
+      if (open > 0 || before !== reads.length) turns = 0;
+      before = reads.length;
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  });
+  return {
+    next: Queue.take(updates),
+    unread: Queue.size(updates),
+    work: (...sessions: ReadonlyArray<ReturnType<typeof session>>) =>
+      Effect.andThen(SubscriptionRef.set(live, sessions), quiet),
+    pass: (seconds: number) =>
+      quiet.pipe(Effect.andThen(TestClock.adjust(`${seconds} seconds`)), Effect.andThen(quiet)),
+    /** What Git read since the last call. */
+    read: () => [...new Set(reads.splice(0))].sort(),
+  };
+});
+const withClock = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
+  Effect.runPromise(effect.pipe(Effect.scoped, Effect.provide(TestClock.layer())));
+
+it("reads a checkout again only while a session works there, and reports only new numbers", async () => {
+  const { worktreePath: busy } = await service.create(project);
+  const { worktreePath: idle } = await service.create(project);
+  const edited = (additions: number) => ({
+    path: busy,
+    stats: {
+      additions,
+      deletions: 0,
+      split: {
+        committed: { additions: 0, deletions: 0 },
+        uncommitted: { additions, deletions: 0 },
+      },
+    },
+  });
+  await withClock(
+    Effect.gen(function* () {
+      const catalog = yield* follow();
+      expect(yield* catalog.next).toEqual({ path: busy, stats: undefined });
+      expect(yield* catalog.next).toEqual({ path: idle, stats: undefined });
+      yield* catalog.pass(60);
+      catalog.read();
+      write(busy, "task.txt", "one\n");
+      write(idle, "task.txt", "one\n");
+      yield* catalog.pass(60);
+      expect(catalog.read()).toEqual([]);
+
+      yield* catalog.work(session(busy, true), session(idle, false, "other"));
+      yield* catalog.pass(6);
+      expect(yield* catalog.unread).toBe(0);
+      yield* catalog.pass(1);
+      expect(yield* catalog.next).toEqual(edited(1));
+      expect(catalog.read()).toEqual([project, busy].sort());
+
+      // The same numbers are read, but not sent.
+      yield* catalog.pass(7);
+      expect(catalog.read()).toContain(busy);
+      expect(yield* catalog.unread).toBe(0);
+
+      // Other sessions that start and stop don't put the next read off.
+      write(busy, "task.txt", "one\ntwo\n");
+      yield* catalog.pass(4);
+      yield* catalog.work(session(busy, true), session("/elsewhere", true, "third"));
+      yield* catalog.pass(3);
+      expect(yield* catalog.next).toEqual(edited(2));
+
+      // The end of the work reads once more, and then nothing does.
+      write(busy, "task.txt", "one\ntwo\nthree\n");
+      yield* catalog.work(session(busy, false));
+      expect(yield* catalog.next).toEqual(edited(3));
+      catalog.read();
+      write(busy, "task.txt", "one\n");
+      yield* catalog.pass(60);
+      expect(catalog.read()).toEqual([]);
+      expect(yield* catalog.unread).toBe(0);
+
+      // Work can start again.
+      yield* catalog.work(session(busy, true));
+      yield* catalog.pass(7);
+      expect(yield* catalog.next).toEqual(edited(1));
+    }),
+  );
+});
+
+it.each(["merge", "rebase"] as const)("keeps the last count during a %s", async (operation) => {
+  const { worktreePath } = await service.create(project);
+  commit(worktreePath, "base.txt", "session\n");
+  commit(project, "base.txt", "one\ntwo\nthree\n");
+  commit(project, "upstream.txt", "upstream\n");
+  await withClock(
+    Effect.gen(function* () {
+      const catalog = yield* follow();
+      expect(yield* catalog.next).toEqual({
+        path: worktreePath,
+        stats: { additions: 1, deletions: 1 },
+      });
+      write(worktreePath, "note.txt", "note\n");
+      yield* catalog.work(session(worktreePath, true));
+      yield* catalog.pass(7);
+      const last = {
+        additions: 2,
+        deletions: 1,
+        split: {
+          committed: { additions: 1, deletions: 1 },
+          uncommitted: { additions: 1, deletions: 0 },
+        },
+      };
+      expect(yield* catalog.next).toEqual({ path: worktreePath, stats: last });
+
+      expect(() => git(worktreePath, operation, "main")).toThrow();
+      yield* catalog.pass(7);
+      expect(yield* catalog.unread).toBe(0);
+
+      write(worktreePath, "base.txt", "one\nsession\nthree\n");
+      git(worktreePath, "add", "base.txt");
+      yield* catalog.pass(7);
+      expect(yield* catalog.unread).toBe(0);
+      git(worktreePath, "-c", "core.editor=true", operation, "--continue");
+      write(worktreePath, "note.txt", "note\nmore\n");
+      yield* catalog.pass(7);
+      expect(yield* catalog.next).toMatchObject({ stats: { additions: 3, deletions: 1 } });
+    }),
+  );
+  // A window that opens in the middle has no last count. The branch still has its commits.
+  git(project, "reset", "-q", "--hard", "HEAD");
+  commit(project, "base.txt", "other\n");
+  expect(() => git(worktreePath, operation, "main")).toThrow();
+  expect(await stats(worktreePath)).toEqual({ additions: 1, deletions: 1 });
+});
+
+it("never writes the index that the agent's own Git commands use", async () => {
+  const { worktreePath } = await service.create(project);
+  const index = git(worktreePath, "rev-parse", "--path-format=absolute", "--git-path", "index");
+  // Changed times without changed content make a plain `git diff` write a refreshed index.
+  utimesSync(join(worktreePath, "base.txt"), 1, 1);
+  const before = readFileSync(index);
+  expect(await stats(worktreePath)).toBeUndefined();
+  expect(readFileSync(index).equals(before)).toBe(true);
+  // Also while the agent holds the lock.
+  write(worktreePath, "base.txt", "changed\n");
+  writeFileSync(`${index}.lock`, "");
+  expect(await stats(worktreePath)).toMatchObject({ additions: 1, deletions: 1 });
 });
