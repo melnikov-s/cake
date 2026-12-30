@@ -249,8 +249,8 @@ const withoutAgent = Effect.gen(function* () {
   // One list, whoever supplies the models.
   for (const [query, integration] of [
     ["image-a", undefined],
-    ["Codex image", "cake.codex"],
-    ["Oil", "example.painter"],
+    ["codex", "cake.codex"],
+    ["painter", "example.painter"],
   ] as const) {
     const listed = yield* invoke("settings.providers.list", { type: "image", query });
     assert.match(listed, /"total":1\b/, listed);

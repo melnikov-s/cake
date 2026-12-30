@@ -212,7 +212,7 @@ describe("Non-chat model settings workflow", () => {
       provider: preference.provider,
       providerName: preference.provider,
       id: preference.modelId,
-      name: "Codex image generation",
+      name: "Image generation",
       terms: "Prompts go to OpenAI, and each image uses your ChatGPT plan.",
       input: ["text"],
       authenticated: true,
@@ -228,6 +228,7 @@ describe("Non-chat model settings workflow", () => {
     expect(names).toEqual(["Pi", "Codex"]);
     await h.user.selectOptions(selection(), nonChatModelChoiceValue(preference));
     await screen.findByText(/uses your ChatGPT plan/);
+    expect(screen.getByRole("option", { name: "Codex / Image generation" })).toBeTruthy();
     expect(update).toHaveBeenCalledWith({ type: "image", preference }, expect.anything());
     // Pi's accounts below don't include it.
     expect(screen.queryByText("openai")).toBeNull();

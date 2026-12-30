@@ -168,9 +168,13 @@ export const invoke = Effect.fn("AgentSettings.invoke")(function* (
               (!input.provider || model.provider === input.provider) &&
               (!input.type || model.type === input.type) &&
               (!query ||
-                [model.id, model.name, model.provider, model.providerName].some((value) =>
-                  value.toLowerCase().includes(query),
-                )),
+                [
+                  model.id,
+                  model.name,
+                  model.provider,
+                  model.providerName,
+                  (model.type !== "chat" && model.integrationName) || "",
+                ].some((value) => value.toLowerCase().includes(query))),
           )
           .map((model) => ({
             ...(model.integration ? { integration: model.integration } : null),

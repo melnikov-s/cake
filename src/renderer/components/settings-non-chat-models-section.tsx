@@ -86,7 +86,7 @@ export const SettingsNonChatModelsSection = observer(function SettingsNonChatMod
                     {owned.map((model) => (
                       <option key={modelValue(model)} value={modelValue(model)}>
                         {model.integration
-                          ? model.name
+                          ? `${name} / ${model.name}`
                           : `${model.providerName} / ${model.name} (${model.id})`}
                         {model.available
                           ? ""

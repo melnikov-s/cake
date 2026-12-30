@@ -168,7 +168,7 @@ async function startThread(codex: CodexServer, directory: string) {
 const model = {
   provider,
   id: "image-generation",
-  name: "Codex image generation",
+  name: "Image generation",
   terms: "Prompts go to OpenAI, and each image uses your ChatGPT plan.",
 };
 
