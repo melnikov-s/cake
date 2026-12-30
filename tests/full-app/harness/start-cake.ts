@@ -177,6 +177,12 @@ export async function startCake(data: CakeData = {}) {
   // Browser sharing serves this page. Tests connect to its RPC as a phone does.
   await mkdir(join(root, "browser", "assets"), { recursive: true });
   await writeFile(join(root, "browser", "index.html"), "<!doctype html><title>Cake</title>");
+  // Any free port: the developer's own Cake can already share on the default one.
+  await mkdir(join(root, "user-data"), { recursive: true });
+  await writeFile(
+    join(root, "user-data", "desktop-sharing.json"),
+    JSON.stringify({ version: 1, preferences: { bind: "127.0.0.1", port: 0 }, fingerprint: null }),
+  );
   await data.files?.(folders);
   await inStorage((service) => service.save({ ...state, ...data.state?.(state, folders) }));
   localStorage.clear();

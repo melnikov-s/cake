@@ -108,7 +108,10 @@ describe("message-board artifact workflow", () => {
           );
           await user.click(await screen.findByRole("button", { name: /Workboard/ }));
           await screen.findByRole("button", { name: /^Finding 1$/ });
-          expect(screen.queryByRole("button", { name: /View .* fullscreen/ })).toBeNull();
+          // Only the library header has it. Nothing lies over the board's entries.
+          const fullscreen = screen.getByRole("button", { name: /View .* fullscreen/ });
+          expect(fullscreen.closest("header")).not.toBeNull();
+          expect(fullscreen.closest("[data-artifact-id]")).toBeNull();
           expect(
             screen.getByText("Workboard. Entries can be added but not changed."),
           ).toBeDefined();
