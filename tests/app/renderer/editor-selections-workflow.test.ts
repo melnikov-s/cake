@@ -17,7 +17,7 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
 });
 
-function harness(workingDirectory = workspace) {
+function harness(workingDirectory = workspace, editorAvailable = true) {
   const reveal = vi.fn(
     async (_workspace: string, location: EditorLocation): Promise<EditorSelectionReveal> => ({
       outcome: { view: "file" },
@@ -40,8 +40,15 @@ function harness(workingDirectory = workspace) {
     sessions: ["a", "b"].map((sessionId) =>
       sessionSummary({ sessionId, projectPath: workspace, workingDirectory }),
     ),
+    browserHost: !editorAvailable,
+    editorAvailable,
     client: {
-      filesystem: { prepareFileLocation: async ({ location }) => ({ viewer: "vscode", location }) },
+      filesystem: {
+        prepareFileLocation: async ({ workspacePath, location }) =>
+          workspacePath === undefined
+            ? { viewer: "text", path: `${workspace}/${location.path}`, content: "text" }
+            : { viewer: "vscode", location },
+      },
       vscode: {
         open: launch,
         reveal,
@@ -353,6 +360,25 @@ describe("session-owned VS Code selection workflow", () => {
     );
     expect(h.reveal).not.toHaveBeenCalled();
     expect(h.root.projectWorkbenchStore.presentationStore.filePreview).toBeUndefined();
+  });
+
+  it("opens files in the viewer and refuses the rest in a browser without VS Code", async () => {
+    const h = harness(workspace, false);
+    expect(await h.invoke("vscode.open", { path: "src/a.ts", line: 100 })).toMatchObject({
+      ok: true,
+      reveal: { outcome: { view: "file" }, locations: [] },
+    });
+    const { presentationStore } = h.root.projectWorkbenchStore;
+    expect(presentationStore.filePreview).toMatchObject({
+      path: `${workspace}/src/a.ts`,
+      location: { line: 99 },
+    });
+    const unavailable = "VS Code is not available in this browser";
+    for (const sessionId of ["a", "b"])
+      await expect(h.invoke("vscode.enter", {}, sessionId)).rejects.toThrow(unavailable);
+    await expect(h.open()).rejects.toThrow(unavailable);
+    expect([h.a.presentationMode, h.b.presentationMode]).toEqual(["normal", "normal"]);
+    expect(h.launch).not.toHaveBeenCalled();
   });
 
   it("accumulates repeated add, replaces coherently with set, and retains IDs for unchanged ranges", async () => {

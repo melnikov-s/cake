@@ -18,6 +18,7 @@ import { makeNetworkTestBackend } from "./fixtures/network-backend";
 
 const appOrigin = "https://cake.example";
 const editorOrigin = "https://editor.example";
+const page = (tags: string) => `<html><head>${tags}</head>Cake</html>`;
 const configuration = {
   homeDirectory: "/home/test",
   cakeChat: {
@@ -37,7 +38,7 @@ it("routes a fixed-port public editor Host and Origin while isolating app RPC an
         (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
       );
       yield* Effect.promise(() => mkdir(join(root, "assets")));
-      yield* Effect.promise(() => writeFile(join(root, "index.html"), "Cake"));
+      yield* Effect.promise(() => writeFile(join(root, "index.html"), page("")));
       const upstream = createServer((req, response) => response.end(`editor:${req.url}`));
       const sockets = new NodeWS.WebSocketServer({ server: upstream });
       sockets.on("connection", (socket) => socket.on("message", (data) => socket.send(data)));
@@ -182,7 +183,11 @@ it("routes a fixed-port public editor Host and Origin while isolating app RPC an
         });
       yield* Effect.promise(async () => {
         const app = await get(appPort, "/", "cake.example");
-        expect(app).toMatchObject({ status: 200, body: "Cake" });
+        // The page knows its editor before it connects.
+        const served = page(
+          `<meta name="cake-editor-port" content="${editorPort}"><meta name="cake-editor-origin" content="${editorOrigin}">`,
+        );
+        expect(app).toMatchObject({ status: 200, body: served });
         expect(app.csp).toContain(`http://cake.example:${editorPort} ${editorOrigin}`);
         expect(await get(appPort, path, "cake.example")).toMatchObject({ status: 404 });
         expect(await get(appPort, "/", "cake.example", editorOrigin)).toMatchObject({
@@ -192,7 +197,7 @@ it("routes a fixed-port public editor Host and Origin while isolating app RPC an
           await get(appPort, "/", `cake.example:${editorPort}`, collidingAppOrigin),
         ).toMatchObject({
           status: 200,
-          body: "Cake",
+          body: served,
         });
         expect(
           await get(appPort, "/", `cake.example:${editorPort}`, directEditorOrigin),

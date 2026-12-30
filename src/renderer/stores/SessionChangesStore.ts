@@ -139,6 +139,11 @@ export class SessionChangesStore extends Store<SessionChangesStoreProps> {
     }
   }
 
+  /** Without it, a file opens as its current text. */
+  get editorAvailable() {
+    return SessionPresentationContext.consume(this)!.editorAvailable;
+  }
+
   async openFile(file: ChangedFile, committed = false) {
     const location = workingDirectoryEditorLocation(
       committed && this.data?.baseRevision

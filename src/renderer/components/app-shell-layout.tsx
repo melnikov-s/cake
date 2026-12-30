@@ -85,7 +85,9 @@ const AppShellPanes = observer(function AppShellPanes({
   const [titleTarget, setTitleTarget] = useState<HTMLDivElement | null>(null);
   // Measured, because the iOS keyboard shrinks the shell without changing any media query.
   const [low, setLow] = useState(false);
-  const titleInBar = phone && low && conversationPaneVisible;
+  // The switcher's row has nothing else to show in a browser that can only show the chat.
+  const modeless = root.props.browserHost && !store.presentationStore.editorAvailable;
+  const titleInBar = conversationPaneVisible && (phone ? low : modeless);
   const measureRef = useRef<HTMLDivElement>(null);
   const commandVisible = Boolean(store.commandPaneStore.pane) && !shell.applicationSurface;
   // This row spans the center and accessory, excluding the actual rail width.
@@ -188,12 +190,22 @@ const AppShellPanes = observer(function AppShellPanes({
           <div
             data-slot="workspace-native-header"
             // The mode switcher is centered on the window until a side needs the room.
-            className="safe-x relative col-span-full row-start-1 grid h-[calc(var(--title-bar-height)+1px)] grid-cols-[minmax(min-content,1fr)_max-content_minmax(min-content,1fr)] phone:grid-cols-[minmax(0,1fr)_max-content_max-content] items-center border-b border-transparent [app-region:drag]"
+            className={cn(
+              "safe-x relative col-span-full row-start-1 grid h-[calc(var(--title-bar-height)+1px)] phone:grid-cols-[minmax(0,1fr)_max-content_max-content] items-center border-b border-transparent [app-region:drag]",
+              titleInBar
+                ? "grid-cols-[minmax(0,1fr)_max-content_max-content]"
+                : "grid-cols-[minmax(min-content,1fr)_max-content_minmax(min-content,1fr)]",
+            )}
           >
             <div
               data-slot="header-safe-inset"
               ref={setTitleTarget}
-              className="w-[max(0.5rem,var(--window-controls-width,0px))] touch:w-[var(--shell-navigation-width)] phone:@container/shell-title phone:flex phone:h-full phone:w-full phone:min-w-0 phone:items-center phone:pl-[var(--shell-navigation-width)]"
+              className={cn(
+                "phone:@container/shell-title phone:flex phone:h-full phone:w-full phone:min-w-0 phone:items-center phone:pl-[var(--shell-navigation-width)]",
+                titleInBar
+                  ? "@container/shell-title flex h-full w-full min-w-0 items-center pl-2 touch:pl-[var(--shell-navigation-width)]"
+                  : "w-[max(0.5rem,var(--window-controls-width,0px))] touch:w-[var(--shell-navigation-width)]",
+              )}
             />
             <div
               data-slot="workspace-mode"
@@ -203,8 +215,8 @@ const AppShellPanes = observer(function AppShellPanes({
             </div>
             <div
               ref={setActionTarget}
-              // Keeps the modes clear of the shell's buttons. A low phone's chat buttons go here.
-              className="flex h-full min-w-0 items-center justify-end pr-(--shell-controls-width) phone:pr-13"
+              // Keeps the modes clear of the shell's buttons. The chat's buttons go here with its title.
+              className="flex h-full min-w-0 items-center justify-end pr-(--shell-controls-width) touch:pr-13 phone:pr-13"
             />
           </div>
         )}

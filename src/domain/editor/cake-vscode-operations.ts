@@ -52,7 +52,9 @@ export function createCakeVscodeOperations(control: VscodeControl): CakeOperatio
       inputSchema: VscodeOpenInput,
       examples: [{ input: { path: "src/main.ts", line: 55 } }],
       result: "Opened path, optional navigation line and actual view; or VSCODE_MODE_REQUIRED.",
-      limitations: ["The calling session must be selected and embedded VS Code available."],
+      limitations: [
+        "The calling session must be selected and embedded VS Code available. In a browser without VS Code, the file opens in Cake's read-only viewer; other vscode operations fail.",
+      ],
       async execute(input, context) {
         const location = Schema.decodeUnknownSync(VscodeOpenInput)(input);
         const result = await control.open(location, context.signal);

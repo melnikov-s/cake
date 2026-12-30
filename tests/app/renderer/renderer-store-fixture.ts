@@ -32,6 +32,8 @@ export interface RendererStoreFixtureOptions {
   readonly microphone?: Microphone;
   /** The Store tree of the browser app instead of a desktop window. */
   readonly browserHost?: boolean;
+  /** False for a browser that has no address for VS Code. */
+  readonly editorAvailable?: boolean;
   /** The Store tree of a window that shows only this artifact. */
   readonly artifactPage?: ArtifactWindowTarget;
   readonly opusRecorder?: OpusRecorder;
@@ -100,6 +102,7 @@ export function createRendererStoreFixture(options: RendererStoreFixtureOptions 
     options.browserHost,
     undefined,
     options.artifactPage,
+    options.editorAvailable,
   );
 
   // Starting appearance creates the settings and dictation stores. Dictation wraps its

@@ -38,6 +38,7 @@ export interface ProjectWorkbenchStoreProps {
   presentationProjectPath(): string | undefined;
   originatingDirectory(): string | undefined;
   browserHost?: boolean;
+  editorAvailable: boolean;
   onBrowserUnavailable?(): void;
   /** Retires manually resolved worktree sessions without redirecting a later selection. */
   onWorktreeSessionsResolved(
@@ -121,6 +122,7 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
   get presentationStore(): SessionPresentationStore {
     return createStore(SessionPresentationStore, {
       browserHost: this.props.browserHost,
+      editorAvailable: this.props.editorAvailable,
       onBrowserUnavailable: this.props.onBrowserUnavailable,
       activeSession: this.props.presentationSession,
       activeSessionId: () => this.props.presentationSession()?.sessionId,
@@ -520,6 +522,7 @@ export class ProjectWorkbenchStore extends Store<ProjectWorkbenchStoreProps> {
     const session = this.sessionRegistry.findSession(sessionId);
     if (!session || this.props.catalog.find(sessionId)?.resolved)
       throw new Error("Cake could not open VS Code for that Project Session");
+    this.presentationStore.requireEditor();
     if (this.activeSessionId === sessionId) {
       await this.presentationStore.openIde();
       return;

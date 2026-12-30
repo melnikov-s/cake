@@ -521,6 +521,8 @@ export interface ChatTranscriptBehavior {
   onFork?(entryId: string): void;
   onTree?(entryId: string): void;
   onOpenReviewRun?(threadId?: string): void;
+  /** False when files open in Cake's read-only viewer instead of VS Code. */
+  editorAvailable?: boolean;
   /** Opens an existing user-created side chat through its parent conversation owner. */
   openSideChatThread?(threadId: string, sourceEntryId?: string): void;
   /** Opens a structured workspace source location in Cake's embedded VS Code IDE. */

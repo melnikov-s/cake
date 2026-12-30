@@ -13,20 +13,34 @@ export function SessionChangeFile({
   store: SessionChangesStore;
   committed?: boolean;
 }) {
-  return (
-    <Button
-      variant="ghost"
-      size="sm"
-      className="h-auto w-full justify-start gap-2 rounded-none px-4 py-1.5 text-xs font-normal text-foreground"
-      title={`Open changes to ${file.path} in VS Code`}
-      onClick={() => void store.openFile(file, committed)}
-    >
+  const content = (
+    <>
       <span className="shrink-0 text-muted-foreground">
         <FileIcon />
       </span>
       <span className="min-w-0 flex-1 truncate text-left">{file.path}</span>
       {file.deleted && <span className="font-mono text-xs text-destructive">D</span>}
       <ChangeStats additions={file.additions} deletions={file.deletions} />
+    </>
+  );
+  // Only VS Code can show a file that is gone.
+  if (!store.editorAvailable && !file.workingTreeExists)
+    return (
+      <div className="flex items-center gap-2 px-4 py-1.5 text-xs" title={file.path}>
+        {content}
+      </div>
+    );
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="h-auto w-full justify-start gap-2 rounded-none px-4 py-1.5 text-xs font-normal text-foreground"
+      title={
+        store.editorAvailable ? `Open changes to ${file.path} in VS Code` : `Open ${file.path}`
+      }
+      onClick={() => void store.openFile(file, committed)}
+    >
+      {content}
     </Button>
   );
 }

@@ -274,7 +274,8 @@ publish a bare unauthenticated HTTPS proxy: encryption alone does not provide ac
 The desktop's internet address supports the Cake conversation UI. Browser VS Code additionally
 needs a separately protected HTTPS origin and fixed editor listener; use the standalone
 configuration in **Browser VS Code behind HTTPS** below. Do not proxy the desktop's
-random HTTP editor port onto the Cake origin. Clipboard, notifications, uploads and
+random HTTP editor port onto the Cake origin. Without that origin, the browser has
+[no VS Code](#browser-vs-code-behind-https). Clipboard, notifications, uploads and
 on-screen keyboard behavior depend on browser/platform permissions and secure context.
 
 ## Phone acceptance checks
@@ -551,6 +552,15 @@ Files under `/assets/` have content hashes in their names. The listener compress
 browser keep them, privately, for a year. The page itself and all other files are never stored.
 
 ### Browser VS Code behind HTTPS
+
+Cake offers VS Code only in a browser that can show it: over plain HTTP, or over HTTPS with the
+editor origin below. The desktop's internet address has none. The listener writes the editor's
+port and origin into the page as `cake-editor-port` and `cake-editor-origin` tags, and
+`pageHasEditor` checks them before the first render with the rule that later opens the editor.
+Without an editor there is no **Code** tab, and no switcher if only **Chat** is left; the chat's
+title and buttons then take its row, on phones only when the screen is low. Chats saved
+in Code mode open in Chat. Files and changed files open in Cake's read-only viewer, without a
+diff, and the Toggle Changes shortcut shows Cake's own Changes panel.
 
 VS Code must have a **different origin** from Cake, not `/editor/` on Cake's public
 hostname. Example: one TLS proxy serves `cake.example.com` and `editor.example.com`

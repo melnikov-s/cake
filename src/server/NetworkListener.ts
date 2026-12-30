@@ -30,6 +30,7 @@ import {
 } from "../services/widgets/inline-widget-document-registry";
 import { extensionCompanionModuleSource } from "../services/pi/runtime/extension-companion-module-registry";
 import { inlineWidgetContentSecurityPolicy } from "../services/electron/inline-widget-policy";
+import { editorOriginMeta, editorPortMeta } from "../contracts/vscode/editor-page";
 import { VsCodeServer } from "../services/vscode/VsCodeServer";
 import { httpsHosts, isPublicRequest, type ProxyExpectations } from "./publicRequests";
 import { connectionDeadlines, limitWaitingConnections } from "./waitingConnections";
@@ -121,6 +122,20 @@ function widgetFile({ kind, id, path }: NonNullable<ReturnType<typeof widgetRout
     : { data: Buffer.from(frame, "utf8"), contentType: "text/html; charset=utf-8" };
 }
 
+/** Tells the page what it has to know before it connects. The values need no escaping: a constant, a
+ * port and an exact origin. */
+const withPageFacts = (html: Uint8Array, facts: Record<string, string | undefined>) => {
+  const metas = Object.entries(facts)
+    .filter(([, content]) => content !== undefined)
+    .map(([name, content]) => `<meta name="${name}" content="${content}">`)
+    .join("");
+  return Buffer.from(
+    Buffer.from(html)
+      .toString("utf8")
+      .replace(/<head>/i, (head) => head + metas),
+  );
+};
+
 function sendAsset(request: IncomingMessage, response: ServerResponse, asset: BrowserAsset) {
   response.setHeader("Content-Type", asset.contentType);
   response.setHeader("Vary", "Accept-Encoding");
@@ -198,18 +213,6 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
     const assets = options.browserAssetsDirectory
       ? yield* loadBrowserAssets(options.browserAssetsDirectory)
       : undefined;
-    if (authentication && assets) {
-      const entry = assets.get("/");
-      if (entry)
-        assets.set("/", {
-          ...entry,
-          body: Buffer.from(
-            Buffer.from(entry.body)
-              .toString("utf8")
-              .replace(/<head>/i, '<head><meta name="cake-sign-in" content="required">'),
-          ),
-        });
-    }
     const expectedProxy = {
       httpsHosts: httpsHosts([...(options.allowedOrigins ?? []), options.editorPublicOrigin]),
       proxyAuthenticates: options.proxyAuthenticates === true,
@@ -228,6 +231,16 @@ export const openNetworkListener = Effect.fn("NetworkListener.open")(function* (
           )
         : undefined;
     const editorPort = editorServer?.port;
+    const entry = assets?.get("/");
+    if (assets && entry)
+      assets.set("/", {
+        ...entry,
+        body: withPageFacts(entry.body, {
+          "cake-sign-in": authentication && "required",
+          [editorPortMeta]: editorPort?.toString(),
+          [editorOriginMeta]: options.editorPublicOrigin,
+        }),
+      });
     const directEditorOrigins =
       editorPort === undefined
         ? []

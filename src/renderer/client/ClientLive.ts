@@ -27,6 +27,8 @@ import { ClientError, type Client, type ClientCommandOptions } from "./Client";
 import { DictationError } from "../../contracts/dictation/dictation-data";
 import { keepSharedRun } from "../../contracts/conversations/shared-run";
 import type { Attachment } from "../../contracts/conversations/session-contract";
+import type { EditorLease } from "../../contracts/vscode/editor-endpoint";
+import { browserEditorOrigin } from "./browser-editor";
 import type { BrowserFiles } from "./BrowserFiles";
 import type { WidgetDownloads } from "./widget-downloads";
 import { browserFileChunk } from "./BrowserFiles";
@@ -42,58 +44,13 @@ const modelOption = ({ supportedThinkingLevels, input, authTypes, ...model }: Ca
   authTypes: [...authTypes],
 });
 
-const isolatedEditorUrl = (lease: {
-  id: string;
-  endpoint: string;
-  editorPort?: number;
-  editorOrigin?: string;
-}): string => {
-  const app = new URL(window.location.href);
+const isolatedEditorUrl = (lease: EditorLease): string => {
   if (
     !/^\/editor\/[1-9][0-9]*\/[a-f0-9]{64}\/$/.test(lease.endpoint) ||
     lease.endpoint.split("/")[3] !== lease.id
   )
     throw new Error("Invalid isolated editor lease endpoint");
-
-  if (app.protocol === "https:") {
-    if (!lease.editorOrigin)
-      throw new Error("Browser VS Code requires a configured public HTTPS editor origin");
-    let origin: URL;
-    try {
-      origin = new URL(lease.editorOrigin);
-    } catch {
-      throw new Error("Invalid public HTTPS editor origin");
-    }
-    if (
-      origin.protocol !== "https:" ||
-      lease.editorOrigin !== origin.origin ||
-      origin.origin === app.origin ||
-      origin.username ||
-      origin.password ||
-      origin.search ||
-      origin.hash
-    )
-      throw new Error("Invalid public HTTPS editor origin: it must differ from Cake's origin");
-    return `${origin.origin}${lease.endpoint}`;
-  }
-
-  const port = lease.editorPort;
-  if (
-    app.protocol !== "http:" ||
-    !Number.isInteger(port) ||
-    port === undefined ||
-    port < 1 ||
-    port > 65535 ||
-    String(port) === app.port
-  )
-    throw new Error("Invalid isolated editor lease port");
-  const editor = new URL(app.href);
-  editor.port = String(port);
-  editor.pathname = lease.endpoint;
-  editor.search = "";
-  editor.hash = "";
-  if (editor.origin === app.origin) throw new Error("Editor origin must differ from Cake");
-  return editor.href;
+  return `${browserEditorOrigin(new URL(window.location.href), lease)}${lease.endpoint}`;
 };
 
 const errorTag = (error: unknown): string | undefined => {

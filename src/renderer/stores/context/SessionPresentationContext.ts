@@ -7,6 +7,7 @@ export const SessionPresentationContext =
     Pick<
       SessionPresentationStore,
       | "restore"
+      | "editorAvailable"
       | "openSelectionLocation"
       | "refreshEditorHighlights"
       | "openFile"

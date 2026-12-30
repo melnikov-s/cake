@@ -6,9 +6,11 @@ import type { UiPart } from "../../contracts/conversations/session-contract";
 export function ReviewRunMessage({
   run,
   onOpen,
+  inEditor = true,
 }: {
   run: Extract<UiPart, { kind: "review-run" }>;
   onOpen?(threadId?: string): void;
+  inEditor?: boolean;
 }) {
   const count = run.commentCount;
   const label =
@@ -31,7 +33,9 @@ export function ReviewRunMessage({
             <span className={run.status === "error" ? "text-destructive" : ""}>{label}</span>
           )
         }
-        trailing={<span className="text-xs text-accent">View in VS Code</span>}
+        trailing={
+          <span className="text-xs text-accent">{inEditor ? "View in VS Code" : "View file"}</span>
+        }
       />
     </Message>
   );

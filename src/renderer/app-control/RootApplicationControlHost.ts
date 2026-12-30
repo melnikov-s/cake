@@ -207,6 +207,7 @@ export function createRootApplicationControlHost(
         const session = capabilities.cakeChatCollectionStore.registry.find(source.sessionId);
         if (!session || !source.projectPath)
           throw new Error("Cake could not open VS Code for that Project Chat");
+        capabilities.projectWorkbenchStore.presentationStore.requireEditor();
         if (capabilities.appShellStore.activeConversation?.sessionId === source.sessionId)
           await capabilities.projectWorkbenchStore.presentationStore.openIde();
         else {
@@ -220,6 +221,7 @@ export function createRootApplicationControlHost(
       },
       writeSelections: (source, locations, replace) => {
         const store = selectionStore(source.sessionId);
+        capabilities.projectWorkbenchStore.presentationStore.requireEditor();
         const session =
           capabilities.sessionRegistry.findSession(source.sessionId) ??
           capabilities.cakeChatCollectionStore.registry.find(source.sessionId)!;

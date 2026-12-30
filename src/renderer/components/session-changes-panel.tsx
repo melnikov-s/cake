@@ -70,15 +70,17 @@ export const SessionChangesPanel = observer(function SessionChangesPanel({
             )}
           </div>
           <div className="flex flex-wrap gap-2 px-4 pb-3">
-            <Button
-              variant="outline"
-              size="sm"
-              className="flex-1 basis-32 gap-1.5"
-              onClick={() => void store.openWorkspaceChanges()}
-            >
-              <VsCodeIcon />
-              Open in VS Code
-            </Button>
+            {store.editorAvailable && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="flex-1 basis-32 gap-1.5"
+                onClick={() => void store.openWorkspaceChanges()}
+              >
+                <VsCodeIcon />
+                Open in VS Code
+              </Button>
+            )}
             <Button
               variant="outline"
               size="sm"

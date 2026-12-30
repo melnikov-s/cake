@@ -7,7 +7,8 @@ export const WorkspaceChromeContext = createContext<
   | {
       /** The main chat names its conversation, so pane headers beside it do not. */
       titleInChat?: boolean;
-      /** Low phone screens, such as beside an open keyboard, have no height for a second bar. */
+      /** Low phone screens, such as beside an open keyboard, have no height for a second bar. A
+       * browser that can only show the chat has nothing else for the first one. */
       titleBar?: { title: HTMLElement | null; actions: HTMLElement | null };
     }
   | undefined
@@ -38,7 +39,11 @@ export function WorkspaceHeader({
   const actions = (
     <div
       data-slot="workspace-actions"
-      className="flex max-w-[70%] min-w-0 shrink-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] phone:gap-0 [app-region:no-drag]"
+      className={cn(
+        "flex min-w-0 shrink-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] phone:max-w-[70%] phone:gap-0 [app-region:no-drag]",
+        // The title bar's column is as wide as the buttons, so a share of it would cut them off.
+        !(titleBar && !compact) && "max-w-[70%]",
+      )}
     >
       {children}
     </div>

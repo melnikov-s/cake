@@ -42,6 +42,8 @@ export function renderEmbeddedEditor(
     bootstrap?: boolean;
     savedIde?: boolean;
     additionalSessions?: ReturnType<typeof sessionSummary>[];
+    /** False renders the app of a browser that has no address for VS Code. */
+    editorAvailable?: boolean;
   } = {},
 ) {
   const sessions = [
@@ -58,6 +60,8 @@ export function renderEmbeddedEditor(
       projectRecord({ path, name: path === editorWorkingDirectory ? "Project" : "Other" }),
     ),
     sessions,
+    browserHost: options.editorAvailable === false,
+    editorAvailable: options.editorAvailable,
     client: {
       ...client,
       electron: { setFullscreenSurfaceOpen: async () => undefined, ...client.electron },

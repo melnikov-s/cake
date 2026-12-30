@@ -43,6 +43,7 @@ export function projectTranscriptBehaviorFor(
       : (location: SourceLocation) => {
           void store.presentationStore.openFile(editorLocationFromPath(location));
         },
+    editorAvailable: store.presentationStore.editorAvailable,
     onOpenReviewRun: resolved
       ? undefined
       : (threadId?: string) => {

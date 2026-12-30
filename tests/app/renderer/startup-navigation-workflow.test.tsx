@@ -120,6 +120,41 @@ it("does not resume the desktop destination in a browser with an explicit addres
   expect(fixture.root.workspaceNavigatorStore.mode).toBe("sessions");
 });
 
+it.each([true, false])(
+  "opens a chat left in Code mode in a browser (has VS Code: %s)",
+  async (editorAvailable) => {
+    const open = vi.fn<Client["vscode"]["open"]>(async () => undefined);
+    // A second page load restores what the first one saved.
+    let snapshot: StoreSnapshot | undefined = savedDestination("alpha", "vscode");
+    for (let load = 0; load < 2; load += 1) {
+      using fixture = renderAppShellNavigation(
+        { vscode: { open } },
+        { snapshot, browserHost: true, editorAvailable },
+      );
+      const { workspaceNavigatorStore: navigator, sessionRegistry } = fixture.root;
+      await act(async () => fixture.root.initialize());
+      act(() => navigator.show("sessions"));
+      await fixture.selectSession("alpha");
+      expect(await screen.findByPlaceholderText("Ask Cake to work in alpha…")).toHaveProperty(
+        "value",
+        "Only for alpha",
+      );
+      const editor = editorAvailable ? "vscode" : "normal";
+      expect(sessionRegistry.findSession("alpha")!.presentationMode).toBe(editor);
+      expect(Boolean(screen.queryByRole("region", { name: "VS Code workspace" }))).toBe(
+        editorAvailable,
+      );
+      expect(screen.queryAllByRole("button", { name: "VS Code" })).toHaveLength(
+        editorAvailable ? 1 : 0,
+      );
+      // The Workspace never moves into the companion of an editor that isn't there.
+      expect(navigator.inCompanion).toBe(editorAvailable);
+      snapshot = toSnapshot(fixture.root);
+    }
+    expect(open.mock.calls.length > 0).toBe(editorAvailable);
+  },
+);
+
 describe("startup without a saved workspace choice", () => {
   it.each([
     ["regular session", "alpha", "normal"],

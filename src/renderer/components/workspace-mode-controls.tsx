@@ -29,9 +29,11 @@ export const WorkspaceModeControls = observer(function WorkspaceModeControls({
   // The merge queue covers Project Chat with none of these.
   const mode =
     permanentChat && root.mergeQueueStore.shownProject !== undefined ? undefined : shownMode;
-  const ideAvailable = permanentChat
-    ? Boolean(root.workspaceProjectPath)
-    : !session.remoteWorkspace;
+  const ideAvailable =
+    presentation.editorAvailable &&
+    (permanentChat ? Boolean(root.workspaceProjectPath) : !session.remoteWorkspace);
+  const browserAvailable = !root.props.browserHost;
+  if (!ideAvailable && !browserAvailable) return null;
   return (
     <div
       role="group"
@@ -67,7 +69,7 @@ export const WorkspaceModeControls = observer(function WorkspaceModeControls({
           <span className={modeLabelClassName}>Code</span>
         </Button>
       )}
-      {!root.props.browserHost && (
+      {browserAvailable && (
         <Button
           variant="ghost"
           size="sm"

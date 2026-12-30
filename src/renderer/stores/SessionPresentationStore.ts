@@ -37,6 +37,7 @@ export type PresentationSession = Pick<
 
 export interface SessionPresentationStoreProps {
   browserHost?: boolean;
+  editorAvailable: boolean;
   onBrowserUnavailable?(): void;
   activeSession(): PresentationSession | undefined;
   activeSessionId(): string | undefined;
@@ -68,6 +69,19 @@ export class SessionPresentationStore extends Store<SessionPresentationStoreProp
 
   closeFilePreview() {
     this.filePreview = undefined;
+  }
+
+  /** Without it, nothing may offer VS Code, and files open in the read-only viewer. */
+  get editorAvailable() {
+    return this.props.editorAvailable;
+  }
+
+  /** For callers that asked for VS Code by name and need to hear why it can't open. */
+  requireEditor() {
+    if (!this.editorAvailable)
+      throw new Error(
+        "VS Code is not available in this browser, because Cake has no HTTPS address for it. vscode.open shows files in Cake's read-only viewer here.",
+      );
   }
 
   private get session() {
@@ -156,7 +170,7 @@ export class SessionPresentationStore extends Store<SessionPresentationStoreProp
   }
 
   async openWorkspaceChanges() {
-    if (!this.canOpen()) return false;
+    if (!this.editorAvailable || !this.canOpen()) return false;
     this.props.dismissCommandPane();
     this.reviews.clearActiveThread();
     return this.embeddedEditorStore.showSourceControl();
@@ -191,7 +205,7 @@ export class SessionPresentationStore extends Store<SessionPresentationStoreProp
   }
 
   async openIde() {
-    if (!this.canOpen()) return;
+    if (!this.editorAvailable || !this.canOpen()) return;
     this.session?.showWorkspaceChatSidebar();
     this.props.dismissCommandPane();
     this.reviews.clearActiveThread();
@@ -245,7 +259,8 @@ export class SessionPresentationStore extends Store<SessionPresentationStoreProp
     }
   }
 
-  /** Tool navigation uses the VS Code server's workspace path policy, never the link viewer. */
+  /** Tool navigation uses the VS Code server's workspace path policy. Only a window without VS Code
+   * shows its files in the link viewer. */
   async openSelectionLocation(
     sessionId: string,
     location: EditorLocation,
@@ -261,9 +276,9 @@ export class SessionPresentationStore extends Store<SessionPresentationStoreProp
     )
       throw new Error("VSCODE_MODE_REQUIRED: Select the calling session before opening code.");
     const projectPath = this.props.projectPath();
-    if (editorWorkspace !== undefined) {
-      if (projectPath !== editorWorkspace)
-        throw new Error("The calling session's VS Code workspace is not active");
+    if (editorWorkspace !== undefined && projectPath !== editorWorkspace)
+      throw new Error("The calling session's VS Code workspace is not active");
+    if (editorWorkspace !== undefined && this.editorAvailable) {
       this.closeFilePreview();
       if (session.presentationMode !== "vscode" || !this.embeddedEditorStore.nativeViewReady)
         await this.openIde();
@@ -271,7 +286,8 @@ export class SessionPresentationStore extends Store<SessionPresentationStoreProp
       const originatingDirectory = this.props.originatingDirectory();
       const prepared = await ClientContext.consume(this)!.filesystem.prepareFileLocation(
         {
-          ...(projectPath ? { workspacePath: projectPath } : null),
+          // Files of this folder open in VS Code, all others in the read-only viewer.
+          ...(projectPath && this.editorAvailable ? { workspacePath: projectPath } : null),
           ...(originatingDirectory ? { originatingDirectory } : null),
           sessionId,
           location,

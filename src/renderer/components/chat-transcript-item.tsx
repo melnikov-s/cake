@@ -142,7 +142,11 @@ export const ChatTranscriptItem = memo(
             ) : item.kind === "loading-state" ? (
               <LoadingState startedAt={loadingStartedAt} />
             ) : item.kind === "review-run" ? (
-              <ReviewRunMessage run={item} onOpen={behavior.onOpenReviewRun} />
+              <ReviewRunMessage
+                run={item}
+                onOpen={behavior.onOpenReviewRun}
+                inEditor={behavior.editorAvailable}
+              />
             ) : (
               <TranscriptPart part={item} userContent={item.userContent} behavior={behavior} />
             )}

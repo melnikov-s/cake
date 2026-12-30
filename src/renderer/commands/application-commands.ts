@@ -60,8 +60,10 @@ export function createApplicationCommandRegistry(owners: {
       ? owners.workbench().activeSession?.conversationSessionStore.chatStore
       : undefined;
   };
+  const editorAvailable = () =>
+    owners.workbench().presentationStore.editorAvailable && editableWorkspace();
   const toggleEditor: ApplicationCommand = {
-    enabled: editableWorkspace,
+    enabled: editorAvailable,
     run: () => {
       void owners.workbench().presentationStore.toggleIde();
     },
@@ -79,7 +81,10 @@ export function createApplicationCommandRegistry(owners: {
     "open-changes": {
       enabled: editableWorkspace,
       run: () => {
-        void owners.workbench().presentationStore.toggleWorkspaceChanges();
+        const { presentationStore, activeSession } = owners.workbench();
+        if (presentationStore.editorAvailable) void presentationStore.toggleWorkspaceChanges();
+        else if (editableProject() && activeSession && !activeSession.remoteWorkspace)
+          activeSession.changesStore.toggle();
       },
     },
     "toggle-browser": {

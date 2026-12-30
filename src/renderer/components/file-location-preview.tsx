@@ -34,13 +34,16 @@ export const FileLocationPreview = observer(function FileLocationPreview({
       </FullscreenSurface>
     );
   const changes = location.view === "changes";
+  const range =
+    location.range ??
+    (location.line === undefined ? undefined : { start: { line: location.line } });
   return (
     <FullscreenMessage
       key={preview.path}
       allowSourceView
       eyebrow={
         changes
-          ? "This file is outside the selected project, so Cake shows its current text without the requested diff"
+          ? `${store.editorAvailable ? "This file is outside the selected project" : "VS Code is not available here"}, so Cake shows its current text without the requested diff`
           : location.symbol
             ? `Could not look up ${location.symbol}`
             : "Read only"
@@ -52,12 +55,11 @@ export const FileLocationPreview = observer(function FileLocationPreview({
         !location.view &&
         !location.symbol &&
         !location.range &&
+        location.line === undefined &&
         !location.ranges?.length
       }
       sourceRanges={
-        changes && location.side === "before"
-          ? []
-          : (location.ranges ?? (location.range ? [location.range] : []))
+        changes && location.side === "before" ? [] : (location.ranges ?? (range ? [range] : []))
       }
       onClose={() => store.closeFilePreview()}
     />

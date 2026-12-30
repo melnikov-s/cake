@@ -500,7 +500,13 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
       </Badge>
     );
   if (part.kind === "review-run")
-    return <ReviewRunMessage run={part} onOpen={behavior.onOpenReviewRun} />;
+    return (
+      <ReviewRunMessage
+        run={part}
+        onOpen={behavior.onOpenReviewRun}
+        inEditor={behavior.editorAvailable}
+      />
+    );
   if (part.kind === "compaction")
     return (
       <CompactionMessage

@@ -10,6 +10,10 @@ The command enters embedded VS Code automatically. Files must be inside the
 calling workspace. If VS Code cannot open the file, the command fails without
 falling back to Cake's read-only viewer.
 
+A browser can have [no address for VS Code](../development/headless-backend.md#browser-vs-code-behind-https).
+There `vscode.open` shows the file in the read-only viewer at that line and returns
+`view: "file"`. `vscode.enter` and the selection writes fail and say why.
+
 ## Source selections
 
 `vscode.selections.add` and `vscode.selections.set` both accept:

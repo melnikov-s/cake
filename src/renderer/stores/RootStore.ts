@@ -144,6 +144,8 @@ export class RootStore extends Store<{
   flushWindowState(): Promise<void>;
   connection?: HostConnection;
   browserHost: boolean;
+  /** Whether this window can show VS Code. A browser can't without an address for it. */
+  editorAvailable: boolean;
   browserHistory?: BrowserHistoryControls;
   /** This page shows one artifact and nothing else, so it must not open a chat. */
   artifactPage?: ArtifactWindowTarget;
@@ -1521,6 +1523,7 @@ export class RootStore extends Store<{
           : this.projectWorkbenchStore.activeSession?.workspacePath;
       },
       browserHost: this.props.browserHost,
+      editorAvailable: this.props.editorAvailable,
       onBrowserUnavailable: () =>
         this.toastStore.show({
           title: "Browser Mode is desktop-only",

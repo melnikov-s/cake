@@ -45,6 +45,8 @@ export function renderAppShellNavigation(
     /** Binds every session to this installed integration. */
     integration?: string;
     connection?: ConnectionStore;
+    browserHost?: boolean;
+    editorAvailable?: boolean;
   } = {},
 ) {
   let sessions = (options.names ?? ["alpha", "beta", "gamma"]).map((name) => ({
@@ -59,6 +61,8 @@ export function renderAppShellNavigation(
   const fixture = createRendererStoreFixture({
     snapshot: options.snapshot,
     connection: options.connection,
+    browserHost: options.browserHost,
+    editorAvailable: options.editorAvailable,
     projects: sessions.map((session) => projectRecord({ path: session.projectPath })),
     sessions,
     client: {

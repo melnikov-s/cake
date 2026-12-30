@@ -6,6 +6,7 @@ import { ConnectionStore } from "./stores/ConnectionStore";
 import { Option } from "effect";
 import { makeNetworkRuntime } from "./runtime";
 import { makeClient } from "./client/ClientLive";
+import { pageHasEditor } from "./client/browser-editor";
 import { browserOutboxStorage } from "./persistence/outbox-storage";
 import { BrowserFiles } from "./client/BrowserFiles";
 import { makeWidgetDownloads } from "./client/widget-downloads";
@@ -156,6 +157,8 @@ const rootStore = mountRootStore(
     forward: () => window.history.forward(),
     forget: () => history.forget(),
   },
+  undefined,
+  pageHasEditor(document, window.location),
 );
 const { appearance } = rootStore.settingsStore;
 const saved = savedDeviceAppearance(localStorage);

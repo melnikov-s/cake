@@ -16,13 +16,14 @@ afterEach(cleanup);
 it.each([
   { chat: "session", browserHost: false, names: ["Main", "VS Code", "Browser"] },
   { chat: "session", browserHost: true, names: ["Main", "VS Code"] },
+  { chat: "session", browserHost: true, editorAvailable: false, names: [] },
   // Cake Chat has no project folder to open in the editor.
   { chat: "Cake Chat", browserHost: false, names: ["Main", "Browser"] },
-] as const)("offers only the modes that $chat has: $names", ({ chat, browserHost, names }) => {
+] as const)("offers only the modes that $chat has: $names", ({ chat, names, ...host }) => {
   using fixture = createRendererStoreFixture({
     projects: [projectRecord({ path: "/project" })],
     sessions: [sessionSummary({ sessionId: "modes", projectPath: "/project" })],
-    browserHost,
+    ...host,
   });
   const { root } = fixture;
   if (chat === "session") {
@@ -37,9 +38,11 @@ it.each([
       <WorkspaceModeControls mode="normal" />
     </StoreProvider>,
   );
-  expect(screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(
-    names,
-  );
+  expect(
+    screen.queryAllByRole("button").map((button) => button.getAttribute("aria-label")),
+  ).toEqual(names);
+  // Chat alone is no choice, so nothing of the switcher is left.
+  expect(view.container.childElementCount).toBe(names.length ? 1 : 0);
   view.unmount();
 });
 

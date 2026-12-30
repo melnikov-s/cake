@@ -97,6 +97,7 @@ afterEach(() => {
 
 function renderChanges(
   data: Client["managedWorktrees"]["inspectChanges"] | WorktreeChanges = changes,
+  editorAvailable = true,
 ) {
   const inspectChanges = vi.fn<Client["managedWorktrees"]["inspectChanges"]>(
     async (input, options) =>
@@ -118,7 +119,10 @@ function renderChanges(
           : data,
   );
   const prepareFileLocation = vi.fn<Client["filesystem"]["prepareFileLocation"]>(
-    async ({ location }) => ({ viewer: "vscode", location }),
+    async ({ workspacePath, location }) =>
+      workspacePath === undefined
+        ? { viewer: "text", path: `/project/${location.path}`, content: "current text" }
+        : { viewer: "vscode", location },
   );
   const reveal = vi.fn<Client["vscode"]["reveal"]>(async (_workspace, location) => ({
     outcome: { view: location.view ?? "file" },
@@ -133,6 +137,7 @@ function renderChanges(
       vscode: { open, reveal, openSourceControl },
     },
     {
+      editorAvailable,
       additionalSessions: [
         sessionSummary({
           sessionId: "other-session",
@@ -408,6 +413,28 @@ describe("Session Changes review", () => {
       },
       expect.anything(),
     );
+  });
+
+  it("shows changed files in Cake where the browser has no VS Code", async () => {
+    using fixture = renderChanges(changes, false);
+    expect(screen.queryByRole("group", { name: "Conversation workspace" })).toBeNull();
+    // Toggle Changes shows this panel instead of VS Code's Source Control.
+    await act(async () => fixture.root.commands.execute("open-changes"));
+    const pane = await screen.findByRole("complementary", { name: "Changes" });
+    expect(within(pane).queryByRole("button", { name: /VS Code/ })).toBeNull();
+    await showCommits(fixture, pane);
+    await fixture.user.click(within(pane).getByRole("button", { name: /Add review pane/ }));
+    expect(within(pane).getByText("removed.ts")).toBeDefined();
+    expect(within(pane).queryByRole("button", { name: /removed.ts/ })).toBeNull();
+    await fixture.user.click(within(pane).getByRole("button", { name: /staged.ts/ }));
+    const viewer = await screen.findByRole("dialog");
+    expect(within(viewer).getByText("current text")).toBeDefined();
+    expect(within(viewer).getByText(/^VS Code is not available here/)).toBeDefined();
+    await act(async () => fixture.root.commands.execute("open-editor"));
+    await act(async () => fixture.root.commands.execute("open-changes"));
+    expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull();
+    expect(fixture.open).not.toHaveBeenCalled();
+    expect(fixture.openSourceControl).not.toHaveBeenCalled();
   });
 
   it("closes Changes only after embedded VS Code Source Control opens successfully", async () => {

@@ -10,6 +10,7 @@ import type { Client } from "../client/Client";
 import { RootStore } from "../stores/RootStore";
 import type { RootProjection } from "../models/RootProjection";
 import { migratePendingSessions } from "../persistence/migrate-pending-sessions";
+import { withoutEditorMode } from "../persistence/known-presentation-modes";
 import { parkProjectSessionSnapshots } from "../persistence/project-session-snapshots";
 
 const chatTargets = Schema.is(Schema.Array(Schema.String));
@@ -25,10 +26,12 @@ export function mountRootStore(
   browserHost = false,
   browserHistory?: BrowserHistoryControls,
   artifactPage?: ArtifactWindowTarget,
+  editorAvailable = true,
 ) {
-  const initial = parkProjectSessionSnapshots(
+  const parked = parkProjectSessionSnapshots(
     startupSnapshot(migratePendingSessions(snapshot ?? {}), browserHost),
   );
+  const initial = editorAvailable ? parked : withoutEditorMode(parked);
   // Hydrated keyed children need the same models as explicitly loaded identities.
   const chats = initial.children?.cakeChatCollectionStore;
   const registry = !Array.isArray(chats) && chats?.children?.registry;
@@ -44,6 +47,7 @@ export function mountRootStore(
       desktopConnection,
       connection,
       browserHost,
+      editorAvailable,
       browserHistory,
       artifactPage,
       projection,
