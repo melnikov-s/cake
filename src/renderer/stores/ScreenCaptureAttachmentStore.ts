@@ -13,6 +13,7 @@ import { Store, batch, snapshot } from "r-state-tree";
 import {
   DEFAULT_CAPTURE_MAX_DIMENSION,
   DEFAULT_CAPTURE_SHORTCUT,
+  DEFAULT_TALK_AND_DRAW_SHORTCUT,
   type CaptureAttachmentRequest,
   type CaptureDestination,
   type CaptureResult,
@@ -69,6 +70,8 @@ export class ScreenCaptureAttachmentStore extends Store<{
   private batch: CapturePreferences["batch"];
   private active: ActiveCapture | undefined;
   @snapshot shortcut = DEFAULT_CAPTURE_SHORTCUT;
+  @snapshot talkAndDrawShortcut = DEFAULT_TALK_AND_DRAW_SHORTCUT;
+  @snapshot autoPlaceTalkAndDraw = true;
   /** Marks `shortcut` as saved after Mod+Shift+6 stopped being the default. */
   @snapshot readonly shortcutVersion = 2;
   @snapshot maxDimension = DEFAULT_CAPTURE_MAX_DIMENSION;
@@ -289,6 +292,8 @@ export class ScreenCaptureAttachmentStore extends Store<{
   configure() {
     const settings = {
       shortcut: this.recordingShortcut ? "" : this.shortcut,
+      talkAndDrawShortcut: this.recordingShortcut ? "" : this.talkAndDrawShortcut,
+      autoPlaceTalkAndDraw: this.autoPlaceTalkAndDraw,
       maxDimension: this.maxDimension,
     };
     this.configurationQueue = this.configurationQueue.then(async () => {
@@ -312,17 +317,38 @@ export class ScreenCaptureAttachmentStore extends Store<{
     void this.configure();
   }
 
-  setShortcut(value: string) {
-    this.shortcut = value;
-    void this.configure();
+  async setShortcut(value: string, key: "shortcut" | "talkAndDrawShortcut" = "shortcut") {
+    // Both global bindings are suspended while the recorder listens. Restore the
+    // previous pair on conflict rather than leaving either action unbound.
+    this.recordingShortcut = false;
+    if (value && value === this[key === "shortcut" ? "talkAndDrawShortcut" : "shortcut"]) {
+      await this.configure();
+      this.error = "Screen capture and Talk & Draw need different shortcuts.";
+      return;
+    }
+    const previous = this[key];
+    this[key] = value;
+    await this.configure();
+    if (this.error && this[key] === value && !this.signal.aborted) {
+      const error = this.error;
+      this[key] = previous;
+      await this.configure();
+      this.error ??= error;
+    }
   }
+
+  setAutoPlaceTalkAndDraw(enabled: boolean) {
+    this.autoPlaceTalkAndDraw = enabled;
+    return this.configure();
+  }
+
   setMaxDimension(value: number) {
     if (!Number.isInteger(value) || value < 256 || value > 8192) return;
     this.maxDimension = value;
     void this.configure();
   }
 
-  async capture() {
+  async capture(talkAndDraw?: true) {
     if (this.busy || this.recordingShortcut) return;
     const destinations = this.destinations;
     const choices = this.cakeChatOnly
@@ -358,6 +384,7 @@ export class ScreenCaptureAttachmentStore extends Store<{
       const destination = this.batch?.destination ?? defaultDestination;
       const preferences: CapturePreferences = {
         ...choices,
+        ...(talkAndDraw && { talkAndDraw }),
         autoOpenNote: this.autoOpenNote,
         nextMarks: this.nextMarks,
       };

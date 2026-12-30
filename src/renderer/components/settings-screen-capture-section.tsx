@@ -2,7 +2,11 @@ import { SettingsGroup, SettingsSection } from "./settings/settings-section";
 import { SettingsRow } from "./settings/settings-row";
 import { observer } from "r-state-tree/react";
 import type { ScreenCaptureAttachmentStore } from "../stores/ScreenCaptureAttachmentStore";
-import { DEFAULT_CAPTURE_SHORTCUT } from "../../contracts/desktop/screen-capture-data";
+import { SettingsToggle } from "./settings/settings-toggle";
+import {
+  DEFAULT_CAPTURE_SHORTCUT,
+  DEFAULT_TALK_AND_DRAW_SHORTCUT,
+} from "../../contracts/desktop/screen-capture-data";
 import { HotkeyRecorder } from "./ui/hotkey-recorder";
 import { Select } from "./ui/select";
 import { Button } from "./ui/button";
@@ -30,8 +34,9 @@ export const SettingsScreenCaptureSection = observer(function SettingsScreenCapt
     >
       <SettingsGroup>
         <SettingsRow
-          label="Global shortcut"
-          description="Capture any app into the active chat draft. Works while another app is active."
+          id="setting-screenshot-shortcut"
+          label="Screenshot shortcut"
+          description="Capture the screen under the pointer from any app."
           control="fit"
         >
           <HotkeyRecorder
@@ -39,11 +44,36 @@ export const SettingsScreenCaptureSection = observer(function SettingsScreenCapt
             value={capture.shortcut}
             defaultValue={DEFAULT_CAPTURE_SHORTCUT}
             onRecordingChange={(recording) => capture.setRecordingShortcut(recording)}
-            onChange={(value) => capture.setShortcut(value)}
-            onClear={() => capture.setShortcut("")}
-            onReset={() => capture.setShortcut(DEFAULT_CAPTURE_SHORTCUT)}
+            onChange={(value) => void capture.setShortcut(value)}
+            onClear={() => void capture.setShortcut("")}
+            onReset={() => void capture.setShortcut(DEFAULT_CAPTURE_SHORTCUT)}
           />
         </SettingsRow>
+        <SettingsRow
+          id="setting-talk-and-draw-shortcut"
+          label="Talk & Draw shortcut"
+          description="Capture the screen under the pointer and start recording your voice with the pen ready."
+          control="fit"
+        >
+          <HotkeyRecorder
+            label="Talk & Draw"
+            value={capture.talkAndDrawShortcut}
+            defaultValue={DEFAULT_TALK_AND_DRAW_SHORTCUT}
+            onRecordingChange={(recording) => capture.setRecordingShortcut(recording)}
+            onChange={(value) => void capture.setShortcut(value, "talkAndDrawShortcut")}
+            onClear={() => void capture.setShortcut("", "talkAndDrawShortcut")}
+            onReset={() =>
+              void capture.setShortcut(DEFAULT_TALK_AND_DRAW_SHORTCUT, "talkAndDrawShortcut")
+            }
+          />
+        </SettingsRow>
+        <SettingsToggle
+          id="setting-auto-place-talk-and-draw"
+          label="Open Talk & Draw on another display"
+          description="Use a Sidecar iPad first, then another external display. Otherwise, stay on the captured screen."
+          checked={capture.autoPlaceTalkAndDraw}
+          onChange={(enabled) => void capture.setAutoPlaceTalkAndDraw(enabled)}
+        />
         <SettingsRow
           id="setting-capture-max-dimension"
           controlId="capture-max-dimension"

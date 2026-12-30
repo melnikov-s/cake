@@ -441,6 +441,21 @@ const captureSizes = [1024, 1536, 2048, 3072, 4096, 8192] as const;
 function desktopSettings({ screenCapture, cakeChatOverlay }: SettingsStore): WindowSetting[] {
   return [
     {
+      key: "screenCapture.autoPlaceTalkAndDraw",
+      label: "Open Talk & Draw on another display",
+      about:
+        "Open the editor on a Sidecar iPad or another external display when starting a recording by shortcut.",
+      type: "boolean",
+      page: "screen-capture",
+      targetId: "setting-auto-place-talk-and-draw",
+      macOnly: true,
+      read: () => screenCapture.autoPlaceTalkAndDraw,
+      write: async (value) => {
+        await screenCapture.setAutoPlaceTalkAndDraw(decode(Schema.Boolean, value));
+        if (screenCapture.error) throw new Error(screenCapture.error);
+      },
+    },
+    {
       key: "screenCapture.maximumImageDimension",
       label: "Maximum image dimension",
       about: "Longest edge of a screenshot that goes into a chat, in pixels.",

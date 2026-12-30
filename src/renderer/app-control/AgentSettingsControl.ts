@@ -141,12 +141,20 @@ async function executeAgentSettings(
       const connection = desktop();
       return {
         host: await client.desktopHost.current(options),
+        autoPlaceTalkAndDraw: settings.screenCapture.autoPlaceTalkAndDraw,
         connected: connection.connected,
         connecting: connection.connecting,
         error: connection.error ?? null,
         sharing: connection.remote ? null : (settings.desktopSharing.state ?? null),
         passkeys: connection.remote ? null : (settings.desktopSharing.passkeys.state ?? null),
       };
+    }
+    case "settings.desktop.screen-capture": {
+      desktop();
+      const capture = settings.screenCapture;
+      await capture.setAutoPlaceTalkAndDraw(invocation.arguments.autoPlaceTalkAndDraw);
+      if (capture.error) throw new Error(capture.error);
+      return { autoPlaceTalkAndDraw: capture.autoPlaceTalkAndDraw };
     }
     case "settings.desktop.sharing": {
       if (desktop().remote)

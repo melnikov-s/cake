@@ -1,5 +1,8 @@
 import type { StoreSnapshot } from "r-state-tree";
-import { DEFAULT_CAPTURE_SHORTCUT } from "../../contracts/desktop/screen-capture-data";
+import {
+  DEFAULT_CAPTURE_SHORTCUT,
+  DEFAULT_TALK_AND_DRAW_SHORTCUT,
+} from "../../contracts/desktop/screen-capture-data";
 
 /**
  * The former default was saved even if nobody chose it, and macOS now uses it for Siri.
@@ -7,11 +10,27 @@ import { DEFAULT_CAPTURE_SHORTCUT } from "../../contracts/desktop/screen-capture
  */
 export function migrateCaptureShortcut(snapshot: StoreSnapshot): StoreSnapshot {
   const capture = snapshot.children?.screenCaptureStore;
+  if (Array.isArray(capture)) return snapshot;
+  const state = { ...capture?.state };
+  if (state.shortcut === "Mod+Shift+6" && state.shortcutVersion === undefined)
+    state.shortcut = DEFAULT_CAPTURE_SHORTCUT;
+
+  // Never turn a previously customized shortcut into consent to record.
+  const settings = snapshot.children?.settingsStore;
+  const children = Array.isArray(settings) ? undefined : settings?.children;
+  const overlay = children?.cakeChatOverlay;
+  const hotkeys = children?.hotkeys;
+  const bindings = Array.isArray(hotkeys) ? undefined : hotkeys?.state?.bindings;
   if (
-    !capture ||
-    Array.isArray(capture) ||
-    capture.state?.shortcut !== "Mod+Shift+6" ||
-    capture.state.shortcutVersion !== undefined
+    state.talkAndDrawShortcut === undefined &&
+    (state.shortcut === DEFAULT_TALK_AND_DRAW_SHORTCUT ||
+      (!Array.isArray(overlay) && overlay?.state?.shortcut === DEFAULT_TALK_AND_DRAW_SHORTCUT) ||
+      Object.values(bindings ?? {}).includes(DEFAULT_TALK_AND_DRAW_SHORTCUT))
+  )
+    state.talkAndDrawShortcut = "";
+  if (
+    state.shortcut === capture?.state?.shortcut &&
+    state.talkAndDrawShortcut === capture?.state?.talkAndDrawShortcut
   )
     return snapshot;
   return {
@@ -20,7 +39,7 @@ export function migrateCaptureShortcut(snapshot: StoreSnapshot): StoreSnapshot {
       ...snapshot.children,
       screenCaptureStore: {
         ...capture,
-        state: { ...capture.state, shortcut: DEFAULT_CAPTURE_SHORTCUT },
+        state,
       },
     },
   };

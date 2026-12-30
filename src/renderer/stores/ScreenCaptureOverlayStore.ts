@@ -7,6 +7,7 @@ import {
   type CapturePoint,
   type CaptureRect,
   numberedCaptureDrawings,
+  startsCaptureRecording,
   type ScreenCaptureSnapshot,
 } from "../../contracts/desktop/screen-capture-data";
 import type { Client } from "../client/Client";
@@ -158,7 +159,7 @@ export class ScreenCaptureOverlayStore extends Store<{
         this.dictationStore.textProcessingMode = voice.textProcessingMode;
         // Publish only after voice initialization; annotation focus must never see defaults.
         this.snapshot = snapshot;
-        if (snapshot.routing.batch?.recording) this.startRecording();
+        if (startsCaptureRecording(snapshot.routing)) this.startRecording();
       }
     } catch (error) {
       if (!this.signal.aborted && !this.cancelled) this.reportError(error);

@@ -13,6 +13,7 @@ import {
 import {
   captureAccelerator,
   captureOutputSize,
+  startsCaptureRecording,
   DEFAULT_CAPTURE_MAX_DIMENSION,
   DEFAULT_CAPTURE_SHORTCUT,
   type CapturePreferences,
@@ -24,7 +25,7 @@ import {
 } from "../../contracts/desktop/screen-capture-data";
 
 import { markCakeWindow } from "./cake-windows";
-import { automaticCaptureTopInset } from "./screen-capture-geometry";
+import { automaticCaptureTopInset, talkAndDrawDisplay } from "./screen-capture-geometry";
 
 // Bound each navigation, not the time spent annotating a screenshot.
 const EDITOR_LOAD_MS = 5_000;
@@ -45,7 +46,9 @@ interface CaptureWindowOptions {
   /** Background test instances: never show native UI, including the overlay and alerts. */
   readonly hidden: boolean;
   readonly targetWindow: () => BrowserWindow | undefined;
-  readonly requestCapture: (window: BrowserWindow) => void;
+  readonly requestCapture: (window: BrowserWindow, talkAndDraw?: true) => void;
+  /** The Cake Chat menu owns its shortcut even when not registered globally. */
+  readonly reservedShortcut?: () => string;
   readonly requestAttachment: (owner: BrowserWindow, request: CaptureAttachmentRequest) => boolean;
 }
 
@@ -56,6 +59,7 @@ interface CaptureWindowOptions {
 export class ScreenCaptureWindow {
   private readonly settings = new Map<number, ScreenCaptureSettings>();
   private accelerator = "";
+  private talkAndDrawAccelerator = "";
   private capturing = false;
   private stopped = false;
   private overlay: BrowserWindow | undefined;
@@ -79,33 +83,56 @@ export class ScreenCaptureWindow {
 
   activate(window: BrowserWindow) {
     if (this.stopped) return;
-    const settings = this.settings.get(window.id) ?? {
-      shortcut: DEFAULT_CAPTURE_SHORTCUT,
-      maxDimension: DEFAULT_CAPTURE_MAX_DIMENSION,
+    const settings = this.settings.get(window.id);
+    const next = captureAccelerator(settings?.shortcut ?? DEFAULT_CAPTURE_SHORTCUT);
+    // Never arm a microphone shortcut before the user's saved bindings arrive, or in
+    // a hidden test process running beside the user's Cake.
+    const talk = captureAccelerator(
+      this.options.hidden ? "" : (settings?.talkAndDrawShortcut ?? ""),
+    );
+    // A different window may use this key for ordinary screenshots. A stale recording
+    // binding must never answer it, even if the replacement registration fails.
+    if (this.talkAndDrawAccelerator && (talk !== this.talkAndDrawAccelerator || talk === next)) {
+      globalShortcut.unregister(this.talkAndDrawAccelerator);
+      this.talkAndDrawAccelerator = "";
+    }
+    // Claim a replacement before giving up a working screenshot shortcut. An OS
+    // conflict with one action shouldn't prevent us from registering the other.
+    let failure;
+    if (next !== this.accelerator) {
+      if (next) failure = this.register(next);
+      if (!failure) {
+        if (this.accelerator) globalShortcut.unregister(this.accelerator);
+        this.accelerator = next;
+      }
+    }
+    if (talk && !this.talkAndDrawAccelerator) {
+      if (talk === next || talk === this.accelerator)
+        throw new Error("Choose a different shortcut for Talk & Draw and screen capture.");
+      const error = this.register(talk, true);
+      if (error) throw error;
+      this.talkAndDrawAccelerator = talk;
+    }
+    if (failure) throw failure;
+  }
+
+  private register(key: string, talkAndDraw?: true) {
+    const request = () => {
+      if (this.batchOwner?.isDestroyed()) this.batchOwner = undefined;
+      const target = this.batchOwner ?? this.options.targetWindow();
+      if (target) {
+        if (talkAndDraw) this.options.requestCapture(target, true);
+        else this.options.requestCapture(target);
+      } else if (!this.options.hidden)
+        dialog.showErrorBox(
+          "Screen capture",
+          "Open a Cake window and chat before capturing an attachment.",
+        );
     };
-    const next = captureAccelerator(settings.shortcut);
-    if (next === this.accelerator) return;
-    // Register before removing the old shortcut so a collision never disables the working one.
-    if (
-      next &&
-      !globalShortcut.register(next, () => {
-        if (this.batchOwner?.isDestroyed()) this.batchOwner = undefined;
-        const target = this.batchOwner ?? this.options.targetWindow();
-        if (target) this.options.requestCapture(target);
-        // macOS delivers a global shortcut to every process that registered it. A windowless
-        // test instance left running beside the user's Cake must not answer its capture.
-        else if (!this.options.hidden)
-          dialog.showErrorBox(
-            "Screen capture",
-            "Open a Cake window and chat before capturing an attachment.",
-          );
-      })
-    )
-      throw new Error(
-        "That global shortcut is unavailable. Choose a different shortcut in Screen Capture settings.",
+    if (key === this.options.reservedShortcut?.() || !globalShortcut.register(key, request))
+      return new Error(
+        `The ${talkAndDraw ? "Talk & Draw" : "screen capture"} global shortcut is unavailable. Choose a different shortcut in Screen Capture settings.`,
       );
-    if (this.accelerator) globalShortcut.unregister(this.accelerator);
-    this.accelerator = next;
   }
 
   release(window: BrowserWindow) {
@@ -175,22 +202,26 @@ export class ScreenCaptureWindow {
         done.promise,
       ]);
       if (automaticTopInset === undefined || finished()) return result;
+      // The drop-down Cake Chat has no capture settings of its own; use a main window's.
+      const settings = this.settings.get(owner.id) ?? [...this.settings.values()].at(-1);
       this.snapshot = {
         automaticTopInset,
         image: source.thumbnail.toDataURL(),
         routing,
         width: pixels.width,
         height: pixels.height,
-        // The drop-down Cake Chat has no capture settings of its own; use a main window's.
-        maxDimension:
-          (this.settings.get(owner.id) ?? [...this.settings.values()].at(-1))?.maxDimension ??
-          DEFAULT_CAPTURE_MAX_DIMENSION,
+        maxDimension: settings?.maxDimension ?? DEFAULT_CAPTURE_MAX_DIMENSION,
       };
       const prepared = performance.now();
       for (let attempt = 1; !finished(); attempt++) {
         const opening = performance.now();
+        // Only the panel moves. Inset, image, and drawing coordinates belong to the still.
+        const editor =
+          startsCaptureRecording(routing) && settings?.autoPlaceTalkAndDraw !== false
+            ? talkAndDrawDisplay(display, screen.getAllDisplays())
+            : display;
         const overlay = new BrowserWindow({
-          ...display.bounds,
+          ...editor.bounds,
           show: false,
           frame: false,
           // macOS panels cover fullscreen Spaces without changing the app's activation policy.
@@ -390,6 +421,8 @@ export class ScreenCaptureWindow {
     this.stopped = true;
     if (this.accelerator) globalShortcut.unregister(this.accelerator);
     this.accelerator = "";
+    if (this.talkAndDrawAccelerator) globalShortcut.unregister(this.talkAndDrawAccelerator);
+    this.talkAndDrawAccelerator = "";
     this.complete?.();
     if (this.overlay && !this.overlay.isDestroyed()) this.overlay.destroy();
     this.settings.clear();

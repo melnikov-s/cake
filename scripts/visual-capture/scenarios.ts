@@ -1469,7 +1469,7 @@ async function recordScreenCapture(page: Page, state: string, application: Elect
   await settings();
   const overlay = await open(start);
   await expect(overlay.getByRole("button", { name: "Attach full display" })).toBeEnabled();
-  await overlay.getByRole("button", { name: "Record", exact: true }).click();
+  await overlay.getByRole("button", { name: "Talk & Draw", exact: true }).click();
   const whole = overlay.getByLabel("Screen capture", { exact: true });
   if (state === "recording" || state === "recording-paused") {
     await talk(overlay, 5_600);
@@ -1499,9 +1499,54 @@ async function recordScreenCapture(page: Page, state: string, application: Elect
     overlay.waitForEvent("close"),
     overlay.getByRole("button", { name: "Attach & next" }).click(),
   ]);
+  if (state === "recording-external") {
+    // Simulate a 4:3 tablet beside the original desktop. Only the panel changes size.
+    await application.evaluate(({ screen }) => {
+      const source = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+      const size = { width: 1024, height: 768 };
+      screen.getAllDisplays = () => [
+        source,
+        {
+          ...source,
+          id: source.id + 1,
+          internal: false,
+          label: "Fixture iPad",
+          bounds: { x: source.bounds.width, y: 0, ...size },
+          size,
+          scaleFactor: 2,
+        },
+      ];
+    });
+  }
   const next = await open(start);
   await expect(next.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
   await talk(next, 5_600);
+  if (state === "recording-external") {
+    await expect(next.getByRole("button", { name: "Freehand" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    const view = next.getByLabel("Screen capture", { exact: true });
+    await expect(view).toHaveCSS("width", "1024px");
+    await expect(view).toHaveCSS("height", "768px");
+    const canvas = next.locator("canvas");
+    const bitmap = await canvas.evaluate((element: HTMLCanvasElement) => [
+      element.width,
+      element.height,
+    ]);
+    expect(bitmap).toEqual(await page.evaluate(() => [innerWidth, innerHeight]));
+    const box = (await canvas.boundingBox())!;
+    expect(box.width / box.height).toBeCloseTo(bitmap[0]! / bitmap[1]!, 3);
+    // The second mark starts at (92%, 9%) of the still, not of the tablet.
+    const mark = (await next
+      .getByRole("button", { name: /^Edit annotation / })
+      .last()
+      .boundingBox())!;
+    expect(Math.abs(mark.x + mark.width / 2 - (box.x + 0.92 * box.width))).toBeLessThan(2);
+    expect(Math.abs(mark.y + mark.height / 2 - (box.y + 0.09 * box.height))).toBeLessThan(2);
+    captureOverlayRegions.set(page, view);
+    return;
+  }
   await next.getByRole("button", { name: "Stop", exact: true }).click();
   await Promise.all([
     next.waitForEvent("close"),
@@ -1534,6 +1579,7 @@ const screenCaptureOverlayScenario: VisualCaptureScenario = {
     "capture-preview",
     "recording",
     "recording-paused",
+    "recording-external",
     "recording-review",
     "recording-move",
     "recording-draft",
@@ -1544,7 +1590,7 @@ const screenCaptureOverlayScenario: VisualCaptureScenario = {
     CAKE_SMOKE_DICTATION_HELPER: join(paths.userData, "capture-dictation"),
   }),
   async seed(paths, theme) {
-    await assistantMarkdownCode.seed(paths, theme);
+    await seedMarkdownCodeWithModel(paths, theme);
     await seedCaptureDictation(paths.userData);
     const otherProject = join(paths.project, "other-project");
     await mkdir(otherProject, { recursive: true });
@@ -1596,6 +1642,7 @@ const screenCaptureOverlayScenario: VisualCaptureScenario = {
           bounds: { x: 0, y: 0, ...size },
           scaleFactor: 1,
         });
+        screen.getAllDisplays = () => [display];
         const bitmap = Buffer.alloc(size.width * size.height * 4);
         for (let index = 0; index < bitmap.length; index += 4) {
           const x = (index / 4) % size.width;

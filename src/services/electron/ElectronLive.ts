@@ -121,8 +121,12 @@ const makeElectronService = (
     hidden: process.env.CAKE_ELECTRON_SMOKE === "1",
     // While the drop-down is open, a capture belongs to the conversation it shows.
     targetWindow: () => overlay.visibleWindow ?? currentWindow(),
-    requestCapture: (window) =>
-      clientEvents.sendTo(connectionForWindow(window), { type: "screen-capture-requested" }),
+    requestCapture: (window, talkAndDraw) =>
+      clientEvents.sendTo(connectionForWindow(window), {
+        type: "screen-capture-requested",
+        ...(talkAndDraw && { talkAndDraw }),
+      }),
+    reservedShortcut: () => overlayMenuAccelerator,
     requestAttachment: (window, request) =>
       clientEvents.sendTo(connectionForWindow(window), {
         type: "screen-capture-attachment-requested",

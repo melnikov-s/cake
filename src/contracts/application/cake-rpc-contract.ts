@@ -97,7 +97,10 @@ const embeddedEditorExplicitSelectionFields = {
 };
 
 const cakeEventSchemas = {
-  "screen-capture-requested": Schema.Struct({ type: Schema.Literal("screen-capture-requested") }),
+  "screen-capture-requested": Schema.Struct({
+    type: Schema.Literal("screen-capture-requested"),
+    talkAndDraw: CapturePreferences.fields.talkAndDraw,
+  }),
   "screen-capture-attachment-requested": Schema.Struct({
     type: Schema.Literal("screen-capture-attachment-requested"),
     ...CaptureAttachmentRequest.fields,

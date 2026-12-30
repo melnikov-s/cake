@@ -343,6 +343,16 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
         keywords: "Screenshot attachments",
         settings: [
           {
+            label: "Talk & Draw shortcut",
+            targetId: "setting-talk-and-draw-shortcut",
+            keywords: "screenshot global recording speech freehand microphone",
+          },
+          {
+            label: "Open Talk & Draw on another display",
+            targetId: "setting-auto-place-talk-and-draw",
+            keywords: "screenshot Sidecar iPad Apple Pencil external monitor automatic placement",
+          },
+          {
             label: "Capture shortcut and image size",
             targetId: "screen-capture-title",
             keywords:

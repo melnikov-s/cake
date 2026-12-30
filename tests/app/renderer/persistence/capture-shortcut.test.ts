@@ -22,7 +22,11 @@ const save = (window: ReturnType<typeof open>): StoreSnapshot =>
 
 it("starts a new profile with Mod+Shift+8", () => {
   using window = open();
-  expect(window.root.screenCaptureStore.shortcut).toBe("Mod+Shift+8");
+  expect(window.root.screenCaptureStore).toMatchObject({
+    shortcut: "Mod+Shift+8",
+    talkAndDrawShortcut: "Mod+Shift+9",
+    autoPlaceTalkAndDraw: true,
+  });
 });
 
 it("moves a saved old default to Mod+Shift+8 and keeps the other capture settings", () => {
@@ -34,6 +38,29 @@ it("moves a saved old default to Mod+Shift+8 and keeps the other capture setting
   });
   using reopened = open(save(window));
   expect(reopened.root.screenCaptureStore.shortcut).toBe("Mod+Shift+8");
+});
+
+it("does not take a customized screenshot key for the new recording action", async () => {
+  using window = open(savedBefore("Mod+Shift+9"));
+  const capture = window.root.screenCaptureStore;
+  expect(capture.talkAndDrawShortcut).toBe("");
+  await capture.setShortcut("Mod+Shift+7", "talkAndDrawShortcut");
+  await capture.setAutoPlaceTalkAndDraw(false);
+  using reopened = open(save(window));
+  expect(reopened.root.screenCaptureStore).toMatchObject({
+    shortcut: "Mod+Shift+9",
+    talkAndDrawShortcut: "Mod+Shift+7",
+    autoPlaceTalkAndDraw: false,
+  });
+});
+
+it("leaves an existing Cake Chat global key alone", () => {
+  using window = open({
+    children: {
+      settingsStore: { children: { cakeChatOverlay: { state: { shortcut: "Mod+Shift+9" } } } },
+    },
+  });
+  expect(window.root.screenCaptureStore.talkAndDrawShortcut).toBe("");
 });
 
 it.each(["Mod+Shift+9", ""])("keeps the saved custom shortcut %j", (shortcut) => {

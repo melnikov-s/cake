@@ -15,10 +15,13 @@ export const CaptureAnnotationColor = Schema.Literals(CAPTURE_ANNOTATION_COLORS)
 export type CaptureAnnotationColor = Schema.Schema.Type<typeof CaptureAnnotationColor>;
 
 export const DEFAULT_CAPTURE_SHORTCUT = "Mod+Shift+8";
+export const DEFAULT_TALK_AND_DRAW_SHORTCUT = "Mod+Shift+9";
 export const DEFAULT_CAPTURE_MAX_DIMENSION = 2048;
 
 export const ScreenCaptureSettings = Schema.Struct({
   shortcut: Schema.String.check(Schema.isMaxLength(128)),
+  talkAndDrawShortcut: Schema.String.check(Schema.isMaxLength(128)),
+  autoPlaceTalkAndDraw: Schema.Boolean,
   maxDimension: Schema.Int.check(Schema.isBetween({ minimum: 256, maximum: 8192 })),
 });
 export interface ScreenCaptureSettings extends Schema.Schema.Type<typeof ScreenCaptureSettings> {}
@@ -57,6 +60,8 @@ export const CaptureSessionOption = Schema.Struct({
 });
 export interface CaptureSessionOption extends Schema.Schema.Type<typeof CaptureSessionOption> {}
 export const CapturePreferences = Schema.Struct({
+  /** Only the dedicated shortcut requests a new recording. Never persist this intent. */
+  talkAndDraw: Schema.optionalKey(Schema.Literal(true)),
   annotationColor: CaptureAnnotationColor,
   projects: Schema.Array(
     Schema.Struct({
@@ -103,6 +108,10 @@ export const CapturePreferences = Schema.Struct({
   ),
 });
 export interface CapturePreferences extends Schema.Schema.Type<typeof CapturePreferences> {}
+
+export function startsCaptureRecording(routing: CapturePreferences) {
+  return routing.talkAndDraw || routing.batch?.recording;
+}
 
 export const CaptureImage = Schema.String.check(Schema.isMaxLength(48_000_000));
 const CaptureData = Schema.String.check(Schema.isMaxLength(20_000_000));

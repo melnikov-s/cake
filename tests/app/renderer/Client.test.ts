@@ -440,7 +440,13 @@ describe("Client transport and device integration", () => {
             sidebarCharactersEnabled: false,
           },
         }),
-      () => client.electron.configureScreenCapture({ shortcut: "Mod+Shift+6", maxDimension: 2048 }),
+      () =>
+        client.electron.configureScreenCapture({
+          shortcut: "Mod+Shift+6",
+          talkAndDrawShortcut: "Mod+Shift+9",
+          autoPlaceTalkAndDraw: true,
+          maxDimension: 2048,
+        }),
       () => client.electron.screenCaptureState(),
       () => client.electron.finishScreenCapture(undefined, "yellow"),
       () =>

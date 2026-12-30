@@ -881,31 +881,63 @@ describe("Screen capture attachment destinations", () => {
     expectExistingDraft();
   });
 
-  it("configures image size and shortcut from Settings", async () => {
+  it("configures image size, independent shortcuts and display placement from Settings", async () => {
     using fixture = renderCapture();
+    const defaults = {
+      shortcut: "Mod+Shift+8",
+      talkAndDrawShortcut: "Mod+Shift+9",
+      autoPlaceTalkAndDraw: true,
+      maxDimension: 1024,
+    };
+    const configured = (settings: typeof defaults) =>
+      waitFor(() =>
+        expect(fixture.configureScreenCapture).toHaveBeenLastCalledWith(
+          settings,
+          expect.anything(),
+        ),
+      );
+    const screenshot = within(document.getElementById("setting-screenshot-shortcut")!);
+    const talk = within(document.getElementById("setting-talk-and-draw-shortcut")!);
     await fixture.user.selectOptions(screen.getByLabelText("Maximum image dimension"), "1024");
-    await waitFor(() =>
-      expect(fixture.configureScreenCapture).toHaveBeenLastCalledWith(
-        { shortcut: "Mod+Shift+8", maxDimension: 1024 },
-        expect.anything(),
-      ),
-    );
-    await fixture.user.click(screen.getByRole("button", { name: "Clear" }));
-    await waitFor(() =>
-      expect(fixture.configureScreenCapture).toHaveBeenLastCalledWith(
-        { shortcut: "", maxDimension: 1024 },
-        expect.anything(),
-      ),
-    );
-    await fixture.user.click(screen.getByRole("button", { name: "Reset" }));
-    await waitFor(() =>
-      expect(fixture.configureScreenCapture).toHaveBeenLastCalledWith(
-        { shortcut: "Mod+Shift+8", maxDimension: 1024 },
-        expect.anything(),
-      ),
-    );
+    await configured(defaults);
+    await fixture.user.click(screenshot.getByRole("button", { name: "Clear" }));
+    await configured({ ...defaults, shortcut: "" });
+    await fixture.user.click(screenshot.getByRole("button", { name: "Reset" }));
+    await configured(defaults);
     expect(screen.getByRole("button", { name: "Screen capture shortcut" }).textContent).toBe(
       formatHotkey("Mod+Shift+8"),
+    );
+    await fixture.user.click(talk.getByRole("button", { name: "Clear" }));
+    await configured({ ...defaults, talkAndDrawShortcut: "" });
+    await fixture.user.click(talk.getByRole("button", { name: "Reset" }));
+    await fixture.user.click(
+      screen.getByRole("switch", { name: "Open Talk & Draw on another display" }),
+    );
+    await configured({ ...defaults, autoPlaceTalkAndDraw: false });
+  });
+
+  it("restores both shortcuts after a conflicting assignment", async () => {
+    using fixture = renderCapture();
+    const capture = fixture.capture;
+    await act(async () => {
+      capture.setRecordingShortcut(true);
+      await capture.setShortcut(capture.shortcut, "talkAndDrawShortcut");
+    });
+    expect(screen.getByText(/need different shortcuts/)).toBeDefined();
+    expect(
+      fixture.configureScreenCapture.mock.calls.map(([settings]) => [
+        settings.shortcut,
+        settings.talkAndDrawShortcut,
+      ]),
+    ).toEqual([
+      ["", ""],
+      ["Mod+Shift+8", "Mod+Shift+9"],
+    ]);
+    fixture.configureScreenCapture.mockRejectedValueOnce(new Error("Unavailable"));
+    await act(async () => capture.setShortcut("Mod+Shift+7", "talkAndDrawShortcut"));
+    expect(capture.talkAndDrawShortcut).toBe("Mod+Shift+9");
+    expect(fixture.configureScreenCapture.mock.lastCall?.[0].talkAndDrawShortcut).toBe(
+      "Mod+Shift+9",
     );
   });
 });

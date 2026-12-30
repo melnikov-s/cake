@@ -44,11 +44,47 @@ async function open(fixture: Fixture) {
   await screen.findByRole("toolbar", { name: "Screen capture tools" });
 }
 async function record(fixture: Fixture) {
-  await fixture.user.click(button("Record"));
+  await fixture.user.click(button("Talk & Draw"));
 }
 const closed = (fixture: Fixture) => waitFor(() => expect(fixture.capture.busy).toBe(false));
 
 describe("Talking while drawing on a screenshot", () => {
+  it("opens the shortcut capture with a live microphone and a timed freehand pen, only for this shot", async () => {
+    const talk = spokenCapture([spoken("Over here.", 0)]);
+    using fixture = capture(talk);
+    act(() => void fixture.capture.capture(true));
+    await screen.findByRole("button", { name: "Stop" });
+    expect(talk.listening).toBe(true);
+    expect(button("Freehand").getAttribute("aria-pressed")).toBe("true");
+    await talk.wait(300);
+    await talk.stroke(fixture.overlayStore, ...circle(400, 200));
+    expect(fixture.overlayStore.drawings[0]).toMatchObject({
+      kind: "freehand",
+      drawn: { start: 300 },
+    });
+    await fixture.user.click(button("Stop"));
+    await reviewed();
+    await fixture.user.click(button("Attach"));
+    await closed(fixture);
+    expect(images(fixture)).toEqual([".png", "-close-up.png"]);
+    await open(fixture);
+    expect(talk.listening).toBe(false);
+    expect(button("Crop").getAttribute("aria-pressed")).toBe("true");
+    expect(button("Talk & Draw")).toBeDefined();
+  });
+
+  it("keeps the screenshot editable when the shortcut can't open the microphone", async () => {
+    using fixture = renderCapture(undefined, false, {
+      dictation: spokenCapture([]).speech.dictation,
+    });
+    act(() => void fixture.capture.capture(true));
+    expect(await screen.findByText(/microphone could not start/)).toBeDefined();
+    expect(button("Talk & Draw")).toBeDefined();
+    await fixture.user.click(button("Attach full display"));
+    await closed(fixture);
+    expect(images(fixture)).toEqual([".png"]);
+  });
+
   it("sends every mark inside the words it was drawn with, in order and with times", async () => {
     const talk = spokenCapture([
       [

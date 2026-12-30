@@ -196,6 +196,14 @@ export const shownPlaces: readonly ShownPlace[] = [
     ...place("cake-chat", "cake-chat-overlay-settings-title"),
   },
   {
+    key: "screenCapture.talkAndDrawShortcut",
+    label: "Talk & Draw shortcut",
+    about: "Take a screenshot and start recording speech while drawing.",
+    showOnly: userOnly,
+    macOnly: true,
+    ...place("screen-capture", "setting-talk-and-draw-shortcut"),
+  },
+  {
     key: "screenCapture.shortcut",
     label: "Screen capture shortcut",
     about: "The system-wide shortcut that takes a screenshot into the chat.",

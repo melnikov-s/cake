@@ -17,6 +17,7 @@ const native = vi.hoisted(() => ({
   registered: new Map<string, () => void>(),
   permission: "granted",
   blocked: "",
+  displays: vi.fn(),
   sources: vi.fn(),
   navigate: vi.fn<() => Promise<void>>(),
   copy: vi
@@ -61,6 +62,7 @@ vi.mock("electron", () => ({
   },
   desktopCapturer: { getSources: native.sources },
   screen: {
+    getAllDisplays: native.displays,
     getCursorScreenPoint: () => ({ x: -100, y: 10 }),
     getDisplayNearestPoint: () => ({
       id: 2,
@@ -74,7 +76,7 @@ vi.mock("electron", () => ({
   dialog: { showErrorBox: vi.fn() },
   globalShortcut: {
     register: (key: string, action: () => void) => {
-      if (key === native.blocked) return false;
+      if (key === native.blocked || native.registered.has(key)) return false;
       native.registered.set(key, action);
       return true;
     },
@@ -108,6 +110,7 @@ beforeEach(() => {
   native.copy.mockReset().mockResolvedValue(undefined);
   vi.mocked(dialog.showErrorBox).mockClear();
   native.navigate.mockReset().mockResolvedValue(undefined);
+  native.displays.mockReset().mockReturnValue([]);
   native.sources.mockReset();
   native.sources.mockResolvedValue([
     {
@@ -120,6 +123,13 @@ beforeEach(() => {
     },
   ]);
 });
+const settings = {
+  shortcut: "Mod+Shift+6",
+  talkAndDrawShortcut: "Mod+Shift+9",
+  autoPlaceTalkAndDraw: true,
+  maxDimension: 1024,
+};
+
 function fixture(hidden = true, rendererUrl?: string) {
   const owner = new NativeWindow({ show: false });
   let foreground = owner;
@@ -139,13 +149,14 @@ function fixture(hidden = true, rendererUrl?: string) {
     requestCapture,
     requestAttachment,
   });
-  capture.configure(owner, { shortcut: "Mod+Shift+6", maxDimension: 1024 });
+  capture.configure(owner, settings);
   return { owner, capture, requestCapture, requestAttachment, setForeground };
 }
 function startOverlay(
   capture: ScreenCaptureWindow,
   owner: BrowserWindow,
   signal = new AbortController().signal,
+  routing = captureRouting,
 ) {
   const created = new Promise<BrowserWindow>((resolve) => {
     native.onWindow = (window) => {
@@ -153,7 +164,7 @@ function startOverlay(
       resolve(window);
     };
   });
-  const running = capture.start(owner, captureRouting, signal);
+  const running = capture.start(owner, routing, signal);
   return { created, running };
 }
 
@@ -294,6 +305,132 @@ describe("Screenshot editor startup", () => {
     expect(native.navigate).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain("private");
     expect(latestWindow().isDestroyed()).toBe(true);
+  });
+});
+
+describe("Talk & Draw shortcut", () => {
+  it("keeps the custom screenshot key separate and disarms both while rebinding", () => {
+    const { owner, capture, requestCapture } = fixture(false);
+    native.registered.get("CommandOrControl+Shift+6")!();
+    native.registered.get("CommandOrControl+Shift+9")!();
+    expect(requestCapture.mock.calls).toEqual([[owner], [owner, true]]);
+    capture.configure(owner, { ...settings, shortcut: "", talkAndDrawShortcut: "" });
+    expect(native.registered.size).toBe(0);
+    capture.configure(owner, {
+      ...settings,
+      shortcut: "Mod+Shift+8",
+      talkAndDrawShortcut: "Alt+F4",
+    });
+    native.registered.get("CommandOrControl+Shift+8")!();
+    expect(requestCapture).toHaveBeenLastCalledWith(owner);
+    native.registered.get("Alt+F4")!();
+    expect(requestCapture).toHaveBeenLastCalledWith(owner, true);
+    capture.stop();
+    expect(native.registered.size).toBe(0);
+  });
+
+  it("still registers Talk & Draw when the OS refuses the ordinary shortcut", () => {
+    const { capture, owner, requestCapture } = fixture(false);
+    capture.configure(owner, { ...settings, shortcut: "", talkAndDrawShortcut: "" });
+    native.blocked = "CommandOrControl+Shift+6";
+    expect(() => capture.configure(owner, settings)).toThrow("screen capture global shortcut");
+    native.registered.get("CommandOrControl+Shift+9")!();
+    expect(requestCapture).toHaveBeenCalledWith(owner, true);
+    capture.stop();
+  });
+
+  it("never arms the recording key in a hidden instance", () => {
+    const { capture } = fixture();
+    expect([...native.registered.keys()]).toEqual(["CommandOrControl+Shift+6"]);
+    capture.stop();
+  });
+
+  it("never records over a saved screenshot key and keeps screenshots usable on OS refusal", () => {
+    const { capture, owner, requestCapture } = fixture(false);
+    const nine = "CommandOrControl+Shift+9";
+    expect(() => capture.configure(owner, { ...settings, shortcut: "Mod+Shift+9" })).toThrow(
+      "different",
+    );
+    native.registered.get(nine)!();
+    expect(requestCapture).toHaveBeenLastCalledWith(owner);
+    native.blocked = nine;
+    expect(() => capture.configure(owner, settings)).toThrow("Talk & Draw");
+    native.registered.get("CommandOrControl+Shift+6")!();
+    expect(requestCapture.mock.calls).toEqual([[owner], [owner]]);
+    capture.stop();
+  });
+
+  const monitor = {
+    id: 3,
+    label: "Studio Display",
+    internal: false,
+    bounds: { x: 0, y: -120, width: 1920, height: 1080 },
+  };
+  const ipad = {
+    id: 4,
+    label: "Alex’s iPad",
+    internal: false,
+    bounds: { x: 1920, y: 50, width: 1024, height: 768 },
+  };
+  const source = { x: -1200, y: 0, width: 1200, height: 600 };
+  it.each([
+    {
+      name: "prefers Sidecar",
+      talk: true,
+      auto: true,
+      displays: [monitor, ipad],
+      expected: ipad.bounds,
+    },
+    {
+      name: "uses a regular external monitor",
+      talk: true,
+      auto: true,
+      displays: [monitor],
+      expected: monitor.bounds,
+    },
+    { name: "has no second display", talk: true, auto: true, displays: [], expected: source },
+    {
+      name: "ignores mirrors and the built-in display",
+      talk: true,
+      auto: true,
+      displays: [
+        { ...monitor, internal: true },
+        { ...ipad, bounds: source },
+      ],
+      expected: source,
+    },
+    { name: "honors placement off", talk: true, auto: false, displays: [ipad], expected: source },
+    {
+      name: "leaves normal capture in place",
+      talk: false,
+      auto: true,
+      displays: [ipad],
+      expected: source,
+    },
+  ])("$name without changing the captured pixels", async ({ talk, auto, displays, expected }) => {
+    const { owner, capture } = fixture(false);
+    capture.configure(owner, { ...settings, autoPlaceTalkAndDraw: auto });
+    native.displays.mockReturnValue(displays);
+    const { created, running } = startOverlay(
+      capture,
+      owner,
+      undefined,
+      talk ? { ...captureRouting, talkAndDraw: true } : captureRouting,
+    );
+    const window = await created;
+    expect(native.sources).toHaveBeenCalledWith(
+      expect.objectContaining({ thumbnailSize: { width: 2400, height: 1200 } }),
+    );
+    expect(native.windowOptions.at(-1)).toMatchObject(expected);
+    expect(capture.state(window.webContents.id)).toMatchObject({
+      image: "data:image/png;base64,still",
+      width: 2400,
+      height: 1200,
+      automaticTopInset: process.platform === "darwin" ? 50 : 0,
+    });
+    window.destroy();
+    await running;
+    capture.stop();
   });
 });
 
@@ -564,11 +701,11 @@ describe("Native screen capture lifetime", () => {
   it("keeps the working shortcut when a replacement is unavailable", () => {
     const { owner, capture } = fixture();
     native.blocked = "CommandOrControl+Shift+7";
-    expect(() => capture.configure(owner, { shortcut: "Mod+Shift+7", maxDimension: 1024 })).toThrow(
+    expect(() => capture.configure(owner, { ...settings, shortcut: "Mod+Shift+7" })).toThrow(
       "unavailable",
     );
     expect(native.registered.has("CommandOrControl+Shift+6")).toBe(true);
-    capture.configure(owner, { shortcut: "", maxDimension: 1024 });
+    capture.configure(owner, { ...settings, shortcut: "" });
     expect(native.registered.size).toBe(0);
     capture.stop();
   });

@@ -1266,6 +1266,9 @@ describe("Agent Settings through the real application-control/Client/domain boun
       return sharingPending;
     });
     const boundary = {
+      electron: {
+        configureScreenCapture: vi.fn<Client["electron"]["configureScreenCapture"]>(async () => {}),
+      },
       desktopHost: { current: async () => ({ kind: "local" as const }), select },
       desktopSharing: { configure },
       dictation: {
@@ -1292,7 +1295,20 @@ describe("Agent Settings through the real application-control/Client/domain boun
       origin.root.applicationControlStore.invoke({ name, arguments: argumentsValue });
     try {
       expect(await call("settings.desktop.get")).toMatchObject({
-        value: { host: { kind: "local" }, connected: true, sharing: null },
+        value: {
+          host: { kind: "local" },
+          connected: true,
+          sharing: null,
+          autoPlaceTalkAndDraw: true,
+        },
+      });
+      await call("settings.desktop.screen-capture", { autoPlaceTalkAndDraw: false });
+      expect(boundary.electron.configureScreenCapture).toHaveBeenCalledWith(
+        expect.objectContaining({ autoPlaceTalkAndDraw: false }),
+        expect.anything(),
+      );
+      expect(await call("settings.desktop.get")).toMatchObject({
+        value: { autoPlaceTalkAndDraw: false },
       });
       await expect(
         otherWindow.root.applicationControlStore.invoke({
@@ -1550,6 +1566,9 @@ describe("Agent Settings through the real application-control/Client/domain boun
       ).rejects.toThrow();
       expect(h.dispatch).toHaveBeenCalledTimes(calls);
       await expect(h.call("settings.desktop.get")).rejects.toThrow("originating Cake desktop");
+      await expect(
+        h.call("settings.desktop.screen-capture", { autoPlaceTalkAndDraw: true }),
+      ).rejects.toThrow("originating Cake desktop");
       await expect(h.call("settings.dictation.get")).rejects.toThrow("originating Cake desktop");
       expect(() =>
         Schema.decodeUnknownSync(AgentSettingsInvocation)(

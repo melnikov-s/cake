@@ -22,7 +22,7 @@ export const observeApplicationEvents = (
     (client) => client.events.application(),
     (event) => {
       if (event.type === "screen-capture-requested") {
-        if (host === "desktop") void root.screenCaptureStore.capture();
+        if (host === "desktop") void root.screenCaptureStore.capture(event.talkAndDraw);
         return;
       }
       if (event.type === "cake-chat-overlay-requested") {

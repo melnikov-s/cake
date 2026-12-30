@@ -1,6 +1,25 @@
 import type { Display } from "electron";
 import { runOsaScript } from "./selected-text";
 
+/** Electron exposes a user-visible name, not a Sidecar flag. Prefer a recognizable
+ * iPad, then another external desktop. A mirrored display is not a separate workspace. */
+export function talkAndDrawDisplay<T extends Pick<Display, "id" | "bounds" | "internal" | "label">>(
+  source: T,
+  displays: readonly T[],
+): T {
+  const external = displays.filter(
+    ({ id, internal, bounds }) =>
+      !internal &&
+      id !== source.id &&
+      id !== -1 &&
+      id !== -10 &&
+      bounds.width > 0 &&
+      bounds.height > 0 &&
+      (bounds.x !== source.bounds.x || bounds.y !== source.bounds.y),
+  );
+  return external.find(({ label }) => /ipad|sidecar/i.test(label)) ?? external[0] ?? source;
+}
+
 /** Used only when the work area has no top inset (auto-hide/fullscreen) or is unavailable.
  * Match NSScreen by display ID, not index or desktop origin. No Accessibility permission is needed.
  */

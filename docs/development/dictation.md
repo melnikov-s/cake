@@ -207,7 +207,13 @@ a toolchain on the user's machine.
 
 ## Talking while drawing on a screenshot
 
-**Record** in the screenshot tool records speech while the user draws. It works with dictation off
+**Talk & Draw** records speech while the user draws. By default, ⇧⌘9 captures the display under
+the pointer and starts recording with the freehand pen selected. Only the editor moves to a
+Sidecar iPad (identified by its display name) or another external display. Turn off automatic
+placement in **Settings → Screen Capture** to stay on the captured display. ⇧⌘8 opens the
+ordinary editor, where **Talk & Draw** starts recording in place.
+
+Recording works with dictation off
 or muted and changes neither. It needs the installed recognition model and follows the allowed
 voices, microphone and **Text processing** settings. Without a model it says so, and notes per
 mark work as before.

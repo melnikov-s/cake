@@ -518,10 +518,11 @@ export const agentSettingsOperations = [
   setting(
     "settings.desktop.get",
     empty,
-    "Inspect the originating desktop's host connection and sharing state; not the backend host.",
+    "Inspect the originating desktop's host connection, sharing and Talk & Draw placement; not the backend host.",
     {},
     Schema.Struct({
       host: DesktopHostSelection,
+      autoPlaceTalkAndDraw: Schema.Boolean,
       connected: Schema.Boolean,
       connecting: Schema.Boolean,
       error: Schema.NullOr(Schema.String),
@@ -531,6 +532,13 @@ export const agentSettingsOperations = [
     [
       "passkeys: the devices that can sign in through browser sharing, without secrets. works: false means that a passkey belongs to an earlier address. Only the owner can add, rename or remove one, in Settings → Network & privacy → Passkeys.",
     ],
+  ),
+  setting(
+    "settings.desktop.screen-capture",
+    Schema.Struct({ autoPlaceTalkAndDraw: Schema.Boolean }),
+    "Open Talk & Draw on a Sidecar iPad or other external display when available (true), or on the captured screen (false). Does not capture or record.",
+    { autoPlaceTalkAndDraw: true },
+    Schema.Struct({ autoPlaceTalkAndDraw: Schema.Boolean }),
   ),
   setting(
     "settings.desktop.sharing",

@@ -3,6 +3,7 @@ import type { CaptureMode } from "../../../contracts/desktop/screen-capture-data
 import type { CaptureAnnotationColor } from "../../../utils/capture-annotation-colors";
 import { AnnotationColorPicker } from "./annotation-color-picker";
 import { FloatingToolbar } from "./floating-toolbar";
+import { Button } from "./button";
 import { IconButton } from "./icon-button";
 import {
   CaptureArrowIcon,
@@ -80,14 +81,12 @@ export function CaptureToolbar({
       ) : (
         <>
           {!reviewing && (
-            <IconButton
-              tooltip="Record: talk while you draw"
-              ariaLabel="Record"
-              disabled={busy}
-              onClick={onRecord}
-            >
-              <MicrophoneIcon />
-            </IconButton>
+            <div className="mr-1 border-r border-border pr-2">
+              <Button size="sm" variant="outline" disabled={busy} onClick={onRecord}>
+                <MicrophoneIcon />
+                Talk &amp; Draw
+              </Button>
+            </div>
           )}
           <IconButton
             tooltip="Crop: drag to attach"
