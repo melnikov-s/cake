@@ -1,13 +1,15 @@
 import { act } from "@testing-library/react";
 import { vi } from "vitest";
 
-type MeasuredStage = "full" | "widget-icons" | "icons";
+import type { MeasuredWorkspaceTabStage } from "../../../src/renderer/lib/workspace-tab-stage";
 
 /**
  * jsdom has no layout: report a pane width for the tab strip and fixed natural
  * widths for its hidden per-stage measurement rows, then drive ResizeObserver.
  */
-export function stubWorkspaceTabGeometry(required: Record<MeasuredStage, number>) {
+export function stubWorkspaceTabGeometry(
+  required: Record<Exclude<MeasuredWorkspaceTabStage, "compact">, number> & { compact?: number },
+) {
   const callbacks = new Set<() => void>();
   vi.stubGlobal(
     "ResizeObserver",
@@ -29,9 +31,13 @@ export function stubWorkspaceTabGeometry(required: Record<MeasuredStage, number>
   const rect = vi
     .spyOn(HTMLElement.prototype, "getBoundingClientRect")
     .mockImplementation(function (this: HTMLElement) {
-      const stage = this.dataset.measureStage as MeasuredStage | undefined;
+      const stage = this.dataset.measureStage as MeasuredWorkspaceTabStage | undefined;
       const width =
-        this.dataset.slot === "workspace-tab-strip" ? available : stage ? required[stage] : 0;
+        this.dataset.slot === "workspace-tab-strip"
+          ? available
+          : stage
+            ? (required[stage] ?? required.full)
+            : 0;
       return DOMRect.fromRect({ width, height: 28 });
     });
   return {

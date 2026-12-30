@@ -77,8 +77,7 @@ generous room for explanations and diffs and a stable, clearly framed composer.
 Above the message box is at most one to-do to act on next, with its label, text and controls on one
 center line. What goes on without the user opens from one button in the message box, as one list.
 The left project rail exposes project artwork and global utilities below the native titlebar. It ranks three levels: content rows (Cake Chat and projects) in full-strength regular text, with medium weight only when selected; quieter grey actions (New session, Search sessions) at the top; and compact grey utilities at the bottom, where Browser sharing is a status dot. Plan usage is there too, not beside the context gauge, because a limit belongs to an account and not to one chat. A small grey Projects heading with a folder-plus glyph separates the list; the whole heading invokes Add project in either rail width; project artwork retains its historical thumbnail size. Appearance → Left toolbar offers Full (persistent names), Slim (icons only), or the default Dynamic (compact, expanding on hover or keyboard focus). Auto-hide releases the layout track and reveals Full or Slim when the pointer reaches the left edge or keyboard focus enters the toolbar. No reveal button occupies the hidden state. The native editor also accepts a left-edge tap. Dynamic requires Auto-hide off. Enabling Auto-hide remembers the prior layout, using Full for Dynamic; disabling it restores that prior layout, even if the auto-hidden form was changed. Reveals overlay the conversation without shifting it; focus, active interactions and owned popovers retain the rail until safe dismissal. These preferences are shared application data, not hover state or OS fullscreen. Start the Projects heading and rows below a divider under the top actions. If the group is taller than the space above the bottom utilities, let it scroll independently of the actions and utilities. A small activity dot remains visible on project artwork in either rail width while any agent work runs in the project or for one of its conversations: its Project Chat, sessions, side chats, reviews, automations, and subagents at any depth, including one that outlives the turn that started it. Queued messages and questions that wait for the user are not work. A recent session shows its own state first, then the running dot for its subagents and side chats. The backend owns this one definition (`src/domain/projects/projectActivity.ts`); surfaces read it and do not derive their own. Settings and Automations are dedicated full-window application views with the same Back navigation, not side panes or OS fullscreen.
-The right Workspace accessory shows To-dos, Project Sessions, My Sessions, or one
-selected applicable tab widget, never alongside one another. The My Sessions tab
+The right Workspace accessory shows To-dos, Project Sessions, My Sessions, or Widgets, never alongside one another. The My Sessions tab
 appears only while a registered project has one. When the last one goes, an open My
 Sessions list gives way to Project Sessions, which stays open if one returns.
 Project Sessions shows the focused project with fixed My Sessions and Delegated
@@ -130,12 +129,13 @@ The row opens the queue in the main pane in place of Project Chat, without a com
 timing and logs, and included sessions. Earlier checks and repairs open on demand. A divider
 separates the next batch, even when it is empty. History shows past batches separately. Settings
 opens the same batch-start controls as Project settings. In Code and Browser, the same Workspace strip also offers Chat,
-which shows the focused conversation without duplicating it in Main. Widgets opens the chosen full-pane widget, or the
-first applicable widget if none is chosen. Its chevron changes or clears the choice.
-The choice survives tab switches and relaunch; applicable widgets keep their view
-state across tab switches and release their views when leaving scope. As the pane
-narrows the strip collapses by measured fit, never overlapping: the widget tab shows
-its icon first, then the built-in tabs show icons with compact count badges, and only
+which shows the focused conversation without duplicating it in Main. Widgets is always available. It opens a directory of pinned tabs and recent widgets
+linked to this project, or the chosen full-pane widget. Back returns to the directory;
+the title switches widgets. The strip chevron changes or clears a pinned choice.
+Pinned choices survive relaunch; applicable tabs keep their views across tab switches
+and release them when leaving scope. Unpinned views run only while open. As the pane
+narrows the strip collapses by measured fit, never overlapping: Sessions shortens its
+label, My Sessions and Chat use icons, then Widgets, then all tabs use icons with compact count badges. Only
 then does the widget tab fold into its chevron menu. Labels stay in tooltips and
 accessible names. The accessory
 can close without hiding global actions. Persistent clickable

@@ -109,6 +109,11 @@ export const artifactHandlers = ArtifactRpc.of({
     ),
   "artifacts.export-artifacts": (request) =>
     Effect.flatMap(RendererConnection, () => artifacts.exportArtifacts(request)),
+  "artifacts.widgetPreview": (request) =>
+    Effect.map(artifacts.readExact(request), ({ snapshot }) =>
+      snapshot.kind === "widget" ? (snapshot.payload.preview ?? null) : null,
+    ),
+  "artifacts.projectWidgets": (request) => artifacts.projectWidgets(request),
   "artifacts.catalog": (request) => artifacts.listCatalog(request),
   "artifacts.effective": ({ sessionId }) => artifacts.listEffective(sessionId),
   "artifacts.detail": ({ lineageId }) => artifacts.detail(lineageId),

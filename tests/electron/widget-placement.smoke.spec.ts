@@ -295,7 +295,10 @@ for (const scope of ["global", "session", "project-sessions", "project-chats"] a
         await page.getByRole("button", { name: "Open Cake Chat", exact: true }).click();
         if (scope !== "global") {
           await expect(panel).toHaveCount(0);
-          await expect(page.getByRole("button", { name: "Widgets", exact: true })).toHaveCount(0);
+          await expect(page.getByRole("button", { name: "Widgets", exact: true })).toBeVisible();
+          await expect(page.getByRole("button", { name: "Widget tabs", exact: true })).toHaveCount(
+            0,
+          );
         } else await expect(panel).toBeVisible();
         await openOwner();
         await expect(panel).toBeVisible();

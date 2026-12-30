@@ -71,7 +71,7 @@ it.each(["Browser", "VS Code"])(
     act(() => fixture.root.workspaceNavigatorStore.showWidget(widget.id));
     const handle = await screen.findByRole("button", { name: "Move Fixture widget" });
 
-    fireEvent.pointerDown(handle, { button: 0, clientX: 400, clientY: 10 });
+    fireEvent.pointerDown(handle.querySelector("svg")!, { button: 0, clientX: 400, clientY: 10 });
     fireEvent.pointerMove(window, { buttons: 1, clientX: 790, clientY: 300 });
     const zones = [...document.querySelectorAll("[data-widget-drop-target]")];
     expect(zones.map((zone) => zone.textContent)).toEqual([

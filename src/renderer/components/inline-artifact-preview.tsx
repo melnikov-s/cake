@@ -67,6 +67,7 @@ export const InlineArtifactPreview = observer(function InlineArtifactPreview({
             stateSessionId={stateSessionId}
             inlineWidgets={inlineWidgets}
             presentation="inline"
+            onOpenInWidgets={() => store.toggle(key)}
           />
         ) : (
           <div className="min-h-55" aria-busy="true">

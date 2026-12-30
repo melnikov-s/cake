@@ -9782,6 +9782,109 @@ export default function Dashboard() {
 };
 
 /** Workspace pane widths for the tab strip's collapse stages. */
+const projectWidgetsScenario: VisualCaptureScenario = {
+  name: "project-widgets",
+  description: "Project Chat with the Widgets directory and an interactive palette",
+  states: ["list", "open"],
+  async seed(paths, theme) {
+    await assistantMarkdownCode.seed(paths, theme);
+    const sessionId = `project-chat:${sha256(paths.project)}`;
+    await seedPermanentChat(
+      paths.cakeHome,
+      dialogue([
+        "Can you make a few color studies for the new project icons?",
+        "I made three palettes. Each has five swatches you can select to compare the colors.",
+        "Which one would you use for the sidebar?",
+        "I’d start with **Orchard**. Its warm colors stand apart from the blue selection highlight, and the mint green stays distinct from both.",
+      ]),
+      { project: paths.project },
+    );
+    for (const [id, title, colors, data] of [
+      [
+        "orchard",
+        "Orchard",
+        "ef808b fcc076 75c8ae 74a6ee a293ee",
+        "iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAIAAADRv8uKAAAAQklEQVR4nGN439CNFf05UIYVlZ5YhxWVLHuHFS2ajB0xjFo8avGoxaMWj1o8avGoxaMWj1o8avGoxaMWj1o8eC0GAMRQnmiaF2tHAAAAAElFTkSuQmCC",
+      ],
+      [
+        "tide",
+        "Tide pool",
+        "265f72 469395 88ceb3 ffd77b e08651",
+        "iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAIAAADRv8uKAAAAQklEQVR4nGNQiy/CitwmT8WKOs5txor+X6/Gih60BWJFDKMWj1o8avGoxaMWj1o8avGoxaMWj1o8avGoxaMWD16LAbvU7wqdoshqAAAAAElFTkSuQmCC",
+      ],
+      [
+        "dusk",
+        "Dusk",
+        "434b81 7d78ce b398ef e9abd8 ffccbb",
+        "iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAIAAADRv8uKAAAAQ0lEQVR4nGNw9m7EimorzmFFm2e8x4perr6BFf0/sxsrYhi1eNTiUYtHLR61eNTiUYtHLR61eNTiUYtHLR61ePBaDAAOoV6ohDUr6wAAAABJRU5ErkJggg==",
+      ],
+    ] as const) {
+      const source = `<style>body{margin:16px;font:14px var(--font-sans);color:var(--foreground)}section{display:flex;overflow:hidden;border-radius:12px;margin:16px 0 24px}i{flex:1;height:116px}button{display:flex;align-items:center;gap:12px;width:100%;background:none;border:none;font:inherit;color:inherit;border-radius:8px;padding:8px}button:hover,button:focus{background:var(--muted)}span{width:32px;height:32px;border-radius:7px}output{font-size:18px;font-weight:600}</style>
+        <output>Palette</output><section>${colors
+          .split(" ")
+          .map((color) => `<i style="background:#${color}"></i>`)
+          .join("")}</section>
+        ${colors
+          .split(" ")
+          .map(
+            (color) =>
+              `<button><span style="background:#${color}"></span>#${color.toUpperCase()}</button>`,
+          )
+          .join("")}
+        <script>document.querySelectorAll('button').forEach(button=>button.onclick=()=>document.querySelector('output').textContent=button.textContent)</script>`;
+      await seedArtifact(
+        paths,
+        {
+          protocol: "cake.artifact/v1",
+          id,
+          sessionId,
+          revision: 1,
+          kind: "widget",
+          title,
+          description: "Palette",
+          payload: {
+            language: "html",
+            source,
+            brief: "Interactive palette",
+            browser: await retainArtifactBrowser(paths, "html", source),
+            preview: { mimeType: "image/png", data },
+          },
+          fallback: { markdown: title },
+        },
+        new Date().toISOString(),
+      );
+    }
+    const path = join(paths.cakeHome, "state", "application.json");
+    const application = JSON.parse(await readFile(path, "utf8"));
+    application.data.widgetAttachments = [
+      {
+        id: "palette",
+        lineageId: "orchard",
+        slot: "tab",
+        target: { kind: "session", sessionId },
+        order: 0,
+        hidden: false,
+      },
+    ];
+    await writeFile(path, JSON.stringify(application));
+  },
+  async prepare(page, state) {
+    await openSeededProjectChat(page);
+    const pane = page.getByRole("complementary", { name: "Workspace", exact: true });
+    await pane.getByRole("button", { name: "Widgets", exact: true }).click();
+    await expect(pane.getByRole("heading", { name: "Recent in this project" })).toBeVisible();
+    await expect(pane.locator('[data-slot="widget-thumbnail"]')).toHaveCount(3);
+    if (state === "open") {
+      await pane.getByRole("button", { name: "Orchard", exact: true }).click();
+      const frame = page.locator('[data-widget-attachment="palette"] iframe').contentFrame();
+      await frame.getByRole("button", { name: "#75C8AE" }).click();
+      await expect(frame.locator("output")).toHaveText("#75C8AE");
+    }
+    await page.mouse.move(520, 240);
+  },
+  region: (page) => page.locator("body"),
+};
+
 const widgetTabStripWidths = { wide: 512, medium: 368, narrow: 288, "very-narrow": 240 };
 
 export const widgetTabsScenario: VisualCaptureScenario = {
@@ -11101,6 +11204,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   sourceSelectionScenario,
   widgetAttachmentsScenario,
   widgetTabsScenario,
+  projectWidgetsScenario,
   widgetSpeechScenario,
   assistantMarkdownCode,
   userMessageMarkdown,

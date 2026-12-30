@@ -212,6 +212,7 @@ test("the centered modes, conversation title, and Workspace tabs stay independen
     await widgets.press("Enter");
     await expect(widgets).toBeFocused();
     await expect(widgets).toHaveAttribute("aria-pressed", "true");
+    await workspace.getByRole("button", { name: "Activity monitor", exact: true }).click();
     const frame = page.locator('[data-widget-attachment="activity-tab"] iframe').contentFrame();
     await frame.getByRole("button", { name: "Change local count" }).click();
     await expect(frame.getByText("Local count: 1", { exact: true })).toBeVisible();

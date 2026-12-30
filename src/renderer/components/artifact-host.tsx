@@ -12,6 +12,8 @@ import type { SourceLocation } from "../../contracts/editor/source-location";
 import { widgetBuilderLabel } from "../../contracts/widgets/widget-builder";
 import type { InlineWidgetStore } from "../stores/InlineWidgetStore";
 import { WidgetArtifact } from "./widget-artifact";
+import { Button } from "./ui/button";
+import { WidgetIcon } from "./ui/icons";
 import { WidgetInitialPreview } from "./widget-initial-preview";
 import { FileArtifact } from "./file-artifact";
 import { HtmlArtifact } from "./html-artifact";
@@ -33,6 +35,7 @@ interface ArtifactHostProps {
   wrapContent?(content: ReactNode): ReactNode;
   inlineWidgets?: InlineWidgetStore;
   stateSessionId?: string;
+  onOpenInWidgets?(): void;
   /** The chat that shows the artifact, where `stateSessionId` can be its creator. */
   openedFrom?: string | null;
   messageBoard?: MessageBoardStore;
@@ -48,6 +51,7 @@ export const ArtifactHost = observer(function ArtifactHost({
   inlineWidgets,
   stateSessionId,
   openedFrom = stateSessionId,
+  onOpenInWidgets,
   messageBoard,
   onOpenSourceLocation,
 }: ArtifactHostProps) {
@@ -278,6 +282,23 @@ export const ArtifactHost = observer(function ArtifactHost({
       ) : (
         renderArtifact()
       )}
+      {artifact.kind === "widget" &&
+        presentation === "inline" &&
+        stateSessionId &&
+        inlineWidgets?.props.openInWidgets && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="mt-1 gap-1.5"
+            onClick={() => {
+              inlineWidgets.props.openInWidgets?.(artifact, stateSessionId, record.updatedAt);
+              onOpenInWidgets?.();
+            }}
+          >
+            <WidgetIcon />
+            Open in Widgets
+          </Button>
+        )}
       {artifact.kind === "widget" && (
         <WidgetInitialPreview artifact={artifact} inline={presentation === "inline"} />
       )}

@@ -5,6 +5,7 @@ import { selectOnPress } from "../lib/select-on-press";
 import { cn } from "../lib/utils";
 import {
   chooseWorkspaceTabStage,
+  measuredWorkspaceTabStages as measuredStages,
   workspaceTabPresentation,
   type MeasuredWorkspaceTabStage,
   type WorkspaceTabStage,
@@ -27,8 +28,6 @@ export interface WorkspaceTab {
   badges?: ReactNode;
 }
 
-const measuredStages: readonly MeasuredWorkspaceTabStage[] = ["full", "widget-icons", "icons"];
-
 const tabClassName = (active: boolean, iconOnly: boolean) =>
   cn(
     "inline-flex h-7 phone:h-10 min-w-0 shrink-0 items-center gap-1.5 rounded-lg border text-xs whitespace-nowrap transition-colors outline-none select-none cursor-pointer focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset",
@@ -50,7 +49,8 @@ function TabRow({
   measure?: boolean;
 }) {
   const presentation = workspaceTabPresentation(stage);
-  const iconOnly = presentation.builtIns === "icon";
+  const compact = presentation.builtIns === "compact";
+  const collapsed = presentation.builtIns === "icon";
   return (
     <>
       <div
@@ -60,33 +60,40 @@ function TabRow({
         // every tab reachable by scrolling or focus without covering the widget menu.
         className={cn(
           "flex min-w-0 items-center overflow-x-auto py-0.5 [scrollbar-width:none]",
-          iconOnly ? "gap-1" : "gap-1.5",
+          compact ? "gap-0.5" : collapsed ? "gap-1" : "gap-1.5",
         )}
       >
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            aria-pressed={tab.active}
-            aria-label={iconOnly ? (tab.ariaLabel ?? tab.label) : tab.ariaLabel}
-            title={iconOnly ? (tab.title ?? tab.ariaLabel ?? tab.label) : tab.title}
-            tabIndex={measure ? -1 : undefined}
-            {...(!measure && selectOnPress(tab.onSelect))}
-            className={tabClassName(tab.active, iconOnly)}
-          >
-            {iconOnly ? (
-              <>
-                <IconSizeProvider size="navigation">{tab.icon}</IconSizeProvider>
-                {tab.badges}
-              </>
-            ) : (
-              <>
-                <span>{tab.label}</span>
-                {tab.counts && <> {tab.counts}</>}
-              </>
-            )}
-          </button>
-        ))}
+        {tabs.map((tab) => {
+          const iconOnly =
+            collapsed || (compact && (tab.id === "my-sessions" || tab.id === "chat"));
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              aria-pressed={tab.active}
+              aria-label={iconOnly ? (tab.ariaLabel ?? tab.label) : tab.ariaLabel}
+              title={iconOnly ? (tab.title ?? tab.ariaLabel ?? tab.label) : tab.title}
+              tabIndex={measure ? -1 : undefined}
+              {...(!measure && selectOnPress(tab.onSelect))}
+              className={cn(
+                tabClassName(tab.active, iconOnly),
+                compact && !iconOnly && "gap-0.5 px-1",
+              )}
+            >
+              {iconOnly ? (
+                <>
+                  <IconSizeProvider size="navigation">{tab.icon}</IconSizeProvider>
+                  {tab.badges}
+                </>
+              ) : (
+                <>
+                  <span>{compact && tab.id === "sessions" ? "Sessions" : tab.label}</span>
+                  {tab.counts && <> {tab.counts}</>}
+                </>
+              )}
+            </button>
+          );
+        })}
       </div>
       <WidgetTabPicker display={presentation.widget} measure={measure} />
     </>
@@ -123,6 +130,7 @@ export function WorkspaceTabStrip({
         rows.get(stage)?.getBoundingClientRect().width ?? 0;
       const required = {
         full: width("full"),
+        compact: width("compact"),
         "widget-icons": width("widget-icons"),
         icons: width("icons"),
       };

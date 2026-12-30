@@ -152,7 +152,7 @@ export const WorkspaceNavigator = observer(function WorkspaceNavigator({
           !chatActive && "select-none",
         )}
       >
-        <header className="flex h-11 phone:h-13 phone:px-2 shrink-0 items-center border-b border-hairline-subtle px-3.5 select-none @max-[260px]:px-1.5">
+        <header className="flex h-11 phone:h-13 phone:px-2 shrink-0 items-center border-b border-hairline-subtle px-3.5 select-none @max-[360px]:px-1.5">
           <WorkspaceTabStrip
             label={companion ? "Companion content" : "Workspace content"}
             tabs={tabs}

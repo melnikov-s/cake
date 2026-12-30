@@ -7,7 +7,7 @@ import {
   type WorkspaceTabStage,
 } from "../../../src/renderer/lib/workspace-tab-stage";
 
-const required = { full: 400, "widget-icons": 300, icons: 200 };
+const required = { full: 400, compact: 350, "widget-icons": 300, icons: 200 };
 
 /** Drag the pane edge one pixel at a time, as a resize does, and record each stage change. */
 function sweep(from: number, to: number, start: WorkspaceTabStage) {
@@ -23,10 +23,11 @@ function sweep(from: number, to: number, start: WorkspaceTabStage) {
 }
 
 describe("Workspace tab collapse stages", () => {
-  it("shrinks full → widget icons → all icons → overflow at the exact fit", () => {
+  it("shrinks full → compact → widget icons → all icons → overflow at the exact fit", () => {
     expect(chooseWorkspaceTabStage(500, required, "full")).toBe("full");
     expect(sweep(500, 100, "full")).toEqual([
-      [399, "widget-icons"],
+      [399, "compact"],
+      [349, "widget-icons"],
       [299, "icons"],
       [199, "overflow"],
     ]);
@@ -38,13 +39,14 @@ describe("Workspace tab collapse stages", () => {
     expect(sweep(100, 500, "overflow")).toEqual([
       [200 + margin, "icons"],
       [300 + margin, "widget-icons"],
+      [350 + margin, "compact"],
       [400 + margin, "full"],
     ]);
     // One-pixel jitter around a threshold never toggles the stage.
-    let stage: WorkspaceTabStage = "widget-icons";
+    let stage: WorkspaceTabStage = "compact";
     for (const width of [399, 400, 401, 399, 400, 405]) {
       stage = chooseWorkspaceTabStage(width, required, stage);
-      expect(stage).toBe("widget-icons");
+      expect(stage).toBe("compact");
     }
   });
 
@@ -56,7 +58,8 @@ describe("Workspace tab collapse stages", () => {
   it("collapses widget tabs before To-dos/Sessions and uses the menu only last", () => {
     expect(workspaceTabStages.map(workspaceTabPresentation)).toEqual([
       { widget: "full", builtIns: "full" },
-      { widget: "icon", builtIns: "full" },
+      { widget: "full", builtIns: "compact" },
+      { widget: "icon", builtIns: "compact" },
       { widget: "icon", builtIns: "icon" },
       { widget: "menu", builtIns: "icon" },
     ]);

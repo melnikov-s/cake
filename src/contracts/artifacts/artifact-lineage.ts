@@ -99,6 +99,18 @@ export const ArtifactLineageSummary = Schema.Struct({
 });
 export interface ArtifactLineageSummary extends Schema.Schema.Type<typeof ArtifactLineageSummary> {}
 
+/** Metadata only: opening the Widgets directory must not read or run every widget. */
+export const ProjectWidget = Schema.Struct({
+  lineageId: ArtifactLineageId,
+  revision: ArtifactRevisionNumber,
+  latestRevision: ArtifactRevisionNumber,
+  sessionId: BoundedId,
+  title: Schema.String,
+  description: ArtifactRevisionMetadata.fields.description,
+  publishedAt: Schema.String,
+});
+export interface ProjectWidget extends Schema.Schema.Type<typeof ProjectWidget> {}
+
 export const ArtifactLineagePage = Schema.Struct({
   items: Schema.Array(ArtifactLineageSummary),
   offset: Schema.Int,

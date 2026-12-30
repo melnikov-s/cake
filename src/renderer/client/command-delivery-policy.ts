@@ -39,6 +39,8 @@ const deliveries = {
   "artifacts.cakeCall": "action",
   "artifacts.callTool": "action",
   "artifacts.catalog": "read",
+  "artifacts.widgetPreview": "read",
+  "artifacts.projectWidgets": "read",
   "artifacts.compareText": "read",
   "artifacts.delete": "action",
   "artifacts.detail": "read",

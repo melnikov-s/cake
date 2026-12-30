@@ -1,4 +1,10 @@
 import { observer, useStore } from "r-state-tree/react";
+import { WidgetDirectory } from "./widget-directory";
+import { WidgetPaneTitle } from "./widget-pane-title";
+import { WidgetArtifact } from "./widget-artifact";
+import { Button } from "./ui/button";
+import { Callout } from "./ui/callout";
+import { LoadingState } from "./ui/loading-state";
 import { WidgetTabViewport } from "./widget-tab-viewport";
 import { RootStore } from "../stores/RootStore";
 import { ConversationNavigator } from "./conversation-navigator";
@@ -12,7 +18,41 @@ import { SearchInput } from "./ui/search-input";
 export const WorkspaceNavigatorContent = observer(function WorkspaceNavigatorContent() {
   const root = useStore(RootStore);
   const navigator = root.workspaceNavigatorStore;
-  if (navigator.showingWidget) return <WidgetTabViewport />;
+  if (navigator.showingWidget) {
+    if (!navigator.visible) return null;
+    if (navigator.selectedWidget) return <WidgetTabViewport />;
+    const directory = root.widgetDirectoryStore;
+    const selected = directory.selected;
+    if (!selected) return <WidgetDirectory />;
+    const widget = directory.snapshot(selected);
+    return (
+      <>
+        <header className="flex items-center border-b border-hairline-subtle px-2 py-1">
+          <WidgetPaneTitle title={selected.title} lineageId={selected.lineageId} />
+        </header>
+        <div className="mb-(--safe-bottom) min-h-0 min-w-0 flex-1">
+          {widget ? (
+            <WidgetArtifact
+              artifact={widget}
+              inlineWidgets={root.inlineWidgetStore}
+              stateSessionId={selected.sessionId}
+              linkedStateOnly={selected.sessionId !== directory.context?.session?.sessionId}
+              fill
+            />
+          ) : directory.openError ? (
+            <Callout variant="error">
+              {directory.openError}
+              <Button variant="ghost" size="sm" onClick={() => directory.reload()}>
+                Retry
+              </Button>
+            </Callout>
+          ) : (
+            <LoadingState label={`Loading ${selected.title}`} />
+          )}
+        </div>
+      </>
+    );
+  }
   if (navigator.mode !== "todos")
     return (
       <ConversationNavigator

@@ -2,7 +2,7 @@
 import { StrictMode } from "react";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { toSnapshot, type StoreSnapshot } from "r-state-tree";
+import { applySnapshot, toSnapshot, type StoreSnapshot } from "r-state-tree";
 import { StoreProvider } from "r-state-tree/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
@@ -65,19 +65,41 @@ function setup(snapshot?: StoreSnapshot) {
     token,
     url: `cake-widget://document/${token}`,
   }));
+  const projectWidgets = vi.fn<Client["artifacts"]["projectWidgets"]>(async () => []);
+  const attach = vi.fn<Client["application"]["attachWidget"]>(async (input) => {
+    publish([
+      ...fixture.root.widgetAttachmentStore.attachments,
+      { ...input, order: 0, hidden: false },
+    ]);
+  });
+  const detach = vi.fn<Client["application"]["detachWidget"]>(async ({ id }) => {
+    publish(fixture.root.widgetAttachmentStore.attachments.filter((widget) => widget.id !== id));
+  });
+  const saved = new Map<string, Awaited<ReturnType<Client["artifacts"]["stateRead"]>>>();
+  const replace = vi.fn<Client["artifacts"]["stateReplace"]>(
+    async ({ lineageId, expectedVersion, value }) => {
+      const next = { lineageId, version: expectedVersion + 1, value };
+      saved.set(lineageId, next);
+      return next;
+    },
+  );
   const fixture = createRendererStoreFixture({
     snapshot,
     projects: [projectRecord({ path: "/project" })],
     sessions: [sessionSummary({ sessionId: "mine", projectPath: "/project" })],
     client: {
+      application: { attachWidget: attach, detachWidget: detach },
       artifacts: {
+        projectWidgets,
+        stateReplace: replace,
         detail: async (id) => records.find((item) => item.revision.lineageId === id)!.detail,
         readExact: async (id) => records.find((item) => item.revision.lineageId === id)!.revision,
-        stateRead: async (input) => ({
-          lineageId: input.lineageId,
-          version: 1,
-          value: { saved: true },
-        }),
+        stateRead: async (input) =>
+          saved.get(input.lineageId) ?? {
+            lineageId: input.lineageId,
+            version: 1,
+            value: { saved: true },
+          },
       },
       inlineWidgets: { open },
       widgetUpdates: { events, poll },
@@ -98,8 +120,166 @@ function setup(snapshot?: StoreSnapshot) {
       widgetAttachments: attachments,
     });
   publish(entries);
-  return { fixture, entries, publish, events, poll, stops, open, records };
+  return {
+    fixture,
+    entries,
+    publish,
+    events,
+    poll,
+    stops,
+    open,
+    records,
+    projectWidgets,
+    attach,
+    detach,
+    replace,
+  };
 }
+
+it("discovers project links with no placements, opens only the selection and preserves edits across switching and pinning", async () => {
+  const f = setup();
+  using fixture = f.fixture;
+  const user = userEvent.setup();
+  const sessionId = `project-chat:${"a".repeat(64)}`;
+  applySnapshot(fixture.models.cakeChatCatalog, {
+    loaded: true,
+    sessions: [
+      {
+        sessionId,
+        projectPath: "/project",
+        title: "project",
+        createdAt: "2026-01-01T00:00:00Z",
+        modifiedAt: "2026-01-01T00:00:00Z",
+        messageCount: 2,
+        resolved: false,
+        unread: false,
+      },
+    ],
+  });
+  f.projectWidgets.mockImplementation(async (input) =>
+    input.sessionId === sessionId
+      ? f.records.map(({ revision }) => ({
+          sessionId: revision.lineageId === "second" ? "mine" : sessionId,
+          lineageId: revision.lineageId,
+          revision: revision.metadata.revision,
+          latestRevision: revision.metadata.revision,
+          publishedAt: revision.metadata.publishedAt,
+          title: revision.snapshot.title!,
+        }))
+      : [],
+  );
+  f.publish([]);
+  fixture.root.navigationStore.selectCakeChat(sessionId);
+  const view = renderNavigator(fixture);
+  await user.click(screen.getByRole("button", { name: "Widgets" }));
+  await screen.findByRole("heading", { name: "Recent in this project" });
+  expect(f.projectWidgets).toHaveBeenCalledWith(
+    { projectPath: "/project", sessionId },
+    expect.anything(),
+  );
+  expect(f.open).not.toHaveBeenCalled();
+  expect(f.attach).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Activity monitor" }));
+  await waitFor(() => expect(view.container.querySelector("iframe")).toBeTruthy());
+  const frame = view.container.querySelector("iframe")!;
+  expect(f.open).toHaveBeenCalledTimes(1);
+  act(() =>
+    request(frame, "artifact-state-replace", {
+      id: "edit",
+      expectedVersion: 1,
+      value: { edited: true },
+    }),
+  );
+  await waitFor(() =>
+    expect(f.replace).toHaveBeenCalledWith(
+      { sessionId, lineageId: "first", expectedVersion: 1, value: { edited: true } },
+      expect.anything(),
+    ),
+  );
+  await user.click(screen.getByRole("button", { name: "Choose widget: Activity monitor" }));
+  await user.click(
+    screen.getByRole("menuitemradio", { name: f.records[1]!.revision.snapshot.title! }),
+  );
+  await waitFor(() =>
+    expect(view.container.querySelector("iframe")?.title).toBe(
+      f.records[1]!.revision.snapshot.title,
+    ),
+  );
+  expect(frame.isConnected).toBe(false);
+  const sibling = view.container.querySelector("iframe")!;
+  act(() =>
+    request(sibling, "widget-subscribe", {
+      id: "other",
+      subscriptionId: "other",
+      kind: "poll",
+      options: { key: "sessions", command: "sessions.list", input: {}, intervalMs: 1000 },
+    }),
+  );
+  expect(f.poll.mock.calls).toHaveLength(1);
+  expect(f.poll.mock.calls[0]![0].sessionId).toBeUndefined();
+  act(() =>
+    request(sibling, "artifact-state-replace", {
+      id: "edit",
+      expectedVersion: 1,
+      value: { updated: true },
+    }),
+  );
+  await waitFor(() =>
+    expect(f.replace).toHaveBeenCalledWith(
+      { sessionId: "mine", lineageId: "second", expectedVersion: 1, value: { updated: true } },
+      expect.anything(),
+    ),
+  );
+  await user.click(screen.getByRole("button", { name: "Back to widgets" }));
+  expect(f.stops[0]).toHaveBeenCalledTimes(1);
+  expect(view.container.querySelectorAll("iframe")).toHaveLength(0);
+  await user.click(screen.getByRole("button", { name: "Pin Activity monitor" }));
+  expect(f.attach).toHaveBeenCalledWith(
+    expect.objectContaining({
+      lineageId: "first",
+      slot: "tab",
+      target: { kind: "session", sessionId },
+    }),
+    expect.anything(),
+  );
+  await screen.findByRole("heading", { name: "Pinned" });
+  await waitFor(() => expect(view.container.querySelectorAll("iframe")).toHaveLength(1));
+  const pinned = view.container.querySelector("iframe")!;
+  const post = vi.spyOn(pinned.contentWindow!, "postMessage");
+  act(() => request(pinned, "artifact-state-read", { id: "read" }));
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "state-result",
+        value: expect.objectContaining({
+          state: expect.objectContaining({ value: { edited: true } }),
+        }),
+      }),
+      "*",
+    ),
+  );
+  await user.click(screen.getByRole("button", { name: "Activity monitor" }));
+  f.detach.mockResolvedValueOnce(undefined);
+  await user.click(screen.getByRole("button", { name: "Unpin Activity monitor" }));
+  expect(f.detach).toHaveBeenCalledTimes(1);
+  expect(pinned.isConnected).toBe(true);
+  act(() => f.publish([]));
+  await screen.findByRole("button", { name: "Pin Activity monitor" });
+  expect(pinned.isConnected).toBe(false);
+  await user.click(screen.getByRole("button", { name: "Back to widgets" }));
+  expect(screen.queryByRole("heading", { name: "Pinned" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Activity monitor" }));
+  await user.click(screen.getByRole("button", { name: "Pin Activity monitor" }));
+  await screen.findByRole("button", { name: "Unpin Activity monitor" });
+  expect(fixture.root.workspaceNavigatorStore.selectedWidget?.lineageId).toBe("first");
+  await user.click(screen.getByRole("button", { name: "Unpin Activity monitor" }));
+  await user.click(screen.getByRole("button", { name: "Back to widgets" }));
+  act(() => fixture.root.navigationStore.selectCakeChat(CAKE_CHAT_SESSION_ID));
+  await screen.findByText("No widgets here yet.");
+  expect(screen.queryByText("Activity monitor")).toBeNull();
+  expect(view.container.querySelectorAll("iframe")).toHaveLength(0);
+  view.unmount();
+});
 
 it("filters global tab widgets, keeps hidden widgets reachable, and falls back after removal", async () => {
   const f = setup();
@@ -330,6 +510,8 @@ it("keeps the picked widget on its tab across built-in tab switches until Clear"
   const view = renderNavigator(fixture);
   await waitFor(() => expect(fixture.root.widgetAttachmentStore.artifacts.size).toBe(2));
   await user.click(screen.getByRole("button", { name: "Widgets" }));
+  expect(screen.getByRole("heading", { name: "Pinned" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Activity monitor" }));
   expect(fixture.root.workspaceNavigatorStore.selectedWidget?.id).toBe("first");
   expect(pressed("Widgets")).toBe("true");
 
@@ -431,7 +613,12 @@ it("restores the picked widget after reload and falls back when it no longer exi
 it("collapses widget tabs to icons before To-dos/Sessions, then folds them into the menu, keeping labels and selection", async () => {
   const f = setup();
   using fixture = f.fixture;
-  using geometry = stubWorkspaceTabGeometry({ full: 420, "widget-icons": 320, icons: 220 });
+  using geometry = stubWorkspaceTabGeometry({
+    full: 420,
+    compact: 410,
+    "widget-icons": 320,
+    icons: 220,
+  });
   const user = userEvent.setup();
   const view = renderNavigator(fixture);
   await waitFor(() => expect(fixture.root.widgetAttachmentStore.artifacts.size).toBe(2));
@@ -447,7 +634,12 @@ it("collapses widget tabs to icons before To-dos/Sessions, then folds them into 
   expect(widgetTab().textContent).toBe("Widgets");
   expect(todos().textContent).toMatch(/^To-dos/);
 
-  // Widgets go first: the label becomes an icon, keeping the selection in its description.
+  // The compact labels leave room for Widgets before it too becomes an icon.
+  geometry.resize(415);
+  expect(strip().getAttribute("data-stage")).toBe("compact");
+  expect(widgetTab().textContent).toBe("Widgets");
+  expect(sessions().textContent).toMatch(/^Sessions/);
+  expect(mine().querySelector("svg")).not.toBeNull();
   geometry.resize(400);
   expect(strip().getAttribute("data-stage")).toBe("widget-icons");
   expect(widgetTab().textContent).toBe("");
@@ -455,7 +647,7 @@ it("collapses widget tabs to icons before To-dos/Sessions, then folds them into 
   expect(widgetTab().querySelector("svg")).not.toBeNull();
   expect(widgetTab().getAttribute("aria-pressed")).toBe("true");
   expect(todos().textContent).toMatch(/^To-dos/);
-  expect(sessions().textContent).toMatch(/^(?:Project|All) Sessions/);
+  expect(sessions().textContent).toMatch(/^Sessions/);
 
   // Then the built-in tabs collapse to their icons, with accessible names retained.
   geometry.resize(300);
@@ -486,7 +678,7 @@ it("collapses widget tabs to icons before To-dos/Sessions, then folds them into 
 
   // Widening needs the hysteresis margin before titles return.
   geometry.resize(420);
-  expect(strip().getAttribute("data-stage")).toBe("widget-icons");
+  expect(strip().getAttribute("data-stage")).toBe("compact");
   geometry.resize(440);
   expect(strip().getAttribute("data-stage")).toBe("full");
   view.unmount();

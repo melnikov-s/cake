@@ -56,6 +56,11 @@ const LOADING_LIMIT_SECONDS = 15;
 export class InlineWidgetStore extends Store<{
   repair?: (artifact: CakeArtifactV1, diagnostic: string) => Promise<void>;
   composer?: () => WidgetComposerStore;
+  openInWidgets?: (
+    widget: Extract<CakeArtifactV1, { kind: "widget" }>,
+    sessionId: string,
+    publishedAt: string,
+  ) => void;
 }> {
   get canRepair() {
     return Boolean(this.props.repair);
@@ -121,6 +126,7 @@ export class InlineWidgetStore extends Store<{
       {
         sessionId?: string;
         attachmentId?: string;
+        linkedStateOnly: boolean;
         lineageId: ArtifactLineageId;
         current?: ArtifactState;
         error?: string;
@@ -133,15 +139,23 @@ export class InlineWidgetStore extends Store<{
     sessionId: string | undefined,
     lineageId: ArtifactLineageId,
     attachmentId?: string,
+    linkedStateOnly = false,
   ) {
     const current = this.artifactStates[id];
     if (
       current?.sessionId === sessionId &&
       current?.lineageId === lineageId &&
+      current?.linkedStateOnly === linkedStateOnly &&
       current?.attachmentId === attachmentId
     )
       return;
-    this.artifactStates[id] = observable({ sessionId, lineageId, attachmentId, loading: false });
+    this.artifactStates[id] = observable({
+      sessionId,
+      lineageId,
+      attachmentId,
+      linkedStateOnly,
+      loading: false,
+    });
     void this.readArtifactState(id).catch(() => undefined);
   }
   releaseArtifactState(id: string) {
@@ -152,16 +166,23 @@ export class InlineWidgetStore extends Store<{
       if (!lineageId || state.lineageId === lineageId)
         void this.readArtifactState(id).catch(() => undefined);
   }
-  private artifactScope(id: string) {
+  private artifactScope(id: string, state = false) {
     const binding = this.artifactStates[id];
     if (!binding) throw new Error("This widget has no artifact scope");
     const lineageId = binding.lineageId;
-    return binding.sessionId ? { lineageId, sessionId: binding.sessionId } : { lineageId };
+    // Reading saved state via another project conversation's link does not
+    // make that conversation the caller of a widget command or subscription.
+    return binding.sessionId && (state || !binding.linkedStateOnly)
+      ? { lineageId, sessionId: binding.sessionId }
+      : { lineageId };
   }
 
   private stateScope(id: string) {
     const attachmentId = this.artifactStates[id]?.attachmentId;
-    return { ...this.artifactScope(id), ...(attachmentId === undefined ? null : { attachmentId }) };
+    return {
+      ...this.artifactScope(id, true),
+      ...(attachmentId === undefined ? null : { attachmentId }),
+    };
   }
 
   async callArtifactTool(id: string, name: string, input: JsonValue) {

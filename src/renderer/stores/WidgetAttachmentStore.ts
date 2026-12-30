@@ -18,6 +18,7 @@ export class WidgetAttachmentStore extends Store {
   readonly artifacts = observable(
     new Map<ArtifactLineageId, Extract<CakeArtifactV1, { kind: "widget" }>>(),
   );
+  readonly publishedAt = observable(new Map<ArtifactLineageId, string>());
   readonly errors = observable(new Map<string, string>());
   private readonly loading = observable(new Map<string, Promise<void>>());
   readonly placementRequests = observable(
@@ -89,6 +90,7 @@ export class WidgetAttachmentStore extends Store {
       if (revision.snapshot.kind !== "widget")
         throw new Error("This attachment no longer references a widget");
       if (this.signal.aborted) return;
+      this.publishedAt.set(lineageId, revision.metadata.publishedAt);
       this.artifacts.set(lineageId, revision.snapshot);
       this.errors.delete(lineageId);
     } catch (error) {
@@ -154,6 +156,29 @@ export class WidgetAttachmentStore extends Store {
           error: error instanceof Error ? error.message : String(error),
         });
     }
+  }
+
+  /** Pinning never steals an edge placement or promotes a conversation to global scope. */
+  async pin(lineageId: ArtifactLineageId) {
+    const session = ArtifactNavigationContext.consume(this)?.()?.session;
+    if (!session) throw new Error("Open a conversation to pin this widget.");
+    const existing = this.attachments.filter((entry) => entry.lineageId === lineageId);
+    if (
+      existing.some((entry) => entry.slot === "tab") ||
+      (existing.length &&
+        !existing.some((entry) => widgetAppliesTo(entry.target, session.sessionId, session.kind)))
+    )
+      throw new Error("This widget is already placed in another conversation.");
+    const id = crypto.randomUUID();
+    await this.client.application.attachWidget(
+      {
+        id,
+        lineageId,
+        slot: "tab",
+        target: { kind: "session", sessionId: session.sessionId },
+      },
+      { signal: this.signal },
+    );
   }
 
   async move(attachment: WidgetAttachment, slot: WidgetSlot, order = attachment.order) {

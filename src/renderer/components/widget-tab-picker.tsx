@@ -9,7 +9,7 @@ import { cn } from "../lib/utils";
 import type { WorkspaceTabPresentation } from "../lib/workspace-tab-stage";
 
 /**
- * Widgets opens the bound widget, or the first applicable attachment until a choice is made.
+ * Widgets opens the directory until a choice is made.
  * The independent chevron rebinds or clears that choice, including in narrow strips.
  * `measure` renders the same geometry inertly, for the strip's hidden width rows.
  */
@@ -27,7 +27,26 @@ export const WidgetTabPicker = observer(function WidgetTabPicker({
   const selected = navigator.selectedWidget;
   const active = navigator.showingWidget;
   const [open, setOpen] = useState(false);
-  if (!widgets.length) return null;
+  if (!widgets.length)
+    return (
+      <Button
+        size="sm"
+        variant="ghost"
+        aria-pressed={active}
+        aria-label="Widgets"
+        title="Widgets"
+        className={cn(
+          "h-7 shrink-0 rounded-lg border text-xs",
+          display !== "full" && "px-1",
+          active
+            ? "border-accent/35 bg-accent/15 font-semibold text-accent hover:bg-accent/15 hover:text-accent"
+            : "border-transparent hover:bg-foreground/[0.055]",
+        )}
+        {...(!measure && selectOnPress(() => navigator.openWidgets()))}
+      >
+        {display === "full" ? <span>Widgets</span> : <WidgetIcon />}
+      </Button>
+    );
   const title = selected ? store.title(selected) : undefined;
   const Trigger = measure ? Button : PopoverTrigger;
   const trigger =
@@ -52,8 +71,7 @@ export const WidgetTabPicker = observer(function WidgetTabPicker({
             display === "full" ? "pl-2" : "pl-1.5",
             active && "font-semibold text-accent hover:text-accent",
           )}
-          {...(!measure &&
-            selectOnPress(() => navigator.showWidget(selected?.id ?? widgets[0]?.id)))}
+          {...(!measure && selectOnPress(() => navigator.openWidgets()))}
         >
           {display === "full" ? <span>Widgets</span> : <WidgetIcon />}
         </Button>
@@ -119,6 +137,18 @@ export const WidgetTabPicker = observer(function WidgetTabPicker({
             <span className="min-w-0 truncate">{store.title(attachment)}</span>
           </Button>
         ))}
+        <Button
+          role="menuitem"
+          variant="ghost"
+          size="sm"
+          className="w-full justify-start gap-2 px-2 text-xs"
+          onClick={() => {
+            navigator.showWidgetDirectory();
+            setOpen(false);
+          }}
+        >
+          <WidgetIcon /> All widgets
+        </Button>
         {selected && (
           <>
             <div role="separator" className="-mx-1 my-1 h-px bg-border/70" />

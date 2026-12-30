@@ -4,6 +4,8 @@ import { Store, snapshot } from "r-state-tree";
 import { MIN_WORKSPACE_PANEL_WIDTH } from "../lib/workspace-panel-geometry";
 import type { ProjectSessionPresentationMode } from "../../contracts/project-sessions/project-session-presentation";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
+import type { ProjectWidget } from "../../contracts/artifacts/artifact-lineage";
+import type { WidgetDirectoryStore } from "./WidgetDirectoryStore";
 import type { WidgetAttachmentStore } from "./WidgetAttachmentStore";
 import type { ConversationComposerStore } from "./ConversationComposerStore";
 import type { CakeChatCollectionStore } from "./CakeChatCollectionStore";
@@ -17,6 +19,7 @@ import type { WorkspaceNavigatorMode } from "../../contracts/application/workspa
 /** Owns the one right-hand navigation accessory across chat and real tool surfaces. */
 export class WorkspaceNavigatorStore extends Store<{
   widgets(): WidgetAttachmentStore;
+  directory(): WidgetDirectoryStore;
   projectPath(): string | undefined;
   hasMySessions(): boolean;
   activeSessionId(): string | undefined;
@@ -45,6 +48,17 @@ export class WorkspaceNavigatorStore extends Store<{
   @snapshot widgetId: string | null = null;
   /** Whether the widget tab, rather than `mode`, fills the pane. */
   private widgetActive = false;
+  private unpinning?: string;
+
+  async unpinWidget(id: string) {
+    if (this.showingWidget && this.selectedWidget?.id === id) this.unpinning = id;
+    try {
+      await this.props.widgets().detach(id);
+    } catch (error) {
+      if (this.unpinning === id) this.unpinning = undefined;
+      throw error;
+    }
+  }
 
   /** Undefined when nothing is picked or the picked widget is no longer a tab. */
   get selectedWidget() {
@@ -52,12 +66,29 @@ export class WorkspaceNavigatorStore extends Store<{
   }
 
   get showingWidget() {
-    return this.widgetActive && Boolean(this.selectedWidget);
+    return this.widgetActive && (this.widgetId === null || Boolean(this.selectedWidget));
   }
 
   showWidget(id = this.widgetId) {
     if (!this.props.widgets().availableTabWidgets.some((entry) => entry.id === id)) return;
+    this.props.directory().choose();
     this.widgetId = id;
+    this.activateWidgets();
+  }
+
+  showWidgetDirectory(widget?: ProjectWidget, inline = false) {
+    this.widgetId = null;
+    this.props.directory().choose(widget, inline);
+    this.activateWidgets();
+  }
+
+  openWidgets() {
+    if (this.selectedWidget) this.showWidget(this.selectedWidget.id);
+    else if (this.widgetId) this.showWidgetDirectory();
+    else this.activateWidgets();
+  }
+
+  private activateWidgets() {
     this.widgetActive = true;
     this.accessoryVisible = true;
     this.props.companionSession()?.showWorkspaceChatSidebar();
@@ -65,6 +96,7 @@ export class WorkspaceNavigatorStore extends Store<{
 
   /** Unbinds the widget tab and returns the pane to the built-in view. */
   clearWidget() {
+    this.props.directory().choose();
     this.widgetId = null;
     this.widgetActive = false;
   }
@@ -99,13 +131,38 @@ export class WorkspaceNavigatorStore extends Store<{
       if (this.mode === "my-sessions") this.mode = "sessions";
       if (this.companionTab === "my-sessions") this.companionTab = "sessions";
     });
+    // Pinning promotes the open view to its long-lived tab as soon as the placement arrives.
+    this.reaction(
+      () => {
+        if (!this.widgetActive || this.widgetId) return;
+        const id = this.props.directory().chosenLineageId;
+        return (
+          id && this.props.widgets().availableTabWidgets.find((tab) => tab.lineageId === id)?.id
+        );
+      },
+      (id) => {
+        if (id) {
+          this.props.directory().choose();
+          this.widgetId = id;
+        }
+      },
+    );
     // A detached widget leaves the built-in view showing, even if it later returns.
     // Hidden widgets retain their header/options so Show remains reachable.
     // The binding itself is kept: attachments load after startup hydration.
     this.reaction(
-      () => this.props.widgets().tabWidgets.some((entry) => entry.id === this.widgetId),
-      (present) => {
-        if (!present) this.widgetActive = false;
+      () => this.props.widgets().tabWidgets.find((entry) => entry.id === this.widgetId),
+      (present, previous) => {
+        if (!previous || present) return;
+        // Unpin keeps the linked widget in front. Wait for the authoritative removal,
+        // which can arrive on either side of the detach command's reply.
+        if (previous.id === this.unpinning) {
+          this.unpinning = undefined;
+          if (this.widgetId === previous.id) {
+            this.widgetId = null;
+            this.props.directory().choose(this.props.directory().find(previous.lineageId));
+          }
+        } else if (this.widgetId !== null) this.widgetActive = false;
       },
     );
   }

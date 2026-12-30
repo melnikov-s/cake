@@ -29,6 +29,7 @@ export const WidgetArtifact = observer(function WidgetArtifact({
   artifact,
   inlineWidgets,
   stateSessionId,
+  linkedStateOnly,
   attachmentId,
   viewSession,
   onInteraction,
@@ -38,6 +39,7 @@ export const WidgetArtifact = observer(function WidgetArtifact({
   artifact: Extract<CakeArtifactV1, { kind: "widget" }>;
   inlineWidgets?: InlineWidgetStore;
   stateSessionId?: string;
+  linkedStateOnly?: boolean;
   attachmentId?: string;
   viewSession?: ArtifactNavigationContext["session"];
   onInteraction?(): void;
@@ -87,12 +89,21 @@ export const WidgetArtifact = observer(function WidgetArtifact({
         stateSessionId,
         decodeArtifactLineageId(artifact.id),
         attachmentId,
+        linkedStateOnly,
       );
     return () => {
       inlineWidgets?.release(id);
       inlineWidgets?.releaseArtifactState(id);
     };
-  }, [artifact.id, attachmentId, browserDigest, id, inlineWidgets, stateSessionId]);
+  }, [
+    artifact.id,
+    attachmentId,
+    browserDigest,
+    id,
+    inlineWidgets,
+    linkedStateOnly,
+    stateSessionId,
+  ]);
   useEffect(() => {
     if (!state?.compiled) return;
     if (liveState?.error)

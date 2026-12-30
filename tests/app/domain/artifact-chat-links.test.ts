@@ -17,6 +17,10 @@ import { projectChatSessionId } from "../../../src/domain/cake-chats/cakeChatLoc
 import { ProjectAccess } from "../../../src/services/projects/ProjectAccess";
 import { makeProjectAccessLive } from "../../../src/services/projects/ProjectAccessLive";
 import { makeArtifactStorageLive } from "../../../src/services/storage/ArtifactStorageLive";
+import { ProjectSessionConfiguration } from "../../../src/services/project-sessions/ProjectSessionConfiguration";
+import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
+import { fakeSessionArchiveStorage } from "../../helpers/fakes/sessionArchiveStorage";
+import { widgetInstance } from "../helpers/widget-instance";
 import { fakeApplicationState } from "../../helpers/fakes/applicationState";
 import { fakeManagedWorktrees } from "../../helpers/fakes/managedWorktrees";
 import { fakeSessionFamilyStorage } from "../../helpers/fakes/sessionFamilyStorage";
@@ -51,23 +55,34 @@ async function fixture() {
     makeArtifactStorageLive(join(root, "artifacts")).pipe(
       Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)),
     );
+  const family = {
+    familyId: "family",
+    parentSessionId: "member",
+    projectPath,
+    workingDirectory: projectPath,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    children: [],
+  };
   const families = fakeSessionFamilyStorage({
+    state: () => Effect.succeed({ families: [family], turns: [], spawnedSessions: [] }),
     withMemberLock: (_sessionId, effect) => effect,
-    familyForMember: (sessionId) =>
-      Effect.succeed(
-        sessionId === "member"
-          ? {
-              familyId: "family",
-              parentSessionId: "member",
-              projectPath,
-              workingDirectory: projectPath,
-              createdAt: "2026-01-01T00:00:00.000Z",
-              children: [],
-            }
-          : undefined,
-      ),
+    familyForMember: (sessionId) => Effect.succeed(sessionId === "member" ? family : undefined),
   });
-  return { state, storage, layer: Layer.mergeAll(application, access, storage(), families) };
+  const layer = Layer.mergeAll(
+    application,
+    access,
+    storage(),
+    families,
+    fakeManagedWorktrees({ records: () => Effect.succeed([]) }),
+    fakeSessionArchiveStorage(),
+    fakeCakeSessionRuntimes({ sessionIdsAt: () => Effect.succeed([["standalone"]]) }),
+    Layer.succeed(ProjectSessionConfiguration, {
+      agentDirectory: root,
+      sessionDirectory: join(root, "sessions"),
+      resolvedSessionDirectory: join(root, "resolved"),
+    }),
+  );
+  return { state, storage, layer };
 }
 
 const seed = workflows.create({
@@ -86,6 +101,80 @@ const seed = workflows.create({
 });
 
 describe("Artifact Library durable chat links", () => {
+  it("discovers only authorized project widget links, with the focused revision and no source", async () => {
+    const f = await fixture();
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const access = yield* ProjectAccess;
+        const query = artifacts.projectWidgets({ projectPath, sessionId: projectChatId });
+        expect((yield* query.pipe(Effect.flip)).message).toMatch(/not available/);
+        yield* access.allow(projectPath);
+        yield* seed;
+        const create = (name: string, sessionId: string) => {
+          const { revision } = widgetInstance(name);
+          return workflows.create({
+            lineageId: revision.lineageId,
+            workingDirectory: projectPath,
+            sessionId,
+            snapshot: { ...revision.snapshot, sessionId },
+          });
+        };
+        yield* create("shared", "member");
+        yield* create("chat", projectChatId);
+        yield* create("standalone-widget", "standalone");
+        yield* create("other", projectChatSessionId("/registered-project/other"));
+        yield* create("global-chat", CAKE_CHAT_SESSION_ID);
+        const { revision } = widgetInstance("shared");
+        yield* workflows.publish({
+          lineageId: revision.lineageId,
+          workingDirectory: projectPath,
+          sessionId: "member",
+          expectedLatestRevision: 1,
+          snapshot: { ...revision.snapshot, sessionId: "member", revision: 2 },
+        });
+        yield* artifacts.link({
+          lineageId: revision.lineageId,
+          sessionId: projectChatId,
+          target: { type: "session", sessionId: projectChatId },
+          selection: pinned,
+        });
+        const results = yield* query;
+        expect(results.map((item) => item.lineageId).sort()).toEqual([
+          "chat",
+          "shared",
+          "standalone-widget",
+        ]);
+        expect(results.find((item) => item.lineageId === "shared")).toMatchObject({
+          sessionId: projectChatId,
+          revision: 1,
+          latestRevision: 2,
+        });
+        expect(results[0]).not.toHaveProperty("snapshot");
+        expect(
+          (yield* artifacts.projectWidgets({ projectPath, sessionId: "member" })).find(
+            (item) => item.lineageId === "shared",
+          ),
+        ).toMatchObject({ sessionId: "member", revision: 2 });
+        yield* artifacts.unlink({
+          lineageId: revision.lineageId,
+          sessionId: projectChatId,
+          target: { type: "session", sessionId: projectChatId },
+        });
+        expect((yield* query).find((item) => item.lineageId === "shared")).toMatchObject({
+          sessionId: "member",
+          revision: 2,
+        });
+        expect(
+          (yield* artifacts.projectWidgets({ sessionId: CAKE_CHAT_SESSION_ID })).map(
+            (item) => item.lineageId,
+          ),
+        ).toEqual(["global-chat"]);
+        yield* access.revoke(projectPath);
+        expect((yield* query.pipe(Effect.flip)).message).toMatch(/not available/);
+      }).pipe(Effect.provide(f.layer)),
+    );
+  });
+
   it.each([projectChatId, CAKE_CHAT_SESSION_ID])(
     "links, reloads, pins, follows and unlinks %s without a Project Session file",
     async (sessionId) => {

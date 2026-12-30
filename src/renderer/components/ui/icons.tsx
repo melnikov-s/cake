@@ -150,6 +150,12 @@ export const CaptureDisplayIcon = () => (
     <path d="M8 21h8M12 17v4m-4-11 3 3 5-5" />
   </Icon>
 );
+export const PinIcon = ({ pinned = false }: { pinned?: boolean }) => (
+  <Icon size={16}>
+    <path d="M14 3l7 7-3 1-4 5 .5 3.5-10-10L8 10l5-4z" fill={pinned ? "currentColor" : "none"} />
+    <path d="m9.5 14.5-6 6" />
+  </Icon>
+);
 export const GripIcon = () => (
   <Icon size={14}>
     <circle cx="8" cy="6" r="1" fill="currentColor" stroke="none" />

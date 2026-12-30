@@ -1,4 +1,5 @@
 import {
+  CAKE_CHAT_SESSION_ID,
   isCakeChatSessionId,
   isProjectChatSessionId,
 } from "../../contracts/cake-chats/cake-chat-identity";
@@ -7,6 +8,10 @@ import { ApplicationState } from "../../services/storage/ApplicationState";
 import { Effect } from "effect";
 import type { cakeRpcPayloadSchemas } from "../../contracts/application/cake-rpc-contract";
 import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
+import { ArtifactStorage } from "../../services/storage/ArtifactStorage";
+import { discover } from "../project-sessions/sessionReferences";
+import { focusSessionIds } from "../../contracts/session-families/session-family-document";
+import { selectProjectWidgets } from "./projectWidgets";
 import { ProjectAccess } from "../../services/projects/ProjectAccess";
 import { ArtifactError } from "../../contracts/artifacts/artifact-data";
 import type {
@@ -75,6 +80,42 @@ export const listCatalog = Effect.fn("Artifacts.listCatalog")(function* (input: 
   readonly limit?: number;
 }) {
   return yield* artifactWorkflows.searchGlobalLineages(input);
+});
+
+export const projectWidgets = Effect.fn("Artifacts.projectWidgets")(function* ({
+  projectPath,
+  sessionId,
+}: {
+  projectPath?: string;
+  sessionId?: string;
+}) {
+  const storage = yield* ArtifactStorage;
+  if (!projectPath) {
+    if (sessionId !== CAKE_CHAT_SESSION_ID) return [];
+    return selectProjectWidgets(yield* storage.catalog(), sessionId, [], sessionId);
+  }
+  const projects = (yield* ApplicationState).snapshot().projects;
+  if (
+    !projects.some((project) => project.path === projectPath) ||
+    !(yield* (yield* ProjectAccess).isAllowed(projectPath))
+  )
+    return yield* new ArtifactError({
+      operation: "projectWidgets",
+      message: "Project is not available",
+    });
+
+  // Identity-only discovery includes standalone sessions, retired worktrees and
+  // archived sessions. No sidebar catalogs, transcript reads or runtime acquisition.
+  const { roster, familyState } = yield* discover(projectPath).pipe(asError("projectWidgets"));
+  const privateIds = focusSessionIds(familyState);
+  const sessions = roster.map((entry) => entry.sessionId).filter((id) => !privateIds.has(id));
+  return selectProjectWidgets(
+    yield* storage.catalog(),
+    projectChatSessionId(projectPath),
+    familyState.families,
+    sessionId,
+    sessions,
+  );
 });
 
 export const listEffective = Effect.fn("Artifacts.listEffective")(function* (sessionId: string) {

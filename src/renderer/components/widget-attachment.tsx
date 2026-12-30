@@ -10,7 +10,9 @@ import { useWidgetPlacement } from "./widget-placement";
 import { Callout } from "./ui/callout";
 import { LoadingState } from "./ui/loading-state";
 import { Popover, PopoverContent, PopoverIconTrigger } from "./ui/popover";
-import { SettingsIcon } from "./ui/icons";
+import { GripIcon, SettingsIcon } from "./ui/icons";
+import { WidgetPaneTitle } from "./widget-pane-title";
+import { cn } from "../lib/utils";
 
 export const WidgetAttachment = observer(function WidgetAttachment({
   attachment,
@@ -54,7 +56,7 @@ export const WidgetAttachment = observer(function WidgetAttachment({
         onPointerDown={(event) => {
           const target = event.target;
           if (
-            target instanceof HTMLElement &&
+            target instanceof Element &&
             !pending &&
             event.currentTarget.contains(target) &&
             !target.closest("[data-widget-options]")
@@ -62,9 +64,15 @@ export const WidgetAttachment = observer(function WidgetAttachment({
             placement?.pointer(event, attachment);
         }}
       >
-        <button
-          type="button"
-          className="min-w-0 flex-1 cursor-grab touch-none truncate text-left text-xs font-medium text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring [app-region:no-drag]"
+        {attachment.slot === "tab" && (
+          <WidgetPaneTitle attachment={attachment} title={title} lineageId={attachment.lineageId} />
+        )}
+        <Button
+          variant="ghost"
+          className={cn(
+            "h-auto min-w-0 cursor-grab touch-none justify-start truncate p-0 text-left [app-region:no-drag]",
+            attachment.slot === "tab" ? "size-6 shrink-0 justify-center" : "flex-1",
+          )}
           title={`${title} — drag to move, or press Enter for keyboard placement`}
           aria-label={`Move ${title}`}
           aria-description="Drag to a chat edge or Workspace. Press Enter for keyboard placement."
@@ -75,8 +83,8 @@ export const WidgetAttachment = observer(function WidgetAttachment({
             placement?.keyboard(attachment);
           }}
         >
-          <span>{title}</span>
-        </button>
+          {attachment.slot === "tab" ? <GripIcon /> : <span className="truncate">{title}</span>}
+        </Button>
         <div data-widget-options className="flex shrink-0 cursor-default">
           <Popover>
             <PopoverIconTrigger tooltip={`Widget options for ${title}`} disabled={pending}>

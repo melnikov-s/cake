@@ -106,6 +106,7 @@ import { formatHotkey } from "../lib/hotkeys";
 import { UiHintModeStore } from "./UiHintModeStore";
 import { TriggerPlansStore } from "./TriggerPlansStore";
 import { PlanUsageStore } from "./PlanUsageStore";
+import { WidgetDirectoryStore } from "./WidgetDirectoryStore";
 import { ArtifactLibraryStore } from "./ArtifactLibraryStore";
 import { ArtifactMenuStore } from "./ArtifactMenuStore";
 import { ArtifactReferencePreviewStore } from "./ArtifactReferencePreviewStore";
@@ -121,6 +122,8 @@ import { PresetDefaultsContext } from "./context/PresetDefaultsContext";
 import { ArtifactNavigationContext } from "./context/ArtifactNavigationContext";
 import {
   formatArtifactRef,
+  decodeArtifactLineageId,
+  decodeArtifactRevisionNumber,
   type ArtifactLineageId,
 } from "../../contracts/artifacts/artifact-lineage";
 import type { ArtifactWindowTarget } from "../../contracts/artifacts/artifact-window";
@@ -569,6 +572,23 @@ export class RootStore extends Store<{
     if (this.props.artifactPage) return createStore(InlineWidgetStore, {});
     return createStore(InlineWidgetStore, {
       composer: () => this.widgetComposerStore,
+      openInWidgets: (widget, sessionId, publishedAt) => {
+        const lineageId = decodeArtifactLineageId(widget.id);
+        const revision = decodeArtifactRevisionNumber(widget.revision);
+        this.workspaceNavigatorStore.showWidgetDirectory(
+          {
+            lineageId,
+            revision,
+            sessionId,
+            title: widget.title ?? widget.id,
+            latestRevision: decodeArtifactRevisionNumber(
+              this.props.projection.artifacts.find(lineageId)?.latestRevision ?? revision,
+            ),
+            publishedAt,
+          },
+          true,
+        );
+      },
       repair: async (artifact, diagnostic) => {
         const session = this.cakeChatCollectionStore.registry.load(CAKE_CHAT_SESSION_ID);
         const text = [
@@ -595,6 +615,16 @@ export class RootStore extends Store<{
       destinations: () => this.screenCaptureStore.destinations,
       persist: () => this.props.flushWindowState(),
       workingDirectory: (id) => this.sessionCatalogStore.find(id)?.workingDirectory,
+    });
+  }
+
+  @child
+  get widgetDirectoryStore(): WidgetDirectoryStore {
+    return createStore(WidgetDirectoryStore, {
+      model: this.props.projection.artifacts,
+      attachments: this.widgetAttachmentStore,
+      visible: () =>
+        this.workspaceNavigatorStore.visible && this.workspaceNavigatorStore.showingWidget,
     });
   }
 
@@ -1158,6 +1188,7 @@ export class RootStore extends Store<{
   get workspaceNavigatorStore(): WorkspaceNavigatorStore {
     return createStore(WorkspaceNavigatorStore, {
       widgets: () => this.widgetAttachmentStore,
+      directory: () => this.widgetDirectoryStore,
       projectPath: () => this.workspaceProjectPath,
       hasMySessions: () => this.conversationNavigatorStore.mySessionsTotal > 0,
       activeSessionId: () => this.appShellStore.activeConversation?.sessionId,

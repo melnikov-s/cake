@@ -1,9 +1,10 @@
 /**
- * How the Workspace tab strip narrows: widget tabs give up their titles first,
+ * How the Workspace tab strip narrows: compact labels, then a widget icon,
  * then built-in tabs collapse to icons, and only then does the widget tab fold
  * into its chevron menu.
  */
-export const workspaceTabStages = ["full", "widget-icons", "icons", "overflow"] as const;
+export const measuredWorkspaceTabStages = ["full", "compact", "widget-icons", "icons"] as const;
+export const workspaceTabStages = [...measuredWorkspaceTabStages, "overflow"] as const;
 export type WorkspaceTabStage = (typeof workspaceTabStages)[number];
 /** Stages with a measured natural width; overflow is whatever remains. */
 export type MeasuredWorkspaceTabStage = Exclude<WorkspaceTabStage, "overflow">;
@@ -18,7 +19,7 @@ export function chooseWorkspaceTabStage(
   current: WorkspaceTabStage,
 ): WorkspaceTabStage {
   const currentIndex = workspaceTabStages.indexOf(current);
-  for (const [index, stage] of (["full", "widget-icons", "icons"] as const).entries()) {
+  for (const [index, stage] of measuredWorkspaceTabStages.entries()) {
     const margin = index < currentIndex ? WORKSPACE_TAB_HYSTERESIS : 0;
     if (required[stage] + margin <= available) return stage;
   }
@@ -27,8 +28,10 @@ export function chooseWorkspaceTabStage(
 
 export function workspaceTabPresentation(stage: WorkspaceTabStage) {
   return {
-    widget: stage === "full" ? "full" : stage === "overflow" ? "menu" : "icon",
-    builtIns: stage === "icons" || stage === "overflow" ? "icon" : "full",
+    widget:
+      stage === "full" || stage === "compact" ? "full" : stage === "overflow" ? "menu" : "icon",
+    builtIns:
+      stage === "icons" || stage === "overflow" ? "icon" : stage === "full" ? "full" : "compact",
   } as const;
 }
 

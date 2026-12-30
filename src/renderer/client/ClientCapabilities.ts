@@ -948,6 +948,18 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
           (client) => client.artifacts["export-artifacts"]({ sessionId }),
           options,
         ).then((response) => response.markdown),
+      widgetPreview: (input, options) =>
+        execute(
+          "artifacts.widgetPreview",
+          (client) => client.artifacts.widgetPreview(input),
+          options,
+        ),
+      projectWidgets: (input, options) =>
+        execute(
+          "artifacts.projectWidgets",
+          (client) => client.artifacts.projectWidgets(input),
+          options,
+        ),
       catalog: (input, options) =>
         execute("artifacts.catalog", (client) => client.artifacts.catalog(input), options),
       effective: (sessionId, options) =>

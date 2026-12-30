@@ -108,6 +108,15 @@ it("identifies old widget revisions in collapsed and reopened headers and follow
   await waitFor(() => expect(headers()[0]!.querySelector("iframe")).not.toBeNull());
   expect(header(0).getByText("Old version")).toBeDefined();
   expect(readExact).toHaveBeenCalledWith("report", 1, expect.anything());
+  await user.click(header(0).getByRole("button", { name: "Open in Widgets" }));
+  expect(fixture.root.workspaceNavigatorStore.showingWidget).toBe(true);
+  expect(fixture.root.widgetDirectoryStore.selected).toMatchObject({
+    lineageId: "report",
+    revision: 1,
+    sessionId: "viewer",
+  });
+  expect(headers()[0]!.querySelector("iframe")).toBeNull();
+  expect(fixture.root.widgetAttachmentStore.attachments).toHaveLength(0);
   // Authority advances while r2 is collapsed. The exact ref becomes old; the stable ref follows r3.
   await act(async () => {
     latest = 3;

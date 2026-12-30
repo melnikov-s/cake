@@ -37,6 +37,7 @@ import type {
 import type { CommandGroup } from "./command-group";
 import type { ComposerInputElement } from "../lib/composer-input-element";
 import type { WidgetDownloads } from "./widget-downloads";
+import type { WidgetPreview } from "../../contracts/widgets/widget-preview";
 import type { WidgetBrowserOutput } from "../../contracts/widgets/widget-browser-output";
 import type {
   BoardDescriptionPage,
@@ -58,6 +59,7 @@ import type {
   ArtifactLineageDetail,
   ArtifactLineageId,
   ArtifactLineagePage,
+  ProjectWidget,
   ArtifactLineageSummary,
   ArtifactLink,
   ArtifactLinkTarget,
@@ -728,6 +730,14 @@ interface ArtifactCommands {
     options?: ClientCommandOptions,
   ): Promise<void>;
   export(sessionId: string, options?: ClientCommandOptions): Promise<string>;
+  widgetPreview(
+    input: { lineageId: ArtifactLineageId; revision: ArtifactRevisionNumber },
+    options?: ClientCommandOptions,
+  ): Promise<WidgetPreview | null>;
+  projectWidgets(
+    input: { projectPath?: string; sessionId?: string },
+    options?: ClientCommandOptions,
+  ): Promise<readonly ProjectWidget[]>;
   catalog(
     input: { search?: string; offset?: number; limit?: number; global?: boolean },
     options?: ClientCommandOptions,

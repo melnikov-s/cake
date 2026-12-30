@@ -1,3 +1,4 @@
+import { WidgetPreview } from "../../contracts/widgets/widget-preview";
 import { Schema } from "effect";
 import {
   WidgetEvent,
@@ -29,6 +30,7 @@ import {
   ArtifactLineageDetail,
   ArtifactLineageId,
   ArtifactLineagePage,
+  ProjectWidget,
   ArtifactLink,
   ArtifactLinkSelection,
   ArtifactLinkTarget,
@@ -210,6 +212,19 @@ export const ArtifactRpc = RpcGroup.make(
     payload: cakeRpcPayloadSchemas["export-artifacts"],
     success: cakeRpcSuccessSchemas["export-artifacts"],
     error: ArtifactError,
+  }),
+  Rpc.make("artifacts.widgetPreview", {
+    payload: Schema.Struct({ lineageId: ArtifactLineageId, revision: ArtifactRevisionNumber }),
+    success: Schema.NullOr(WidgetPreview),
+    error: ArtifactOperationError,
+  }),
+  Rpc.make("artifacts.projectWidgets", {
+    payload: Schema.Struct({
+      projectPath: Schema.optionalKey(Schema.NonEmptyString),
+      sessionId: Schema.optionalKey(SessionId),
+    }),
+    success: Schema.Array(ProjectWidget),
+    error: ArtifactOperationError,
   }),
   Rpc.make("artifacts.catalog", {
     payload: Schema.Struct({
