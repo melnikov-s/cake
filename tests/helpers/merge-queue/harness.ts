@@ -1,4 +1,5 @@
 import {
+  type Cause,
   Clock,
   type Context,
   Deferred,
@@ -11,6 +12,9 @@ import {
   SubscriptionRef,
 } from "effect";
 import { onTestFinished } from "vitest";
+import type { SessionFamilyStorageError } from "../../../src/contracts/storage/session-family-storage-errors";
+import type { ManagedWorktreeError } from "../../../src/contracts/worktrees/managed-worktrees-errors";
+import type { WorktreeLandingError } from "../../../src/contracts/worktrees/worktree-landing-data";
 import {
   defaultApplicationState,
   defaultProjectSettings,
@@ -80,8 +84,9 @@ export type QueueServices = Effect.Services<
     | typeof worktreeMerges.merge
   >
 >;
+type QueueError = ManagedWorktreeError | SessionFamilyStorageError | WorktreeLandingError;
 /** Something that happens at one moment of the queue's work. */
-export type Act = Effect.Effect<unknown, unknown, QueueServices>;
+export type Act = Effect.Effect<unknown, QueueError, QueueServices>;
 
 /** Where the queue of a test works: a repository of plain data, or a real one. */
 export interface MergeQueueSite {
@@ -94,7 +99,7 @@ export interface MergeQueueSite {
   readonly run: <A, E>(
     effect: Effect.Effect<A, E, ManagedWorktrees>,
     /** What the test wants to happen at a moment, with the services of the queue. */
-    acting: (act: Act) => Effect.Effect<void, unknown>,
+    acting: (act: Act) => Effect.Effect<void, QueueError>,
   ) => Promise<A>;
   readonly files: Layer.Layer<FileSystem.FileSystem | Path.Path>;
   readonly commit: (
@@ -137,11 +142,18 @@ export function makeMergeQueueHarness(
     /** What a session does with a prompt before its turn ends. */
     prompted?: (sessionId: string) => Act;
     /** Before a session is resolved. A text says why it cannot be. */
-    closing?: (sessionId: string) => Effect.Effect<string | void, unknown, QueueServices>;
+    closing?: (
+      sessionId: string,
+    ) => Effect.Effect<
+      string | void,
+      SessionFamilyStorageError | ManagedWorktreeError,
+      QueueServices
+    >;
   } = {};
   let executing: string[] = [];
   /** Worktrees in which something runs. */
   const busy = new Set<string>();
+  const busyObserved = Latch.makeUnsafe();
   /** Sessions that are not open any more. */
   const closed = new Map<string, "resolved" | "missing" | "handed off">();
   const owners = new Map<string, string>();
@@ -151,7 +163,9 @@ export function makeMergeQueueHarness(
   /** The session that Cake starts for a batch whose check failed, and what it does in each turn. */
   const agent: {
     /** Without it, the agent ends each turn without a decision. */
-    act?: (text: string) => Effect.Effect<TurnOutcome, unknown, QueueServices>;
+    act?: (
+      text: string,
+    ) => Effect.Effect<TurnOutcome, QueueError | Cause.NoSuchElementError | void, QueueServices>;
     asked: string[];
     worktree: string;
     /** Whom Cake asked each time. The first session is "agent", the next one "agent-2". */
@@ -202,7 +216,11 @@ export function makeMergeQueueHarness(
           }),
           fakeCakeSessionRuntimes({
             executingTurnIds: () => Effect.succeed(executing),
-            activeWorkingDirectories: () => Effect.sync(() => [...busy]),
+            activeWorkingDirectories: () =>
+              Effect.sync(() => {
+                if (busy.size) busyObserved.openUnsafe();
+                return [...busy];
+              }),
             liveSessions: () =>
               Effect.sync(() =>
                 [...owners].map(([workingDirectory, sessionId]) => ({
@@ -460,6 +478,10 @@ export function makeMergeQueueHarness(
           allowDirtyTarget: false,
           commitBeforeLanding: true,
         }),
+      phases: (workspacePath: string) =>
+        SubscriptionRef.changes(coordinator.state).pipe(
+          Stream.map(({ operations }) => operations.get(workspacePath)),
+        ),
       operation: (workspacePath: string) =>
         state.pipe(Effect.map(({ operations }) => operations.get(workspacePath))),
       /** What the user does in the Merge queue view. */
@@ -475,6 +497,7 @@ export function makeMergeQueueHarness(
       reviewed: (sessionId: string) =>
         request(sessionId).pipe(Effect.map((item) => ({ sessionId, commit: item?.commit ?? "" }))),
       /** Newest first. */
+      batchChanges: SubscriptionRef.changes(queueStorage.state),
       batches: SubscriptionRef.get(queueStorage.state).pipe(Effect.map(({ batches }) => batches)),
       /** What the view gets for one step while it is open. It ends with the step. */
       output: (run: MergeCheckRun, step = 0) =>
@@ -582,10 +605,8 @@ export function makeMergeQueueHarness(
         });
       }),
       /** Runs the queue until it looks like this. */
-      until: Effect.fn("until")(function* (
-        done: (
-          queue: MergeQueue | undefined,
-        ) => boolean | Effect.Effect<boolean, { readonly message: string }>,
+      until: Effect.fn("until")(function* <E = never>(
+        done: (queue: MergeQueue | undefined) => boolean | Effect.Effect<boolean, E>,
       ) {
         for (let attempt = 0; attempt < 400; attempt += 1) {
           const queue = yield* pass;
@@ -613,6 +634,7 @@ export function makeMergeQueueHarness(
     owners,
     waitingForInput,
     busy,
+    busyObserved: busyObserved.await,
     executing: (turnIds: string[]) => {
       executing = turnIds;
     },
@@ -687,6 +709,6 @@ export const runningBatch = Effect.fn("runningBatch")(function* (cake: Batches) 
 });
 /** Why Cake refused. */
 export const why = <A, E extends { readonly message: string }, R>(call: Effect.Effect<A, E, R>) =>
-  Effect.flip(call).pipe(Effect.map((error) => error.message));
+  Effect.flip(Effect.asVoid(call)).pipe(Effect.map((error) => error.message));
 /** Joined just now, so the timer does not start by itself. */
 export const fresh = { minutesAgo: 0 };

@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Stream } from "effect";
 import { expect, it } from "vitest";
 import type { StartMergeBatchInput } from "../../../../src/contracts/worktrees/merge-manager";
 import { projectChatSessionId } from "../../../../src/domain/cake-chats/cakeChatLocations";
@@ -251,7 +251,7 @@ it("waits for a session of the batch that is briefly busy, and ends when the age
         Effect.gen(function* () {
           // As while the agent prunes it.
           project.busy.add(work);
-          yield* Effect.sleep("2500 millis");
+          yield* project.busyObserved;
           project.busy.delete(work);
           yield* cake.as("agent").reject(alpha, "It has to be split.");
           return "complete" as const;
@@ -663,12 +663,14 @@ it.each([
               refusals.push(yield* why(call));
             late.open();
             // The queue goes on with its passes while the new session works.
-            while (!closedDuringBatch) {
-              yield* Effect.sleep("50 millis");
-              const [batch] = yield* cake.batches;
-              closedDuringBatch =
-                batch?.endedAt === undefined && batch?.earlierAgents?.[0]?.closed === true;
-            }
+            yield* cake.batchChanges.pipe(
+              Stream.filter(
+                ({ batches: [batch] }) =>
+                  batch?.endedAt === undefined && batch?.earlierAgents?.[0]?.closed === true,
+              ),
+              Stream.runHead,
+            );
+            closedDuringBatch = true;
             expect(project.closed.get("agent")).toBe("resolved");
             expect(project.closed.has("agent-2")).toBe(false);
           }

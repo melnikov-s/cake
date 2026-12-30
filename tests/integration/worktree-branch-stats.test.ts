@@ -12,7 +12,17 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NodeFileSystem } from "@effect/platform-node-shared";
-import { Effect, FileSystem, Layer, Queue, type Scope, Stream, SubscriptionRef } from "effect";
+import {
+  Effect,
+  FileSystem,
+  Latch,
+  Layer,
+  Queue,
+  Scheduler,
+  type Scope,
+  Stream,
+  SubscriptionRef,
+} from "effect";
 import { TestClock } from "effect/testing";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -352,8 +362,17 @@ const follow = Effect.fn("Test.follow")(function* () {
   };
   /** File reads that have not finished. Everything else here runs without waiting. */
   let open = 0;
-  const begin = Effect.sync(() => void (open += 1));
-  const end = Effect.sync(() => void (open -= 1));
+  const idle = Latch.makeUnsafe(true);
+  const begin = Effect.sync(() => {
+    if (++open === 1) idle.closeUnsafe();
+  });
+  const end = Effect.sync(() => {
+    // Finish the current read's continuations before declaring the catalog idle.
+    if (--open === 0)
+      setImmediate(() => {
+        if (open === 0) idle.openUnsafe();
+      });
+  });
   const files = Layer.effect(
     FileSystem.FileSystem,
     Effect.map(FileSystem.FileSystem, (fs) => ({
@@ -406,14 +425,11 @@ const follow = Effect.fn("Test.follow")(function* () {
     ),
     Effect.forkScoped,
   );
-  /** Until the catalog waits for time or for work. */
-  const quiet = Effect.promise(async () => {
-    for (let turns = 0, before = -1; turns < 20; turns += 1) {
-      if (open > 0 || before !== reads.length) turns = 0;
-      before = reads.length;
-      await new Promise((resolve) => setImmediate(resolve));
-    }
-  });
+  // The microtask scheduler runs the subscription before the next task. From there
+  // only real filesystem completions can start more work before the next clock tick.
+  const quiet = Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve))).pipe(
+    Effect.andThen(idle.await),
+  );
   return {
     next: Queue.take(updates),
     unread: Queue.size(updates),
@@ -426,7 +442,13 @@ const follow = Effect.fn("Test.follow")(function* () {
   };
 });
 const withClock = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
-  Effect.runPromise(effect.pipe(Effect.scoped, Effect.provide(TestClock.layer())));
+  Effect.runPromise(
+    effect.pipe(
+      Effect.scoped,
+      Effect.provide(TestClock.layer()),
+      Effect.provideService(Scheduler.Scheduler, new Scheduler.MixedScheduler("sync")),
+    ),
+  );
 
 it("reads a checkout again only while a session works there, and reports only new numbers", async () => {
   const { worktreePath: busy } = await service.create(project);

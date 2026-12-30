@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Latch, Layer, ManagedRuntime, Path } from "effect";
+import { Effect, FileSystem, Latch, Layer, ManagedRuntime, Path, Scheduler } from "effect";
 import { TestClock } from "effect/testing";
 import { basename } from "node:path";
 import { onTestFinished } from "vitest";
@@ -11,12 +11,9 @@ import { makeMemoryChecks, type CheckProgram } from "./memoryChecks";
 import { makeMemoryRepository, type Changes } from "./memoryRepository";
 import { memoryWorktrees, type WorktreeMoment } from "./memoryWorktrees";
 
-const LOOK_TURNS = 12;
-/** Lets every fiber that can go on do so. Nothing here waits for a process or the disk. */
-const settleFibers = Effect.promise(async () => {
-  for (let turn = 0; turn < LOOK_TURNS; turn += 1)
-    await new Promise<void>((resolve) => setImmediate(resolve));
-});
+// All starts and the surviving checks use microtask dispatch. One event-loop boundary
+// drains runnable work, including child fibers, without guessing how many turns it takes.
+const settleFibers = Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
 
 /** Lets a step of the work on the repository fail. */
 export const failure = (message: string) =>
@@ -63,6 +60,7 @@ export function setup(settings: Partial<ProjectSettings> = {}, subprojects: stri
   const clock = ManagedRuntime.make(
     Layer.effectDiscard(TestClock.setTime(Date.parse("2026-01-01T12:00:00.000Z"))).pipe(
       Layer.provideMerge(TestClock.layer()),
+      Layer.provide(Layer.succeed(Scheduler.Scheduler, new Scheduler.MixedScheduler("sync"))),
     ),
   );
   onTestFinished(() => clock.dispose());

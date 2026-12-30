@@ -102,7 +102,8 @@ if git grep -l BROKEN; then echo "this is BROKEN"; exit 1; fi
       files: Layer.merge(NodeFileSystem.layer, NodePath.layer),
       commit: (message, changes, checkout) => repository.commit(message, changes, checkout),
       head: (checkout) => repository.head(checkout),
-      wait: (millis) => Effect.sleep(millis),
+      // test-time: process — Bound real Git and child-process probes between queue passes; neither signals every state change.
+      wait: (millis) => (millis ? Effect.sleep(millis) : Effect.yieldNow),
     },
     settings,
   );

@@ -1,4 +1,4 @@
-import { Deferred, Effect, Fiber } from "effect";
+import { Deferred, Effect, Fiber, Latch } from "effect";
 import { execFile } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { promisify } from "node:util";
@@ -48,7 +48,6 @@ const programs: Record<string, CheckProgram> = {
   [commands.failsTests]: () => Effect.succeed({ exit: 1, output: " FAIL a.test.ts > adds\n" }),
   [commands.crashes]: () => Effect.succeed({ exit: 139 }),
   [commands.hangs]: () => Effect.never,
-  [commands.takesTime]: () => Effect.sleep("2 seconds").pipe(Effect.as({})),
   [commands.makesFile]: () => Effect.succeed({ makes: { "made.txt": "made\n" } }),
   [commands.needsFile]: ({ files }) => Effect.succeed({ exit: files.has("made.txt") ? 0 : 1 }),
   [commands.writesNote]: ({ note }) =>
@@ -58,6 +57,8 @@ const programs: Record<string, CheckProgram> = {
 
 interface Engine {
   readonly repository: TestRepository;
+  /** The in-memory command stays alive through the restart until the test releases it. */
+  readonly finishStep?: () => void;
   /** Each run is a new start of Cake on the same files. */
   readonly run: <A, E>(effect: Effect.Effect<A, E, ManagedWorktrees>) => Promise<A>;
   /** Git refuses to move main from now on. */
@@ -70,10 +71,16 @@ const base = { "shared.txt": "base\n", "old.txt": "old\n" };
 function plainData(): Engine {
   const repository = makeMemoryRepository("/work/repo", base);
   const moments: Partial<Record<WorktreeMoment, Effect.Effect<void, ManagedWorktreeError>>> = {};
-  const checks = makeMemoryChecks((command) => programs[command], Effect.runFork);
+  const finish = Latch.makeUnsafe();
+  const checks = makeMemoryChecks(
+    (command) =>
+      command === commands.takesTime ? () => Effect.as(finish.await, {}) : programs[command],
+    Effect.runFork,
+  );
   const fail = Effect.fail(new ManagedWorktreeError({ operation: "test", message: "Refused" }));
   return {
     repository,
+    finishStep: () => void finish.openUnsafe(),
     run: (effect) =>
       Effect.runPromise(
         effect.pipe(
@@ -499,7 +506,7 @@ describe.each([
   it.each(["goes on", "was stopped"])(
     "finds a check of an earlier start of Cake that %s",
     async (how) => {
-      const { run, work, batch } = setup();
+      const { run, work, batch, finishStep } = setup();
       const last = how === "goes on" ? commands.takesTime : commands.hangs;
       const command = checkOf(`${commands.passes} && ${last}`);
       const process = await run(
@@ -525,6 +532,7 @@ describe.each([
         Effect.gen(function* () {
           const worktrees = yield* ManagedWorktrees;
           if (how === "was stopped") yield* worktrees.stopCheck(process, () => Effect.void);
+          else finishStep?.();
           expect(yield* worktrees.resumeCheck(process, command, watched())).toEqual(
             how === "goes on" ? { passed: true, endedAt: expect.any(Number) } : undefined,
           );

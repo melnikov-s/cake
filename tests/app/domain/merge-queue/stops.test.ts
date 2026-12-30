@@ -60,7 +60,7 @@ const readQueue = Effect.fn("readQueue")(function* (cake: Cake, root: string) {
       { signal: new AbortController().signal, toolCallId: "read", runtime: {} },
     ),
   );
-  return Schema.decodeUnknownSync(ManagedMergeQueue)(json);
+  return yield* Schema.decodeUnknownEffect(ManagedMergeQueue)(json);
 });
 
 it("wakes Project Chat once when main fails its own check, and merges after its repair", async () => {

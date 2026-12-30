@@ -191,7 +191,6 @@ it("goes on after a restart with the check that still runs, and leaves nothing o
       yield* cake.until((queue) => queue?.activity === "checking");
       for (let round = 0; round < 5; round += 1) {
         yield* cake.pass;
-        yield* cake.wait(50);
       }
       expect(isAlive(check.process.pid)).toBe(true);
       expect(existsSync(check.worktreePath)).toBe(true);
@@ -224,17 +223,18 @@ it("merges what passed while Cake was closed, with the time at which it did", as
   const check = await closeDuringCheck(project);
   project.release();
   await ended(check);
-  await new Promise((resolve) => setTimeout(resolve, 2_000));
-  const restartedAt = Date.now();
+  expect(existsSync(join(check.process.directory, "end"))).toBe(true);
   await project.start((cake) =>
     Effect.gen(function* () {
+      // Supervisor timestamps have one-second precision. Restart in the next virtual minute.
+      const restartedAt = yield* Clock.currentTimeMillis;
       yield* cake.until(settled);
       const [run] = (yield* cake.batches)[0]?.checks ?? [];
       expect(run?.result).toBe("passed");
       expect(run?.endedAt).toBeLessThan(restartedAt);
       expect(run?.steps?.[1]?.startedAt).toBeLessThan(restartedAt);
       yield* cleanedUp(project);
-    }),
+    }).pipe(clockAhead(() => 1)),
   );
   expect(project.checks()).toEqual([check.commit]);
   expect(project.subjects()).toEqual(["Work of alpha", "Base"]);
@@ -331,7 +331,6 @@ it("starts no second check while something of the first may run, and does not st
         detail: expect.stringContaining(String(check.process.pid)),
       });
       yield* cake.user.stop;
-      yield* cake.wait(2_000);
       yield* cake.pass;
       expect(isAlive(-check.process.pid)).toBe(true);
       expect(existsSync(check.worktreePath)).toBe(true);

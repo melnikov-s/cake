@@ -1,4 +1,4 @@
-import { Clock, Deferred, Effect, Fiber } from "effect";
+import { Clock, Deferred, Effect, Fiber, SubscriptionRef } from "effect";
 import type { MergeCheckProcess } from "../../../src/services/worktrees/MergeCheckProcesses";
 import type { Files } from "./memoryRepository";
 
@@ -33,6 +33,7 @@ export interface CheckEnd {
 interface Check {
   readonly process: MergeCheckProcess;
   readonly fiber: Fiber.Fiber<void>;
+  readonly progress: SubscriptionRef.SubscriptionRef<number | "ended">;
   /** The commands after the first that started, by position, with the time. */
   readonly marks: Array<readonly [position: number, at: number]>;
   /** Undefined if it ended and nobody knows how. */
@@ -61,6 +62,7 @@ export function makeMemoryChecks(
       if (!check?.running) return Effect.void;
       return Fiber.interrupt(check.fiber).pipe(
         Effect.andThen(Deferred.succeed(check.ended, undefined)),
+        Effect.andThen(SubscriptionRef.set(check.progress, "ended")),
         Effect.andThen(
           Effect.sync(() => {
             check.running = false;
@@ -100,10 +102,14 @@ export function makeMemoryChecks(
       yield* request.save(process);
       const ended = Deferred.makeUnsafe<CheckEnd | undefined>();
       const marks: Check["marks"] = [];
+      const progress = yield* SubscriptionRef.make<number | "ended">(0);
       let slept = 0;
       const run = Effect.gen(function* () {
         for (const [position, command] of request.commands.entries()) {
-          if (position > 0) marks.push([position, yield* Clock.currentTimeMillis]);
+          if (position > 0) {
+            marks.push([position, yield* Clock.currentTimeMillis]);
+            yield* SubscriptionRef.set(progress, position);
+          }
           const program = programOf(command);
           if (!program) return yield* Effect.die(`The test has no program for: ${command}`);
           const log = request.logs[position] ?? request.logs[0];
@@ -139,15 +145,16 @@ export function makeMemoryChecks(
             Effect.andThen(
               exit._tag === "Success"
                 ? Deferred.succeed(ended, exit.value)
-                : Deferred.failCause(ended, exit.cause as never),
+                : Deferred.failCause(ended, exit.cause),
             ),
           ),
         ),
-        Effect.asVoid,
+        Effect.andThen(SubscriptionRef.set(progress, "ended")),
       );
       const check: Check = {
         process,
         marks,
+        progress,
         ended,
         note: request.note,
         running: true,

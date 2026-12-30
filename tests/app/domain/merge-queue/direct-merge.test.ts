@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Stream } from "effect";
 import { expect, it } from "vitest";
 import { projectChatSessionId } from "../../../../src/domain/cake-chats/cakeChatLocations";
 import { report, setEnabled } from "../../../../src/domain/worktrees/autoMergeReadiness";
@@ -6,7 +6,7 @@ import * as worktreeLandings from "../../../../src/domain/worktrees/worktreeLand
 import * as worktreeMerges from "../../../../src/domain/worktrees/worktreeMerges";
 import { expectUntouched } from "../../../helpers/merge-queue/crash";
 import { gate, isLanded, messages, settled } from "../../../helpers/merge-queue/harness";
-import { setup, type Cake } from "../../../helpers/merge-queue/memory";
+import { setup } from "../../../helpers/merge-queue/memory";
 
 /** Merges of one session beside the merge queue: an agent's tool, the user's button, Project Chat's choice. */
 
@@ -81,25 +81,24 @@ it.each([
   async ({ startedBy, managed }) => {
     const project = setup({ mergeCheckCommand: "" });
     let workspace = "";
-    const reaches = Effect.fn("reaches")(function* (
-      cake: Cake,
-      operation: Effect.Effect<{ readonly phase: string; readonly error?: string } | undefined>,
+    const reaches = (
+      phases: Stream.Stream<{ readonly phase: string; readonly error?: string } | undefined>,
       phase: string,
-    ) {
-      for (let attempt = 0; attempt < 400; attempt += 1) {
-        const current = yield* operation;
-        if (current?.phase === phase) return current;
-        yield* cake.wait(50);
-      }
-      throw new Error(`The merge did not become ${phase}: ${JSON.stringify(yield* operation)}`);
-    });
+    ) =>
+      phases.pipe(
+        Stream.filter(
+          (current): current is NonNullable<typeof current> => current?.phase === phase,
+        ),
+        Stream.runHead,
+        Effect.flatMap(Effect.fromOption),
+      );
     await project.start((cake) =>
       Effect.gen(function* () {
         workspace = yield* cake.join("alpha", { "shared.txt": "alpha\n" }, { queued: false });
         project.commit("Change main", { "shared.txt": "main\n" });
         if (startedBy === "the user") yield* cake.userMerge("alpha", workspace);
         else yield* cake.agentMerge("alpha", workspace);
-        yield* reaches(cake, cake.operation(workspace), "stalled");
+        yield* reaches(cake.phases(workspace), "stalled");
       }),
     );
     project.repository.continueRebase(workspace, { "shared.txt": "both\n" });
@@ -109,13 +108,13 @@ it.each([
         // Opening the session continues what the restart interrupted.
         yield* worktreeLandings.inspect({ workspacePath: workspace, sessionId: "alpha" });
         if (managed) {
-          const refused = yield* reaches(cake, cake.operation(workspace), "failed");
+          const refused = yield* reaches(cake.phases(workspace), "failed");
           expect(refused.error).toContain("decides what merges");
           expect(project.subjects()).toEqual(["Change main", "Base"]);
           expect(project.status()).toEqual([]);
           yield* cake.userMerge("alpha", workspace);
         }
-        yield* reaches(cake, cake.operation(workspace), "landed");
+        yield* reaches(cake.phases(workspace), "landed");
       }),
     );
     expect(project.subjects()).toEqual(["Work of alpha", "Change main", "Base"]);
@@ -153,9 +152,9 @@ it.each(pausedRebaseMerges)(
         else if (how === "the Merge button") {
           yield* cake.userMerge("alpha", workspace);
           // No pass meanwhile: it would judge the declaration from before the rebase.
-          yield* cake.operation(workspace).pipe(
-            Effect.tap(() => cake.wait(50)),
-            Effect.repeat({ times: 400, until: (item) => item?.phase === "landed" }),
+          yield* cake.phases(workspace).pipe(
+            Stream.filter((operation) => operation?.phase === "landed"),
+            Stream.runHead,
           );
           expect(yield* cake.operation(workspace)).toMatchObject({ phase: "landed" });
         } else {

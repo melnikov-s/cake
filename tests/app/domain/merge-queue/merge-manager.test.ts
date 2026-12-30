@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { expect, it } from "vitest";
 import { expectUntouched } from "../../../helpers/merge-queue/crash";
-import { settled } from "../../../helpers/merge-queue/harness";
+import { settled, why as refusal } from "../../../helpers/merge-queue/harness";
 import { fixBroken, setup } from "../../../helpers/merge-queue/memory";
 
 /** A project whose user chose a session that decides what merges. */
@@ -70,18 +70,13 @@ it("refuses everyone but the chosen session, and that session's own work", async
       yield* cake.join("beta", { "beta.txt": "beta\n" });
       const alpha = yield* cake.reviewed("alpha");
       const beta = yield* cake.reviewed("beta");
-      const refusal = <A, E extends { readonly message: string }, R>(
-        call: Effect.Effect<A, E, R>,
-      ) => Effect.flip(call).pipe(Effect.map((error) => error.message));
       const outsider = cake.as("beta");
       for (const call of [
-        outsider.inspect,
-        outsider.start(alpha),
-        outsider.correct(alpha, "Do it differently"),
+        refusal(outsider.inspect),
+        refusal(outsider.start(alpha)),
+        refusal(outsider.correct(alpha, "Do it differently")),
       ])
-        expect(
-          yield* refusal<unknown, { readonly message: string }, never>(call as never),
-        ).toContain("not the project's merge manager");
+        expect(yield* call).toContain("not the project's merge manager");
       const manager = cake.as("alpha");
       expect(yield* refusal(manager.start(beta, alpha))).toContain("its own work");
       expect(yield* refusal(manager.correct(alpha, "Merge me"))).toContain("its own work");

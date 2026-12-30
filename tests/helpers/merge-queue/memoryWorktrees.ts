@@ -6,7 +6,7 @@ import {
   FileSystem,
   Layer,
   Path,
-  Schedule,
+  SubscriptionRef,
   Stream,
 } from "effect";
 import type { CheckoutRetentionKind } from "../../../src/contracts/worktrees/managed-worktree-cleanup-data";
@@ -522,13 +522,12 @@ export const memoryWorktrees = (
             discard: true,
           });
         });
-        const end = yield* Effect.scoped(
-          Effect.gen(function* () {
-            yield* look.pipe(Effect.repeat(Schedule.spaced("500 millis")), Effect.forkScoped);
-            return yield* Deferred.await(check.ended);
-          }),
+        // A new observer replays every mark, including those made while Cake was closed.
+        yield* SubscriptionRef.changes(check.progress).pipe(
+          Stream.takeUntil((step) => step === "ended"),
+          Stream.runForEach(() => look),
         );
-        yield* look;
+        const end = yield* Deferred.await(check.ended);
         if (!end) return undefined;
         const { endedAt, exitCode, slept } = end;
         if (end.reason === "exit" && exitCode === 0) return { passed: true, endedAt };
@@ -663,7 +662,7 @@ export const memoryWorktrees = (
           }));
       };
       /** Same admission as every other landing in the repository. */
-      const admitted = <A>(record: WorktreeRecord, effect: Effect.Effect<A, unknown>) => {
+      const admitted = <A, E>(record: WorktreeRecord, effect: Effect.Effect<A, E>) => {
         const operationId = `merge-batch:${record.branch}`;
         return Effect.acquireUseRelease(
           landing.acquireLanding(record, operationId, undefined, false),
@@ -687,7 +686,10 @@ export const memoryWorktrees = (
             startedBy && startedBy.by !== "manager" && startedBy.mergeNow
               ? "The user chose to merge this now"
               : "The work passed its check";
-          const publish = Effect.gen(function* (): Effect.fn.Return<PublishResult, unknown> {
+          const publish = Effect.gen(function* (): Effect.fn.Return<
+            PublishResult,
+            Effect.Error<MergeAuthorization["stands"]>
+          > {
             if (repository.branchTip(branch) !== from) return { outcome: "changed" };
             yield* at("inspectingTarget");
             if (commit !== from) {
@@ -711,7 +713,10 @@ export const memoryWorktrees = (
                   fix: `Commit ${files.length > 1 ? "these files" : "this file"} or move ${files.length > 1 ? "them" : "it"} away.`,
                 };
             }
-            const transition = Effect.gen(function* (): Effect.fn.Return<PublishResult, unknown> {
+            const transition = Effect.gen(function* (): Effect.fn.Return<
+              PublishResult,
+              Effect.Error<MergeAuthorization["stands"]>
+            > {
               if (commit !== from) setPublishing(batchPath, publication);
               if (
                 !(yield* authorization.stands) ||
@@ -741,7 +746,7 @@ export const memoryWorktrees = (
               transition.pipe(Effect.uninterruptible),
             );
             // Git and the disk take time here, so whoever waited for the switch goes on first.
-            yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
+            yield* Effect.yieldNow;
             return result;
           });
           return yield* admitted(record, publish);
