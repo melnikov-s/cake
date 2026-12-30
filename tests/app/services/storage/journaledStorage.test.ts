@@ -658,6 +658,32 @@ describe("while the previous build may return", () => {
     }).pipe(Effect.provide(platform)),
   );
 
+  it.effect("keeps reports of done to-dos until that build cannot return", () =>
+    Effect.gen(function* () {
+      const test = yield* setup();
+      let mayChangeFormat = false;
+      const storage = yield* test.startFamilies(() => mayChangeFormat);
+      const id = "held-report";
+      const recipientSessionId = "chat";
+      yield* storage.deferReferenceNotice({
+        id,
+        recipientSessionId,
+        text: "Done.",
+        attentionTodoId: "to-do",
+      });
+      yield* storage.closeAttentionReports(recipientSessionId, [id]);
+      assert.equal((yield* storage.state()).deferredReferences?.length, 1);
+
+      mayChangeFormat = true;
+      yield* storage.closeAttentionReports(recipientSessionId, [id]);
+      const saved = yield* (yield* test.startFamilies()).state();
+      assert.deepEqual(saved.deferredReferences, []);
+      assert.deepEqual(saved.handledReports, [
+        { id, recipientSessionId, disposition: "to-do-closed" },
+      ]);
+    }).pipe(Effect.provide(platform)),
+  );
+
   it.effect("goes on with a journal which that build already used", () =>
     Effect.gen(function* () {
       const test = yield* setup();

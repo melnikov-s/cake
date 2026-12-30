@@ -164,7 +164,12 @@ function pendingIn(document: SessionFamilyDocument, busy: ReadonlySet<string>) {
 }
 
 const gather = Effect.fn("DelegatedStalls.gather")(function* () {
-  const document = yield* (yield* SessionFamilyStorage).state();
+  const stored = yield* (yield* SessionFamilyStorage).state();
+  const document = {
+    ...stored,
+    // One that is held for a to-do waits for the user's click, so it moves no session on.
+    deferredReferences: stored.deferredReferences?.filter((item) => !item.attentionTodoId) ?? [],
+  };
   const { live, conversations, sessionIds } = yield* workingSessions();
   const { handles } = yield* SubscriptionRef.get((yield* SubagentCoordinator).state);
   const waits = yield* (yield* RendererRequestCoordinator).pendingUserInputs();

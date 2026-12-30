@@ -238,7 +238,8 @@ the user's decision). Backend validation proves the evidence exists, not that th
 adequately summarize the report. Successful or unrelated answers never auto-acknowledge.
 Omission, failure, abort and restart leave the workflow obligation intact. Handling atomically
 removes pending payloads and retains small conversation-scoped ID/evidence receipts, so
-retries cannot duplicate handled results. Exact conversation history remains solely Pi-owned.
+retries cannot duplicate handled results. Reports held for a to-do's attention also leave when that
+to-do is done; their receipt names no evidence. Exact conversation history remains solely Pi-owned.
 
 A permanent chat gets its pending reports again with the next user message.
 This does not reconstruct reports already removed by older admission-based delivery.

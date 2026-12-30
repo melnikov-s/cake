@@ -17,7 +17,11 @@ import {
   pendingReportPresentation,
 } from "../../contracts/conversations/reference-notification";
 import { ProjectError } from "../../contracts/projects/project-error";
-import { isCakeChatTodoScope, projectTodoSessionIds } from "../../contracts/projects/project-todos";
+import {
+  isCakeChatTodoScope,
+  projectTodoSessionIds,
+  type ProjectTodo,
+} from "../../contracts/projects/project-todos";
 import { parseSubagentLink } from "../../contracts/subagents/subagent-reference";
 import { SessionFamilyStorage } from "../../services/storage/SessionFamilyStorage";
 import type { QueuedAttention } from "../../contracts/session-families/session-family-document";
@@ -160,6 +164,38 @@ export const reconcileQueued = Effect.fn("ProjectTodoAttention.reconcileQueued")
     );
     if (receipt === "canceled") yield* restoreQueued(record);
     else if (receipt !== "pending") yield* storage.settleQueuedAttention(record.turnId);
+  }
+});
+
+/**
+ * Completion clears a to-do's request, so nobody can open the reports held for it any more. They
+ * leave the inbox without being delivered. Reads what is saved instead of following completions,
+ * so that a restart in between and the reports of older versions are covered too.
+ *
+ * A report whose to-do is open, snoozed or dismissed, or cannot be found, stays.
+ */
+export const settleClosed = Effect.fn("ProjectTodoAttention.settleClosed")(function* () {
+  const storage = yield* SessionFamilyStorage;
+  const held = ((yield* storage.state()).deferredReferences ?? []).filter(
+    (report) => report.attentionTodoId !== undefined,
+  );
+  for (const [recipient, reports] of Map.groupBy(held, (report) => report.recipientSessionId)) {
+    const items = yield* Effect.gen(function* () {
+      const scope = yield* todos.scopeForChat(recipient);
+      const ids = reports.flatMap((report) => report.attentionTodoId ?? []);
+      return scope === undefined ? [] : yield* todos.lookup(scope, ids);
+    }).pipe(
+      // A removed project has no list to ask.
+      Effect.catchTag("ProjectError", () => Effect.succeed<readonly ProjectTodo[]>([])),
+    );
+    const closed = reports.filter((report) =>
+      items.some((item) => item.id === report.attentionTodoId && item.state === "done"),
+    );
+    if (!closed.length) continue;
+    yield* storage.closeAttentionReports(
+      recipient,
+      closed.map((report) => report.id),
+    );
   }
 });
 

@@ -70,15 +70,19 @@ export function samePendingResponse(a: PendingReport, b: PendingReport): boolean
   );
 }
 
+const AcknowledgedDisposition = Schema.Literals(["communicated", "dismissed"]);
+
 /** A receipt names visible Pi evidence; it does not claim semantic verification. */
 export const ReportHandlingReceipt = Schema.Struct({
   id,
   recipientSessionId: id,
-  assistantPartId: id,
+  /** Absent only for `to-do-closed`, which no agent attests. */
+  assistantPartId: Schema.optionalKey(id),
   responseKey: Schema.optionalKey(id),
   /** Retain source identity after ACK so a new correlation cannot replay the same result card. */
   resultMessageRef: Schema.optionalKey(ReadableMessageReference),
-  disposition: Schema.Literals(["communicated", "dismissed"]),
+  /** `to-do-closed`: it was held for the attention of a to-do that is done. */
+  disposition: Schema.Literals([...AcknowledgedDisposition.literals, "to-do-closed"]),
 });
 export interface ReportHandlingReceipt extends Schema.Schema.Type<typeof ReportHandlingReceipt> {}
 
@@ -91,7 +95,7 @@ export interface PendingReportRead extends Schema.Schema.Type<typeof PendingRepo
 
 export const PendingReportAcknowledge = Schema.Struct({
   ids: Schema.Array(id).check(Schema.isMinLength(1), Schema.isMaxLength(20), Schema.isUnique()),
-  disposition: ReportHandlingReceipt.fields.disposition,
+  disposition: AcknowledgedDisposition,
   /** Exact text already emitted to the user, not a promise of a future final answer. */
   communicatedText: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(8000)),
 });

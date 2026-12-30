@@ -196,6 +196,7 @@ export const runWorker = Effect.gen(function* () {
       repeat("Workboard delivery", deliverBoards().pipe(Effect.timeout("30 seconds"))),
       repeat("Batched update delivery", deliverUpdates().pipe(Effect.timeout("30 seconds"))),
       repeat("Queued attention restore", projectTodoAttention.runQueuedPass()),
+      repeat("Closed attention reports", projectTodoAttention.settleClosed()),
     ],
     { concurrency: "unbounded", discard: true },
   );

@@ -633,6 +633,7 @@ const makeLayer = (
       recordLastMessage: () => Effect.void,
       deferReferenceNotice: () => Effect.void,
       releaseAttentionReports: () => Effect.void,
+      closeAttentionReports: () => Effect.void,
       markReferenceAdmissions: () => Effect.void,
       restoreAttentionReports: () => Effect.void,
       recordQueuedAttention: () => Effect.void,

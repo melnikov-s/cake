@@ -308,6 +308,12 @@ export class SessionFamilyStorage extends Context.Service<
       ids: readonly string[],
       todoId?: string,
     ) => Effect.Effect<void, SessionFamilyStorageError>;
+    /** Settles reports held for the attention of a to-do that is done. Their receipts keep a
+     * delayed retry of the same report from arriving in the chat instead. */
+    readonly closeAttentionReports: (
+      recipientSessionId: string,
+      ids: readonly string[],
+    ) => Effect.Effect<void, SessionFamilyStorageError>;
     /** Upserts the restore point for an attention input that Pi may still withdraw. */
     readonly recordQueuedAttention: (
       item: QueuedAttention,
@@ -607,7 +613,8 @@ const withNoticeDeliveryLock = <A, E, R, E2>(
 
 export const makeSessionFamilyStorageLive = (
   documentPath: string,
-  mayStartJournal: () => boolean = () => true,
+  /** False while a build that reads neither journals nor newer receipts may have to take over. */
+  mayChangeFormat: () => boolean = () => true,
 ) =>
   Layer.effect(
     SessionFamilyStorage,
@@ -632,7 +639,7 @@ export const makeSessionFamilyStorageLive = (
         path,
         documentPath,
         version: DOCUMENT_VERSION,
-        journal: { version: JOURNAL_VERSION, mayStart: mayStartJournal },
+        journal: { version: JOURNAL_VERSION, mayStart: mayChangeFormat },
       });
       // Pending delivery and other workflows share this document. Decode it again only after a change.
       let decoded:
@@ -2375,6 +2382,35 @@ export const makeSessionFamilyStorageLive = (
             };
           }),
       );
+      const closeAttentionReports = Effect.fn("SessionFamilyStorage.closeAttentionReports")(
+        (recipientSessionId: string, ids: readonly string[]) =>
+          update((document) => {
+            const closed = (document.deferredReferences ?? []).filter(
+              (item) =>
+                item.recipientSessionId === recipientSessionId &&
+                item.attentionTodoId !== undefined &&
+                ids.includes(item.id),
+            );
+            if (!closed.length || !mayChangeFormat()) return document;
+            return {
+              ...document,
+              deferredReferences: document.deferredReferences?.filter(
+                (item) => !closed.includes(item),
+              ),
+              handledReports: [
+                ...(document.handledReports ?? []),
+                // Without the source: the chat never got this result, so another request that the
+                // same answer settles must still be delivered.
+                ...closed.map(({ id, responseKey }) => ({
+                  id,
+                  recipientSessionId,
+                  ...(responseKey ? { responseKey } : null),
+                  disposition: "to-do-closed" as const,
+                })),
+              ],
+            };
+          }),
+      );
       const recordQueuedAttention = Effect.fn("SessionFamilyStorage.recordQueuedAttention")(
         (item: QueuedAttention) =>
           update((document) => ({
@@ -2760,6 +2796,7 @@ export const makeSessionFamilyStorageLive = (
         deferPassiveNotice,
         markPassiveNoticeAdmission,
         releaseAttentionReports,
+        closeAttentionReports,
         markReferenceAdmissions,
         restoreAttentionReports,
         recordQueuedAttention,

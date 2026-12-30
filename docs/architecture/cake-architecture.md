@@ -628,6 +628,11 @@ is a refactoring signal, not precedent.
   that queued input restores the flag, reason and held reports unless the item's attention changed
   meanwhile (a durable `queuedAttention` record, settled by Pi's input receipt). Its X only clears the flag;
   held reports never ride on unrelated input or timed batches. Explicit reply delivery remains immediate.
+  Once the to-do is done, nobody can open them. A background pass settles them without a delivery
+  (`settleClosed`) and keeps a `to-do-closed` receipt, so that a retry of the same report does not
+  arrive in the chat. It reads saved state, so it also covers a restart and reports from older versions.
+  Reports of an open, snoozed, dismissed or missing to-do stay. A held report is no next step for its
+  session: the stall check looks at the to-do's attention instead.
   No click completes the item, merges work, resolves sessions, or approves those actions.
   One-step Dismiss clears only the flag, retaining the hidden reason, selection and work state.
   An agent cannot reactivate the retained dismissed request identity, even with changed copy;
