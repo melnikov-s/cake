@@ -273,7 +273,7 @@ describe("ArtifactHost rendering integration", () => {
     const frame = fixture.container.querySelector("iframe")!;
     expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-downloads");
     expect(fixture.container.textContent).not.toContain(source);
-    const surface = frame.parentElement!.parentElement!.parentElement!;
+    const surface = frame.closest<HTMLElement>("[style*=height]:not(iframe)")!;
     expect(surface.style.height).toBe("600px");
     screen.getByRole("separator", { name: "Resize Comparison" }).focus();
     await fixture.user.keyboard("{ArrowDown}{ArrowDown}");

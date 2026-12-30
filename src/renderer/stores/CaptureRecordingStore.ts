@@ -35,9 +35,20 @@ const MAXIMUM_BATCH_SAMPLES = 8 * 16_000;
 const CLOSE_TIMEOUT_MS = 2_000;
 const MAXIMUM_RECORDING_MS = 10 * 60_000;
 
+/** Says why this Mac can't turn speech into words, before anyone talks to it. */
+export function speechUnavailable(state: DictationStore["state"]) {
+  if (!state) return undefined;
+  if (!state.supported) return "Recording needs a Mac with Apple silicon and macOS 14 or later.";
+  if (!state.engineAvailable) return "This Cake has no speech engine.";
+  if (state.status === "missing")
+    return "Install speech recognition in Settings → Voice & Dictation first.";
+  if (state.status === "installing") return "Speech recognition is still being installed.";
+  return undefined;
+}
+
 /**
- * Records speech for one screenshot and tells when each word was spoken, on the same clock as the
- * strokes. Unlike dictation in a field, the microphone never waits for recognition: the audio is
+ * Records speech for one screenshot or widget and tells when each word was spoken, on the same clock
+ * as pointer events. Unlike dictation in a field, the microphone never waits for recognition: the audio is
  * kept, so a slow or failed engine can read it again and nothing that was said is lost.
  */
 export class CaptureRecordingStore extends Store<{
@@ -76,16 +87,8 @@ export class CaptureRecordingStore extends Store<{
     });
   }
 
-  /** Says why this Mac can't turn speech into words, before anyone talks to it. */
   get unavailable() {
-    const state = this.props.dictation().state;
-    if (!state) return undefined;
-    if (!state.supported) return "Recording needs a Mac with Apple silicon and macOS 14 or later.";
-    if (!state.engineAvailable) return "This Cake has no speech engine.";
-    if (state.status === "missing")
-      return "Install speech recognition in Settings → Voice & Dictation first.";
-    if (state.status === "installing") return "Speech recognition is still being installed.";
-    return undefined;
+    return speechUnavailable(this.props.dictation().state);
   }
   get active() {
     return this.phase === "starting" || this.phase === "recording" || this.paused;
@@ -255,13 +258,13 @@ export class CaptureRecordingStore extends Store<{
   }
 
   private interrupted = false;
-  /** Another Cake window needs the one engine. It would mix both, so wait for the user. */
-  yieldEngine() {
+  /** Something else needs the one engine. It would mix both, so wait for the user. */
+  yieldEngine(taker = "Another Cake window") {
     if (!this.active && !this.pumping) return;
     this.interrupted = true;
     this.recognition = undefined;
-    this.recognitionError = "Another Cake window started listening.";
-    if (this.active) void this.stop("Another Cake window started listening, so this one stopped.");
+    this.recognitionError = `${taker} started listening.`;
+    if (this.active) void this.stop(`${taker} started listening, so this one stopped.`);
   }
 
   retry() {

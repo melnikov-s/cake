@@ -416,6 +416,30 @@ editor; the saved drawing survives reopening. For interactive verification, edit
 the native canvas, confirm autosaved state, and reopen it; stored state alone does
 not prove that workflow.
 
+## Messages from Talk & Draw
+
+In the Artifacts tab, the Widgets tab, Fullscreen and its own window the drawing has a
+Talk & Draw button. The user speaks and marks the drawing, and the drawing sends both to
+the chat:
+
+```text
+Move this [1] over here [2].
+
+Marks, in scene coordinates:
+[1] on client (rectangle “Client”) · near api (rectangle “API”) · at x 25, y 85, 190 × 110 · while saying “Move this”
+[2] on nothing · near api (rectangle “API”) · at x 420, y 260, 30 × 30 · while saying “over here”
+marks-1-2.png shows [1] [2]
+```
+
+- `[1]` stands where the user began the mark while speaking. The numbers belong to this
+  message. Marks are never saved into the drawing.
+- `on` lists the element IDs that the mark encloses, crosses or touches. `near` lists
+  shapes that are only close, so don't assume that the user means them. A label counts as
+  its shape.
+- Open the picture when the shape of the mark matters, such as an arrow, a cross or a
+  handwritten word.
+- Read live state before editing: the drawing may have changed since.
+
 ## Installation and renderer changes (not ordinary creation)
 
 Add this portable Pi skill and add `@excalidraw/excalidraw@0.18.1` to Cake's widget
@@ -426,14 +450,16 @@ Do not install this library into Cake's application/project dependencies.
 
 `assets/editor.tsx` is skill-owned reusable code, separate from all document data.
 `widget.json` opts it into Cake's generic widget-template preparation. Other
-skills/libraries can use the same mechanism. In a separate desktop window, Cake's
-Talk & Draw uses the editor's live API for temporary annotations and regional exports.
-Numbers in these messages refer to marks in the attached images, not saved shapes.
-`element IDs` are the elements a mark encloses, crosses or touches; `nearby` ones are only close to it. Renderer changes need real rendering and interaction verification;
+skills/libraries can use the same mechanism. Renderer changes need real rendering and interaction verification;
 ordinary new diagrams only supply JSON state. Template changes apply after skill
 preparation to newly instantiated drawings, not already accepted widgets. Existing
 widgets retain their published browser output until an explicit source revision;
 do not replace their source or drawing state without authorization.
+
+Talk & Draw is code of this template too. It uses the widget SDK's toolbar actions,
+dictation and chat messages; Cake has no code for drawings. Keep these properties: marks
+stay in scene coordinates, a pen stroke survives an interruption, and a failed send keeps
+marks and words for a retry with the same message ID.
 
 Keep local fonts/resources, hydration, JSON normalization, native text layout,
 merging, single-flight/debounce, failed-save retry and reconnect behavior. Never

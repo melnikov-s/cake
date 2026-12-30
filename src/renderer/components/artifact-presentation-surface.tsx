@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import type { ArtifactRecord } from "../../contracts/artifacts/artifact-contract";
 import type { ArtifactWindowState } from "../../contracts/artifacts/artifact-window";
@@ -29,6 +29,7 @@ export const ArtifactPresentationSurface = observer(function ArtifactPresentatio
   openedFrom,
   windowState,
   fromWidgetsTab = false,
+  toolbarRef,
   children,
   onClose,
 }: {
@@ -38,6 +39,8 @@ export const ArtifactPresentationSurface = observer(function ArtifactPresentatio
   windowState?: ArtifactWindowState;
   /** The Widgets tab keeps its selection, so the chat opens without the tabs that would change it. */
   fromWidgetsTab?: boolean;
+  /** Receives the place for the widget's own buttons. */
+  toolbarRef?: Ref<HTMLDivElement>;
   children: ReactNode;
   onClose(): void;
 }) {
@@ -125,6 +128,7 @@ export const ArtifactPresentationSurface = observer(function ArtifactPresentatio
       onClose={onClose}
       toolbar={
         <>
+          {toolbarRef && <div ref={toolbarRef} className="flex min-w-0 items-center" />}
           <ArtifactAttachmentMenu
             artifact={artifact}
             sessionId={ownerId ?? openedFrom ?? artifact.sessionId}

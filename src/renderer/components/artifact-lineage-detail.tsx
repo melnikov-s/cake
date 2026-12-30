@@ -60,6 +60,7 @@ export const ArtifactLineageDetail = observer(function ArtifactLineageDetail({
   wrapArtifact?(artifactId: string, children: ReactNode): ReactNode;
 }) {
   const [fullscreen, setFullscreen] = useState(false);
+  const [toolbar, setToolbar] = useState<HTMLElement | null>(null);
   const [copied, setCopied] = useState<string>();
   const lineage = store.selectedLineage;
   if (!lineage)
@@ -115,6 +116,7 @@ export const ArtifactLineageDetail = observer(function ArtifactLineageDetail({
       viewingSurface="library"
       fullscreen={fullscreen}
       onClose={() => setFullscreen(false)}
+      toolbar={toolbar}
       stateSessionId={currentLink ? activeSessionId : undefined}
       messageBoard={store.messageBoardStore}
       inlineWidgets={inlineWidgets}
@@ -153,7 +155,8 @@ export const ArtifactLineageDetail = observer(function ArtifactLineageDetail({
               )}
             </p>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex min-w-0 items-center gap-1">
+            <div ref={setToolbar} className="flex min-w-0 items-center" />
             {record && (
               <Button
                 variant="outline"

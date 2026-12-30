@@ -34,7 +34,7 @@ Refused choices start nothing and say why: the integration is off, doesn't offer
 
 In its own window, in full screen and in a Workspace tab, Cake pads a widget's page by 16px. In a chat there is no padding. Keep it for text and forms.
 A drawing board, map or editor that fills its space sets `body { padding: 0 }` in its own CSS and gives its outermost element `height:100%`. In React, render `<style>{"body { padding: 0 }"}</style>`. Text and controls beside the board then need their own space.
-Cake keeps the frame clear of rounded corners and system bars. Boards from the Excalidraw skill already reach the edges, including older saved ones. An older Excalidraw board with its own headings, text or fields beside the drawing keeps the padding until its source sets the rule.
+Cake keeps the frame clear of rounded corners and system bars. Boards from the Excalidraw skill already do that.
 
 ## Saved JSON state
 
@@ -55,7 +55,7 @@ Do not rely on popup handles, document.write, named-window reuse or window featu
 
 Inline and attached widgets use the configured voice: HTML `globalThis.cakeSpeech`; React `useSpeech()` from `@cake/artifact-sdk`. Request speech in the brief.
 Provide speak(text,{from}?), pause, resume and stop. speak returns a Promise; snapshot includes status, error, chunk/chunks and start/end offsets for sentence highlighting. Keep text readable when speech fails.
-Only one speaker runs; unmount/close stops it. Missing output configuration gives a readable error. No microphone, voice choice or audio-file capability is granted; display/request widgets have no speech.
+Only one speaker runs; unmount/close stops it. Missing output configuration gives a readable error. For the microphone use [dictation](widget-sdk.md#dictation). No voice choice or audio-file capability is granted; display/request widgets have no speech.
 
 ## Cake's own widget templates
 

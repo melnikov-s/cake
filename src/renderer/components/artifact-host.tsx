@@ -27,10 +27,7 @@ import {
   decodeArtifactRevisionNumber,
 } from "../../contracts/artifacts/artifact-lineage";
 
-import type { ArtifactTalkStore } from "../stores/ArtifactTalkStore";
-
 interface ArtifactHostProps {
-  talk?: ArtifactTalkStore;
   record: ArtifactRecord;
   presentation?: "workspace" | "inline" | "fullscreen" | "side-panel" | "page";
   viewingSurface?: "library";
@@ -46,13 +43,14 @@ interface ArtifactHostProps {
   onOpenInWidgets?(): void;
   /** The chat that shows the artifact, where `stateSessionId` can be its creator. */
   openedFrom?: string | null;
+  /** Where a page or the library shows the widget's own buttons. Null until it is there. */
+  toolbar?: HTMLElement | null;
   messageBoard?: MessageBoardStore;
   onOpenSourceLocation?(location: SourceLocation): void;
 }
 
 export const ArtifactHost = observer(function ArtifactHost({
   record,
-  talk,
   presentation = "workspace",
   viewingSurface,
   fullscreen: controlledFullscreen,
@@ -63,6 +61,7 @@ export const ArtifactHost = observer(function ArtifactHost({
   linkedStateOnly,
   attachmentId,
   openedFrom = stateSessionId,
+  toolbar,
   onOpenInWidgets,
   messageBoard,
   onOpenSourceLocation,
@@ -70,6 +69,7 @@ export const ArtifactHost = observer(function ArtifactHost({
   const artifact = record.artifact;
   const [localFullscreen, setFullscreen] = useState(false);
   const fullscreen = controlledFullscreen ?? localFullscreen;
+  const [fullscreenToolbar, setFullscreenToolbar] = useState<HTMLElement | null>(null);
   const viewing = useArtifactViewing({
     lineageId: decodeArtifactLineageId(artifact.id),
     revision: decodeArtifactRevisionNumber(artifact.revision),
@@ -136,12 +136,14 @@ export const ArtifactHost = observer(function ArtifactHost({
         {artifact.kind === "widget" ? (
           <WidgetArtifact
             artifact={artifact}
-            talk={talk}
             stateSessionId={stateSessionId}
             linkedStateOnly={linkedStateOnly}
             attachmentId={attachmentId}
             inlineWidgets={inlineWidgets}
             onInteraction={viewing.onPointerDownCapture}
+            surface="window"
+            chatSessionId={openedFrom}
+            toolbar={toolbar}
             fill
           />
         ) : canvas ? (
@@ -159,6 +161,7 @@ export const ArtifactHost = observer(function ArtifactHost({
           record={record}
           sessionId={stateSessionId}
           openedFrom={openedFrom}
+          toolbarRef={setFullscreenToolbar}
           onClose={closeFullscreen}
         >
           <div ref={targetRef} className="h-full min-h-0 w-full" />
@@ -175,6 +178,9 @@ export const ArtifactHost = observer(function ArtifactHost({
           stateSessionId={stateSessionId}
           inlineWidgets={inlineWidgets}
           onInteraction={viewing.onPointerDownCapture}
+          surface={fullscreen ? "fullscreen" : "artifacts"}
+          chatSessionId={openedFrom}
+          toolbar={fullscreen ? fullscreenToolbar : undefined}
           fill
         />
       ) : (
@@ -224,6 +230,9 @@ export const ArtifactHost = observer(function ArtifactHost({
           stateSessionId={stateSessionId}
           inlineWidgets={inlineWidgets}
           onInteraction={viewing.onPointerDownCapture}
+          surface="fullscreen"
+          chatSessionId={openedFrom}
+          toolbar={fullscreenToolbar}
           fill
           presentation="workspace"
         />
@@ -235,6 +244,7 @@ export const ArtifactHost = observer(function ArtifactHost({
         record={record}
         sessionId={stateSessionId}
         openedFrom={openedFrom}
+        toolbarRef={setFullscreenToolbar}
         onClose={closeFullscreen}
       >
         <article
@@ -283,6 +293,9 @@ export const ArtifactHost = observer(function ArtifactHost({
               stateSessionId={stateSessionId}
               inlineWidgets={inlineWidgets}
               onInteraction={viewing.onPointerDownCapture}
+              surface={fullscreen ? "fullscreen" : presentation === "inline" ? "chat" : "artifacts"}
+              chatSessionId={openedFrom}
+              toolbar={fullscreen ? fullscreenToolbar : toolbar}
               fill
               presentation={fullscreen ? "workspace" : presentation}
             />

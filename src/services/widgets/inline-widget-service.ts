@@ -204,6 +204,7 @@ function runtimeBridge(token: string, capability: InlineWidgetCapability) {
   globalThis.cakeArtifact = globalThis.__cakeArtifactBridge = Object.freeze({
     cake: globalThis.cake,
     getContext: () => contextSnapshot,
+    getView: currentView,
     subscribeContext(listener) { contextListeners.add(listener); return () => contextListeners.delete(listener); },
     callTool: (name, input = {}) => requestCall("artifact-tool-call", { name, input }),
     getSnapshot: () => stateSnapshot,

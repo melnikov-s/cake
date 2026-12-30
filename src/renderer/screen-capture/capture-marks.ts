@@ -76,7 +76,7 @@ const segments = (points: readonly CapturePoint[]) =>
     ? [[points[0]!, points[0]!] as const]
     : points.slice(1).map((point, index) => [points[index]!, point] as const);
 
-export function strokeDistance(left: readonly CapturePoint[], right: readonly CapturePoint[]) {
+function strokeDistance(left: readonly CapturePoint[], right: readonly CapturePoint[]) {
   let nearest = Infinity;
   for (const [a, b] of segments(left))
     for (const [c, d] of segments(right)) {
@@ -131,7 +131,7 @@ const pathLength = (points: readonly CapturePoint[]) =>
   segments(points).reduce((sum, [from, to]) => sum + Math.hypot(to.x - from.x, to.y - from.y), 0);
 
 /** The end comes back to the beginning. Hands overshoot, so compare the outer quarters. */
-export function isClosed(points: readonly CapturePoint[]) {
+function isClosed(points: readonly CapturePoint[]) {
   const box = captureBox(points);
   const long = Math.max(box.width, box.height);
   if (Math.min(box.width, box.height) < 0.15 * long) return false;

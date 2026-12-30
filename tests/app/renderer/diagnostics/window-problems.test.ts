@@ -184,22 +184,3 @@ it.each([
   expect(sent).toHaveLength(1);
   expect(JSON.stringify(sent)).not.toContain("a sentence");
 });
-
-it("reports how a stroke was interrupted, and nothing that could say where", async () => {
-  const { reports, sent } = connected();
-  const stroke = {
-    kind: "stroke",
-    event: "pointerup",
-    reason: "pen-mouse",
-    idChanged: true,
-    captureLost: false,
-    buttons: 0,
-    durationMs: 240,
-  } as const;
-  reports.report({ name: "StrokeInterrupted" }, stroke);
-  await vi.advanceTimersByTimeAsync(0);
-  expect(sent).toMatchObject([{ ...stroke, error: { type: "StrokeInterrupted" } }]);
-  const accepts = Schema.is(ClientReport);
-  expect(accepts(sent[0])).toBe(true);
-  expect(accepts({ ...sent[0], reason: "at 120, 80" })).toBe(false);
-});

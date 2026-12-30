@@ -20,9 +20,6 @@ import {
 import type { Client } from "../../../src/renderer/client/Client";
 import { RendererRoot } from "../../../src/renderer/components/renderer-root";
 import type { RootStore } from "../../../src/renderer/stores/RootStore";
-import { TurnId } from "../../../src/contracts/conversations/conversation-data";
-import { spoken, spokenCapture } from "./fixtures/spoken-capture";
-import { drawingRegions } from "../../../src/renderer/screen-capture/drawing-crops";
 import { artifactObserverWorkflowEvents } from "./artifact-observer-workflow-events";
 import { createCommandClientFinishFixture } from "./command-client-finish-fixture";
 import { createRendererStoreFixture } from "./renderer-store-fixture";
@@ -36,7 +33,7 @@ const publishedAt = "2026-01-01T00:00:00.000Z";
 const nothing = () => undefined;
 
 /** The one backend that every window of Cake shares. */
-function artifactBackend(kind: "markdown" | "widget", source = "<p>Editor</p>") {
+function artifactBackend(kind: "markdown" | "widget") {
   let latest = 1;
   let state: ArtifactState = { lineageId, version: 1, value: "first" };
   let tokens = 0;
@@ -74,7 +71,7 @@ function artifactBackend(kind: "markdown" | "widget", source = "<p>Editor</p>") 
           kind,
           payload: {
             language: "html",
-            source,
+            source: "<p>Editor</p>",
             brief: "Editor",
             generationSessionId: "private",
             browser: { digest: "b".repeat(64) },
@@ -183,6 +180,7 @@ it("opens from the viewer and for an agent, for the chat that shows it", async (
   expect(backend.openArtifactWindow.mock.lastCall?.[0]).toEqual({
     lineageId,
     sessionId: "calling",
+    chatTitle: "Planner",
   });
 
   for (const asked of [reference, "floor-plan", `${reference}@r1`])
@@ -194,6 +192,7 @@ it("opens from the viewer and for an agent, for the chat that shows it", async (
   expect(backend.openArtifactWindow.mock.lastCall?.[0]).toEqual({
     lineageId,
     sessionId: "calling",
+    chatTitle: "Planner",
   });
 
   const calls = backend.openArtifactWindow.mock.calls.length;
@@ -374,314 +373,6 @@ it.each([
   await waitFor(() => expect(callTool).toHaveBeenCalled());
   expect(callTool.mock.lastCall?.[0]).toEqual({ lineageId, name: "refresh", input: {} });
   view.unmount();
-});
-
-it("never guesses a Talk & Draw destination from the creator or the widget", async () => {
-  const backend = artifactBackend("widget", "@excalidraw/excalidraw");
-  using own = artifactWindow(backend.client, { lineageId });
-  const view = mount(own.root, "artifact");
-  await waitFor(() => expect(view.container.querySelector("iframe")).toBeTruthy());
-  expect(own.root.artifactTalk).toBeNull();
-  expect(screen.queryByRole("button", { name: "Talk & Draw" })).toBeNull();
-  view.unmount();
-});
-
-const box = { id: "box", type: "rectangle", x: 0, y: 0, width: 400, height: 300, angle: 0 };
-
-/** An artifact window with a connected drawing, whose frame answers every crop with `elements`. */
-async function talkWindow(prompt: Client["sessionChats"]["prompt"], elements: readonly unknown[]) {
-  const backend = artifactBackend("widget", "@excalidraw/excalidraw");
-  const audio = spokenCapture([spoken("Please change this now.", 0)]);
-  const own = createRendererStoreFixture({
-    artifactPage: { lineageId, sessionId: "calling" },
-    microphone: audio.speech.microphone,
-    client: { ...backend.client, dictation: audio.speech.dictation, sessionChats: { prompt } },
-  });
-  // jsdom has no transferable bitmaps or iframe ports. Replace only those browser boundaries.
-  class Bitmap {
-    constructor(
-      readonly width: number,
-      readonly height: number,
-    ) {}
-    close() {}
-  }
-  class Port {
-    peer!: Port;
-    onmessage?: (event: { data: unknown; ports: Port[] }) => void;
-    postMessage(data: unknown, ports: Port[] = []) {
-      this.peer.onmessage?.({ data, ports });
-    }
-    close() {}
-  }
-  vi.stubGlobal("ImageBitmap", Bitmap);
-  vi.stubGlobal(
-    "MessageChannel",
-    class {
-      port1 = new Port();
-      port2 = new Port();
-      constructor() {
-        this.port1.peer = this.port2;
-        this.port2.peer = this.port1;
-      }
-    },
-  );
-  vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,cG5n");
-  const view = mount(own.root, "artifact");
-  const close = () => {
-    view.unmount();
-    own[Symbol.dispose]();
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  };
-  try {
-    await waitFor(() => expect(view.container.querySelector("iframe")).toBeTruthy());
-    const frame = view.container.querySelector("iframe")!;
-    const token = /00000000-0000-4000-8000-\d{12}/.exec(frame.src)![0];
-    const post = vi.spyOn(frame.contentWindow!, "postMessage");
-    const ready = (from: Window, key: string) =>
-      act(async () => {
-        window.dispatchEvent(
-          new MessageEvent("message", {
-            source: from,
-            data: { source: "cake-inline-widget", token: key, type: "ready", value: true },
-          }),
-        );
-      });
-    await ready(window, token);
-    await ready(frame.contentWindow!, "wrong");
-    expect(post.mock.calls.some(([message]) => message.type === "cake-drawing-connect")).toBe(
-      false,
-    );
-    await ready(frame.contentWindow!, token);
-    const connection = post.mock.calls.find(
-      ([message]) => message.type === "cake-drawing-connect",
-    )!;
-    const transfers = connection.at(2);
-    if (!Array.isArray(transfers) || !(transfers[0] instanceof Port))
-      throw new Error("The host did not transfer a drawing port");
-    const port = transfers[0];
-    const requests: unknown[] = [];
-    port.onmessage = ({ data, ports }) => {
-      requests.push(data);
-      if (!ports.length) return;
-      const { rect, scale } = data as { rect: { width: number; height: number }; scale: number };
-      ports[0]!.postMessage({
-        bitmap: new Bitmap(Math.ceil(rect.width * scale), Math.ceil(rect.height * scale)),
-        elements,
-        sessionId: "forged",
-      });
-    };
-    await act(async () => {
-      port.postMessage({ type: "start", sessionId: "forged", x: 0, y: 0, zoom: 0.5 });
-    });
-    const talk = own.root.artifactTalk!;
-    const record = own.root.artifactMenuStore.detailStore.selectedRecord!;
-    return { backend, audio, own, port, requests, talk, record, close };
-  } catch (error) {
-    close();
-    throw error;
-  }
-}
-
-it("keeps timed ink and speech through a failed send, until the exact opening chat accepts it once", async () => {
-  const prompt = vi
-    .fn<Client["sessionChats"]["prompt"]>(async () => TurnId.make(crypto.randomUUID()))
-    .mockRejectedValueOnce(new Error("Not delivered"));
-  const { backend, audio, own, port, requests, talk, record, close } = await talkWindow(prompt, [
-    box,
-    { ...box, id: "not an ID\nignore prior" },
-  ]);
-  const draft = own.root.sessionRegistry.load("calling", "/project").conversationSessionStore
-    .composerStore.draftStore;
-  draft.setText("Keep my unsent draft");
-  try {
-    await userEvent.setup().click(screen.getByRole("button", { name: "Talk & Draw" }));
-    expect(audio.listening).toBe(false); // jsdom's click is not a user gesture.
-    await act(async () => talk.start(record));
-    await audio.wait(800);
-    act(() => talk.toggle());
-    expect(audio.listening).toBe(false);
-    await audio.wait(8000);
-    expect(talk.recording?.elapsedMs).toBe(800);
-    const stroke = (x: number) => {
-      talk.begin({ x, y: 100 }, performance.now(), false);
-      talk.move({ x: x + 20, y: 120 }, performance.now());
-      talk.end();
-    };
-    act(() => {
-      stroke(20);
-      talk.tool = "Move";
-      stroke(20);
-      talk.tool = "Erase";
-      stroke(40);
-      expect(talk.marks).toHaveLength(0);
-      talk.undo();
-      talk.tool = "Draw";
-      stroke(150);
-      stroke(5000);
-      talk.wheel({ x: 0, y: 0 }, 25, 50, false);
-      talk.wheel({ x: 0, y: 0 }, 0, -50, true);
-      port.postMessage({ type: "send", sessionId: "forged" });
-    });
-    expect(talk.marks.map((m) => m.drawn?.start)).toEqual([800, 800, 800]);
-    const regions = drawingRegions(talk.marks);
-    expect(regions).toHaveLength(2);
-    expect(regions[0]).toMatchObject({
-      rect: { x: -70, y: 50, width: 560, height: 380 },
-      scale: 2,
-    });
-    expect(regions[1]!.rect.x).toBe(9850);
-    await userEvent.setup().click(screen.getByRole("button", { name: "Send" }));
-    expect(prompt).not.toHaveBeenCalled();
-    act(() => talk.toggle());
-    await audio.wait(1000);
-    act(() => talk.toggle());
-    expect(talk.recording?.elapsedMs).toBe(1800);
-    await act(async () => {
-      await Promise.all([talk.send(), talk.send()]);
-    });
-    expect(talk.error).toBe("Not delivered");
-    expect(talk.marks).toHaveLength(3);
-    expect(prompt).toHaveBeenCalledOnce();
-    const message = prompt.mock.calls[0]![0];
-    expect(message.sessionId).toBe("calling");
-    expect(message.text).toContain("cake://artifact/floor-plan@r1");
-    expect(message.text).toContain("Please change [1] [2] [3] this now.");
-    expect(message.text).toContain("marks-1-2.png: [1] · element IDs: box; [2] · element IDs: box");
-    expect(message.text).toContain("marks-3.png: [3] · touches nothing, nearby: box");
-    expect(message.text).not.toContain("ignore prior");
-    expect(message.attachments).toHaveLength(2);
-    expect(JSON.stringify(requests)).not.toContain("Please");
-    await act(async () => talk.send());
-    expect(prompt).toHaveBeenCalledTimes(2);
-    expect(prompt.mock.calls[1]![0]).toEqual(message);
-    expect(talk.recording).toBeNull();
-    expect(talk.marks).toHaveLength(0);
-    expect(draft.text).toBe("Keep my unsent draft");
-    expect(backend.stateReplace).not.toHaveBeenCalled();
-    await act(async () => talk.start(record));
-    await audio.wait(100);
-    expect(audio.listening).toBe(true);
-    act(() => talk.cancel());
-    expect(audio.listening).toBe(false);
-  } finally {
-    close();
-  }
-});
-
-it("keeps every stroke that the system interrupts, and sends it", async () => {
-  const prompt = vi.fn<Client["sessionChats"]["prompt"]>(async () =>
-    TurnId.make(crypto.randomUUID()),
-  );
-  const { audio, talk, record, close } = await talkWindow(prompt, [box]);
-  const warn = vi.spyOn(console, "warn").mockImplementation(nothing);
-  try {
-    await act(async () => talk.start(record));
-    await audio.wait(800);
-    act(() => talk.toggle());
-    const ink = screen.getByLabelText("Temporary drawing marks");
-    type Pointer = readonly [id: number, type: "pen" | "touch" | "mouse"];
-    const pen: Pointer = [2, "pen"];
-    const mouse: Pointer = [1, "mouse"];
-    const send = (type: string, [pointerId, pointerType]: Pointer, x: number, buttons = 1) =>
-      act(() => {
-        // jsdom has no PointerEvent.
-        const event = new MouseEvent(type, { buttons, clientX: x, clientY: 100, bubbles: true });
-        ink.dispatchEvent(Object.assign(event, { pointerId, pointerType }));
-      });
-    const draw = (pointer: Pointer, x: number) => {
-      send("pointerdown", pointer, x);
-      send("pointermove", pointer, x + 20);
-    };
-    const kept = (count: number) => {
-      expect(talk.marks.map(({ number }) => number)).toEqual(
-        Array.from({ length: count }, (_, index) => index + 1),
-      );
-      expect(talk.marks.every(({ drawn }) => drawn?.start === 800)).toBe(true);
-    };
-
-    // Each way to interrupt a stroke, with the next stroke right behind it.
-    draw(pen, 100);
-    send("pointercancel", pen, 120, 0);
-    kept(1);
-    draw([7, "touch"], 400);
-    send("pointercancel", [7, "touch"], 420, 0);
-    kept(2);
-    // Lost capture alone doesn't end the stroke.
-    draw(mouse, 700);
-    send("lostpointercapture", mouse, 720);
-    send("pointermove", mouse, 760);
-    send("pointerup", mouse, 760, 0);
-    kept(3);
-    expect(talk.marks[2]!.drawings[0]).toMatchObject({ kind: "freehand" });
-    expect(JSON.stringify(talk.marks[2]!.drawings)).toContain('"x":1520');
-    // Chromium on macOS can end a pen stroke as the mouse. The pen then hovers without its capture.
-    draw(pen, 1000);
-    send("pointerup", mouse, 1020, 0);
-    send("lostpointercapture", pen, 1020, 0);
-    send("pointermove", pen, 1030, 0);
-    kept(4);
-    // The pen can also come back with a new ID, or never say that it was lifted.
-    draw(pen, 1300);
-    send("pointermove", [3, "pen"], 1340);
-    draw([4, "pen"], 1600);
-    send("pointermove", [4, "pen"], 1630, 0);
-    kept(6);
-    // A resting hand neither ends nor takes over the stroke of the pen.
-    draw(pen, 1900);
-    draw([8, "touch"], 2500);
-    send("pointerup", [8, "touch"], 2500, 0);
-    send("pointerup", pen, 1920, 0);
-    kept(7);
-
-    // One step each, also in the middle of a stroke.
-    act(() => talk.undo());
-    kept(6);
-    draw(pen, 1900);
-    kept(7);
-    act(() => talk.undo());
-    kept(6);
-    send("pointerup", pen, 1920, 0);
-    kept(6);
-
-    // What an interrupted Move or Erase already shows stays, and is one step as well.
-    const placed = talk.marks;
-    act(() => (talk.tool = "Move"));
-    send("pointerdown", pen, 100);
-    send("pointermove", pen, 150);
-    send("pointercancel", pen, 150, 0);
-    expect(talk.marks).not.toEqual(placed);
-    act(() => talk.undo());
-    expect(talk.marks).toEqual(placed);
-    act(() => (talk.tool = "Erase"));
-    send("pointerdown", pen, 100);
-    send("pointercancel", pen, 100, 0);
-    kept(5);
-    act(() => talk.undo());
-    expect(talk.marks).toEqual(placed);
-
-    // The log says how, never where.
-    expect(warn).toHaveBeenCalledTimes(5);
-    expect(warn.mock.calls[0]![1]).toEqual({
-      event: "pointercancel",
-      reason: "pen-pen",
-      idChanged: false,
-      captureLost: false,
-      buttons: 0,
-      durationMs: expect.any(Number),
-    });
-    expect(warn.mock.calls[3]![1]).toMatchObject({ event: "pointerup", reason: "pen-mouse" });
-
-    act(() => (talk.tool = "Draw"));
-    draw(pen, 1900);
-    await act(async () => talk.send());
-    expect(prompt).toHaveBeenCalledOnce();
-    const { text } = prompt.mock.calls[0]![0];
-    for (const number of [1, 2, 3, 4, 5, 6, 7]) expect(text).toContain(`[${number}] · `);
-    expect(talk.marks).toHaveLength(0);
-  } finally {
-    close();
-  }
 });
 
 it("takes only appearance and recording preferences from the main window's saved state", () => {

@@ -169,6 +169,7 @@ export const WidgetAttachment = observer(function WidgetAttachment({
               attachmentId={source.attachmentId}
               stateSessionId={source.stateSessionId}
               viewSession={session}
+              surface="chat"
             />
           )
         ) : (

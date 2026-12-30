@@ -1,5 +1,6 @@
 import { Option, Schema } from "effect";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Markdown } from "@/components/ai-elements/markdown";
 import { WidgetFailure } from "./widget-failure";
 import { WidgetLoading } from "./widget-loading";
@@ -12,13 +13,16 @@ import {
   artifactStateRequestEnvelope,
   inlineWidgetMessageSchema,
 } from "../../utils/inline-widget-message";
-import type { ArtifactTalkStore } from "../stores/ArtifactTalkStore";
 import type { InlineWidgetStore } from "../stores/InlineWidgetStore";
 import { InlineWidgetFrame } from "./inline-widget-frame";
 import { decodeArtifactLineageId } from "../../contracts/artifacts/artifact-lineage";
 import { ArtifactState } from "../../contracts/artifacts/artifact-state";
 import { artifactStateWireError } from "../../contracts/widgets/artifact-state-wire";
 import { useWidgetSpeech } from "../hooks/use-widget-speech";
+import { useWidgetView } from "../hooks/use-widget-view";
+import type { WidgetSurface } from "../../contracts/widgets/widget-view";
+import type { WidgetViewStore } from "../stores/WidgetViewStore";
+import { WidgetToolbar } from "./widget-toolbar";
 import {
   decodeWidgetComposerAttachInput,
   widgetComposerInputError,
@@ -26,21 +30,9 @@ import {
 
 const detachedState = Schema.decodeUnknownSync(Schema.fromJsonString(ArtifactState));
 
-export const WidgetArtifact = observer(function WidgetArtifact({
-  artifact,
-  inlineWidgets,
-  talk,
-  stateSessionId,
-  linkedStateOnly,
-  attachmentId,
-  viewSession,
-  onInteraction,
-  fill = false,
-  presentation = "workspace",
-}: {
+interface WidgetFrameProps {
   artifact: Extract<CakeArtifactV1, { kind: "widget" }>;
   inlineWidgets?: InlineWidgetStore;
-  talk?: ArtifactTalkStore;
   stateSessionId?: string;
   linkedStateOnly?: boolean;
   attachmentId?: string;
@@ -48,13 +40,103 @@ export const WidgetArtifact = observer(function WidgetArtifact({
   onInteraction?(): void;
   fill?: boolean;
   presentation?: "inline" | "workspace";
-}) {
+}
+interface WidgetArtifactProps extends WidgetFrameProps {
+  surface: WidgetSurface;
+  /** The chat that shows this view. Null for none; without a value it is the open conversation. */
+  chatSessionId?: string | null;
+  /** The host's toolbar. Null until it is there; without one the buttons sit above the frame. */
+  toolbar?: HTMLElement | null;
+}
+
+/** Another widget in the same place is another view: nothing of the last one stays. */
+export function WidgetArtifact(props: WidgetArtifactProps) {
+  return <WidgetView key={props.artifact.id} {...props} />;
+}
+
+const WidgetView = observer(function WidgetView({
+  surface,
+  chatSessionId,
+  toolbar,
+  ...frame
+}: WidgetArtifactProps) {
+  const { inlineWidgets, viewSession, fill, presentation } = frame;
+  const id = useId();
+  const views = inlineWidgets?.props.views;
+  const view = views?.find(id);
+  // A newer revision would replace the document that holds the unsent work.
+  const shown = useRef(frame.artifact);
+  if (!view?.recording) shown.current = frame.artifact;
+  const artifact = shown.current;
+  const sessionId =
+    chatSessionId === undefined
+      ? viewSession === undefined
+        ? inlineWidgets?.navigationContext?.session?.sessionId
+        : viewSession?.sessionId
+      : (chatSessionId ?? undefined);
+  const chat = sessionId ? views?.props.chat(sessionId) : undefined;
+  const { kind, title } = chat ?? {};
+  useLayoutEffect(() => {
+    views?.show(id, {
+      surface,
+      origin: {
+        lineageId: decodeArtifactLineageId(artifact.id),
+        revision: artifact.revision,
+        ...(artifact.title ? { title: artifact.title.slice(0, 512) } : null),
+      },
+      chat: sessionId && kind && title ? { sessionId, kind, title } : null,
+    });
+  }, [views, id, surface, artifact.id, artifact.revision, artifact.title, sessionId, kind, title]);
+  useLayoutEffect(() => () => views?.close(id), [views, id]);
+  const controls = view && (
+    <WidgetToolbar view={view} divided={Boolean(toolbar) && surface !== "window"} />
+  );
+  return (
+    <div className={cn("flex min-w-0 flex-col", fill && "h-full min-h-0")}>
+      {toolbar
+        ? createPortal(controls, toolbar)
+        : toolbar === undefined &&
+          view &&
+          (view.actions.length > 0 || view.recording) && (
+            <div
+              className={cn(
+                "flex shrink-0 justify-end px-2 py-1",
+                presentation === "inline"
+                  ? // The transcript's Fullscreen button floats in this corner.
+                    "pr-10"
+                  : "border-b border-hairline-subtle",
+              )}
+            >
+              {controls}
+            </div>
+          )}
+      <div className={fill ? "min-h-0 flex-1" : undefined}>
+        <WidgetFrame {...frame} artifact={artifact} view={view} />
+      </div>
+    </div>
+  );
+});
+
+const WidgetFrame = observer(function WidgetFrame({
+  artifact,
+  inlineWidgets,
+  view,
+  stateSessionId,
+  linkedStateOnly,
+  attachmentId,
+  viewSession,
+  onInteraction,
+  fill = false,
+  presentation = "workspace",
+}: WidgetFrameProps & { view: WidgetViewStore | undefined }) {
   const instance = useId();
   const id = `${stateSessionId ?? "catalog"}:widget:${artifact.id}:${artifact.revision}:${instance}`;
   const browserDigest = artifact.payload.browser.digest;
   const state = inlineWidgets?.state(id);
   const liveState = inlineWidgets?.artifactStates[id];
   const navigation = inlineWidgets?.navigationContext;
+  const surface = view?.source.surface ?? null;
+  const chat = view?.source.chat ?? null;
   const postContext = useCallback(() => {
     if (!state?.compiled) return;
     iframe.current?.contentWindow?.postMessage(
@@ -62,17 +144,17 @@ export const WidgetArtifact = observer(function WidgetArtifact({
         source: "cake-artifact-host",
         token: state.compiled.token,
         type: "context",
-        value: navigation
-          ? {
-              ...navigation,
-              session: viewSession === undefined ? navigation.session : viewSession,
-              viewId: id,
-            }
-          : { session: viewSession ?? null, viewId: id },
+        value: {
+          ...navigation,
+          session: viewSession === undefined ? (navigation?.session ?? null) : viewSession,
+          viewId: id,
+          surface,
+          chat: chat && { ...chat },
+        },
       },
       "*",
     );
-  }, [id, navigation, state?.compiled, viewSession]);
+  }, [id, navigation, state?.compiled, viewSession, surface, chat]);
   const iframe = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(220);
   const [readyToken, setReadyToken] = useState<string>();
@@ -81,11 +163,7 @@ export const WidgetArtifact = observer(function WidgetArtifact({
     [id, inlineWidgets],
   );
   const activeToken = state?.status === "error" ? undefined : state?.compiled?.token;
-  useEffect(() => {
-    const frame = iframe.current?.contentWindow;
-    if (talk && frame && activeToken && readyToken === activeToken)
-      return talk.connect(frame, activeToken);
-  }, [talk, activeToken, readyToken]);
+  useWidgetView(iframe, activeToken, view);
   useWidgetSpeech(iframe, activeToken, inlineWidgets?.speech);
   useWidgetUpdates(iframe, activeToken, inlineWidgets, id);
   useEffect(postContext, [postContext]);

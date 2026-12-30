@@ -360,14 +360,36 @@ the creating session. A widget that isn't global then has no saved state in the 
 Widgets tab that the chat has no link to also carries its attachment or the linked session (`ArtifactWindowState`), so
 the window reads the same saved state as the tab. That session never becomes the caller of the widget's commands.
 
-Excalidraw windows opened from a chat offer **Talk & Draw**. The host keeps the numbered strokes in scene coordinates, separate from the editor, and records speech only from its own controls. A private channel to that frame carries view geometry and bounded regional exports with the IDs and geometry of their elements, never audio, speech or chat commands. From that geometry the host names what each mark encloses, crosses or touches, and separately what is only nearby (`marked-elements.ts`). A stroke stays until Undo, Erase, Cancel or a successful Send, also when the system interrupts it. The frame uses its own Excalidraw library, including for retained templates without a package installation. While recording or retrying, the window keeps that source revision mounted. Send submits one message directly to the opening chat without using its draft. Only success or Cancel clears the temporary layer.
-
 The window reports itself to `artifacts.viewing` with the surface `window`. A message from a chat names the artifacts
 that are linked to that chat and open in such a window, in a host-owned reminder that the transcript hides.
 `artifact-view-changes.ts` leaves the reminder out while it would repeat the last one. An empty list says that the
 last window closed. Pi reads what its agent was told from the active branch, without the messages that compaction
 removed. Other integrations keep it for the open session, and repeat it after a compaction, after an unread message
 and when the session is opened again.
+
+### Buttons, dictation and messages of a view
+
+`WidgetViewsStore` holds one `WidgetViewStore` for each widget that a window shows: its place (`surface`), its chat, the
+buttons that the widget declared, and its recording. [The SDK](../agent/widget-sdk.md#toolbar-buttons-dictation-and-messages)
+describes the widget's side. Cake knows nothing about what a widget does with them. Talk & Draw, for example, is code of
+the Excalidraw skill's template.
+
+- **Messages of the frame.** `use-widget-view.ts` accepts only `WidgetViewMessage`s with the token of the document and
+  from its own frame. `widget-view.ts` bounds actions and messages. A new document announces itself (`view-opened`) before
+  any widget code runs, which clears the last one's buttons and stops its recording. A document that loads without an
+  announcement does the same.
+- **Clicks.** `WidgetViewStore.press` needs `isTrusted` on a button that Cake drew. One click starts or resumes the
+  microphone once within 3 seconds, and sends one message within 60. A call, a synthetic event or a click in the frame
+  does neither.
+- **Recording.** Each recording is a `CaptureRecordingStore`, as for screenshots. The frame gets words, times and the
+  phase. `RootStore` stops widget recordings when dictation, voice mode or another window takes the microphone, and a
+  widget that starts ends those. Cake draws the status with Stop and Discard itself. While that is out of sight,
+  `HiddenWidgetRecordings` shows it at the top of the window.
+- **End of a view.** Closing a view stops its recording. A notification then offers the recognized words. Closing the
+  window asks first. A newer revision waits until the recording is over.
+- **Messages to a chat.** `chat.send` uses `sessionChats.prompt` with the view's own chat, never a chat that the widget
+  names. The client ID is a hash of artifact, chat and the widget's message ID, so the backend drops a repeated one. Image
+  types come from the content.
 
 `artifacts.capture({ reference, viewport? })` renders a widget's latest revision with its current saved state in the
 hidden capture window and returns the picture. It stores nothing and changes no state. It has no backend tools,
@@ -745,9 +767,7 @@ intentional palette is not automatically recolored. See [agent guidance](../agen
 Changing themes does not change `src` or reset interaction state. Inline presentation
 removes outer padding/background; the artifact library retains its framing. Elsewhere the
 page has 16px of padding, which a widget that fills its space removes with
-`body { padding: 0 }`. Saved Excalidraw boards from before Cake's template did that get
-the same from `inline-widget-layout.ts` when their document is published, if the widget
-has no text or fields of its own beside the board. Content
+`body { padding: 0 }`. Content
 height reports track both expansion and shrinkage (not the iframe viewport minimum),
 including responsive reflow, and the host bounds them to 120–1200 CSS pixels. Generated
 pages must not use viewport-dependent root heights. Review hosts without app tokens

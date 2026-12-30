@@ -316,6 +316,7 @@ describe("cake.composer.attach", () => {
     };
     const view = render(
       <WidgetArtifact
+        surface="chat"
         artifact={artifact}
         inlineWidgets={root.inlineWidgetStore}
         viewSession={current}

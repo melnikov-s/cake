@@ -15,6 +15,47 @@ export const widgetSdkBridge = `
     catch (error) { updateListeners.delete(id); throw error; }
     return () => { updateListeners.delete(id); send("widget-unsubscribe", { subscriptionId: id }); };
   };
+  // Cake clears what belonged to the last document of this frame before this one can ask for anything.
+  send("view-opened", true);
+  let actionHandlers = new Map();
+  const setActions = async (actions) => {
+    const previous = actionHandlers;
+    const next = new Map(actions.map((action) => [action.id, action.onSelect]));
+    actionHandlers = next;
+    try { await requestCall("view-actions", { actions: actions.map(({ onSelect, ...action }) => action) }); }
+    catch (error) { if (actionHandlers === next) actionHandlers = previous; throw error; }
+  };
+  const runAction = async (id) => {
+    try { await actionHandlers.get(id)?.(); }
+    catch (error) { send("view-action-failed", { id, error: String(error?.message ?? error).slice(0, 500) }); }
+  };
+  const dictationListeners = new Set();
+  let dictationSnapshot = Object.freeze({ phase: "idle", elapsedMs: 0, words: [], untimed: "", text: "", error: null, unavailable: null });
+  // The frame and Cake have different time origins. The fastest message shows the difference best.
+  let clockOffset = Infinity;
+  let clockSentAt = 0;
+  let clockRunning = false;
+  addEventListener("message", (event) => {
+    const message = event.data;
+    if (event.source !== parent || message?.source !== "cake-artifact-host" || message.token !== token) return;
+    if (message.type === "view-action") void runAction(message.value.id);
+    if (message.type !== "dictation-state") return;
+    const { now, running, ...state } = message.value;
+    clockOffset = Math.min(clockOffset, performance.now() - now);
+    clockSentAt = now;
+    clockRunning = running;
+    dictationSnapshot = Object.freeze({ ...dictationSnapshot, ...state });
+    for (const listener of dictationListeners) listener();
+  });
+  let viewSnapshot = Object.freeze({ surface: null, chat: null });
+  let viewJson = JSON.stringify(viewSnapshot);
+  const currentView = () => {
+    const next = { surface: contextSnapshot?.surface ?? null, chat: contextSnapshot?.chat ?? null };
+    const json = JSON.stringify(next);
+    if (json !== viewJson) { viewJson = json; viewSnapshot = Object.freeze(next); }
+    return viewSnapshot;
+  };
+  const controlDictation = (action) => requestCall("view-dictation", { action });
   const callCake = (command, input = {}) => requestCall("artifact-cake-call", { command, input });
   globalThis.cake = Object.freeze({
     call: callCake,
@@ -34,6 +75,36 @@ export const widgetSdkBridge = `
         return () => contextListeners.delete(receive);
       },
     }),
+    view: Object.freeze({
+      async getCurrent() { await contextReady; return currentView(); },
+      async subscribeCurrent(listener) {
+        await contextReady;
+        let shown = currentView();
+        listener(shown);
+        const receive = () => {
+          if (currentView() !== shown) { shown = viewSnapshot; listener(shown); }
+        };
+        contextListeners.add(receive);
+        return () => contextListeners.delete(receive);
+      },
+    }),
+    actions: Object.freeze({ set: setActions }),
+    dictation: Object.freeze({
+      start: () => controlDictation("start"),
+      pause: () => controlDictation("pause"),
+      resume: () => controlDictation("resume"),
+      stop: () => controlDictation("stop"),
+      cancel: () => controlDictation("cancel"),
+      timeAt: (timeStamp = performance.now()) => clockRunning
+        ? Math.max(0, dictationSnapshot.elapsedMs + timeStamp - clockOffset - clockSentAt)
+        : dictationSnapshot.elapsedMs,
+      getSnapshot: () => dictationSnapshot,
+      subscribe(listener) { dictationListeners.add(listener); return () => dictationListeners.delete(listener); },
+    }),
+    chat: Object.freeze({
+      send: ({ id = crypto.randomUUID?.() ?? String(Math.random()), text = "", images = [] }) =>
+        requestCall("view-send", { message: { id, text, images: [...images] } }),
+    }),
     composer: Object.freeze({
       attach: (item) => requestCall("composer-attach", { item }),
       targets: () => requestCall("composer-targets", {}),
@@ -51,6 +122,10 @@ export const widgetSdkBridge = `
 export const widgetSdkHooks = [
   "export function useCake() { return globalThis.cake; }",
   "export function useCurrentSession() { const context = useSyncExternalStore(bridge.subscribeContext, bridge.getContext, bridge.getContext); return context?.session ?? null; }",
+  "export function useView() { return useSyncExternalStore(bridge.subscribeContext, bridge.getView, bridge.getView); }",
+  "const rethrow = (error) => queueMicrotask(() => { throw error; });",
+  "export function useActions(actions) { const latest = useRef(actions); latest.current = actions; const key = JSON.stringify(actions); useEffect(() => { globalThis.cake.actions.set(latest.current.map((action) => ({ ...action, onSelect: () => latest.current.find((item) => item.id === action.id)?.onSelect?.() }))).catch(rethrow); }, [key]); useEffect(() => () => { globalThis.cake.actions.set([]).catch(() => {}); }, []); }",
+  "export function useDictation() { const { getSnapshot, subscribe, ...controls } = globalThis.cake.dictation; const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot); return { ...snapshot, ...controls }; }",
   "function useSubscription(subscribe, listener, dependencies) { const latest = useRef(listener); latest.current = listener; useEffect(() => { let disposed = false; let stop; subscribe((value) => { if (!disposed) latest.current(value); }).then((unsubscribe) => { if (disposed) unsubscribe(); else stop = unsubscribe; }).catch((error) => { if (!disposed) queueMicrotask(() => { throw error; }); }); return () => { disposed = true; stop?.(); }; }, dependencies); }",
   "export function useCakeEvent(topic, filter, listener) { const key = JSON.stringify(filter); useSubscription((receive) => filter === null ? Promise.resolve(() => {}) : globalThis.cake.events.subscribe(topic, filter, receive), listener, [topic, key]); }",
   "export function usePolling(options, listener) { const key = JSON.stringify(options); useSubscription((receive) => options === null ? Promise.resolve(() => {}) : globalThis.cake.poll.subscribe(options, receive), listener, [key]); }",

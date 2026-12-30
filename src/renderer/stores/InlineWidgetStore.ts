@@ -24,6 +24,7 @@ import type {
   WidgetItemOrigin,
 } from "../../contracts/widgets/widget-composer-item";
 import type { WidgetComposerStore, WidgetViewSession } from "./WidgetComposerStore";
+import type { WidgetViewsStore } from "./WidgetViewsStore";
 import type { ClientReport } from "../../contracts/diagnostics/client-report";
 import { isReportableId } from "../../contracts/diagnostics/client-report";
 import { ClientError } from "../client/Client";
@@ -56,6 +57,8 @@ const LOADING_LIMIT_SECONDS = 15;
 export class InlineWidgetStore extends Store<{
   repair?: (artifact: CakeArtifactV1, diagnostic: string) => Promise<void>;
   composer?: () => WidgetComposerStore;
+  /** Buttons, recordings and messages of the widgets in this window. */
+  views?: WidgetViewsStore;
   openInWidgets?: (
     widget: Extract<CakeArtifactV1, { kind: "widget" }>,
     sessionId: string,

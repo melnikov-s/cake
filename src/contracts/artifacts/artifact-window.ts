@@ -4,6 +4,7 @@ import { ArtifactLineageId, parseArtifactRef } from "./artifact-lineage";
 /** Says which artifact, and which chat, a renderer document of an artifact window shows. */
 export const ARTIFACT_WINDOW_QUERY = "artifactWindow";
 export const ARTIFACT_WINDOW_CHAT_QUERY = "openedFrom";
+export const ARTIFACT_WINDOW_CHAT_TITLE_QUERY = "chatTitle";
 export const ARTIFACT_WINDOW_STATE_QUERY = "stateFrom";
 export const ARTIFACT_WINDOW_ATTACHMENT_QUERY = "attachment";
 
@@ -13,6 +14,8 @@ export const ArtifactWindowTarget = Schema.Struct({
   lineageId: ArtifactLineageId,
   /** The chat that the artifact was opened from. Without one, nothing takes its place. */
   sessionId: Schema.optionalKey(Identity),
+  /** Its name, because that window loads no chats. */
+  chatTitle: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
   /** How a widget from the Widgets tab reads its saved state when that chat has no link to it.
    * Neither field makes another chat the caller of the widget's commands. */
   stateSessionId: Schema.optionalKey(Identity),

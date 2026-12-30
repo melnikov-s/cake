@@ -86,6 +86,7 @@ function hosts(): Array<[string, (store: InlineWidgetStore) => ReactElement]> {
       (store) =>
         record.artifact.kind === "widget" ? (
           <WidgetArtifact
+            surface="chat"
             artifact={record.artifact}
             inlineWidgets={store}
             viewSession={{ sessionId: "viewer", kind: "project-session" }}

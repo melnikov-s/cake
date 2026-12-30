@@ -1,0 +1,113 @@
+import { Schema } from "effect";
+
+/** Where Cake shows a widget. */
+export type WidgetSurface = "chat" | "artifacts" | "widgets" | "fullscreen" | "window";
+
+/** Cake's own controls (Stop, Fullscreen, own window, close) use glyphs that are not listed here. */
+export const widgetActionIcons = [
+  "check",
+  "copy",
+  "edit",
+  "erase",
+  "hand",
+  "info",
+  "link",
+  "microphone",
+  "move",
+  "pause",
+  "play",
+  "plus",
+  "refresh",
+  "remove",
+  "search",
+  "send",
+  "settings",
+  "star",
+  "undo",
+  "zoom-in",
+  "zoom-out",
+] as const;
+export type WidgetActionIcon = (typeof widgetActionIcons)[number];
+
+const MAX_ACTIONS = 12;
+const MAX_CHAT_IMAGES = 20;
+
+const requestId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64));
+/** One visible line. Invisible and direction-changing characters could disguise a label. */
+const line = (maximum: number) =>
+  Schema.String.check(
+    Schema.isMaxLength(maximum),
+    Schema.makeFilter(
+      (value) =>
+        (value.trim() !== "" && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)) ||
+        "must be one line of visible text",
+    ),
+  );
+
+const WidgetAction = Schema.Struct({
+  id: Schema.String.check(Schema.isPattern(/^[\w.:-]{1,64}$/)),
+  label: line(40),
+  description: Schema.optional(line(200)),
+  icon: Schema.optional(Schema.Literals(widgetActionIcons)),
+  /** A text says why. */
+  disabled: Schema.optional(Schema.Union([Schema.Boolean, line(200)])),
+  pressed: Schema.optional(Schema.Boolean),
+  prominent: Schema.optional(Schema.Boolean),
+});
+export interface WidgetAction extends Schema.Schema.Type<typeof WidgetAction> {}
+
+const WidgetActions = Schema.Array(WidgetAction).check(
+  Schema.isMaxLength(MAX_ACTIONS),
+  Schema.makeFilter(
+    (actions) =>
+      new Set(actions.map(({ id }) => id)).size === actions.length || "action IDs must be unique",
+  ),
+);
+export const decodeWidgetActions = Schema.decodeUnknownResult(WidgetActions);
+
+const WidgetChatMessage = Schema.Struct({
+  /** The widget keeps it for a retry. Cake delivers one ID to one chat at most once. */
+  id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
+  text: Schema.String.check(Schema.isMaxLength(100_000)),
+  images: Schema.Array(Schema.instanceOf(Blob)).check(Schema.isMaxLength(MAX_CHAT_IMAGES)),
+}).check(
+  Schema.makeFilter(
+    ({ text, images }) => text.trim() !== "" || images.length > 0 || "needs text or an image",
+  ),
+);
+export interface WidgetChatMessage extends Schema.Schema.Type<typeof WidgetChatMessage> {}
+export const decodeWidgetChatMessage = Schema.decodeUnknownResult(WidgetChatMessage);
+
+export const widgetViewInputError = (subject: string, error: Schema.SchemaError) =>
+  `Invalid ${subject}: ${error.message.replace(/\s*\n\s*/g, " ").slice(0, 500)}`;
+
+const envelope = { source: Schema.Literal("cake-inline-widget"), token: Schema.String };
+/** The payloads stay unknown here, so that invalid input gets an answer and not silence. */
+export const WidgetViewMessage = Schema.Union([
+  /** The bridge of a new document, before any code of the widget runs. */
+  Schema.Struct({ ...envelope, type: Schema.Literal("view-opened") }),
+  Schema.Struct({
+    ...envelope,
+    type: Schema.Literal("view-actions"),
+    value: Schema.Struct({ id: requestId, actions: Schema.Unknown }),
+  }),
+  Schema.Struct({
+    ...envelope,
+    type: Schema.Literal("view-action-failed"),
+    value: Schema.Struct({ id: requestId, error: Schema.String }),
+  }),
+  Schema.Struct({
+    ...envelope,
+    type: Schema.Literal("view-dictation"),
+    value: Schema.Struct({
+      id: requestId,
+      action: Schema.Literals(["start", "pause", "resume", "stop", "cancel"]),
+    }),
+  }),
+  Schema.Struct({
+    ...envelope,
+    type: Schema.Literal("view-send"),
+    value: Schema.Struct({ id: requestId, message: Schema.Unknown }),
+  }),
+]);
+export type WidgetViewMessage = Schema.Schema.Type<typeof WidgetViewMessage>;

@@ -2,6 +2,7 @@ import { observer, useStore } from "r-state-tree/react";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { ToastHost } from "@/components/toast-host";
+import { HiddenWidgetRecordings } from "@/components/widget-toolbar";
 import { useToastInteraction } from "../hooks/use-toast-interaction";
 import type { ExtensionNotification, ExtensionUiStore } from "../stores/ExtensionUiStore";
 import { RootStore } from "../stores/RootStore";
@@ -48,10 +49,13 @@ export const AppNotifications = observer(function AppNotifications({
   const root = useStore(RootStore);
   const extensionUi = root.extensionUiStore;
   return (
-    <ToastHost store={root.toastStore} maxWidth={maxWidth}>
-      {extensionUi.notifications.map((notification) => (
-        <ExtensionNotice key={notification.id} notification={notification} store={extensionUi} />
-      ))}
-    </ToastHost>
+    <>
+      <HiddenWidgetRecordings />
+      <ToastHost store={root.toastStore} maxWidth={maxWidth}>
+        {extensionUi.notifications.map((notification) => (
+          <ExtensionNotice key={notification.id} notification={notification} store={extensionUi} />
+        ))}
+      </ToastHost>
+    </>
   );
 });

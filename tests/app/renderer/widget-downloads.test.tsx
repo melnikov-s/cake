@@ -63,7 +63,7 @@ function openDrawing() {
     },
   });
   const store = fixture.root.inlineWidgetStore;
-  render(<WidgetArtifact artifact={artifact} inlineWidgets={store} />);
+  render(<WidgetArtifact surface="chat" artifact={artifact} inlineWidgets={store} />);
   const frame = () => screen.getByTitle<HTMLIFrameElement>("Drawing");
   const shown: string[] = [];
   return {

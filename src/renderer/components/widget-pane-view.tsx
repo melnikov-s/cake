@@ -1,4 +1,4 @@
-import type { ComponentProps, Ref } from "react";
+import { useState, type ComponentProps, type Ref } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import type { ArtifactWindowState } from "../../contracts/artifacts/artifact-window";
 import { RootStore } from "../stores/RootStore";
@@ -61,6 +61,7 @@ export const WidgetPaneView = observer(function WidgetPaneView({
   onExitFullscreen(): void;
 }) {
   const root = useStore(RootStore);
+  const [fullscreenToolbar, setFullscreenToolbar] = useState<HTMLElement | null>(null);
   const { linked, ...view } = source;
   const { artifact, attachmentId } = view;
   const sessionId = root.widgetDirectoryStore.context?.session?.sessionId;
@@ -78,6 +79,7 @@ export const WidgetPaneView = observer(function WidgetPaneView({
                 openedFrom={sessionId}
                 windowState={windowState(source)}
                 fromWidgetsTab
+                toolbarRef={setFullscreenToolbar}
                 onClose={onExitFullscreen}
               >
                 <div ref={targetRef} className="h-full min-h-0 w-full" />
@@ -90,6 +92,9 @@ export const WidgetPaneView = observer(function WidgetPaneView({
         {...view}
         inlineWidgets={root.inlineWidgetStore}
         linkedStateOnly={!attachmentId && !linked}
+        surface={fullscreen ? "fullscreen" : "widgets"}
+        chatSessionId={sessionId ?? null}
+        toolbar={fullscreen ? fullscreenToolbar : undefined}
         fill
       />
     </ResizableSurface>

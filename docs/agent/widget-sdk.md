@@ -1,6 +1,6 @@
 # Widget Cake SDK
 
-For widget code calling Cake, following sessions/events, polling or adding composer items. [Widget authoring](widget-authoring.md) covers source, saved state and repair.
+For widget code calling Cake, following sessions/events, polling, adding composer items, showing buttons on Cake's toolbar, taking dictation or sending to the chat. [Widget authoring](widget-authoring.md) covers source, saved state and repair.
 
 ## Structured Cake results
 
@@ -18,5 +18,75 @@ HTML uses `globalThis.cake`; React imports `useCake`, `useCurrentSession`, `useC
 - `await cake.poll.subscribe({key,command,input,intervalMs},listener)` returns an unsubscribe function. Intervals: 1000–3600000ms, measured after each completed call; requests never overlap. Updates: `{ok:true,result}` or `{ok:false,error}`. Identical instance/query/scope polls share one backend loop; window-owned calls retain their window identity. The last view's release stops the loop. Use explicit runtimes/schedules for background work, never hidden views or author-owned timers.
 - `await cake.composer.attach({label,itemId,data?,sessionId?})` adds one of this widget's items as a removable chip in a chat composer draft. It never sends. Without `sessionId` it targets this view's current chat (`cake.session.getCurrent()`); with one it targets that chat's draft, which persists until the user opens it. `await cake.composer.targets()` lists editable chats as `{sessionId,kind,title,projectPath?,projectName?,current?}`. Limits: label ≤200 characters, `itemId` ≤256, `data` JSON ≤8 KiB, 20 attachments per composer. The host records the widget origin; repeating a widget+`itemId` pair is a no-op. Results: `{ok:true,target,duplicate,sent:false,warning?}` or `{ok:false,error,target?}`. When sent, the model receives label, `itemId`, `data` and the widget origin as data.
 - `cake.state.read/replace/subscribe` access the same versioned instance state as `cakeArtifact`. `read`/`replace` are async; `subscribe` returns its unsubscribe function synchronously.
+
+## Toolbar buttons, dictation and messages
+
+Artifact widgets can put buttons on the toolbar that Cake draws outside the frame, receive speech as timed words, and send a message to the chat that shows them. Each view has its own buttons, recording and chat. HTML uses `globalThis.cake`; React has a hook for each part.
+
+```tsx
+import { useActions, useCake, useDictation, useView } from "@cake/artifact-sdk";
+
+const { surface, chat } = useView();
+const dictation = useDictation();
+const cake = useCake();
+useActions(
+  dictation.phase === "idle"
+    ? [{ id: "take", label: "Take minutes", icon: "microphone", onSelect: dictation.start }]
+    : [
+        {
+          id: "send",
+          label: "Send",
+          icon: "send",
+          prominent: true,
+          disabled: chat ? false : "Open this from a chat",
+          onSelect: async () => {
+            const { text } = await dictation.stop();
+            await cake.chat.send({ id: messageId, text });
+            await dictation.cancel();
+          },
+        },
+      ],
+);
+```
+
+### Where the view is shown
+
+`useView()`, or `await cake.view.getCurrent()` and `await cake.view.subscribeCurrent(listener)`, gives `{surface,chat}`. `surface` is `chat` (inline or above the composer), `artifacts`, `widgets`, `fullscreen`, `window`, or `null` before Cake has answered. `chat` is `{sessionId,kind,title}` of the chat that messages go to, or `null`.
+
+### Buttons
+
+`useActions(actions)` or `await cake.actions.set(actions)` replaces all buttons of this view. Call it again when the state changes.
+
+- An action is `{id,label,description?,icon?,disabled?,pressed?,prominent?,onSelect}`. `disabled` is a boolean or the reason as text. `pressed` makes it a toggle.
+- Limits: 12 actions, unique IDs of letters, digits and `_.:-` (≤64), label ≤40 characters on one line, description and reason ≤200. Invalid actions reject the call and keep the last ones.
+- Icons: `check`, `copy`, `edit`, `erase`, `hand`, `info`, `link`, `microphone`, `move`, `pause`, `play`, `plus`, `refresh`, `remove`, `search`, `send`, `settings`, `star`, `undo`, `zoom-in`, `zoom-out`.
+- What does not fit goes into a More menu. `prominent` actions stay visible longest, then the first ones.
+- If `onSelect` throws or rejects, Cake shows the user its message.
+- Fullscreen, Open in its own window, and the recording status with Stop and Discard are Cake's. Don't imitate them.
+
+### Dictation
+
+`useDictation()` returns the snapshot and the controls. In HTML use `cake.dictation.getSnapshot()`, `subscribe(listener)` (returns its unsubscribe function synchronously) and the controls on `cake.dictation`.
+
+- Snapshot: `phase` (`idle`, `starting`, `recording`, `paused`, `finishing`, `stopped`), `words` as `{text,startMs,endMs}`, `untimed` (text without word times), `text`, `elapsedMs`, `error`, and `unavailable` (why this Cake can't record). Words appear and change while the user speaks.
+- `start()` and `resume()` work once, within 3 seconds after the user clicks one of this view's buttons on Cake's toolbar. Nothing inside the frame can start the microphone, so call them directly from `onSelect`.
+- `pause()` and `stop()` always work. `stop()` resolves with `{words,untimed,text,elapsedMs}` when the last words are written down. After that `resume()` continues the same recording.
+- `cancel()` drops the recording and returns to `idle`. Call it when its words are sent.
+- `timeAt(event.timeStamp)` is the recording time of something that happened in the frame, on the same clock as the words. Without an argument it is the time now. Pauses take no time.
+- Widgets get text and times, never sound.
+
+The recording can also end without you: the user presses Stop or Discard, something else in Cake starts to listen, the document reloads, or the view's chat changes. Follow `phase` instead of tracking your own state. After a reload the words are still in the snapshot. If the view closes, Cake offers the words to the user. While a recording exists, the view keeps its revision.
+
+### Messages
+
+`await cake.chat.send({id?,text?,images?})` delivers one message to `chat` as the user, and leaves the draft in that chat alone. It resolves when Cake has accepted the message. Cake adds a line that names the widget.
+
+- One click on a toolbar button allows one message, within a minute. Time that `dictation.stop()` needs is not counted.
+- `id` makes a retry safe: Cake delivers each ID at most once to a chat, also from another view or after a restart. Keep the ID until the message was accepted, then use a new, globally unique one. A second message with a used ID is not delivered.
+- `images` are up to 20 `Blob`s or `File`s: PNG, JPEG, GIF or WebP, 8 MB each and 48 MB together. `text` has at most 100,000 characters.
+- Cake Chat and Project Chat get references to images and can hand them on. Put what matters into `text` too.
+- Use `cake.tools.call("chat.prompt",…)` for a text message from the widget itself to a chosen chat, and `cake.composer.attach` for something that the user should send.
+
+## React subscriptions
 
 React `useCakeEvent(topic,filter,listener)` and `usePolling(options,listener)` release old subscriptions when their inputs change or the component unmounts; `null` disables them. The host independently releases every resource when a frame closes or fails, even if author cleanup is missing.

@@ -37,7 +37,11 @@ describe("mounted widget publication lifetime", () => {
     const release = vi.fn(async () => {});
     const fixture = createRendererStoreFixture({ client: { inlineWidgets: { open, release } } });
     const view = render(
-      <WidgetArtifact artifact={artifact()} inlineWidgets={fixture.root.inlineWidgetStore} />,
+      <WidgetArtifact
+        surface="chat"
+        artifact={artifact()}
+        inlineWidgets={fixture.root.inlineWidgetStore}
+      />,
     );
     try {
       await act(async () => {});
@@ -124,7 +128,11 @@ describe("mounted widget publication lifetime", () => {
     const release = vi.fn(async () => {});
     const fixture = createRendererStoreFixture({ client: { inlineWidgets: { open, release } } });
     const view = render(
-      <WidgetArtifact artifact={artifact()} inlineWidgets={fixture.root.inlineWidgetStore} />,
+      <WidgetArtifact
+        surface="chat"
+        artifact={artifact()}
+        inlineWidgets={fixture.root.inlineWidgetStore}
+      />,
     );
     await waitFor(() => expect(open).toHaveBeenCalledOnce());
     view.unmount();
@@ -152,11 +160,13 @@ describe("mounted widget publication lifetime", () => {
       const view = render(
         <>
           <WidgetArtifact
+            surface="chat"
             key="first"
             artifact={artifact()}
             inlineWidgets={fixture.root.inlineWidgetStore}
           />
           <WidgetArtifact
+            surface="chat"
             key="second"
             artifact={artifact()}
             inlineWidgets={fixture.root.inlineWidgetStore}
@@ -169,6 +179,7 @@ describe("mounted widget publication lifetime", () => {
         const survivor = view.container.querySelectorAll("iframe")[1]?.getAttribute("src");
         view.rerender(
           <WidgetArtifact
+            surface="chat"
             key="second"
             artifact={artifact()}
             inlineWidgets={fixture.root.inlineWidgetStore}
@@ -209,12 +220,20 @@ describe("mounted widget publication lifetime", () => {
     const release = vi.fn(async () => {});
     using fixture = createRendererStoreFixture({ client: { inlineWidgets: { open, release } } });
     const view = render(
-      <WidgetArtifact artifact={artifact()} inlineWidgets={fixture.root.inlineWidgetStore} />,
+      <WidgetArtifact
+        surface="chat"
+        artifact={artifact()}
+        inlineWidgets={fixture.root.inlineWidgetStore}
+      />,
     );
     try {
       await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
       view.rerender(
-        <WidgetArtifact artifact={artifact(2)} inlineWidgets={fixture.root.inlineWidgetStore} />,
+        <WidgetArtifact
+          surface="chat"
+          artifact={artifact(2)}
+          inlineWidgets={fixture.root.inlineWidgetStore}
+        />,
       );
       await waitFor(() =>
         expect(view.container.querySelector("iframe")?.getAttribute("src")).toContain(
@@ -228,7 +247,11 @@ describe("mounted widget publication lifetime", () => {
       expect(release).not.toHaveBeenCalledWith(current.token);
       expect(view.container.querySelector("iframe")?.getAttribute("src")).toContain(current.token);
       view.rerender(
-        <WidgetArtifact artifact={artifact(3)} inlineWidgets={fixture.root.inlineWidgetStore} />,
+        <WidgetArtifact
+          surface="chat"
+          artifact={artifact(3)}
+          inlineWidgets={fixture.root.inlineWidgetStore}
+        />,
       );
       await waitFor(() => expect(open).toHaveBeenCalledTimes(3));
       expect(release).toHaveBeenCalledWith(current.token);

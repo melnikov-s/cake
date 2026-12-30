@@ -12,6 +12,12 @@ import {
   seedCaptureDictation,
   speakToCapture,
 } from "../fixtures/capture-dictation";
+import {
+  fixtureDefaultPreset,
+  fixtureTextReply,
+  startFixtureModelServer,
+  writeFixtureModels,
+} from "./fixtures/fixture-model";
 import { openArtifactLink } from "./main-harness";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
@@ -109,9 +115,13 @@ async function startCake(talk = false) {
   ]);
   await writeFile(
     join(cakeHome, "state", "application.json"),
-    JSON.stringify({ schemaVersion: 1, projects: [] }),
+    JSON.stringify({ schemaVersion: 1, projects: [], ...(talk && fixtureDefaultPreset()) }),
   );
-  if (talk) {
+  const model = talk
+    ? await startFixtureModelServer({ assistant: () => fixtureTextReply("Moved.") })
+    : undefined;
+  if (model) {
+    await writeFixtureModels(cakeHome, { baseUrl: model.baseUrl, input: ["text", "image"] });
     // This fixture is inside the ESM repository; the native-helper stand-in uses CommonJS.
     await writeFile(join(userData, "package.json"), JSON.stringify({ type: "commonjs" }));
     await seedCaptureDictation(userData);
@@ -190,6 +200,8 @@ async function startCake(talk = false) {
     );
   return {
     cakeHome,
+    /** What reached the model. */
+    requests: model?.assistantRequests ?? [],
     running,
     open,
     invoke,
@@ -201,6 +213,7 @@ async function startCake(talk = false) {
     },
     remove: async () => {
       await application?.close();
+      await model?.close();
       await promisify(execFile)("chmod", ["-R", "u+w", root]);
       await rm(root, { recursive: true, force: true });
     },
@@ -1241,15 +1254,11 @@ test("a drawing in its own window takes a pen and stays in step with the chat", 
     await cake.packages("install", "@excalidraw/excalidraw@0.18.1");
     const source = inject(
       await readTemplate(),
-      "            api.current = next;",
-      `            api.current = next;
-            Reflect.set(globalThis, "__drawing", next);`,
+      "              api.current = next;",
+      `              api.current = next;
+              Reflect.set(globalThis, "__drawing", next);`,
     );
-    // A retained editor from before the drawing adapter: no registration in the template.
-    await cake.publish(
-      inject(source, 'Reflect.set(window, "cakeDrawing", { api: next, library });', ""),
-      { artifactState: initialScene },
-    );
+    await cake.publish(source, { artifactState: initialScene });
     const chat = drawingCopy(page, chatCopy(page));
     await expect(chat.canvas).toBeVisible();
 
@@ -1261,6 +1270,10 @@ test("a drawing in its own window takes a pen and stays in step with the chat", 
     const action = panel.getByRole("button", {
       name: "Open Captured widget fixture in its own window",
     });
+    // Beside the chat there is room to talk about the drawing. Its small copy in the chat has none.
+    const talkButton = { name: "Talk & Draw", exact: true };
+    await expect(panel.getByRole("button", talkButton)).toBeVisible();
+    await expect(page.getByRole("button", talkButton)).toHaveCount(1);
     await action.hover();
     await expect(page.getByText("Open in its own window", { exact: true }).last()).toBeVisible();
     await page.screenshot({
@@ -1281,7 +1294,7 @@ test("a drawing in its own window takes a pen and stays in step with the chat", 
     expect(await iframe.getAttribute("sandbox")).toBe(await chatCopy(page).getAttribute("sandbox"));
     const viewport = await own.evaluate(() => [innerWidth, innerHeight]);
     const box = (await iframe.boundingBox())!;
-    await expect(own.getByRole("button", { name: "Talk & Draw" })).toBeVisible();
+    await expect(own.getByRole("button", talkButton)).toBeVisible();
     expect([box.x, box.width, box.height + box.y]).toEqual([0, ...viewport]);
     expect(box.y).toBe(
       await own.locator("header").evaluate((el) => el.getBoundingClientRect().height),
@@ -1376,20 +1389,22 @@ test("a drawing in its own window takes a pen and stays in step with the chat", 
     });
 
     if (process.platform === "darwin" && process.arch === "arm64") {
-      // Only Electron can exercise a real trusted click, sandbox, retained bundle and native frame export.
+      // Only Electron has a real click, a sandbox, a pen that turns into a mouse and native exports.
       await installCaptureMicrophone(own);
-      const talk = own.getByRole("button", { name: "Talk & Draw" });
-      await talk.evaluate((button) =>
-        button.dispatchEvent(new MouseEvent("click", { bubbles: true })),
-      );
-      await expect(talk).toBeVisible();
-      const before = await invoke<State>("artifacts.state.read", stateScope);
+      const talk = own.getByRole("button", talkButton);
       await window.setAppState({ zoom: { value: 0.33 }, scrollX: 1450, scrollY: 900 });
       await expect.poll(async () => (await window.shows()).zoom).toBe(0.33);
+      // The editor may still save what it normalized.
+      const drawn = async () => (await invoke<State>("artifacts.state.read", stateScope)).value;
+      const before = await drawn();
+      await own.screenshot({ path: join(repositoryRoot, ".visual-captures", "talk-idle.png") });
       await talk.click();
       await speakToCapture(own);
-      const ink = own.getByLabel("Temporary drawing marks");
-      const area = (await ink.boundingBox())!;
+      const marks = (count: number) =>
+        expect(window.frame.getByLabel(`Temporary marks: ${count}`)).toBeVisible();
+      await marks(0);
+      const area = (await window.frame.getByLabel(/^Temporary marks/).boundingBox())!;
+
       // Chromium on macOS can end a pen stroke as the mouse. The pen's next hover then loses the
       // capture, which only a real browser does. The stroke must stay.
       const undo = own.getByRole("button", { name: "Undo mark" });
@@ -1409,47 +1424,114 @@ test("a drawing in its own window takes a pen and stays in step with the chat", 
           clickCount: type === "mouseMoved" ? 0 : 1,
           pointerType,
         });
-      await expect(undo).toBeEnabled();
+      await marks(1);
       await undo.click();
-      await expect(undo).toBeDisabled();
-      const at = (i: number) =>
-        [
-          area.x + 0.33 * (1660 + 185 * Math.cos((i * Math.PI) / 16)),
-          area.y + 0.33 * (1040 + 105 * Math.sin((i * Math.PI) / 16)),
-        ] as const;
-      await own.mouse.move(...at(0));
-      await own.mouse.down();
-      for (let i = 1; i <= 32; i++) await own.mouse.move(...at(i));
-      await own.mouse.up();
-      await expect(undo).toBeEnabled();
-      await expect(own.getByRole("toolbar", { name: "Talk & Draw" })).toContainText(/0:0[1-9]/);
-      await own.screenshot({
-        path: join(repositoryRoot, ".visual-captures", "artifact-talk-recording.png"),
+      await marks(0);
+      await expect(undo).toHaveAttribute("aria-disabled", "true");
+
+      const draw = async (points: readonly (readonly [number, number])[]) => {
+        const [first, ...rest] = points.map(([x, y]) => [area.x + x, area.y + y] as const);
+        await own.mouse.move(...first!);
+        await own.mouse.down();
+        for (const point of rest) await own.mouse.move(...point);
+        await own.mouse.up();
+      };
+      // Around the box with the label, and far from it a cross, whose two lines are one mark.
+      await draw(
+        Array.from({ length: 33 }, (_, i) => [
+          0.33 * (1660 + 185 * Math.cos((i * Math.PI) / 16)),
+          0.33 * (1040 + 105 * Math.sin((i * Math.PI) / 16)),
+        ]),
+      );
+      await marks(1);
+      await draw([
+        [100, 560],
+        [130, 590],
+      ]);
+      await draw([
+        [130, 560],
+        [100, 590],
+      ]);
+      await marks(2);
+      const shown = await own.screenshot({
+        path: join(repositoryRoot, ".visual-captures", "talk-recording.png"),
       });
+      // The marks are above everything that the editor draws.
+      const ink = await cake.running().evaluate(({ nativeImage }, base64) => {
+        const bitmap = nativeImage.createFromBuffer(Buffer.from(base64, "base64")).toBitmap();
+        let yellow = 0;
+        for (let i = 0; i < bitmap.length; i += 4)
+          if (bitmap[i]! < 90 && bitmap[i + 1]! > 190 && bitmap[i + 2]! > 220) yellow++;
+        return yellow;
+      }, shown.toString("base64"));
+      expect(ink).toBeGreaterThan(1_000);
+
+      // Scrolling and zooming while recording keep every mark on its part of the drawing.
+      const unscrolled = await window.shows();
+      await own.mouse.move(area.x + 600, area.y + 500);
+      await own.mouse.wheel(60, 90);
+      await expect
+        .poll(async () => (await window.shows()).scrollY)
+        .toBeLessThan(unscrolled.scrollY);
+      await window.frame
+        .getByRole("group", { name: "Zoom", exact: true })
+        .getByRole("button", { name: "Zoom in" })
+        .click();
+      await expect.poll(async () => (await window.shows()).zoom).toBeGreaterThan(0.33);
+      await expect(own.getByRole("button", { name: /^Stop recording in/ })).toBeVisible();
+      await marks(2);
+      await expect
+        .poll(() =>
+          window.frame.locator("body").evaluate(() => {
+            const { text } = Reflect.get(globalThis, "cake").dictation.getSnapshot();
+            return text;
+          }),
+        )
+        .toContain("should");
+      await window.frame.getByLabel(/^Temporary marks/).focus();
       await own.keyboard.press("p");
       await expect(own.getByText("Paused")).toBeVisible();
-      await own.getByRole("button", { name: "Zoom in" }).click();
-      await expect.poll(async () => (await window.shows()).zoom).toBeGreaterThan(0.33);
-      await own.screenshot({ path: join(repositoryRoot, ".visual-captures", "artifact-talk.png") });
-      // Fail at the PNG boundary, before a model request. Check the actual exported pixels.
-      await own.evaluate(() => {
-        const encode = HTMLCanvasElement.prototype.toDataURL;
-        HTMLCanvasElement.prototype.toDataURL = function () {
-          Reflect.set(globalThis, "__crop", encode.call(this));
-          return "data:,";
+      await own.screenshot({ path: join(repositoryRoot, ".visual-captures", "talk-paused.png") });
+
+      // The first picture fails. Everything stays for the retry, whose real pixels are checked.
+      await window.frame.locator("body").evaluate(() => {
+        const { toBlob } = HTMLCanvasElement.prototype;
+        const pictures: string[] = [];
+        Reflect.set(globalThis, "__pictures", pictures);
+        let failed = false;
+        HTMLCanvasElement.prototype.toBlob = function (receive, ...options) {
+          if (failed) {
+            pictures.push(this.toDataURL());
+            toBlob.call(this, receive, ...options);
+          } else receive(null);
+          failed = true;
         };
       });
-      const send = own.getByRole("button", { name: "Send", exact: true });
-      await send.evaluate((button) =>
-        button.dispatchEvent(new MouseEvent("click", { bubbles: true })),
-      );
-      await expect(send).toBeEnabled();
-      await send.click();
-      await expect(own.getByText(/marked regions are too large/)).toBeVisible();
-      const crop = await own.evaluate(async () => {
-        const data: string = Reflect.get(globalThis, "__crop");
+      await own.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(own.getByText(/too large to send/)).toBeVisible();
+      await marks(2);
+      expect(cake.requests).toHaveLength(0);
+      await own.getByRole("button", { name: "Retry send" }).click();
+      await expect(own.getByText("Sent to “Cake Chat”")).toBeVisible();
+      await expect(talk).toBeVisible();
+      await expect(window.frame.getByLabel(/^Temporary marks/)).toHaveCount(0);
+
+      await expect.poll(() => cake.requests.length).toBe(1);
+      const { messages } = JSON.parse(cake.requests[0]!) as {
+        messages: { role: string; content: { type: string; text?: string }[] }[];
+      };
+      const sent = messages.findLast(({ role }) => role === "user")!.content;
+      const text = sent.map((part) => part.text ?? "").join("\n");
+      expect(text).toMatch(/^\[1\] on authority-box \(rectangle “Hello World”\)/m);
+      expect(text).toMatch(/^\[2\] on nothing/m);
+      expect(text).toContain("marks-1.png shows [1]\nmarks-2.png shows [2]");
+      expect(text).toContain("buttons");
+      // Cake Chat gets references to pictures, and hands them on.
+      expect(text.match(/<cake-task-input>.*?"name":"marks-\d\.png"/g)).toHaveLength(2);
+      const crop = await window.frame.locator("body").evaluate(async () => {
+        const [data] = Reflect.get(globalThis, "__pictures") as string[];
         const image = new Image();
-        image.src = data;
+        image.src = data!;
         await image.decode();
         const canvas = document.createElement("canvas");
         canvas.width = image.width;
@@ -1463,20 +1545,17 @@ test("a drawing in its own window takes a pen and stays in step with the chat", 
           if (pixels[i + 2]! - pixels[i]! > 60) blue++;
           if (pixels[i]! > 200 && pixels[i + 1]! > 150 && pixels[i + 2]! < 60) yellow++;
         }
-        return { data, width: image.width, height: image.height, blue, yellow };
+        return { data: data!, width: image.width, height: image.height, blue, yellow };
       });
+      await writeFile(
+        join(repositoryRoot, ".visual-captures", "talk-close-up.png"),
+        Buffer.from(crop.data.split(",")[1]!, "base64"),
+      );
       expect(crop.width).toBeGreaterThan(1300);
       expect(crop.height).toBeGreaterThan(990);
       expect(crop.blue).toBeGreaterThan(90000);
       expect(crop.yellow).toBeGreaterThan(2000);
-      await writeFile(
-        join(repositoryRoot, ".visual-captures", "artifact-talk-crop.png"),
-        Buffer.from(crop.data.split(",")[1]!, "base64"),
-      );
-      await expect(own.getByRole("button", { name: "Retry send" })).toBeEnabled();
-      await own.getByRole("button", { name: "Cancel" }).click();
-      await expect(talk).toBeVisible();
-      expect(await invoke<State>("artifacts.state.read", stateScope)).toEqual(before);
+      expect(await drawn()).toEqual(before);
       expect(await iframe.getAttribute("src")).toBe(address);
       // Undo still undoes the real pen stroke, never temporary ink or navigation.
       await window.press("ControlOrMeta+z");
@@ -1507,12 +1586,6 @@ test("a drawing in its own window takes a pen and stays in step with the chat", 
     await expect
       .poll(async () => (await reopened.element(stroke!.id))?.points)
       .toEqual(stroke!.points);
-    // A new template publishes its API directly. No test hook or legacy lookup needed.
-    await cake.publish(await readTemplate(), { expectedRevision: 1 });
-    await expect
-      .poll(() => reopened.canvas.evaluate(() => Boolean(Reflect.get(globalThis, "cakeDrawing"))))
-      .toBe(true);
-    await expect(again.getByRole("button", { name: "Talk & Draw" })).toBeVisible();
   } finally {
     await cake.remove();
   }

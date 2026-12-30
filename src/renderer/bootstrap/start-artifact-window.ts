@@ -5,6 +5,7 @@ import type { StoreSnapshot } from "r-state-tree";
 import {
   ARTIFACT_WINDOW_ATTACHMENT_QUERY,
   ARTIFACT_WINDOW_CHAT_QUERY,
+  ARTIFACT_WINDOW_CHAT_TITLE_QUERY,
   ARTIFACT_WINDOW_QUERY,
   ARTIFACT_WINDOW_STATE_QUERY,
   ArtifactWindowTarget,
@@ -35,6 +36,9 @@ export const artifactWindowTarget = (query: URLSearchParams) =>
       lineageId: query.get(ARTIFACT_WINDOW_QUERY),
       ...(query.has(ARTIFACT_WINDOW_CHAT_QUERY)
         ? { sessionId: query.get(ARTIFACT_WINDOW_CHAT_QUERY) }
+        : null),
+      ...(query.has(ARTIFACT_WINDOW_CHAT_TITLE_QUERY)
+        ? { chatTitle: query.get(ARTIFACT_WINDOW_CHAT_TITLE_QUERY) }
         : null),
       ...(query.has(ARTIFACT_WINDOW_STATE_QUERY)
         ? { stateSessionId: query.get(ARTIFACT_WINDOW_STATE_QUERY) }

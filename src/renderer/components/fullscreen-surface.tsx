@@ -113,7 +113,7 @@ export function FullscreenSurface({
         className="box-content flex h-title-bar shrink-0 items-center justify-between gap-4 border-b border-border/65 bg-background/95 pr-3.5 pl-[84px] backdrop-blur-md [-webkit-app-region:drag]"
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div className="flex min-w-20 flex-1 items-center gap-2">
           {showEyebrow && (
             <span
               title={eyebrow}
@@ -129,7 +129,7 @@ export function FullscreenSurface({
             {title}
           </h2>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
+        <div className="flex min-w-0 items-center gap-1.5 [-webkit-app-region:no-drag] *:shrink-0 [&>*:has([data-slot=widget-toolbar])]:shrink">
           {toolbar}
           {toolbar && <div className="mx-0.5 h-4 w-px shrink-0 bg-border/60" aria-hidden="true" />}
           <IconButton

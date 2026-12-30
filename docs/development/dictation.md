@@ -218,6 +218,8 @@ or muted and changes neither. It needs the installed recognition model and follo
 voices, microphone and **Text processing** settings. Without a model it says so, and notes per
 mark work as before.
 
+Widgets record with the same store. See [views of widgets](../architecture/s4-artifact-protocol.md#buttons-dictation-and-messages-of-a-view).
+
 - `CaptureRecordingStore` keeps the audio in memory until it is recognized, so the microphone never
   waits for the engine. After an engine failure it reads the audio again once by itself, and then on
   **Try again**. A recording stops after 10 minutes, and **Record more** continues the same timeline.

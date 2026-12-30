@@ -38,7 +38,10 @@ export const affectedTestRules: AffectedTestRule[] = [
   { files: ["docs/agent/**"], affects: ["tests/app/agent/cake-agent-documentation.test.ts"] },
   {
     files: [".agents/skills/excalidraw-artifacts/**"],
-    affects: ["tests/app/agent/skill-widget-templates.test.ts"],
+    affects: [
+      "tests/app/agent/skill-widget-templates.test.ts",
+      "tests/app/agent/talk-and-draw-template.test.ts",
+    ],
   },
   {
     files: ["src/integration-sdk.ts"],

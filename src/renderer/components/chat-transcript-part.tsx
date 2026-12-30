@@ -363,6 +363,7 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
         <ArtifactHost
           record={record}
           stateSessionId={behavior.messageReferenceSessionId}
+          openedFrom={behavior.messageReferenceSessionId ?? null}
           inlineWidgets={behavior.inlineWidgets}
           onOpenSourceLocation={behavior.openSourceLocation}
           presentation="inline"

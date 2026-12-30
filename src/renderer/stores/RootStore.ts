@@ -126,7 +126,8 @@ import {
   decodeArtifactRevisionNumber,
   type ArtifactLineageId,
 } from "../../contracts/artifacts/artifact-lineage";
-import { ArtifactTalkStore } from "./ArtifactTalkStore";
+import { WidgetViewsStore } from "./WidgetViewsStore";
+import type { WidgetViewChat } from "./WidgetViewStore";
 import type {
   ArtifactWindowState,
   ArtifactWindowTarget,
@@ -215,17 +216,6 @@ export class RootStore extends Store<{
       browserHistory: this.props.browserHistory,
     });
   }
-  @child get artifactTalk(): ArtifactTalkStore | undefined {
-    const target = this.props.artifactPage;
-    return target?.sessionId
-      ? createStore(ArtifactTalkStore, {
-          target,
-          client: this.client,
-          dictation: () => this.dictationStore,
-        })
-      : undefined;
-  }
-
   @child
   get screenCaptureStore(): ScreenCaptureAttachmentStore {
     return createStore(ScreenCaptureAttachmentStore, {
@@ -582,10 +572,49 @@ export class RootStore extends Store<{
   }
 
   @child
+  get widgetViewsStore(): WidgetViewsStore {
+    return createStore(WidgetViewsStore, {
+      client: this.client,
+      dictation: () => this.dictationStore,
+      silence: () => this.conversationModeStore.exit("dictation-started"),
+      chat: (sessionId) => this.widgetChat(sessionId),
+      toasts: this.toastStore,
+      ...(this.props.browserHost && {
+        unavailable: "Recording in a widget needs the Cake desktop app.",
+      }),
+    });
+  }
+  /** Automation sessions take no messages. */
+  private widgetChat(sessionId: string): WidgetViewChat | null {
+    const page = this.props.artifactPage;
+    const kind = isCakeChatSessionId(sessionId)
+      ? sessionId === CAKE_CHAT_SESSION_ID
+        ? "cake-chat"
+        : "project-chat"
+      : this.automationSessionsStore.hasSession(sessionId)
+        ? undefined
+        : "project-session";
+    if (!kind) return null;
+    return {
+      sessionId,
+      kind,
+      title: this.chatTitle(sessionId) ?? page?.chatTitle ?? "the chat it was opened from",
+    };
+  }
+  private chatTitle(sessionId: string) {
+    const title =
+      this.sessionCatalogStore.find(sessionId)?.title ??
+      this.cakeChatCollectionStore.summaries.find((chat) => chat.sessionId === sessionId)?.title;
+    return title?.trim() || undefined;
+  }
+
+  @child
   get inlineWidgetStore(): InlineWidgetStore {
     // Both would need a chat in this window.
-    if (this.props.artifactPage) return createStore(InlineWidgetStore, {});
+    if (this.props.artifactPage)
+      return createStore(InlineWidgetStore, { views: this.widgetViewsStore });
     return createStore(InlineWidgetStore, {
+      views: this.widgetViewsStore,
       composer: () => this.widgetComposerStore,
       openInWidgets: (widget, sessionId, publishedAt) => {
         const lineageId = decodeArtifactLineageId(widget.id);
@@ -730,10 +759,11 @@ export class RootStore extends Store<{
     if (!this.canOpenArtifactWindow)
       throw new Error("Cake's browser version can't open windows. Use the desktop app.");
     const options = { signal: this.signal };
+    const chatTitle = sessionId && this.chatTitle(sessionId)?.slice(0, 200);
     // Rejects an unknown artifact here, not in an empty window.
     await this.client.artifacts.referenceMetadata(formatArtifactRef({ lineageId }), options);
     return this.client.electron.openArtifactWindow(
-      { ...state, lineageId, ...(sessionId ? { sessionId } : null) },
+      { ...state, lineageId, ...(sessionId && { sessionId, ...(chatTitle && { chatTitle }) }) },
       options,
     );
   }
@@ -1332,7 +1362,10 @@ export class RootStore extends Store<{
       deviceId: () => this.dictationStore.deviceId,
       suspendDictation: async () => this.dictationStore.pauseCapture("voice-mode"),
       canReleaseRecognition: () => !this.dictationStore.enabled,
-      claimCapture: () => this.dictationStore.claimCapture(),
+      claimCapture: () => {
+        this.widgetViewsStore.stopRecordings("Voice mode");
+        this.dictationStore.claimCapture();
+      },
     });
   }
 
@@ -1356,9 +1389,12 @@ export class RootStore extends Store<{
       postProcess: (input, options) => this.client.workspaces.postProcessDictation(input, options),
       messagesCleanedOnSend: () => this.settingsStore.cakePrompts.postProcessOnSend,
       microphone: this.props.microphone ?? microphone,
-      beforeCapture: () => this.conversationModeStore.exit("dictation-started"),
+      beforeCapture: () => {
+        this.widgetViewsStore.stopRecordings("Dictation");
+        return this.conversationModeStore.exit("dictation-started");
+      },
       onCaptureTaken: () => {
-        this.artifactTalk?.recording?.yieldEngine();
+        this.widgetViewsStore.stopRecordings();
         const { phase } = this.conversationModeStore;
         if (phase === "active" || phase === "preparing")
           void this.conversationModeStore.exit("other-window");

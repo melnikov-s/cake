@@ -1,0 +1,303 @@
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { observer, useStore } from "r-state-tree/react";
+import type { WidgetAction, WidgetActionIcon } from "../../contracts/widgets/widget-view";
+import { captureTime } from "../../contracts/desktop/capture-text";
+import { visibleActions } from "../lib/visible-actions";
+import { cn } from "../lib/utils";
+import { RootStore } from "../stores/RootStore";
+import type { WidgetViewStore } from "../stores/WidgetViewStore";
+import { Button } from "./ui/button";
+import { LoadingSpinner } from "./ui/loading-state";
+import { Popover, PopoverContent, PopoverIconTrigger } from "./ui/popover";
+import { VoiceMeter } from "./ui/voice-meter";
+import {
+  CheckIcon,
+  CopyIcon,
+  EditIcon,
+  EraserIcon,
+  HandIcon,
+  InfoIcon,
+  LinkIcon,
+  MicrophoneIcon,
+  MoreIcon,
+  MoveIcon,
+  PauseIcon,
+  PlayIcon,
+  PlusIcon,
+  ReloadIcon,
+  RemoveIcon,
+  SearchIcon,
+  SendIcon,
+  SettingsIcon,
+  StarIcon,
+  StopIcon,
+  UndoIcon,
+  ZoomInIcon,
+  ZoomOutIcon,
+} from "./ui/icons";
+
+const icons = {
+  check: () => <CheckIcon />,
+  copy: () => <CopyIcon />,
+  edit: () => <EditIcon />,
+  erase: () => <EraserIcon />,
+  hand: () => <HandIcon />,
+  info: () => <InfoIcon />,
+  link: () => <LinkIcon />,
+  microphone: () => <MicrophoneIcon />,
+  move: () => <MoveIcon />,
+  pause: () => <PauseIcon />,
+  play: () => <PlayIcon />,
+  plus: () => <PlusIcon />,
+  refresh: () => <ReloadIcon />,
+  remove: () => <RemoveIcon />,
+  search: () => <SearchIcon />,
+  send: () => <SendIcon />,
+  settings: () => <SettingsIcon />,
+  star: () => <StarIcon />,
+  undo: () => <UndoIcon />,
+  "zoom-in": () => <ZoomInIcon />,
+  "zoom-out": () => <ZoomOutIcon />,
+} satisfies Record<WidgetActionIcon, () => React.JSX.Element>;
+
+function ActionButton({
+  action,
+  menu = false,
+  onPress,
+}: {
+  action: WidgetAction;
+  menu?: boolean;
+  onPress?(event: MouseEvent): void;
+}) {
+  const { disabled, pressed } = action;
+  const reason = disabled === true || !disabled ? undefined : disabled;
+  return (
+    <Button
+      size="sm"
+      role={menu ? (pressed === undefined ? "menuitem" : "menuitemcheckbox") : undefined}
+      variant={action.prominent && !menu ? "default" : "ghost"}
+      title={reason ?? action.description}
+      // Stays focusable, so that everyone can learn the reason.
+      aria-disabled={disabled ? true : undefined}
+      aria-description={reason ?? action.description}
+      aria-pressed={menu ? undefined : pressed}
+      aria-checked={menu ? pressed : undefined}
+      className={cn(
+        "shrink-0 gap-1.5",
+        menu && "w-full justify-start px-2",
+        !(action.prominent && !menu) && "text-foreground",
+        pressed && "bg-muted",
+        disabled && "cursor-default opacity-45",
+      )}
+      onClick={onPress}
+    >
+      {action.icon && icons[action.icon]()}
+      {action.label}
+    </Button>
+  );
+}
+
+const WidgetActions = observer(function WidgetActions({ view }: { view: WidgetViewStore }) {
+  const { actions } = view;
+  const [open, setOpen] = useState(false);
+  const container = useRef<HTMLDivElement>(null);
+  const sizes = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState<ReadonlySet<string>>();
+  useLayoutEffect(() => {
+    const outer = container.current;
+    const row = sizes.current;
+    if (!outer || !row) return;
+    const measure = () => {
+      const widths = Array.from(row.children, (child) => child.getBoundingClientRect().width);
+      // Text has fractions of a pixel, and `clientWidth` would round them away.
+      const available = Math.ceil(outer.getBoundingClientRect().width);
+      const next = visibleActions(actions, widths, available);
+      setVisible((now) =>
+        now?.size === next.size && [...next].every((id) => now.has(id)) ? now : next,
+      );
+    };
+    measure();
+    if (!window.ResizeObserver) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(outer);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [actions]);
+  if (!actions.length) return null;
+  const more = actions.filter(({ id }) => visible && !visible.has(id));
+  const press = (action: WidgetAction) => (event: MouseEvent) =>
+    view.press(action.id, event.nativeEvent.isTrusted);
+  return (
+    <div
+      ref={container}
+      role="group"
+      aria-label={`Actions of ${view.title}`}
+      data-widget-actions
+      className="min-w-8 shrink overflow-hidden"
+    >
+      {/* Keeps the full width, so the bar knows when more buttons fit again. */}
+      <div aria-hidden="true" inert className="invisible h-0 overflow-hidden">
+        <div ref={sizes} className="flex w-max gap-1">
+          {actions.map((action) => (
+            <ActionButton key={action.id} action={action} />
+          ))}
+        </div>
+      </div>
+      <div className="flex items-center justify-end gap-1">
+        {actions
+          .filter((action) => !more.includes(action))
+          .map((action) => (
+            <ActionButton key={action.id} action={action} onPress={press(action)} />
+          ))}
+        {more.length > 0 && (
+          <Popover open={open} onOpenChange={setOpen}>
+            <PopoverIconTrigger
+              tooltip={`More actions of ${view.title}`}
+              aria-haspopup="menu"
+              className="shrink-0"
+            >
+              <MoreIcon />
+            </PopoverIconTrigger>
+            <PopoverContent
+              role="menu"
+              aria-label={`More actions of ${view.title}`}
+              align="end"
+              className="w-56 p-1"
+            >
+              {more.map((action) => (
+                <ActionButton
+                  key={action.id}
+                  menu
+                  action={action}
+                  onPress={(event) => {
+                    if (action.disabled) return;
+                    press(action)(event);
+                    setOpen(false);
+                  }}
+                />
+              ))}
+            </PopoverContent>
+          </Popover>
+        )}
+      </div>
+    </div>
+  );
+});
+
+/** Cake's own sign that a widget listens. No widget can change or hide it. */
+const RecordingStatus = observer(function RecordingStatus({ view }: { view: WidgetViewStore }) {
+  const { recording } = view;
+  if (!recording) return null;
+  const listening = recording.active && !recording.paused;
+  return (
+    <>
+      <span
+        className={cn(
+          "flex shrink-0 items-center gap-1.5 text-xs font-medium tabular-nums",
+          listening ? "text-destructive" : "text-muted-foreground",
+        )}
+      >
+        {listening ? (
+          recording.phase === "starting" ? (
+            <LoadingSpinner />
+          ) : (
+            <VoiceMeter level={recording.level} size="sm" />
+          )
+        ) : (
+          <span>{recording.paused ? "Paused" : "Recorded"}</span>
+        )}
+        {captureTime(recording.elapsedMs)}
+      </span>
+      {recording.active ? (
+        <Button
+          size="sm"
+          variant="outline"
+          className="shrink-0 gap-1"
+          aria-label={`Stop recording in ${view.title}`}
+          onClick={() => void recording.stop()}
+        >
+          <StopIcon />
+          Stop
+        </Button>
+      ) : (
+        <Button
+          size="sm"
+          variant="outline"
+          className="shrink-0"
+          aria-label={`Discard the recording in ${view.title}`}
+          onClick={() => view.discard()}
+        >
+          Discard
+        </Button>
+      )}
+    </>
+  );
+});
+
+/** What Cake shows for one widget view: the widget's buttons, and beside them Cake's own state. */
+export const WidgetToolbar = observer(function WidgetToolbar({
+  view,
+  divided = false,
+}: {
+  view: WidgetViewStore;
+  /** Cake's own controls follow. */
+  divided?: boolean;
+}) {
+  const status = useRef<HTMLDivElement>(null);
+  const recording = Boolean(view.recording);
+  useEffect(() => {
+    const element = status.current;
+    if (!recording || !element || !window.IntersectionObserver) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      view.toolbarVisible = entry?.isIntersecting ?? true;
+    });
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      view.toolbarVisible = true;
+    };
+  }, [recording, view]);
+  if (!view.actions.length && !recording) return null;
+  return (
+    <div
+      data-slot="widget-toolbar"
+      className="flex min-w-0 items-center gap-2 [app-region:no-drag]"
+      // Toolbars can sit in a handle that drags the whole widget.
+      onPointerDown={(event) => event.stopPropagation()}
+    >
+      <WidgetActions view={view} />
+      {recording && (
+        <div
+          ref={status}
+          role="group"
+          aria-label={`Recording in ${view.title}`}
+          className="flex shrink-0 items-center gap-1.5"
+        >
+          <RecordingStatus view={view} />
+        </div>
+      )}
+      {divided && <div aria-hidden="true" className="h-4 w-px shrink-0 bg-border/60" />}
+    </div>
+  );
+});
+
+/** Stop stays in reach while the widget that listens is scrolled away or behind another tab. */
+export const HiddenWidgetRecordings = observer(function HiddenWidgetRecordings() {
+  const { hiddenRecordings } = useStore(RootStore).widgetViewsStore;
+  if (!hiddenRecordings.length) return null;
+  return (
+    <div className="fixed top-[calc(60px+var(--safe-top))] left-1/2 z-50 flex -translate-x-1/2 flex-col gap-2">
+      {hiddenRecordings.map((view) => (
+        <div
+          key={view.props.id}
+          role="group"
+          aria-label={`Recording in ${view.title}`}
+          className="flex max-w-96 items-center gap-2 rounded-lg border border-border bg-popover py-1 pr-1 pl-3 text-popover-foreground shadow-md"
+        >
+          <span className="min-w-0 truncate text-xs">{view.title}</span>
+          <RecordingStatus view={view} />
+        </div>
+      ))}
+    </div>
+  );
+});

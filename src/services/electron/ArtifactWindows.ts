@@ -2,6 +2,7 @@ import { BrowserWindow } from "electron";
 import {
   ARTIFACT_WINDOW_ATTACHMENT_QUERY,
   ARTIFACT_WINDOW_CHAT_QUERY,
+  ARTIFACT_WINDOW_CHAT_TITLE_QUERY,
   ARTIFACT_WINDOW_QUERY,
   ARTIFACT_WINDOW_STATE_QUERY,
   type ArtifactWindowTarget,
@@ -116,11 +117,12 @@ export class ArtifactWindows {
 
   private load(
     window: BrowserWindow,
-    { lineageId, sessionId, stateSessionId, attachmentId }: ArtifactWindowTarget,
+    { lineageId, sessionId, chatTitle, stateSessionId, attachmentId }: ArtifactWindowTarget,
   ) {
     const query = {
       [ARTIFACT_WINDOW_QUERY]: lineageId,
       ...(sessionId ? { [ARTIFACT_WINDOW_CHAT_QUERY]: sessionId } : null),
+      ...(chatTitle ? { [ARTIFACT_WINDOW_CHAT_TITLE_QUERY]: chatTitle } : null),
       ...(stateSessionId ? { [ARTIFACT_WINDOW_STATE_QUERY]: stateSessionId } : null),
       ...(attachmentId ? { [ARTIFACT_WINDOW_ATTACHMENT_QUERY]: attachmentId } : null),
     };

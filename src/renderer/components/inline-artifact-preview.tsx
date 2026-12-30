@@ -65,6 +65,7 @@ export const InlineArtifactPreview = observer(function InlineArtifactPreview({
           <ArtifactHost
             record={record}
             stateSessionId={stateSessionId}
+            openedFrom={stateSessionId ?? null}
             inlineWidgets={inlineWidgets}
             presentation="inline"
             onOpenInWidgets={() => store.toggle(key)}

@@ -855,7 +855,12 @@ it.each([
     using _fixture = f.fixture;
     const { user, view, frame } = await openFromDirectory(f, options);
     const name = "Open Activity monitor in its own window";
-    const target = { lineageId: "first", sessionId: projectChat, ...state };
+    const target = {
+      lineageId: "first",
+      sessionId: projectChat,
+      chatTitle: "project",
+      ...state,
+    };
     await user.click(screen.getByRole("button", { name }));
     await waitFor(() => expect(f.openArtifactWindow).toHaveBeenCalledTimes(1));
     expect(f.openArtifactWindow.mock.lastCall?.[0]).toEqual(target);
