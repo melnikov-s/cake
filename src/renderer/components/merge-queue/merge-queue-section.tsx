@@ -14,12 +14,12 @@ export function MergeQueueSection({
 }) {
   const titleId = useId();
   return (
-    <section aria-labelledby={titleId} className="grid min-w-0 gap-1.5">
+    <section aria-labelledby={titleId} className="grid min-w-0 gap-1.5 border-t border-border pt-4">
       <div className="flex min-h-7 flex-wrap items-center gap-x-3 gap-y-1">
-        <h2 id={titleId} className="text-sm font-semibold">
+        <h2 id={titleId} className="text-base font-semibold tracking-tight">
           {title}
         </h2>
-        {detail && <span className="text-xs text-muted-foreground tabular-nums">{detail}</span>}
+        {detail && <span className="text-sm text-foreground/80 tabular-nums">{detail}</span>}
         {actions && <div className="ml-auto flex items-center gap-2">{actions}</div>}
       </div>
       {children}

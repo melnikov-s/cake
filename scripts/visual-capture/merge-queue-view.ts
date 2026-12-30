@@ -6,6 +6,9 @@ const headlines: Record<string, string | RegExp> = {
   waiting: /^Next batch starts in/,
   selected: "3 sessions wait for you to start",
   checking: "Checking 2 sessions",
+  rechecking: "Checking 2 sessions",
+  history: "Nothing is waiting",
+  "queue-settings": /^Next batch starts in/,
   parallel: "Checking 2 sessions",
   repairing: "An agent is repairing the batch of 2 sessions",
   repaired: "Nothing is waiting",
@@ -55,6 +58,20 @@ export function createMergeQueueViewScenario(base: VisualCaptureScenario): Visua
         await queue.getByRole("button", { name: /^pnpm test:unit Running/ }).click();
       if (state === "parallel")
         await queue.getByRole("button", { name: /^pnpm test Running/ }).click();
+      if (state === "rechecking") {
+        await expect(
+          queue.getByRole("button", { name: "Earlier checks and repairs" }),
+        ).toHaveAttribute("aria-expanded", "false");
+        await expect(
+          queue.getByRole("button", { name: /^pnpm test Running.*Live log/ }),
+        ).toBeVisible();
+      }
+      if (state === "queue-settings") {
+        await queue.getByRole("button", { name: "Settings", exact: true }).click();
+        await expect(view.getByRole("dialog", { name: "Merge queue settings" })).toBeVisible();
+      }
+      if (state === "repaired" || state === "history")
+        await queue.getByRole("button", { name: "History", exact: true }).click();
       if (state === "repaired")
         await queue
           .getByRole("region", { name: "History", exact: true })
@@ -66,6 +83,14 @@ export function createMergeQueueViewScenario(base: VisualCaptureScenario): Visua
           .getByRole("dialog", { name: "Cake settings", exact: true })
           .getByRole("heading", { name: "Merge queue", exact: true })
           .evaluate((element) => element.scrollIntoView({ block: "start" }));
+      // Row hover targets extend into the gutter. The pane itself must never scroll sideways.
+      await expect
+        .poll(() =>
+          view
+            .locator('[data-slot="merge-queue-view"]')
+            .evaluate((element) => element.scrollWidth - element.clientWidth),
+        )
+        .toBe(0);
       await view.mouse.move(1, 1);
       await view.waitForFunction(() => document.fonts.status === "loaded");
     },

@@ -38,7 +38,7 @@ dictation word (`word`), a changed prompt (`prompt`) and something that only the
 where a session group with more than 40 sessions ends, with "Show more" above the resolved sessions.
 
 `merge-queue-view` shows the merge queue in the main pane and its row in the sidebar: `waiting`, `selected` (only
-the user starts batches), `checking`, `repairing` (an agent has a batch whose check failed), `repaired` (that batch in the history), `closing` (merged sessions that Cake still closes), `stopped` by that agent after a failed test, `slept`, `empty`, `landing-hold` with a session that Project Chat holds, `all-held` where all of them are held for a reason, and `settings` for its part of Project settings. It renders the
+the user starts batches), `checking`, `parallel` (per-step output), `rechecking` (live check after repairs, nothing waiting), `history`, `queue-settings`, `repairing` (an agent has a batch whose check failed), `repaired` (that batch in the history), `closing` (merged sessions that Cake still closes), `stopped` by that agent after a failed test, `slept`, `empty`, `landing-hold` with a session that Project Chat holds, `all-held` where all of them are held for a reason, and `settings` for its part of Project settings. It renders the
 real app over made-up backend updates, because no seeded backend holds a check or a repair still. At 620 px or less it is
 the phone layout.
 

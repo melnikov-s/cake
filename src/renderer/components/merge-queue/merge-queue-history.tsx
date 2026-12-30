@@ -8,7 +8,6 @@ import { MetaList } from "../ui/meta-list";
 import { ShortTime } from "../ui/short-time";
 import { MergeBatchRepair } from "./merge-batch-repair";
 import { MergeCheck } from "./merge-check";
-import { MergeQueueSection } from "./merge-queue-section";
 import { MergeQueueSession } from "./merge-queue-session";
 
 const starters = {
@@ -25,7 +24,8 @@ const FinishedBatch = observer(function FinishedBatch({ batch }: { batch: MergeB
   return (
     <li className="border-b border-hairline-subtle last:border-b-0">
       <DisclosureTrigger
-        className="min-h-9"
+        className="min-h-10 text-sm"
+        wrapTitle
         open={open}
         status={status}
         title={title}
@@ -74,14 +74,15 @@ export const MergeQueueHistory = observer(function MergeQueueHistory({
   projectPath: string;
 }) {
   const batches = useStore(RootStore).mergeQueueStore.history(projectPath);
-  if (!batches.length) return null;
   return (
-    <MergeQueueSection title="History">
+    <section aria-label="History" className="grid min-w-0 gap-2">
+      <h1 className="font-display text-xl font-semibold tracking-tight">Past batches</h1>
+      {!batches.length && <p className="text-sm text-foreground/80">No finished batches yet.</p>}
       <ul>
         {batches.map((batch) => (
           <FinishedBatch key={batch.id} batch={batch} />
         ))}
       </ul>
-    </MergeQueueSection>
+    </section>
   );
 });

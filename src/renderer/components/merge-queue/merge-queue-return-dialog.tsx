@@ -21,15 +21,17 @@ export const MergeQueueReturnDialog = observer(function MergeQueueReturnDialog({
   const { returning } = store;
   if (!returning) return null;
   const { sessionIds, note } = returning;
+  const members = store.queue(projectPath).sessions.filter((session) => session.inBatch);
+  const affected = members.filter(({ sessionId }) => sessionIds.includes(sessionId)).length;
   const sending = store.isPending("return");
   const titles = sessionIds.map((id) => sessionMetadataStore.sessionTitle(id) ?? "Session");
   return (
     <DialogBackdrop
       aria-labelledby="merge-queue-return-title"
-      aria-describedby="merge-queue-return-sessions"
+      aria-describedby="merge-queue-return-sessions merge-queue-return-effect"
       onClose={() => store.dropNote()}
     >
-      <DialogContent>
+      <DialogContent className="max-h-[90vh] overflow-y-auto">
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -37,10 +39,26 @@ export const MergeQueueReturnDialog = observer(function MergeQueueReturnDialog({
           }}
         >
           <DialogTitle id="merge-queue-return-title">
-            {`Send ${countOf(sessionIds.length, "session")} back`}
+            {`Request changes from ${countOf(sessionIds.length, "session")}`}
           </DialogTitle>
-          <DialogDescription id="merge-queue-return-sessions">
+          <DialogDescription
+            id="merge-queue-return-sessions"
+            className="mt-2 text-sm font-medium wrap-anywhere text-foreground"
+          >
             {titles.join(", ")}
+          </DialogDescription>
+          <DialogDescription
+            id="merge-queue-return-effect"
+            className="mt-2 text-sm leading-relaxed text-foreground/80"
+          >
+            {sessionIds.length === 1
+              ? "This session leaves the queue and gets your note. It can rejoin when it reports ready again."
+              : "These sessions leave the queue and each gets your note. They can rejoin when they report ready again."}
+            {affected > 0
+              ? affected === members.length
+                ? " This ends the current batch."
+                : " Cake will check the remaining sessions without this work."
+              : members.length > 0 && " The current batch continues unchanged."}
           </DialogDescription>
           <Textarea
             className="mt-4"
@@ -58,7 +76,7 @@ export const MergeQueueReturnDialog = observer(function MergeQueueReturnDialog({
               Cancel
             </Button>
             <Button type="submit" disabled={sending || !note.trim()} aria-busy={sending}>
-              Send back
+              Request changes
             </Button>
           </DialogFooter>
         </form>

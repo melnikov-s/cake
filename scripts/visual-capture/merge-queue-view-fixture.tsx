@@ -278,6 +278,56 @@ const scenes: Record<string, Scene> = {
     queue: { sessions: collecting.queue!.sessions },
   },
   settings: collecting,
+  "queue-settings": collecting,
+  history: { automatic: true, batches: earlier },
+  rechecking: {
+    automatic: true,
+    queue: {
+      sessions: [
+        { sessionId: "passkey", inBatch: true },
+        { sessionId: "usage", inBatch: true },
+      ],
+      activity: "checking",
+      agentSessionId: "repair",
+    },
+    batches: [
+      {
+        ...failedBatch,
+        startedAt: ago(30),
+        earlierAgents: [
+          {
+            sessionId: "repair-lint",
+            worktreePath: "/worktrees/repair-lint",
+            startedAt: ago(25),
+            failure: "pnpm lint fails",
+            repair: { reason: "Remove an import that nothing uses", commit: commit(11) },
+          },
+        ],
+        repair: {
+          managerSessionId: "repair",
+          reason: "Count a resolved session only once",
+          commit: commit(14),
+        },
+        checks: [
+          ...failedBatch.checks,
+          { ...install, commit: commit(14) },
+          beside("pnpm format:check", 1, 0.05, {
+            commit: commit(14),
+            endedAt: ago(0.95),
+            result: "passed",
+          }),
+          beside("pnpm lint", 1, 0.2, { commit: commit(14), endedAt: ago(0.8), result: "passed" }),
+          beside("pnpm typecheck", 1, 0.5, {
+            commit: commit(14),
+            endedAt: ago(0.5),
+            result: "passed",
+          }),
+          beside("pnpm test", 1, 3, { id: "check", commit: commit(14) }),
+        ],
+      },
+      ...earlier,
+    ],
+  },
   minimum: {
     ...collecting,
     queue: { sessions: [...waiting("passkey", "usage"), held], missingSessions: 1 },
@@ -492,7 +542,7 @@ const fixture = createRendererStoreFixture({
       settings: {
         ...defaultProjectSettings(),
         mergeCheckCommand: command,
-        ...(state === "minimum" || state === "settings"
+        ...(state === "minimum" || state === "settings" || state === "queue-settings"
           ? { mergeBatchTriggerSessions: 5, mergeBatchMinimumSessions: 3 }
           : null),
       },
@@ -577,7 +627,8 @@ const theme = query.get("theme") === "dark" ? "dark" : "light";
 // The app applies the theme of its own settings once it renders.
 fixture.root.settingsStore.appearance.setTheme(theme);
 applyDocumentTheme(theme);
-fixture.root.workspaceNavigatorStore.show("sessions");
+if (query.has("browser")) fixture.root.workspaceNavigatorStore.close();
+else fixture.root.workspaceNavigatorStore.show("sessions");
 await fixture.root.navigationStore.openMergeQueue(path);
 if (state === "settings") fixture.root.projectSettingsStore.open(path);
 createRoot(document.getElementById("root")!).render(

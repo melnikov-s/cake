@@ -10,6 +10,7 @@ import { NavItem } from "../ui/nav-item";
 export const MergeQueueSession = observer(function MergeQueueSession({
   sessionId,
   title,
+  label,
   leading,
   facts = [],
   note,
@@ -19,6 +20,8 @@ export const MergeQueueSession = observer(function MergeQueueSession({
   sessionId: string;
   /** What a finished batch called it, once Cake does not list the session any more. */
   title?: string;
+  /** When the generated session name repeats the status above it. */
+  label?: string;
   leading?: ReactNode;
   facts?: readonly ReactNode[];
   /** What the user or an agent wrote about it. */
@@ -46,12 +49,17 @@ export const MergeQueueSession = observer(function MergeQueueSession({
       {leading}
       <div className="min-w-0 flex-1">
         <NavItem
-          className="-mx-2 w-[calc(100%+1rem)] text-foreground"
-          actionProps={{ "aria-label": name }}
-          label={<span title={name}>{name}</span>}
+          wholeRowAction
+          className="-mx-2 w-[calc(100%+1rem)] text-sm text-foreground"
+          actionProps={{ "aria-label": label ? `${label}: ${name}` : name }}
+          label={
+            <span className="wrap-anywhere" title={name}>
+              {label ?? name}
+            </span>
+          }
           description={
             (facts.some(Boolean) || status) && (
-              <span className="flex min-w-0 items-center gap-1.5">
+              <span className="flex min-w-0 items-center gap-1.5 wrap-anywhere text-foreground/80">
                 <MetaList items={[...facts, status]} />
                 <SessionActivityIndicator activity={activity} />
               </span>
@@ -64,7 +72,7 @@ export const MergeQueueSession = observer(function MergeQueueSession({
           }
         />
         {note && (
-          <p className="pb-1 text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere text-muted-foreground">
+          <p className="pb-1 text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere text-foreground/80">
             {note}
           </p>
         )}

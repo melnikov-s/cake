@@ -37,31 +37,39 @@ export const MergeCheckSteps = observer(function MergeCheckSteps({
     <>
       <ol
         aria-label={label}
-        className="grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-2 phone:grid-cols-1"
+        className="@container grid min-w-0 divide-y divide-hairline-subtle rounded-md border border-hairline"
       >
         {steps.map((step) => {
           const { key, command, status, startedAt, endedAt } = step;
+          const log = status === "running" ? "Live log" : status === "failed" ? "Log" : undefined;
           return (
-            <li key={key} data-status={status} className="min-w-0">
+            <li
+              key={key}
+              data-status={status}
+              className="min-w-0 first:rounded-t-md last:rounded-b-md data-[status=running]:bg-accent/10 data-[status=failed]:bg-destructive/10"
+            >
               <Button
                 variant="ghost"
                 iconSize="inline"
-                className="grid h-auto w-full min-w-0 content-start justify-stretch gap-1 border border-hairline-subtle px-2.5 py-2 text-left font-normal aria-expanded:bg-muted/65"
+                className="grid h-auto min-h-8 w-full min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-2 px-3 py-1 text-left font-normal whitespace-normal text-foreground aria-expanded:bg-muted/65 @min-[30rem]:grid-cols-[minmax(0,1fr)_10rem_6.5rem]"
                 title={command}
                 aria-expanded={step === open}
                 aria-controls={step === open ? id : undefined}
                 onClick={() => store.toggleStep(key)}
               >
-                <code className="truncate font-mono text-foreground">{command}</code>{" "}
-                <span className="flex items-center gap-2 tabular-nums">
+                <code className="line-clamp-2 font-mono wrap-anywhere">{command}</code>{" "}
+                <span className="flex min-w-0 items-center gap-2 text-foreground/85 tabular-nums">
                   <StatusDot status={stepDots[status]} />
                   <span className="truncate">{stepLabel(step)}</span>
                   {startedAt !== undefined && (
-                    <span> {formatElapsed((endedAt ?? now) - startedAt)}</span>
+                    <span className="ml-auto"> {formatElapsed((endedAt ?? now) - startedAt)}</span>
                   )}
+                </span>
+                <span className="flex items-center justify-end gap-1.5 text-xs font-medium">
+                  {log && ` ${log}`}
                   <ChevronIcon
                     className={cn(
-                      "ml-auto shrink-0 transition-transform",
+                      "shrink-0 text-muted-foreground transition-transform",
                       step === open && "rotate-180",
                     )}
                   />

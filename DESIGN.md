@@ -126,10 +126,10 @@ Beside its name the row counts down to the next batch ("3 in 12 min · 1 held"),
 last minute, or says what the running batch does. When no batch starts by itself, a second muted line
 says why, cut at the end with all of it in the tooltip: "On hold:" with the reason, "Waits for you to
 start", "Merge manager decides", or what stopped the queue. The view says the same under its heading.
-The row opens the queue in the main pane in place of Project Chat, without a composer. The view's
-heading is the queue's state, and its sections are Problems, Checking now, Next batch, Working for
-the queue, Still working and History; a section without content is left out. When batches start is
-one setting at the top of the view, repeated in Project settings. In Code and Browser, the same Workspace strip also offers Chat,
+The row opens the queue in the main pane in place of Project Chat, without a composer. The Queue view leads with the current state and batch actions, problems, live steps with
+timing and logs, and included sessions. Earlier checks and repairs open on demand. A divider
+separates the next batch, even when it is empty. History shows past batches separately. Settings
+opens the same batch-start controls as Project settings. In Code and Browser, the same Workspace strip also offers Chat,
 which shows the focused conversation without duplicating it in Main. Widgets opens the chosen full-pane widget, or the
 first applicable widget if none is chosen. Its chevron changes or clears the choice.
 The choice survives tab switches and relaunch; applicable widgets keep their view

@@ -215,10 +215,13 @@ test("the merge queue view starts chosen work, merges it and shows a failing che
       const button = (name: string) => view.getByRole("button", { name, exact: true });
       await expect(headline).toHaveText("3 sessions wait for you to start");
       await expect(page.getByRole("combobox", { name: "Message Project Chat" })).toHaveCount(0);
-      await button("Automatically").click();
+      await button("Settings").click();
+      const settings = page.getByRole("dialog", { name: "Merge queue settings" });
+      await settings.getByRole("button", { name: "Automatically" }).click();
       await expect(headline).toHaveText(/^Next batch starts in \d+ min$/);
       expect(await savedAutoMerge()).toBe(true);
-      await button("When I start it").click();
+      await settings.getByRole("button", { name: "When I start it" }).click();
+      await button("Settings").click();
       await expect(headline).toHaveText("3 sessions wait for you to start");
       expect(await savedAutoMerge()).toBe(false);
       expect(mainFiles()).toEqual(["base.txt"]);
@@ -226,10 +229,12 @@ test("the merge queue view starts chosen work, merges it and shows a failing che
       for (const { title } of work.slice(0, 2))
         await view.getByRole("checkbox", { name: `Select ${title}`, exact: true }).check();
       await button("Check and merge 2 selected").click();
+      await button("History").click();
       const history = view.getByRole("region", { name: "History", exact: true });
       await expect(history.getByText("Merged 2 sessions", { exact: true })).toBeVisible({
         timeout: 45_000,
       });
+      await button("Queue").click();
       expect(mainFiles()).toEqual(["base.txt", "first.txt", "second.txt"]);
       await expect(headline).toHaveText("1 session waits for you to start");
 

@@ -1,72 +1,244 @@
+import { useState } from "react";
 import { observer, useStore } from "r-state-tree/react";
-import { groupRuns } from "../../../contracts/worktrees/merge-queue-history";
-import { mergeQueueProblem } from "../../lib/merge-queue-status";
+import { groupRuns, type MergeBatchRecord } from "../../../contracts/worktrees/merge-queue-history";
+import { mergeQueueProblem, useNow, useTimeLeft } from "../../lib/merge-queue-status";
 import { RootStore } from "../../stores/RootStore";
 import { Button } from "../ui/button";
+import { MenuButton } from "../ui/context-menu";
+import { DisclosureTrigger } from "../ui/disclosure-trigger";
+import { MoreIcon } from "../ui/icons";
+import { formatElapsed } from "../ui/loading-state";
+import { MetaList } from "../ui/meta-list";
+import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
+import { StatusDot } from "../ui/status-dot";
 import { MergeBatchRepair } from "./merge-batch-repair";
 import { MergeCheck } from "./merge-check";
-import { MergeQueueSection } from "./merge-queue-section";
+import { MergeCheckFailure } from "./merge-check-failure";
+import { MergeCheckSteps } from "./merge-check-steps";
+import { MergeQueueProblems } from "./merge-queue-problems";
 import { MergeQueueSession } from "./merge-queue-session";
 
-/** The batch that is being combined, checked or merged. */
+function StopBatch({ disabled, stop }: { disabled: boolean; stop: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open && !disabled} onOpenChange={setOpen}>
+      <PopoverTrigger size="sm" variant="outline" disabled={disabled}>
+        Stop batch…
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        aria-label="Stop this batch?"
+        className="grid w-80 gap-3 p-4 text-sm"
+      >
+        <h2 className="font-semibold">Stop this batch?</h2>
+        <p>
+          Cake stops the current batch and cancels any request to start the next one. A merge
+          already in progress finishes first. Unmerged sessions keep their places in the queue.
+        </p>
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={() => setOpen(false)}>
+            Cancel
+          </Button>
+          <Button
+            onClick={() => {
+              setOpen(false);
+              stop();
+            }}
+          >
+            Stop batch
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function Elapsed({ start }: { start: number }) {
+  const now = useNow(true);
+  return <span className="tabular-nums">{formatElapsed(now - start)} elapsed</span>;
+}
+
+function EarlierAttempts({
+  batch,
+  checks,
+  repairing,
+}: {
+  batch: MergeBatchRecord;
+  checks: ReturnType<typeof groupRuns>;
+  repairing: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  if (
+    !checks.length &&
+    !batch.earlierAgents?.length &&
+    !batch.repair &&
+    !batch.unreliable &&
+    (!batch.agent || repairing)
+  )
+    return null;
+  return (
+    <div className="grid min-w-0 gap-2">
+      <DisclosureTrigger
+        className="min-h-7 text-sm text-foreground/80 hover:text-foreground"
+        chevronPosition="start"
+        title="Earlier checks and repairs"
+        open={open}
+        onClick={() => setOpen(!open)}
+      />
+      {open && (
+        <div className="grid min-w-0 gap-4">
+          <MergeBatchRepair batch={batch} repairing={repairing} />
+          {checks.toReversed().map((runs) => (
+            <MergeCheck key={runs[0].id} runs={runs} batch={batch} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The status and controls stay together, even before the batch record arrives. */
 export const MergeQueueRunningBatch = observer(function MergeQueueRunningBatch({
   projectPath,
 }: {
   projectPath: string;
 }) {
-  const store = useStore(RootStore).mergeQueueStore;
+  const root = useStore(RootStore);
+  const store = root.mergeQueueStore;
   const queue = store.queue(projectPath);
   const batch = store.runningBatch(projectPath);
-  if (!queue.activity) return null;
-  const agent = store
-    .workers(projectPath)
-    .find((worker) => worker.sessionId === queue.agentSessionId);
+  const left = useTimeLeft(queue.startsAt);
+  const { title, facts, countsDown } = store.state(projectPath, left);
   const members = queue.sessions.filter((session) => session.inBatch);
+  const repairing = queue.activity === "repairing";
+  const agentId = queue.agentSessionId ?? batch?.agent?.sessionId;
+  const agent = store.workers(projectPath).find((worker) => worker.sessionId === agentId);
+  const groups = groupRuns(batch?.checks ?? []);
+  // A retry has its own run ID. An older round can resume after it passes.
+  const current = groups.filter((runs) => {
+    const last = runs.at(-1)!;
+    return (
+      runs.some((run) => run.endedAt === undefined) ||
+      (queue.activity === "checking" &&
+        last === batch?.checks.at(-1) &&
+        last.next &&
+        last.result === "passed")
+    );
+  });
+  const previous = groups.filter((runs) => !current.includes(runs));
+  const failure =
+    repairing &&
+    (store.check(projectPath, agent?.checkId) ??
+      batch?.checks.findLast((run) => run.result === "exit"));
   return (
-    <MergeQueueSection
-      title={queue.activity === "repairing" ? "Repairing now" : "Checking now"}
-      actions={
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={queue.stopping || store.isPending("stop")}
-          onClick={() => void store.stop(projectPath)}
-        >
-          Stop
-        </Button>
-      }
+    <div
+      role="region"
+      aria-label={queue.activity ? "Current batch" : "Queue status"}
+      className="grid min-w-0 gap-3"
     >
-      {batch && (
-        <div className="grid gap-2">
-          <MergeBatchRepair batch={batch} task={agent?.task} />
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="grid min-w-0 flex-1 basis-48 gap-1">
+          <h1 className="flex items-center gap-2.5 font-display text-xl font-semibold tracking-tight tabular-nums">
+            {queue.activity && (
+              <StatusDot size="lg" status={mergeQueueProblem(queue) ? "attention" : "running"} />
+            )}
+            {/* A countdown must not talk over the rest of the view. */}
+            <span role="status" aria-live={countsDown ? "off" : undefined}>
+              {title}
+            </span>
+          </h1>
+          {batch && !current.length && !repairing && (
+            <span className="text-sm text-foreground/80">
+              <Elapsed start={batch.startedAt} />
+            </span>
+          )}
+          {!queue.activity && facts.length > 0 && (
+            <MetaList className="text-sm wrap-anywhere text-foreground/80" items={facts} />
+          )}
+          {!queue.activity && !queue.sessions.length && !queue.closing?.length && (
+            <p className="text-sm text-foreground/80">Sessions join when they finish.</p>
+          )}
         </div>
-      )}
-      <ul aria-label="Sessions in this batch">
-        {members.map(({ sessionId }) => (
-          <MergeQueueSession
-            key={sessionId}
-            sessionId={sessionId}
-            actions={
-              // A merge that Cake has to finish first cannot lose a session any more.
-              !queue.stopping &&
-              !mergeQueueProblem(queue) && (
-                <Button size="sm" variant="ghost" onClick={() => store.askForNote([sessionId])}>
-                  Send back…
-                </Button>
-              )
-            }
+        {queue.activity && (
+          <StopBatch
+            key={batch?.id}
+            disabled={!!queue.stopping || store.isPending("stop")}
+            stop={() => void store.stop(projectPath)}
           />
-        ))}
-      </ul>
-      {batch && batch.checks.length > 0 && (
-        <div className="grid gap-4 pt-2">
-          {groupRuns(batch.checks)
-            .toReversed()
-            .map((runs) => (
-              <MergeCheck key={runs[0].id} runs={runs} batch={batch} />
-            ))}
+        )}
+      </header>
+      <MergeQueueProblems projectPath={projectPath} />
+      {batch &&
+        current.map((runs) => <MergeCheck key={runs[0].id} runs={runs} batch={batch} current />)}
+      {repairing && agentId && (
+        <ul aria-label="Active repair">
+          <MergeQueueSession
+            sessionId={agentId}
+            title="Agent of this batch"
+            label="Open repair session"
+            facts={[
+              agent?.task ?? batch?.agent?.failure,
+              batch?.agent && <Elapsed start={batch.agent.startedAt} />,
+            ]}
+            live
+          />
+        </ul>
+      )}
+      {failure && (
+        <div className="grid min-w-0 gap-1 text-xs">
+          {failure.failedTests && <MergeCheckFailure tests={failure.failedTests} />}
+          <MergeCheckSteps
+            label="Failed steps"
+            steps={store.lastSteps(projectPath, [failure.id])}
+            now={0}
+          />
         </div>
       )}
-    </MergeQueueSection>
+      {members.length > 0 && (
+        <div className="min-w-0">
+          <h2 className="mb-1 text-base font-semibold tracking-tight">Included sessions</h2>
+          <ul aria-label="Sessions in this batch">
+            {members.map(({ sessionId }) => {
+              const name = root.sessionMetadataStore.sessionTitle(sessionId) ?? "Session";
+              return (
+                <MergeQueueSession
+                  key={sessionId}
+                  sessionId={sessionId}
+                  actions={
+                    // A merge that Cake has to finish first cannot lose a session any more.
+                    !queue.stopping &&
+                    !mergeQueueProblem(queue) && (
+                      <MenuButton
+                        menuLabel={name}
+                        tooltip="Session actions"
+                        ariaLabel={`Actions for ${name}`}
+                        items={[
+                          {
+                            label: "Open session",
+                            onSelect: () =>
+                              void root.conversationNavigatorStore.open({
+                                target: { kind: "project-session", sessionId },
+                              }),
+                          },
+                          {
+                            label: "Request changes…",
+                            onSelect: () => store.askForNote([sessionId]),
+                          },
+                        ]}
+                      >
+                        <MoreIcon />
+                      </MenuButton>
+                    )
+                  }
+                />
+              );
+            })}
+          </ul>
+        </div>
+      )}
+      {batch && (
+        <EarlierAttempts key={batch.id} batch={batch} checks={previous} repairing={repairing} />
+      )}
+    </div>
   );
 });

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import {
   stepsOfCheck,
@@ -6,6 +7,7 @@ import {
 } from "../../../contracts/worktrees/merge-queue-history";
 import { countOf, useNow } from "../../lib/merge-queue-status";
 import { RootStore } from "../../stores/RootStore";
+import { DisclosureTrigger } from "../ui/disclosure-trigger";
 import { formatElapsed } from "../ui/loading-state";
 import { MetaList } from "../ui/meta-list";
 import { ProgressBar } from "../ui/progress-bar";
@@ -47,14 +49,17 @@ function resultOf(runs: readonly MergeCheckRun[], over: boolean) {
 export const MergeCheck = observer(function MergeCheck({
   runs,
   batch,
+  current = false,
 }: {
   /** More than one if some of its steps ran beside each other. */
   runs: readonly [MergeCheckRun, ...MergeCheckRun[]];
   batch: MergeBatchRecord;
+  current?: boolean;
 }) {
   const { projectCatalogStore } = useStore(RootStore);
   const [check] = runs;
-  const over = batch.endedAt !== undefined;
+  const [showDecisions, setShowDecisions] = useState(false);
+  const over = !current;
   const result = resultOf(runs, over);
   const running = result === undefined;
   const now = useNow(running);
@@ -69,6 +74,9 @@ export const MergeCheck = observer(function MergeCheck({
         elapsed,
       )
     : undefined;
+  const passed = steps.filter(({ status }) => status === "passed").length;
+  const kept = steps.filter(({ status }) => status === "kept").length;
+  const failed = steps.filter(({ status }) => status === "failed").length;
   const decisions = runs.flatMap((run) => run.decisions ?? []);
   const subject = {
     batch: check.retry ? "Only the failed tests, once more" : "All sessions together",
@@ -77,22 +85,54 @@ export const MergeCheck = observer(function MergeCheck({
   }[check.of];
   return (
     <section aria-label={`Check of ${subject}`} className="grid min-w-0 gap-2">
-      <div className="flex flex-wrap items-baseline gap-x-3 text-xs">
-        <h3 className="font-medium">{subject}</h3>
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 text-sm">
+        {(!running || check.retry || check.of !== "batch") && (
+          <h3 className="font-medium">{subject}</h3>
+        )}
         <MetaList
-          className="text-muted-foreground tabular-nums"
+          className="text-foreground/80 tabular-nums"
           items={[
-            batch.projectPaths.length > 1 && projectCatalogStore.nameForPath(check.projectPath),
-            check.commit && <code className="font-mono">{check.commit.slice(0, 9)}</code>,
+            running && steps.length > 0 && (
+              <span className="font-medium text-foreground">
+                {passed} of {countOf(steps.length - kept, "step")} passed
+              </span>
+            ),
+            running && kept > 0 && `${kept} kept`,
+            running && failed > 0 && (
+              <span className="font-medium text-destructive">{failed} failed</span>
+            ),
             result && resultLabels[result],
-            formatElapsed(elapsed),
-            check.slept && `Mac slept ${formatElapsed(check.slept)}`,
+            running ? `${formatElapsed(elapsed)} elapsed` : formatElapsed(elapsed),
             estimate && <span title={estimate.source}>{estimate.text}</span>,
+            check.slept && `Mac slept ${formatElapsed(check.slept)}`,
+            batch.projectPaths.length > 1 && projectCatalogStore.nameForPath(check.projectPath),
+            check.commit && <code className="font-mono text-xs">{check.commit.slice(0, 9)}</code>,
           ]}
         />
       </div>
+      {estimate && (
+        <ProgressBar value={estimate.portion} label="Estimated progress" text={estimate.text} />
+      )}
       <MergeCheckSteps steps={steps} now={now} />
-      {decisions.length > 0 && (
+      {runs.map(
+        ({ id, failedTests, error }) =>
+          (failedTests || error) && (
+            <div key={id} className="grid gap-0.5 text-xs">
+              {failedTests && <MergeCheckFailure tests={failedTests} />}
+              {error && <p className="wrap-anywhere text-muted-foreground">{error}</p>}
+            </div>
+          ),
+      )}
+      {running && decisions.length > 0 && (
+        <DisclosureTrigger
+          className="min-h-7"
+          title="Steps not repeated in full"
+          chevronPosition="start"
+          open={showDecisions}
+          onClick={() => setShowDecisions(!showDecisions)}
+        />
+      )}
+      {decisions.length > 0 && (!running || showDecisions) && (
         <ul aria-label="Not repeated completely" className="grid gap-1 text-xs">
           {decisions.map(({ step, from, command, reason }) => (
             <li key={step} className="leading-relaxed wrap-anywhere">
@@ -103,18 +143,6 @@ export const MergeCheck = observer(function MergeCheck({
             </li>
           ))}
         </ul>
-      )}
-      {estimate && (
-        <ProgressBar value={estimate.portion} label="Estimated progress" text={estimate.text} />
-      )}
-      {runs.map(
-        ({ id, failedTests, error }) =>
-          (failedTests || error) && (
-            <div key={id} className="grid gap-0.5 text-xs">
-              {failedTests && <MergeCheckFailure tests={failedTests} />}
-              {error && <p className="wrap-anywhere text-muted-foreground">{error}</p>}
-            </div>
-          ),
       )}
     </section>
   );

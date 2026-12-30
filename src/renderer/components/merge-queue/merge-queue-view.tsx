@@ -1,14 +1,12 @@
 import { useState, type ReactNode } from "react";
 import { observer, useStore } from "r-state-tree/react";
 import { useTranscriptScrollbar } from "../../hooks/use-transcript-scrollbar";
-import { useTimeLeft } from "../../lib/merge-queue-status";
 import { cn } from "../../lib/utils";
 import { RootStore } from "../../stores/RootStore";
 import { ChatHeader, chatHeaderSpaceClassName, chatHeaderSurfaceClassName } from "../chat-header";
-import { MetaList } from "../ui/meta-list";
+import { SegmentedControlButton, SegmentedControlGroup } from "../ui/segmented-control";
 import { MergeQueueHistory } from "./merge-queue-history";
 import { MergeQueueNextBatch } from "./merge-queue-next-batch";
-import { MergeQueueProblems } from "./merge-queue-problems";
 import { MergeQueueReturnDialog } from "./merge-queue-return-dialog";
 import { MergeQueueRunningBatch } from "./merge-queue-running-batch";
 import { MergeQueueSection } from "./merge-queue-section";
@@ -25,8 +23,7 @@ export const MergeQueueView = observer(function MergeQueueView({
   header?: ReactNode;
 }) {
   const store = useStore(RootStore).mergeQueueStore;
-  const left = useTimeLeft(store.queue(projectPath).startsAt);
-  const { title, facts, countsDown } = store.state(projectPath, left);
+  const [history, setHistory] = useState(false);
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   useTranscriptScrollbar(scroller);
   // The running batch shows its own agent.
@@ -51,59 +48,64 @@ export const MergeQueueView = observer(function MergeQueueView({
         <div className="mx-auto w-full max-w-[75rem] px-12 phone:px-3 @max-[40rem]/session-pane:px-4">
           <section
             aria-label="Merge queue"
-            className="mx-auto grid w-full max-w-3xl gap-7 pt-4 pb-10"
+            className="mx-auto grid w-full min-w-0 max-w-3xl gap-5 pt-4 pb-10"
           >
-            <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-              <div className="min-w-0 flex-1 basis-56">
-                <h1 className="text-base font-semibold tracking-tight tabular-nums">
-                  {/* Read out every second, a countdown would talk over everything else. */}
-                  <span role="status" aria-live={countsDown ? "off" : undefined}>
-                    {title}
-                  </span>
-                </h1>
-                {facts.length > 0 && (
-                  <MetaList className="text-xs text-muted-foreground" items={facts} />
-                )}
-              </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <SegmentedControlGroup size="sm" aria-label="Merge queue view">
+                <SegmentedControlButton
+                  size="sm"
+                  active={!history}
+                  onClick={() => setHistory(false)}
+                >
+                  Queue
+                </SegmentedControlButton>
+                <SegmentedControlButton size="sm" active={history} onClick={() => setHistory(true)}>
+                  History
+                </SegmentedControlButton>
+              </SegmentedControlGroup>
               {store.hasQueue(projectPath) && <MergeBatchStartControl projectPath={projectPath} />}
-            </header>
-            <MergeQueueProblems projectPath={projectPath} />
-            <MergeQueueRunningBatch projectPath={projectPath} />
-            {closing.length > 0 && (
-              <MergeQueueSection title="Merged" detail="Closing sessions">
-                <ul>
-                  {closing.map((sessionId) => (
-                    <MergeQueueSession key={sessionId} sessionId={sessionId} />
-                  ))}
-                </ul>
-              </MergeQueueSection>
+            </div>
+            {history ? (
+              <MergeQueueHistory projectPath={projectPath} />
+            ) : (
+              <>
+                <MergeQueueRunningBatch projectPath={projectPath} />
+                <MergeQueueNextBatch projectPath={projectPath} />
+                {closing.length > 0 && (
+                  <MergeQueueSection title="Merged" detail="Closing sessions">
+                    <ul>
+                      {closing.map((sessionId) => (
+                        <MergeQueueSession key={sessionId} sessionId={sessionId} />
+                      ))}
+                    </ul>
+                  </MergeQueueSection>
+                )}
+                {workers.length > 0 && (
+                  <MergeQueueSection title="Working for the queue">
+                    <ul>
+                      {workers.map(({ sessionId, task, note }) => (
+                        <MergeQueueSession
+                          key={sessionId}
+                          sessionId={sessionId}
+                          facts={[task]}
+                          note={note !== undefined && note !== task ? note : undefined}
+                          live
+                        />
+                      ))}
+                    </ul>
+                  </MergeQueueSection>
+                )}
+                {unfinished.length > 0 && (
+                  <MergeQueueSection title="Still working" detail="Joins when finished">
+                    <ul>
+                      {unfinished.map((sessionId) => (
+                        <MergeQueueSession key={sessionId} sessionId={sessionId} live />
+                      ))}
+                    </ul>
+                  </MergeQueueSection>
+                )}
+              </>
             )}
-            <MergeQueueNextBatch projectPath={projectPath} />
-            {workers.length > 0 && (
-              <MergeQueueSection title="Working for the queue">
-                <ul>
-                  {workers.map(({ sessionId, task, note }) => (
-                    <MergeQueueSession
-                      key={sessionId}
-                      sessionId={sessionId}
-                      facts={[task]}
-                      note={note !== undefined && note !== task ? note : undefined}
-                      live
-                    />
-                  ))}
-                </ul>
-              </MergeQueueSection>
-            )}
-            {unfinished.length > 0 && (
-              <MergeQueueSection title="Still working" detail="Joins when finished">
-                <ul>
-                  {unfinished.map((sessionId) => (
-                    <MergeQueueSession key={sessionId} sessionId={sessionId} live />
-                  ))}
-                </ul>
-              </MergeQueueSection>
-            )}
-            <MergeQueueHistory projectPath={projectPath} />
           </section>
         </div>
       </div>

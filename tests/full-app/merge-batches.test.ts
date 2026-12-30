@@ -232,14 +232,12 @@ echo "pass $(git rev-parse HEAD) $PWD" >> '${at("checks")}'
   /** Everything the queue says about work that is in it. */
   const queue = async () => {
     const view = await openQueue();
-    const parts = ["Problems", "Checking now", "Next batch"].flatMap((name) =>
+    const parts = ["Current batch", "Queue status", "Next batch"].flatMap((name) =>
       view.queryAllByRole("region", { name }).map(({ textContent }) => textContent),
     );
-    return [
-      `Merge queue: ${view.getByRole("heading", { level: 1 }).textContent}`,
-      view.getByRole("group", { name: "Start batches" }).closest("header")?.textContent,
-      ...parts,
-    ].join("\n");
+    return [`Merge queue: ${view.getByRole("heading", { level: 1 }).textContent}`, ...parts].join(
+      "\n",
+    );
   };
   /** Delegates finished work and waits until all of it is in the queue. */
   const enqueue = async (tasks: Record<string, Call[]>) => {
@@ -845,7 +843,12 @@ it(
     project.advance(40);
     await project.settle();
     expect(project.checks(), "the timer decides nothing any more").toEqual([]);
-    expect(await project.queue()).toContain("Manager work decides what merges and when.");
+    const queueSettings = (await project.openQueue()).getByRole("button", { name: "Settings" });
+    await user.click(queueSettings);
+    expect(screen.getByRole("dialog", { name: "Merge queue settings" }).textContent).toContain(
+      "Manager work decides what merges and when.",
+    );
+    await user.click(queueSettings);
 
     const [before] = await project.askSession("Manager", inspect);
     const { sessions } = JSON.parse(before!) as {

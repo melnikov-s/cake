@@ -313,9 +313,9 @@ it("holds, releases and sends back what the user selected", async () => {
   ]);
 
   await fixture.user.click(next.getByRole("checkbox", { name: "Select all" }));
-  await fixture.user.click(button("Send back…"));
-  const dialog = within(screen.getByRole("dialog", { name: "Send 2 sessions back" }));
-  const send = dialog.getByRole("button", { name: "Send back" });
+  await fixture.user.click(button("Request changes…"));
+  const dialog = within(screen.getByRole("dialog", { name: "Request changes from 2 sessions" }));
+  const send = dialog.getByRole("button", { name: "Request changes" });
   expect(send).toHaveProperty("disabled", true);
   await fixture.user.type(dialog.getByRole("textbox"), "Keep the old name");
   fixture.returnMergeWork.mockRejectedValueOnce(new Error("Look at the queue again."));
@@ -338,7 +338,9 @@ it("holds, releases and sends back what the user selected", async () => {
 it("counts down to the next batch, in seconds at the end, beside what is held", async () => {
   using fixture = setup();
   await fixture.user.click(queueRow());
-  await fixture.user.click(view().getByRole("button", { name: "Automatically" }));
+  await fixture.user.click(view().getByRole("button", { name: "Settings" }));
+  await fixture.user.click(screen.getByRole("button", { name: "Automatically" }));
+  await fixture.user.click(view().getByRole("button", { name: "Settings" }));
   vi.useFakeTimers({ now: Date.now() });
   const sessions = waiting("first", "second");
   const startsAt = Date.now() + 12.5 * 60_000;
@@ -418,8 +420,11 @@ it("replaces Auto-merge with one setting for when batches start", async () => {
   expect(list().queryByRole("switch")).toBeNull();
   fixture.show({ sessions: waiting("first") });
   await fixture.open();
-  const option = (name: string) => view().getByRole("button", { name });
-  const minutes = () => view().queryByRole("textbox", { name: "Minutes to collect sessions" });
+  expect(screen.queryByRole("group", { name: "Start batches" })).toBeNull();
+  await fixture.user.click(view().getByRole("button", { name: "Settings" }));
+  const settings = () => within(screen.getByRole("dialog", { name: "Merge queue settings" }));
+  const option = (name: string) => settings().getByRole("button", { name });
+  const minutes = () => settings().queryByRole("textbox", { name: "Minutes to collect sessions" });
   expect(option("When I start it").getAttribute("aria-pressed")).toBe("true");
   expect(minutes()).toBeNull();
   await fixture.user.click(option("Automatically"));
@@ -441,15 +446,15 @@ it("replaces Auto-merge with one setting for when batches start", async () => {
 
   // The trigger cannot be saved below the minimum, whichever field the user changes first.
   const trigger = () =>
-    view().getByRole("textbox", { name: "Sessions that start a batch right away" });
-  const fewest = () => view().getByRole("textbox", { name: "Fewest sessions in a batch" });
+    settings().getByRole("textbox", { name: "Sessions that start a batch right away" });
+  const fewest = () => settings().getByRole("textbox", { name: "Fewest sessions in a batch" });
   expect([trigger(), fewest()]).toMatchObject([{ value: "" }, { value: "1" }]);
   await fixture.user.type(trigger(), "2{Enter}");
   await waitFor(() => expect(fixture.setProjectSettings).toHaveBeenCalledTimes(2));
   await fixture.user.clear(fewest());
   await fixture.user.type(fewest(), "3{Enter}");
   expect(trigger().getAttribute("aria-invalid")).toBe("true");
-  expect(view().getByRole("alert").textContent).toBe("Has to be 3 or more, or empty for off");
+  expect(settings().getByRole("alert").textContent).toBe("Has to be 3 or more, or empty for off");
   expect(fixture.setProjectSettings).toHaveBeenCalledTimes(2);
   await fixture.user.clear(trigger());
   await fixture.user.type(trigger(), "5{Enter}");
@@ -458,7 +463,7 @@ it("replaces Auto-merge with one setting for when batches start", async () => {
     cake,
     { mergeBatchMinutes: 10, mergeBatchTriggerSessions: 5, mergeBatchMinimumSessions: 3 },
   ]);
-  expect(view().queryByRole("alert")).toBeNull();
+  expect(settings().queryByRole("alert")).toBeNull();
 
   fixture.show({
     sessions: waiting("first", "second", "third"),
@@ -477,9 +482,17 @@ it("replaces Auto-merge with one setting for when batches start", async () => {
   });
   expect(part("Next batch").getByText("Waiting for 2 more sessions")).toBeTruthy();
 
+  await fixture.user.clear(minutes()!);
+  await fixture.user.type(minutes()!, "8");
+  await fixture.user.click(view().getByRole("heading", { level: 1 }));
+  await waitFor(() =>
+    expect(fixture.setProjectSettings.mock.calls.at(-1)?.[1].mergeBatchMinutes).toBe(8),
+  );
+  await fixture.user.click(view().getByRole("button", { name: "Settings" }));
   fixture.saveProject({}, "planner");
   expect(minutes()).toBeNull();
-  expect(view().getByText("planner decides what merges and when.")).toBeTruthy();
+  expect(settings().getByText("planner decides what merges and when.")).toBeTruthy();
+  await fixture.user.click(view().getByRole("button", { name: "Settings" }));
 
   // A project without a queue keeps Auto-merge.
   act(() => fixture.root.navigationStore.selectCakeChat(docsChat));
@@ -513,7 +526,7 @@ it("follows a running check, shows the log of a step on demand and stops it", as
   );
   await fixture.open();
   expect(headline()).toBe("Checking 1 session");
-  const running = part("Checking now");
+  const running = part("Current batch");
   const steps = within(running.getByRole("list", { name: "Check steps" })).getAllByRole("listitem");
   expect(steps.map((step) => step.textContent)).toEqual([
     expect.stringMatching(/^pnpm lint.*Passed.*30s$/),
@@ -536,10 +549,92 @@ it("follows a running check, shows the log of a step on demand and stops it", as
   expect(fixture.print({ text: "" })).toEqual({ checkId: "check", step: 0 });
   expect(running.getByText("Passed after 30s")).toBeTruthy();
   expect(running.getByText("This step printed nothing.")).toBeTruthy();
-  await fixture.user.click(running.getByRole("button", { name: "Stop" }));
+  await fixture.user.click(running.getByRole("button", { name: "Stop batch…" }));
+  const confirmation = within(screen.getByRole("dialog", { name: "Stop this batch?" }));
+  expect(confirmation.getByText(/A merge already in progress finishes first/)).toBeTruthy();
+  expect(fixture.stopMergeBatch).not.toHaveBeenCalled();
+  await fixture.user.click(confirmation.getByRole("button", { name: "Stop batch" }));
   expect(fixture.stopMergeBatch.mock.calls).toEqual([[cake]]);
   fixture.show({ sessions: batch("first"), activity: "checking", stopping: true });
-  expect(running.getByRole("button", { name: "Stop" })).toHaveProperty("disabled", true);
+  expect(running.getByRole("button", { name: "Stop batch…" })).toHaveProperty("disabled", true);
+});
+
+it("keeps the current check first after repairs, with session-specific requests and earlier logs", async () => {
+  using fixture = setup();
+  fixture.show({
+    sessions: batch("first", "second"),
+    activity: "checking",
+    agentSessionId: "fixer",
+  });
+  const now = Date.now();
+  const check: MergeCheckRun = {
+    id: "current",
+    of: "batch",
+    projectPath: cake,
+    sessionIds: ["first", "second"],
+    command: "pnpm test",
+    startedAt: now - 20_000,
+    steps: [{ command: "pnpm test", startedAt: now - 20_000 }],
+  };
+  fixture.showBatches(
+    record({
+      agent: { sessionId: "fixer", worktreePath: "/fixer", startedAt: now - 30_000 },
+      repair: {
+        managerSessionId: "fixer",
+        commit: commits.third,
+        reason: "Removed unused imports",
+      },
+      checks: [
+        ...["first attempt", "retry"].map((id): MergeCheckRun => ({
+          ...check,
+          id,
+          command: "pnpm lint",
+          steps: [{ command: "pnpm lint", startedAt: now - 60_000 }],
+          startedAt: now - 60_000,
+          endedAt: now - 40_000,
+          result: "exit",
+          logPath: id,
+        })),
+        check,
+      ],
+    }),
+  );
+  await fixture.open();
+  const current = part("Current batch");
+  expect(current.getAllByRole("list", { name: "Check steps" })).toHaveLength(1);
+  expect(current.getByText("pnpm test")).toBeTruthy();
+  expect(current.queryByText(/Removed unused imports/)).toBeNull();
+  expect(current.queryByRole("button", { name: /^pnpm lint Failed/ })).toBeNull();
+  expect(part("Next batch").getByText("Nothing is waiting.")).toBeTruthy();
+
+  await fixture.user.click(current.getByRole("button", { name: "Actions for second" }));
+  await fixture.user.click(screen.getByRole("menuitem", { name: "Request changes…" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Request changes from 1 session" }));
+  expect(dialog.getByText("second")).toBeTruthy();
+  expect(dialog.getByText(/leaves the queue.*check the remaining sessions/)).toBeTruthy();
+  expect(fixture.returnMergeWork).not.toHaveBeenCalled();
+  await fixture.user.type(dialog.getByRole("textbox"), "Fix the typo");
+  await fixture.user.click(dialog.getByRole("button", { name: "Request changes" }));
+  expect(fixture.returnMergeWork.mock.calls).toEqual([
+    [cake, { sessions: [{ sessionId: "second", commit: commits.second }], note: "Fix the typo" }],
+  ]);
+  expect(fixture.stopMergeBatch).not.toHaveBeenCalled();
+
+  await fixture.user.click(current.getByRole("button", { name: "Earlier checks and repairs" }));
+  expect(current.getByText(/Removed unused imports/)).toBeTruthy();
+  expect(
+    current.getAllByRole("list", { name: "Check steps" }).map((steps) => steps.textContent),
+  ).toEqual([
+    expect.stringContaining("pnpm test"),
+    expect.stringContaining("pnpm lint"),
+    expect.stringContaining("pnpm lint"),
+  ]);
+  await fixture.user.click(current.getAllByRole("button", { name: /^pnpm lint Failed/ })[0]!);
+  expect(fixture.print({ text: "retry failed" })).toEqual({ checkId: "retry", step: 0 });
+  expect(current.getByLabelText("Output of pnpm lint").textContent).toBe("retry failed");
+  await fixture.user.click(current.getByRole("button", { name: /^pnpm test Running.*Live log/ }));
+  expect(fixture.print({ text: "checking" })).toEqual({ checkId: "current", step: 0 });
+  expect(current.getByLabelText("Output of pnpm test").textContent).toBe("checking");
 });
 
 it("shows steps that run beside each other, each with its own time, output and result", async () => {
@@ -576,7 +671,7 @@ it("shows steps that run beside each other, each with its own time, output and r
   const show = (...checks: MergeCheckRun[]) => fixture.showBatches(record({ sessions, checks }));
   show(install);
   await fixture.open();
-  const running = part("Checking now");
+  const running = part("Current batch");
   const steps = () =>
     within(running.getByRole("list", { name: "Check steps" }))
       .getAllByRole("listitem")
@@ -606,9 +701,9 @@ it("shows steps that run beside each other, each with its own time, output and r
   expect(running.getAllByRole("region", { name: /^Check of/ })).toHaveLength(1);
   expect(steps()).toEqual([
     expect.stringMatching(/^pnpm install.*Passed.*10s$/),
-    expect.stringMatching(/^pnpm lint.*Failed.*8s$/),
-    expect.stringMatching(/^pnpm types.*Running.*1m 30s$/),
-    expect.stringMatching(/^pnpm test.*Running.*1m 0?0s$/),
+    expect.stringMatching(/^pnpm lint.*Failed.*8s Log$/),
+    expect.stringMatching(/^pnpm types.*Running.*1m 30s Live log$/),
+    expect.stringMatching(/^pnpm test.*Running.*1m 0?0s Live log$/),
   ]);
   // The slowest one decides when all are done.
   expect(running.getByText("About 4 min left").title).toBe("Estimated from 3 earlier checks");
@@ -650,7 +745,7 @@ it("shows steps that run beside each other, each with its own time, output and r
     within(problems.getByRole("list", { name: "Failed steps" }))
       .getAllByRole("listitem")
       .map((step) => step.textContent),
-  ).toEqual(["pnpm lint Failed 8s", "pnpm test Failed 1m 0s"]);
+  ).toEqual(["pnpm lint Failed 8s Log", "pnpm test Failed 1m 0s Log"]);
   // The log that the user reads stays open where the problem is.
   expect(problems.getByLabelText("Output of pnpm lint").textContent).toBe("row.ts: unused name");
   await fixture.user.click(problems.getByRole("button", { name: /^pnpm test Failed/ }));
@@ -706,6 +801,7 @@ it("opens each step of a past batch, and says why a step has no log", async () =
     }),
   );
   await fixture.open();
+  await fixture.user.click(view().getByRole("button", { name: "History" }));
   const history = part("History");
   await fixture.user.click(history.getByRole("button", { name: /^Merged/ }));
   const [failed, passed, old] = history
@@ -764,7 +860,9 @@ it("shows merged sessions that Cake still closes apart from the queue and its ne
   expect(rowText()).toContain("Closing 2");
   expect(part("Merged").getAllByRole("listitem")).toHaveLength(2);
   expect(part("Next batch").getByText("Sessions join when they finish.")).toBeTruthy();
+  await fixture.user.click(view().getByRole("button", { name: "History" }));
   expect(part("History").getByRole("button", { name: /Merged 2 sessions/ })).toBeTruthy();
+  await fixture.user.click(view().getByRole("button", { name: "Queue" }));
 
   fixture.show({ sessions: batch("third"), activity: "checking", closing: ["second"] });
   expect(headline()).toBe("Checking 1 session");
@@ -864,6 +962,8 @@ it("says that the queue stopped, what failed, who repairs it, and starts again",
   await fixture.user.click(problems.getByRole("button", { name: "Start again" }));
   expect(fixture.startMergeBatch.mock.calls).toEqual([[cake, undefined]]);
 
+  expect(view().queryByRole("region", { name: "History" })).toBeNull();
+  await fixture.user.click(view().getByRole("button", { name: "History" }));
   const history = part("History");
   await fixture.user.click(history.getByRole("button", { name: /Check fails on main/ }));
   expect(history.getByRole("button", { name: "Rename the row" })).toBeTruthy();
@@ -872,6 +972,8 @@ it("says that the queue stopped, what failed, who repairs it, and starts again",
   expect(fixture.print({ text: "1 failed" })).toEqual({ checkId: "check", step: 0 });
   expect(history.getByLabelText("Output of pnpm test").textContent).toBe("1 failed");
 
+  expect(view().queryByRole("region", { name: "Problems" })).toBeNull();
+  await fixture.user.click(view().getByRole("button", { name: "Queue" }));
   // A stop that the user wanted is explained, but it is not a problem.
   fixture.show({
     sessions: waiting("first"),
@@ -957,15 +1059,25 @@ it("shows the agent of a batch whose check failed, opens it, stops it and keeps 
   fixture.showBatches(batchRecord);
   await fixture.open();
   expect(headline()).toBe("An agent is repairing the batch of 1 session");
-  const running = part("Repairing now");
+  const running = part("Current batch");
   expect(running.getByText("Repairing the merge check: 1 failing test")).toBeTruthy();
   expect(running.getByText("row.test.ts > names the row")).toBeTruthy();
-  await fixture.user.click(running.getByRole("button", { name: "Stop" }));
+  await fixture.user.click(running.getByRole("button", { name: "Stop batch…" }));
+  const confirmation = within(screen.getByRole("dialog", { name: "Stop this batch?" }));
+  expect(confirmation.getByText(/A merge already in progress finishes first/)).toBeTruthy();
+  expect(fixture.stopMergeBatch).not.toHaveBeenCalled();
+  await fixture.user.click(confirmation.getByRole("button", { name: "Stop batch" }));
   expect(fixture.stopMergeBatch.mock.calls).toEqual([[cake]]);
+  expect(running.queryByRole("button", { name: "linter" })).toBeNull();
+  await fixture.user.click(running.getByRole("button", { name: /^pnpm lint && pnpm test Failed/ }));
+  expect(fixture.print({ text: "repair needed" })).toEqual({ checkId: "failed", step: 0 });
+  expect(running.getByLabelText("Output of pnpm lint && pnpm test").textContent).toBe(
+    "repair needed",
+  );
+  await fixture.user.click(running.getByRole("button", { name: "Earlier checks and repairs" }));
   const agent = within(running.getByRole("list", { name: "Agents of this batch" }));
   expect(agent.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
     expect.stringContaining("Took over: pnpm lint fails Repaired in ccccccccc: Remove an unused"),
-    expect.stringContaining("Repairing the merge check: 1 failing test"),
   ]);
   await fixture.user.click(agent.getByRole("button", { name: "linter" }));
   await waitFor(() =>
@@ -973,10 +1085,9 @@ it("shows the agent of a batch whose check failed, opens it, stops it and keeps 
   );
   await fixture.user.click(queueRow());
   await fixture.user.click(
-    within(part("Repairing now").getByRole("list", { name: "Agents of this batch" })).getByRole(
-      "button",
-      { name: "fixer" },
-    ),
+    within(part("Current batch").getByRole("list", { name: "Active repair" })).getByRole("button", {
+      name: "Open repair session: fixer",
+    }),
   );
   await waitFor(() =>
     expect(fixture.root.appShellStore.activeConversation?.sessionId).toBe("fixer"),
@@ -1003,6 +1114,8 @@ it("shows the agent of a batch whose check failed, opens it, stops it and keeps 
     ],
   });
   await fixture.user.click(queueRow());
+  expect(view().queryByRole("region", { name: "History" })).toBeNull();
+  await fixture.user.click(view().getByRole("button", { name: "History" }));
   const history = part("History");
   await fixture.user.click(history.getAllByRole("button")[0]!);
   const agents = within(history.getByRole("list", { name: "Agents of this batch" }));

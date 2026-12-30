@@ -12,8 +12,15 @@ function Repaired({ commit, reason }: { commit: string; reason: string }) {
 }
 
 /** What happened to a batch after its check failed: who took it over, and what changed. */
-export function MergeBatchRepair({ batch, task }: { batch: MergeBatchRecord; task?: string }) {
-  const { agent, earlierAgents = [], repair, unreliable } = batch;
+export function MergeBatchRepair({
+  batch,
+  repairing = false,
+}: {
+  batch: MergeBatchRecord;
+  repairing?: boolean;
+}) {
+  const { earlierAgents = [], repair, unreliable } = batch;
+  const agent = repairing ? undefined : batch.agent;
   const tookOver = (failure: string | undefined) =>
     failure ? `Took over: ${failure}` : "Decided how this batch goes on";
   return (
@@ -33,9 +40,8 @@ export function MergeBatchRepair({ batch, task }: { batch: MergeBatchRecord; tas
             <MergeQueueSession
               sessionId={agent.sessionId}
               title="Agent of this batch"
-              facts={[task ?? tookOver(agent.failure)]}
+              facts={[tookOver(agent.failure)]}
               note={repair && <Repaired {...repair} />}
-              live={task !== undefined}
             />
           )}
         </ul>

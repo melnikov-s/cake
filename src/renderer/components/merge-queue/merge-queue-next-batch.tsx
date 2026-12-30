@@ -1,11 +1,12 @@
 import { useEffect, useRef } from "react";
 import { observer, useStore } from "r-state-tree/react";
-import { missingSessionsLabel } from "../../../utils/next-merge-batch";
-import { mergeQueueProblem } from "../../lib/merge-queue-status";
+import { batchStartLabel, missingSessionsLabel } from "../../../utils/next-merge-batch";
+import { mergeQueueProblem, useTimeLeft } from "../../lib/merge-queue-status";
 import { landingHoldLabel } from "../../lib/session-wait";
 import { shortDateTime } from "../../lib/short-date-time";
 import { RootStore } from "../../stores/RootStore";
 import { Button } from "../ui/button";
+import { MetaList } from "../ui/meta-list";
 import { Input } from "../ui/input";
 import { MergeQueueSection } from "./merge-queue-section";
 import { MergeQueueSession } from "./merge-queue-session";
@@ -24,6 +25,7 @@ export const MergeQueueNextBatch = observer(function MergeQueueNextBatch({
   const held = selection.filter((session) => session.held);
   const ready = selection.filter((session) => !session.held);
   const running = queue.activity !== undefined;
+  const left = useTimeLeft(queue.startsAt);
   const shared = queue.projectPaths.length > 1;
   const all = useRef<HTMLInputElement>(null);
   const some = selection.length > 0 && selection.length < waiting.length;
@@ -38,16 +40,26 @@ export const MergeQueueNextBatch = observer(function MergeQueueNextBatch({
     waiting.some((session) => !session.held) &&
     (selection.length === 0 || ready.length > 0) &&
     !store.isPending("start");
+  if (!running && !waiting.length && !queue.closing?.length) return null;
+  const timing = waiting.some((session) => session.chosen)
+    ? "Selection starts after this batch"
+    : !waiting.some((session) => !session.held)
+      ? undefined
+      : left !== undefined
+        ? left
+          ? `Starts ${batchStartLabel(queue, left)} at the earliest`
+          : "Starts after this batch"
+        : store.batchStart(projectPath) === "manual"
+          ? "Waiting for you to start"
+          : store.managerOf(projectPath) !== undefined
+            ? "Merge manager decides"
+            : queue.missingSessions !== undefined
+              ? missingSessionsLabel(queue.missingSessions)
+              : undefined;
   return (
     <MergeQueueSection
       title="Next batch"
-      detail={
-        !running || waiting.length === 0
-          ? undefined
-          : store.batchStart(projectPath) === "automatic" && queue.missingSessions !== undefined
-            ? missingSessionsLabel(queue.missingSessions)
-            : "After this check"
-      }
+      detail={running && <MetaList items={[...store.state(projectPath, left).facts, timing]} />}
       actions={
         waiting.length > 1 && (
           <label className="flex min-h-7 cursor-pointer items-center gap-2 text-xs text-muted-foreground phone:min-h-11">
@@ -63,7 +75,7 @@ export const MergeQueueNextBatch = observer(function MergeQueueNextBatch({
       }
     >
       {waiting.length === 0 ? (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-sm text-foreground/80">
           {running ? "Nothing is waiting." : "Sessions join when they finish."}
         </p>
       ) : (
@@ -126,7 +138,7 @@ export const MergeQueueNextBatch = observer(function MergeQueueNextBatch({
               disabled={!selection.length}
               onClick={() => store.askForNote(idsOf(selection))}
             >
-              Send back…
+              Request changes…
             </Button>
           </div>
         </>
