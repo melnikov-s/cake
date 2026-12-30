@@ -196,13 +196,15 @@ it.effect("reads a session's queue timeline by turn and batch after restart", ()
     yield* Effect.gen(function* () {
       yield* Effect.logInfo("Merge queue decision", {
         ...session,
-        reason: "minimum",
-        missingSessions: 1,
+        reason: "session-busy",
       });
       yield* Effect.logInfo("Merge queue decision", {
         ...session,
         reason: "timer",
         startsAt: START + 60_000,
+        workingSessions: 1,
+        readySessions: 2,
+        triggerSessions: 3,
       });
       yield* Effect.logInfo("Merge queue batch started", { ...batch, source: "timer" });
       yield* Effect.logInfo("Merge queue publication", {
@@ -218,8 +220,8 @@ it.effect("reads a session's queue timeline by turn and batch after restart", ()
       );
     const lines = yield* timeline({ sessionId: "work" });
     expect(lines).toEqual([
-      "info: Merge queue decision turnId=turn-1 reason=minimum missingSessions=1",
-      "info: Merge queue decision turnId=turn-1 reason=timer startsAt=2026-12-26T10:01:00.000Z",
+      "info: Merge queue decision turnId=turn-1 reason=session-busy",
+      "info: Merge queue decision turnId=turn-1 reason=timer startsAt=2026-12-26T10:01:00.000Z workingSessions=1 readySessions=2 triggerSessions=3",
       "info: Merge queue batch started turnId=turn-1 batchId=batch-1 source=timer",
       "info: Merge queue publication turnId=turn-1 batchId=batch-1 reason=landed",
     ]);

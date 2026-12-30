@@ -33,7 +33,7 @@ Start with the Cake session ID, not the provider's transcript name. Use `turnId`
 
 A stop of a turn, a request to stop a process, an observed exit, a closed runtime and a resolved session are different events. `stopRequest=cake` means Cake asked before it observed the exit. Even SIGKILL cannot tell who sent it or prove memory pressure. No exit entry means **unknown**. Check nearby resource incidents separately; recording can end before the process does.
 
-A merge decision records changes, not every pass. For example, `reason=minimum missingSessions=1` means the queue needs one more session; `timer` shows a UTC deadline, `waits-for-start` needs the user, and `session-busy` needs the session to go idle. A batch start is not proof of landing.
+A merge decision records changes, not every pass. `reason=timer` shows a UTC deadline. The batch can start sooner if `readySessions` reaches `triggerSessions` or no eligible workers remain. `waits-for-start` needs the user, and `session-busy` needs the session to go idle. A batch start is not proof of landing.
 
 ## Follow one action
 

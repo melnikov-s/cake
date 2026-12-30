@@ -2523,17 +2523,15 @@ export const runPass = Effect.fn("MergeQueue.runPass")(function* () {
                         ? "earlier-batch"
                         : working
                           ? "starting"
-                          : next.missingSessions
-                            ? "minimum"
-                            : startsAt !== undefined
-                              ? "timer"
-                              : "waiting"));
+                          : startsAt !== undefined
+                            ? "timer"
+                            : "waiting"));
       decisions.push({
         sessionId,
         turnId,
         reason,
         ...(inBatch && running ? { batchId: running.batchId, phase: running.activity } : null),
-        ...(reason === "timer" || reason === "minimum" ? next : null),
+        ...(reason === "timer" ? next : null),
       });
     }
     queues.push({

@@ -166,15 +166,15 @@ export interface WorktreeLandingCoordinatorState {
 
 /** Compare only successive complete passes. The coordinator owns this history, not
  * the persisted queue, and no clock tick or free-form hold text is part of the key. */
-export interface QueueDecision {
+export interface QueueDecision extends Pick<
+  MergeQueue,
+  "startsAt" | "triggerSessions" | "workingSessions" | "readySessions"
+> {
   readonly sessionId: string;
   readonly turnId: string;
   readonly reason: string;
   readonly batchId?: string;
   readonly phase?: string;
-  readonly startsAt?: number;
-  readonly missingSessions?: number;
-  readonly triggerSessions?: number;
 }
 
 export interface WorktreeLandingCoordinatorService {
