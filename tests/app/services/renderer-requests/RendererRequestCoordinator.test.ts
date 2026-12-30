@@ -123,6 +123,19 @@ const temporaryDirectory = Effect.acquireRelease(
   (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
 );
 
+it.effect("an artifact submission keeps agent requests with the opening workspace", () =>
+  Effect.gen(function* () {
+    const { coordinator, clients } = yield* cakeRun(yield* temporaryDirectory);
+    const workspace = clients.desktop(7);
+    const artifact = clients.desktop(8, workspace);
+    yield* coordinator.bind(session, artifact);
+    expect(yield* coordinator.connectionForSession(session.sessionId)).toBe(workspace);
+    clients.release(artifact);
+    yield* coordinator.releaseConnection(artifact);
+    expect(yield* coordinator.connectionForSession(session.sessionId)).toBe(workspace);
+  }).pipe(Effect.scoped),
+);
+
 describe("a chat's desktop after a restart", () => {
   it.effect("comes back once its window is open, and no browser or other desktop gets it", () =>
     Effect.gen(function* () {

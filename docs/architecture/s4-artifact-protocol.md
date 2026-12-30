@@ -346,7 +346,7 @@ the user wants to see an existing artifact again.
 only `ArtifactPage` in it: the ordinary `ArtifactHost`, sandbox and permissions, at the size of the window. It follows
 the latest revision. The browser version can't open windows, so it has no button and the command fails there.
 
-`ArtifactWindows` keeps one window per artifact lineage. Opening one again brings its window to the front. Windows are
+`ArtifactWindows` keeps a separate window per artifact lineage and opening chat. Opening the same pair again brings its window to the front. Windows are
 always shown without focus, so typing stays in the chat until the user clicks or draws in the window. They close with
 Cake and don't come back after a restart.
 
@@ -354,6 +354,8 @@ The window opens no conversation, so commands for a session's window still go to
 widget in the artifact window go there too (`ClientConnections.commandWindow`). Its address carries the chat that the
 artifact was opened from. Saved widget state is read through that chat. Without one, nothing takes its place, not even
 the creating session. A widget that isn't global then has no saved state in the window.
+
+Excalidraw windows opened from a chat offer **Talk & Draw**. The host keeps the numbered strokes in scene coordinates, separate from the editor, and records speech only from its own controls. A private channel to that frame carries view geometry and bounded regional exports with element IDs, never audio, speech or chat commands. The frame uses its own Excalidraw library, including for retained templates without a package installation. While recording or retrying, the window keeps that source revision mounted. Send submits one message directly to the opening chat without using its draft. Only success or Cancel clears the temporary layer.
 
 The window reports itself to `artifacts.viewing` with the surface `window`. A message from a chat names the artifacts
 that are linked to that chat and open in such a window, in a host-owned reminder that the transcript hides.

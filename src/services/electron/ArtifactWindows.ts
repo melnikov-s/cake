@@ -4,8 +4,11 @@ import {
   ARTIFACT_WINDOW_QUERY,
   type ArtifactWindowTarget,
 } from "../../contracts/artifacts/artifact-window";
-import type { ArtifactLineageId } from "../../contracts/artifacts/artifact-lineage";
 import { disposeWindowResponsivenessDiagnostics } from "./window-responsiveness-diagnostics";
+
+// A second chat cannot inherit a window's in-progress annotations or its Send destination.
+const windowKey = ({ lineageId, sessionId }: ArtifactWindowTarget) =>
+  JSON.stringify([lineageId, sessionId]);
 
 interface ArtifactWindowsOptions {
   readonly preloadPath: string;
@@ -24,7 +27,7 @@ interface ArtifactWindowsOptions {
  */
 export class ArtifactWindows {
   private readonly windows = new Map<
-    ArtifactLineageId,
+    string,
     { readonly window: BrowserWindow; target: ArtifactWindowTarget }
   >();
   private stopped = false;
@@ -33,10 +36,14 @@ export class ArtifactWindows {
 
   open(target: ArtifactWindowTarget, openedBy: number) {
     if (this.stopped) throw new Error("Cake is shutting down");
-    const existing = this.windows.get(target.lineageId);
+    const key = windowKey(target);
+    const unbound = windowKey({ lineageId: target.lineageId });
+    const existing = this.windows.get(key) ?? this.windows.get(unbound);
     if (existing) {
       // Saved state is read through a chat. A window that was opened without one gets it now.
       if (!existing.target.sessionId && target.sessionId) {
+        this.windows.delete(unbound);
+        this.windows.set(key, existing);
         existing.target = target;
         this.load(existing.window, target);
       }
@@ -75,6 +82,7 @@ export class ArtifactWindows {
       width: 1180,
       height: 820,
       useContentSize: true,
+      titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
       minWidth: 320,
       minHeight: 240,
       // The first stroke in a window without focus already draws.
@@ -90,11 +98,11 @@ export class ArtifactWindows {
         focusOnNavigation: false,
       },
     });
-    this.windows.set(target.lineageId, { window, target });
+    const entry = { window, target };
+    this.windows.set(windowKey(target), entry);
     window.on("close", () => disposeWindowResponsivenessDiagnostics(window));
     window.on("closed", () => {
-      if (this.windows.get(target.lineageId)?.window === window)
-        this.windows.delete(target.lineageId);
+      this.windows.delete(windowKey(entry.target));
     });
     this.options.prepareWindow(window, openedBy);
     this.load(window, target);

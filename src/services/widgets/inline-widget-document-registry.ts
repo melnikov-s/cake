@@ -1,4 +1,5 @@
 import type { CompiledInlineWidgetDocument } from "./inline-widget-service";
+import { drawingFrameScript } from "./excalidraw-frame";
 import { inlineWidgetErrorScript } from "./inline-widget-errors";
 import { widgetFrameDocument } from "./inline-widget-frame-document";
 import { withInlineWidgetLayout } from "./inline-widget-layout";
@@ -13,7 +14,10 @@ const documents = new Map<string, CompiledInlineWidgetDocument>();
 
 const withHostScripts = (document: string, token: string) =>
   withInlineWidgetLayout(
-    withInlineWidgetScrollInput(withInlineWidgetLinks(document, token), token),
+    withInlineWidgetScrollInput(withInlineWidgetLinks(document, token), token).replace(
+      "</head>",
+      () => drawingFrameScript(token) + "</head>",
+    ),
   );
 
 export function publishInlineWidget(compiled: CompiledInlineWidgetDocument) {

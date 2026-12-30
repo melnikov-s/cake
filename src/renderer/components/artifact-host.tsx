@@ -27,7 +27,10 @@ import {
   decodeArtifactRevisionNumber,
 } from "../../contracts/artifacts/artifact-lineage";
 
+import type { ArtifactTalkStore } from "../stores/ArtifactTalkStore";
+
 interface ArtifactHostProps {
+  talk?: ArtifactTalkStore;
   record: ArtifactRecord;
   presentation?: "workspace" | "inline" | "fullscreen" | "side-panel" | "page";
   viewingSurface?: "library";
@@ -44,6 +47,7 @@ interface ArtifactHostProps {
 
 export const ArtifactHost = observer(function ArtifactHost({
   record,
+  talk,
   presentation = "workspace",
   viewingSurface,
   onClose,
@@ -123,6 +127,7 @@ export const ArtifactHost = observer(function ArtifactHost({
         {artifact.kind === "widget" ? (
           <WidgetArtifact
             artifact={artifact}
+            talk={talk}
             stateSessionId={stateSessionId}
             inlineWidgets={inlineWidgets}
             onInteraction={viewing.onPointerDownCapture}

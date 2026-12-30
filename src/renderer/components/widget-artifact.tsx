@@ -12,6 +12,7 @@ import {
   artifactStateRequestEnvelope,
   inlineWidgetMessageSchema,
 } from "../../utils/inline-widget-message";
+import type { ArtifactTalkStore } from "../stores/ArtifactTalkStore";
 import type { InlineWidgetStore } from "../stores/InlineWidgetStore";
 import { InlineWidgetFrame } from "./inline-widget-frame";
 import { decodeArtifactLineageId } from "../../contracts/artifacts/artifact-lineage";
@@ -28,6 +29,7 @@ const detachedState = Schema.decodeUnknownSync(Schema.fromJsonString(ArtifactSta
 export const WidgetArtifact = observer(function WidgetArtifact({
   artifact,
   inlineWidgets,
+  talk,
   stateSessionId,
   linkedStateOnly,
   attachmentId,
@@ -38,6 +40,7 @@ export const WidgetArtifact = observer(function WidgetArtifact({
 }: {
   artifact: Extract<CakeArtifactV1, { kind: "widget" }>;
   inlineWidgets?: InlineWidgetStore;
+  talk?: ArtifactTalkStore;
   stateSessionId?: string;
   linkedStateOnly?: boolean;
   attachmentId?: string;
@@ -78,6 +81,11 @@ export const WidgetArtifact = observer(function WidgetArtifact({
     [id, inlineWidgets],
   );
   const activeToken = state?.status === "error" ? undefined : state?.compiled?.token;
+  useEffect(() => {
+    const frame = iframe.current?.contentWindow;
+    if (talk && frame && activeToken && readyToken === activeToken)
+      return talk.connect(frame, activeToken);
+  }, [talk, activeToken, readyToken]);
   useWidgetSpeech(iframe, activeToken, inlineWidgets?.speech);
   useWidgetUpdates(iframe, activeToken, inlineWidgets, id);
   useEffect(postContext, [postContext]);

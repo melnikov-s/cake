@@ -45,13 +45,15 @@ export function paintCaptureSelection(
 /** The original ink only. Close-ups identify the mark in the heading, not in the image. */
 function paintInk(
   context: CanvasRenderingContext2D,
-  image: HTMLImageElement,
+  image: HTMLImageElement | undefined,
   drawings: readonly CaptureDrawing[],
   color: CaptureAnnotationColor,
   unit: number,
 ) {
-  context.clearRect(0, 0, image.naturalWidth, image.naturalHeight);
-  context.drawImage(image, 0, 0);
+  if (image) {
+    context.clearRect(0, 0, image.naturalWidth, image.naturalHeight);
+    context.drawImage(image, 0, 0);
+  }
   context.lineCap = "round";
   context.lineJoin = "round";
   for (const drawing of drawings) {
@@ -79,7 +81,7 @@ function paintInk(
 
 export function paintCapture(
   context: CanvasRenderingContext2D,
-  image: HTMLImageElement,
+  image: HTMLImageElement | undefined,
   { drawings, markers, unit }: ReturnType<typeof layoutCapture>,
   color: CaptureAnnotationColor,
   pending?: CaptureDrawing,

@@ -687,6 +687,8 @@ function ExcalidrawEditor({ library }: { library: ExcalidrawLibrary }) {
           }}
           excalidrawAPI={(next) => {
             api.current = next;
+            // The sandbox's regional export adapter uses the same live scene, including unsaved edits.
+            Reflect.set(window, "cakeDrawing", { api: next, library });
           }}
           onChange={onChange}
           aiEnabled={false}

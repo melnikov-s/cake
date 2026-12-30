@@ -28,7 +28,8 @@ Widgets receive live theme variables/data-theme; do not freeze colors or overrid
 
 ## Work together in the artifact's own window
 
-`artifacts.open-window {reference}` opens the artifact alone in its own window of the desktop app, for example for an iPad that is a second display. If it already has a window, that window comes to the front. It never takes keyboard focus. The user can also use "Open in its own window" on the artifact.
+`artifacts.open-window {reference}` opens the artifact alone in its own window of the desktop app, for example for an iPad that is a second display. If it already has a window for this chat, that window comes to the front. It never takes keyboard focus. The user can also use "Open in its own window" on the artifact.
+In an Excalidraw window the user can also choose Talk & Draw. The numbers in their message line up with the temporary marks in its images, not saved elements. Read the drawing’s live state before editing it.
 The user keeps talking in this chat. A message names the linked artifacts that are open in their own window when that changed since you were last told, so without such a note the last one still holds; artifacts.viewing lists all of them (surface: window).
 artifacts.capture {reference, viewport?} returns a picture of a widget with its current saved state. It shows no scroll position, selection or unsaved input. artifacts.preview shows the state at publication instead, and only Project Sessions have it.
 Edit with artifacts.state.read/update: changes appear on every open copy without a reload.

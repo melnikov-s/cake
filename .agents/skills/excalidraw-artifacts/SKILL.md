@@ -426,8 +426,9 @@ Do not install this library into Cake's application/project dependencies.
 
 `assets/editor.tsx` is skill-owned reusable code, separate from all document data.
 `widget.json` opts it into Cake's generic widget-template preparation. Other
-skills/libraries can use the same mechanism; Cake knows no Excalidraw operations
-or scene types. Renderer changes need real rendering and interaction verification;
+skills/libraries can use the same mechanism. In a separate desktop window, Cake's
+Talk & Draw uses the editor's live API for temporary annotations and regional exports.
+Numbers in these messages refer to marks in the attached images, not saved shapes. Renderer changes need real rendering and interaction verification;
 ordinary new diagrams only supply JSON state. Template changes apply after skill
 preparation to newly instantiated drawings, not already accepted widgets. Existing
 widgets retain their published browser output until an explicit source revision;

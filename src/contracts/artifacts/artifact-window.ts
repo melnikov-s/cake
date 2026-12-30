@@ -31,7 +31,7 @@ export const artifactWindowHelp = {
   summary: "Open artifact in its own window",
   guidance: [
     "Use this when the user wants an artifact beside the chat, for example to draw on an iPad that is a second display. The user moves the window there and keeps talking to you here.",
-    "The window shows only the artifact, always its latest revision and current saved state. It never takes the keyboard focus. If the artifact already has a window, that window comes to the front.",
+    "The window shows only the artifact, always its latest revision and current saved state. It never takes the keyboard focus. If the artifact already has a window for this chat, that window comes to the front.",
     "Use artifacts.viewing to see whether it is still open (surface: window), artifacts.capture to see its current state, and artifacts.state.read/update to work on it.",
     "Needs the desktop app. The browser version of Cake can't open windows.",
   ],

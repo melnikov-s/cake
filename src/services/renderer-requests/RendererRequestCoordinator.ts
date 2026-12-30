@@ -419,9 +419,11 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
     );
 
     const bind = Effect.fn("RendererRequestCoordinator.bind")(
-      (target: SessionTarget, connectionId: number) =>
+      (target: SessionTarget, sender: number) =>
         runTransition(
           Effect.sync(() => {
+            // Artifact windows can submit a turn, but only the workspace answers agent requests.
+            const connectionId = connections.commandWindow(sender);
             // A message is still delivered after its sender's connection ended.
             if (connections.kind(connectionId) === undefined) return;
             const key = targetKey(target);

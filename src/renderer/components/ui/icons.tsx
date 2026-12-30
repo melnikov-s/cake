@@ -139,6 +139,21 @@ export const ReplyIcon = () => (
     <path d="m9 5-6 6 6 6M3 11h10a7 7 0 0 1 7 7v1" />
   </Icon>
 );
+export const EraserIcon = () => (
+  <Icon>
+    <path d="m4 16-1-1a2 2 0 0 1 0-3l9-9a2 2 0 0 1 3 0l6 6a2 2 0 0 1 0 3l-8 8H8l-4-4Zm3-8 9 9m-4 3h9" />
+  </Icon>
+);
+export const MoveIcon = () => (
+  <Icon>
+    <path d="M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3" />
+  </Icon>
+);
+export const HandIcon = () => (
+  <Icon>
+    <path d="M7 12V5a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-6a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v8a7 7 0 0 1-12 5l-5-7a1.6 1.6 0 0 1 2.5-2L7 14z" />
+  </Icon>
+);
 export const UndoIcon = () => (
   <Icon>
     <path d="m8 4-5 5 5 5M3 9h11a6 6 0 0 1 0 12" />

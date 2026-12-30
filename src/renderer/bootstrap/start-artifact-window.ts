@@ -8,6 +8,7 @@ import {
   ArtifactWindowTarget,
 } from "../../contracts/artifacts/artifact-window";
 import { decodeArtifactLineageId } from "../../contracts/artifacts/artifact-lineage";
+import { TextProcessingMode } from "../../contracts/dictation/dictation-data";
 import { todoLink } from "../../contracts/conversations/cake-link";
 import { sessionLink } from "../../contracts/conversations/message-reference";
 import { subagentLink } from "../../contracts/subagents/subagent-reference";
@@ -19,6 +20,7 @@ import {
   observeArtifactEvents,
   observeCakeAppearance,
 } from "../observers";
+import { observeDictation } from "../observers/dictation";
 import { storeSnapshotSchema } from "../persistence/StoreSnapshot";
 import type { Runtime } from "../runtime";
 import type { DesktopConnectionStore } from "../stores/DesktopConnectionStore";
@@ -35,15 +37,28 @@ export const artifactWindowTarget = (query: URLSearchParams) =>
     }),
   );
 
-/** Only the appearance that another computer's Cake keeps in its window: a saved conversation would open here and take over the main window's. */
+/** Carry appearance and recording preferences, never a saved conversation or an enabled mic. */
 export const artifactWindowSnapshot = (saved: StoreSnapshot): StoreSnapshot => {
   const settings = saved.children?.settingsStore;
-  if (!settings || Array.isArray(settings) || !settings.children?.appearance)
-    return { state: {}, children: {} };
+  const appearance = settings && !Array.isArray(settings) && settings.children?.appearance;
+  const speech = saved.children?.speechInputSettingsStore;
+  const dictation = saved.children?.dictationStore;
+  const state = dictation && !Array.isArray(dictation) && dictation.state;
   return {
     state: {},
     children: {
-      settingsStore: { state: {}, children: { appearance: settings.children.appearance } },
+      ...(appearance && { settingsStore: { state: {}, children: { appearance } } }),
+      ...(speech && { speechInputSettingsStore: speech }),
+      ...(state && {
+        dictationStore: {
+          state: {
+            ...(Schema.is(Schema.String)(state.deviceId) && { deviceId: state.deviceId }),
+            ...(Schema.is(TextProcessingMode)(state.textProcessingMode) && {
+              textProcessingMode: state.textProcessingMode,
+            }),
+          },
+        },
+      }),
     },
   };
 };
@@ -83,6 +98,7 @@ export async function mountArtifactWindow(
     observeCakeAppearance(runtime, rootStore),
     observeApplicationState(runtime, rootStore),
     observeArtifactEvents(runtime, rootStore),
+    observeDictation(runtime, rootStore.dictationStore),
   ];
   const showError = (error: unknown) =>
     rootStore.toastStore.show({

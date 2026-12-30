@@ -126,6 +126,7 @@ import {
   decodeArtifactRevisionNumber,
   type ArtifactLineageId,
 } from "../../contracts/artifacts/artifact-lineage";
+import { ArtifactTalkStore } from "./ArtifactTalkStore";
 import type { ArtifactWindowTarget } from "../../contracts/artifacts/artifact-window";
 import type { ArtifactNavigationContext as NavigationContext } from "../../contracts/artifacts/artifact-navigation-context";
 
@@ -211,6 +212,17 @@ export class RootStore extends Store<{
       browserHistory: this.props.browserHistory,
     });
   }
+  @child get artifactTalk(): ArtifactTalkStore | undefined {
+    const target = this.props.artifactPage;
+    return target?.sessionId
+      ? createStore(ArtifactTalkStore, {
+          target,
+          client: this.client,
+          dictation: () => this.dictationStore,
+        })
+      : undefined;
+  }
+
   @child
   get screenCaptureStore(): ScreenCaptureAttachmentStore {
     return createStore(ScreenCaptureAttachmentStore, {
@@ -1339,6 +1351,7 @@ export class RootStore extends Store<{
       microphone: this.props.microphone ?? microphone,
       beforeCapture: () => this.conversationModeStore.exit("dictation-started"),
       onCaptureTaken: () => {
+        this.artifactTalk?.recording?.yieldEngine();
         const { phase } = this.conversationModeStore;
         if (phase === "active" || phase === "preparing")
           void this.conversationModeStore.exit("other-window");

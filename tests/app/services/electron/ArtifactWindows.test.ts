@@ -63,7 +63,7 @@ function setup(options: { hidden?: boolean; rendererUrl?: string } = {}) {
   return { windows, prepareWindow };
 }
 
-it("opens one window per artifact and never takes the keyboard for it", () => {
+it("reuses only the same artifact and chat, without taking the keyboard", () => {
   const { windows, prepareWindow } = setup();
   expect(windows.open({ lineageId: plan, sessionId: "chat" }, 7)).toEqual({ alreadyOpen: false });
   const [first] = native.state.windows;
@@ -87,9 +87,13 @@ it("opens one window per artifact and never takes the keyboard for it", () => {
 
   expect(windows.open({ lineageId: sketch }, 7)).toEqual({ alreadyOpen: false });
   expect(windows.open({ lineageId: plan, sessionId: "another chat" }, 7)).toEqual({
-    alreadyOpen: true,
+    alreadyOpen: false,
   });
-  expect(native.state.windows).toHaveLength(2);
+  expect(windows.open({ lineageId: plan, sessionId: "chat" }, 7)).toEqual({ alreadyOpen: true });
+  expect(native.state.windows).toHaveLength(3);
+  expect(native.state.windows[2]!.loadFile).toHaveBeenCalledWith("/index.html", {
+    query: { artifactWindow: "plan", openedFrom: "another chat" },
+  });
   // The window keeps its chat and what the user is doing in it.
   expect(first!.loadFile).toHaveBeenCalledOnce();
   expect(first!.calls).toEqual(["showInactive", "showInactive"]);
@@ -111,11 +115,16 @@ it("gives a window opened without a chat the chat it is opened from later", () =
   const { windows } = setup({ rendererUrl: "http://localhost:5173/?theme=x" });
   windows.open({ lineageId: plan }, 7);
   windows.open({ lineageId: plan, sessionId: "chat" }, 7);
-  windows.open({ lineageId: plan }, 7);
   expect(native.state.windows).toHaveLength(1);
   expect(native.state.windows[0]!.loadURL.mock.calls).toEqual([
     ["http://localhost:5173/?theme=x&artifactWindow=plan"],
     ["http://localhost:5173/?theme=x&artifactWindow=plan&openedFrom=chat"],
+  ]);
+  // A new opening with no chat must never inherit the other window's Send button.
+  expect(windows.open({ lineageId: plan }, 7)).toEqual({ alreadyOpen: false });
+  expect(native.state.windows).toHaveLength(2);
+  expect(native.state.windows[1]!.loadURL.mock.calls).toEqual([
+    ["http://localhost:5173/?theme=x&artifactWindow=plan"],
   ]);
 });
 
