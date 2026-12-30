@@ -82,7 +82,8 @@
     1
   );
   --heading-inset: calc((var(--chat-identity-width, 0px) + 6px) * var(--heading-joined));
-  --heading-end-inset: calc(var(--chat-actions-width, 0px) * var(--heading-joined));
+  --heading-end-inset: calc(max(0px, var(--chat-actions-overlap, 0px)) * var(--heading-joined));
+  --heading-end-outset: calc(min(0px, var(--chat-actions-overlap, 0px)) * var(--heading-joined));
   translate: 0 calc(var(--heading-top) * var(--heading-dock) * -1px);
   transition: --heading-dock 200ms ease-in-out;
 }

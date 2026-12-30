@@ -96,7 +96,7 @@ click (`answered`), or waiting in the queue while the agent works (`queued`); us
 `context-topic-browser` exercises the Project Chat composer’s Context inspector with real, locally
 scripted turns. It shows the open topics (`default`), linked originals (`opened`), and closed topics (`resolved`).
 `message-stops` shows where the question that Up selects lands under a pinned heading: `newest` and `middle`.
-`chat-header-image` shows a dark picture scrolled under the header row of a Project Chat (`project-chat`) or a session (`session`).
+`chat-header-image` shows a dark picture scrolled under the header row of a Project Chat with the right pane open (`project-chat`) or closed (`project-chat-alone`), or of a session (`session`).
 `scroll-navigator-states` shows a seen, a working, an unseen and the current Scroll Navigator mark after a restart.
 `topic-headings` replays a reply that left out its topic label: the named heading (`default`), its Scroll Navigator
 stop (`navigator`), the placeholder while the reply is still running (`replying`), and a closed topic (`closed`).

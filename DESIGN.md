@@ -147,13 +147,13 @@ arrangement: traffic-light-safe titlebar drag regions, project rail, central wor
 surface, and resizable Workspace accessory. Center the mode switcher on the window,
 moving it over only when a side needs the room. The title bar holds only what is for the
 whole window: no title and no button of one chat. Each
-desktop chat has one compact header row at the top of its reading column. It starts
-with the project icon and name, which open Project Chat, then the session title and
-any other steps of its ownership path. A session has Back before the path. The row ends
-with the chat's own buttons, in this order: Review changes, Artifacts, Terminal and Side
+desktop chat has one compact header row at the top of its pane. It starts in line with the
+reading column, with the project icon and name, which open Project Chat, then the session
+title and any other steps of its ownership path. A session has Back before the path. The row
+ends at the pane's right edge with the chat's own buttons, in this order: Review changes, Artifacts, Terminal and Side
 chats. Permanent chats have no Artifacts button, because they collect too many; the
 library in the left rail has them all. In a narrow chat the title shortens first, then the
-row extends into the empty gutter, then the buttons drop their counts. No button
+buttons drop their counts. No button
 disappears, except Terminal on a phone. A setting for all chats goes in Settings, not in
 this row. In Project Chat the pinned topic or to-do
 heading joins that row after the project, keeping its checkbox and actions. It moves

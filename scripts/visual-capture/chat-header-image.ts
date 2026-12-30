@@ -36,13 +36,13 @@ const answer = "The new button is only in the Artifacts tab.";
 
 /**
  * A dark picture scrolled under the chat's header. In Project Chat the pinned heading supplies the
- * row's surface; in a session the header has its own.
+ * row's surface; in a session the header has its own. `project-chat-alone` closes the right pane.
  */
 export function createChatHeaderImageScenario(base: VisualCaptureScenario): VisualCaptureScenario {
   return {
     name: "chat-header-image",
     description: "A dark inline picture behind the header of Project Chat or a session",
-    states: ["project-chat", "session"],
+    states: ["project-chat", "project-chat-alone", "session"],
     async seed(paths, theme) {
       const close = await base.seed(paths, theme);
       const image = { type: "image" as const, mimeType: "image/png", data: darkPicture(1200, 800) };
@@ -77,7 +77,7 @@ export function createChatHeaderImageScenario(base: VisualCaptureScenario): Visu
       return close;
     },
     async prepare(page, state) {
-      const project = state === "project-chat";
+      const project = state !== "session";
       if (project)
         await page
           .getByRole("button", { name: /^Open Project Chat for / })
@@ -90,6 +90,8 @@ export function createChatHeaderImageScenario(base: VisualCaptureScenario): Visu
           .locator('[data-session-id="visual-assistant-markdown-code"]')
           .click();
       }
+      if (state === "project-chat-alone")
+        await page.getByRole("button", { name: "Close Workspace", exact: true }).click();
       const composer = page.getByRole("combobox", {
         name: project ? "Message Project Chat" : "Message",
         exact: true,
@@ -110,6 +112,19 @@ export function createChatHeaderImageScenario(base: VisualCaptureScenario): Visu
       }).toPass();
       if (project) await expect(pane).toHaveAttribute("data-heading-pinned");
       else await expect(pane).not.toHaveAttribute("data-heading-pinned");
+      // The buttons end at the pane's edge, and a pinned heading's disclosure stands beside them.
+      const [edge, buttons] = [
+        await pane.boundingBox(),
+        await header.locator('[data-slot="chat-actions"]').boundingBox(),
+      ];
+      expect(edge!.x + edge!.width - buttons!.x - buttons!.width).toBeCloseTo(8, 0);
+      if (project) {
+        const disclosure = await transcript
+          .locator('[data-slot="task-section-disclosure"]')
+          .first()
+          .boundingBox();
+        expect(Math.abs(buttons!.x - disclosure!.x - disclosure!.width)).toBeLessThanOrEqual(1);
+      }
       await page.mouse.move(700, 450);
       await page.waitForFunction(() => document.fonts.status === "loaded");
     },
