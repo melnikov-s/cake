@@ -1,5 +1,15 @@
 import type { WidgetCaptureViewport } from "../../contracts/widgets/widget-capture-viewport";
-import { Clock, Context, Deferred, Effect, Layer, Schema, type Stream } from "effect";
+import {
+  Clock,
+  Context,
+  Deferred,
+  Effect,
+  Layer,
+  Option,
+  Schema,
+  Semaphore,
+  type Stream,
+} from "effect";
 import { browserRequestTimeoutMs } from "../../contracts/browser/browser-deadlines";
 import { isCakeChatSessionId } from "../../contracts/cake-chats/cake-chat-identity";
 import type { AgentActionNotice } from "../../contracts/application/agent-action-notice";
@@ -25,6 +35,7 @@ import {
 import type { JsonValue } from "../../contracts/serialization/json-contract";
 import { ClientConnections } from "../clients/ClientConnections";
 import { ClientEvents } from "../clients/ClientEvents";
+import { DesktopChatStorage } from "../storage/DesktopChatStorage";
 import { RenderedWidgetCaptureError } from "../../contracts/widgets/rendered-widget-capture-errors";
 import { type RenderedWidgetCaptureResult } from "../widgets/RenderedWidgetCapture";
 import type { CompiledInlineWidget } from "../../contracts/widgets/inline-widget-contract";
@@ -232,6 +243,9 @@ export class RendererRequestCoordinator extends Context.Service<
   RendererRequestCoordinatorService
 >()("cake/services/renderer-requests/RendererRequestCoordinator") {}
 
+/** Enough for every chat that can still have an unfinished turn; older ones only add up. */
+const MAX_DESKTOP_CHATS = 200;
+
 const targetKey = (target: SessionTarget) => `${target._tag}:${target.sessionId}`;
 /** Permanent chats have their own binding; every other session has a Project Session's. */
 const targetOf = (sessionId: string): SessionTarget => ({
@@ -266,14 +280,64 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
       validateResponse,
     } = requests;
 
+    const storage = yield* Effect.serviceOption(DesktopChatStorage);
+    const loaded = Option.isNone(storage)
+      ? []
+      : yield* storage.value
+          .load()
+          .pipe(
+            Effect.catch((error) =>
+              Effect.logWarning(
+                "Continued turns can't get their desktop back until its user sends a message",
+                error,
+              ).pipe(Effect.as([])),
+            ),
+          );
+    /** Chats that this computer's own window controls, or did when it closed. Saved. */
+    const desktopChats = new Set(loaded);
+    /** Those from before the restart that have not got their desktop back yet. */
+    const awaitingDesktop = new Set(loaded);
+    const saving = yield* Semaphore.make(1);
+    let saved = JSON.stringify(loaded);
+    const saveDesktopChats = Effect.suspend(() => {
+      const chats = [...desktopChats].slice(-MAX_DESKTOP_CHATS);
+      const next = JSON.stringify(chats);
+      if (Option.isNone(storage) || next === saved) return Effect.void;
+      return storage.value.save(chats).pipe(
+        Effect.tap(() => Effect.sync(() => (saved = next))),
+        Effect.catch((error) =>
+          Effect.logWarning("Could not save which chats this desktop controls", error),
+        ),
+      );
+    }).pipe(saving.withPermit, Effect.uninterruptible);
+
+    /** A restart does not take a chat from its desktop, also not if a browser came back first. */
+    const boundConnection = (target: SessionTarget) => {
+      const key = targetKey(target);
+      const window = awaitingDesktop.has(key) ? connections.startupWindow() : undefined;
+      if (window !== undefined) {
+        awaitingDesktop.delete(key);
+        bindings.set(key, window);
+      }
+      return bindings.get(key);
+    };
+    const unbind = (target: SessionTarget) => {
+      const key = targetKey(target);
+      const connectionId = boundConnection(target);
+      bindings.delete(key);
+      // Quitting closes the windows before the sessions. Then the chat keeps its desktop.
+      if (connectionId !== undefined && connections.kind(connectionId) !== undefined)
+        desktopChats.delete(key);
+    };
+
     const requireBinding = (target: SessionTarget, desktopOnly = false) => {
-      const connectionId = bindings.get(targetKey(target));
+      const connectionId = boundConnection(target);
       if (connectionId === undefined)
         throw coordinatorError(
           "request",
           desktopOnly
-            ? `No eligible desktop controls ${target._tag} ${target.sessionId}`
-            : `No renderer is associated with ${target._tag} ${target.sessionId}`,
+            ? `No eligible desktop controls ${target._tag} ${target.sessionId}. If Cake has just started, try again in a few seconds. Otherwise ask the user to send a message in this chat from the Cake desktop app, which connects it.`
+            : `No renderer is associated with ${target._tag} ${target.sessionId}. If Cake has just started, try again in a few seconds. Otherwise ask the user to send a message in this chat, which connects it.`,
         );
       if (desktopOnly && connections.kind(connectionId) === "browser")
         throw coordinatorError(
@@ -287,7 +351,9 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
       Effect.try({
         try: () => {
           if (!clientEvents.sendTo(connectionId, event))
-            throw new Error("Renderer connection has no active event subscription");
+            throw new Error(
+              "Renderer connection has no active event subscription. If Cake has just started, its window may still be loading; try again in a few seconds.",
+            );
         },
         catch: (cause) =>
           coordinatorError(
@@ -314,7 +380,8 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
           Effect.sync(() => {
             // A message is still delivered after its sender's connection ended.
             if (connections.kind(connectionId) === undefined) return;
-            const current = bindings.get(targetKey(target));
+            const key = targetKey(target);
+            const current = boundConnection(target);
             // Passive browser opens cannot steal a connected controller, whether desktop
             // or browser. A browser takes control after that recipient disconnects.
             // Pending requests retain the recipient captured at dispatch, even after a rebind.
@@ -330,9 +397,13 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
               )
                 return;
             }
-            bindings.set(targetKey(target), connectionId);
+            bindings.set(key, connectionId);
+            if (connections.kind(connectionId) === "desktop") awaitingDesktop.delete(key);
+            if (awaitingDesktop.has(key)) return;
+            desktopChats.delete(key);
+            if (connections.nativeId(connectionId) !== undefined) desktopChats.add(key);
           }),
-        ),
+        ).pipe(Effect.andThen(saveDesktopChats)),
     );
 
     const requireDesktopRecipient = Effect.fn("RendererRequestCoordinator.requireDesktopRecipient")(
@@ -790,7 +861,7 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
         if (signal.aborted)
           return {
             ok: false,
-            name: invocation.name,
+            command: invocation.name,
             error: "The Cake Chat request was cancelled.",
           };
         const connectionId = yield* Effect.try({
@@ -825,13 +896,13 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
             if (!registered)
               return {
                 ok: false,
-                name: invocation.name,
+                command: invocation.name,
                 error: "Cake Chat stopped.",
               };
             return (
               (yield* restore(awaitPending(controlRequestId, entry, signal))) ?? {
                 ok: false,
-                name: invocation.name,
+                command: invocation.name,
                 error: "The Cake Chat request was cancelled.",
               }
             );
@@ -961,7 +1032,7 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
       (target: SessionTarget) =>
         runTransition(
           Effect.gen(function* () {
-            bindings.delete(targetKey(target));
+            unbind(target);
             if (target._tag === "ProjectSession") {
               projectWorkingDirectories.delete(target.sessionId);
               if (previewBridge) yield* previewBridge.releaseSession(target.sessionId);
@@ -979,7 +1050,7 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
               true,
             );
           }),
-        ),
+        ).pipe(Effect.andThen(saveDesktopChats)),
     );
 
     const releaseWorkingDirectory = Effect.fn("RendererRequestCoordinator.releaseWorkingDirectory")(
@@ -990,7 +1061,7 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
           ),
         );
         for (const sessionId of sessionIds) {
-          bindings.delete(targetKey({ _tag: "ProjectSession", sessionId }));
+          unbind({ _tag: "ProjectSession", sessionId });
           projectWorkingDirectories.delete(sessionId);
         }
         if (previewBridge)
@@ -1003,6 +1074,7 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
             sessionIds.has(request.sessionId),
           true,
         );
+        yield* saveDesktopChats;
       },
     );
 
@@ -1031,7 +1103,7 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
 
     return RendererRequestCoordinator.of({
       connectionForSession: Effect.fn("RendererRequestCoordinator.connectionForSession")(
-        (sessionId) => Effect.sync(() => bindings.get(targetKey(targetOf(sessionId)))),
+        (sessionId) => Effect.sync(() => boundConnection(targetOf(sessionId))),
       ),
       requestWindowStateFlush: Effect.fn("RendererRequestCoordinator.requestWindowStateFlush")(
         function* (connectionId) {

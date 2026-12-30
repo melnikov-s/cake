@@ -105,8 +105,8 @@ const cancellationValue = (pending: PendingRequest, stopped: boolean): JsonValue
         : "The Project Session request was cancelled.",
     };
   return stopped
-    ? { ok: false, name: pending.name, error: "Cake Chat stopped." }
-    : { ok: false, name: pending.name, error: "The Cake Chat request was cancelled." };
+    ? { ok: false, command: pending.name, error: "Cake Chat stopped." }
+    : { ok: false, command: pending.name, error: "The Cake Chat request was cancelled." };
 };
 
 /** The coordinator's single transient correlation and settlement owner.

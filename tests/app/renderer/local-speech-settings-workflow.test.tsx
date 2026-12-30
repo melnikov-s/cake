@@ -75,7 +75,16 @@ function fixture({
   const selectVoice = vi.fn(async () => {});
   const downloadVoice = vi.fn(async () => {});
   const rootFixture = createRendererStoreFixture({
-    client: { speechOutput: { setSpeed, installLocal, removeLocal, selectVoice, downloadVoice } },
+    client: {
+      speechOutput: {
+        getSettings: async () => authority,
+        setSpeed,
+        installLocal,
+        removeLocal,
+        selectVoice,
+        downloadVoice,
+      },
+    },
   });
   const { root } = rootFixture;
   root.speechSettingsStore.applySettings(authority);
@@ -90,6 +99,7 @@ function fixture({
     selectVoice,
     downloadVoice,
     cancelled,
+    publishVoices: (voices: SpeechOutputSettings["voices"]) => publish({ ...authority, voices }),
     finishDownload() {
       if (!download) throw new Error("No active download");
       download.finish();
@@ -119,7 +129,6 @@ describe("local speech settings", () => {
 
   it("chooses another voice, downloads it and goes back to the default one", async () => {
     using f = fixture({ installed: ["phonon"] });
-    const store = f.root.speechSettingsStore;
     const zonos = {
       id: "cake.zonos3/savannah",
       name: "Savannah",
@@ -128,9 +137,7 @@ describe("local speech settings", () => {
       installed: false,
       totalBytes: 1_115_817_280,
     };
-    const publish = (voices: SpeechOutputSettings["voices"]) => {
-      if (store.settings) store.applySettings({ ...store.settings, voices });
-    };
+    const publish = f.publishVoices;
     act(() => publish({ selected: null, voices: [zonos] }));
     const choice = screen.getByRole("combobox", { name: "Voice" });
     await f.user.selectOptions(choice, "ZONOS3-Mini, Savannah");

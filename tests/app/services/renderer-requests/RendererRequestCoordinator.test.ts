@@ -1,9 +1,13 @@
-import { ClientConnections } from "../../../../src/services/clients/ClientConnections";
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { it } from "@effect/vitest";
 import { Context, Effect, Exit, Fiber, Layer, Queue, References, Schema, Stream } from "effect";
 import { describe, expect } from "vitest";
 import * as interviews from "../../../../src/domain/interviews/interviews";
+import { CAKE_CHAT_SESSION_ID } from "../../../../src/contracts/cake-chats/cake-chat-identity";
+import { projectChatSessionId } from "../../../../src/domain/cake-chats/cakeChatLocations";
 import { observeControls } from "../../../../src/domain/cake-chats/cakeChatOperations";
 import {
   artifactEventSchema,
@@ -15,6 +19,14 @@ import {
 } from "../../../../src/services/renderer-requests/RendererRequestCoordinator";
 import { ClientEvents } from "../../../../src/services/clients/ClientEvents";
 import { ClientEventsLive } from "../../../../src/services/clients/ClientEventsLive";
+import {
+  ClientConnections,
+  ClientConnectionsLive,
+} from "../../../../src/services/clients/ClientConnections";
+import { createCakeSettingsOperations } from "../../../../src/domain/application/cake-settings-operations";
+import { BootstrapLive } from "../../../../src/main/BootstrapLive";
+import { CakeOperationRegistry } from "../../../../src/services/agent/runtime/cake-operation-registry";
+import { makeDesktopChatStorageLive } from "../../../../src/services/storage/DesktopChatStorage";
 import { ConnectedClientsLive } from "../../../helpers/connectedClients";
 
 const makeFixture = Effect.gen(function* () {
@@ -65,7 +77,126 @@ const createSession = {
   model: { provider: "openai", modelId: "gpt-5", thinkingLevel: "off" as const, fastMode: false },
 };
 
+const chat = { _tag: "CakeChatSession", sessionId: projectChatSessionId("/project") } as const;
+const session = { _tag: "ProjectSession", sessionId: "session-1" } as const;
+
+/** One run of Cake on `stateDirectory`, without a window until the test opens one. */
+const cakeRun = Effect.fnUntraced(function* (stateDirectory: string) {
+  const context = yield* Layer.build(
+    RendererRequestCoordinatorLive.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          ClientConnectionsLive,
+          ClientEventsLive,
+          makeDesktopChatStorageLive(stateDirectory).pipe(Layer.provide(BootstrapLive)),
+        ),
+      ),
+    ),
+  );
+  const coordinator = Context.get(context, RendererRequestCoordinator);
+  return {
+    coordinator,
+    clients: Context.get(context, ClientConnections),
+    refusal: (sessionId: string) =>
+      coordinator.requireDesktopRecipient(sessionId).pipe(
+        Effect.flip,
+        Effect.map((error) => error.message),
+      ),
+  };
+});
+const temporaryDirectory = Effect.acquireRelease(
+  Effect.promise(() => mkdtemp(join(tmpdir(), "cake-desktop-chats-"))),
+  (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
+);
+
+describe("a chat's desktop after a restart", () => {
+  it.effect("comes back once its window is open, and no browser or other desktop gets it", () =>
+    Effect.gen(function* () {
+      const directory = yield* temporaryDirectory;
+      yield* Effect.gen(function* () {
+        const { coordinator, clients } = yield* cakeRun(directory);
+        const window = clients.desktop(7);
+        yield* coordinator.bind(chat, window);
+        yield* coordinator.bind(session, window);
+        // Quitting destroys the windows first and then releases the sessions.
+        clients.release(window);
+        yield* coordinator.releaseSession(chat);
+      }).pipe(Effect.scoped);
+
+      const { coordinator, clients, refusal } = yield* cakeRun(directory);
+      expect(yield* refusal(chat.sessionId)).toContain("try again in a few seconds");
+      const browser = clients.socket();
+      yield* coordinator.bind(chat, browser);
+      expect(yield* refusal(chat.sessionId)).toContain("requires a desktop renderer");
+      clients.remoteDesktop(clients.socket());
+      expect(yield* refusal(session.sessionId)).toContain("No eligible desktop");
+
+      const window = clients.desktop(8);
+      for (const { sessionId } of [chat, session])
+        expect(yield* coordinator.connectionForSession(sessionId)).toBe(window);
+      yield* coordinator.requireDesktopRecipient(chat.sessionId);
+      yield* coordinator.bind(chat, browser);
+      expect(yield* coordinator.connectionForSession(chat.sessionId)).toBe(window);
+      // A chat that had no desktop does not get one.
+      expect(yield* refusal("never-bound")).toContain("No eligible desktop");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("stays away from a chat that another client controlled or that was released", () =>
+    Effect.gen(function* () {
+      const directory = yield* temporaryDirectory;
+      const byBrowser = { _tag: "CakeChatSession", sessionId: CAKE_CHAT_SESSION_ID } as const;
+      yield* Effect.gen(function* () {
+        const { coordinator, clients } = yield* cakeRun(directory);
+        const window = clients.desktop(7);
+        const remote = clients.socket();
+        clients.remoteDesktop(remote);
+        yield* coordinator.bind(byBrowser, clients.socket());
+        yield* coordinator.bind(chat, window);
+        yield* coordinator.bind(chat, remote);
+        yield* coordinator.bind(session, window);
+        yield* coordinator.releaseSession(session);
+      }).pipe(Effect.scoped);
+
+      const { clients, refusal } = yield* cakeRun(directory);
+      clients.desktop(8);
+      for (const { sessionId } of [byBrowser, chat, session])
+        expect(yield* refusal(sessionId)).toContain("No eligible desktop");
+    }).pipe(Effect.scoped),
+  );
+});
+
 describe("RendererRequestCoordinator", () => {
+  it.effect("says that a setting's change was cancelled when its window closes meanwhile", () =>
+    Effect.gen(function* () {
+      const { coordinator } = yield* makeFixture;
+      yield* coordinator.bind(chat, 25);
+      const registry = new CakeOperationRegistry(
+        createCakeSettingsOperations((name, input, signal) =>
+          Effect.runPromise(
+            coordinator.requestCakeChatControl(chat.sessionId, { name, arguments: input }, signal),
+          ),
+        ),
+      );
+      const install = yield* Effect.promise(() =>
+        registry.invoke(
+          { command: "settings.speech.update", input: { action: "install" } },
+          { signal: new AbortController().signal, toolCallId: "install", runtime: {} },
+        ),
+      ).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* coordinator.cakeChatControlSnapshots(25).pipe(
+        Stream.filter((requests) => requests.length > 0),
+        Stream.runHead,
+      );
+      yield* coordinator.releaseConnection(25);
+      expect((yield* Fiber.join(install)).json).toEqual({
+        ok: false,
+        command: "settings.speech.update",
+        error: "The Cake Chat request was cancelled.",
+      });
+    }),
+  );
+
   it.effect("takes a settings helper result only from the window that he works in", () =>
     Effect.gen(function* () {
       const { coordinator, events } = yield* makeFixture;
@@ -518,7 +649,7 @@ describe("RendererRequestCoordinator", () => {
       controller.abort();
       expect(yield* Fiber.join(cancelled)).toEqual({
         ok: false,
-        name: "projects.open",
+        command: "projects.open",
         error: "The Cake Chat request was cancelled.",
       });
       const cleared = yield* coordinator.cakeChatControlSnapshots(21).pipe(Stream.runHead);
@@ -591,7 +722,7 @@ describe("RendererRequestCoordinator", () => {
 
       expect(yield* Fiber.join(request)).toEqual({
         ok: false,
-        name: "projects.open",
+        command: "projects.open",
         error: "Cake Chat stopped.",
       });
       const current = yield* coordinator.cakeChatControlSnapshots(25).pipe(Stream.runHead);
@@ -618,7 +749,7 @@ describe("RendererRequestCoordinator", () => {
       yield* coordinator.releaseSession({ _tag: "CakeChatSession", sessionId: "chat-1" });
       expect(yield* Fiber.join(request)).toEqual({
         ok: false,
-        name: "projects.open",
+        command: "projects.open",
         error: "Cake Chat stopped.",
       });
     }),

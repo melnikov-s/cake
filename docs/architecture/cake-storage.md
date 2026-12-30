@@ -26,6 +26,7 @@ filtering for shared custom directories. Tests must explicitly isolate both home
 │   ├── delivered-messages.sqlite   # DeliveredMessages; IDs of messages Cake took in, no text
 │   ├── scheduled-messages.json
 │   ├── plan-limits.json           # PlanLimitStorage; limits reached, with their reset times
+│   ├── desktop-chats.json         # DesktopChatStorage; chats that this computer's window controls
 │   ├── worktrees.json
 │   ├── session-metadata/
 │   ├── session-families.json
@@ -772,6 +773,11 @@ ended, so that only a refused message goes out again. `refusedSessions` has the 
 each of the last 200 sessions, with its time, model and reset, so that the owner of a delegated
 session hears why it stopped. It has no usage history. A plan is back when
 all its limits have reset, or when it answers.
+
+`state/desktop-chats.json` has the IDs of the last 200 chats and sessions that a window of this
+computer's Cake controls. After a restart, the first window gets them back, so that a turn that
+goes on by itself can use the desktop. A browser or a remote desktop is never saved there, and a
+chat that one of them took over from the desktop is removed.
 
 A human Side Chat merge waits for both chats to finish their accepted work. After
 importing the dialogue and before resolving the Side Chat, Cake atomically moves its

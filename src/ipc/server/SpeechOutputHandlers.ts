@@ -6,6 +6,7 @@ import { SpeechOutputRpc } from "../protocol/SpeechOutputRpc";
 
 export const speechOutputHandlers = SpeechOutputRpc.of({
   "speechOutput.observeSettings": () => speechOutput.observeSettings(),
+  "speechOutput.getSettings": () => speechOutput.getSettings(),
   "speechOutput.installLocal": () => Effect.flatMap(LocalSpeech, (service) => service.install()),
   "speechOutput.removeLocal": ({ engine }) =>
     Effect.flatMap(LocalSpeech, (service) => service.remove(engine)),

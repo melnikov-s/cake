@@ -72,12 +72,18 @@ export class SpeechSettingsStore extends Store<{
     if (settings.speed === this.speedDraft) this.speedDraft = undefined;
     this.settings = settings;
   }
+  /** A change can finish before the observed settings show it, and its caller reads them next. */
+  private async refresh(): Promise<void> {
+    const settings = await this.props.client.getSettings({ signal: this.signal });
+    if (!this.signal.aborted) this.applySettings(settings);
+  }
   private async mutate(operation: () => Promise<void>): Promise<void> {
     if (this.busy || this.signal.aborted) return;
     this.busy = true;
     this.error = undefined;
     try {
       await operation();
+      await this.refresh();
     } catch (error) {
       if (!this.signal.aborted)
         this.error = error instanceof Error ? error.message : "Speech settings could not be saved";
@@ -106,6 +112,7 @@ export class SpeechSettingsStore extends Store<{
       await (voice === null
         ? this.props.client.installLocal(options)
         : this.props.client.downloadVoice(voice, options));
+      await this.refresh();
     } catch (error) {
       if (!this.signal.aborted && !controller.signal.aborted)
         this.error = error instanceof Error ? error.message : "Could not download the voice";

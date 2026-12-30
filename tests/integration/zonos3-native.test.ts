@@ -49,6 +49,7 @@ it.live.skipIf(!server)(
       const local = Layer.succeed(
         LocalSpeech,
         LocalSpeech.of({
+          state: () => Effect.succeed(localSpeechState()),
           observeState: () => Stream.make(localSpeechState()),
           setSpeed: () => Effect.void,
           install: () => Effect.void,

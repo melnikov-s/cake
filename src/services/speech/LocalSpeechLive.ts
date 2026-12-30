@@ -286,6 +286,7 @@ export const makeLocalSpeechLive = (
           ),
         );
       return LocalSpeech.of({
+        state: () => SubscriptionRef.get(state),
         observeState: () => SubscriptionRef.changes(state),
         setSpeed,
         install,

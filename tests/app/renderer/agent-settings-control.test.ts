@@ -1146,15 +1146,22 @@ describe("Agent Settings through the real application-control/Client/domain boun
 
   it("changes every speech output control through the originating desktop", async () => {
     const completed = async () => {};
+    let authority = speechOutputSettings(localSpeechState({ installed: ["pocket-tts"] }));
+    const select = (selected: string | null) => {
+      authority = { ...authority, voices: { selected, voices: [] } };
+    };
     const setSpeed = vi.fn<Client["speechOutput"]["setSpeed"]>(completed);
     const removeLocal = vi.fn<Client["speechOutput"]["removeLocal"]>(completed);
     const installLocal = vi.fn<Client["speechOutput"]["installLocal"]>(completed);
-    const selectVoice = vi.fn<Client["speechOutput"]["selectVoice"]>(completed);
+    const selectVoice = vi.fn<Client["speechOutput"]["selectVoice"]>(async (voice) =>
+      select(voice),
+    );
     const downloadVoice = vi.fn<Client["speechOutput"]["downloadVoice"]>(completed);
     const removeVoice = vi.fn<Client["speechOutput"]["removeVoice"]>(completed);
     const boundary = {
       desktopHost: { current: async () => ({ kind: "local" as const }) },
       speechOutput: {
+        getSettings: async () => authority,
         setSpeed,
         removeLocal,
         installLocal,
@@ -1179,7 +1186,7 @@ describe("Agent Settings through the real application-control/Client/domain boun
         arguments: args,
       });
     await expect(call({ action: "speed", speed: 1.5 })).rejects.toThrow("still loading");
-    store.applySettings(speechOutputSettings(localSpeechState({ installed: ["pocket-tts"] })));
+    store.applySettings(authority);
     expect(await call({ action: "enable", enabled: false })).toMatchObject({
       value: {
         enabled: false,
@@ -1194,17 +1201,19 @@ describe("Agent Settings through the real application-control/Client/domain boun
     expect(removeLocal).toHaveBeenCalledWith("pocket-tts", expect.any(Object));
 
     const zonos = "cake.zonos3/savannah";
-    await call({ action: "voice", voice: zonos });
+    // The result shows the change, also before the window has observed it.
+    expect(await call({ action: "voice", voice: zonos })).toMatchObject({
+      value: { voices: { selected: zonos } },
+    });
     expect(selectVoice).toHaveBeenCalledWith(zonos, expect.any(Object));
-    const byDefault = speechOutputSettings();
-    store.applySettings({ ...byDefault, voices: { selected: zonos, voices: [] } });
     await call({ action: "install" });
     expect(downloadVoice).toHaveBeenCalledWith(zonos, expect.any(Object));
     await call({ action: "remove-voice", voice: zonos });
     expect(removeVoice).toHaveBeenCalledWith(zonos, expect.any(Object));
-    await call({ action: "voice", voice: null });
+    expect(await call({ action: "voice", voice: null })).toMatchObject({
+      value: { voices: { selected: null } },
+    });
     expect(selectVoice).toHaveBeenLastCalledWith(null, expect.any(Object));
-    store.applySettings(byDefault);
 
     installLocal.mockRejectedValueOnce(new Error("Phonon checksum did not match"));
     await expect(call({ action: "install" })).rejects.toThrow("Phonon checksum did not match");

@@ -693,6 +693,13 @@ export const AgentSettingsInvocation = Schema.Union(
 );
 export type AgentSettingsInvocation = typeof AgentSettingsInvocation.Type;
 
+/** Runs in a window, not on the backend. */
+export const deviceSetting = (name: string) =>
+  ["settings.mcp.native", "settings.providers.login", "settings.open"].includes(name) ||
+  ["settings.integrations.", "settings.desktop.", "settings.dictation.", "settings.speech."].some(
+    (prefix) => name.startsWith(prefix),
+  );
+
 /** Shared settings guidance, except for catalog operations whose help stays short. */
 export const settingsOperationGuidance = (operation: {
   readonly command: string;
@@ -700,10 +707,17 @@ export const settingsOperationGuidance = (operation: {
 }) =>
   settingsCatalogCommands.has(operation.command)
     ? operation.guidance
-    : [...agentSettingsGuidance, ...operation.guidance];
+    : [
+        deviceSetting(operation.command) ? windowSettingGuidance : backendSettingGuidance,
+        ...agentSettingsGuidance,
+        ...operation.guidance,
+      ];
 
+const windowSettingGuidance =
+  "Runs in the Cake desktop window that this chat uses, so that window must be open. Without one the call fails: if Cake has just started, try again in a few seconds; otherwise ask the user to send a message in this chat from the desktop app.";
+const backendSettingGuidance =
+  "Runs on the selected backend through the same domain/services as manual Settings, without requiring a connected window. Appearance/editor/hotkeys are window-local; change them via settings.window.get/update.";
 const agentSettingsGuidance = [
-  "Backend settings execute on the selected backend through the same domain/services as manual Settings, without requiring a connected window. Native/device interactions still target the originating Cake window; appearance/editor/hotkeys remain window-local via settings.window.get/update.",
   "Scalar settings (Pi, model defaults, instructions, prompts, Cake Chat) change with settings.update; find keys with settings.list. Current chat model uses session.set-model.",
   "Cancellation does not undo a setting already saved. Interactive credentials and permissions remain user-owned; stored credentials are never returned.",
 ];

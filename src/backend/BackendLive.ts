@@ -71,6 +71,7 @@ import { ScheduledMessages } from "../services/scheduled-messages/ScheduledMessa
 import { CheckRunner } from "../services/triggers/CheckRunner";
 import * as triggerWorker from "../domain/triggers/triggerWorker";
 import { PlanLimits } from "../services/plan-limits/PlanLimits";
+import { makeDesktopChatStorageLive } from "../services/storage/DesktopChatStorage";
 import { makePlanLimitStorageLive } from "../services/storage/PlanLimitStorage";
 import { codexReport, codexTurnReport } from "../contracts/triggers/plan-limits";
 import { SessionCatalogChanges } from "../services/session-catalogs/SessionCatalogChanges";
@@ -257,6 +258,7 @@ const makeBackendFoundationLive = (options: BackendLiveOptions) => {
     AutomationRecords.layer.pipe(Layer.provide(automationStorage)),
     AutomationEvents.layer,
     makeRuntimeRecoveryStorageLive(paths.state),
+    makeDesktopChatStorageLive(paths.state),
     makeSubagentStorageLive(paths.state),
     makeSessionCoordinationStorageLive(join(paths.state, "session-coordination.json")),
     ScheduledMessages.layer.pipe(Layer.provide(scheduledMessageStorage)),

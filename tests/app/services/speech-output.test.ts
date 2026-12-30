@@ -14,6 +14,7 @@ const fixture = Effect.fn("SpeechOutputTest.fixture")(function* () {
     Layer.succeed(
       LocalSpeech,
       LocalSpeech.of({
+        state: () => SubscriptionRef.get(local),
         observeState: () => SubscriptionRef.changes(local),
         install: () => Effect.void,
         remove: () => Effect.void,

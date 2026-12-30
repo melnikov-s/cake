@@ -18,6 +18,7 @@ export const SpeechOutputRpc = RpcGroup.make(
     error: SpeechOutputError,
     stream: true,
   }),
+  Rpc.make("speechOutput.getSettings", { success: SpeechOutputSettings }),
   Rpc.make("speechOutput.installLocal", {
     success: Schema.Void,
     error: SpeechOutputError,

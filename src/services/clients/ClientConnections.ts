@@ -10,6 +10,8 @@ export class ClientConnections extends Context.Service<
     readonly remoteDesktop: (connectionId: number) => void;
     readonly nativeId: (connectionId: number) => number | undefined;
     readonly forNative: (nativeId: number) => number | undefined;
+    /** The window that this Cake process opened first, while it is open. Undefined without one. */
+    readonly startupWindow: () => number | undefined;
     readonly kind: (connectionId: number) => "desktop" | "browser" | undefined;
     /** The window that carries out this one's window commands, such as opening a chat. */
     readonly commandWindow: (connectionId: number) => number;
@@ -32,6 +34,7 @@ export const ClientConnectionsLive = Layer.effect(
       }
     >();
     const natives = new Map<number, number>();
+    let startupWindow: number | undefined;
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         for (const client of clients.values()) client.lifetime.abort();
@@ -60,6 +63,7 @@ export const ClientConnectionsLive = Layer.effect(
         const id = allocate();
         clients.set(id, { kind: "desktop", nativeId, openedBy, lifetime: new AbortController() });
         natives.set(nativeId, id);
+        startupWindow ??= id;
         return id;
       },
       socket: () => {
@@ -76,6 +80,8 @@ export const ClientConnectionsLive = Layer.effect(
         return client?.kind === "desktop" ? client.nativeId : undefined;
       },
       forNative: (id) => natives.get(id),
+      startupWindow: () =>
+        startupWindow !== undefined && clients.has(startupWindow) ? startupWindow : undefined,
       kind: (id) => clients.get(id)?.kind,
       commandWindow,
       signal: (id) => clients.get(id)?.lifetime.signal ?? AbortSignal.abort(),

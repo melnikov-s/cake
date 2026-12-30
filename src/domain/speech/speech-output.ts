@@ -39,6 +39,11 @@ export const observeSettings = () =>
     }),
   );
 
+export const getSettings = Effect.fn("speechOutput.getSettings")(function* () {
+  const local = yield* (yield* LocalSpeech).state();
+  return settings(local, yield* (yield* SpeechVoices).state());
+});
+
 export const setSpeed = (speed: number) =>
   Effect.flatMap(LocalSpeech, (local) => local.setSpeed(speed));
 

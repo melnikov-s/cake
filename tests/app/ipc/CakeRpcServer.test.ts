@@ -114,6 +114,7 @@ const makeBackend = Effect.fn("RpcEndpoint.test.makeBackend")(function* (
       Layer.succeed(
         LocalSpeech,
         LocalSpeech.of({
+          state: () => Effect.succeed(localSpeechState()),
           observeState: () => Stream.make(localSpeechState()),
           setSpeed: () => Effect.void,
           install: () => Effect.void,

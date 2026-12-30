@@ -1,13 +1,11 @@
 import { toDraft07JsonSchema } from "../serialization/json-contract";
 import { Schema } from "effect";
 import { CakeControlTool } from "../cake-chats/cake-chat-data";
-import { agentSettingsOperations, settingsOperationGuidance } from "./agent-settings-schema";
-
-const deviceSetting = (name: string) =>
-  ["settings.mcp.native", "settings.providers.login", "settings.open"].includes(name) ||
-  ["settings.integrations.", "settings.desktop.", "settings.dictation.", "settings.speech."].some(
-    (prefix) => name.startsWith(prefix),
-  );
+import {
+  agentSettingsOperations,
+  deviceSetting,
+  settingsOperationGuidance,
+} from "./agent-settings-schema";
 
 const backendSettings: ReadonlySet<string> = new Set(
   agentSettingsOperations
