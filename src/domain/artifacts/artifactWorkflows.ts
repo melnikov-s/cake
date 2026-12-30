@@ -36,6 +36,8 @@ export interface CreateArtifactInput {
 export interface PublishArtifactInput extends CreateArtifactInput {
   readonly expectedLatestRevision: number;
   readonly restoredFromRevision?: ArtifactRevisionNumber;
+  /** Cards that show the previous revision move to this one. */
+  readonly inPlace?: boolean;
 }
 
 export interface EffectiveArtifact {
@@ -218,6 +220,7 @@ export const publish = Effect.fn("Artifacts.publish")(function* (input: PublishA
     ...(input.restoredFromRevision === undefined
       ? null
       : { restoredFromRevision: input.restoredFromRevision }),
+    ...(input.inPlace ? { inPlace: true } : null),
   });
   yield* reloadRunningRuntime(published);
   return published;

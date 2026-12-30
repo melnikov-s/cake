@@ -15,6 +15,12 @@ afterEach(cleanup);
 
 it("identifies old widget revisions in collapsed and reopened headers and follows revision advances", async () => {
   let latest = 2;
+  let replacesFromRevision: number | undefined;
+  /** Stored with the newest report revision, so every answer about that revision has it. */
+  const replaces = (id: string, revision: number) =>
+    id === "report" && revision === latest && replacesFromRevision
+      ? { replacesFromRevision: decodeArtifactRevisionNumber(replacesFromRevision) }
+      : null;
   const metadata = (reference: string) => {
     const parsed = parseArtifactRef(reference);
     const current = decodeArtifactRevisionNumber(parsed.lineageId === "report" ? latest : 1);
@@ -24,12 +30,18 @@ it("identifies old widget revisions in collapsed and reopened headers and follow
       lineage: {
         ...value.lineage,
         latestRevision: current,
-        latest: { ...value.lineage.latest, revision: current, kind: "widget" as const },
+        latest: {
+          ...value.lineage.latest,
+          revision: current,
+          kind: "widget" as const,
+          ...replaces(parsed.lineageId, current),
+        },
       },
       revision: {
         ...value.revision,
         revision: parsed.revision ?? current,
         kind: "widget" as const,
+        ...replaces(parsed.lineageId, parsed.revision ?? current),
       },
       exactRef:
         `cake://artifact/${parsed.lineageId}@r${parsed.revision ?? current}` as ArtifactStableRef,
@@ -39,7 +51,11 @@ it("identifies old widget revisions in collapsed and reopened headers and follow
     const value = artifactRevision(id, revision);
     return {
       ...value,
-      metadata: { ...value.metadata, kind: "widget" as const },
+      metadata: {
+        ...value.metadata,
+        kind: "widget" as const,
+        ...replaces(id, revision),
+      },
       snapshot: {
         ...value.snapshot,
         kind: "widget" as const,
@@ -132,5 +148,42 @@ it("identifies old widget revisions in collapsed and reopened headers and follow
   await user.click(toggle(1));
   await waitFor(() => expect(headers()[1]!.querySelector("iframe")).not.toBeNull());
   expect(header(1).getByText("Old version")).toBeDefined();
+  await user.click(header(1).getByRole("button", { name: "Open in Widgets" }));
+  expect(fixture.root.widgetDirectoryStore.selected).toMatchObject({ revision: 2 });
+  // The user updates r3 in place. Cards of r1 and r2 showed older programs, so they stay.
+  await act(async () => {
+    latest = 4;
+    replacesFromRevision = 3;
+    fixture.models.artifacts.applyReferenceMetadata(metadata("cake://artifact/report@r4"));
+  });
+  expect(header(1).getByText("Old version")).toBeDefined();
+  expect(fixture.root.widgetDirectoryStore.selected).toMatchObject({ revision: 2 });
+  // The same for r2: its collapsed card and the opened widget get the new program, r1 does not.
+  await act(async () => {
+    latest = 5;
+    replacesFromRevision = 2;
+    fixture.models.artifacts.applyReferenceMetadata(metadata("cake://artifact/report@r5"));
+  });
+  await waitFor(() =>
+    expect(headers()[1]!.getAttribute("data-artifact-reference")).toBe("cake://artifact/report@r5"),
+  );
+  expect(header(1).queryByText("Old version")).toBeNull();
+  await user.click(toggle(1));
+  await waitFor(() => expect(headers()[1]!.querySelector("iframe")).not.toBeNull());
+  expect(readExact).toHaveBeenCalledWith("report", 5, expect.anything());
+  // Undo happens in the same card, which stays open.
+  await act(async () => {
+    latest = 6;
+    fixture.models.artifacts.applyReferenceMetadata(metadata("cake://artifact/report@r6"));
+  });
+  await waitFor(() =>
+    expect(headers()[1]!.getAttribute("data-artifact-reference")).toBe("cake://artifact/report@r6"),
+  );
+  expect(toggle(1).getAttribute("aria-expanded")).toBe("true");
+  expect(header(0).getByText("Old version")).toBeDefined();
+  expect(fixture.root.widgetDirectoryStore.selected).toMatchObject({
+    revision: 6,
+    latestRevision: 6,
+  });
   view.unmount();
 });

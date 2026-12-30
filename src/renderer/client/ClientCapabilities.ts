@@ -899,6 +899,18 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
         execute("artifacts.callTool", (client) => client.artifacts.callTool(input), options),
       cakeCall: (input, options) =>
         execute("artifacts.cakeCall", (client) => client.artifacts.cakeCall(input), options),
+      checkTemplate: (input, options) =>
+        execute(
+          "artifacts.checkTemplate",
+          (client) => client.artifacts.checkTemplate(input),
+          options,
+        ),
+      updateFromTemplate: (input, options) =>
+        execute(
+          "artifacts.updateFromTemplate",
+          (client) => client.artifacts.updateFromTemplate(input),
+          options,
+        ),
       reportViewing: (input, options) =>
         execute(
           "artifacts.reportViewing",

@@ -111,6 +111,15 @@ export class WidgetViewStore extends Store<{
       : undefined;
   }
 
+  /** Cake's Update button: a newer version of the widget's template exists. */
+  get templateUpdate() {
+    return this.props.views.templateUpdates.offer(this);
+  }
+  /** Something of this view belongs on Cake's toolbar. */
+  get hasControls() {
+    return Boolean(this.actions.length || this.recording || this.templateUpdate);
+  }
+
   /** Connects the document in the frame. It gets text and times, never sound. */
   connect(post: (type: string, value: JsonValue) => void) {
     this.post = post;

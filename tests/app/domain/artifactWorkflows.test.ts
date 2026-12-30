@@ -743,6 +743,38 @@ describe("artifact lineage workflows", () => {
     );
   });
 
+  it("lets a permanent chat restore what it links to, in the folder of the source revision", async () => {
+    const layer = Layer.merge(await makeLayer(() => []), fakeProjectAccess({}));
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const restore = (id: ArtifactLineageId) =>
+          artifacts.restore({
+            sessionId: CAKE_CHAT_SESSION_ID,
+            lineageId: id,
+            sourceRevision: revision(1),
+            expectedLatestRevision: 1,
+          });
+        for (const [name, sessionId] of [
+          ["linked", CAKE_CHAT_SESSION_ID],
+          ["not-linked", "author"],
+        ] as const)
+          yield* workflows.create({
+            sessionId,
+            lineageId: lineageId(name),
+            snapshot: snapshot(name, sessionId, 1, "one"),
+            workingDirectory: "/project",
+          });
+        expect((yield* restore(lineageId("linked"))).metadata).toMatchObject({
+          revision: 2,
+          workingDirectory: "/project",
+        });
+        expect(yield* restore(lineageId("not-linked")).pipe(Effect.flip)).toMatchObject({
+          _tag: "ArtifactNotLinked",
+        });
+      }).pipe(Effect.provide(layer)),
+    );
+  });
+
   it("resolves linked exact refs reproducibly and rejects unlinked sessions", async () => {
     const layer = await makeLayer(() => []);
     await Effect.runPromise(

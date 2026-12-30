@@ -54,6 +54,7 @@ export interface ClientEventsService {
     FocusedCakeEvent<
       | "artifact-state-invalidated"
       | "artifact-execution-invalidated"
+      | "widget-templates-invalidated"
       | "artifact-updated"
       | "artifact-catalog-invalidated"
       | "message-board-invalidated"

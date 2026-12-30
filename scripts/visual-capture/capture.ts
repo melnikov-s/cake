@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
 import { _electron as electron } from "../queued-electron.mjs";
 import { runValidationCommand } from "../validation-queue.mjs";
 import { chromium, devices, webkit, type ElectronApplication } from "@playwright/test";
@@ -263,6 +264,8 @@ export async function captureVisual(
     } finally {
       if (application) await application.close().catch(() => undefined);
       if (disposeScenario) await disposeScenario();
+      // Files that Cake wrote for an agent are read-only.
+      await promisify(execFile)("chmod", ["-R", "u+w", temporaryRoot]);
       await rm(temporaryRoot, { recursive: true, force: true });
     }
   }

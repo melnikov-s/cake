@@ -41,6 +41,8 @@ export const longOperations: ReadonlySet<string> = new Set([
   "speechOutput.downloadVoice",
   "speechOutput.installLocal",
   "vscode.install-embedded-editor",
+  // A build and a picture of a widget.
+  "artifacts.updateFromTemplate",
   "widgetPackages.install",
   // A length that the caller chose.
   "dictation.transcribe",

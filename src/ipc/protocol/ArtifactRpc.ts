@@ -24,6 +24,7 @@ import {
   ArtifactSetGlobalInput,
   ArtifactExecutionStatus,
 } from "../../contracts/artifacts/global-artifact-control";
+import { WidgetTemplateCheck, WidgetTemplateUpdate } from "../../contracts/widgets/widget-template";
 import { WidgetViewToolResult } from "../../contracts/widgets/widget-view";
 import { ArtifactViewingReport } from "../../contracts/artifacts/artifact-viewing";
 import { ArtifactLineageSummary } from "../../contracts/artifacts/artifact-lineage";
@@ -155,6 +156,16 @@ export const ArtifactRpc = RpcGroup.make(
       sessionId: Schema.optionalKey(SessionId),
     }),
     success: Schema.Json,
+    error: ArtifactRuntimeError,
+  }),
+  Rpc.make("artifacts.checkTemplate", {
+    payload: Schema.Struct({ ...ArtifactIdentityInput.fields, sessionId: SessionId }),
+    success: WidgetTemplateCheck,
+    error: ArtifactRuntimeError,
+  }),
+  Rpc.make("artifacts.updateFromTemplate", {
+    payload: Schema.Struct({ ...ArtifactIdentityInput.fields, sessionId: SessionId }),
+    success: WidgetTemplateUpdate,
     error: ArtifactRuntimeError,
   }),
   Rpc.make("artifacts.reportViewing", {

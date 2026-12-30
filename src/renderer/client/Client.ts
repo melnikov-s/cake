@@ -22,6 +22,10 @@ import type { LeftToolbarChange } from "../../utils/left-toolbar-preferences";
 import type { ProjectIconArtwork } from "../../contracts/projects/project-icon-generation";
 import type { CakeModelChoice } from "../../contracts/model-presets/cake-model-selection";
 import type { ArtifactExecutionStatus } from "../../contracts/artifacts/global-artifact-control";
+import type {
+  WidgetTemplateCheck,
+  WidgetTemplateUpdate,
+} from "../../contracts/widgets/widget-template";
 import type { WidgetViewToolResult } from "../../contracts/widgets/widget-view";
 import type { ArtifactViewingReport } from "../../contracts/artifacts/artifact-viewing";
 import type { DictationError } from "../../contracts/dictation/dictation-data";
@@ -695,6 +699,15 @@ interface ArtifactCommands {
     input: { lineageId: ArtifactLineageId; command: string; input: JsonValue; sessionId?: string },
     options?: ClientCommandOptions,
   ): Promise<JsonValue>;
+  /** Whether the widget's template has a newer program. Fails when that chat is not open. */
+  checkTemplate(
+    input: { lineageId: ArtifactLineageId; sessionId: string },
+    options?: ClientCommandOptions,
+  ): Promise<WidgetTemplateCheck>;
+  updateFromTemplate(
+    input: { lineageId: ArtifactLineageId; sessionId: string },
+    options?: ClientCommandOptions,
+  ): Promise<WidgetTemplateUpdate>;
   reportViewing(input: ArtifactViewingReport, options?: ClientCommandOptions): Promise<void>;
   /** Answers a call to a tool of an open view in this window. */
   respondViewTool(

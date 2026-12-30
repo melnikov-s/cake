@@ -12,6 +12,32 @@ export interface WidgetTemplate {
   readonly library?: true;
 }
 
+/** A template's program as its files have it now, not compiled. */
+export interface WidgetTemplateSource extends Pick<WidgetTemplate, "language" | "source"> {
+  readonly folder: string;
+  /** One of Cake's own templates, which is the same for every session. */
+  readonly library?: true;
+}
+
+/** Whether a widget's template has a newer program. Only sources are compared. */
+export const WidgetTemplateCheck = Schema.Struct({
+  updateAvailable: Schema.Boolean,
+  /** The revision that was compared, which is the widget's latest. */
+  exactRef: Schema.String,
+  template: Schema.optionalKey(Schema.String),
+  /** Why there is no update, unless the template's program is the widget's. */
+  reason: Schema.optionalKey(Schema.String),
+});
+export type WidgetTemplateCheck = typeof WidgetTemplateCheck.Type;
+
+export const WidgetTemplateUpdate = Schema.Struct({
+  updated: Schema.Boolean,
+  exactRef: Schema.String,
+  /** The revision that a restore brings back. */
+  previousRef: Schema.optionalKey(Schema.String),
+});
+export type WidgetTemplateUpdate = typeof WidgetTemplateUpdate.Type;
+
 /** The template that a widget's source came from. It applies only while the source has this digest. */
 export const WidgetTemplateOrigin = Schema.Struct({
   skill: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
@@ -32,7 +58,11 @@ export type ResolveWidgetTemplate = (skill: string) => WidgetTemplate;
  * An operation's view: a session may also prepare a template on first use.
  * `current` reads and compiles the skill's files again instead of using what the session prepared.
  */
-export type LoadWidgetTemplate = (
-  skill: string,
-  options?: { readonly current?: boolean },
-) => WidgetTemplate | Promise<WidgetTemplate>;
+export interface LoadWidgetTemplate {
+  (
+    skill: string,
+    options?: { readonly current?: boolean },
+  ): WidgetTemplate | Promise<WidgetTemplate>;
+  /** Finds the same template and only reads its files. Rejects as the call does. */
+  readonly source?: (skill: string) => Promise<WidgetTemplateSource>;
+}

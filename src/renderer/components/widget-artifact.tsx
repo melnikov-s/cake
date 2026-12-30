@@ -96,8 +96,7 @@ const WidgetView = observer(function WidgetView({
       {toolbar
         ? createPortal(controls, toolbar)
         : toolbar === undefined &&
-          view &&
-          (view.actions.length > 0 || view.recording) && (
+          view?.hasControls && (
             <div
               className={cn(
                 "flex shrink-0 justify-end px-2 py-1",

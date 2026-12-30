@@ -40,7 +40,7 @@ export const InlineArtifactPreview = observer(function InlineArtifactPreview({
     return () => store.release(key);
   }, [key, reference, store, conversationId, presentationId]);
   const state = store.states[key];
-  const exactRef = state?.exactRef ?? state?.targetRef ?? reference;
+  const exactRef = store.shownReference(key) ?? reference;
   const title = label ?? store.title(key) ?? parseArtifactRef(reference).lineageId;
   const record = store.revision(key)?.record;
   const error = state?.error ? (

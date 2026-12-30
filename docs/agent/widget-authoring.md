@@ -82,3 +82,10 @@ Cake finds the template by its recorded name: first the skills this chat can use
 Look at the returned picture. Cake doesn't convert saved data; if the new program needs another format, use `artifacts.state.update`.
 A widget that no template made, or whose source was changed since, is refused. `template: "<name>"` adopts that template anyway: the widget's own program is replaced, the saved state stays. Ask the user first unless they already want that.
 Update only the widgets the user means; there is no automatic or bulk update.
+
+The user can do the same with **Update** on Cake's toolbar of the widget, and go back with Undo in the notification. `widgets.update-from-template {lineageId, check: true}` returns what decides whether the button shows: `updateAvailable`, the compared `exactRef`, `template` and, if nothing can be compared, `reason`. It compares the source only and compiles, renders and changes nothing.
+
+- Newer widget libraries or a newer widget runtime alone don't show the button. The command without `check` still updates those.
+- A widget that no template made, or whose source was changed since, has no button. The same goes for a skill's template in this chat's folder if the widget got its program in another folder: which version is newer is unknown.
+- The button shows in chats that are running and can use the widget, on its newest revision, and not while the widget has a recording.
+- After the button or its Undo, chat cards of the replaced revision show the new one, also those with an explicit `@rN`. To see the replaced program, read that revision.

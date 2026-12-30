@@ -46,6 +46,8 @@ export interface CakeArtifactOperationOptions {
   persistArtifact(
     artifact: CakeArtifactV1,
     stagedState?: ArtifactStagedState,
+    /** Cards that show the previous revision move to this one. */
+    inPlace?: boolean,
   ): Promise<ArtifactRecord>;
   generateInlineWidget?(
     input: InlineWidgetGenerationRequest,
@@ -70,6 +72,8 @@ export interface CakeArtifactOperationOptions {
   requireImageResults?(toolCallId: string): Promise<void>;
   /** The templates of skills that this session can use. They come before Cake's own. */
   resolveWidgetTemplate?: LoadWidgetTemplate;
+  /** The session's folder. A template inside it can be another version than in other folders. */
+  cwd?: string;
   /** Cake's own templates. */
   templateLibrary?: WidgetTemplateLibrary;
   captureWidgetInstance?(input: {
@@ -82,6 +86,8 @@ export interface CakeArtifactOperationOptions {
     signal: AbortSignal;
   }): Promise<WidgetPreview>;
   resolveArtifact?(reference: string): Promise<ResolvedAgentArtifact>;
+  /** The same record without writing its files for the agent. */
+  readArtifact?(reference: string): Promise<ArtifactRecord>;
   /** Permanent chats may establish an effective link when explicitly presenting a reference. */
   resolveArtifactForPresentation?(reference: string): Promise<ResolvedAgentArtifact>;
   hasLinkedArtifacts?(): Promise<boolean>;

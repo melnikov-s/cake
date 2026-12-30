@@ -408,6 +408,12 @@ export const makeArtifactStorageLive = (
             );
         } else yield* writeText("publish", targetBlob, serialized);
         const now = DateTime.formatIso(yield* DateTime.now);
+        const previous = lineage?.revisions.at(-1);
+        // Restoring a revision undoes an update in place, so it happens in the same cards.
+        const replacesFromRevision =
+          input.inPlace || input.restoredFromRevision !== undefined
+            ? (previous?.replacesFromRevision ?? (input.inPlace ? previous?.revision : undefined))
+            : undefined;
         const revision = yield* Schema.decodeUnknownEffect(ArtifactRevisionNumber)(
           nextRevision,
         ).pipe(Effect.mapError((cause) => storageError("publish", cause)));
@@ -425,6 +431,7 @@ export const makeArtifactStorageLive = (
           ...(input.restoredFromRevision === undefined
             ? null
             : { restoredFromRevision: input.restoredFromRevision }),
+          ...(replacesFromRevision === undefined ? null : { replacesFromRevision }),
         };
         const nextLineage: ArtifactLineage = lineage
           ? {

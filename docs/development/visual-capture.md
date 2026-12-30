@@ -78,6 +78,9 @@ integrations and a fake Codex. `unavailable` refreshes them. One integration the
 `check`, one `given-up`, the `dialog`, and in `switch` the question before another model stops background
 work) and on the Automations page (`automations`, `automation`).
 
+`widget-template-update` shows a widget whose template has a newer version: the Update button in the chat (`inline`) and
+full screen (`fullscreen`), and the same chat card with the new program and Undo after a click (`updated`).
+
 `browser-drawing-widget` shows a widget that keeps its strokes only in the page: drawn on in the chat (`inline`) and
 then full screen (`fullscreen`), which fails if its frame reloads, while its files download (`loading`), and when they
 did not arrive (`failed`). Use `--ipad --engine webkit --width 1194 --height 834` for the browser without atomic moves.

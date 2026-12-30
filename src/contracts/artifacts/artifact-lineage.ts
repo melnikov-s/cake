@@ -55,6 +55,9 @@ export const ArtifactRevisionMetadata = Schema.Struct({
   publishedBySessionId: BoundedId,
   workingDirectory: BoundedPath,
   restoredFromRevision: Schema.optionalKey(ArtifactRevisionNumber),
+  /** Chat cards from this revision on show the newest one. Set when the update that published
+   * it has no card of its own, so that the cards that are there do not stay on the old program. */
+  replacesFromRevision: Schema.optionalKey(ArtifactRevisionNumber),
 });
 export interface ArtifactRevisionMetadata extends Schema.Schema.Type<
   typeof ArtifactRevisionMetadata

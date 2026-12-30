@@ -14,6 +14,7 @@ import type { Client } from "../client/Client";
 import { readWidgetImages } from "../lib/widget-images";
 import type { SpeechCaptureSource } from "../dictation/speech-capture-source";
 import type { ToastStore } from "./ToastStore";
+import { WidgetTemplateUpdatesStore } from "./WidgetTemplateUpdatesStore";
 import { WidgetViewStore, type WidgetViewChat, type WidgetViewSource } from "./WidgetViewStore";
 
 /** A UUID that is the same for the same message, also after the widget or Cake was restarted. */
@@ -43,6 +44,8 @@ export class WidgetViewsStore extends Store<{
   silence(): Promise<void>;
   /** What a chat is called. Null for one that takes no messages. */
   chat(sessionId: string): WidgetViewChat | null;
+  /** False while a chat of this window has no running session, for example after it was resolved. */
+  chatOpen(sessionId: string): boolean;
   toasts: Pick<ToastStore, "show">;
 }> {
   private readonly sources = observable(new Map<string, WidgetViewSource>());
@@ -89,6 +92,15 @@ export class WidgetViewsStore extends Store<{
     return [...this.sources].map(([id, source]) =>
       createStore(WidgetViewStore, { key: id, id, source, views: this }),
     );
+  }
+  @child get templateUpdates(): WidgetTemplateUpdatesStore {
+    const { client, toasts, chatOpen } = this.props;
+    return createStore(WidgetTemplateUpdatesStore, {
+      client,
+      toasts,
+      chatOpen,
+      views: () => this.open,
+    });
   }
   private get open() {
     return this.views.filter((view) => !this.closed.has(view.props.id));

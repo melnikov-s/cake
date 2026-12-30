@@ -39,6 +39,7 @@ import {
   StarIcon,
   StopIcon,
   UndoIcon,
+  UpdateIcon,
   ZoomInIcon,
   ZoomOutIcon,
 } from "./ui/icons";
@@ -191,6 +192,26 @@ const WidgetActions = observer(function WidgetActions({ view }: { view: WidgetVi
   );
 });
 
+/** Cake's own. Nothing in the frame can show or press it. */
+const UpdateButton = observer(function UpdateButton({ view }: { view: WidgetViewStore }) {
+  const update = view.templateUpdate;
+  if (!update) return null;
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      className="shrink-0 gap-1.5"
+      aria-label={update.running ? `Updating ${view.title}` : `Update ${view.title}`}
+      title="This widget’s template has a newer version. Saved content stays; the widget reloads."
+      disabled={update.running}
+      onClick={() => void view.props.views.templateUpdates.update(view)}
+    >
+      {update.running ? <LoadingSpinner /> : <UpdateIcon />}
+      {update.running ? "Updating" : "Update"}
+    </Button>
+  );
+});
+
 /** Cake's own sign that a widget listens. No widget can change or hide it. */
 const RecordingStatus = observer(function RecordingStatus({ view }: { view: WidgetViewStore }) {
   const { recording } = view;
@@ -282,7 +303,7 @@ export const WidgetToolbar = observer(function WidgetToolbar({
       view.toolbarVisible = true;
     };
   }, [recording, view]);
-  if (!view.actions.length && !recording) return null;
+  if (!view.hasControls) return null;
   return (
     <div
       data-slot="widget-toolbar"
@@ -291,6 +312,7 @@ export const WidgetToolbar = observer(function WidgetToolbar({
       onPointerDown={(event) => event.stopPropagation()}
     >
       <WidgetActions view={view} />
+      <UpdateButton view={view} />
       {recording && (
         <div
           ref={status}

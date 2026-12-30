@@ -55,8 +55,8 @@ const line = (maximum: number) =>
     ),
   );
 
-/** What Cake's own recording controls say. Beside them, the same words would pass for Cake's. */
-const cakeControl = /^(stop|discard)$|\b(stop|discard|end)\b.*\brecording\b/;
+/** What Cake's own controls say. Beside them, the same words would pass for Cake's. */
+const cakeControl = /^(stop|discard|update|update widget)$|\b(stop|discard|end)\b.*\brecording\b/;
 const actionLabel = line(40).check(
   Schema.makeFilter(
     (value) =>

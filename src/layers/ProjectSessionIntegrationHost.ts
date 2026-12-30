@@ -84,6 +84,7 @@ interface ArtifactRepositoryPort {
     workingDirectory: string,
     artifact: CakeArtifactV1,
     stagedState?: ArtifactStagedState,
+    inPlace?: boolean,
   ) => Effect.Effect<ArtifactRecord, unknown, never>;
   readonly get: (
     workingDirectory: string,
@@ -98,6 +99,10 @@ interface ArtifactRepositoryPort {
     record: ArtifactRecord,
     sessionId: string,
   ) => Effect.Effect<void, unknown, never>;
+  readonly read: (
+    sessionId: string,
+    reference: string,
+  ) => Effect.Effect<ArtifactRecord, unknown, never>;
   readonly resolve: (
     sessionId: string,
     reference: string,
@@ -324,6 +329,7 @@ export class ProjectSessionIntegrationHost {
       listSession: () => Effect.succeed([]),
       linkSession: () => Effect.void,
       resolve: () => Effect.die(new Error("Artifact resolution is unavailable")),
+      read: () => Effect.die(new Error("Artifact resolution is unavailable")),
       hasAnyLinked: () => Effect.succeed(false),
       listMetadata: () => Effect.succeed([]),
       history: () => Effect.die(new Error("Artifact history is unavailable")),
@@ -347,8 +353,8 @@ export class ProjectSessionIntegrationHost {
         this.requestApplicationControlFromRenderer(invocation, signal, turnIds),
       emitExtensionUiIntent: (intent) =>
         this.emit({ type: "extension-ui-intent", sessionId, intent }),
-      persistArtifact: (artifact, stagedState) =>
-        this.execute(this.persistArtifact(artifact, sessionId, stagedState)),
+      persistArtifact: (artifact, stagedState, inPlace) =>
+        this.execute(this.persistArtifact(artifact, sessionId, stagedState, inPlace)),
       compileArtifactBrowser: async (language, source) =>
         this.retainWidgetBrowser(await this.compileWidget(language, source, "artifact")),
       requestInterview: (record, signal) => this.requestInterviewFromRenderer(record, signal),
@@ -383,6 +389,7 @@ export class ProjectSessionIntegrationHost {
         this.execute(this.artifactRepository.replaceState(sessionId, input)),
       updateArtifactState: (input) =>
         this.execute(this.artifactRepository.updateState(sessionId, input)),
+      readArtifact: (reference) => this.execute(this.artifactRepository.read(sessionId, reference)),
       resolveArtifact: (reference) =>
         this.execute(this.artifactRepository.resolve(sessionId, reference)),
       hasLinkedArtifacts: () => this.execute(this.artifactRepository.hasAnyLinked(sessionId)),
@@ -414,12 +421,13 @@ export class ProjectSessionIntegrationHost {
     artifact: CakeArtifactV1,
     activeSessionId: string,
     stagedState?: ArtifactStagedState,
+    inPlace?: boolean,
   ) {
     const repository = this.artifactRepository;
     const workingDirectory = this.workspacePath;
     const emit = (event: CakeEvent) => this.emit(event);
     return Effect.gen(function* () {
-      const record = yield* repository.upsert(workingDirectory, artifact, stagedState);
+      const record = yield* repository.upsert(workingDirectory, artifact, stagedState, inPlace);
       if (activeSessionId !== artifact.sessionId)
         yield* repository.linkSession(record, activeSessionId);
       emit({ type: "artifact-updated", record });

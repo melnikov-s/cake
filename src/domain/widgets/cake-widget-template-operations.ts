@@ -13,6 +13,7 @@ import {
 import {
   WidgetTemplateMissing,
   type LoadWidgetTemplate,
+  type WidgetTemplateSource,
 } from "../../contracts/widgets/widget-template";
 import {
   WidgetTemplateName,
@@ -52,34 +53,58 @@ const saveInput = Schema.Struct({
   }),
 });
 
+/** A skill's template that can't be prepared fails; it is not replaced by Cake's. */
+async function skillsFirst<Template>(
+  name: string,
+  fromSkill: (() => Template | Promise<Template>) | undefined,
+  fromLibrary: () => Promise<Template | undefined>,
+): Promise<Template> {
+  let missing = `Widget template ${JSON.stringify(name)} is not a skill in this session.`;
+  try {
+    if (fromSkill) return await fromSkill();
+  } catch (error) {
+    if (!(error instanceof WidgetTemplateMissing)) throw error;
+    missing = error.message;
+  }
+  const template = await fromLibrary().catch((error) => {
+    throw new Error(
+      `Cake's widget template ${JSON.stringify(name)} could not be prepared: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  });
+  if (template) return template;
+  throw new WidgetTemplateMissing(
+    `${missing} Cake has no template with that name either: see widgets.templates.list.`,
+  );
+}
+
 /**
  * The only way in which commands find a template: first the skills that the session can use, then
- * Cake's own. A skill's template that can't be prepared fails; it is not replaced by Cake's.
+ * Cake's own. `source` finds the same one.
  */
 export const findWidgetTemplate = (
   skills: LoadWidgetTemplate | undefined,
   library: WidgetTemplateLibrary | undefined,
-): LoadWidgetTemplate | undefined =>
-  library
-    ? async (name, options) => {
-        let missing = `Widget template ${JSON.stringify(name)} is not a skill in this session.`;
-        try {
-          if (skills) return await skills(name, options);
-        } catch (error) {
-          if (!(error instanceof WidgetTemplateMissing)) throw error;
-          missing = error.message;
-        }
-        const template = await library.load(name).catch((error) => {
-          throw new Error(
-            `Cake's widget template ${JSON.stringify(name)} could not be prepared: ${error instanceof Error ? error.message : String(error)}`,
-          );
-        });
-        if (template) return template;
-        throw new WidgetTemplateMissing(
-          `${missing} Cake has no template with that name either: see widgets.templates.list.`,
-        );
-      }
-    : skills;
+): LoadWidgetTemplate | undefined => {
+  if (!library) return skills;
+  const load: LoadWidgetTemplate = (name, options) =>
+    skillsFirst(name, skills && (() => skills(name, options)), () => library.load(name));
+  const skillSource = skills?.source;
+  // Without a way to look at the skills, Cake's own template could be the wrong one.
+  if (skills && !skillSource) return load;
+  return Object.assign(load, {
+    source: (name: string) =>
+      skillsFirst<WidgetTemplateSource>(
+        name,
+        skillSource && (() => skillSource(name)),
+        async () => {
+          const template = await library.read(name);
+          if (!template) return undefined;
+          const { language, source, folder } = template;
+          return { language, source, folder, library: true };
+        },
+      ),
+  });
+};
 
 export function createWidgetTemplateOperations({
   templateLibrary: library,

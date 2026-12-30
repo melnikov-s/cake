@@ -2,7 +2,7 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StoreProvider } from "r-state-tree/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactRecord } from "../../../src/contracts/artifacts/artifact-contract";
 import { decodeArtifactLineageId } from "../../../src/contracts/artifacts/artifact-lineage";
 import { TurnId } from "../../../src/contracts/conversations/conversation-data";
@@ -48,12 +48,12 @@ interface WidgetApi {
 }
 
 const lineageId = decodeArtifactLineageId("minutes");
-const record = (id: string = lineageId): ArtifactRecord => ({
+const record = (id: string = lineageId, revision = 3): ArtifactRecord => ({
   artifact: {
     protocol: "cake.artifact/v1",
     id,
     sessionId: "author",
-    revision: 3,
+    revision,
     title: "Minutes",
     kind: "widget",
     payload: {
@@ -82,6 +82,7 @@ function setup(
     connection?: ConnectionStore;
     prompt?: Client["sessionChats"]["prompt"];
     flushWindowState?: () => Promise<void>;
+    artifacts?: Partial<Client["artifacts"]>;
   } = {},
 ) {
   const audio = spokenCapture([
@@ -118,6 +119,7 @@ function setup(
         stateRead: async () => ({ lineageId, version: 0, value: null }),
         catalog: async () => ({ items: [], offset: 0, limit: 50, total: 0, hasMore: false }),
         reportViewing: async () => undefined,
+        ...options.artifacts,
       },
     },
   });
@@ -849,4 +851,184 @@ it("rejects what a widget may not put on the toolbar or into a chat", async () =
   ] as const)
     await act(async () => expect(chat.send(invalid)).rejects.toThrow(reason));
   expect(test.prompt).not.toHaveBeenCalled();
+});
+
+describe("a widget whose template has a newer version", () => {
+  /** The backend's side: what it finds for the newest revision, and what an update publishes. */
+  function template(
+    options: { newer?: boolean; update?: Client["artifacts"]["updateFromTemplate"] } = {},
+  ) {
+    const state = { revision: 3, newer: options.newer ?? true };
+    const reference = (revision: number) => `cake://artifact/minutes@r${revision}`;
+    const checkTemplate = vi.fn<Client["artifacts"]["checkTemplate"]>(async () => ({
+      updateAvailable: state.newer,
+      exactRef: reference(state.revision),
+      template: "minutes",
+    }));
+    const updateFromTemplate = vi.fn<Client["artifacts"]["updateFromTemplate"]>(
+      options.update ??
+        (async () => {
+          state.newer = false;
+          const previousRef = reference(state.revision);
+          return { updated: true, exactRef: reference(++state.revision), previousRef };
+        }),
+    );
+    const restore = vi.fn<Client["artifacts"]["restore"]>(async () => {
+      throw new Error("Artifact minutes is at revision 6, not 4");
+    });
+    return { state, checkTemplate, updateFromTemplate, restore };
+  }
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+  it.each(apps)(
+    "is updated with one click on Cake's toolbar, and can go back (%s)",
+    async (_app, browserHost) => {
+      const backend = template();
+      using test = setup({ browserHost, artifacts: backend });
+      const chat = await test.show({ presentation: "inline" });
+      const panel = await test.show();
+      test.notifications();
+      const button = await waitFor(() => chat.ui.getByRole("button", { name: "Update Minutes" }));
+      expect(chat.container.querySelector("iframe")!.contains(button)).toBe(false);
+      expect(panel.ui.getByRole("button", { name: "Update Minutes" })).toBeTruthy();
+      // Both views show the same widget in the same chat.
+      expect(backend.checkTemplate).toHaveBeenCalledExactlyOnceWith(
+        { lineageId, sessionId: "planning" },
+        expect.anything(),
+      );
+      await userEvent.click(panel.ui.getByRole("button", { name: "View Minutes fullscreen" }));
+      const fullscreen = within(screen.getByRole("dialog"));
+      await userEvent.click(fullscreen.getByRole("button", { name: "Update Minutes" }));
+
+      await screen.findByText("Minutes updated");
+      expect(backend.updateFromTemplate).toHaveBeenCalledExactlyOnceWith(
+        { lineageId, sessionId: "planning" },
+        expect.anything(),
+      );
+      // The publication moves open views to the new revision.
+      chat.update({ presentation: "inline", record: record("minutes", 4) });
+      panel.update({ record: record("minutes", 4) });
+      await settle();
+      expect(screen.queryByRole("button", { name: /^Updat(e|ing) Minutes$/ })).toBeNull();
+
+      await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+      expect(backend.restore).toHaveBeenCalledExactlyOnceWith(
+        { lineageId, sessionId: "planning", sourceRevision: 3, expectedLatestRevision: 4 },
+        expect.anything(),
+      );
+      await screen.findByText("Artifact minutes is at revision 6, not 4");
+    },
+  );
+
+  it("shows no button for a current widget, an older revision, or a chat that is not open", async () => {
+    const backend = template({ newer: false });
+    using test = setup({ artifacts: backend });
+    const view = await test.show();
+    await waitFor(() => expect(backend.checkTemplate).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(view.ui.queryByRole("button", { name: "Update Minutes" })).toBeNull();
+
+    // Something says that templates changed, for example after an update of Cake.
+    backend.state.newer = true;
+    await act(async () => test.root.widgetViewsStore.templateUpdates.recheck());
+    await waitFor(() =>
+      expect(view.ui.getByRole("button", { name: "Update Minutes" })).toBeTruthy(),
+    );
+    view.update({ record: record("minutes", 2) });
+    await settle();
+    expect(view.ui.queryByRole("button", { name: "Update Minutes" })).toBeNull();
+    view.update({});
+    await waitFor(() =>
+      expect(view.ui.getByRole("button", { name: "Update Minutes" })).toBeTruthy(),
+    );
+
+    // The chat is on screen, but its session does not run, as after resolving it.
+    const calls = backend.checkTemplate.mock.calls.length;
+    await act(async () => void test.root.sessionRegistry.load("planning", "/project"));
+    await waitFor(() =>
+      expect(view.ui.queryByRole("button", { name: "Update Minutes" })).toBeNull(),
+    );
+    await act(async () => test.root.widgetViewsStore.templateUpdates.recheck());
+    expect(backend.checkTemplate).toHaveBeenCalledTimes(calls);
+  });
+
+  it("looks again when the user returns, but not more than once a minute", async () => {
+    const backend = template({ newer: false });
+    using test = setup({ artifacts: backend });
+    const view = await test.show();
+    await waitFor(() => expect(backend.checkTemplate).toHaveBeenCalledTimes(1));
+    view.unmount();
+    await test.show();
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(backend.checkTemplate).toHaveBeenCalledTimes(1);
+    const now = performance.now();
+    vi.spyOn(performance, "now").mockReturnValue(now + 61_000);
+    window.dispatchEvent(new Event("focus"));
+    expect(backend.checkTemplate).toHaveBeenCalledTimes(2);
+  });
+
+  it("changes nothing and says why when the new version does not work", async () => {
+    const backend = template({
+      update: async () => {
+        throw new Error("ReferenceError: board is not defined");
+      },
+    });
+    using test = setup({ artifacts: backend });
+    const view = await test.show();
+    test.notifications();
+    const button = await waitFor(() => view.ui.getByRole("button", { name: "Update Minutes" }));
+    await userEvent.click(button);
+    await screen.findByText("Could not update Minutes");
+    expect(
+      screen.getByText("The widget stays as it was. ReferenceError: board is not defined"),
+    ).toBeTruthy();
+    expect(view.container.querySelector("iframe")).toBe(view.frame);
+    expect(view.ui.getByRole("button", { name: "Update Minutes" })).toBeTruthy();
+  });
+
+  it("waits while a view of the widget has a recording", async () => {
+    const published = Promise.withResolvers<{ updated: true; exactRef: string }>();
+    const backend = template({ update: () => published.promise });
+    using test = setup({ artifacts: backend });
+    const chat = await test.show({ presentation: "inline" });
+    const panel = await test.show();
+    await waitFor(() =>
+      expect(chat.ui.getByRole("button", { name: "Update Minutes" })).toBeTruthy(),
+    );
+    await test.press("Take minutes");
+    await test.audio.wait(300);
+    expect(screen.queryByRole("button", { name: "Update Minutes" })).toBeNull();
+    await act(async () => panel.api.dictation.stop());
+    // The words are not sent yet.
+    expect(screen.queryByRole("button", { name: "Update Minutes" })).toBeNull();
+    await act(async () => panel.api.dictation.cancel());
+    await userEvent.click(
+      await waitFor(() => chat.ui.getByRole("button", { name: "Update Minutes" })),
+    );
+
+    // A recording that starts while the update is on its way keeps its document.
+    expect(panel.ui.getByRole("button", { name: "Updating Minutes" })).toBeTruthy();
+    await test.press("Take minutes");
+    await test.audio.wait(300);
+    await act(async () =>
+      published.resolve({ updated: true, exactRef: "cake://artifact/minutes@r4" }),
+    );
+    panel.update({ record: record("minutes", 4) });
+    await settle();
+    expect(panel.container.querySelector("iframe")).toBe(panel.frame);
+    expect(test.audio.listening).toBe(true);
+    await act(async () => panel.api.dictation.cancel());
+    await waitFor(() => expect(panel.container.querySelector("iframe")).not.toBe(panel.frame));
+  });
+
+  it("lets no widget put the same button beside it", async () => {
+    using test = setup({ artifacts: template() });
+    const view = await test.show();
+    for (const label of ["Update", "✨ Update widget"])
+      await expect(view.api.actions.set([{ id: "fake", label, onSelect() {} }])).rejects.toThrow(
+        "the name of a Cake control",
+      );
+    await act(() => view.api.actions.set([{ id: "go", label: "Update prices", onSelect() {} }]));
+  });
 });

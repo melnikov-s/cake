@@ -158,6 +158,11 @@ export const validateCatalog = (catalog: ArtifactCatalog): ArtifactCatalog => {
         revision.restoredFromRevision >= revision.revision
       )
         throw new Error(`Artifact ${lineage.id} restore metadata must reference an older revision`);
+      if (
+        revision.replacesFromRevision !== undefined &&
+        revision.replacesFromRevision >= revision.revision
+      )
+        throw new Error(`Artifact ${lineage.id} can only replace older revisions`);
     });
     if (lineage.latestRevision !== lineage.revisions.length)
       throw new Error(`Artifact ${lineage.id} latest revision does not match its revision index`);

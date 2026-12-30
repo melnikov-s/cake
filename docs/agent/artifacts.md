@@ -19,7 +19,7 @@ selection.capture pins revision/selection evidence. Receiver links exactRef, dis
 
 New widget: check `widgets.templates.list` first, [Cake's own templates](widget-authoring.md#cakes-own-widget-templates) for every project and chat.
 Loaded skill templates: call widgets.instantiate directly; no extra discovery/generation/install.
-Existing widget, newer template: `widgets.update-from-template {lineageId}` keeps its ID, links and saved data. [Details](widget-authoring.md#update-a-widget-to-its-templates-current-version).
+Existing widget, newer template: `widgets.update-from-template {lineageId}` keeps its ID, links and saved data; `check: true` only says whether there is one, as the user's Update button does. [Details](widget-authoring.md#update-a-widget-to-its-templates-current-version).
 HTML widgets use cakeArtifact state; React uses @cake/artifact-sdk. Preserve language on repairs. Await hydration and handle version conflicts.
 [Widget authoring](widget-authoring.md): language, saved state, links, speech and templates.
 

@@ -8,6 +8,7 @@ import { ArtifactLineageId } from "../../../../src/contracts/artifacts/artifact-
 import type { JsonValue } from "../../../../src/contracts/serialization/json-contract";
 import { inlineWidgetDocument } from "../../../../src/services/widgets/inline-widget-document-registry";
 import type { UiPart } from "../../../../src/contracts/conversations/session-contract";
+import * as widgetTemplateUpdates from "../../../../src/domain/widgets/widgetTemplateUpdates";
 import { collectGarbage } from "../../../../src/domain/artifacts/artifactGarbageCollection";
 import type {
   CakeIntegration,
@@ -523,6 +524,22 @@ it.effect("instantiates a project skill's widget template from an integration se
         expect(updated.row).toMatchObject({ artifactId: "my-board", artifactRevision: 2 });
         const state = yield* session.call("artifacts.state.read", { lineageId: "my-board" });
         expect(state.result).toMatchObject({ version: 1, value: { notes: [] } });
+
+        // The user's Update button asks and acts through the same open session.
+        const widget = {
+          lineageId: yield* Schema.decodeUnknownEffect(ArtifactLineageId)("my-board"),
+          sessionId,
+        };
+        expect(yield* widgetTemplateUpdates.check(widget)).toEqual({
+          updateAvailable: false,
+          template: "board",
+          exactRef: "cake://artifact/my-board@r2",
+        });
+        yield* Effect.promise(() => writeFile(join(skill, "board.html"), page("Best board")));
+        expect(yield* widgetTemplateUpdates.check(widget)).toMatchObject({ updateAvailable: true });
+        expect(
+          yield* Effect.flip(widgetTemplateUpdates.check({ ...widget, sessionId: "not-open" })),
+        ).toMatchObject({ message: expect.stringContaining("has not been assembled") });
         noPi();
       }),
       root,

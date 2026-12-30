@@ -79,6 +79,7 @@ export function everyCommand() {
     captureWidgetInstance: present(),
     templateLibrary: present(),
     resolveArtifact: present(),
+    readArtifact: present(),
     resolveArtifactForPresentation: present(),
     hasLinkedArtifacts: present(),
     listArtifactMetadata: present(),

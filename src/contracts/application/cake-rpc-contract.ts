@@ -156,6 +156,9 @@ const cakeEventSchemas = {
     type: Schema.Literal("artifact-state-invalidated"),
     lineageId: ArtifactLineageId,
   }),
+  "widget-templates-invalidated": Schema.Struct({
+    type: Schema.Literal("widget-templates-invalidated"),
+  }),
   "artifact-execution-invalidated": Schema.Struct({
     type: Schema.Literal("artifact-execution-invalidated"),
     lineageId: ArtifactLineageId,
@@ -425,6 +428,7 @@ export const applicationEventSchema = Schema.Union([
 export const artifactEventSchema = Schema.Union([
   cakeEventSchemas["artifact-state-invalidated"],
   cakeEventSchemas["artifact-execution-invalidated"],
+  cakeEventSchemas["widget-templates-invalidated"],
   cakeEventSchemas["renderer-events-ready"],
   cakeEventSchemas["message-board-invalidated"],
   cakeEventSchemas["widget-view-tool-requested"],
@@ -484,6 +488,7 @@ export const cakeEventSchema = Schema.Union([
   cakeEventSchemas["renderer-events-ready"],
   cakeEventSchemas["fullscreen-surface-close-requested"],
   cakeEventSchemas["changelog-snapshot"],
+  cakeEventSchemas["widget-templates-invalidated"],
   cakeEventSchemas["message-board-invalidated"],
   cakeEventSchemas["artifact-updated"],
   cakeEventSchemas["artifact-catalog-invalidated"],

@@ -237,8 +237,15 @@ export async function createCakeSessionRuntimeCapabilities(input: {
   let widgetTemplates: LoadWidgetTemplate = () => {
     throw new Error("Widget templates are not ready");
   };
-  const resolveWidgetTemplate: LoadWidgetTemplate = (skill, options) =>
-    widgetTemplates(skill, options);
+  const resolveWidgetTemplate: LoadWidgetTemplate = Object.assign(
+    (...input: Parameters<LoadWidgetTemplate>) => widgetTemplates(...input),
+    {
+      async source(skill: string) {
+        if (!widgetTemplates.source) throw new Error("Widget templates are not ready");
+        return widgetTemplates.source(skill);
+      },
+    },
+  );
   const currentApi = () => {
     if (!operationApi.current) throw new Error("The Cake session is not ready");
     return operationApi.current;

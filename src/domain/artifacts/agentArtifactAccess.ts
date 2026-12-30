@@ -23,6 +23,17 @@ export const resolve = Effect.fn("AgentArtifacts.resolve")(function* (
   return { record: artifactRevisionToRecord(effective.revision), metadata };
 });
 
+/** As `resolve`, for a look that needs no files. */
+export const read = Effect.fn("AgentArtifacts.read")(function* (
+  sessionId: string,
+  reference: string,
+) {
+  const ref = yield* Schema.decodeUnknownEffect(ArtifactStableRef)(reference);
+  return artifactRevisionToRecord(
+    (yield* workflows.resolveEffectiveReference(sessionId, ref)).revision,
+  );
+});
+
 /** A present request is an explicit link intent, but existing link selection is preserved. */
 export const resolveForPresentation = Effect.fn("AgentArtifacts.resolveForPresentation")(function* (
   sessionId: string,

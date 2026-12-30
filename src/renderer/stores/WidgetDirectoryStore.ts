@@ -1,5 +1,9 @@
 import { computed, Store, untracked } from "r-state-tree";
-import type { ArtifactLineageId, ProjectWidget } from "../../contracts/artifacts/artifact-lineage";
+import {
+  decodeArtifactRevisionNumber,
+  type ArtifactLineageId,
+  type ProjectWidget,
+} from "../../contracts/artifacts/artifact-lineage";
 import type { ArtifactCatalog } from "../models/ArtifactCatalog";
 import type { WidgetAttachmentStore } from "./WidgetAttachmentStore";
 import { ClientContext } from "./context/ClientContext";
@@ -121,16 +125,27 @@ export class WidgetDirectoryStore extends Store<{
   get chosenLineageId() {
     const choice = this.choice;
     if (!choice || choice.scope !== this.scopeKey) return undefined;
-    const { lineageId, revision, latestRevision } = choice.widget;
+    const { lineageId, revision, latestRevision } = this.shown(choice.widget);
     if (choice.inline && revision !== latestRevision) return undefined;
     return lineageId;
+  }
+  /** An update in place replaces the program here as it does in the chat. */
+  private shown(widget: ProjectWidget): ProjectWidget {
+    const lineage = this.props.model.find(widget.lineageId);
+    const revision = lineage?.shownRevision(widget.revision) ?? widget.revision;
+    if (!lineage || revision === widget.revision) return widget;
+    return {
+      ...widget,
+      revision: decodeArtifactRevisionNumber(revision),
+      latestRevision: decodeArtifactRevisionNumber(lineage.latestRevision),
+    };
   }
   @computed
   get selected() {
     const choice = this.choice;
     if (!choice || choice.scope !== this.scopeKey) return undefined;
     // An inline historical reference is exact, not a request for the current head.
-    if (choice.inline) return choice.widget;
+    if (choice.inline) return this.shown(choice.widget);
     return this.recent.find((widget) => widget.lineageId === choice.widget.lineageId);
   }
 }

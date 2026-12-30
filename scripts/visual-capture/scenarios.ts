@@ -48,6 +48,7 @@ import {
   createDeltaPrsGroupsScenario,
   createWidgetComposerAttachScenario,
 } from "./widget-composer-attach";
+import { createWidgetTemplateUpdateScenario } from "./widget-template-update";
 import { bundledColorThemes } from "../../src/utils/bundled-color-themes.ts";
 import { cakeColorPalettes } from "../../src/utils/cake-color-palettes.ts";
 import { mainScreenScenarios } from "./main-screens";
@@ -11320,6 +11321,11 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
     retainBrowser: retainArtifactBrowser,
   }),
   createWidgetComposerAttachScenario({
+    seedArtifact: seedArtifactScenario,
+    retainBrowser: retainArtifactBrowser,
+    openSession: openSeededSession,
+  }),
+  createWidgetTemplateUpdateScenario({
     seedArtifact: seedArtifactScenario,
     retainBrowser: retainArtifactBrowser,
     openSession: openSeededSession,

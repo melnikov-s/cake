@@ -569,6 +569,45 @@ does not convert, reset or rewrite it, and what the user saves during the update
 If another revision is published meanwhile, the update fails with a conflict. A missing
 template, a compile error or a failed render publishes nothing.
 
+### The Update button
+
+Cake's toolbar of a widget, outside the frame, shows **Update** when the template has a newer
+version. The click runs the command above for the chat that shows the widget
+(`artifacts.updateFromTemplate`), so it has the same rules and result. A failure is a notification
+with the reason. A success offers Undo, which is `artifacts.restore` of the replaced revision; saved
+state is not part of it.
+
+**The decision.** `artifacts.checkTemplate` calls the command with `check: true`, which agents can
+use too. It reads the widget's record and the template's files and compares language and source. It
+compiles, renders and materializes nothing. These cases have no button:
+
+- No template, or source that was changed since: the update would be refused.
+- Only widget libraries or Cake's widget runtime are newer. Otherwise nearly every update of Cake
+  would show the button on every widget, without a change that the user can see. A click for a newer
+  source brings those along.
+- The template is in the chat's own folder and the widget's revision was published from another
+  one, such as another worktree. The files differ, but nothing says which are newer. Cake's own
+  templates and skills outside the folder are the same for every chat and are compared.
+- The chat is not running. A check never opens one, because that would start programs only to look.
+
+**When it is checked.** `WidgetTemplateUpdatesStore` asks once for each widget and chat, for all
+views together: when a widget, a newer revision or its chat opens, when the user returns to the
+window, at most once a minute for each. It asks at once after an update or Undo, after
+`widget-templates-invalidated` (Cake's own templates were saved, restored or removed), and after a
+reconnect, which includes a restart or update of Cake. There is no timer and no file watcher.
+
+**Recordings.** The button is hidden while any view of the widget in the window has a recording,
+also a stopped one whose words are not sent. A recording that starts during an update keeps its
+document and revision. Cake can't see other unsaved work inside a frame; the button's tooltip says
+that the widget reloads.
+
+**Update in place.** An agent's update has a row in the conversation that shows the new revision,
+and the older cards become old versions. The button has no row. So its revision stores
+`replacesFromRevision`, the first revision that it takes over: cards and embeds from that revision
+on show the newest one, in every window and after a reload. A second click and a restore keep the
+number, and any other publication ends it. The link of a pinned chat, the history and reads of an
+exact revision are unaffected.
+
 ## Trusted built-ins and untrusted HTML
 
 The trusted renderer includes Markdown, immutable file snapshots,
@@ -773,10 +812,10 @@ stay in the shared Artifact Catalog Model. Reference links and inline previews s
 metadata resolution through `ArtifactReferencePreviewStore` while mounted. It retains
 only exact reference identity and loading/error status; mutable lineage titles and
 links, plus revision metadata, normalize into the shared Artifact Catalog Model.
-Stable embeds and ordinary publication
-cards follow the latest published source, including already-open mounts. Publication
-revision metadata is provenance, not a display pin. Explicit `@rN` embeds, pinned
-session/family links, and deliberate history selections retain their selected source.
+Stable embeds and publication cards without a revision follow the latest published source,
+including already-open mounts. Publication cards with a revision, explicit `@rN` embeds, pinned
+session/family links, and deliberate history selections retain their selected source. The cards
+and embeds move only for an [update in place](#the-update-button).
 Source reloads hydrate the same lineage document; they do not reset persisted edits. Reads deduplicate while active, ignore
 stale/disposed results, and expose retry; collapse never changes artifact links or library
 selection. Separate inline, library, and fullscreen mounts have independent ephemeral

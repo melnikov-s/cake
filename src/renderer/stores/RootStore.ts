@@ -587,6 +587,11 @@ export class RootStore extends Store<{
       speech: () => this.speechCaptureSource,
       silence: () => this.conversationModeStore.exit("dictation-started"),
       chat: (sessionId) => this.widgetChat(sessionId),
+      chatOpen: (sessionId) =>
+        (
+          this.sessionRegistry.findSession(sessionId) ??
+          this.cakeChatCollectionStore.registry.find(sessionId)
+        )?.model.readyForCommands ?? true,
       toasts: this.toastStore,
     });
   }

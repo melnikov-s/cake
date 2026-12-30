@@ -97,6 +97,11 @@ export const makeProjectSessionRuntimeHostLive = (
         | SessionFamilyStorage
       >();
       const runAdapter = runInOperationWith(adapterContext);
+      /** Open widgets then look again whether their template has a newer version. */
+      const templatesChange = <A, E>(change: Effect.Effect<A, E>) =>
+        Effect.tap(change, () =>
+          Effect.sync(() => clientEvents.broadcast({ type: "widget-templates-invalidated" })),
+        );
       const provideArtifactServices = <A, E>(
         effect: Effect.Effect<A, E, ArtifactStorage | SessionFamilyStorage>,
       ): Effect.Effect<A, E> => {
@@ -201,9 +206,10 @@ export const makeProjectSessionRuntimeHostLive = (
           templateFiles: {
             list: () => runAdapter(widgetTemplates.list()),
             read: (name) => runAdapter(widgetTemplates.read(name)),
-            save: (draft) => runAdapter(widgetTemplates.save(draft)),
-            restore: (name, version) => runAdapter(widgetTemplates.restore(name, version)),
-            remove: (name) => runAdapter(widgetTemplates.remove(name)),
+            save: (draft) => runAdapter(templatesChange(widgetTemplates.save(draft))),
+            restore: (name, version) =>
+              runAdapter(templatesChange(widgetTemplates.restore(name, version))),
+            remove: (name) => runAdapter(templatesChange(widgetTemplates.remove(name))),
           },
           openWidgetBrowser: (browser) => runAdapter(browserOutputs.open(browser)),
           runReviewedWidget: generateReviewedWidget,
@@ -268,7 +274,7 @@ export const makeProjectSessionRuntimeHostLive = (
                   .update({ ...input, sessionId: targetSessionId })
                   .pipe(Effect.provideService(ClientEvents, clientEvents)),
               ),
-            upsert: (workingDirectory, artifact, stagedState) =>
+            upsert: (workingDirectory, artifact, stagedState, inPlace) =>
               Effect.gen(function* () {
                 const lineageId = yield* Schema.decodeUnknownEffect(ArtifactLineageId)(artifact.id);
                 const revision =
@@ -290,6 +296,7 @@ export const makeProjectSessionRuntimeHostLive = (
                           snapshot: artifact,
                           workingDirectory,
                           stagedState,
+                          inPlace,
                         }),
                       );
                 if (stagedState)
@@ -323,6 +330,8 @@ export const makeProjectSessionRuntimeHostLive = (
                 yield* provideArtifactServices(artifactWorkflows.linkSession(lineageId, sessionId));
               }),
             resolve: resolveForSession,
+            read: (targetSessionId, reference) =>
+              provideArtifactServices(agentArtifactAccess.read(targetSessionId, reference)),
             hasAnyLinked: (targetSessionId) =>
               provideArtifactServices(
                 artifactWorkflows.hasEffectiveSessionArtifacts(targetSessionId),

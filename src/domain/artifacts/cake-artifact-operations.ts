@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
+import { isAbsolute, relative, sep } from "node:path";
 import {
   WidgetTemplateMissing,
   WidgetTemplateOrigin,
   withoutTemplate,
   type WidgetTemplate,
+  type WidgetTemplateCheck,
 } from "../../contracts/widgets/widget-template";
 import type { CakeArtifactOperationOptions } from "../../contracts/artifacts/artifact-agent-control";
 import type {
@@ -11,6 +13,7 @@ import type {
   CakeOperationHost,
   CakeOperationRuntime,
 } from "../../contracts/agent/cake-operation-context";
+import { toJsonValue } from "../../utils/to-json-value";
 import { editText } from "../../services/pi/edit-text";
 import { createCakeArtifactStateOperations } from "./cake-artifact-state-operations";
 import { createSelectedDesignOperations } from "./cake-selected-design-operations";
@@ -155,10 +158,19 @@ const widgetInstantiateSchema = Schema.Union([
     template: WidgetTemplateOrigin.fields.skill,
   }),
 ]);
-const widgetTemplateUpdateSchema = Schema.Struct({
-  lineageId: artifactIdSchema,
-  template: Schema.optionalKey(WidgetTemplateOrigin.fields.skill),
-});
+const widgetTemplateUpdateSchema = Schema.Union([
+  Schema.Struct({
+    lineageId: artifactIdSchema,
+    template: Schema.optionalKey(WidgetTemplateOrigin.fields.skill),
+  }),
+  Schema.Struct({
+    lineageId: artifactIdSchema,
+    check: Schema.Literal(true).annotate({
+      description:
+        "Only say whether an update is available. Compiles, renders and changes nothing.",
+    }),
+  }),
+]);
 const expectedRevisionSchema = Schema.Int.check(Schema.isGreaterThan(0));
 const artifactUpdateSchema = Schema.Struct({
   description: descriptionSchema,
@@ -322,6 +334,11 @@ const templateOrigin = (skill: string, source: string): WidgetTemplateOrigin => 
 const templateBrief =
   /^Reused implementation from skill:(.+)\. The caller supplied independent initialState;/;
 
+const isInside = (root: string, path: string) => {
+  const steps = relative(root, path);
+  return !isAbsolute(steps) && steps.split(sep)[0] !== "..";
+};
+
 const stableReference = (value: string) =>
   value.startsWith("cake://artifact/") ? value : `cake://artifact/${value}`;
 
@@ -354,10 +371,12 @@ export function createCakeArtifactOperations(
     input: CakeArtifactV1,
     sessionId: string,
     stagedState?: Parameters<CakeArtifactOperationOptions["persistArtifact"]>[1],
+    inPlace = false,
   ) => {
     const artifact = parseArtifactInput(input);
     if (artifact.sessionId !== sessionId)
       throw new Error("Artifact sessionId does not match the active Pi session");
+    if (inPlace) return options.persistArtifact(artifact, stagedState, true);
     return stagedState === undefined
       ? options.persistArtifact(artifact)
       : options.persistArtifact(artifact, stagedState);
@@ -401,6 +420,11 @@ export function createCakeArtifactOperations(
     return options.resolveArtifact(stableReference(reference));
   };
 
+  const readArtifact = async (reference: string) => {
+    if (!options.readArtifact) throw new Error("Artifact resolution is unavailable");
+    return options.readArtifact(stableReference(reference));
+  };
+
   const findTemplate = findWidgetTemplate(options.resolveWidgetTemplate, options.templateLibrary);
 
   /** The template that the widget still has the program of. Rejects when that is no template. */
@@ -410,7 +434,7 @@ export function createCakeArtifactOperations(
   }: Extract<CakeArtifactV1, { kind: "widget" }>): Promise<string> => {
     let origin = payload.template;
     if (!origin) {
-      const first = (await resolveArtifact(`${id}@r1`)).record.artifact;
+      const first = (await readArtifact(`${id}@r1`)).artifact;
       const skill =
         first.kind === "widget" ? templateBrief.exec(first.payload.brief)?.[1] : undefined;
       if (first.kind === "widget" && skill) origin = templateOrigin(skill, first.payload.source);
@@ -423,6 +447,43 @@ export function createCakeArtifactOperations(
         `The source of widget ${id} was changed after it came from template ${JSON.stringify(origin.skill)}. An update would discard those changes. ${adopt}`,
       );
     return origin.skill;
+  };
+
+  /** Reads files only, so it can run for every widget that a window shows. */
+  const checkTemplate = async (lineageId: string): Promise<WidgetTemplateCheck> => {
+    const { artifact: widget, workspacePath } = await readArtifact(lineageId);
+    const exactRef = `cake://artifact/${widget.id}@r${widget.revision}`;
+    const none = (reason: string, template?: string): WidgetTemplateCheck => ({
+      updateAvailable: false,
+      exactRef,
+      ...(template === undefined ? null : { template }),
+      reason,
+    });
+    if (widget.kind !== "widget") return none("Only widgets come from templates.");
+    if (!findTemplate?.source) return none("Widget templates are unavailable in this session.");
+    let name: string | undefined;
+    try {
+      name = await unchangedTemplate(widget);
+      const template = await findTemplate.source(name);
+      if (
+        template.language === widget.payload.language &&
+        template.source === widget.payload.source
+      )
+        return { updateAvailable: false, exactRef, template: name };
+      const { cwd } = options;
+      // Two checkouts can have different versions, and nothing says which one is newer.
+      if (
+        !template.library &&
+        (cwd === undefined || (isInside(cwd, template.folder) && cwd !== workspacePath))
+      )
+        return none(
+          `The program differs from template ${JSON.stringify(name)} in this session's folder, but the widget got it in ${workspacePath}. Which one is newer is unknown.`,
+          name,
+        );
+      return { updateAvailable: true, exactRef, template: name };
+    } catch (error) {
+      return none(error instanceof Error ? error.message : String(error), name);
+    }
   };
 
   // A caller without Pi's specialist writes its own widgets. There is no fallback between them.
@@ -1259,14 +1320,16 @@ export function createCakeArtifactOperations(
           "Before publishing, Cake renders the new program with the current saved state. If the template is missing, does not compile or fails to render, nothing changes and the error says why. Check the returned picture too: a program can render and still misread older data.",
           "Cake never converts saved state. If the new program needs another format, change the data with artifacts.state.update.",
           "A widget that no template made, or whose source was changed since, is refused. Pass template with a name to adopt that template anyway: it replaces the widget's own program, including those changes, and keeps the saved state. Ask the user first unless they already want that.",
+          "The user has the same as an Update button on Cake's toolbar of the widget. check: true says whether it shows, without compiling or rendering: only the source is compared, so newer widget libraries or a newer widget runtime alone are no update there.",
           "To undo, publish the previous revision again with artifacts.restore, where available. Saved state is not part of a revision.",
         ],
         examples: [
           { input: { lineageId: "floor-plan" } },
           { input: { lineageId: "hand-written-board", template: "editable-board" } },
+          { input: { lineageId: "floor-plan", check: true } },
         ],
         result:
-          "updated: true with the new exact reference, the previous one and a PNG of the current saved state; or updated: false when the widget already has the current program, with nothing published.",
+          "With check: updateAvailable, the compared revision and, if nothing can be compared, the reason. Otherwise: updated: true with the new exact reference, the previous one and a PNG of the current saved state; or updated: false when the widget already has the current program, with nothing published.",
         limitations: [
           "Needs a connected Cake desktop window for the picture.",
           "Only this widget changes. Copies and other widgets of the same template need their own call.",
@@ -1275,6 +1338,7 @@ export function createCakeArtifactOperations(
         async execute(input, context) {
           // SAFETY: CakeOperationRegistry parsed input with widgetTemplateUpdateSchema.
           const update = input as typeof widgetTemplateUpdateSchema.Type;
+          if ("check" in update) return toJsonValue(await checkTemplate(update.lineageId));
           const { sessionId } = runtimeContext(context);
           const origin = conversationRow(context);
           if (!findTemplate) throw new Error("Widget templates are unavailable in this session.");
@@ -1329,6 +1393,8 @@ export function createCakeArtifactOperations(
               },
             },
             sessionId,
+            undefined,
+            origin === undefined,
           );
           await show(record, origin);
           return cakeOperationImageResult(

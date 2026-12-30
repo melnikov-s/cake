@@ -3,6 +3,7 @@ import * as artifacts from "../../domain/artifacts/artifacts";
 import * as artifactState from "../../domain/artifacts/artifactState";
 import * as globalArtifacts from "../../domain/artifacts/globalArtifacts";
 import * as artifactCommands from "../../domain/artifacts/artifactCommands";
+import * as widgetTemplateUpdates from "../../domain/widgets/widgetTemplateUpdates";
 import * as widgetUpdates from "../../domain/widgets/widgetUpdates";
 import * as widgetState from "../../domain/widgets/widgetState";
 import { ArtifactRuntimeError } from "../../contracts/artifacts/artifact-runtime";
@@ -86,6 +87,8 @@ export const artifactHandlers = ArtifactRpc.of({
         }),
       ),
     ),
+  "artifacts.checkTemplate": (input) => runtimeError(widgetTemplateUpdates.check(input)),
+  "artifacts.updateFromTemplate": (input) => runtimeError(widgetTemplateUpdates.update(input)),
   "artifacts.reportViewing": (report) =>
     runtimeError(
       Effect.flatMap(RendererConnection, ({ connectionId }) =>

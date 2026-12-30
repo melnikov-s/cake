@@ -32,6 +32,8 @@ interface PublishArtifactRevision {
   readonly snapshot: CakeArtifactV1;
   readonly workingDirectory: string;
   readonly restoredFromRevision?: ArtifactRevisionNumber;
+  /** Cards that show the previous revision move to this one. */
+  readonly inPlace?: boolean;
 }
 
 interface ArtifactCatalogSnapshot {

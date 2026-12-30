@@ -892,19 +892,20 @@ describe("widgets.update-from-template", () => {
     const project = join(root, "project");
     const home = join(root, "home");
     await writeTemplate(project, page("version one"));
-    const session = async (sessionId: string) => {
-      const { integrations } = await runtime.runPromise(host.prepare(project, sessionId));
+    const session = async (sessionId: string, folder = project) => {
+      const { integrations } = await runtime.runPromise(host.prepare(folder, sessionId));
       const cards = vi.fn();
       const registry = new CakeOperationRegistry(
         createCakeArtifactOperations(
           { appendEntry: cards },
           {
             ...integrations,
+            cwd: folder,
             persistArtifact: integrations.persistArtifact!,
             generateInlineWidget: undefined,
             resolveWidgetTemplate: loadSkillWidgetTemplates(
               async () =>
-                [...(await folderSkills(project)), ...(await folderSkills(home))].map((skill) => ({
+                [...(await folderSkills(folder)), ...(await folderSkills(home))].map((skill) => ({
                   name: skill.name,
                   baseDir: join(skill.path, ".."),
                 })),
@@ -913,13 +914,14 @@ describe("widgets.update-from-template", () => {
           },
         ),
       );
-      const call = (command: string, input: object) =>
+      const call = (command: string, input: object, withoutRow = false) =>
         registry.invoke(
           { command, input },
           {
             toolCallId: "call",
             signal: new AbortController().signal,
             runtime: { sessionId, entryId: "assistant" },
+            ...(withoutRow ? { withoutRow } : null),
           },
         );
       return { integrations, cards, call };
@@ -970,6 +972,7 @@ describe("widgets.update-from-template", () => {
       rendered,
       session,
       lineageId,
+      read,
       widget,
       revise,
       update: (template?: string) =>
@@ -977,6 +980,11 @@ describe("widgets.update-from-template", () => {
           lineageId,
           ...(template === undefined ? null : { template }),
         }),
+      /** The user's click on Update: no row of the conversation shows the new revision. */
+      click: () => owner.call("widgets.update-from-template", { lineageId }, true),
+      /** What decides whether the user sees the Update button. */
+      check: async (id: string = lineageId, by = owner) =>
+        (await by.call("widgets.update-from-template", { lineageId: id, check: true })).json,
       state: () => runtime.runPromise(artifacts.readState(lineageId)),
       whileRendering: (action: () => Promise<unknown>) => {
         during = action;
@@ -1224,5 +1232,134 @@ describe("widgets.update-from-template", () => {
       ).rejects.toThrow(/not linked/i);
     expect((await board.widget()).revision).toBe(1);
     expect(board.rendered).toEqual([]);
+  });
+
+  it("says that a newer version exists from the files alone, until the widget has it", async () => {
+    const board = await makeBoard();
+    const current = { updateAvailable: false, template: "notes-board" };
+    expect(await board.check()).toEqual({ ...current, exactRef: "cake://artifact/my-notes@r1" });
+
+    // It would not compile, so an answer proves that nothing was compiled.
+    await writeTemplate(board.project, "export default function Board() { return <p>; }");
+    await writeFile(
+      join(skillFolder(board.project), "widget.json"),
+      JSON.stringify({ language: "react", source: "board.html" }),
+    );
+    expect(await board.check()).toMatchObject({ updateAvailable: true });
+
+    await writeTemplate(board.project, page("version two"));
+    expect(await board.check()).toEqual({
+      updateAvailable: true,
+      template: "notes-board",
+      exactRef: "cake://artifact/my-notes@r1",
+    });
+    expect(board.rendered).toEqual([]);
+    expect(board.cards).not.toHaveBeenCalled();
+    expect((await board.widget()).revision).toBe(1);
+
+    await board.update();
+    expect(await board.check()).toEqual({ ...current, exactRef: "cake://artifact/my-notes@r2" });
+    // The user's Undo. The newer version is offered again.
+    await board.integrations.restoreArtifact!({
+      lineageId: "my-notes",
+      sourceRevision: 1,
+      expectedRevision: 2,
+    });
+    expect((await board.widget()).payload.source).toBe(page("version one"));
+    expect(await board.check()).toMatchObject({
+      updateAvailable: true,
+      exactRef: "cake://artifact/my-notes@r3",
+    });
+  });
+
+  it("moves the cards that are there when the user updates, but not when an agent's row shows it", async () => {
+    const board = await makeBoard();
+    const replaces = async () => (await board.read())?.metadata.replacesFromRevision;
+    await writeTemplate(board.project, page("version two"));
+    await board.update();
+    expect(board.cards).toHaveBeenCalledOnce();
+    expect(await replaces()).toBeUndefined();
+
+    await writeTemplate(board.project, page("version three"));
+    await board.click();
+    await writeTemplate(board.project, page("version four"));
+    await board.click();
+    expect(board.cards).toHaveBeenCalledOnce();
+    expect((await board.widget()).revision).toBe(4);
+    expect(await replaces()).toBe(2);
+    await board.integrations.restoreArtifact!({
+      lineageId: "my-notes",
+      sourceRevision: 3,
+      expectedRevision: 4,
+    });
+    expect(await replaces()).toBe(2);
+    await board.revise({ source: page("an agent's change") });
+    expect(await replaces()).toBeUndefined();
+  });
+
+  it("offers no update for a new widget runtime or library alone", async () => {
+    const board = await makeBoard();
+    await board.revise({ browser: { digest: "b".repeat(64) } });
+    expect(await board.check()).toMatchObject({ updateAvailable: false });
+    expect((await board.update()).json).toMatchObject({ updated: true });
+  });
+
+  it("offers no update where it would replace changes, or without a template", async () => {
+    const board = await makeBoard();
+    const original = await board.widget();
+    const { template: _template, ...payload } = original.payload;
+    await board.integrations.persistArtifact!({
+      ...original,
+      id: "hand-written",
+      payload: { ...payload, brief: "A board" },
+    });
+    await writeTemplate(board.project, page("version two"));
+    expect(await board.check("hand-written")).toMatchObject({
+      updateAvailable: false,
+      reason: expect.stringContaining("was not made from a template"),
+    });
+
+    await board.revise({ source: page("my own change") });
+    expect(await board.check()).toMatchObject({
+      updateAvailable: false,
+      reason: expect.stringContaining("was changed after it came from"),
+    });
+    await rm(skillFolder(board.project), { recursive: true });
+    await board.integrations.restoreArtifact!({
+      lineageId: "my-notes",
+      sourceRevision: 1,
+      expectedRevision: 2,
+    });
+    expect(await board.check()).toMatchObject({
+      updateAvailable: false,
+      template: "notes-board",
+      reason: expect.stringContaining("Cake has no template with that name either"),
+    });
+  });
+
+  it("does not compare a skill's template between two checkouts, but Cake's own", async () => {
+    const board = await makeBoard();
+    const checkout = join(board.root, "checkout");
+    await writeTemplate(checkout, page("another branch"));
+    const other = await board.session("other", checkout);
+    await other.integrations.linkArtifact!("cake://artifact/my-notes");
+    expect(await board.check("my-notes", other)).toMatchObject({
+      updateAvailable: false,
+      reason: expect.stringContaining("Which one is newer is unknown"),
+    });
+
+    await rm(skillFolder(checkout), { recursive: true });
+    board.events.length = 0;
+    await board.integrations.templateLibrary!.save({
+      name: "notes-board",
+      description: "Notes",
+      instructions: "Data: {notes: string[]}.",
+      language: "html",
+      source: page("Cake's own"),
+      sample: { notes: [] },
+    });
+    // Open windows look again.
+    expect(board.events).toEqual([{ type: "widget-templates-invalidated" }]);
+    expect(await board.check("my-notes", other)).toMatchObject({ updateAvailable: true });
   });
 });

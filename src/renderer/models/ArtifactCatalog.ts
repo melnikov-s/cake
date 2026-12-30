@@ -28,6 +28,7 @@ const revisionSnapshot = (lineageId: string, value: ArtifactRevisionValue) => ({
   publishedBySessionId: value.metadata.publishedBySessionId,
   workingDirectory: value.metadata.workingDirectory,
   restoredFromRevision: value.metadata.restoredFromRevision,
+  replacesFromRevision: value.metadata.replacesFromRevision,
 });
 
 const linkSnapshot = (value: ArtifactLinkValue) => ({
@@ -97,6 +98,7 @@ export class ArtifactCatalog extends Model {
         publishedBySessionId: summary.latest.publishedBySessionId,
         workingDirectory: summary.latest.workingDirectory,
         restoredFromRevision: summary.latest.restoredFromRevision,
+        replacesFromRevision: summary.latest.replacesFromRevision,
       };
       if (existing) Object.assign(existing, metadata);
       else lineage.revisions.push(ArtifactRevision.create(metadata));
@@ -154,6 +156,7 @@ export class ArtifactCatalog extends Model {
           publishedBySessionId: metadata.publishedBySessionId,
           workingDirectory: metadata.workingDirectory,
           restoredFromRevision: metadata.restoredFromRevision,
+          replacesFromRevision: metadata.replacesFromRevision,
         };
         if (existing) Object.assign(existing, value);
         else lineage.revisions.push(ArtifactRevision.create(value));

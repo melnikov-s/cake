@@ -17,6 +17,10 @@ export const observeArtifactEvents = (runtime: Runtime, root: RootStore) =>
           root.artifactMenuStore.detailStore.receiveExecutionChange(event.lineageId);
           return;
         }
+        if (event.type === "widget-templates-invalidated") {
+          root.widgetViewsStore.templateUpdates.recheck();
+          return;
+        }
         if (event.type === "widget-view-tool-requested") {
           void root.widgetViewsStore.callTool(event);
           return;
@@ -29,6 +33,8 @@ export const observeArtifactEvents = (runtime: Runtime, root: RootStore) =>
         if (event.type === "renderer-events-ready") {
           root.inlineWidgetStore.refreshArtifactState();
           root.widgetAttachmentStore.invalidate();
+          // Cake may have been updated or restarted.
+          root.widgetViewsStore.templateUpdates.recheck();
           root.artifactViewingStore.refresh();
           root.props.projection.artifacts.invalidate();
           // Reconcile content after stream subscription/reconnection, not only after opening.

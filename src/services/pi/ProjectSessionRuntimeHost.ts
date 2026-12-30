@@ -18,6 +18,7 @@ export type ProjectSessionRuntimeIntegrations = Pick<
   | "replaceArtifactState"
   | "updateArtifactState"
   | "resolveArtifact"
+  | "readArtifact"
   | "hasLinkedArtifacts"
   | "listArtifactMetadata"
   | "historyArtifact"

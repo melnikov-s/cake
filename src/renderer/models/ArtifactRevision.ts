@@ -12,6 +12,7 @@ export class ArtifactRevision extends Model {
   publishedBySessionId = "";
   workingDirectory = "";
   restoredFromRevision: number | undefined;
+  replacesFromRevision: number | undefined;
   snapshot: CakeArtifactV1 | undefined;
 
   get record(): ArtifactRecord | undefined {

@@ -8,7 +8,8 @@ import type { UiPart } from "../../contracts/conversations/session-contract";
 import { inlineArtifactReferences } from "../lib/inline-artifact-references";
 
 /** Window-local inline disclosures. Payloads remain in the shared artifact Model;
- * stable references follow publication; explicit @rN references stay pinned. Each transcript
+ * stable references follow publication; explicit @rN references stay pinned, except that an
+ * update in place replaces their program too. Each transcript
  * occurrence has independent expansion state. Disclosure choices survive virtualization,
  * while payload reads and reference demand remain mount-owned. Nothing is persisted. */
 export class InlineArtifactPreviewStore extends Store<{
@@ -60,11 +61,12 @@ export class InlineArtifactPreviewStore extends Store<{
         const parsed = parseArtifactRef(state.reference);
         const resolution = this.props.references.previewStates[state.reference];
         const resolved = resolution && !resolution.loading && !resolution.error;
-        const latest = this.props.model.find(parsed.lineageId)?.latestRevision;
-        const reference: ArtifactStableRef | undefined =
-          !parsed.revision && latest
-            ? `cake://artifact/${parsed.lineageId}@r${latest}`
-            : this.props.references.exactReference(state.reference);
+        const lineage = this.props.model.find(parsed.lineageId);
+        // Until the newest revision is known, nothing says whether it replaced a pinned one.
+        const reference =
+          (!parsed.revision || lineage?.latest
+            ? this.resolvedReference(state.reference)
+            : undefined) ?? this.props.references.exactReference(state.reference);
         if (reference) {
           untracked(() => {
             if (state.targetRef !== reference) state.targetRef = reference;
@@ -96,9 +98,17 @@ export class InlineArtifactPreviewStore extends Store<{
     return this.props.model.find(parsed.lineageId)?.revision(parsed.revision!);
   }
 
-  isOldVersion(key: string) {
+  /** The revision on screen, or for a collapsed card the one that opens. */
+  shownReference(key: string) {
     const state = this.states[key];
-    const reference = state?.exactRef ?? state?.targetRef ?? state?.reference;
+    const [first, second] = this.expanded(key)
+      ? [state?.exactRef, state?.targetRef]
+      : [state?.targetRef, state?.exactRef];
+    return first ?? second ?? state?.reference;
+  }
+
+  isOldVersion(key: string) {
+    const reference = this.shownReference(key);
     if (!reference) return false;
     const parsed = parseArtifactRef(reference);
     const lineage = this.props.model.find(parsed.lineageId);
@@ -128,7 +138,10 @@ export class InlineArtifactPreviewStore extends Store<{
 
   private resolvedReference(reference: ArtifactStableRef): ArtifactStableRef | undefined {
     const parsed = parseArtifactRef(reference);
-    const revision = parsed.revision ?? this.props.model.find(parsed.lineageId)?.latestRevision;
+    const lineage = this.props.model.find(parsed.lineageId);
+    const revision = parsed.revision
+      ? (lineage?.shownRevision(parsed.revision) ?? parsed.revision)
+      : lineage?.latestRevision;
     return revision ? `cake://artifact/${parsed.lineageId}@r${revision}` : undefined;
   }
 
@@ -199,10 +212,9 @@ export class InlineArtifactPreviewStore extends Store<{
     const current = () => !this.signal.aborted && this.states[key] === state;
     try {
       if (!state.targetRef) {
-        const parsed = parseArtifactRef(state.reference);
-        const known = parsed.revision ?? this.props.model.find(parsed.lineageId)?.latestRevision;
+        const known = this.resolvedReference(state.reference);
         if (known) {
-          state.targetRef = `cake://artifact/${parsed.lineageId}@r${known}`;
+          state.targetRef = known;
         } else {
           const reference = await this.props.references.previewReference(state.reference);
           if (!current()) return;

@@ -254,7 +254,11 @@ export const restore = Effect.fn("Artifacts.restoreRevision")(function* (input: 
   readonly sourceRevision: ArtifactRevisionNumber;
   readonly expectedLatestRevision: number;
 }) {
-  const workingDirectory = yield* authorizedWorkingDirectory(input.sessionId);
+  // A permanent chat has no saved session folder. Its link to the artifact is checked below.
+  const workingDirectory = isCakeChatSessionId(input.sessionId)
+    ? (yield* artifactWorkflows.readExactRevision(input.lineageId, input.sourceRevision)).metadata
+        .workingDirectory
+    : yield* authorizedWorkingDirectory(input.sessionId);
   return yield* artifactWorkflows.restore({ ...input, workingDirectory });
 });
 

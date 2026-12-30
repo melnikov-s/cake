@@ -852,7 +852,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
               : []),
           ]
         : CAKE_CHAT_OPERATIONS,
-      persistArtifact: (artifact, stagedState) =>
+      persistArtifact: (artifact, stagedState, inPlace) =>
         runArtifact(
           Effect.gen(function* () {
             const publication = {
@@ -866,6 +866,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
               ? artifactWorkflows.create(publication)
               : artifactWorkflows.publish({
                   ...publication,
+                  inPlace,
                   expectedLatestRevision: yield* Schema.decodeUnknownEffect(ArtifactRevisionNumber)(
                     artifact.revision - 1,
                   ),
@@ -881,6 +882,8 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
             return record;
           }),
         ),
+      readArtifact: (reference) =>
+        runArtifact(agentArtifactAccess.read(target.sessionId, reference)),
       resolveArtifact: (reference) =>
         runArtifact(agentArtifactAccess.resolve(target.sessionId, reference)),
       hasLinkedArtifacts: () =>

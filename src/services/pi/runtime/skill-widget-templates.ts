@@ -50,6 +50,13 @@ export async function readWidgetTemplateSource(
   return { language: manifest.success.language, source: await readFile(path, "utf8") };
 }
 
+const notLoaded = (skill: string) =>
+  new WidgetTemplateMissing(
+    `Widget template skill ${JSON.stringify(skill)} is not loaded in this session.`,
+  );
+const withoutManifest = (skill: string) =>
+  new WidgetTemplateMissing(`Skill ${JSON.stringify(skill)} does not supply widget.json.`);
+
 /** Prepare opted-in skill renderers at session startup, not on the document request path.
  * Uses the existing compiler/package environment; never installs dependencies or changes settings.
  * The resulting map is a session resource snapshot, not another artifact or mutable document.
@@ -73,18 +80,12 @@ export async function prepareSkillWidgetTemplates(
   });
   return (skill) => {
     const entry = entries.get(skill);
-    if (!entry)
-      throw new WidgetTemplateMissing(
-        `Widget template skill ${JSON.stringify(skill)} is not loaded in this session.`,
-      );
+    if (!entry) throw notLoaded(skill);
     if (entry.status === "rejected")
       throw new Error(
         `Widget template ${JSON.stringify(skill)} could not be prepared: ${String(entry.reason)}`,
       );
-    if (!entry.value)
-      throw new WidgetTemplateMissing(
-        `Skill ${JSON.stringify(skill)} does not supply widget.json.`,
-      );
+    if (!entry.value) throw withoutManifest(skill);
     return entry.value;
   };
 }
@@ -99,11 +100,13 @@ export function loadSkillWidgetTemplates(
   startup?: ResolveWidgetTemplate,
 ): LoadWidgetTemplate {
   const prepared = new Map<string, Promise<WidgetTemplate>>();
+  const find = async (name: string) =>
+    (await skills()).find((candidate) => candidate.name === name);
   const prepare = async (name: string) => {
-    const skill = (await skills()).find((candidate) => candidate.name === name);
+    const skill = await find(name);
     return (await prepareSkillWidgetTemplates(skill ? [skill] : [], compile))(name);
   };
-  return async (name, options) => {
+  const load: LoadWidgetTemplate = async (name, options) => {
     if (options?.current) {
       const template = await prepare(name);
       prepared.set(name, Promise.resolve(template));
@@ -117,4 +120,13 @@ export function loadSkillWidgetTemplates(
     template.catch(() => prepared.delete(name));
     return template;
   };
+  return Object.assign(load, {
+    async source(name: string) {
+      const skill = await find(name);
+      if (!skill) throw notLoaded(name);
+      const program = await readWidgetTemplateSource(skill.baseDir);
+      if (!program) throw withoutManifest(name);
+      return { ...program, folder: skill.baseDir };
+    },
+  });
 }

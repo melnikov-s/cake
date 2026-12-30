@@ -18,4 +18,10 @@ export class ArtifactLineage extends Model {
   get latest() {
     return this.revision(this.latestRevision);
   }
+
+  /** The revision that a card for this one shows. An update in place takes over older cards. */
+  shownRevision(number: number) {
+    const from = this.latest?.replacesFromRevision;
+    return from !== undefined && number >= from ? this.latestRevision : number;
+  }
 }
