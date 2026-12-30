@@ -219,7 +219,9 @@ unread linked originals are labelled separately; worker handle, Pi identity, tas
 remain attached. No report-only wakeup, timer or poll is introduced. Resume delivery is unchanged.
 
 `sessions.reports.acknowledge` is an explicit agent attestation, not a semantic classifier.
-It requires exact assistant text already emitted in the requesting conversation after its
+One rule decides what it accepts: the user could see it in this conversation or on its to-do
+list, and it is newer than every report it names. `communicatedText` is for the running turn:
+exact assistant text already emitted in the requesting conversation after its
 latest consumed user input, with a persisted Pi entry and complete text status. The input
 boundary also requires a Pi entry identity: already-visible FYIs beside a queued input
 are not consumed originals, even though their display rows have user role and no queue
@@ -232,6 +234,13 @@ GUI snapshot starts mid-turn. It stops at that boundary, never broadening eligib
 older replies, and fails closed on missing or non-advancing history. No replay token or
 second transcript is maintained. LiveDoc preview keys are not Pi original entry IDs; live
 text carries no entry identity, including when cancellation freezes its display as complete.
+`communicatedRef` is for what was said before: the conversation's own assistant message, or a
+to-do on its list whose Latest update (`describedAt`) has the result. Chat memory dates the message
+and the report, so nothing more is stored with a report. A subagent's report can count from when
+it was written, and a report that memory does not know is refused. In a permanent chat, neither
+form accepts a reply of a background turn that the chat shows only as one line.
+A resolved session or a done to-do ends no delivered report: Auto-merge can close both
+before the chat has told the user anything.
 The agent emits
 a grouped notice first, then acknowledges its IDs as communicated (or dismissed only on
 the user's decision). Backend validation proves the evidence exists, not that the words

@@ -925,8 +925,8 @@ produce a visible worker failure. Unfinished tools continue with the same agent-
 context as Project Sessions, preserving exact capability grants rather than replaying the call.
 For continuation:none, `notified` means the reporting inbox durably owns the compact handoff,
 not that its content was communicated. Inbox admissions retain pending intent; explicit
-`sessions.reports.acknowledge` receipts reference already-visible Pi assistant parts and
-suppress further replay. Pending handoffs retain worker provenance independently of memory
+`sessions.reports.acknowledge` receipts reference already-visible Pi assistant parts, or the
+to-do that told the user, and suppress further replay. Pending handoffs retain worker provenance independently of memory
 summaries. Handling drops the temporary payload, retaining only IDs/disposition/evidence;
 no second transcript is kept. See the quiet-worker contract in `session-family-contract.md`.
 Explicit close and idle expiry remove the durable handle; they do not erase Pi history.

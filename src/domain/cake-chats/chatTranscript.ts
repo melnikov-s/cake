@@ -182,6 +182,28 @@ const backgroundTurns = Effect.fn("ChatTranscript.backgroundTurns")(function* (s
   const none: BackgroundTurns = new Map();
   return scope.sideChatId ? none : yield* (yield* ChatMemoryStorage).backgroundTurns(scope.chatId);
 });
+/** Whether the chat shows this saved reply, and not only the one line of a background turn. */
+export const isShown = Effect.fn("ChatTranscript.isShown")(function* (
+  scope: ChatScope,
+  message: ChatMessage,
+) {
+  const messages = yield* (yield* ChatMemoryStorage).sourceMessages(message.sourceSessionId);
+  return !isQuietReply(messages, yield* backgroundTurns(scope))(message);
+});
+/** The same for what the agent says in these turns, which are still running. */
+export const showsReplies = Effect.fn("ChatTranscript.showsReplies")(function* (
+  scope: ChatScope,
+  turnIds: readonly string[],
+) {
+  const background = yield* backgroundTurns(scope);
+  return (
+    !turnIds.length ||
+    turnIds.some((id) => {
+      const turn = background.get(id);
+      return !turn || turn.shownAt !== undefined;
+    })
+  );
+});
 export const timeline = Effect.fn("ChatTranscript.timeline")(function* (
   { scope }: PermanentChat,
   sessionId: string,

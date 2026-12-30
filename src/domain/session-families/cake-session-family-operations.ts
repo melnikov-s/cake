@@ -14,6 +14,7 @@ import {
 } from "../../contracts/conversations/result-delivery";
 import {
   PendingReportAcknowledge,
+  pendingReportAcknowledgeGuidance,
   PendingReportRead,
 } from "../../contracts/conversations/pending-report";
 import { NoticeDeliveryRetry } from "../../contracts/session-families/session-family-document";
@@ -119,9 +120,7 @@ export function createSessionFamilyOperations(
       requires: "invokeAppControl",
       topic: "sessions",
       summary: "Attest visible report handling",
-      guidance: [
-        "Only for pending private reports actually communicated: acknowledge their IDs with exact already-emitted communicatedText to mark handled and stop reminders, not to reply to the sender. Never planned prose/intake/tool receipts/unrelated answers. Evidence is persisted visible text. Dismiss only by user decision; interruption retains obligations. No wake/mutation authorization.",
-      ],
+      guidance: [pendingReportAcknowledgeGuidance],
       inputSchema: PendingReportAcknowledge,
       examples: [
         {
@@ -132,9 +131,15 @@ export function createSessionFamilyOperations(
               "The investigation is ready; it found the queue is already serialized.",
           },
         },
+        {
+          input: {
+            ids: ["report-id"],
+            disposition: "communicated",
+            communicatedRef: "cake://session/this-session-id?message=earlier-message-id",
+          },
+        },
       ],
-      result:
-        "Durable handling receipt anchored to existing assistant text; retries are idempotent.",
+      result: "Durable handling receipt with the evidence; retries are idempotent.",
       execute: invokeAppControl("sessions.reports.acknowledge"),
     },
     {

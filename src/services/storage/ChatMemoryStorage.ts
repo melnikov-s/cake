@@ -243,6 +243,11 @@ export class ChatMemoryStorage extends Context.Service<
     ) => Result<void>;
     /** Turns that sessions or subagents started, by turn ID. */
     readonly backgroundTurns: (chatId: string) => Result<ReadonlyMap<string, BackgroundTurn>>;
+    /** When this report reached the chat. If only its original is saved, when that was written. */
+    readonly reportedAt: (
+      chatId: string,
+      report: { readonly id: string; readonly ref?: string },
+    ) => Result<number | undefined>;
     /** Whether a turn showed what this agent sent since then. */
     readonly wasShown: (agent: string, since: number) => Result<boolean>;
     /** Remembers which of the user's turns these agents work for. Work that a background turn
@@ -1202,10 +1207,27 @@ function makeOperations(db: DatabaseSync) {
         if (turns.has(turnId) || (sender && isPermanentChatId(sender))) continue;
         turns.set(turnId, {
           receivedAt: Number(row.created_at),
-          ...(row.shown_at === null ? null : { shownAt: Number(row.shown_at) }),
+          ...(row.shown_at === undefined ? null : { shownAt: Number(row.shown_at) }),
         });
       }
       return turns;
+    },
+    reportedAt(chatId: string, { id, ref }: { readonly id: string; readonly ref?: string }) {
+      const row =
+        db
+          .prepare(
+            `SELECT created_at FROM agent_messages
+             WHERE direction = 'received' AND chat_id = ? AND key = ?`,
+          )
+          .get(chatId, id) ??
+        db
+          .prepare(
+            `SELECT min(created_at) AS created_at FROM agent_messages
+             WHERE direction = 'received' AND ref = ? AND instr(ref, '?message=') > 0
+             HAVING count(*) > 0`,
+          )
+          .get(ref ?? null);
+      return row ? Number(row.created_at) : undefined;
     },
     wasShown: (agent: string, since: number) =>
       db
@@ -1900,6 +1922,7 @@ export const makeChatMemoryStorageLive = (
         openedTurns: effect("openedTurns"),
         saveShownTurns: effect("saveShownTurns"),
         backgroundTurns: effect("backgroundTurns"),
+        reportedAt: effect("reportedAt"),
         wasShown: effect("wasShown"),
         saveStartedWork: effect("saveStartedWork"),
         saveCurrentReports: effect("saveCurrentReports"),

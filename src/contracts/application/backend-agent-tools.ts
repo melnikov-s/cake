@@ -1,6 +1,7 @@
 import { toDraft07JsonSchema } from "../serialization/json-contract";
 import { sessionParentGuidance } from "../project-sessions/session-reference";
 import { sessionMessageDeliveryGuidance } from "../conversations/session-message-delivery";
+import { pendingReportAcknowledgeGuidance } from "../conversations/pending-report";
 import { promptFilesGuidance } from "../conversations/prompt-files";
 import { sessionModelSwitchDefinitions } from "../conversations/session-model-switch";
 import { sessionCompactionDefinitions } from "../project-sessions/session-compaction";
@@ -181,9 +182,7 @@ const definitions = [
     discovery: {
       topic: "sessions",
       summary: "Attest visible report handling",
-      guidance: [
-        "Only for pending private reports actually communicated: acknowledge their IDs with exact already-emitted communicatedText to mark handled and stop reminders, not to reply to the sender. Never planned prose/intake/tool receipts/unrelated answers. Dismiss only by user decision. Evidence is persisted visible text, not automatic semantic judgment.",
-      ],
+      guidance: [pendingReportAcknowledgeGuidance],
     },
   },
   {
