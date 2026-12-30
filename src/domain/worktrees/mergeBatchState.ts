@@ -11,6 +11,21 @@ export const batchOf = Effect.fn("MergeQueue.batchOf")(function* (repository: st
   );
 });
 
+/** The running batch goes on without this work. */
+export const withoutMembers = (
+  batch: MergeBatchState,
+  left: ReadonlySet<string>,
+): MergeBatchState =>
+  batch.running
+    ? {
+        ...batch,
+        running: {
+          ...batch.running,
+          requestIds: new Set([...batch.running.requestIds].filter((id) => !left.has(id))),
+        },
+      }
+    : batch;
+
 export const updateBatch = Effect.fn("MergeQueue.updateBatch")(function* (
   repository: string,
   change: (state: MergeBatchState) => MergeBatchState,

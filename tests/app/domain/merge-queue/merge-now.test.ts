@@ -293,6 +293,181 @@ it("merges chosen waiting work beside a running check, which then checks the res
   expect(project.subjects()).toEqual(["Work of alpha", "Work of beta", "Base"]);
 });
 
+it.each([
+  { held: true, how: "that somebody held" },
+  { held: false, how: "in one step" },
+])(
+  "merges work out of a running batch now $how, and checks the rest on the moved main",
+  async ({ held }) => {
+    const project = setup();
+    project.hold();
+    await project.start((cake) =>
+      Effect.gen(function* () {
+        yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+        yield* cake.join("beta", { "beta.txt": "beta\n" }, { minutesAgo: 50 });
+        yield* cake.until(() => project.checks().length === 1);
+        const sessions = [yield* cake.reviewed("beta")];
+        if (held) {
+          yield* cake.user.hold(["beta"], true, "Merge it now");
+          yield* cake.until(() => project.checks().length === 2);
+          expect(yield* why(cake.user.mergeNow({ sessions }))).toContain("Held in the merge queue");
+        }
+        const checks = project.checks().length;
+        yield* cake.user.mergeNow({ sessions, ...(held ? { heldSessionIds: ["beta"] } : null) });
+        const queue = yield* cake.pass;
+        expect(queue?.sessions.find((item) => item.sessionId === "beta")?.inBatch).toBe(false);
+        yield* cake.until(() => cake.request("beta").pipe(Effect.map(isLanded)));
+        const merged = project.main();
+        expect(project.subjects()).toEqual(["Work of beta", "Base"]);
+        project.release();
+        yield* cake.until(settled);
+        // Without the hold, no check of the rest began on the old main.
+        expect(project.checks()).toHaveLength(checks + 1);
+        expect(project.checks().at(-1)).toBe(project.main());
+        expect(project.repository.parentOf(project.main())).toBe(merged);
+        expect(yield* cake.batches).toMatchObject([
+          { mergedNow: { by: "user" }, sessions: [{ sessionId: "beta", outcome: "merged" }] },
+          {
+            sessions: [
+              { sessionId: "alpha", outcome: "merged" },
+              {
+                sessionId: "beta",
+                outcome: "left",
+                reason: held ? "On hold: Merge it now" : "Taken out of the batch to merge now",
+              },
+            ],
+          },
+        ]);
+      }),
+    );
+    expect(project.subjects()).toEqual(["Work of alpha", "Work of beta", "Base"]);
+  },
+);
+
+it("keeps the repairs of a running batch when the user merges a part of it now", async () => {
+  const project = setupSteps();
+  project.holdBuild();
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "FAILING\n" });
+      yield* cake.join("beta", { "beta.txt": "beta\n" }, { minutesAgo: 50 });
+      const sessions = [yield* cake.reviewed("alpha"), yield* cake.reviewed("beta")];
+      project.agent.act = () =>
+        Effect.gen(function* () {
+          const decision = yield* wayOut(cake, project);
+          yield* cake.as("agent").goOn({ sessions, ...decision });
+          return "complete" as const;
+        });
+      yield* cake.until(() => project.ran("build").length === 1);
+      expect(yield* cake.user.mergeNow({ sessions: [yield* cake.reviewed("beta")] })).toMatchObject(
+        { repair: { reason: "Fix", missingSessionIds: ["alpha"] } },
+      );
+      yield* cake.until(() => cake.request("beta").pipe(Effect.map(isLanded)));
+      yield* cake.until(() => project.ran("build").length === 2);
+      project.releaseBuild();
+      yield* cake.until(settled);
+      // The complete check, also of the step that the agent had kept.
+      expect((yield* cake.batches)[1]?.checks.at(-1)?.decisions).toBeUndefined();
+      expect(project.ran("types").at(-1)).toBe(project.main());
+    }),
+  );
+  expect(project.agent.asked).toHaveLength(1);
+  expect(project.subjects()).toEqual([
+    "Merge queue repair: Fix",
+    "Work of alpha",
+    "Work of beta",
+    "Base",
+  ]);
+});
+
+it("merges work out of a batch while its agent repairs, which then goes on with the rest", async () => {
+  const project = setupSteps();
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "FAILING\n" });
+      yield* cake.join("beta", { "beta.txt": "beta\n" }, { minutesAgo: 50 });
+      const alpha = yield* cake.reviewed("alpha");
+      const beta = yield* cake.reviewed("beta");
+      const repairing = gate();
+      project.agent.act = () =>
+        Effect.gen(function* () {
+          const decision = yield* wayOut(cake, project);
+          yield* repairing.wait;
+          const agent = cake.as("agent");
+          expect(yield* why(agent.goOn({ sessions: [alpha, beta], ...decision }))).toMatch(
+            /took it out of the batch|already merged/,
+          );
+          yield* agent.goOn({ sessions: [alpha], ...decision });
+          return "complete" as const;
+        });
+      yield* cake.until((queue) => queue?.activity === "repairing");
+      yield* repairing.reached;
+      yield* cake.user.mergeNow({ sessions: [beta] });
+      yield* cake.until(() => cake.request("beta").pipe(Effect.map(isLanded)));
+      expect((yield* cake.pass)?.activity).toBe("repairing");
+      repairing.open();
+      yield* cake.until(settled);
+      expect(project.ran("build").at(-1)).toBe(project.main());
+    }),
+  );
+  expect(project.agent.asked).toHaveLength(1);
+  expect(project.subjects()).toEqual([
+    "Merge queue repair: Fix",
+    "Work of alpha",
+    "Work of beta",
+    "Base",
+  ]);
+});
+
+it("does not take work out of a batch that is just merging it, and merges it once", async () => {
+  const project = setup();
+  const merging = gate();
+  project.moments.movingTarget = merging.wait;
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.join("beta", { "beta.txt": "beta\n" }, { minutesAgo: 50 });
+      yield* cake.pass;
+      yield* merging.reached;
+      const call = yield* why(
+        cake.user.mergeNow({ sessions: [yield* cake.reviewed("beta")] }),
+      ).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* cake.wait(300);
+      merging.open();
+      expect(yield* Fiber.join(call)).toContain("already merged");
+      yield* cake.until(settled);
+      expect(yield* cake.batches).toMatchObject([
+        { sessions: [{ outcome: "merged" }, { outcome: "merged" }] },
+      ]);
+    }),
+  );
+  expect(project.subjects()).toEqual(["Work of beta", "Work of alpha", "Base"]);
+});
+
+it("lets work that left a batch wait for the next one when it could not merge now", async () => {
+  const project = setup();
+  project.hold();
+  await project.start((cake) =>
+    Effect.gen(function* () {
+      yield* cake.join("alpha", { "alpha.txt": "alpha\n" });
+      yield* cake.join("beta", { "beta.txt": "beta\n" }, { minutesAgo: 50 });
+      yield* cake.until(() => project.checks().length === 1);
+      project.repository.write(project.root, { "beta.txt": "mine\n" });
+      yield* cake.user.mergeNow({ sessions: [yield* cake.reviewed("beta")] });
+      const queue = yield* cake.until((item) => item?.notMerged !== undefined);
+      expect(queue?.notMerged?.detail).toContain("beta.txt");
+      yield* cake.until(() => project.checks().length === 2);
+      project.repository.write(project.root, { "beta.txt": undefined });
+      project.release();
+      yield* cake.until(settled);
+      expect((yield* cake.batches).map(({ sessions }) => sessions.map((i) => i.sessionId))).toEqual(
+        [["beta"], ["beta"], ["alpha", "beta"]],
+      );
+    }),
+  );
+  expect(project.subjects()).toEqual(["Work of beta", "Work of alpha", "Base"]);
+});
+
 it("keeps uncommitted files of main when waiting work merges now, and merges once they are gone", async () => {
   const project = setup();
   await project.start((cake) =>

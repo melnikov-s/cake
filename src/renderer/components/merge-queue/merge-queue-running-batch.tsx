@@ -72,6 +72,7 @@ function EarlierAttempts({
     !checks.length &&
     !batch.earlierAgents?.length &&
     !batch.repair &&
+    !batch.carriedRepairs?.length &&
     !batch.unreliable &&
     (!batch.agent || repairing)
   )
@@ -238,6 +239,14 @@ export const MergeQueueRunningBatch = observer(function MergeQueueRunningBatch({
                                 target: { kind: "project-session", sessionId },
                               }),
                           },
+                          ...(queue.mergingNow
+                            ? []
+                            : [
+                                {
+                                  label: "Merge only this now…",
+                                  onSelect: () => store.askToMergeNow({ sessionIds: [sessionId] }),
+                                },
+                              ]),
                           {
                             label: "Request changes…",
                             onSelect: () => store.askForNote([sessionId]),

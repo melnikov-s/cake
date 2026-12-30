@@ -24,7 +24,9 @@ import { squashOntoMergeBase } from "../../contracts/worktrees/worktree-merge-da
 import {
   agentsOf,
   failedCommand,
+  openRepairs,
   repairFor,
+  type CarriedRepair,
   type MergeBatchRecord,
   type MergeQueueProblem,
 } from "../../contracts/worktrees/merge-queue-history";
@@ -105,7 +107,7 @@ import {
 import * as history from "./mergeBatchHistory";
 import * as mergeBatchResults from "./mergeBatchResults";
 import { joiningPays, stepDurations } from "./mergeBatchJoining";
-import { batchOf, updateBatch } from "./mergeBatchState";
+import { batchOf, updateBatch, withoutMembers } from "./mergeBatchState";
 import { managerProblem } from "./mergeManagerStatus";
 import { nextBatchStart, type WaitingWork } from "./mergeBatchTiming";
 import {
@@ -442,6 +444,13 @@ const eligibleAmong = Effect.fn("MergeQueue.eligibleAmong")(function* (
   return members;
 });
 type Checked = MergePublication["members"][number];
+/** Whether the target has this work, however it got there. */
+const hasMergedWork = Effect.fn("MergeQueue.hasMergedWork")(function* (request: AutoMergeRequest) {
+  if (request.state === "landed" || request.outcome?.merged) return true;
+  const records = yield* (yield* ManagedWorktrees).records();
+  const record = records.find((item) => item.worktreePath === request.workspacePath);
+  return receiptIn(record, request) !== undefined;
+});
 const checkedOf = ({ request, check }: Member, landed: string): Checked => ({
   worktreePath: request.workspacePath,
   operationId: operationIdOf(request),
@@ -724,6 +733,8 @@ interface Plan extends CheckPlan {
   readonly requestIds: ReadonlySet<string>;
   readonly target: string;
   readonly combined: string;
+  /** What is in `combined`. */
+  readonly told: ReadonlySet<string>;
   readonly repair?: MergeRepair;
   /** Joined after the agent decided. The rest goes on as decided if one of them leaves. */
   readonly joined?: ReadonlySet<string>;
@@ -734,8 +745,12 @@ interface Repaired {
   readonly reason: string;
   readonly onto: string;
   readonly commit: string;
+  /** What it was made for. */
+  readonly sessionIds: ReadonlyArray<string>;
+  /** The earlier batch that it was made in. */
+  readonly batchId?: string;
 }
-type CarriedRepair = NonNullable<ReturnType<typeof repairFor>>["repair"];
+type OpenRepair = NonNullable<MergeBatchRecord["openRepair"]>;
 interface BatchEnd {
   readonly problem?: MergeQueueProblem;
   /** Where the target was. */
@@ -755,19 +770,24 @@ interface BatchEnd {
  * of the batch is.
  *
  * The one exception to the check is the user, who can merge what is combined at any moment
- * (`mergeNow`), onto the target that the user agreed to.
+ * (`mergeNow`), onto the target that the user agreed to. The user can also take work out of the
+ * batch and merge only that. So what is in the batch is only in its state, never in a copy.
  */
 const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
   repository: string,
   saved: RunningMergeBatch,
   starter: BatchStarter & { readonly batchId: string },
   key: string,
-  carried?: CarriedRepair,
+  carried?: OpenRepair,
 ) {
   const worktrees = yield* ManagedWorktrees;
   const application = yield* ApplicationState;
   const { batchId } = starter;
-  let ids: ReadonlySet<string> = new Set(saved.requestIds);
+  const memberIds = batchOf(key).pipe(
+    Effect.map((batch) => batch?.running?.requestIds ?? new Set<string>()),
+  );
+  const areMembers = (checked: ReadonlyArray<Pick<Checked, "operationId">>) =>
+    memberIds.pipe(Effect.map((ids) => checked.every(({ operationId }) => ids.has(operationId))));
   /** Work that joined after a repair, in this order behind the rest, so that it only conflicts itself. */
   const joined: string[] = [];
   let joins = 0;
@@ -781,10 +801,12 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
   const repairedCount = starter.by === "manager" ? starter.requestIds.size : 0;
   let plan: Plan | undefined;
   /** The last repair that the current agent handed over, also while it is asked again. */
-  let lastRepair: Pick<Plan, "combined" | "repair"> | undefined = carried && {
-    combined: carried.from,
-    repair: { target: carried.from, reason: carried.reason, commit: carried.commit },
-  };
+  let lastRepair: (Pick<Plan, "combined" | "repair"> & Pick<Repaired, "sessionIds">) | undefined =
+    carried && {
+      combined: carried.from,
+      sessionIds: carried.sessionIds,
+      repair: { target: carried.from, reason: carried.reason, commit: carried.commit },
+    };
   /** Where the target was when the sessions were combined. */
   let combinedOn = saved.checks[0]?.target;
   /** The same line and repair have to give the same commit, because results belong to a commit. */
@@ -795,10 +817,16 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
           repair: starter.repair,
           sessionId: starter.managerSessionId,
           reason: starter.repair.reason,
+          sessionIds: [],
         }
       : undefined;
-  /** What earlier agents repaired. It stays under everything that the current one decides. */
-  let earlierRepairs: ReadonlyArray<Repaired> = [];
+  /** What earlier batches and earlier agents repaired. It stays under everything that the current
+   * agent decides. */
+  let earlierRepairs: ReadonlyArray<Repaired> = (
+    (yield* history.recordOf(batchId))?.carriedRepairs ?? []
+  ).flatMap(({ from, commit, applied, problem, ...item }) =>
+    problem === undefined ? [{ ...item, ...(applied ?? { onto: from, commit }) }] : [],
+  );
   /** What the agent of the batch has to repair, and where the target was. */
   let lastFailures:
     | { readonly checks: FailedChecks; readonly checkedBy: Member; readonly target: string }
@@ -818,35 +846,41 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
   const openRepairOf = (
     line: ReadonlyArray<LineItem>,
     commit: string,
-    last?: Pick<MergeRepair, "reason">,
+    last?: Pick<Repaired, "reason" | "sessionIds">,
   ): MergeBatchRecord["openRepair"] => {
     const from = line.at(-1)?.tip;
+    const repairs = [...earlierRepairs, ...(last ? [last] : [])];
     return from === undefined || from === commit
       ? undefined
       : {
           managerSessionId: starter.by === "manager" ? starter.managerSessionId : repairerOf(),
-          reason: [...earlierRepairs, ...(last ? [last] : [])]
-            .map((item) => item.reason)
-            .join("; "),
+          reason: repairs.map((item) => item.reason).join("; "),
           from,
           commit,
-          sessionIds: line.map(({ member }) => member.request.sessionId),
+          sessionIds: line
+            .map(({ member }) => member.request.sessionId)
+            .filter(
+              (id) =>
+                starter.by === "manager" || repairs.some((item) => item.sessionIds.includes(id)),
+            ),
         };
   };
   const running = (activity: NonNullable<MergeQueue["activity"]>, blocked?: MergeQueueProblem) =>
     updateBatch(key, (state) => ({
       ...state,
       running: {
-        ...(state.running ? Struct.pick(state.running, ["stoppedBy", "mergeNow", "agent"]) : null),
+        requestIds: new Set(saved.requestIds),
+        ...(state.running
+          ? Struct.pick(state.running, ["requestIds", "stoppedBy", "mergeNow", "agent"])
+          : null),
         batchId,
-        requestIds: ids,
         activity,
         ...(combinedOn === undefined ? null : { target: combinedOn }),
         ...(blocked ? { blocked } : null),
       },
     }));
   /** What is not saved is only done again after a restart. */
-  const keep = Effect.suspend(() =>
+  const keep = Effect.flatMap(memberIds, (ids) =>
     history.saveRunning(batchId, (batch) => ({
       ...batch,
       requestIds: [...ids],
@@ -881,10 +915,9 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
     }
     yield* history.settle(batchId, member.request.sessionId, { outcome: "left", reason: problem });
     const operationId = operationIdOf(member.request);
-    ids = new Set([...ids].filter((id) => id !== operationId));
     findings.set(operationId, { problem, evidence });
     yield* updateBatch(key, (state) => ({
-      ...state,
+      ...withoutMembers(state, new Set([operationId])),
       findings: new Map(state.findings).set(operationId, { problem, evidence }),
     }));
     yield* keep;
@@ -955,9 +988,13 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
     commit: string,
   ) {
     if (commit === target) return { passed: true } as const;
-    const eligible = stillEligible(checked, starter, mayGoOnWith);
     const wanted = Effect.gen(function* () {
-      return !(yield* mergeNow) && (yield* agent.stands) && (yield* eligible);
+      return (
+        !(yield* mergeNow) &&
+        (yield* agent.stands) &&
+        (yield* areMembers(checked)) &&
+        (yield* stillEligible(checked, starter, mayGoOnWith))
+      );
     });
     const sessionIds = line.map(({ member }) => member.request.sessionId);
     for (const member of new Map(line.map(({ member }) => [member.projectPath, member])).values()) {
@@ -1014,7 +1051,8 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
       change,
       `Merge queue repair: ${reason}\n\nBatch: ${batchId}\n${starter.by === "manager" ? "Manager" : "Agent"}: ${sessionId}`,
     );
-  /** Puts the repairs of earlier agents on what is combined now, and returns those that do not fit. */
+  /** Puts earlier repairs on what is combined now, and returns those of agents of this batch that do
+   * not fit. Without one of an earlier batch, this one goes on. */
   const putEarlierRepairs = Effect.fn("MergeQueue.putEarlierRepairs")(function* (
     checkout: string,
     tip: string,
@@ -1023,21 +1061,39 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
     const misfits: string[] = [];
     const kept: Repaired[] = [];
     for (const item of earlierRepairs) {
-      const { sessionId, reason, onto, commit } = item;
+      const { sessionId, reason, onto, commit, batchId: carriedFrom } = item;
       if (onto !== base) {
         const moved = yield* putRepair(checkout, base, { from: onto, commit }, item).pipe(
           Effect.result,
         );
         if (moved._tag === "Failure") {
-          misfits.push(
-            `- ${commit} of session ${sessionId}: ${reason}\n  ${moved.failure.message}`,
-          );
-          yield* history.moveRepair(batchId, sessionId, undefined);
+          const { message } = moved.failure;
+          if (carriedFrom === undefined || (yield* mergeNow))
+            misfits.push(`- ${commit} of session ${sessionId}: ${reason}\n  ${message}`);
+          if (carriedFrom === undefined) yield* history.moveRepair(batchId, sessionId, undefined);
+          else {
+            yield* history.settleCarried(batchId, carriedFrom, {
+              problem: `It does not fit on what is combined now: ${message}`,
+            });
+            yield* Effect.logInfo("Merge batch goes on without an earlier repair", {
+              batchId,
+              from: carriedFrom,
+              commit,
+              message,
+            });
+          }
           continue;
         }
-        kept.push({ ...item, onto: base, commit: moved.success });
-        yield* history.moveRepair(batchId, sessionId, { reason, commit: moved.success });
-      } else kept.push(item);
+        const applied = { onto: base, commit: moved.success };
+        kept.push({ ...item, ...applied });
+        yield* carriedFrom === undefined
+          ? history.moveRepair(batchId, sessionId, { reason, commit: moved.success })
+          : history.settleCarried(batchId, carriedFrom, { applied });
+      } else {
+        kept.push(item);
+        if (carriedFrom !== undefined)
+          yield* history.settleCarried(batchId, carriedFrom, { applied: { onto, commit } });
+      }
       base = kept.at(-1)?.commit ?? base;
     }
     earlierRepairs = kept;
@@ -1104,6 +1160,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
             record?.sessions.filter(
               ({ outcome }) => outcome === "returned" || outcome === "left",
             ) ?? [],
+          carried: record?.carriedRepairs ?? [],
         },
         isNew,
       ),
@@ -1122,6 +1179,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
       for (const request of requests)
         if (
           told.has(operationIdOf(request)) &&
+          running?.requestIds.has(operationIdOf(request)) &&
           isQueued(request) &&
           staysInBatch(yield* standingOf(request))
         )
@@ -1157,15 +1215,22 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
         requestIds: decision.requestIds,
         target,
         combined,
+        told,
         ...(decision.repair ? { repair: decision.repair } : null),
       };
-      lastRepair = plan;
       const { repair } = decision;
+      const made = {
+        reason: repair?.reason ?? "",
+        sessionIds: line.flatMap(({ member: { request } }) =>
+          decision.requestIds.has(operationIdOf(request)) ? [request.sessionId] : [],
+        ),
+      };
+      lastRepair = { ...plan, sessionIds: made.sessionIds };
       // A patch becomes a commit once it is applied.
       yield* history.recordOpenRepair(
         batchId,
         repair && "commit" in repair
-          ? openRepairOf(line, repair.commit, repair)
+          ? openRepairOf(line, repair.commit, made)
           : openRepairOf(line, combined),
       );
       yield* Effect.logInfo("Merge batch agent decided", {
@@ -1205,16 +1270,22 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
     const others = autoMergeRequests
       .filter(isQueued)
       .map(operationIdOf)
-      .filter((id) => !ids.has(id) && !elsewhere.some((item) => item?.requestIds.has(id)));
+      .filter(
+        (id) =>
+          !state?.running?.requestIds.has(id) &&
+          !elsewhere.some((item) => item?.requestIds.has(id)),
+      );
     if (!others.length) return false;
     const projects = new Map(line.map(({ member }) => [member.projectPath, member]));
     // Another project, or another command, would bring a check of its own.
-    const waiting = (yield* eligibleAmong(new Set(others), { by: "timer" }, mayStartWith)).filter(
-      ({ record, projectPath, check }) =>
-        record.baseBranch === baseBranch &&
-        projects.get(projectPath)?.check.script === check.script,
-    );
     const { batches } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
+    const waiting = (yield* eligibleAmong(new Set(others), { by: "timer" }, mayStartWith)).filter(
+      ({ request, record, projectPath, check }) =>
+        record.baseBranch === baseBranch &&
+        projects.get(projectPath)?.check.script === check.script &&
+        // Only a new batch takes that repair along.
+        !openRepairs(batches, new Set([request.sessionId])).length,
+    );
     const ahead = [...projects.values()].map(({ projectPath, check }) => {
       const runs = checks.ahead({ projectPath, check, commit, target: decided.target }, decided);
       const steps = checkStepsOf(check.script);
@@ -1289,7 +1360,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
               )
             )
               return [false, state];
-            const requestIds = new Set([...ids, ...joiningIds]);
+            const requestIds = new Set([...running.requestIds, ...joiningIds]);
             return [
               true,
               {
@@ -1318,7 +1389,6 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
     if (!taken) return false;
     joins += 1;
     joined.push(...joiningIds);
-    ids = new Set([...ids, ...joiningIds]);
     // No result counts for the new commit, so the complete check runs.
     plan = {
       ...decided,
@@ -1342,6 +1412,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
     const { autoMergeRequests = [], spawnedSessions } =
       yield* (yield* SessionFamilyStorage).state();
     const reasons: string[] = [];
+    const ids = yield* memberIds;
     for (const request of autoMergeRequests) {
       if (!ids.has(operationIdOf(request)) || !isQueued(request)) continue;
       // Its session closes after the batch.
@@ -1355,15 +1426,55 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
     return reasons;
   });
 
-  const repairMisfit = (detail: string, target: string): BatchEnd => ({
-    problem: {
-      summary: "The repair does not fit",
-      detail:
-        "Cake could not put what was repaired on top of these sessions. Merge now again merges them without any repair.",
-      output: detail,
-      cause: "batch",
-    },
-    target,
+  const repairMisfit = (detail: string, target: string) =>
+    history.recordMisfit(batchId).pipe(
+      Effect.as<BatchEnd>({
+        problem: {
+          summary: "The repair does not fit",
+          detail:
+            "Cake could not put what was repaired on top of these sessions. Merge now again merges them without any repair.",
+          output: detail,
+          cause: "batch",
+        },
+        target,
+      }),
+    );
+
+  /** Work that merges now moves the target in a moment, so a check before that would be for nothing. */
+  const besideMerged = Effect.gen(function* () {
+    if (key !== repository) return;
+    const { fibers } = yield* WorktreeLandingCoordinator;
+    const waits = Effect.gen(function* () {
+      const { now, running } = (yield* batchOf(key)) ?? {};
+      return (
+        !running?.stoppedBy &&
+        !running?.mergeNow &&
+        (now !== undefined || (yield* FiberMap.has(fibers, workerKey(besideKey(repository)))))
+      );
+    });
+    while (yield* waits) yield* Effect.sleep("250 millis");
+  });
+  /**
+   * The same decision on the target that has some of its work now. Everything that its repair was
+   * made with is still there, so nobody has to decide again. No result counts for the new commit.
+   */
+  const afterPartMerged = Effect.fn("MergeQueue.afterPartMerged")(function* (
+    decided: Plan,
+    line: ReadonlyArray<LineItem>,
+    target: string,
+  ) {
+    const { autoMergeRequests = [] } = yield* (yield* SessionFamilyStorage).state();
+    const merged = new Set<string>();
+    for (const request of autoMergeRequests) {
+      const id = operationIdOf(request);
+      if (!decided.told.has(id) && !decided.joined?.has(id)) continue;
+      if (yield* hasMergedWork(request)) merged.add(id);
+    }
+    const left = new Set([...decided.requestIds].filter((id) => !merged.has(id)));
+    const combined = new Set(line.map(({ member }) => operationIdOf(member.request)));
+    return merged.size && [...left].every((id) => combined.has(id))
+      ? { ...decided, target, steps: [], requestIds: left }
+      : undefined;
   });
 
   const rounds = Effect.fn("MergeQueue.rounds")(function* () {
@@ -1372,12 +1483,17 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
       yield* checks.settle(
         Effect.gen(function* () {
           const members = saved.checks.flatMap((check) => check.members);
-          return !(yield* mergeNow) && (yield* stillEligible(members, starter, mayGoOnWith));
+          return (
+            !(yield* mergeNow) &&
+            (yield* areMembers(members)) &&
+            (yield* stillEligible(members, starter, mayGoOnWith))
+          );
         }),
       );
       yield* running("combining");
     }
     while (true) {
+      yield* besideMerged;
       const now = yield* mergeNow;
       if (now) {
         yield* agent.close;
@@ -1394,7 +1510,11 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
             : lost,
           target: lastFailures?.target,
         };
-      const wanted = now || !plan ? ids : new Set([...plan.requestIds, ...(plan.joined ?? [])]);
+      const ids = yield* memberIds;
+      const wanted =
+        now || !plan
+          ? ids
+          : new Set([...plan.requestIds, ...(plan.joined ?? [])].filter((id) => ids.has(id)));
       const members = (yield* eligibleAmong(wanted, authority, mayGoOnWith)).toSorted(
         (a, b) =>
           joined.indexOf(operationIdOf(a.request)) - joined.indexOf(operationIdOf(b.request)),
@@ -1464,6 +1584,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
           members.map((member) => member.projectPath),
           Effect.gen(function* () {
             if ((yield* worktrees.batchTarget(checkout)).commit !== target.commit) return false;
+            if (!(yield* areMembers(about))) return false;
             if (!(yield* stillStands(about, authority, mayGoOnWith))) return false;
             yield* act;
             return true;
@@ -1476,6 +1597,8 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
         const { request } = member;
         if (member.record.baseBranch !== baseBranch) continue;
         const source = yield* inspectReadyHead(request.workspacePath);
+        // What merges on its own meanwhile can lose its worktree.
+        if (!(yield* memberIds).has(operationIdOf(request))) continue;
         if (source.problem !== undefined || source.head !== request.commit) {
           const reason =
             source.problem ??
@@ -1527,8 +1650,8 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
       const tip = onto;
       const { base, misfits } = yield* putEarlierRepairs(checkout, tip);
       if (misfits.length) {
-        yield* history.recordOpenRepair(batchId, now ? undefined : openRepairOf(line, base));
-        if (now) return repairMisfit(misfits.join("\n"), target.commit);
+        if (now) return yield* repairMisfit(misfits.join("\n"), target.commit);
+        yield* history.recordOpenRepair(batchId, openRepairOf(line, base));
         yield* consult(
           `The target moved or a session left the batch, and Cake could not put these repairs of earlier sessions on what is combined now. They are not in the combined commit below any more. Repair again what is still needed of them. Nothing ran for your last decision.\n\n${misfits.join("\n")}`,
           about,
@@ -1544,8 +1667,8 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
       if (!now && plan && (plan.target !== target.commit || plan.requestIds.size !== decidedOn)) {
         // The agent compared other code than what would merge now.
         const { repair } = plan;
-        plan = undefined;
-        if (repair) {
+        plan = yield* afterPartMerged(plan, line, target.commit);
+        if (repair && !plan) {
           yield* consult(
             "Cake did not use your last decision: since you made it, the target moved or a session left the batch. Nothing ran for it. Look at the new combined commit, and build your repair on that one if it is still needed.",
             about,
@@ -1566,6 +1689,8 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
           const by = {
             sessionId: starter.by === "manager" ? starter.managerSessionId : repairerOf(),
             reason: repair.reason,
+            sessionIds:
+              lastRepair?.sessionIds ?? line.map(({ member }) => member.request.sessionId),
           };
           const applied = yield* putRepair(
             checkout,
@@ -1576,9 +1701,12 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
             by,
           ).pipe(Effect.result);
           if (applied._tag === "Failure") {
-            yield* history.recordOpenRepair(batchId, now ? undefined : openRepairOf(line, base));
             if (now)
-              return repairMisfit(`${repair.reason}\n${applied.failure.message}`, target.commit);
+              return yield* repairMisfit(
+                `${repair.reason}\n${applied.failure.message}`,
+                target.commit,
+              );
+            yield* history.recordOpenRepair(batchId, openRepairOf(line, base));
             lastRepair = undefined;
             if (starter.by === "manager") return yield* applied.failure;
             yield* consult(
@@ -1616,7 +1744,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
             script ? stepsOf(script).map((command) => ({ projectPath, command })) : [],
           ),
         },
-        openRepairOf(line, commit, repair),
+        openRepairOf(line, commit, repair && repaired),
       );
       const result = now
         ? ({ passed: true } as const)
@@ -1684,7 +1812,11 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
         continue;
       }
       const undecided = Effect.gen(function* () {
-        return !(yield* mergeNow) && (yield* stillEligible(checked, starter, mayGoOnWith));
+        return (
+          !(yield* mergeNow) &&
+          (yield* areMembers(checked)) &&
+          (yield* stillEligible(checked, starter, mayGoOnWith))
+        );
       });
       if (!now && !(yield* agent.settled(undecided))) continue;
       if (now) {
@@ -1699,6 +1831,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
       if (!blocked) yield* running("merging");
       const authorization = yield* authorizationOf(checked, authority, mayGoOnWith);
       const agentServices = yield* Effect.context<Effect.Services<typeof agent.stands>>();
+      const stillIn = areMembers(checked).pipe(Effect.provideContext(agentServices));
       const published = yield* worktrees.publishBatch(
         checkout,
         {
@@ -1719,6 +1852,7 @@ const mergeBatch = Effect.fn("MergeQueue.mergeBatch")(function* (
             return (
               (now !== undefined ||
                 (yield* agent.stands.pipe(Effect.provideContext(agentServices)))) &&
+              (yield* stillIn) &&
               (yield* authorization.stands)
             );
           }),
@@ -2049,7 +2183,48 @@ const diagnose = Effect.fn("MergeQueue.diagnose")(function* (
   );
 });
 
-/** The repair that was handed over for this waiting work before its last batch ended. */
+/**
+ * What an ordinary batch does with repairs that were handed over for its work in earlier batches. It
+ * takes one along if everything that it was made with is there or has merged, also in a newer commit:
+ * that is mostly the same work after a rebase, and the fit and the complete check decide. It leaves
+ * one out if other work of it is held or went back. A passed check does not show that a change is
+ * still needed, so somebody has to decide that.
+ */
+const openRepairsOf = Effect.fn("MergeQueue.openRepairsOf")(function* (
+  members: ReadonlyArray<Member>,
+) {
+  const { batches } = yield* SubscriptionRef.get((yield* MergeQueueStorage).state);
+  const { autoMergeRequests = [] } = yield* (yield* SessionFamilyStorage).state();
+  const chosen = new Set(members.map(({ request }) => request.sessionId));
+  // Work can also merge outside of the queue.
+  const merged = new Set<string>();
+  for (const { sessionId } of batches.flatMap((batch) =>
+    batch.openRepair ? batch.sessions : [],
+  )) {
+    const latest = autoMergeRequests.findLast((item) => item.sessionId === sessionId);
+    if (latest && (yield* hasMergedWork(latest))) merged.add(sessionId);
+  }
+  return openRepairs(batches, chosen, (id) => merged.has(id))
+    .toReversed()
+    .map(({ batch, repair, missing }): CarriedRepair => {
+      const { managerSessionId: sessionId, reason, from, commit, sessionIds } = repair;
+      return {
+        batchId: batch.id,
+        sessionId,
+        reason,
+        from,
+        commit,
+        sessionIds,
+        ...(missing.length
+          ? {
+              problem: `It was made together with work that is not in this batch: ${missing.map(({ title }) => `“${title}”`).join(", ")}.`,
+            }
+          : null),
+      };
+    });
+});
+
+/** The repair that was handed over for this waiting work and has not merged. */
 export const repairOfWaiting = Effect.fn("MergeQueue.repairOfWaiting")(function* (
   chosen: ReadonlyArray<AutoMergeRequest>,
 ) {
@@ -2109,6 +2284,7 @@ const runBatch = Effect.fn("MergeQueue.runBatch")(function* (
       )
     : undefined;
   const [first] = members;
+  const carriedRepairs = mergeNow || starter.by === "manager" ? [] : yield* openRepairsOf(members);
   if (first) {
     const { spawnedSessions } = yield* (yield* SessionFamilyStorage).state();
     yield* history.begin(
@@ -2126,8 +2302,7 @@ const runBatch = Effect.fn("MergeQueue.runBatch")(function* (
           title: spawnedSessions.find((item) => item.sessionId === sessionId)?.title ?? "Session",
         })),
         checks: [],
-        // It stays known if this merge does not happen either.
-        ...(carried ? { openRepair: carried } : null),
+        ...(carriedRepairs.length ? { carriedRepairs } : null),
       },
       // The user agreed to this merge now, not to one after a restart.
       mergeNow ? undefined : saved,
@@ -2238,7 +2413,7 @@ const finishBatch = Effect.fn("MergeQueue.finishBatch")(function* (
   saved: RunningMergeBatch,
   starter: BatchStarter & { readonly batchId: string },
   key = repository,
-  carried?: CarriedRepair,
+  carried?: OpenRepair,
 ) {
   const { batchId } = starter;
   const mergeNow = "mergeNow" in starter ? starter.mergeNow : undefined;

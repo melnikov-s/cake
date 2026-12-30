@@ -126,6 +126,23 @@ export const SkippedStep = Schema.Struct({
 });
 export interface SkippedStep extends Schema.Schema.Type<typeof SkippedStep> {}
 
+/** A repair that an earlier batch did not merge, and what this batch does with it. */
+const CarriedRepair = Schema.Struct({
+  batchId: Schema.String,
+  /** The merge manager or the agent that made it. */
+  sessionId: Schema.String,
+  reason: Schema.String,
+  /** The repair is what `commit` changes on top of `from`. */
+  from: Schema.String,
+  commit: Schema.String,
+  sessionIds: Schema.Array(Schema.String),
+  /** Where it is in this batch. */
+  applied: Schema.optionalKey(Schema.Struct({ onto: Schema.String, commit: Schema.String })),
+  /** Why this batch goes on without it. */
+  problem: Schema.optionalKey(Schema.String),
+});
+export interface CarriedRepair extends Schema.Schema.Type<typeof CarriedRepair> {}
+
 export const MergeBatchRecord = Schema.Struct({
   id: Schema.String,
   repository: Schema.String,
@@ -160,12 +177,17 @@ export const MergeBatchRecord = Schema.Struct({
       /** The merge manager, or the last agent. */
       managerSessionId: Schema.String,
       reason: Schema.String,
-      /** The combined commit of `sessionIds`, without any repair. */
+      /** The combined commit of the batch, without any repair. */
       from: Schema.String,
       commit: Schema.String,
+      /** What it was made for. Other work of the batch can have joined later. */
       sessionIds: Schema.Array(Schema.String),
     }),
   ),
+  /** Open repairs of earlier batches for work of this one, oldest first. */
+  carriedRepairs: Schema.optionalKey(Schema.Array(CarriedRepair)),
+  /** The user's merge stopped because a repair did not fit, so the next one leaves it out. */
+  repairMisfit: Schema.optionalKey(Schema.Literal(true)),
   /** What would merge: every session, with the repair that was handed over, and all its steps. */
   combined: Schema.optionalKey(
     Schema.Struct({
@@ -401,8 +423,38 @@ export function failedBefore(
 }
 
 /**
- * What was repaired for this waiting work and has not merged: the open repair of the last
- * batch with any of it. `missing` was combined with it and waits too, but is not chosen.
+ * The repairs that were handed over for any of the chosen work and have not merged, newest first.
+ * `missing` is what a repair was made with that has not merged since and is not chosen.
+ */
+export function openRepairs(
+  batches: ReadonlyArray<MergeBatchRecord>,
+  chosen: ReadonlySet<string>,
+  hasMerged: (sessionId: string) => boolean = () => false,
+) {
+  const merged = new Set<string>();
+  const newer: MergeBatchRecord[] = [];
+  return batches.flatMap((batch) => {
+    for (const { sessionId, outcome } of batch.sessions)
+      if (outcome === "merged") merged.add(sessionId);
+    const repair = batch.openRepair;
+    if (!repair) return [];
+    const open = repair.sessionIds.filter((id) => !merged.has(id) && !hasMerged(id));
+    const has = ({ sessions }: MergeBatchRecord) =>
+      open.every((id) => sessions.some((session) => session.sessionId === id));
+    // A later batch with all of this work has its repair, or needed another one.
+    const isReplaced = newer.some(has);
+    newer.push(batch);
+    if (isReplaced || !open.some((id) => chosen.has(id))) return [];
+    const missing = batch.sessions.filter(
+      ({ sessionId }) => open.includes(sessionId) && !chosen.has(sessionId),
+    );
+    return [{ batch, repair, missing }];
+  });
+}
+
+/**
+ * The last repair for waiting work that the user merges without a check. `missing` waits too, and
+ * the repair needs it. Whether work that does not wait any more matters, the user decides.
  */
 export function repairFor(
   batches: ReadonlyArray<MergeBatchRecord>,
@@ -411,18 +463,9 @@ export function repairFor(
 ) {
   const waits = ({ sessionId, commit }: MergeBatchRecord["sessions"][number]) =>
     waiting.some((item) => item.sessionId === sessionId && item.commit === commit);
-  const last = batches.find((batch) =>
-    batch.sessions.some((session) => chosen.has(session.sessionId) && waits(session)),
-  );
-  const repair = last?.openRepair;
-  if (!last || last.endedAt === undefined || !repair) return undefined;
-  return {
-    repair,
-    missing: last.sessions.filter(
-      (session) =>
-        repair.sessionIds.includes(session.sessionId) &&
-        !chosen.has(session.sessionId) &&
-        waits(session),
-    ),
-  };
+  const hasChosen = ({ sessions }: MergeBatchRecord) =>
+    sessions.some((session) => chosen.has(session.sessionId) && waits(session));
+  if (batches.find(hasChosen)?.repairMisfit) return undefined;
+  const last = openRepairs(batches, chosen).find(({ batch }) => hasChosen(batch));
+  return last && { repair: last.repair, missing: last.missing.filter(waits) };
 }

@@ -39,7 +39,7 @@ export function createCakeMergeQueueOperations(
         "work: sessions that repair something for the queue, sessions still at work that join it, and work that nobody repairs. batches: the latest ones with each check, its failed tests and its steps, each with logPath, the file with its output. logPath of the check itself: one file for all of its steps. A batch without endedAt runs now. estimate comes from earlier runs and is no promise.",
         "problem says why the queue stopped: detail is the cause as far as Cake knows it and how it happened, fix what has to happen first (needsUser: only the user can), resumes that it then goes on by itself, merged what had merged before, output the end of the raw output. A check's error is the first one that Cake recognizes in its output, and slept how many milliseconds the Mac slept.",
         "problem.checkId is the failed check in batches. commit is the exact commit that a check ran on, and its result counts for no other. retry: only the tests that had just failed ran again. decisions: steps that the batch agent let count without a complete run, from which commit and why. unreliable: what failed and then passed on the same commit.",
-        "activity repairing: the check failed, and the session in agent of the running batch decides how it goes on. earlierAgents: sessions that repaired another failure of the batch before, with their repair. joinedAt of a session in batches: it waited while the batch ran, and joined it after a repair.",
+        "activity repairing: the check failed, and the session in agent of the running batch decides how it goes on. earlierAgents: sessions that repaired another failure of the batch before, with their repair. joinedAt of a session in batches: it waited while the batch ran, and joined it after a repair. openRepair: what was repaired in a batch and has not merged, as git diff <from> <commit>, made with sessionIds. carriedRepairs: what a later batch of that work did with it. applied: it is in what merges. problem: why it is left out.",
       ],
       inputSchema: Schema.Struct({}),
       outputSchema: ManagedMergeQueue,
@@ -162,7 +162,7 @@ export function createCakeMergeQueueOperations(
       summary: "Merge queue: stop the running batch",
       guidance: [
         deciderOnly,
-        "Ends the check, and forgets a batch that was chosen to start next. A merge that is just happening is finished. What had not merged keeps its place and waits for the next batch.",
+        "Ends the check, and forgets a batch that was chosen to start next. A merge that is just happening is finished. What had not merged keeps its place and waits for the next batch. A repair that was handed over comes along with the next batch that has all the work it was made with, except what merged meanwhile. To merge one session now, do not stop the batch: worktrees.mergeNow takes it out.",
         "Refused if the batch also has work of another project on the same repository.",
         `${orBatchAgent} It has to give reason: what you found and what somebody has to do. The queue then shows it as a problem and Project Chat gets it.`,
       ],

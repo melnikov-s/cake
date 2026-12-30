@@ -70,7 +70,7 @@ export interface StopMergeBatchInput extends Schema.Schema.Type<typeof StopMerge
 export const MergeNowInput = Schema.Struct({
   /** The running batch, as it stands. */
   batchId: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))),
-  /** Work that waits. */
+  /** Only this work. It leaves the running batch if it is in it. */
   sessions: Schema.optionalKey(StartMergeBatchInput.fields.sessions),
   /** Sessions that merge although they are on hold. The user has seen the reasons. */
   heldSessionIds: Schema.optionalKey(Schema.Array(SessionId).check(Schema.isMaxLength(100))),

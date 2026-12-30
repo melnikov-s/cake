@@ -14,6 +14,7 @@ import {
   agentsOf,
   groupRuns,
   skippedSteps,
+  type CarriedRepair,
   type MergeBatchRecord,
   checkSteps,
   logPathOf,
@@ -225,6 +226,29 @@ export const moveRepair = (id: string, sessionId: string, repair: EarlierAgent["
     }),
   }));
 
+/** What this batch did with a repair of an earlier one. */
+export const settleCarried = (
+  id: string,
+  from: string,
+  outcome: Pick<CarriedRepair, "applied" | "problem">,
+) =>
+  change(id, (batch) => ({
+    ...batch,
+    carriedRepairs: (batch.carriedRepairs ?? []).map((item) => {
+      if (item.batchId !== from) return item;
+      const { applied: _applied, ...rest } = item;
+      return {
+        ...rest,
+        ...outcome,
+        ...(outcome.problem ? { problem: outcome.problem.slice(0, DETAIL_LIMIT) } : null),
+      };
+    }),
+  }));
+
+/** The user's merge stopped because of a repair, and the next one leaves it out. */
+export const recordMisfit = (id: string) =>
+  change(id, (batch) => ({ ...batch, repairMisfit: true }));
+
 /** Undefined if nothing that was repaired is left to merge. */
 export const recordOpenRepair = (id: string, openRepair: MergeBatchRecord["openRepair"]) =>
   change(id, ({ openRepair: _previous, ...batch }) => ({
@@ -310,15 +334,18 @@ export const join = Effect.fn("MergeBatchHistory.join")(function* (
   }));
 });
 
-/** Says why work left a batch that still runs. */
+/** Says why work left a batch that still runs. Without `batchId`, any batch that has it. */
 export const leave = (
   repository: string,
   sessionId: string,
   outcome: Pick<Session, "outcome" | "reason">,
+  batchId?: string,
 ) =>
   save((batches) =>
     batches.map((batch) =>
-      batch.repository === repository && batch.endedAt === undefined
+      batch.repository === repository &&
+      batch.endedAt === undefined &&
+      (batchId === undefined || batch.id === batchId)
         ? {
             ...batch,
             sessions: batch.sessions.map((session) =>
@@ -375,14 +402,14 @@ export const recordMerged = Effect.fn("MergeBatchHistory.recordMerged")(function
   return recorded;
 });
 
-const batchOf = Effect.fn("MergeBatchHistory.batchOf")(function* (batchId: string) {
+export const recordOf = Effect.fn("MergeBatchHistory.recordOf")(function* (batchId: string) {
   return (yield* SubscriptionRef.get((yield* MergeQueueStorage).state)).batches.find(
     (batch) => batch.id === batchId,
   );
 });
 /** Titles of the sessions that this batch has merged so far. */
 export const mergedIn = (batchId: string) =>
-  batchOf(batchId).pipe(
+  recordOf(batchId).pipe(
     Effect.map((batch) =>
       (batch?.sessions ?? []).flatMap(({ outcome, title }) =>
         outcome === "merged" ? [title] : [],
@@ -391,7 +418,7 @@ export const mergedIn = (batchId: string) =>
   );
 /** What ended because somebody stopped the batch. Several runs if steps ran at the same time. */
 export const stoppedChecksIn = (batchId: string) =>
-  batchOf(batchId).pipe(
+  recordOf(batchId).pipe(
     Effect.map((batch) => {
       const { checks = [] } = batch ?? {};
       return (groupRuns(checks).at(-1) ?? []).filter(({ result }) => result === "stopped");

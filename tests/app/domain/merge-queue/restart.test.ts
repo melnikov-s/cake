@@ -203,7 +203,18 @@ it.each(["works", "has just decided"])(
     await project.start((cake) =>
       Effect.gen(function* () {
         yield* cake.until(() => project.ran("types").length === 2);
-        if (check) expect(project.isRunning(check)).toBe(false);
+        if (check) {
+          expect(project.isRunning(check)).toBe(false);
+          // The repair that was handed over comes along, so no agent has to do it again.
+          project.releaseBuild();
+          yield* cake.until(settled);
+          expect(yield* cake.batches).toMatchObject([
+            { carriedRepairs: [{ reason: "Fix" }], sessions: [{ outcome: "merged" }] },
+            { agent: { sessionId: "agent" }, problem: { summary: "Interrupted" } },
+          ]);
+          yield* cleanedUp(cake, project);
+          return;
+        }
         yield* cake.until((queue) => queue?.stopped !== undefined);
         expect(yield* cake.batches).toMatchObject([
           { problem: { summary: "The agent did not decide" } },
@@ -215,8 +226,10 @@ it.each(["works", "has just decided"])(
         yield* cleanedUp(cake, project);
       }),
     );
-    expect(project.agent.asked).toHaveLength(2);
-    expect(project.subjects()).toEqual(["Base"]);
+    expect(project.agent.asked).toHaveLength(check ? 1 : 2);
+    expect(project.subjects()).toEqual(
+      check ? ["Merge queue repair: Fix", "Work of alpha", "Base"] : ["Base"],
+    );
   },
 );
 

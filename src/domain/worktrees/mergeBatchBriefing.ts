@@ -1,4 +1,8 @@
-import type { FailedTests, MergeBatchRecord } from "../../contracts/worktrees/merge-queue-history";
+import type {
+  CarriedRepair,
+  FailedTests,
+  MergeBatchRecord,
+} from "../../contracts/worktrees/merge-queue-history";
 import type { PromptContext } from "../../services/worktrees/WorktreeLandingAgent";
 import type { CheckedCommit } from "../../services/worktrees/WorktreeLandingCoordinator";
 import { stepsOf, type FailedCheck, type FailedChecks } from "./mergeBatchChecks";
@@ -25,6 +29,8 @@ export interface BriefedBatch {
   readonly earlier: NonNullable<MergeBatchRecord["earlierAgents"]>;
   /** Work that is not in the batch any more. */
   readonly left: ReadonlyArray<Pick<MergeBatchRecord["sessions"][number], "title" | "reason">>;
+  /** What earlier batches repaired for this work. */
+  readonly carried: ReadonlyArray<CarriedRepair>;
 }
 
 const TEST_LIMIT = 50;
@@ -97,6 +103,33 @@ const earlierOf = ({ earlier, left }: BriefedBatch) =>
     .join("\n")
     .slice(0, CHANGES_LIMIT);
 
+const carriedOf = ({ carried }: BriefedBatch) => {
+  const applied = carried.filter(({ problem }) => problem === undefined);
+  const left = carried.filter(({ problem }) => problem !== undefined);
+  return [
+    ...(applied.length
+      ? [
+          "Earlier batches of this work ended before their repairs merged. The combined commit has these, and Cake keeps them under what you decide:",
+          ...applied.map(
+            (item) =>
+              `- ${item.applied?.commit ?? item.commit} of session ${item.sessionId}: ${quoted(item.reason)}`,
+          ),
+        ]
+      : []),
+    ...(left.length
+      ? [
+          "This batch goes on without these repairs of earlier batches. If one solves this failure, take what is still needed of it instead of doing it again. `git diff <from> <commit>` in this repository shows it:",
+          ...left.map(
+            ({ sessionId, reason, problem = "", from, commit }) =>
+              `- git diff ${from} ${commit}, of session ${sessionId}: ${quoted(reason)}\n    Why it is not in the batch: ${quoted(problem)}`,
+          ),
+        ]
+      : []),
+  ]
+    .join("\n")
+    .slice(0, CHANGES_LIMIT);
+};
+
 /** `situation` says why the agent has to decide, `first` whether it hears of the batch only now. */
 export const handoverOf = (situation: string, batch: BriefedBatch, first: boolean) =>
   [
@@ -107,7 +140,8 @@ export const handoverOf = (situation: string, batch: BriefedBatch, first: boolea
       : []),
     situation,
     ...(first && batch.earlier.length ? [earlierOf(batch)] : []),
-    `## The batch\n\nBatch ${batch.batchId}. Target: ${batch.targetBranch} at ${batch.target}.\nCombined commit, ${batch.earlier.length ? `with the repairs of earlier sessions${first ? "" : ", without yours"}` : "without any repair"}: ${batch.combined}. It is in this repository.`,
+    ...(batch.carried.length ? [carriedOf(batch)] : []),
+    `## The batch\n\nBatch ${batch.batchId}. Target: ${batch.targetBranch} at ${batch.target}.\nCombined commit, ${batch.earlier.length || batch.carried.some(({ problem }) => problem === undefined) ? `with the repairs of earlier sessions${first ? "" : ", without yours"}` : "without any repair"}: ${batch.combined}. It is in this repository.`,
     `Sessions in it, in merge order. Each is idle now:\n\n${batch.sessions
       .map(
         ({ sessionId, title, commit, worktreePath, changes, context }) =>

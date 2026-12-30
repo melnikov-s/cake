@@ -19,12 +19,31 @@ export function MergeBatchRepair({
   batch: MergeBatchRecord;
   repairing?: boolean;
 }) {
-  const { earlierAgents = [], repair, unreliable } = batch;
+  const { carriedRepairs = [], earlierAgents = [], repair, unreliable } = batch;
   const agent = repairing ? undefined : batch.agent;
   const tookOver = (failure: string | undefined) =>
     failure ? `Took over: ${failure}` : "Decided how this batch goes on";
   return (
     <>
+      {carriedRepairs.length > 0 && (
+        <ul aria-label="Repairs of earlier batches" className="grid gap-1 text-xs leading-relaxed">
+          {carriedRepairs.map(({ batchId, commit, reason, applied, problem }) => (
+            <li key={batchId} className="wrap-anywhere">
+              {problem === undefined ? (
+                <>
+                  From an earlier batch.{" "}
+                  <Repaired commit={applied?.commit ?? commit} reason={reason} />
+                </>
+              ) : (
+                <>
+                  <span className="font-medium">Repair of an earlier batch left out: </span>
+                  {reason} {problem}
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       {(agent || earlierAgents.length > 0) && (
         <ul aria-label="Agents of this batch">
           {earlierAgents.map(({ sessionId, failure, repair }) => (

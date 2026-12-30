@@ -67,7 +67,7 @@ export const MergeNowDialog = observer(function MergeNowDialog({
             {review.repair && (
               <p className="wrap-anywhere">
                 {review.repair.missing.length
-                  ? `The repair of the last batch is not included, because it was made together with ${review.repair.missing.map(({ title }) => `“${title}”`).join(", ")}. Select that too to include it: `
+                  ? `The repair of the last batch is not included, because it was made together with ${review.repair.missing.map(({ title }) => `“${title}”`).join(", ")}. ${review.leaves ? "It stays with the rest" : "Select that too to include it"}: `
                   : "Includes the repair that was handed over: "}
                 {review.repair.reason}
               </p>
@@ -76,7 +76,11 @@ export const MergeNowDialog = observer(function MergeNowDialog({
               <p>The agent stops. A repair that it has not handed over is not included.</p>
             )}
             {waits && store.queue(projectPath).activity && (
-              <p>The batch that runs now has to check again afterwards.</p>
+              <p>
+                {review.leaves
+                  ? "The batch that runs now goes on with the rest and has to check again afterwards."
+                  : "The batch that runs now has to check again afterwards."}
+              </p>
             )}
             {moved && (
               <Callout variant="warning">

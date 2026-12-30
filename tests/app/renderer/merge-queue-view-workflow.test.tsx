@@ -1326,6 +1326,63 @@ it("says which work joined the batch after a repair, and merges it now with the 
   expect(rows.getByText(label).closest("li")?.textContent).toContain("second");
 });
 
+it("merges only one session of the running batch now, and shows which earlier repairs the batch has", async () => {
+  using fixture = setup();
+  fixture.show({
+    sessions: [
+      { sessionId: "first", inBatch: true },
+      { sessionId: "second", inBatch: true },
+    ],
+    activity: "checking",
+  });
+  const carried = {
+    sessionId: "fixer",
+    from: combined.commit,
+    commit: "f".repeat(40),
+    sessionIds: ["first"],
+  };
+  fixture.showBatches(
+    record({
+      combined,
+      sessions: [member("first"), member("second")],
+      openRepair: {
+        managerSessionId: "fixer",
+        reason: "Count resolved sessions once",
+        commit: carried.commit,
+        from: combined.commit,
+        sessionIds: ["first", "second"],
+      },
+      carriedRepairs: [
+        {
+          ...carried,
+          batchId: "one",
+          reason: "Count resolved sessions once",
+          applied: { onto: combined.commit, commit: "e".repeat(40) },
+        },
+        { ...carried, batchId: "two", reason: "Wait for the clock", problem: "It does not fit." },
+      ],
+    }),
+  );
+  await fixture.open();
+  const current = part("Current batch");
+  await fixture.user.click(current.getByRole("button", { name: "Earlier checks and repairs" }));
+  const repairs = within(current.getByRole("list", { name: "Repairs of earlier batches" }));
+  expect(repairs.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+    "From an earlier batch. Repaired in eeeeeeeee: Count resolved sessions once",
+    "Repair of an earlier batch left out: Wait for the clock It does not fit.",
+  ]);
+
+  await fixture.user.click(current.getByRole("button", { name: "Actions for second" }));
+  await fixture.user.click(screen.getByRole("menuitem", { name: "Merge only this now…" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Merge 1 session now" }));
+  expect(dialog.getByText(/is not included.*“first”.*stays with the rest/)).toBeTruthy();
+  expect(dialog.getByText(/goes on with the rest and has to check again/)).toBeTruthy();
+  await fixture.user.click(dialog.getByRole("button", { name: "Merge now" }));
+  expect(fixture.mergeNow.mock.calls).toEqual([
+    [cake, { sessions: [{ sessionId: "second", commit: commits.second }] }],
+  ]);
+});
+
 it("shows the holds and the repair of a stopped queue before it merges that now", async () => {
   using fixture = setup();
   fixture.show({

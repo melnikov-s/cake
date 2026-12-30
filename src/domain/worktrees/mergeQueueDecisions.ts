@@ -33,7 +33,7 @@ import { projectChatSessionId } from "../cake-chats/cakeChatLocations";
 import { setEnabled, whileSwitchHeld } from "./autoMergeReadiness";
 import { finish, operationIdOf, receiptIn } from "./autoMergeSettlement";
 import * as history from "./mergeBatchHistory";
-import { batchOf, updateBatch } from "./mergeBatchState";
+import { batchOf, updateBatch, withoutMembers } from "./mergeBatchState";
 import { managerProblem } from "./mergeManagerStatus";
 import {
   besideKey,
@@ -185,11 +185,17 @@ const reviewedWork = Effect.fn("MergeQueue.reviewedWork")(function* (
     return { problem: `it is not in the queue${request.message ? `: ${request.message}` : ""}` };
   if (request.commit !== commit)
     return { problem: `it now declares ${request.commit}, not the ${commit} you reviewed` };
-  if (
-    decider.by === "batch-agent" &&
-    !(yield* batchOfAgent(decider))?.agent.requestIds.has(operationIdOf(request))
-  )
-    return { problem: "it is not in the batch that Cake gave you" };
+  if (decider.by === "batch-agent") {
+    const batch = yield* batchOfAgent(decider);
+    const id = operationIdOf(request);
+    if (!batch?.agent.requestIds.has(id))
+      return { problem: "it is not in the batch that Cake gave you" };
+    if (!batch.running.requestIds.has(id))
+      return {
+        problem:
+          "the user took it out of the batch to merge it now. Go on without it. A repair that you built on the combined commit with it still counts",
+      };
+  }
   return { work: { request, record, projectPath: request.projectPath } };
 });
 const reviewedMember = Effect.fn("MergeQueue.reviewedMember")(function* (
@@ -400,7 +406,8 @@ const decide = Effect.fn("MergeQueue.decide")(function* (
     const others: string[] = [];
     for (const request of (yield* (yield* SessionFamilyStorage).state()).autoMergeRequests ?? []) {
       const id = operationIdOf(request);
-      if (!agent.requestIds.has(id) || requestIds.has(id) || !isQueued(request)) continue;
+      if (!agent.requestIds.has(id) || !running.requestIds.has(id)) continue;
+      if (requestIds.has(id) || !isQueued(request)) continue;
       const standing = yield* standingOf(request);
       if (staysInBatch(standing)) others.push(request.sessionId);
     }
@@ -695,73 +702,118 @@ const mergeRunning = Effect.fn("MergeQueue.mergeRunning")(function* (
   );
 });
 
-/** Waiting work, without its place in line. A running batch checks again after it. */
-const mergeWaiting = Effect.fn("MergeQueue.mergeWaiting")(function* (
+/**
+ * Only this work, without its place in line. A running batch checks again after it. If that batch
+ * has some of it, it goes on without that.
+ */
+const mergeChosen = Effect.fn("MergeQueue.mergeChosen")(function* (
   decider: UserRequest,
   sessions: ReadonlyArray<ReviewedSession>,
   target: string | undefined,
   heldSessionIds: ReadonlyArray<string>,
 ) {
-  const members: Array<{ request: AutoMergeRequest; record: WorktreeRecord }> = [];
-  const problems: Array<{ sessionId: string; reason: string }> = [];
-  for (const reviewed of sessions) {
-    const { sessionId } = reviewed;
-    const { work, problem } = yield* reviewedWork(decider, reviewed);
-    const obstacle = work && (yield* obstacleOf(work.request, { heldSessionIds }));
-    if (!work) problems.push({ sessionId, reason: `${problem}.` });
-    else if (obstacle)
-      problems.push({
-        sessionId,
-        reason: obstacle.onPurpose ? notConfirmed(obstacle.reason) : obstacle.reason,
-      });
-    else members.push(work);
-  }
-  yield* refuseObstacles(decider, problems);
-  const [first] = members;
-  if (!first || members.some((item) => item.record.baseBranch !== first.record.baseBranch))
-    return yield* refuse("Nothing was merged. Choose sessions that merge into the same branch.");
-  const agreed = yield* agreedTarget(first.record.worktreePath, target);
-  if (agreed.moved) return agreed.moved;
-  const now: NonNullable<MergeBatchState["now"]> = {
-    by: decider.by,
-    batchId: crypto.randomUUID(),
-    requestIds: new Set(members.map(({ request }) => operationIdOf(request))),
-    mergeNow: { by: decider.by, target: agreed.target, heldSessionIds },
-  };
-  const carried = yield* repairOfWaiting(members.map(({ request }) => request));
   const repository = yield* repositoryOf(decider.projectPath);
-  const blocker = yield* SubscriptionRef.modify(
-    (yield* WorktreeLandingCoordinator).state,
-    (state): readonly [string | undefined, WorktreeLandingCoordinatorState] => {
-      const batch = state.mergeBatches?.get(repository) ?? {};
-      const reason = batch.unfinished
-        ? batch.unfinished.problem.detail
-        : batch.now
-          ? "other work is about to merge. Try again in a moment"
-          : [...now.requestIds].some((id) => batch.running?.requestIds.has(id))
-            ? "some of it is in the running batch. Merge that batch now instead"
-            : undefined;
-      if (reason) return [reason, state];
-      const mergeBatches = new Map(state.mergeBatches).set(repository, { ...batch, now });
-      const beside = mergeBatches.get(besideKey(repository));
-      // How the last attempt ended is over with this one.
-      if (beside && !beside.running) mergeBatches.delete(besideKey(repository));
-      return [undefined, { ...state, mergeBatches }];
-    },
+  const requested = yield* Effect.forEach(sessions, ({ sessionId }) =>
+    requestOf(decider, sessionId),
   );
-  if (blocker) return yield* refuse(`Nothing was merged: ${blocker}.`);
-  return {
-    outcome: "merging",
-    batchId: now.batchId,
-    ...(carried
-      ? {
-          repair: {
-            reason: carried.repair.reason,
-            missingSessionIds: carried.missing.map((session) => session.sessionId),
-          },
-        }
-      : null),
-  } satisfies MergeNowResult;
+  // A merge that is just happening ends first, and then its work is not merged again.
+  return yield* whileSwitchHeld(
+    requested.flatMap((request) => request?.projectPath ?? []),
+    Effect.gen(function* () {
+      const members: Array<{ request: AutoMergeRequest; record: WorktreeRecord }> = [];
+      const problems: Array<{ sessionId: string; reason: string }> = [];
+      const records = yield* (yield* ManagedWorktrees).records();
+      const publishing = new Set(
+        records.flatMap(
+          ({ mergeBatch }) =>
+            mergeBatch?.publishing?.members.map(({ operationId }) => operationId) ?? [],
+        ),
+      );
+      for (const reviewed of sessions) {
+        const { sessionId } = reviewed;
+        const { work, problem } = yield* reviewedWork(decider, reviewed);
+        const obstacle = work && (yield* obstacleOf(work.request, { heldSessionIds }));
+        if (!work) problems.push({ sessionId, reason: `${problem}.` });
+        else if (publishing.has(operationIdOf(work.request)))
+          problems.push({
+            sessionId,
+            reason: "Cake is just finishing its merge. Try again in a moment.",
+          });
+        else if (obstacle)
+          problems.push({
+            sessionId,
+            reason: obstacle.onPurpose ? notConfirmed(obstacle.reason) : obstacle.reason,
+          });
+        else members.push(work);
+      }
+      yield* refuseObstacles(decider, problems);
+      const [first] = members;
+      if (!first || members.some((item) => item.record.baseBranch !== first.record.baseBranch))
+        return yield* refuse(
+          "Nothing was merged. Choose sessions that merge into the same branch.",
+        );
+      const agreed = yield* agreedTarget(first.record.worktreePath, target);
+      if (agreed.moved) return agreed.moved;
+      const now: NonNullable<MergeBatchState["now"]> = {
+        by: decider.by,
+        batchId: crypto.randomUUID(),
+        requestIds: new Set(members.map(({ request }) => operationIdOf(request))),
+        mergeNow: { by: decider.by, target: agreed.target, heldSessionIds },
+      };
+      const carried = yield* repairOfWaiting(members.map(({ request }) => request));
+      const { blocker, left } = yield* SubscriptionRef.modify(
+        (yield* WorktreeLandingCoordinator).state,
+        (
+          state,
+        ): readonly [
+          { readonly blocker?: string; readonly left?: MergeBatchState["running"] },
+          WorktreeLandingCoordinatorState,
+        ] => {
+          const batch = state.mergeBatches?.get(repository) ?? {};
+          const { running } = batch;
+          const inBatch = [...now.requestIds].some((id) => running?.requestIds.has(id));
+          const blocker = batch.unfinished
+            ? batch.unfinished.problem.detail
+            : batch.now
+              ? "other work is about to merge. Try again in a moment"
+              : inBatch && running?.mergeNow
+                ? "the running batch merges now, with some of this work"
+                : undefined;
+          if (blocker) return [{ blocker }, state];
+          const mergeBatches = new Map(state.mergeBatches).set(repository, {
+            ...withoutMembers(batch, now.requestIds),
+            now,
+          });
+          const beside = mergeBatches.get(besideKey(repository));
+          // How the last attempt ended is over with this one.
+          if (beside && !beside.running) mergeBatches.delete(besideKey(repository));
+          return [inBatch && running ? { left: running } : {}, { ...state, mergeBatches }];
+        },
+      );
+      if (blocker) return yield* refuse(`Nothing was merged: ${blocker}.`);
+      if (left)
+        for (const { request } of members)
+          if (left.requestIds.has(operationIdOf(request)))
+            yield* history.leave(
+              repository,
+              request.sessionId,
+              { outcome: "left", reason: "Taken out of the batch to merge now" },
+              left.batchId,
+            );
+      return {
+        outcome: "merging",
+        batchId: now.batchId,
+        ...(carried
+          ? {
+              repair: {
+                reason: carried.repair.reason,
+                missingSessionIds: carried.missing.map((session) => session.sessionId),
+              },
+            }
+          : null),
+      } satisfies MergeNowResult;
+    }),
+  );
 });
 
 /**
@@ -775,7 +827,7 @@ export const mergeNow = Effect.fn("MergeQueue.mergeNow")(function* (
   MergeNowResult,
   WorktreeLandingError,
   Effect.Services<
-    ReturnType<typeof authorize> | ReturnType<typeof mergeRunning> | ReturnType<typeof mergeWaiting>
+    ReturnType<typeof authorize> | ReturnType<typeof mergeRunning> | ReturnType<typeof mergeChosen>
   >
 > {
   if (decider.by !== "user" && decider.by !== "project-chat")
@@ -785,7 +837,7 @@ export const mergeNow = Effect.fn("MergeQueue.mergeNow")(function* (
   yield* authorize(decider);
   const merge =
     sessions && batchId === undefined
-      ? mergeWaiting(decider, sessions, target, heldSessionIds)
+      ? mergeChosen(decider, sessions, target, heldSessionIds)
       : batchId !== undefined && !sessions
         ? mergeRunning(decider, batchId, target, heldSessionIds, joinedSessionIds)
         : refuse("Nothing was merged. Pass either batchId or sessions.");

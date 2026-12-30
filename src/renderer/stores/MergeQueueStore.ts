@@ -63,8 +63,8 @@ export class MergeQueueStore extends Store<{
   /** Of the output before what is loaded. */
   loadingEarlier = false;
   earlierError: string | undefined;
-  /** What the user is about to merge without the complete check: the running batch, or work that
-   * waits. `moved`: the target has other commits than the ones that it was asked for. */
+  /** What the user is about to merge without the complete check: the running batch, or only this
+   * work, which leaves that batch if it is in it. `moved`: the target has other commits than the ones that it was asked for. */
   mergingNow:
     | {
         readonly work: { readonly batchId: string } | { readonly sessionIds: readonly string[] };
@@ -344,9 +344,7 @@ export class MergeQueueStore extends Store<{
     const running = "batchId" in work ? this.runningBatch(projectPath) : undefined;
     if ("batchId" in work && running?.id !== work.batchId) return undefined;
     const members = this.queue(projectPath).sessions.filter((session) =>
-      "batchId" in work
-        ? session.inBatch
-        : !session.inBatch && work.sessionIds.includes(session.sessionId),
+      "batchId" in work ? session.inBatch : work.sessionIds.includes(session.sessionId),
     );
     if (!members.length) return undefined;
     const sessions = members.flatMap(({ sessionId }) => this.reviewed(sessionId));
@@ -354,10 +352,14 @@ export class MergeQueueStore extends Store<{
       held ? [{ sessionId, reason: this.holdReason(projectPath, sessionId) }] : [],
     );
     const batches = this.batches(projectPath);
-    const waiting = this.waiting(projectPath).flatMap(({ sessionId }) => this.reviewed(sessionId));
+    const waiting = this.queue(projectPath).sessions.flatMap(({ sessionId }) =>
+      this.reviewed(sessionId),
+    );
     const chosen = new Set(members.map(({ sessionId }) => sessionId));
     return {
       count: members.length,
+      /** The running batch goes on without them. */
+      leaves: !running && members.some((session) => session.inBatch),
       sessions,
       holds,
       joined: (running?.sessions ?? []).flatMap(({ sessionId, joinedAt }) =>

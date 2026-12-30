@@ -446,6 +446,27 @@ const scenes: Record<string, Scene> = {
               "Rejected: It counts sessions that the sidebar hides. The rule has to be agreed.",
           },
         ],
+        carriedRepairs: [
+          {
+            batchId: "stopped",
+            sessionId: "repair-clock",
+            reason: "Wait for the saved line instead of a fixed time",
+            from: commit(12),
+            commit: commit(13),
+            sessionIds: ["passkey"],
+            applied: { onto: commit(14), commit: commit(15) },
+          },
+          {
+            batchId: "interrupted",
+            sessionId: "repair-export",
+            reason: "Stop exporting two types.",
+            from: commit(16),
+            commit: commit(17),
+            sessionIds: ["usage", "search"],
+            problem:
+              "It was made together with work that is not in this batch: “Search in archived chats”.",
+          },
+        ],
         earlierAgents: [
           {
             sessionId: "repair-lint",
