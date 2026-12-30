@@ -12,6 +12,13 @@ export class ClientConnections extends Context.Service<
     readonly forNative: (nativeId: number) => number | undefined;
     /** The window that this Cake process opened first, while it is open. Undefined without one. */
     readonly startupWindow: () => number | undefined;
+    /** Notes which signed-in browser a network connection belongs to. */
+    readonly signedIn: (connectionId: number, signInId: string) => void;
+    /** The device of an open connection, the same after it reconnects if Cake can know that: this
+     * computer, or a signed-in browser. */
+    readonly device: (connectionId: number) => string | undefined;
+    /** The latest open connection of a device. */
+    readonly onDevice: (device: string) => number | undefined;
     readonly kind: (connectionId: number) => "desktop" | "browser" | undefined;
     /** The window that carries out this one's window commands, such as opening a chat. */
     readonly commandWindow: (connectionId: number) => number;
@@ -30,6 +37,7 @@ export const ClientConnectionsLive = Layer.effect(
         kind: "desktop" | "browser";
         nativeId?: number;
         openedBy?: number;
+        signInId?: string;
         lifetime: AbortController;
       }
     >();
@@ -56,6 +64,12 @@ export const ClientConnectionsLive = Layer.effect(
       );
       return other?.[0] ?? id;
     };
+    const device = (id: number) => {
+      const client = clients.get(id);
+      if (!client) return undefined;
+      if (client.nativeId !== undefined) return "this computer";
+      return client.signInId === undefined ? `connection:${id}` : `sign-in:${client.signInId}`;
+    };
     return ClientConnections.of({
       desktop: (nativeId, openedBy) => {
         const existing = natives.get(nativeId);
@@ -75,6 +89,15 @@ export const ClientConnectionsLive = Layer.effect(
         const client = clients.get(id);
         if (client?.kind === "browser") client.kind = "desktop";
       },
+      signedIn: (id, signInId) => {
+        const client = clients.get(id);
+        if (client) client.signInId = signInId;
+      },
+      device,
+      onDevice: (wanted) =>
+        [...clients].findLast(
+          ([id, client]) => client.openedBy === undefined && device(id) === wanted,
+        )?.[0],
       nativeId: (id) => {
         const client = clients.get(id);
         return client?.kind === "desktop" ? client.nativeId : undefined;

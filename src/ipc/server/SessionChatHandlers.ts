@@ -18,7 +18,7 @@ const deliverFromRenderer = (
 ) =>
   Effect.flatMap(RendererConnection, ({ connectionId }) =>
     messageDelivery.deliverOnce(
-      { operation: delivery, ...input },
+      { operation: delivery, connectionId, ...input },
       deliverError,
       Effect.gen(function* () {
         const received = yield* messageDelivery.receivedTurn(input.sessionId, input.clientId);
@@ -51,7 +51,9 @@ export const sessionChatHandlers = SessionChatRpc.of({
   "sessionChats.clearQueue": sessionChats.clearQueue,
   "sessionChats.cancelSteering": sessionChats.cancelSteering,
   "sessionChats.updateQueuedMessage": ({ partId, text, ...target }) =>
-    sessionChats.updateQueuedMessage(target, partId, text),
+    Effect.flatMap(RendererConnection, ({ connectionId }) =>
+      sessionChats.updateQueuedMessage(target, partId, text, connectionId),
+    ),
   "sessionChats.setQueuePaused": ({ paused, ...target }) =>
     sessionChats.setQueuePaused(target, paused),
   "sessionChats.removeQueuedMessage": ({ partId, ...target }) =>
@@ -72,16 +74,18 @@ export const sessionChatHandlers = SessionChatRpc.of({
   "sessionChats.compact": ({ instructions, ...target }) =>
     sessionChats.compact(target, instructions),
   "sessionChats.editMessage": (input) =>
-    messageDelivery.deliverOnce(
-      { operation: "edit", ...input },
-      deliverError,
-      Effect.gen(function* () {
-        const received = yield* messageDelivery.receivedTurn(input.sessionId, input.clientId);
-        if (received) return received;
-        const admitted = yield* admitTurnAttachments(input).pipe(asDeliverError);
-        yield* messageDelivery.openRecipient(input.sessionId);
-        return yield* sessionChats.editMessage(admitted);
-      }),
+    Effect.flatMap(RendererConnection, ({ connectionId }) =>
+      messageDelivery.deliverOnce(
+        { operation: "edit", connectionId, ...input },
+        deliverError,
+        Effect.gen(function* () {
+          const received = yield* messageDelivery.receivedTurn(input.sessionId, input.clientId);
+          if (received) return received;
+          const admitted = yield* admitTurnAttachments(input).pipe(asDeliverError);
+          yield* messageDelivery.openRecipient(input.sessionId);
+          return yield* sessionChats.editMessage(admitted);
+        }),
+      ),
     ),
   "sessionChats.setUserMessageMarkdown": ({ entryId, renderAsMarkdown, ...target }) =>
     sessionChats.setUserMessageMarkdown(target, entryId, renderAsMarkdown),

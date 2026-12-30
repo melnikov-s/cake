@@ -105,7 +105,7 @@ import { implicitTurnResultFor } from "../../contracts/pi/turn-result-data";
 import { parseCrossSessionMessage } from "../../contracts/conversations/cross-session-message";
 import { makeSubagentControl, makeSubagentParent } from "../subagents/subagentControl";
 import { jsonObjectSchema } from "../../contracts/serialization/json-contract";
-import type { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
+import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import type { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { RendererRequestCoordinator as RendererRequests } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { SessionCatalogChanges } from "../../services/session-catalogs/SessionCatalogChanges";
@@ -379,6 +379,7 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
   const senderSessionId = sideChatSessionId ?? target.sessionId;
   const runtimeHost = yield* ProjectSessionRuntimeHost;
   const catalogs = yield* SessionCatalogChanges;
+  const sessions = yield* CakeSessionRuntimes;
   const rendererRequests = yield* RendererRequests;
   const context = Context.add(
     yield* Effect.context<CakeChatRuntimeServices>(),
@@ -1266,6 +1267,10 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                       target.sessionId,
                       forwarded,
                       signal,
+                      yield* sessions.executingTurnIds({
+                        ...configuration.location,
+                        sessionId: senderSessionId,
+                      }),
                     )));
             }).pipe(Effect.orDie),
             { signal },

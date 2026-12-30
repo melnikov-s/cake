@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { screen, waitFor } from "@testing-library/react";
@@ -174,6 +174,9 @@ export async function startCake(data: CakeData = {}) {
       ? null
       : { ...fixtureDefaultPreset(), modelPresets: [...fixtureDefaultPreset().modelPresets] }),
   };
+  // Browser sharing serves this page. Tests connect to its RPC as a phone does.
+  await mkdir(join(root, "browser", "assets"), { recursive: true });
+  await writeFile(join(root, "browser", "index.html"), "<!doctype html><title>Cake</title>");
   await data.files?.(folders);
   await inStorage((service) => service.save({ ...state, ...data.state?.(state, folders) }));
   localStorage.clear();
@@ -248,6 +251,7 @@ async function openCake(paths: CakePaths, root: string, problems: unknown[]) {
       application: app as unknown as App,
       paths,
       userData: join(root, "user-data"),
+      browserAssetsDirectory: join(root, "browser"),
       homeDirectory: root,
       dictationHelperPath: join(root, "native", "cake-dictation"),
       cakeIconPath: "src/assets/cake.png",

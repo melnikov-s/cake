@@ -142,9 +142,12 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
   newSession,
   preserveResolution = false,
   sideChatSessionId,
+  sideChatDirectory,
   initialConfiguration,
 }: {
   readonly sideChatSessionId?: string;
+  /** Where the side chat's own transcript is, unlike its parent's. */
+  readonly sideChatDirectory?: string;
   readonly preserveResolution?: boolean;
   readonly initialConfiguration?: CakeSessionRuntimeAcquireOptions["runtime"]["initialConfiguration"];
   readonly location: ProjectSessionLocation;
@@ -1048,6 +1051,14 @@ export const acquireOptions = Effect.fn("ProjectSessions.acquireOptions")(functi
               input: Schema.decodeUnknownSync(jsonObjectSchema)(invocation.arguments),
             },
             signal,
+            await run(
+              sessions.executingTurnIds({
+                sessionId: sideChatSessionId ?? sessionId,
+                workingDirectory: location.workingDirectory,
+                sessionDirectory: sideChatDirectory ?? location.sessionDirectory,
+              }),
+              { signal },
+            ),
           );
         },
       },

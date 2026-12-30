@@ -443,8 +443,11 @@ export const settingsElsewhere = [
     "Project settings",
     "project.settings.* (Project Session, own Project), projects.settings.* (global Cake Chat, any Project; Project Chat, own Project)",
   ],
-  ["Appearance (the device showing the chat), hotkeys (this window)", "settings.window.*"],
-  ["Create/import/apply color themes (the device showing the chat)", "themes.list/read/add/apply"],
+  ["Appearance (the device that sent the message), hotkeys (this window)", "settings.window.*"],
+  [
+    "Create/import/apply color themes (the device that sent the message)",
+    "themes.list/read/add/apply",
+  ],
   [
     "Speech, dictation, host, sharing (this desktop)",
     "settings.speech.*, settings.dictation.*, settings.desktop.*",

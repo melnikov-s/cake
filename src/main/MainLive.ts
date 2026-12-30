@@ -44,6 +44,8 @@ export interface MainLiveOptions extends Pick<
   readonly annotationMenuIconPath: string;
   readonly chatMenuIconPath: string;
   readonly homeDirectory?: string;
+  /** The built browser app, if it isn't beside this build. */
+  readonly browserAssetsDirectory?: string;
   /** Set when Cake runs from a source checkout and can restart into a newer build of it. */
   readonly sourceLaunch?: SourceLaunch;
 }
@@ -114,7 +116,7 @@ export const makeMainLive = (options: MainLiveOptions) => {
   // Browsers get the services that sharing is built with.
   const SharingLive = makeDesktopSharingLive(
     { homeDirectory, cakeChat },
-    join(import.meta.dirname, "../browser"),
+    options.browserAssetsDirectory ?? join(import.meta.dirname, "../browser"),
     options.userData,
   ).pipe(Layer.provide(Layer.merge(BackendLive, UpdatesLive)));
   const SettledUpdateLive = Layer.effectDiscard(

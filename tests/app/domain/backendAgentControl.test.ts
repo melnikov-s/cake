@@ -1038,6 +1038,33 @@ it.effect("model switch targets another Project Session and preserves queued inp
   }),
 );
 
+it.effect("does not pass an Appearance request to a session that may answer another device", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture();
+    const before = [...f.gatewayCalls];
+    const appearance = { section: "appearance", changes: { theme: "dark" } };
+    const requests: Array<[string, JsonObject]> = [
+      ["settings.window.update", appearance],
+      ["settings.window.get", { section: "appearance" }],
+      ["themes.create", {}],
+    ];
+    for (const [command, input] of requests) {
+      const another = { sessionId: target, command, input };
+      expect(yield* f.direct("sessions.cake", another)).toMatchObject({
+        ok: false,
+        error: expect.stringContaining("Appearance belongs to the device that asks for it"),
+      });
+      expect((yield* Effect.flip(f.artifact(command, input, target))).message).toContain(
+        "Appearance belongs to the device that asks for it",
+      );
+    }
+    expect(f.gatewayCalls).toEqual(before);
+    // Other window commands still go through the session.
+    yield* f.artifact("settings.open", { page: "general" }, target);
+    expect(f.gatewayCalls).toHaveLength(before.length + 1);
+  }),
+);
+
 it.effect("trusted artifact bridge discovers canonical commands and validates help", () =>
   Effect.gen(function* () {
     const f = yield* fixture();

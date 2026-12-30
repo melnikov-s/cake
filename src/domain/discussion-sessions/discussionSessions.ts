@@ -401,6 +401,8 @@ const sideChatConfiguration = Effect.fn("DiscussionSessions.sideChatConfiguratio
     sessionId: record.parentSessionId,
     newSession: false,
     sideChatSessionId: record.sidecarSessionId,
+    sideChatDirectory: (yield* environment.location(record).pipe(asError("acquire")))
+      .sessionDirectory,
   }).pipe(asError("acquire"));
   return {
     runtime: {

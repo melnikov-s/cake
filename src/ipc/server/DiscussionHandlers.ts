@@ -31,6 +31,7 @@ export const discussionHandlers = DiscussionRpc.of({
       messageDelivery.startSideChatOnce(
         {
           operation: "discussionSessions.start",
+          connectionId,
           sessionId: input.parentSessionId,
           clientId: input.clientId,
           workingDirectory: input.workingDirectory,

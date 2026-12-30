@@ -1,4 +1,5 @@
 import type { AutomationNotes } from "../../services/storage/AutomationNotes";
+import { isAppearanceControl } from "../../contracts/application/cake-settings-schema";
 import { canonicalBrowserFavorites } from "../../contracts/browser/browser-preferences";
 import { compareSessionPurposes } from "../../utils/session-summary-order";
 import { sessionPurpose } from "../../contracts/project-sessions/session-purpose";
@@ -932,6 +933,14 @@ export const invoke: (
           if (!caller) return fail("Scheduled messages require an actual calling Session.");
           return yield* scheduledMessageControl.invoke(invocation, caller);
         default: {
+          // The target session may be answering another device than the one that asks here.
+          if (
+            invocation.name === "sessions.cake" &&
+            isAppearanceControl(invocation.arguments.command, invocation.arguments.input)
+          )
+            return fail(
+              "Appearance belongs to the device that asks for it. Call this command directly instead of through another session.",
+            );
           const sessionId = yield* sessionReferences.resolve(
             invocation.arguments.sessionId,
             caller?.sessionId,

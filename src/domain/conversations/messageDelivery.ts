@@ -9,6 +9,7 @@ import {
   CakeSessionRuntimes,
   type CakeSessionHandle,
 } from "../../services/integrations/CakeSessionRuntimes";
+import { RendererRequestCoordinator } from "../../services/renderer-requests/RendererRequestCoordinator";
 import { ChatMemoryStorage } from "../../services/storage/ChatMemoryStorage";
 import { DeliveredMessages } from "../../services/storage/DeliveredMessages";
 import * as cakeChatTargets from "../cake-chats/cakeChatTargets";
@@ -33,10 +34,29 @@ const deliverError = (cause: { readonly message: string; readonly missing?: true
   });
 
 interface SentMessage {
+  /** The window or browser that sent it. */
+  readonly connectionId: number;
   readonly operation: string;
   readonly sessionId: string;
   readonly clientId?: string | undefined;
 }
+
+/** Notes the sender of a message for its turn, before the agent can act on it. A page that sends
+ * the message again after it reconnected is the same sender on a new connection. */
+const fromSender = Effect.fn("MessageDelivery.fromSender")(function* <A, E, R>(
+  { clientId, connectionId }: SentMessage,
+  turnOf: (accepted: A) => string,
+  deliver: Effect.Effect<A, E, R>,
+) {
+  const { recordSender } = yield* RendererRequestCoordinator;
+  if (clientId !== undefined) yield* recordSender(clientId, connectionId);
+  return yield* deliver.pipe(
+    // Commands and messages without an ID get their turn's ID from the agent.
+    Effect.tap((accepted) =>
+      turnOf(accepted) === clientId ? Effect.void : recordSender(turnOf(accepted), connectionId),
+    ),
+  );
+});
 
 const takenBack = "This message was taken back before it was sent.";
 
@@ -45,12 +65,14 @@ const takenBack = "This message was taken back before it was sent.";
  * outlives the request, so a phone that loses its connection does not cancel it.
  */
 export const deliverOnce = Effect.fn("MessageDelivery.deliverOnce")(function* <E, R>(
-  { operation, sessionId, clientId }: SentMessage,
+  message: SentMessage,
   failure: (message: string) => E,
   deliver: Effect.Effect<TurnId, E, R>,
 ) {
-  if (clientId === undefined) return yield* Effect.scoped(deliver);
-  return yield* (yield* DeliveredMessages).once(
+  const { operation, sessionId, clientId } = message;
+  if (clientId === undefined)
+    return yield* fromSender(message, (turnId) => turnId, Effect.scoped(deliver));
+  const once = (yield* DeliveredMessages).once(
     { id: clientId, operation, sessionId },
     {
       withdrawn: () => failure(takenBack),
@@ -60,6 +82,7 @@ export const deliverOnce = Effect.fn("MessageDelivery.deliverOnce")(function* <E
     // The request's own scope ends when its connection does.
     Effect.scoped(deliver),
   );
+  return yield* fromSender(message, (turnId) => turnId, once);
 });
 
 /** `deliverOnce` for the message that starts a side chat. A repeat finds the side chat again. */
@@ -69,8 +92,9 @@ export const startSideChatOnce = Effect.fn("MessageDelivery.startSideChatOnce")(
   start: Effect.Effect<typeof DiscussionSessionAcceptedTurn.Type, E, R>,
 ) {
   const { operation, sessionId, clientId, workingDirectory } = message;
-  if (clientId === undefined) return yield* Effect.scoped(start);
-  return yield* (yield* DeliveredMessages).once(
+  if (clientId === undefined)
+    return yield* fromSender(message, ({ turnId }) => turnId, Effect.scoped(start));
+  const once = (yield* DeliveredMessages).once(
     { id: clientId, operation, sessionId },
     {
       withdrawn: () => failure(takenBack),
@@ -82,6 +106,7 @@ export const startSideChatOnce = Effect.fn("MessageDelivery.startSideChatOnce")(
     },
     Effect.scoped(start),
   );
+  return yield* fromSender(message, ({ turnId }) => turnId, once);
 });
 
 /**

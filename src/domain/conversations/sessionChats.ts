@@ -744,9 +744,19 @@ export const updateQueuedMessage = Effect.fn("SessionChats.updateQueuedMessage")
   target: SessionChatTarget,
   partId: string,
   text: string,
+  connectionId: number,
 ) {
+  const { recordSender } = yield* RendererRequestCoordinator;
   return yield* useConversation(acquire(target.sessionId), (handle) =>
-    handle.updateQueuedMessage(partId, text),
+    Effect.gen(function* () {
+      const row = (yield* handle.pendingMessages(true)).items.find(
+        (item) => item.partId === partId || item.itemId === partId,
+      );
+      const queued = yield* handle.updateQueuedMessage(partId, text);
+      // Whoever wrote the text last asks for what it says.
+      yield* recordSender(row?.inputId ?? row?.turnId ?? partId, connectionId);
+      return queued;
+    }),
   ).pipe(Effect.map(projectQueuedMessages), asError("updateQueuedMessage"));
 });
 

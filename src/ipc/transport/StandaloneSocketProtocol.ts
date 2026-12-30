@@ -73,7 +73,10 @@ export const StandaloneSocketProtocolLive = Layer.effect(
             Effect.serviceOption(NodeSocketServer.IncomingMessage),
             (upgrade) => {
               const signInId = Option.isSome(upgrade) ? signInOf(upgrade.value.socket) : undefined;
-              if (signInId) headers.push([signInIdHeader, signInId]);
+              if (signInId) {
+                headers.push([signInIdHeader, signInId]);
+                connections.signedIn(connectionId, signInId);
+              }
               return writeRequest(socketId, { ...message, headers });
             },
           );

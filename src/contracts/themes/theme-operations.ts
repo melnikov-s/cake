@@ -51,7 +51,7 @@ export const ThemeApplyInput = Schema.Struct({
 export interface ThemeApplyInput extends Schema.Schema.Type<typeof ThemeApplyInput> {}
 
 const commonGuidance = [
-  "Acts on the device showing the calling chat: the Mac app, or a phone or browser. state.scope says which: cake is Cake's own appearance, which other devices follow; device is only the named one. own lists the settings chosen there, and the others follow Cake. Never edit settings files.",
+  "Acts on the device that the user's message came from: the Mac app, or a phone or browser. Refused when Cake can't tell which one that is. state.scope says which: cake is Cake's own appearance, which other devices follow; device is only the named one. own lists the settings chosen there, and the others follow Cake. Never edit settings files.",
   "Themes saved in the Mac app can be chosen on every device. A theme added on a device is saved only there. settings.window.update with null follows Cake again.",
   "Use exact choice IDs from list/read/add, not display names. Custom names may repeat; add creates a new ID and never overwrites a theme. Only saved themes can be read or applied.",
   "State reports saved Light/Dark slots, fallback appearance (Light/Dark/System), whether Dynamic Theme is on, OS scheme, and the effective live theme. Cake and embedded editors use the existing shared live theme projection; this is not an editor-render acknowledgement.",

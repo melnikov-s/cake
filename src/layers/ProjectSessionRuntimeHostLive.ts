@@ -184,8 +184,10 @@ export const makeProjectSessionRuntimeHostLive = (
           requestUi: (request) => runAdapter(rendererRequests.requestUi(sessionId, request)),
           requestInterview: (record, signal) =>
             runAdapter(rendererRequests.requestInterview(sessionId, record, signal)),
-          requestApplicationControl: (invocation, signal) =>
-            runAdapter(rendererRequests.requestProjectControl(sessionId, invocation, signal)),
+          requestApplicationControl: (invocation, signal, turnIds) =>
+            runAdapter(
+              rendererRequests.requestProjectControl(sessionId, invocation, signal, turnIds),
+            ),
 
           compileWidget: (language, source, capability) =>
             compileInlineWidget(language, source, capability, {

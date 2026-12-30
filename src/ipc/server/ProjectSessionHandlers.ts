@@ -74,7 +74,7 @@ export const projectSessionHandlers = ProjectSessionRpc.of({
   "projectSessions.start": (input) =>
     withConnection((connectionId) =>
       messageDelivery.deliverOnce(
-        { operation: "projectSessions.start", ...input },
+        { operation: "projectSessions.start", connectionId, ...input },
         startError,
         Effect.gen(function* () {
           const received = yield* messageDelivery.receivedTurn(input.sessionId, input.clientId);

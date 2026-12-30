@@ -3,7 +3,18 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "@effect/vitest";
-import { Context, Effect, Exit, Fiber, Layer, Queue, References, Schema, Stream } from "effect";
+import {
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Queue,
+  References,
+  Schema,
+  Stream,
+} from "effect";
 import { describe, expect } from "vitest";
 import * as interviews from "../../../../src/domain/interviews/interviews";
 import { CAKE_CHAT_SESSION_ID } from "../../../../src/contracts/cake-chats/cake-chat-identity";
@@ -27,8 +38,10 @@ import { createCakeSettingsOperations } from "../../../../src/domain/application
 import { BootstrapLive } from "../../../../src/main/BootstrapLive";
 import { CakeOperationRegistry } from "../../../../src/services/agent/runtime/cake-operation-registry";
 import { makeDesktopChatStorageLive } from "../../../../src/services/storage/DesktopChatStorage";
-import type { JsonObject } from "../../../../src/contracts/serialization/json-contract";
+import type { ProjectSessionControlInvocation } from "../../../../src/contracts/project-sessions/project-session-data";
 import { ConnectedClientsLive } from "../../../helpers/connectedClients";
+
+type InvokeAppControl = Extract<ProjectSessionControlInvocation, { _tag: "InvokeAppControl" }>;
 
 const makeFixture = Effect.gen(function* () {
   const events = yield* Queue.unbounded<CakeEvent>();
@@ -597,47 +610,154 @@ describe("RendererRequestCoordinator", () => {
     }),
   );
 
-  it.effect(
-    "lets a chat in a browser change that browser's appearance, and nothing else there",
-    () =>
-      Effect.gen(function* () {
-        const { coordinator, clients, clientEvents } = yield* makeFixture;
-        const browser = clients.socket();
-        const events = yield* Queue.unbounded<CakeEvent>();
-        yield* clientEvents.application(browser).pipe(
-          Stream.runForEach((event: CakeEvent) => Queue.offer(events, event)),
+  describe("appearance, in a chat that several devices use", () => {
+    const appearance = {
+      _tag: "InvokeAppControl",
+      command: "settings.window.update",
+      input: { section: "appearance", changes: { theme: "dark" } },
+    } as const;
+    const chatId = CAKE_CHAT_SESSION_ID;
+
+    /** The Mac's window 11 controls both chats. */
+    const sharedChats = Effect.gen(function* () {
+      const fixture = yield* makeFixture;
+      const { coordinator, clients, clientEvents } = fixture;
+      yield* coordinator.registerProjectSession("project-1", "/projects/cake");
+      yield* coordinator.bind({ _tag: "ProjectSession", sessionId: "project-1" }, 11);
+      yield* coordinator.bind({ _tag: "CakeChatSession", sessionId: chatId }, 11);
+      const received = yield* Queue.unbounded<{ readonly at: number; readonly event: CakeEvent }>();
+      const listen = Effect.fnUntraced(function* (connectionId: number) {
+        const ready = yield* Deferred.make<void>();
+        yield* clientEvents.application(connectionId).pipe(
+          Stream.runForEach((event: CakeEvent) =>
+            event.type === "renderer-events-ready"
+              ? Deferred.succeed(ready, undefined)
+              : Queue.offer(received, { at: connectionId, event }),
+          ),
           Effect.forkScoped,
         );
-        expect((yield* Queue.take(events)).type).toBe("renderer-events-ready");
-        yield* coordinator.registerProjectSession("project-1", "/projects/cake");
-        yield* coordinator.bind({ _tag: "ProjectSession", sessionId: "project-1" }, browser);
-        const request = (command: string, input: JsonObject) =>
-          coordinator.requestProjectControl(
-            "project-1",
-            { _tag: "InvokeAppControl", command, input },
-            new AbortController().signal,
-          );
-        for (const [command, input] of [
-          ["themes.list", {}],
-          ["settings.window.update", { section: "appearance", changes: { theme: null } }],
-        ] as const) {
-          const fiber = yield* request(command, input).pipe(Effect.forkChild);
-          const event = yield* Queue.take(events);
-          assert.equal(event.type, "project-session-control-requested");
-          yield* coordinator.respondProjectControl(browser, "project-1", event.controlRequestId, {
-            ok: true,
-          });
-          expect(yield* Fiber.join(fiber)).toEqual({ ok: true });
-        }
-        for (const [command, input] of [
-          ["settings.window.update", { section: "hotkeys", changes: {} }],
-          ["session.rename", { name: "test" }],
-        ] as const) {
-          const refused = yield* request(command, input).pipe(Effect.flip);
-          expect(refused.message).toContain("requires a desktop renderer");
-        }
+        yield* Deferred.await(ready);
+        return connectionId;
+      });
+      yield* listen(11);
+      const phone = (signInId?: string) => {
+        const connectionId = clients.socket();
+        if (signInId) clients.signedIn(connectionId, signInId);
+        return listen(connectionId);
+      };
+      const ask = (turnIds: readonly string[], invocation: InvokeAppControl = appearance) =>
+        coordinator.requestProjectControl(
+          "project-1",
+          invocation,
+          new AbortController().signal,
+          turnIds,
+        );
+      /** The connection that is asked to carry out the request. */
+      const askedAt = Effect.fnUntraced(function* (
+        turnIds: readonly string[],
+        invocation?: InvokeAppControl,
+      ) {
+        const request = yield* ask(turnIds, invocation).pipe(Effect.forkChild);
+        const { at, event } = yield* Queue.take(received);
+        assert.equal(event.type, "project-session-control-requested");
+        yield* coordinator.respondProjectControl(at, "project-1", event.controlRequestId, {
+          ok: true,
+        });
+        expect(yield* Fiber.join(request)).toEqual({ ok: true });
+        return at;
+      });
+      const refusal = (turnIds: readonly string[]) =>
+        ask(turnIds).pipe(
+          Effect.flip,
+          Effect.map(({ message }) => message),
+          Effect.tap(Effect.sync(() => expect(Queue.sizeUnsafe(received)).toBe(0))),
+        );
+      const disconnect = (connectionId: number) =>
+        Effect.sync(() => clients.release(connectionId)).pipe(
+          Effect.andThen(coordinator.releaseConnection(connectionId)),
+        );
+      return { ...fixture, phone, askedAt, refusal, disconnect };
+    });
+
+    it.effect("goes to the device that sent the message, and other controls to the Mac", () =>
+      Effect.gen(function* () {
+        const { coordinator, phone, askedAt } = yield* sharedChats;
+        const iPhone = yield* phone("iphone");
+        yield* coordinator.recordSender("from-phone", iPhone);
+        yield* coordinator.recordSender("from-mac", 11);
+        expect(yield* askedAt(["from-phone"])).toBe(iPhone);
+        expect(
+          yield* askedAt(["from-phone"], { ...appearance, command: "themes.list", input: {} }),
+        ).toBe(iPhone);
+        expect(yield* askedAt(["from-mac"])).toBe(11);
+        const others: InvokeAppControl[] = [
+          { ...appearance, input: { section: "hotkeys", changes: {} } },
+          { ...appearance, command: "session.rename", input: { name: "test" } },
+        ];
+        for (const other of others) expect(yield* askedAt(["from-phone"], other)).toBe(11);
       }),
-  );
+    );
+
+    it.effect("does so in Cake Chat too", () =>
+      Effect.gen(function* () {
+        const { coordinator, phone } = yield* sharedChats;
+        const iPhone = yield* phone("iphone");
+        yield* coordinator.recordSender("from-phone", iPhone);
+        const request = yield* coordinator
+          .requestCakeChatControl(
+            chatId,
+            { name: appearance.command, arguments: appearance.input },
+            new AbortController().signal,
+            ["from-phone"],
+          )
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const shown = (connectionId: number) =>
+          coordinator.cakeChatControlSnapshots(connectionId).pipe(
+            Stream.runHead,
+            Effect.map((head) => (head._tag === "Some" ? head.value : [])),
+          );
+        expect(yield* shown(11)).toEqual([]);
+        const [pending] = yield* shown(iPhone);
+        yield* coordinator.respondCakeChatControl(iPhone, pending!.controlRequestId, { ok: true });
+        expect(yield* Fiber.join(request)).toEqual({ ok: true });
+      }),
+    );
+
+    it.effect("refuses when the device is unknown, or messages of several are answered", () =>
+      Effect.gen(function* () {
+        const { coordinator, phone, askedAt, refusal } = yield* sharedChats;
+        const iPhone = yield* phone("iphone");
+        yield* coordinator.recordSender("from-phone", iPhone);
+        yield* coordinator.recordSender("from-mac", 11);
+        yield* coordinator.recordSender("from-other-window", 22);
+        for (const turnIds of [[], ["from-an-agent"], ["from-mac", "from-an-agent"]])
+          expect(yield* refusal(turnIds)).toMatch(
+            /can't tell which device.*Nothing was read or changed.*Settings > Appearance/,
+          );
+        expect(yield* refusal(["from-mac", "from-phone"])).toContain("more than one device");
+        // Two windows of the Mac show the same appearance.
+        expect(yield* askedAt(["from-other-window", "from-mac"])).toBe(11);
+      }),
+    );
+
+    it.effect("finds the device again after it reconnected, and no other one", () =>
+      Effect.gen(function* () {
+        const { coordinator, phone, askedAt, refusal, disconnect } = yield* sharedChats;
+        const first = yield* phone("iphone");
+        const anonymous = yield* phone();
+        yield* coordinator.recordSender("from-phone", first);
+        yield* coordinator.recordSender("from-anonymous", anonymous);
+        yield* phone("ipad");
+        yield* phone();
+        yield* disconnect(first);
+        yield* disconnect(anonymous);
+        expect(yield* refusal(["from-phone"])).toContain("no longer connected");
+        expect(yield* refusal(["from-anonymous"])).toContain("no longer connected");
+        const again = yield* phone("iphone");
+        expect(yield* askedAt(["from-phone"])).toBe(again);
+      }),
+    );
+  });
 
   it.effect("projects pending Cake Chat controls current-first across reconnect and removal", () =>
     Effect.gen(function* () {
@@ -942,6 +1062,7 @@ describe("RendererRequestCoordinator", () => {
               "project-1",
               createSession,
               new AbortController().signal,
+              [],
               "discussion-session",
             )
             .pipe(Effect.forkChild);
@@ -963,6 +1084,7 @@ describe("RendererRequestCoordinator", () => {
             "project-1",
             createSession,
             controller.signal,
+            [],
             "discussion-session",
           )
           .pipe(Effect.forkChild);
@@ -979,6 +1101,7 @@ describe("RendererRequestCoordinator", () => {
             "project-1",
             createSession,
             new AbortController().signal,
+            [],
             "discussion-session",
           )
           .pipe(Effect.forkChild);

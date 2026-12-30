@@ -34,6 +34,7 @@ export type ProjectSessionRuntimeIntegrations = Pick<
     readonly requestApplicationControl: (
       invocation: ProjectSessionControlInvocation,
       signal: AbortSignal,
+      turnIds?: readonly string[],
     ) => Promise<JsonValue>;
   };
 

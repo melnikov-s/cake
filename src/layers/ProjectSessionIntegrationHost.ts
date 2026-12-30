@@ -148,6 +148,7 @@ export interface ProjectSessionIntegrationHostOptions {
   readonly requestApplicationControl: (
     invocation: ProjectSessionControlInvocation,
     signal: AbortSignal,
+    turnIds?: readonly string[],
   ) => Promise<JsonValue>;
   readonly runWidgetGeneration?: typeof runInlineWidgetGeneration;
   readonly runWidgetRepair?: typeof runInlineWidgetRepair;
@@ -336,8 +337,8 @@ export class ProjectSessionIntegrationHost {
     const reviewContextPath = this.reviewRepository.reviewContextPath;
     return {
       requestUi: (request) => this.requestUiFromRenderer(request),
-      requestApplicationControl: (invocation, signal) =>
-        this.requestApplicationControlFromRenderer(invocation, signal),
+      requestApplicationControl: (invocation, signal, turnIds) =>
+        this.requestApplicationControlFromRenderer(invocation, signal, turnIds),
       emitExtensionUiIntent: (intent) =>
         this.emit({ type: "extension-ui-intent", sessionId, intent }),
       persistArtifact: (artifact, stagedState) =>

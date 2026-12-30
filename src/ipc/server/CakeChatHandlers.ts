@@ -56,7 +56,7 @@ export const makeCakeChatHandlers = (configuration: CakeChatRuntimeConfiguration
     "cakeChats.start": (input) =>
       withConnection((connectionId) =>
         messageDelivery.deliverOnce(
-          { operation: "cakeChats.start", ...input },
+          { operation: "cakeChats.start", connectionId, ...input },
           startError,
           Effect.gen(function* () {
             const received = yield* messageDelivery.receivedTurn(input.sessionId, input.clientId);
@@ -89,6 +89,7 @@ export const makeCakeChatHandlers = (configuration: CakeChatRuntimeConfiguration
             messageDelivery.startSideChatOnce(
               {
                 operation: "cakeChats.startSideChat",
+                connectionId,
                 sessionId: input.parentSessionId ?? CAKE_CHAT_SESSION_ID,
                 clientId: input.clientId,
                 workingDirectory: location.workingDirectory,

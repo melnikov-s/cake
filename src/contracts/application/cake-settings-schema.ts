@@ -55,16 +55,16 @@ export const CakeSettingsUpdateInput = Schema.Union([
 export const windowSettingsGetHelp = {
   topic: "settings",
   summary:
-    "Read appearance or hotkeys in the Cake window, phone or browser showing the calling chat.",
+    "Read the appearance of the device that sent the request, or the hotkeys of the Cake window.",
 };
 
 export const windowSettingsUpdateHelp = {
   topic: "settings",
   summary:
-    "Change appearance or hotkeys in the Cake window, phone or browser showing the calling chat and return the committed settings.",
+    "Change the appearance of the device that sent the request, or the hotkeys of the Cake window, and return the committed settings.",
   guidance: [
     "Call settings.window.get before updating a section. Unspecified fields remain unchanged.",
-    "Appearance belongs to the device showing the chat. The result's scope says what changed: cake is Cake's own appearance, set in the Mac app and followed by other devices. device is only the named phone, browser or remote desktop; own lists the settings chosen there, and the others follow Cake. On a device, null follows Cake again. A device never changes Cake's value: say so if the user wanted it everywhere.",
+    "Appearance belongs to the device that the user's message came from, also in a chat that the Mac app controls. Cake refuses when it can't tell the device, such as in a turn that another session or a schedule started, or one with messages from several devices: tell the user what the error says to do. The result's scope says what changed: cake is Cake's own appearance, set in the Mac app and followed by other devices. device is only the named phone, browser or remote desktop; own lists the settings chosen there, and the others follow Cake. On a device, null follows Cake again. A device never changes Cake's value: say so if the user wanted it everywhere.",
     "Appearance: Dynamic Theme overrides the fallback theme while enabled. darkStart and darkEnd are local HH:mm (24-hour); equal times mean always light. These three follow or differ together. Blinders only shade chat images in effective dark mode.",
     "workLogViewMode and workLogsExpansion set how every chat shows its work logs. Settings calls expanded Compact and fully-expanded Full.",
     "todoListLayout is flat or project, for Cake Chat's To-dos.",
@@ -75,7 +75,7 @@ export const windowSettingsUpdateHelp = {
   examples: [
     {
       input: { section: "appearance", changes: { theme: "dark" } },
-      description: "Use dark mode on the device showing the chat.",
+      description: "Use dark mode on the device that sent the request.",
     },
   ],
 };

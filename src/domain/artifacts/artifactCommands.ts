@@ -1,3 +1,4 @@
+import { isAppearanceControl } from "../../contracts/application/cake-settings-schema";
 import { Effect, FileSystem, Path, Result, Schema, type Scope } from "effect";
 import { Base64 } from "effect/encoding";
 import { HttpClient, HttpClientRequest } from "effect/http";
@@ -280,6 +281,13 @@ export const invoke: (
         message: `No backend Cake command named ${command}, and no actual calling session is available for its native/window or session gateway. Discover backend commands with commands.list. No creator or coordinator is inferred.`,
       });
     const arguments_ = yield* Schema.decodeUnknownEffect(jsonObjectSchema)(input);
+    // The session may be answering another device than the one that shows the artifact.
+    if (isAppearanceControl(command, arguments_))
+      return yield* new ArtifactCommandError({
+        command,
+        message:
+          "Appearance belongs to the device that asks for it, and Cake can't tell which one that is here. Use Settings > Appearance on that device.",
+      });
     if (isCakeChatSessionId(context.callingSessionId)) {
       const handle = yield* chatTargets.acquireAvailable(context.callingSessionId);
       // The full-control registry uses this real chat as its context; it is not a background identity.

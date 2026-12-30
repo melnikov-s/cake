@@ -112,6 +112,8 @@ export interface RendererRequestCoordinatorService {
     target: SessionTarget,
     connectionId: number,
   ) => Effect.Effect<void, RendererRequestCoordinatorError>;
+  /** Remembers which connection a person's message came from, by the ID of its turn. */
+  readonly recordSender: (turnId: string, connectionId: number) => Effect.Effect<void>;
   readonly requestUi: (
     sessionId: string,
     request: RendererUiRequest,
@@ -134,12 +136,15 @@ export interface RendererRequestCoordinatorService {
     sessionId: string,
     invocation: ProjectSessionControlInvocation,
     signal: AbortSignal,
+    /** What the calling session is answering. Appearance goes to the device that sent it. */
+    turnIds?: readonly string[],
     origin?: "project-session" | "discussion-session",
   ) => Effect.Effect<JsonValue, RendererRequestCoordinatorError>;
   readonly requestCakeChatControl: (
     sessionId: string,
     invocation: { readonly name: string; readonly arguments: JsonValue },
     signal: AbortSignal,
+    turnIds?: readonly string[],
   ) => Effect.Effect<JsonValue, RendererRequestCoordinatorError>;
   readonly requireDesktopRecipient: (
     sessionId: string,
@@ -246,6 +251,7 @@ export class RendererRequestCoordinator extends Context.Service<
 
 /** Enough for every chat that can still have an unfinished turn; older ones only add up. */
 const MAX_DESKTOP_CHATS = 200;
+const MAX_SENDERS = 2_000;
 
 const targetKey = (target: SessionTarget) => `${target._tag}:${target.sessionId}`;
 /** Permanent chats have their own binding; every other session has a Project Session's. */
@@ -345,6 +351,43 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
           "request",
           "This operation requires a desktop renderer; it is unavailable in basic browser chat.",
         );
+      return connectionId;
+    };
+
+    const senders = new Map<string, { readonly connectionId: number; readonly device: string }>();
+    const recordSender = (turnId: string, connectionId: number) =>
+      Effect.sync(() => {
+        const device = connections.device(connectionId);
+        // The sender's connection can end while its message is delivered.
+        if (device === undefined) return;
+        senders.delete(turnId);
+        senders.set(turnId, { connectionId, device });
+        for (const oldest of senders.keys()) {
+          if (senders.size <= MAX_SENDERS) break;
+          senders.delete(oldest);
+        }
+      });
+
+    /** Appearance belongs to a device, so it never goes to the chat's window as other controls do:
+     * the message can come from another device. */
+    const requireSender = (turnIds: readonly string[]) => {
+      const refuse = (reason: string) =>
+        coordinatorError(
+          "request",
+          `Appearance belongs to the device that asks for it, and ${reason}. Nothing was read or changed. Ask the user to send the request again in this chat from the device it is for, or to use Settings > Appearance there.`,
+        );
+      const known = turnIds.map((turnId) => senders.get(turnId));
+      const sender = known[0];
+      if (!sender || known.includes(undefined))
+        throw refuse("Cake can't tell which device this request came from");
+      if (known.some((other) => other?.device !== sender.device))
+        throw refuse("this turn answers messages from more than one device");
+      const latest = known.findLast(
+        (item) => item && connections.kind(item.connectionId) !== undefined,
+      );
+      const connectionId = latest?.connectionId ?? connections.onDevice(sender.device);
+      if (connectionId === undefined)
+        throw refuse("the device that sent this request is no longer connected");
       return connectionId;
     };
 
@@ -815,16 +858,16 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
         sessionId: string,
         invocation: ProjectSessionControlInvocation,
         signal: AbortSignal,
+        turnIds: readonly string[] = [],
         origin: "project-session" | "discussion-session" = "project-session",
       ) {
         if (signal.aborted) return { ok: false, error: "The request was cancelled." };
         const connectionId = yield* Effect.try({
           try: () =>
-            requireBinding(
-              { _tag: "ProjectSession", sessionId },
-              invocation._tag !== "InvokeAppControl" ||
-                !isAppearanceControl(invocation.command, invocation.input),
-            ),
+            invocation._tag === "InvokeAppControl" &&
+            isAppearanceControl(invocation.command, invocation.input)
+              ? requireSender(turnIds)
+              : requireBinding({ _tag: "ProjectSession", sessionId }, true),
           catch: (cause) =>
             cause instanceof RendererRequestCoordinatorError
               ? cause
@@ -863,7 +906,9 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
         sessionId: string,
         invocation: { readonly name: string; readonly arguments: JsonValue },
         signal: AbortSignal,
+        turnIds: readonly string[] = [],
       ) {
+        const appearance = isAppearanceControl(invocation.name, invocation.arguments);
         if (signal.aborted)
           return {
             ok: false,
@@ -872,10 +917,9 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
           };
         const connectionId = yield* Effect.try({
           try: () =>
-            requireBinding(
-              { _tag: "CakeChatSession", sessionId },
-              !isAppearanceControl(invocation.name, invocation.arguments),
-            ),
+            appearance
+              ? requireSender(turnIds)
+              : requireBinding({ _tag: "CakeChatSession", sessionId }, true),
           catch: (cause) =>
             cause instanceof RendererRequestCoordinatorError
               ? cause
@@ -896,7 +940,10 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
             const registered = yield* runTransition(
               Effect.gen(function* () {
                 if (
-                  bindings.get(targetKey({ _tag: "CakeChatSession", sessionId })) !== connectionId
+                  appearance
+                    ? connections.kind(connectionId) === undefined
+                    : bindings.get(targetKey({ _tag: "CakeChatSession", sessionId })) !==
+                      connectionId
                 )
                   return false;
                 yield* requests.registerCakeChatControl(controlRequestId, entry);
@@ -1197,6 +1244,7 @@ export const RendererRequestCoordinatorLive: Layer.Layer<
       respondWindowControl,
       requestSettingsHelperCall,
       respondSettingsHelperCall,
+      recordSender,
       requestProjectControl,
       requestCakeChatControl,
       requestWidgetCapture,
