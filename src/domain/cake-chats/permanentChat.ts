@@ -633,10 +633,18 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     }
     return present(current ? yield* current.handle.snapshot() : undefined);
   });
-  const publish = snapshot().pipe(
-    Effect.map((value) => emit({ type: "snapshot", snapshot: value })),
-    Effect.catch((cause) => Effect.logError("Could not show a permanent chat", cause)),
-  );
+  /** Counts the rows that the current session reported. */
+  let reportedRows = 0;
+  const publish = Effect.gen(function* () {
+    // A row reported during the read can be missing in the snapshot, which would hide it again.
+    // The limit keeps a reply that never pauses from holding up the turn that publishes.
+    for (let reads = 1; ; reads++) {
+      const before = reportedRows;
+      const value = yield* snapshot();
+      if (reportedRows === before || reads === 5)
+        return emit({ type: "snapshot", snapshot: value });
+    }
+  }).pipe(Effect.catch((cause) => Effect.logError("Could not show a permanent chat", cause)));
 
   /** A row of the running reply, which the session reports by itself. */
   const labelled = (part: UiPart): readonly UiPart[] => {
@@ -751,6 +759,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         if (event.streaming || running.size === 0) emit(event);
         return;
       case "part-updated": {
+        reportedRows++;
         noteSkill(owner, event.part);
         if (event.part.kind === "text" && event.part.queuedInput) return;
         if (repeatsRequest(owner, event.part)) return;
