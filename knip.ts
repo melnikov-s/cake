@@ -31,6 +31,7 @@ export default {
     "tests/integration/fixtures/claude-backend.ts",
     "tests/integration/fixtures/claude-background-backend.ts",
     "tests/integration/fixtures/permanent-chat-backend.ts",
+    "tests/integration/fixtures/merge-check-starter.ts",
     "tests/integration/fixtures/merge-wait-backend.ts",
     "tests/integration/fixtures/image-generation-backend.ts",
     "tests/integration/fixtures/source-update-build.ts",
