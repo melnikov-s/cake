@@ -22,7 +22,7 @@ import {
 /**
  * What the merge queue leaves in a real Git repository, also after a crash in the middle of a merge.
  * What it decides is in `tests/app/domain/merge-queue`, on a repository of plain data.
- * `tests/full-app/merge-batches.test.ts` covers the queue in the whole app.
+ * `tests/full-app/merge-*.test.ts` covers the queue in the whole app.
  */
 
 vi.setConfig({ testTimeout: 120_000 });

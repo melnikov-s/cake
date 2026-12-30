@@ -1,7 +1,6 @@
 import { homedir, release } from "node:os";
 import { dirname, join } from "node:path";
 import { makeLocalSpeechLive } from "../services/speech/LocalSpeechLive";
-import { supportedLocalSpeech } from "../services/speech/local-speech-model";
 import { makeSpeechVoicesLive } from "../services/speech/SpeechVoicesLive";
 import { IntegrationRegistry } from "../services/integrations/IntegrationRegistry";
 import { safeStorage, type App } from "electron";
@@ -9,6 +8,7 @@ import { voiceProfileEncryption } from "./voice-profile-encryption";
 import { BootstrapLive } from "./BootstrapLive";
 import { Effect, Layer, Option } from "effect";
 import type { CakePaths } from "../config/CakePaths";
+import type { LocalSpeechEngine } from "../contracts/speech/local-speech-data";
 import * as keepAwake from "../domain/desktop/keepAwake";
 import * as cakeChatLocations from "../domain/cake-chats/cakeChatLocations";
 import { makeCakeRpcServerLive } from "../ipc/server/CakeRpcServer";
@@ -40,6 +40,8 @@ export interface MainLiveOptions extends Pick<
   readonly paths: CakePaths;
   readonly userData: string;
   readonly dictationHelperPath: string;
+  /** What this computer speaks with. Undefined where local speech is unsupported. */
+  readonly speechEngine: LocalSpeechEngine | undefined;
   readonly cakeIconPath: string;
   readonly annotationMenuIconPath: string;
   readonly chatMenuIconPath: string;
@@ -88,7 +90,7 @@ export const makeMainLive = (options: MainLiveOptions) => {
       DictationLive,
       makeLocalSpeechLive(
         join(options.userData, "speech-output"),
-        supportedLocalSpeech(process.platform, process.arch, release()),
+        options.speechEngine,
         join(dirname(options.dictationHelperPath), "cake-speech"),
       ),
       makeWindowStateStorageLive(options.userData, previousBuildMayReturn).pipe(

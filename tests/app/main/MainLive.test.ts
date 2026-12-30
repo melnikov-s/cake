@@ -70,6 +70,7 @@ it("gives the backend and window endpoints the same Cake Chat working directory"
     paths,
     userData: "/isolated/user-data",
     dictationHelperPath: "/isolated/native/cake-dictation",
+    speechEngine: undefined,
     cakeIconPath: "",
     annotationMenuIconPath: "",
     chatMenuIconPath: "",

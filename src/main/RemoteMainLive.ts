@@ -5,7 +5,6 @@ import { SpeechOutputRpc } from "../ipc/protocol/SpeechOutputRpc";
 import { speechOutputHandlers } from "../ipc/server/SpeechOutputHandlers";
 import { dirname, join } from "node:path";
 import { makeLocalSpeechLive } from "../services/speech/LocalSpeechLive";
-import { supportedLocalSpeech } from "../services/speech/local-speech-model";
 import { makeSpeechVoicesLive } from "../services/speech/SpeechVoicesLive";
 import { DictationRpc } from "../ipc/protocol/DictationRpc";
 import { dictationHandlers } from "../ipc/server/DictationHandlers";
@@ -78,7 +77,7 @@ export const makeRemoteMainLive = (
     Native,
     makeLocalSpeechLive(
       join(options.userData, "speech-output"),
-      supportedLocalSpeech(process.platform, process.arch, release()),
+      options.speechEngine,
       join(dirname(options.dictationHelperPath), "cake-speech"),
     ),
     // Integrations run on the remote host, and speech on this desktop.

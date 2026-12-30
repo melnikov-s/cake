@@ -260,6 +260,8 @@ async function openCake(paths: CakePaths, root: string, problems: unknown[]) {
       browserAssetsDirectory: join(root, "browser"),
       homeDirectory: root,
       dictationHelperPath: join(root, "native", "cake-dictation"),
+      // As on a Mac with macOS 15, so that the speech settings are the same on every computer.
+      speechEngine: "phonon",
       cakeIconPath: "src/assets/cake.png",
       annotationMenuIconPath: "src/assets/menu-annotation.png",
       chatMenuIconPath: "src/assets/menu-chat.png",

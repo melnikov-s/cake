@@ -1,6 +1,8 @@
+import { release } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadDesktopHost, installDesktopSocketOrigin } from "../services/electron/DesktopHostLive";
+import { supportedLocalSpeech } from "../services/speech/local-speech-model";
 import { makeRemoteMainLive } from "./RemoteMainLive";
 import { Cause, Context, Effect, Exit, Layer, ManagedRuntime, Option, Schema } from "effect";
 import { app, type Event } from "electron";
@@ -101,6 +103,7 @@ function startMain() {
       process.env.CAKE_ELECTRON_SMOKE === "1" && process.env.CAKE_SMOKE_DICTATION_HELPER
         ? process.env.CAKE_SMOKE_DICTATION_HELPER
         : join(import.meta.dirname, "native", "cake-dictation"),
+    speechEngine: supportedLocalSpeech(process.platform, process.arch, release()),
     cakeIconPath,
     annotationMenuIconPath,
     chatMenuIconPath,
