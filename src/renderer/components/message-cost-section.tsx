@@ -51,21 +51,33 @@ export function MessageCostSection({
         help="A message is everything from one prompt until the next, also when another agent sent it. A step is one response of the model."
         className="@container/costs"
       >
-        <Lead
-          value={known(total, ({ typicalUsd }) => formatCost(typicalUsd))}
-          label="typical message"
-          none={
-            (costs.first ?? costs.expiredCache)
+        {total || pending ? (
+          <dl className="mt-2 flex flex-wrap gap-x-8 gap-y-2 tabular-nums">
+            {[
+              { label: "Median", value: total?.typicalUsd },
+              { label: "Average", value: total?.averageUsd },
+            ].map(({ label, value }) => (
+              <div key={label}>
+                <dt className="text-xs text-muted-foreground">{label}</dt>
+                <dd className="min-w-[2.7em] text-3xl font-semibold tracking-tight">
+                  <PendingValue className="w-[2.6em]">{known(value, formatCost)}</PendingValue>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <p className="mt-2 text-xs text-muted-foreground">
+            {costs.first || costs.expiredCache
               ? "Every message is counted apart."
-              : "No message has a known cost."
-          }
-        />
+              : "No message has a known cost."}
+          </p>
+        )}
         <table className="mt-3 w-full flex-1 text-xs tabular-nums">
           <thead className="text-muted-foreground">
             <tr>
               <HeaderCell className="text-left">Context</HeaderCell>
               <th className="hidden w-full @xl/costs:table-cell" />
-              <HeaderCell>Typical</HeaderCell>
+              <HeaderCell>Median</HeaderCell>
               <HeaderCell>Average</HeaderCell>
               <HeaderCell>1 in 10 costs over</HeaderCell>
               <HeaderCell className={wideOnly}>Steps</HeaderCell>
@@ -126,12 +138,7 @@ export function MessageCostSection({
           </p>
         )}
       </UsageSection>
-      <UsageSection title="What a message pays for">
-        <Lead
-          value={known(total, ({ averageUsd }) => formatCost(averageUsd))}
-          label="average message"
-          none={undefined}
-        />
+      <UsageSection title="What the average message pays for">
         <div
           aria-hidden="true"
           className="mt-4 mb-2 flex h-3 gap-0.5 overflow-hidden rounded-full bg-foreground/10"
@@ -170,8 +177,8 @@ export function MessageCostSection({
             </li>
           ))}
         </ul>
-        <h4 className="mt-5 pb-1 text-xs text-muted-foreground">Typical cost, counted apart</h4>
-        <ul aria-label="Typical cost, counted apart" className="text-xs">
+        <h4 className="mt-5 pb-1 text-xs text-muted-foreground">Median cost, counted apart</h4>
+        <ul aria-label="Median cost, counted apart" className="text-xs">
           {(
             [
               ["First message of a session", undefined, costs.first],
@@ -203,29 +210,6 @@ export function MessageCostSection({
         </ul>
       </UsageSection>
     </div>
-  );
-}
-
-function Lead({
-  value,
-  label,
-  none,
-}: {
-  value: ReactNode;
-  label: string;
-  none: string | undefined;
-}) {
-  return (
-    <p className="mt-1 flex min-h-9 items-baseline gap-2 text-3xl font-semibold tracking-tight tabular-nums">
-      {value !== null && (
-        <span className="min-w-[2.7em]">
-          <PendingValue className="w-[2.6em]">{value}</PendingValue>
-        </span>
-      )}
-      <span className="text-xs font-normal tracking-normal text-muted-foreground">
-        {value === null ? none : label}
-      </span>
-    </p>
   );
 }
 

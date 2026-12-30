@@ -330,10 +330,13 @@ it("draws the token page before its numbers, without a number that could be real
     "By day",
     "By time of day",
     "Cost per message",
-    "What a message pays for",
-    "Typical cost, counted apart",
+    "What the average message pays for",
+    "Median cost, counted apart",
     "Cost by project",
   ]);
+  const costs = within(page.getByRole("region", { name: "Cost per message" }));
+  expect(costs.getAllByRole("term").map((term) => term.textContent)).toEqual(["Median", "Average"]);
+  expect(costs.getAllByRole("definition").map((value) => value.textContent)).toEqual(["", ""]);
   const day = page.getByRole("region", { name: "By day" });
   const labels = within(day).getAllByText(/^[A-Z][a-z]{2} \d+$/).length;
   const bars = () => Array.from(day.querySelectorAll<HTMLElement>("[data-slot=chart-bar]"));
@@ -366,6 +369,8 @@ it("draws the token page before its numbers, without a number that could be real
   });
   expect(await page.findByText("$4.00", { selector: "dd" })).toBeTruthy();
   expect(headings()).toEqual(drawn);
+  expect(costs.getByText("No message has a known cost.")).toBeTruthy();
+  expect(costs.queryByRole("definition")).toBeNull();
   expect(within(day).getAllByText(/^[A-Z][a-z]{2} \d+$/)).toHaveLength(labels);
   expect(bars()).toEqual(first);
   expect(first.at(-1)?.style.height).toBe("100%");

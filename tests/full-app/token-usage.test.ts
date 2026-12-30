@@ -534,7 +534,13 @@ it("shows what a message costs by context size, and gives agents the same number
   const dialog = await openPlanUsage(cake);
   await user.click(dialog.getByRole("tab", { name: "Token usage" }));
   await dialog.findByText(/^Without Counter, /, undefined, { timeout: 10_000 });
-  const header = ["Context", "", "Typical", "Average", "1 in 10 costs over", "Steps", "Messages"];
+  const costs = within(dialog.getByRole("region", { name: "Cost per message" }));
+  expect(costs.getAllByRole("term").map((term) => term.textContent)).toEqual(["Median", "Average"]);
+  expect(costs.getAllByRole("definition").map((value) => value.textContent)).toEqual([
+    "$0.21",
+    "$0.25",
+  ]);
+  const header = ["Context", "", "Median", "Average", "1 in 10 costs over", "Steps", "Messages"];
   const under50 = ["Under 50K2 messages, 1.5 steps", "", "$0.16", "$0.16", "$0.20", "1.5", "2"];
   const over50 = ["50–100K1 message, 1 step", "", "$0.42", "$0.42", "$0.42", "1", "1"];
   const none = (range: string) => [`${range}0 messages`, "", "", "", "", "", "0"];
@@ -550,7 +556,7 @@ it("shows what a message costs by context size, and gives agents the same number
     "Writing answers and tool calls$0.2184%",
     "Reading text that isn’t in the cache$0.000%",
   ]);
-  expect(items("Typical cost, counted apart")).toEqual([
+  expect(items("Median cost, counted apart")).toEqual([
     "First message of a session2 messages$2.66",
     "Cache expired1 message$0.80",
   ]);
@@ -559,7 +565,9 @@ it("shows what a message costs by context size, and gives agents the same number
   await user.click(dialog.getByRole("button", { name: "Model" }));
   await user.click(dialog.getByRole("button", { name: /^gpt-fixture/ }));
   expect(costRows(dialog)).toEqual([header, ...["Under 50K", "50–100K"].map(none), ...larger]);
-  expect(items("Typical cost, counted apart")).toEqual([
+  expect(costs.getByText("Every message is counted apart.")).toBeTruthy();
+  expect(costs.queryByRole("definition")).toBeNull();
+  expect(items("Median cost, counted apart")).toEqual([
     "First message of a session1 message$5.00",
     "Cache expired0 messages",
   ]);
