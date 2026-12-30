@@ -6,11 +6,9 @@ export function captureTime(milliseconds: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-/** A mark inside spoken text: "[2 at 0:05: arrow from top right to center]". */
-export const captureMarkText = (number: number, at: number, description: string) =>
-  `[${number} at ${captureTime(at)}: ${description}]`;
-const mark = /\[(\d+) at \d+:\d\d: [^\]\n]*\]/g;
-const lineTime = /^\d+:\d\d(?= )/gm;
+/** Saved drafts can still contain the longer, timestamped form. */
+const mark = /\[(\d+)(?: at \d+:\d\d: [^\]\n]*)?\]/g;
+const time = /\b\d+:\d\d(?::\d\d)?\b/g;
 const note = /^(\d+)\. /gm;
 /** A screenshot's part of a draft: its image name on a line of its own, up to an empty line. */
 const section = /^[0-9a-z]{3}\.png\n(?:.+(?:\n|$))*/gm;
@@ -20,7 +18,9 @@ export function highestCaptureMark(text: string) {
   return Math.max(
     0,
     ...(text.match(section) ?? []).flatMap((part) =>
-      [...part.matchAll(mark), ...part.matchAll(note)].map(([, number]) => Number(number)),
+      [...part.matchAll(mark), ...part.matchAll(note)]
+        .map(([, number]) => Number(number))
+        .filter(Number.isSafeInteger),
     ),
   );
 }
@@ -42,7 +42,7 @@ function placedMarks(text: string) {
 
 /**
  * Whether a rewrite of a message kept every mark, every time, and the place of each mark between
- * the words. One word on the wrong side is allowed, because a repeated word can match either way.
+ * the words. If a kept word crosses a mark, prefer the original.
  */
 export function keepsCaptureMarks(before: string, after: string) {
   const same = (pattern: RegExp) =>
@@ -50,11 +50,10 @@ export function keepsCaptureMarks(before: string, after: string) {
   if (!same(mark)) return false;
   const left = placedMarks(before);
   if (!left.positions.length) return true;
-  if (!same(lineTime)) return false;
+  if (!same(time)) return false;
   const right = placedMarks(after);
   const kept = keptWords(left.words, right.words);
-  return left.positions.every(
-    (position, index) =>
-      kept.filter(([from, to]) => from < position !== to < right.positions[index]!).length <= 1,
+  return left.positions.every((position, index) =>
+    kept.every(([from, to]) => from < position === to < right.positions[index]!),
   );
 }

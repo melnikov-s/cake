@@ -1,4 +1,3 @@
-import { captureMarkText, captureTime } from "../../contracts/desktop/capture-text";
 import {
   captureAnnotationText,
   numberedCaptureDrawings,
@@ -6,9 +5,9 @@ import {
 } from "../../contracts/desktop/screen-capture-data";
 import type { SpokenWord } from "../../contracts/dictation/dictation-data";
 import { keptWords } from "../../utils/word-alignment";
-import { describeCaptureMark, type CaptureMark } from "./capture-marks";
+import type { CaptureMark } from "./capture-marks";
 
-/** A pause this long starts a new line, so that the words after it get their own time. */
+/** A pause this long starts a new line in review and in the transcript. */
 const LINE_PAUSE_MS = 2_000;
 /** A mark drawn further than this from any words stands on a line of its own. */
 const NEARBY_MS = 3_000;
@@ -144,7 +143,6 @@ export function captureNarrationText({
   untimed,
   marks,
   rect,
-  region,
 }: {
   words: readonly SpokenWord[];
   /** Speech for which the engine gave no word times. */
@@ -152,17 +150,10 @@ export function captureNarrationText({
   marks: readonly CaptureMark[];
   /** The part of the screenshot that is sent, if not all of it. */
   rect: CaptureRect | undefined;
-  region: CaptureRect;
 }) {
   const markText = (mark: CaptureMark) =>
-    captureMarkText(
-      mark.number,
-      mark.drawn!.start,
-      numberedCaptureDrawings(mark.drawings, rect).length
-        ? describeCaptureMark(mark, region)
-        : "outside this crop",
-    );
-  const lines = layoutNarration(words, marks).map(({ at, items }) => {
+    `[${mark.number}]${rect && !numberedCaptureDrawings(mark.drawings, rect).length ? " (outside this crop)" : ""}`;
+  const lines = layoutNarration(words, marks).map(({ items }) => {
     let text = "";
     let ending = "";
     for (const item of items) {
@@ -175,26 +166,20 @@ export function captureNarrationText({
         ending = punctuation;
       }
     }
-    return `${captureTime(at)} ${text}${ending}`;
+    return `${text}${ending}`;
   });
-  const spokenMarks = marks.some((mark) => mark.drawn);
   const notes = captureAnnotationText(
     marks.flatMap((mark) =>
       mark.drawn ? [] : mark.drawings.map((drawing) => ({ ...drawing, number: mark.number })),
     ),
     rect,
   );
-  return [
-    lines.length || untimed
-      ? `Said while drawing on it.${spokenMarks ? " Each [mark] is where its drawing began." : ""}`
-      : "",
-    untimed &&
-      `${untimed}${spokenMarks ? "\n(No word times, so the marks are listed below.)" : ""}`,
-    ...lines,
-    notes,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  // Without word times, don't imply that a particular phrase refers to a mark.
+  const transcript =
+    untimed && !words.length && lines.length
+      ? [untimed, `Marks: ${lines.join(" ")}`]
+      : [untimed, ...lines];
+  return [...transcript, notes].filter(Boolean).join("\n");
 }
 
 export const closeUpText = (name: string, marks: readonly number[]) =>

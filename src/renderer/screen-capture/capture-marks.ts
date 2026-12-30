@@ -107,7 +107,7 @@ const side = (a: CapturePoint, b: CapturePoint, c: CapturePoint) =>
 const cross = (a: CapturePoint, b: CapturePoint, c: CapturePoint, d: CapturePoint) =>
   side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
 
-function captureBox(points: readonly CapturePoint[]): CaptureRect {
+export function captureBox(points: readonly CapturePoint[]): CaptureRect {
   let left = Infinity;
   let top = Infinity;
   let right = -Infinity;
@@ -127,20 +127,8 @@ const middle = (rect: CaptureRect) => ({
   y: rect.y + rect.height / 2,
 });
 
-function place(point: CapturePoint, region: CaptureRect) {
-  const third = (value: number) => Math.max(0, Math.min(2, Math.floor(value * 3)));
-  const row = ["top", "middle", "bottom"][third((point.y - region.y) / region.height)]!;
-  const column = ["left", "center", "right"][third((point.x - region.x) / region.width)]!;
-  return row === "middle" && column === "center" ? "center" : `${row} ${column}`;
-}
-
 const pathLength = (points: readonly CapturePoint[]) =>
   segments(points).reduce((sum, [from, to]) => sum + Math.hypot(to.x - from.x, to.y - from.y), 0);
-const isStraight = (points: readonly CapturePoint[]) => {
-  const first = points[0]!;
-  const last = points.at(-1)!;
-  return Math.hypot(last.x - first.x, last.y - first.y) >= 0.95 * pathLength(points);
-};
 
 /** The end comes back to the beginning. Hands overshoot, so compare the outer quarters. */
 function isClosed(points: readonly CapturePoint[]) {
@@ -151,49 +139,6 @@ function isClosed(points: readonly CapturePoint[]) {
   const quarter = Math.max(1, Math.floor(points.length / 4));
   const gap = strokeDistance(points.slice(0, quarter), points.slice(-quarter));
   return gap <= 0.15 * Math.hypot(box.width, box.height);
-}
-
-/** A hand-drawn arrow: a straight line, then only short strokes at one of its ends. */
-function lineWithHead(
-  [line, ...rest]: readonly (readonly CapturePoint[])[],
-  region: CaptureRect,
-): string | undefined {
-  if (!line || !isStraight(line)) return undefined;
-  const length = pathLength(line);
-  const near = (end: CapturePoint) =>
-    rest.every((stroke) =>
-      stroke.every((point) => Math.hypot(point.x - end.x, point.y - end.y) <= 0.4 * length),
-    );
-  const start = line[0]!;
-  const end = line.at(-1)!;
-  const side = near(end) ? "end" : near(start) ? "start" : undefined;
-  if (!side) return undefined;
-  const strokes = rest.length === 1 ? "a short stroke" : `${rest.length} short strokes`;
-  return `line from ${place(start, region)} to ${place(end, region)} with ${strokes} at its ${side}`;
-}
-
-/**
- * Shape and position, as far as the drawing itself shows them. What a mark means, and what is
- * under it, is for the reader of the screenshot to decide.
- */
-export function describeCaptureMark(mark: CaptureMark, region: CaptureRect) {
-  const at = place(middle(captureBox(markPoints(mark))), region);
-  const [drawing, second] = mark.drawings;
-  if (!drawing) return at;
-  if (second) {
-    const lines = mark.drawings.map(captureDrawingPoints);
-    const crossing =
-      lines.length === 2 && lines.every(isStraight) && strokeDistance(lines[0]!, lines[1]!) === 0;
-    if (crossing) return `2 crossing lines, ${at}`;
-    return lineWithHead(lines, region) ?? `${lines.length} strokes, ${at}`;
-  }
-  const points = captureDrawingPoints(drawing);
-  const from = place(points[0]!, region);
-  const to = place(points.at(-1)!, region);
-  const path = from === to ? `, ${at}` : ` from ${from} to ${to}`;
-  if (drawing.kind === "arrow") return `arrow${path}`;
-  if (isStraight(points)) return `straight line${path}`;
-  return isClosed(points) ? `closed loop, ${at}` : `open stroke${path}`;
 }
 
 /** Close-ups per screenshot. The rest is still visible, and numbered, in the screenshot. */

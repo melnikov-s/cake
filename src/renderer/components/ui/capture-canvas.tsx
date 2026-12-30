@@ -1,17 +1,15 @@
-import { useEffect, useRef, useState } from "react";
-import {
-  captureDrawingAnchor,
-  type CaptureDrawing,
-  type CaptureMode,
-  type CapturePoint,
-  type CaptureRect,
+import { useEffect, useMemo, useRef, useState } from "react";
+import type {
+  CaptureDrawing,
+  CaptureMode,
+  CapturePoint,
+  CaptureRect,
 } from "../../../contracts/desktop/screen-capture-data";
+import { layoutCapture } from "../../screen-capture/capture-layout";
 import {
-  captureMarker,
   loadCaptureImage,
   paintCapture,
   paintCaptureSelection,
-  paintSelectedMark,
 } from "../../screen-capture/render-capture";
 import type { CaptureAnnotationColor } from "../../../utils/capture-annotation-colors";
 import { Button } from "./button";
@@ -44,7 +42,7 @@ export function CaptureCanvas({
   selectedMark?: number;
   mode: CaptureMode;
   disabled?: boolean;
-  onEdit(index: number): void;
+  onEdit?(index: number): void;
   /** `timestamp` is when the pointer went down or up, on the clock of `performance.now()`. */
   onBegin(point: CapturePoint, timestamp: number): void;
   onMove(point: CapturePoint): void;
@@ -55,6 +53,10 @@ export function CaptureCanvas({
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [loaded, setLoaded] = useState<HTMLImageElement>();
+  const layout = useMemo(
+    () => loaded && layoutCapture(drawings, loaded.naturalWidth, loaded.naturalHeight),
+    [drawings, loaded],
+  );
   const activePointer = useRef<number | undefined>(undefined);
   const callbacks = useRef({ onMove, onEnd, onAbandon, onError });
   callbacks.current = { onMove, onEnd, onAbandon, onError };
@@ -104,23 +106,14 @@ export function CaptureCanvas({
   }, [image]);
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !loaded) return;
+    if (!canvas || !loaded || !layout) return;
     canvas.width = loaded.naturalWidth;
     canvas.height = loaded.naturalHeight;
     const context = canvas.getContext("2d");
     if (!context) return;
-    paintCapture(context, loaded, drawings, color, undefined, pending);
-    if (selectedMark !== undefined)
-      paintSelectedMark(context, drawings, selectedMark, canvas.width, canvas.height);
-    if (selection) {
-      paintCaptureSelection(
-        context,
-        selection,
-        color,
-        Math.max(1, Math.max(canvas.width, canvas.height) / 1800),
-      );
-    }
-  }, [loaded, drawings, pending, selection, selectedMark, color]);
+    paintCapture(context, loaded, layout, color, pending, selectedMark);
+    if (selection) paintCaptureSelection(context, selection, color, layout.unit);
+  }, [loaded, layout, pending, selection, selectedMark, color]);
   return (
     <div className={cn("relative h-full w-full", disabled && "cursor-not-allowed")}>
       <canvas
@@ -149,29 +142,22 @@ export function CaptureCanvas({
         }}
       />
       {loaded &&
-        drawings.map((drawing, index) => {
-          const number = drawing.number ?? index + 1;
-          // Strokes of one mark share the badge on the first of them.
-          if (drawing.number !== undefined && drawings[index - 1]?.number === number) return null;
-          const marker = captureMarker(
-            captureDrawingAnchor(drawing),
-            loaded.naturalWidth,
-            loaded.naturalHeight,
-          );
+        layout?.markers.map((marker) => {
+          const { index, number } = marker;
           return (
             <Button
               key={index}
               variant="ghost"
               aria-label={`Edit annotation ${number}`}
-              disabled={disabled}
-              className="absolute z-10 min-h-6 min-w-6 -translate-x-1/2 -translate-y-1/2 rounded-full p-0 opacity-0 focus-visible:opacity-100"
+              disabled={disabled || !onEdit}
+              className="absolute z-10 disabled:opacity-0 min-h-8 min-w-8 touch:min-h-10 touch:min-w-10 -translate-x-1/2 -translate-y-1/2 rounded-full p-0 opacity-0 focus-visible:opacity-100"
               style={{
                 left: `${(marker.x / loaded.naturalWidth) * 100}%`,
                 top: `${(marker.y / loaded.naturalHeight) * 100}%`,
-                width: `${((marker.radius * 2) / loaded.naturalWidth) * 100}%`,
-                height: `${((marker.radius * 2) / loaded.naturalHeight) * 100}%`,
+                width: `${((marker.radius * 2 + 6 * layout.unit) / loaded.naturalWidth) * 100}%`,
+                height: `${((marker.radius * 2 + 6 * layout.unit) / loaded.naturalHeight) * 100}%`,
               }}
-              onClick={() => onEdit(index)}
+              onClick={() => onEdit?.(index)}
             >
               {number}
             </Button>

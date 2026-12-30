@@ -479,7 +479,6 @@ export class ScreenCaptureOverlayStore extends Store<{
       untimed: this.recording.untimed,
       marks,
       rect,
-      region,
     });
     this.busy = true;
     this.error = undefined;

@@ -85,7 +85,7 @@ describe("Talking while drawing on a screenshot", () => {
     expect(images(fixture)).toEqual([".png"]);
   });
 
-  it("sends every mark inside the words it was drawn with, in order and with times", async () => {
+  it("keeps times in review but sends only the mark numbers among the spoken words", async () => {
     const talk = spokenCapture([
       [
         ...spoken("Okay, these buttons should move down here.", 2_000),
@@ -129,9 +129,8 @@ describe("Talking while drawing on a screenshot", () => {
         "Existing draft",
         "",
         "image1.png",
-        "Said while drawing on it. Each [mark] is where its drawing began.",
-        "0:02 Okay, these buttons [1 at 0:03: closed loop, top right] should move down here [2 at 0:04: line from top right to center with a short stroke at its end].",
-        "0:14 And this one [3 at 0:15: 2 crossing lines, bottom left] we don't need anymore.",
+        "Okay, these buttons [1] should move down here [2].",
+        "And this one [3] we don't need anymore.",
         "Next image: image1-close-up.png, a close-up of marks 1, 2 and 3.",
       ].join("\n"),
     );
@@ -139,7 +138,7 @@ describe("Talking while drawing on a screenshot", () => {
     await fixture.user.click(button("Send"));
     await waitFor(() => expect(fixture.prompt).toHaveBeenCalledOnce());
     const message = fixture.prompt.mock.calls[0]![0];
-    expect(message.text).toContain("these buttons [1 at 0:03: closed loop, top right] should");
+    expect(message.text).toContain("these buttons [1] should");
     expect(message.attachments?.map((attachment) => Object.keys(attachment).sort())).toEqual([
       ["data", "kind", "mimeType", "name"],
       ["data", "kind", "mimeType", "name"],
@@ -202,9 +201,7 @@ describe("Talking while drawing on a screenshot", () => {
 
     await fixture.user.click(button("Attach"));
     await closed(fixture);
-    expect(sent(fixture)).toContain(
-      "Make this [1 at 0:00: closed loop, top left] wider and that [2 at 0:01: closed loop, bottom right] one red.",
-    );
+    expect(sent(fixture)).toContain("Make this [1] wider and that [2] one red.");
   });
 
   it("stops from Pause with the pending stroke and even the last partial batch of speech", async () => {
@@ -295,9 +292,7 @@ describe("Talking while drawing on a screenshot", () => {
     await fixture.user.click(button("Attach"));
     await closed(fixture);
     // The place changed. When it was drawn did not.
-    expect(sent(fixture)).toContain(
-      "0:01 Make this [1 at 0:01: closed loop, top left] wider and that one [2 at 0:02: closed loop, bottom right] red.",
-    );
+    expect(sent(fixture)).toContain("Make this [1] wider and that one [2] red.");
   });
 
   it("takes a mark out of the words again with Undo while recording", async () => {
@@ -367,7 +362,7 @@ describe("Talking while drawing on a screenshot", () => {
     await waitFor(() => expect(lines()).toEqual(["0:00This 1 must go."]));
     await fixture.user.click(button("Attach"));
     await closed(fixture);
-    expect(sent(fixture)).toContain("0:00 This [1 at 0:01: closed loop, middle left] must go.");
+    expect(sent(fixture)).toContain("This [1] must go.");
   });
 
   it("still sends the marks and the words when the engine gives no word times", async () => {
@@ -383,9 +378,7 @@ describe("Talking while drawing on a screenshot", () => {
     await reviewed();
     await fixture.user.click(button("Attach"));
     await closed(fixture);
-    expect(sent(fixture)).toContain(
-      "Move this down.\n(No word times, so the marks are listed below.)\n0:01 [1 at 0:01: closed loop, middle left]",
-    );
+    expect(sent(fixture)).toContain("Move this down.\nMarks: [1]");
   });
 
   it("says why it can't record and leaves notes per mark as they are", async () => {
@@ -508,13 +501,11 @@ describe("Mark numbers across the screenshots of one message", () => {
         "Existing draft",
         "",
         "image1.png",
-        "Said while drawing on it. Each [mark] is where its drawing began.",
-        "0:00 This is [1 at 0:00: closed loop, middle left] wrong here.",
+        "This is [1] wrong here.",
         "Next image: image1-close-up.png, a close-up of mark 1.",
         "",
         "image2.png",
-        "Said while drawing on it. Each [mark] is where its drawing began.",
-        "0:00 And here [2 at 0:00: closed loop, bottom right] it is right.",
+        "And here [2] it is right.",
         "Next image: image2-close-up.png, a close-up of mark 2.",
       ].join("\n"),
     );

@@ -6,11 +6,7 @@ import type {
   CapturePoint,
 } from "../../../src/contracts/desktop/screen-capture-data";
 import { AudioClock } from "../../../src/renderer/dictation/audio-clock";
-import {
-  captureCloseUps,
-  captureMarks,
-  describeCaptureMark,
-} from "../../../src/renderer/screen-capture/capture-marks";
+import { captureCloseUps, captureMarks } from "../../../src/renderer/screen-capture/capture-marks";
 import {
   captureNarrationText,
   layoutNarration,
@@ -90,54 +86,6 @@ describe("Strokes and marks", () => {
     ]);
   });
 
-  it.each<[string, CaptureDrawing[]]>([
-    ["closed loop, top right", [stroke(circle(1100, 60), at(0))]],
-    ["straight line, top left", [line(50, 50, 150, 52, at(0))]],
-    ["straight line from bottom left to top right", [line(50, 750, 1150, 50, at(0))]],
-    [
-      "open stroke, center",
-      [
-        stroke(
-          [
-            { x: 500, y: 400 },
-            { x: 600, y: 300 },
-            { x: 700, y: 400 },
-          ],
-          at(0),
-        ),
-      ],
-    ],
-    [
-      "2 crossing lines, center",
-      [line(500, 300, 700, 500, at(0)), line(700, 300, 500, 500, at(300))],
-    ],
-    [
-      "line from top left to center with 2 short strokes at its end",
-      [
-        line(100, 100, 600, 400, at(0)),
-        line(600, 400, 560, 340, at(300)),
-        line(600, 400, 530, 400, at(600)),
-      ],
-    ],
-    ["2 strokes, center", [stroke(circle(560, 400), at(0)), stroke(circle(640, 400), at(300))]],
-    [
-      "arrow from top left to bottom right",
-      [
-        {
-          kind: "arrow",
-          start: { x: 50, y: 50 },
-          end: { x: 1100, y: 700 },
-          label: "",
-          drawn: at(0),
-        },
-      ],
-    ],
-  ])("says no more than what was drawn: %s", (description, drawings) => {
-    const [mark, ...others] = captureMarks(drawings, 1);
-    expect(others).toEqual([]);
-    expect(describeCaptureMark(mark!, region)).toBe(description);
-  });
-
   it("enlarges the surroundings of at most twelve marks, inside the screenshot", () => {
     const large = stroke(circle(600, 400, 380), at(0));
     const small = Array.from({ length: 14 }, (_, index) =>
@@ -199,15 +147,20 @@ describe("Marks among the words", () => {
         untimed: "",
         marks,
         rect: crop,
-        region: crop,
       }),
-    ).toBe(
-      [
-        "Said while drawing on it. Each [mark] is where its drawing began.",
-        "0:00 Both of [1 at 0:00: closed loop, center] these change [2 at 0:02: outside this crop].",
-        "3. typed",
-      ].join("\n"),
-    );
+    ).toBe("Both of [1] these change [2] (outside this crop).\n3. typed");
+  });
+
+  it("sends only bracketed numbers, keeping spoken times and punctuation", () => {
+    const marks = captureMarks([dot(at(600)), stroke(circle(900, 600), at(1_400))], 1, 2);
+    expect(
+      captureNarrationText({
+        words: spoken("Move this over here. Meet at 3:45!", 0),
+        untimed: "",
+        marks,
+        rect: undefined,
+      }),
+    ).toBe("Move this [2] over here [3].\nMeet at 3:45!");
   });
 
   it("gives cleaned words the times of what they replaced", () => {
@@ -224,24 +177,25 @@ describe("Marks among the words", () => {
 
 describe("Marks in a message", () => {
   const text =
-    "note\n\nk3f.png\nSaid while drawing on it.\n0:02 These [4 at 0:03: closed loop, top] move down [5 at 0:05: open stroke, left].\n6. typed\n\nAnd 12. not a mark [9 at noon]";
+    "note [89]\n\nk3f.png\nAt 3:45 these [4] move down [5].\n6. typed\n\nabc.png\nHere [10].\n\nAnd 12. not a mark [99]";
 
-  it("finds the highest number only in the text of a screenshot", () => {
-    expect(highestCaptureMark(text)).toBe(6);
-    expect(highestCaptureMark("1. first\n2. second")).toBe(0);
+  it("counts marks in screenshot sections only, including saved drafts and typed notes", () => {
+    expect(highestCaptureMark(text)).toBe(10);
+    expect(highestCaptureMark(text.split("abc.png")[0]!)).toBe(6);
+    expect(highestCaptureMark("k3f.png\n0:02 These [4 at 0:03: closed loop, top] move.")).toBe(4);
+    expect(highestCaptureMark("1. first\n2. second [3]")).toBe(0);
   });
 
-  it("accepts a rewrite only if every mark and time stays with its words", () => {
-    const clean = text.replace("These", "These things").replace("move down", "should move down");
+  it("accepts a rewrite only if every reference stays with its words and spoken times survive", () => {
+    const clean = text.replace("these", "these things").replace("move down", "should move down");
     expect(keepsCaptureMarks(text, clean)).toBe(true);
     for (const changed of [
-      text.replace("[4 at 0:03: closed loop, top] ", ""),
-      text.replace("0:02 These", "These"),
-      text.replace("closed loop", "circle"),
-      text.replace(
-        "These [4 at 0:03: closed loop, top] move down",
-        "These move down [4 at 0:03: closed loop, top]",
-      ),
+      text.replace("[4] ", ""),
+      text.replace("3:45", "3:46"),
+      text.replace("[4]", "[40]"),
+      text.replace("[4]", "[4] [4]"),
+      text.replace("[4] move", "move [4]"),
+      text.replace("[4] move down [5]", "[5] move down [4]"),
     ])
       expect(keepsCaptureMarks(text, changed)).toBe(false);
   });

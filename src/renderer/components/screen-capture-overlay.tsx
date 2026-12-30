@@ -177,7 +177,7 @@ export const ScreenCaptureOverlay = observer(function ScreenCaptureOverlay({
                 store.recording.paused ||
                 Boolean(store.capturePreview)
               }
-              onEdit={(index) => store.editLabel(index)}
+              onEdit={store.recording.active ? undefined : (index) => store.editLabel(index)}
               onBegin={(point, timestamp) => store.begin(point, timestamp)}
               onMove={(point) => store.move(point)}
               onEnd={(point, timestamp) => store.end(point, timestamp)}

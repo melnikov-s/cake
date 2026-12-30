@@ -230,7 +230,8 @@ mark work as before.
   packets.
 - Freehand strokes at most 1 second and 40 units apart are one mark (`captureMarks`). A mark stands
   between the words spoken when its drawing began (`layoutNarration`). Between two sentences it joins
-  the nearer one.
+  the nearer one. Review shows the times; the attached transcript uses just the mark numbers,
+  as in “Move this [2] over here [3].” Each close-up shows only its own ink under **Mark N**.
 - Cleanup may reword a sentence. `retimeWords` aligns the result with the recognized words, so marks
   stay with them. When a message is cleaned up on sending, `keepsCaptureMarks` rejects a rewrite that
   drops or moves a mark.

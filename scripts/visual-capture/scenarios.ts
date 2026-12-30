@@ -1420,6 +1420,18 @@ const captureOverlayRegions = new WeakMap<Page, Locator>();
 async function recordScreenCapture(page: Page, state: string, application: ElectronApplication) {
   await openSeededSession(page, "Capture Project", "How should agents capture Cake UI changes?");
   await page.getByRole("combobox", { name: "Message", exact: true }).click();
+  const badges = state.startsWith("recording-badges");
+  const rail = page.getByRole("navigation", { name: "Projects and global utilities" });
+  const icons = badges
+    ? await Promise.all(
+        ["Activity history", "Settings", "Plan usage"].map(async (name) =>
+          rail.getByRole("button", { name, exact: true }).evaluate((button) => {
+            const { x, y, width, height } = button.getBoundingClientRect();
+            return [(x + width / 2) / innerWidth, (y + height / 2) / innerHeight] as const;
+          }),
+        ),
+      )
+    : [];
   const still = (await page.screenshot({ scale: "css" })).toString("base64");
   await application.evaluate(({ desktopCapturer, nativeImage }, data) => {
     const sources = desktopCapturer.getSources;
@@ -1454,6 +1466,23 @@ async function recordScreenCapture(page: Page, state: string, application: Elect
         const angle = (index * Math.PI) / 8;
         return [left + w * Math.cos(angle), top + h * Math.sin(angle)] as const;
       });
+    if (badges) {
+      // Two adjacent marks share a close-up area. Draw the icon between them last, as number 10.
+      const icon = (index: number) => loop(...icons[index]!, 15 / width, 15 / height);
+      await stroke(500, ...icon(0));
+      await overlay.waitForTimeout(1_100);
+      await stroke(0, ...icon(1));
+      await stroke(0, ...loop(0.94, 0.035, 0.04, 0.024));
+      await stroke(0, [0.72, 0.32], [0.62, 0.46]);
+      await stroke(0, [0.61, 0.42], [0.62, 0.46], [0.65, 0.45]);
+      await stroke(0, ...loop(0.31, 0.12, 0.045, 0.023));
+      await stroke(0, [0.32, 0.76], [0.35, 0.74], [0.37, 0.77]);
+      await stroke(0, ...loop(0.88, 0.89, 0.02, 0.025));
+      await stroke(0, [0.45, 0.9], [0.5, 0.9]);
+      await stroke(0, ...loop(0.014, 0.19, 0.012, 0.022));
+      await stroke(0, ...icon(2));
+      return;
+    }
     await stroke(1_900, ...loop(0.93, 0.03, 0.055, 0.035));
     await stroke(4_400, [0.92, 0.09], [0.72, 0.6]);
     await stroke(4_900, [0.755, 0.56], [0.72, 0.6], [0.715, 0.545]);
@@ -1483,6 +1512,28 @@ async function recordScreenCapture(page: Page, state: string, application: Elect
     return;
   }
   await talk(overlay, 11_000);
+  if (badges) {
+    await overlay.getByRole("button", { name: "Stop", exact: true }).click();
+    const review = overlay.getByRole("region", { name: "Spoken notes" });
+    await expect(review).toHaveAttribute("aria-busy", "false");
+    await expect(review.getByRole("button", { name: /^Mark/ })).toHaveCount(10);
+    if (state === "recording-badges") {
+      await overlay.getByRole("button", { name: "Edit annotation 10", exact: true }).click();
+      await expect(review.getByRole("button", { name: "Delete mark" })).toBeVisible();
+      await overlay.mouse.move(1, 1);
+      captureOverlayRegions.set(page, whole);
+    } else {
+      await Promise.all([
+        overlay.waitForEvent("close"),
+        overlay.getByRole("button", { name: "Attach", exact: true }).click(),
+      ]);
+      const images = page.getByRole("button", { name: /^View .* enlarged$/ });
+      await expect(images).toHaveCount(3);
+      await images.nth(state === "recording-badges-image" ? 0 : 1).click();
+      captureOverlayRegions.set(page, page.getByRole("dialog").locator("img").first());
+    }
+    return;
+  }
   if (state === "recording-review" || state === "recording-move") {
     await overlay.getByRole("button", { name: "Stop", exact: true }).click();
     const review = overlay.getByRole("region", { name: "Spoken notes" });
@@ -1585,6 +1636,9 @@ const screenCaptureOverlayScenario: VisualCaptureScenario = {
     "recording-draft",
     "recording-sent-image",
     "recording-sent-close-ups",
+    "recording-badges",
+    "recording-badges-image",
+    "recording-badges-close-ups",
   ],
   environment: (paths) => ({
     CAKE_SMOKE_DICTATION_HELPER: join(paths.userData, "capture-dictation"),
