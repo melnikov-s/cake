@@ -261,9 +261,6 @@ for (const timing of ["next-user", "timer"] as const)
       await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
       await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
       const pendingRequests = requests.length;
-      // test-time: measurement — Check there is no duplicate IPC request after the renderer processes the update.
-      await page.waitForTimeout(250);
-      expect(requests).toHaveLength(pendingRequests);
       await mkdir(join(repository, ".visual-captures"), { recursive: true });
       await card("Investigation findings")
         .getByRole("heading", { name: "Investigation findings", exact: true })
@@ -272,6 +269,8 @@ for (const timing of ["next-user", "timer"] as const)
         path: join(repository, ".visual-captures", `pending-incoming-${timing}.png`),
       });
       await app.close();
+      // No second model turn before the pending report is released, including during shutdown.
+      expect(requests).toHaveLength(pendingRequests);
       if (timing === "timer") {
         const state = await readStateDocument(familyPath);
         const recipientSessionId = state.data.deferredReferences[0].recipientSessionId;

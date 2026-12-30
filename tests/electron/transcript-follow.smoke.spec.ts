@@ -532,7 +532,7 @@ test.describe("transcript follow rules", () => {
         // A message above the viewport grows (a tool card expanding, an image loading).
         await fixtureCall(page, "grow", "message-2");
         await settle(page);
-        // test-time: measurement — Sample scroll anchoring over a defined window of live transcript frames.
+        // test-time: measurement — Keep sampling painted frames for delayed drift after Chromium resizes the earlier row.
         await page.waitForTimeout(300);
       }),
     );
@@ -673,7 +673,7 @@ test.describe("earlier history", () => {
       await fixtureCall(page, "releaseHistory");
       await expect(transcript.getByText("Older page 1 message 63.")).toBeAttached();
       await settle(page);
-      // test-time: measurement — Sample scroll anchoring over a defined window of live transcript frames.
+      // test-time: measurement — Include late native layout passes after the history rows mount in the frame sample.
       await page.waitForTimeout(300);
     });
     expect(samples).toEqual([`${reading.id}@${reading.offset}`]);
@@ -719,7 +719,7 @@ test.describe("image-heavy transcript", () => {
     await settle(page);
     const reading = await anchor(transcript);
     const samples = await anchorEveryFrame(page, async () => {
-      // test-time: measurement — Sample scroll anchoring over a defined window of live transcript frames.
+      // test-time: measurement — Sample painted positions while Chromium decodes and lays out late images.
       await page.waitForTimeout(1500);
       await streamFor(page, 800);
     });
@@ -1341,10 +1341,13 @@ test.describe("real application", () => {
       await openRow(page, "follow-first");
       // The returning transcript renders its rows a moment after the switch; poll until it does.
       await expect.poll(() => anchor(transcript).catch(() => undefined)).toEqual(reading);
+      const background = page.locator('.session-item[data-session-id="follow-second"]');
+      const running = background.locator(".session-status-running");
+      await expect(running).toBeVisible();
       models.write("Background content keeps growing.\n\n".repeat(100));
       models.release();
-      // test-time: measurement — Observe late layout changes after releasing the pending model.
-      await page.waitForTimeout(500);
+      await expect(running).toHaveCount(0);
+      await expect(background).toBeVisible();
       expect(await anchor(transcript)).toEqual(reading);
       expect(await recordedRendererErrors(page)).toEqual([]);
     } finally {

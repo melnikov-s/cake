@@ -130,15 +130,15 @@ test("a steering message that Stop came before waits, and goes to Claude with th
 
     await stop.click();
     await expect(stop).toHaveCount(0);
-    // Longer than a turn needs to begin by itself.
-    // test-time: measurement — Detect an unintended automatic turn across a full idle interval.
-    await page.waitForTimeout(1_000);
+    // Resume becomes available once Stop has left the queue paused. The fake also
+    // records every turn through the next reply, including any unexpected restart.
+    await expect(page.getByRole("button", { name: "Resume queue", exact: true })).toBeEnabled();
+    expect(fake.log().filter(({ event }) => event === "answering")).toHaveLength(1);
     await expect(stop).toHaveCount(0);
     await expect(steering).toContainText("Skip the slow tests");
     await expect(transcript.getByText("Skip the slow tests")).toHaveCount(0);
     for (const name of [/^Edit queued prompt: /, /^Cancel steering: /])
       await expect(steering.getByRole("button", { name })).toBeEnabled();
-    await expect(page.getByRole("button", { name: "Resume queue", exact: true })).toBeEnabled();
     await capture(page, "unread-steering-stopped");
 
     await send("continue");

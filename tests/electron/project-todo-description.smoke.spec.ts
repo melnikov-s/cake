@@ -151,13 +151,13 @@ test("one latest update expands inline; the existing dot and independent row act
     await page.mouse.move(1, 1);
     await expect(details).toHaveCSS("opacity", "0");
     const before = await row.boundingBox();
+    await page.clock.install();
     await title.hover();
     await expect(done).toHaveCSS("opacity", "1");
     await expect(attach).toHaveCSS("opacity", "1");
     await expect(details).toHaveCSS("opacity", "1");
     // Wait past the removed description hover delay, then check the portaled tooltip.
-    // test-time: measurement — Check that a removed tooltip does not appear after the native hover delay.
-    await page.waitForTimeout(250);
+    await page.clock.runFor(250);
     await expect(
       page.getByRole("tooltip").filter({ hasText: "The report-card fix passed review" }),
     ).toHaveCount(0);

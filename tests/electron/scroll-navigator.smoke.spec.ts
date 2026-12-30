@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test, type ElectronApplication, type Locator, type Page } from "@playwright/test";
+import { historyReads } from "./fixtures/history-edge";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { findVisualCaptureScenario } from "../../scripts/visual-capture/scenarios";
 import {
@@ -552,7 +553,7 @@ test("the Scroll Navigator bottom cue tracks the content fold on scroll, resize 
 });
 
 test("cold Project Chat navigates indexed sections without loading intervening messages", async ({}, info) => {
-  await withScrollNavigator("scroll-navigator-paged", async (firstPage, restart) => {
+  await withScrollNavigator("scroll-navigator-paged", async (firstPage, restart, _model, app) => {
     const scenario = findVisualCaptureScenario("scroll-navigator-paged")!;
     await scenario.prepare(firstPage, "default");
     await expect(firstPage.getByRole("navigation", { name: "Scroll Navigator" }).last())
@@ -569,6 +570,7 @@ test("cold Project Chat navigates indexed sections without loading intervening m
       });
 
     const page = await restart();
+    const reads = await historyReads(app(), "sessionChats.history");
     await scenario.prepare(page, "default");
     const chat = page.locator('[data-slot="chat"]').last();
     const transcript = chat.getByRole("region", { name: "Conversation" });
@@ -595,6 +597,7 @@ test("cold Project Chat navigates indexed sections without loading intervening m
     expect(initial).toBeLessThanOrEqual(202);
     await atEdge(transcript, "bottom");
     await expectEdges(navigator, true, false);
+    const initialReads = await reads.count();
     // Even at the physical start of the recent page, earlier history exists.
     // Reaching it loads one page above, and only one.
     await transcript.evaluate((el) => {
@@ -603,8 +606,7 @@ test("cold Project Chat navigates indexed sections without loading intervening m
     await expect.poll(count).toBeGreaterThan(initial);
     const recent = await count();
     expect(recent).toBeLessThanOrEqual(initial + 202);
-    // test-time: measurement — Catch a second unsolicited page load after navigation.
-    await page.waitForTimeout(500);
+    expect(await reads.afterLayout(transcript)).toBe(initialReads + 1);
     expect(await count()).toBe(recent);
     await expectEdges(navigator, true, true);
     await transcript.evaluate((el) => {
@@ -646,10 +648,10 @@ test("cold Project Chat navigates indexed sections without loading intervening m
       path: info.outputPath("cross-boundary-jump-after-restart.png"),
       animations: "disabled",
     });
+    const olderReads = await reads.count();
     const older = await count();
     expect(older).toBeLessThanOrEqual(202);
-    // test-time: measurement — Catch a second unsolicited page load after navigation.
-    await page.waitForTimeout(500);
+    expect(await reads.afterLayout(transcript)).toBe(olderReads);
     expect(await count()).toBe(older);
     // The next page loads before the reader reaches the end of this one.
     await transcript.evaluate((el) => {
@@ -695,7 +697,7 @@ test("cold Project Chat navigates indexed sections without loading intervening m
     await expect(lastQuestion).toBeInViewport();
     await expect.poll(count).toBeGreaterThan(recent - 1);
     const landed = (await lastQuestion.boundingBox())!.y;
-    // test-time: measurement — Check for delayed anchor drift after async layout.
+    // test-time: measurement — Measure anchor drift during Chromium layout and ResizeObserver delivery, outside the JS clock.
     await page.waitForTimeout(500);
     expect(Math.abs((await lastQuestion.boundingBox())!.y - landed)).toBeLessThanOrEqual(1);
     const live = await count();
@@ -731,6 +733,7 @@ test("cold Project Chat navigates indexed sections without loading intervening m
     await expect(
       transcript.locator('[data-slot="transcript-item"][aria-current="true"]'),
     ).toHaveCount(0);
+    const middleReads = await reads.count();
     const middleParts = await count();
     // Rows measured on the way up can end the browser's animated Home early; press it again then.
     await expect
@@ -740,8 +743,7 @@ test("cold Project Chat navigates indexed sections without loading intervening m
         return parts;
       })
       .toBeGreaterThan(middleParts);
-    // test-time: measurement — Observe the upper bound on additional loads after rapid key input.
-    await page.waitForTimeout(500);
+    expect(await reads.afterLayout(transcript)).toBeLessThanOrEqual(middleReads + 2);
     // One more page at most, if the last press came while the first page landed.
     expect(await count()).toBeLessThanOrEqual(middleParts + 402);
     await expectEdges(navigator, true, true);
@@ -794,7 +796,7 @@ test("a reader scrolls from the first message into the live chat without a click
     await transcript.hover({ position: { x: 80, y: 300 } });
     while ((await endDistance()) >= 1) {
       await page.mouse.wheel(0, 4_000);
-      // test-time: measurement — Space wheel events during a sustained scroll gesture.
+      // test-time: measurement — Pace a sustained gesture on Chromium’s native wheel and compositor clock.
       await page.waitForTimeout(30);
     }
     await expect(newerEdge.getByRole("status", { name: "Loading newer messages" })).toBeVisible();
@@ -803,7 +805,7 @@ test("a reader scrolls from the first message into the live chat without a click
     const held = await readingPosition(transcript);
     await release();
     await expect.poll(count).toBeGreaterThan(firstPage);
-    // test-time: measurement — Check for delayed anchor drift while virtualized rows are recycled.
+    // test-time: measurement — Measure drift as Chromium lays out and recycles virtual rows after the IPC page arrives.
     await page.waitForTimeout(300);
     expect(Math.abs((await rowY(transcript, held.id))! - held.y)).toBeLessThanOrEqual(1);
     await chat.screenshot({ path: info.outputPath("old-page-end-after.png") });
@@ -838,7 +840,7 @@ test("a reader scrolls from the first message into the live chat without a click
         }
       if (inWindow && !rejoined && (await newerEdge.count()) === 0) {
         rejoined = await readingPosition(transcript);
-        // test-time: measurement — Check for late movement once the reading anchor is restored.
+        // test-time: measurement — Measure late compositor movement after the native wheel scroll and reader-anchor correction.
         await page.waitForTimeout(300);
         expect(Math.abs((await rowY(transcript, rejoined.id))! - rejoined.y)).toBeLessThanOrEqual(
           1,
@@ -876,7 +878,7 @@ test("a reader scrolls from the first message into the live chat without a click
     await transcript.hover({ position: { x: 80, y: 300 } });
     while (Number(await active.getAttribute("data-scroll-navigator-index")) > 530) {
       await page.mouse.wheel(0, -4_000);
-      // test-time: measurement — Space wheel events during a sustained scroll gesture.
+      // test-time: measurement — Pace a sustained gesture on Chromium’s native wheel and compositor clock.
       await page.waitForTimeout(50);
     }
     await page.evaluate(

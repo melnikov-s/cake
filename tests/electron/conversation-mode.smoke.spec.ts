@@ -1062,13 +1062,13 @@ test("voice mode survives a focus change, and a locked screen ends it with a rea
         ).tracks.some((track) => track.readyState === "live"),
       );
     await expect.poll(live).toBe(true);
+    await f.page.clock.install();
     // The window is hidden, so the native events are raised where Electron would raise them.
     await f.application.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]!.emit("blur"),
     );
     await f.page.evaluate(() => window.dispatchEvent(new Event("blur")));
-    // test-time: measurement — Check microphone retention past the blur grace period in Electron.
-    await f.page.waitForTimeout(500);
+    await f.page.clock.runFor(500);
     await expect(microphone).toHaveText("Mic on");
     expect(await live()).toBe(true);
     await f.page.screenshot({ path: testInfo.outputPath("voice-mic-on.png") });

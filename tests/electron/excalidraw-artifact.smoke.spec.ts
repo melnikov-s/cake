@@ -636,7 +636,11 @@ async function controlledTemplate() {
     source,
     "            api.current = next;",
     `            api.current = next;
-            Reflect.set(globalThis, "__drawing", next);`,
+            Reflect.set(globalThis, "__drawing", next);
+            Reflect.set(globalThis, "__idleVersion", () => {
+              const { ready, timer, saving, paused, version } = state.current;
+              return ready && timer === null && !saving && !paused ? version : null;
+            });`,
   );
 }
 
@@ -661,6 +665,8 @@ function drawingCopy(page: Page, iframe: Locator) {
   const copy = {
     canvas,
     frame,
+    idleVersion: () =>
+      body.evaluate((): number | null => Reflect.get(globalThis, "__idleVersion")()),
     shows: () =>
       body.evaluate((): Drawing => {
         const api = Reflect.get(globalThis, "__drawing");
@@ -719,6 +725,22 @@ function drawingCopy(page: Page, iframe: Locator) {
   return copy;
 }
 
+/** After a write or a merge the editor schedules another autosave check. Wait for that
+ * check to drain in every copy at the same stored version. A save loop never gets here. */
+async function settledDrawing(
+  stored: () => Promise<State>,
+  ...copies: ReturnType<typeof drawingCopy>[]
+) {
+  await expect(async () => {
+    const { version } = await stored();
+    expect(await Promise.all(copies.map((copy) => copy.idleVersion()))).toEqual(
+      copies.map(() => version),
+    );
+    expect((await stored()).version).toBe(version);
+  }).toPass({ timeout: 15_000 });
+  return stored();
+}
+
 test("open copies and an agent draw together without losing anything or sharing a view", async () => {
   test.setTimeout(240_000);
   const cake = await startCake();
@@ -745,16 +767,6 @@ test("open copies and an agent draw together without losing anything or sharing 
   };
   const indexOf = (scene: Scene, id: string) =>
     scene.elements.findIndex((element) => element.id === id);
-  /** Copies that corrected each other's saves would raise the stored version forever. */
-  const settles = async () => {
-    await expect(async () => {
-      const { version } = await stored();
-      // test-time: measurement — Verify the embedded editor makes no further write across its autosave interval.
-      await new Promise((resolve) => setTimeout(resolve, 1_200));
-      expect((await stored()).version).toBe(version);
-    }).toPass({ timeout: 15_000 });
-    return stored();
-  };
   try {
     const page = await cake.open();
     const resize = (width: number, height: number) =>
@@ -792,7 +804,7 @@ test("open copies and an agent draw together without losing anything or sharing 
       background: "#fff9db",
       selected: ["client"],
     });
-    const opened = await settles();
+    const opened = await settledDrawing(stored, chat);
     expect((await chat.shows()).elements).toEqual(opened.value.elements);
     // The previous editor measured text before its font had loaded. Only that size is corrected,
     // around the same center, and only once.
@@ -821,6 +833,7 @@ test("open copies and an agent draw together without losing anything or sharing 
     });
 
     const pane = drawingCopy(page, await openPaneCopy(page, cake.running()));
+    const settles = () => settledDrawing(stored, chat, pane);
     await expect(pane.canvas).toBeVisible();
     await expect.poll(async () => (await pane.shows()).elements.length).toBe(9);
 
@@ -1024,16 +1037,6 @@ test("open copies drop shapes that were erased long ago and keep recently erased
   const stored = () => invoke<State>("artifacts.state.read", stateScope);
   const ids = async () => (await stored()).value.elements.map((element) => element.id);
   const isLive = (element: SceneElement) => element.isDeleted !== true;
-  /** The version stops rising: copies neither correct each other nor save dropped shapes again. */
-  const settles = async () => {
-    await expect(async () => {
-      const { version } = await stored();
-      // test-time: measurement — Verify the embedded editor makes no further write across its autosave interval.
-      await new Promise((resolve) => setTimeout(resolve, 1_200));
-      expect((await stored()).version).toBe(version);
-    }).toPass({ timeout: 15_000 });
-    return stored();
-  };
   try {
     const page = await cake.open();
     await cake.running().evaluate(({ BrowserWindow }) => {
@@ -1056,6 +1059,7 @@ test("open copies drop shapes that were erased long ago and keep recently erased
     const chat = drawingCopy(page, chatCopy(page));
     await expect(chat.canvas).toBeVisible();
     const pane = drawingCopy(page, await openPaneCopy(page, cake.running()));
+    const settles = () => settledDrawing(stored, chat, pane);
     await expect(pane.canvas).toBeVisible();
     for (const copy of [chat, pane])
       await expect.poll(async () => (await copy.shows()).elements.length).toBe(4);
@@ -1124,15 +1128,6 @@ test("a shape that was erased long ago can come back while another copy is open"
   const cake = await startCake();
   const { invoke } = cake;
   const stored = () => invoke<State>("artifacts.state.read", stateScope);
-  const settles = async () => {
-    await expect(async () => {
-      const { version } = await stored();
-      // test-time: measurement — Verify the embedded editor makes no further write across its autosave interval.
-      await new Promise((resolve) => setTimeout(resolve, 1_200));
-      expect((await stored()).version).toBe(version);
-    }).toPass({ timeout: 15_000 });
-    return stored();
-  };
   try {
     const page = await cake.open();
     await cake.running().evaluate(({ BrowserWindow }) => {
@@ -1156,6 +1151,7 @@ test("a shape that was erased long ago can come back while another copy is open"
     const chat = drawingCopy(page, chatCopy(page));
     await expect(chat.canvas).toBeVisible();
     const pane = drawingCopy(page, await openPaneCopy(page, cake.running()));
+    const settles = () => settledDrawing(stored, chat, pane);
     await expect(pane.canvas).toBeVisible();
     for (const copy of [chat, pane])
       await expect.poll(async () => (await copy.shows()).elements.length).toBe(4);

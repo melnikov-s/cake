@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Effect } from "effect";
 import { expect, test } from "@playwright/test";
+import { historyReads } from "./fixtures/history-edge";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import {
   findVisualCaptureScenario,
@@ -247,7 +248,9 @@ for (const mode of [
         await pane.screenshot({ path: testInfo.outputPath("focus-sparse.png") });
         const ranges = transcript.locator('[data-slot="shared-todo-range"]');
         // At the very top the browser itself would not hold the text while a page lands above.
+        const reads = await historyReads(app, "projectTodos.focus");
         for (const loaded of [2, 3]) {
+          const beforeReads = await reads.count();
           const moved = await transcript.evaluate(async (element) => {
             const count = () => element.querySelectorAll('[data-slot="shared-todo-range"]').length;
             const before = count();
@@ -266,8 +269,8 @@ for (const mode of [
             return undefined;
           });
           expect(Math.abs(moved!)).toBeLessThanOrEqual(1);
-          // test-time: measurement — Detect a second automatic range load after the first page arrives.
-          await page.waitForTimeout(300);
+          // Each depth change reauthorizes every preceding page as well as the new one.
+          expect(await reads.afterLayout(transcript)).toBe(beforeReads + loaded);
           await expect(ranges).toHaveCount(loaded);
         }
         await expect(edge).toHaveCount(0);

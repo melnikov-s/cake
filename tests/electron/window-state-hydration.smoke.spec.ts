@@ -186,14 +186,39 @@ for (const failure of ["malformed JSON", "unsupported version", "invalid snapsho
       ).toBeVisible({ timeout: 20_000 });
       await expect(page.getByText(/Window-state saving is disabled for this window/)).toBeVisible();
       const composer = page.getByRole("combobox", { name: "Message Cake Chat", exact: true });
+      // The background dialog driver defaults to "Keep open". Exercise the real failed
+      // flush and choose "Quit without saving" only for this disposable window.
+      const warning = join(f.directory, "shutdown-warning.txt");
+      const saves = await application.evaluateHandle(
+        ({ ipcMain, dialog }, { channel, warning }) => {
+          dialog.showMessageBox = async (
+            first: Electron.BaseWindow | Electron.MessageBoxOptions,
+            second?: Electron.MessageBoxOptions,
+          ) => {
+            const options = second ?? ("message" in first ? first : undefined);
+            const response = options?.buttons?.indexOf("Quit without saving") ?? -1;
+            if (response >= 0)
+              process.getBuiltinModule("node:fs").writeFileSync(warning, options?.detail ?? "");
+            return { response: response < 0 ? 0 : response, checkboxChecked: false };
+          };
+          const writes: unknown[] = [];
+          ipcMain.on(channel, (_event, message) => {
+            if (message?.tag === "windowState.save") writes.push(message);
+          });
+          return writes;
+        },
+        { channel: rpcRequestChannel, warning },
+      );
+      await page.clock.install();
       await composer.fill("New input after failed hydration");
       await expect(composer).toHaveValue("New input after failed hydration");
       // Exercise the ordinary debounced save, then the native shutdown flush separately.
-      // test-time: measurement — Prove the real debounced save does not overwrite the file before shutdown flush.
-      await page.waitForTimeout(2_500);
+      await page.clock.runFor(2_500);
+      expect(await saves.evaluate((writes) => writes.length)).toBe(0);
       expect(await readFile(f.document, "utf8")).toBe(original);
       await application.close();
       closed = true;
+      expect(await readFile(warning, "utf8")).toContain("Window-state saving is disabled");
       expect(await readFile(f.document, "utf8")).toBe(original);
       expect(original).toContain(originalInput);
       expect(original).toContain(localDraft);

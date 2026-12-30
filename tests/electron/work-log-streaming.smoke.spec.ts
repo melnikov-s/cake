@@ -144,19 +144,47 @@ async function verifyStreamingWorkLog(theme: "dark" | "light") {
     const summary = log.locator(":scope > summary");
     const action = summary.locator("small > span");
     await expect(action).toHaveText("Thinking…");
+    await page.clock.install();
+    // Collapsed text isn't mounted. Wait for each real Pi delta on the renderer wire
+    // before advancing the renderer's clock or checking the original summary node.
+    const window = await application.browserWindow(page);
+    const delivered = await window.evaluateHandle(({ webContents: contents }) => {
+      const send = contents.send.bind(contents);
+      const updates = new Set<string>();
+      contents.send = (channel, ...args) => {
+        send(channel, ...args);
+        if (channel === "cake:rpc:response" && args[0]?._tag === "Chunk") {
+          for (const match of JSON.stringify(args[0].values).matchAll(
+            /Collapsed reasoning update \d+/g,
+          ))
+            updates.add(match[0]);
+        }
+      };
+      return {
+        updates,
+        restore: () => {
+          contents.send = send;
+        },
+      };
+    });
     const reasoningAction = await action.elementHandle();
     for (let index = 0; index < 3; index += 1) {
-      sendReasoning(`Collapsed reasoning update ${index}.\n\n`);
+      const update = `Collapsed reasoning update ${index}`;
+      sendReasoning(`${update}.\n\n`);
+      await expect
+        .poll(() => delivered.evaluate(({ updates }) => Array.from(updates)))
+        .toContain(update);
       await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
-      // test-time: measurement — Check that delayed highlighting does not replace a still-streaming row.
-      await page.waitForTimeout(100);
+      await page.clock.runFor(100);
       expect(await reasoningAction?.evaluate((element) => element.isConnected)).toBe(true);
       await expect(action).toHaveText("Thinking…");
     }
+    await delivered.evaluate(({ restore }) => restore());
     await summary.click();
     const content = log.locator('[data-slot="work-log-content"]');
     await expect(content).toBeVisible();
     await content.getByRole("button", { name: "Thinking…", exact: true }).click();
+    await expect(content).toContainText("Collapsed reasoning update 2.");
     const reasoningTimer = content
       .locator('[data-part-id^="reasoning-"]')
       .getByLabel("elapsed time", { exact: true });
@@ -321,6 +349,26 @@ async function verifyStreamingWorkLog(theme: "dark" | "light") {
     const continuityResult = await continuity.evaluate((tracker) => tracker.stop());
     expect(continuityResult).toEqual({ lostHighlight: false, highlightedAtEnd: true });
 
+    // Worker completion doesn't follow the renderer clock. Catch requests even if a
+    // slow response would arrive after the next edit and be discarded by React.
+    const highlights = await page.evaluateHandle(() => {
+      const requests: string[] = [];
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (
+        message,
+        options?: Transferable[] | StructuredSerializeOptions,
+      ) {
+        const code = message?.code;
+        if (typeof code === "string" && code.includes("streamed0_29")) requests.push(code);
+        post.call(this, message, Array.isArray(options) ? { transfer: options } : options);
+      };
+      return {
+        requests,
+        restore: () => {
+          Worker.prototype.postMessage = post;
+        },
+      };
+    });
     // Stream an edit's partial JSON arguments through Pi, not DOM-only changes.
     sendDelta({
       tool_calls: [
@@ -347,6 +395,10 @@ async function verifyStreamingWorkLog(theme: "dark" | "light") {
         tool_calls: [{ index: 0, function: { arguments: JSON.stringify(text).slice(1, -1) } }],
       });
       await expect(diff).toContainText(`streamed${index}_29`);
+      const row = await diff
+        .getByRole("row")
+        .filter({ hasText: `streamed${index}_29` })
+        .elementHandle();
       await expect
         .poll(() =>
           diffScroll.evaluate(
@@ -356,8 +408,9 @@ async function verifyStreamingWorkLog(theme: "dark" | "light") {
         .toBeLessThanOrEqual(1);
       // Streaming code stays plain until settled, rather than alternating
       // between unhighlighted and asynchronously highlighted text every chunk.
-      // test-time: measurement — Check that delayed highlighting does not replace a still-streaming row.
-      await page.waitForTimeout(200);
+      await page.clock.runFor(200);
+      expect(await highlights.evaluate(({ requests }) => requests.length)).toBe(0);
+      expect(await row.evaluate((element) => element.isConnected)).toBe(true);
       await expect(diff.locator(".syntax-token")).toHaveCount(0);
       expect(await originalContent.evaluate((element) => element.isConnected)).toBe(true);
     }
@@ -382,6 +435,12 @@ async function verifyStreamingWorkLog(theme: "dark" | "light") {
     const streamingFileDiff = diff.getByLabel("Streaming changes to second.ts");
     await expect(streamingFileDiff).toBeVisible();
     await expect.poll(() => settledFileDiff.locator(".syntax-token").count()).toBeGreaterThan(0);
+    expect(
+      await highlights.evaluate(({ requests, restore }) => {
+        restore();
+        return requests.some((code) => code.includes("streamed3_29"));
+      }),
+    ).toBe(true);
     await expect(streamingFileDiff.locator(".syntax-token")).toHaveCount(0);
     sendDelta({
       tool_calls: [{ index: 1, function: { arguments: ' 2;"}' } }],

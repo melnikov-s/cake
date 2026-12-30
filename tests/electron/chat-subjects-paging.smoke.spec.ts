@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
+import { historyReads } from "./fixtures/history-edge";
 import { _electron as electron } from "../../scripts/queued-electron.mjs";
 import { dialogue, seedPermanentChat } from "../helpers/permanentChat";
 import { seedIdleModel } from "./fixtures/fixture-model";
@@ -47,14 +48,14 @@ test("a subject's older messages load while scrolling up, without moving the tex
     await page.getByRole("button", { name: "Browse context", exact: true }).first().click();
     const context = page.getByRole("dialog", { name: "Context", exact: true });
     await context.getByRole("button", { name: "Topics", exact: true }).click();
+    const reads = await historyReads(app, "sessionChats.subjectMessages");
     await context.getByRole("button", { name: /Release schedule/ }).click();
     const messages = context.locator("[data-subject-message]");
     const heading = context.getByRole("heading", { name: "Release schedule" });
     const scroller = heading.locator('xpath=ancestor::*[contains(@class, "overflow-auto")]');
     // The newest page starts on screen, so one more loads above it, and no further ones.
     await expect(messages).toHaveCount(60);
-    // test-time: measurement — Observe a quiet window after paging to catch an unintended second fetch.
-    await page.waitForTimeout(500);
+    expect(await reads.afterLayout(scroller)).toBe(2);
     await expect(messages).toHaveCount(60);
     await expect(messages.nth(30)).toBeInViewport();
     await expect(heading).toBeInViewport();
@@ -74,8 +75,7 @@ test("a subject's older messages load while scrolling up, without moving the tex
       });
       expect(Math.abs(moved)).toBeLessThanOrEqual(1);
       await expect(messages).toHaveCount(loaded);
-      // test-time: measurement — Observe a quiet window after paging to catch an unintended second fetch.
-      await page.waitForTimeout(200);
+      expect(await reads.afterLayout(scroller)).toBe(loaded / 30);
       await expect(messages).toHaveCount(loaded);
     }
     await expect(context.locator('[data-slot="history-edge"]')).toHaveCount(0);

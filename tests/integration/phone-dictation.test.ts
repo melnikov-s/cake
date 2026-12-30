@@ -560,8 +560,10 @@ describe.skipIf(!existsSync(webkit.executablePath()))("dictation in Safari's eng
               const { resume } = AudioContext.prototype;
               // Never answers. The sound still starts, unless the test holds it back.
               AudioContext.prototype.resume = function () {
-                if (document.documentElement.dataset.testSilent) void this.suspend();
-                else void resume.call(this);
+                if (document.documentElement.dataset.testSilent) {
+                  void this.suspend();
+                  document.documentElement.dataset.testResume = "pending";
+                } else void resume.call(this);
                 return new Promise(() => {});
               };
               AudioEncoder.prototype.flush = () => new Promise(() => {});
@@ -569,18 +571,23 @@ describe.skipIf(!existsSync(webkit.executablePath()))("dictation in Safari's eng
           },
         },
         async ({ page }) => {
+          const start = new Date();
+          await page.clock.install({ time: start });
+          await page.clock.pauseAt(new Date(start.getTime() + 1_000));
           await page.evaluate(() => (document.documentElement.dataset.testSilent = "true"));
           await button(page, "Dictate").tap();
           await browserExpect(barOf(page)).toHaveAttribute("data-phase", "starting");
-          // test-time: measurement — Verify the stuck WebKit microphone stays in startup until its actual deadline.
-          await pause(4_600);
+          await browserExpect(page.locator("html")).toHaveAttribute("data-test-resume", "pending");
+          await page.clock.fastForward(4_600);
           await browserExpect(barOf(page)).toHaveAttribute("data-phase", "starting", {
             timeout: 1,
           });
+          await page.clock.fastForward(400);
           await browserExpect(page.getByText(/The microphone didn't start/)).toBeVisible({
             timeout: 10_000,
           });
           await page.screenshot({ path: `${shots}/webkit-microphone-stuck.png` });
+          await page.clock.resume();
           await page.evaluate(() => delete document.documentElement.dataset.testSilent);
           await button(page, "Dictate").tap();
           await browserExpect.poll(() => recordedSeconds(page)).toBeGreaterThanOrEqual(1);
