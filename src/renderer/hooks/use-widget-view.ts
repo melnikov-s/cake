@@ -78,6 +78,9 @@ export function useWidgetView(
           void answer(id, () => view.control(action));
           return;
         }
+        case "view-fullscreen":
+          void answer(message.value.id, () => view.openFullscreen());
+          return;
         case "view-send": {
           const decoded = decodeWidgetChatMessage(message.value.message);
           void answer(message.value.id, () => {

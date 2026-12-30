@@ -128,7 +128,13 @@ export const ArtifactPresentationSurface = observer(function ArtifactPresentatio
       onClose={onClose}
       toolbar={
         <>
-          {toolbarRef && <div ref={toolbarRef} className="flex min-w-0 items-center" />}
+          {toolbarRef && (
+            <div
+              ref={toolbarRef}
+              // A phone has no room for these beside Cake's own controls.
+              className="flex min-w-0 items-center phone:order-last phone:h-11 phone:w-full phone:justify-end phone:empty:hidden"
+            />
+          )}
           <ArtifactAttachmentMenu
             artifact={artifact}
             sessionId={ownerId ?? openedFrom ?? artifact.sessionId}

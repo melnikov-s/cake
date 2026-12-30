@@ -115,6 +115,7 @@ export const ArtifactLineageDetail = observer(function ArtifactLineageDetail({
       record={record}
       viewingSurface="library"
       fullscreen={fullscreen}
+      onFullscreen={() => setFullscreen(true)}
       onClose={() => setFullscreen(false)}
       toolbar={toolbar}
       stateSessionId={currentLink ? activeSessionId : undefined}

@@ -418,8 +418,9 @@ not prove that workflow.
 
 ## Messages from Talk & Draw
 
-In the Artifacts tab, the Widgets tab, Fullscreen and its own window the drawing has a
-Talk & Draw button. The user speaks and marks the drawing, and the drawing sends both to
+The drawing has a Talk & Draw button on Cake's toolbar. In a message of the chat it opens the
+drawing full screen and starts at once. In the Artifacts tab, the Widgets tab, Fullscreen and its
+own window it starts in place. A drawing attached to an edge of the chat has none. The user speaks and marks the drawing, and the drawing sends both to
 the chat:
 
 ```text
@@ -468,7 +469,7 @@ skills/libraries can use the same mechanism. Renderer changes need real renderin
 ordinary new diagrams only supply JSON state. Template changes apply after skill
 preparation to newly instantiated drawings, not already accepted widgets. An existing
 drawing keeps the program it was made with, so one from an older version may lack Talk &
-Draw or a later fix. When the user wants it, call `widgets.update-from-template {lineageId}`:
+Draw, its button in the chat or a later fix. When the user wants it, call `widgets.update-from-template {lineageId}`:
 the drawing, its links and its ID stay. Never change its source by hand for that.
 
 Talk & Draw is code of this template too. It uses the widget SDK's toolbar actions,

@@ -14,6 +14,7 @@ import { ParakeetWorker } from "../../src/services/dictation/local-parakeet";
 import { ArtifactStorage } from "../../src/services/storage/ArtifactStorage";
 import { compileInlineWidget } from "../../src/services/widgets/inline-widget-service";
 import { WidgetBrowserOutputs } from "../../src/services/widgets/WidgetBrowserOutputs";
+import { drawingState } from "../fixtures/drawing-state";
 import { minutesWidget } from "../fixtures/minutes-widget";
 import { installedDictationState } from "../helpers/dictation";
 import { phoneLayoutProblems } from "./fixtures/browser-navigation";
@@ -153,10 +154,15 @@ const widgetId = "drawing";
 /** The last answer in the chat shows the widget. */
 const showsWidget = (turn: number) =>
   turn === 299 ? `![Live](cake://artifact/${widgetId})` : `Earlier answer ${turn}`;
-/** Publishes a widget as an agent does, and opens it over the whole screen of the tablet. */
-async function openWidget(
+/** Publishes a widget as an agent does, and shows it in the chat. */
+async function showWidget(
   { page, request, projectChatId, project }: Cake,
-  widget: { language: "html" | "react"; source: string; packageDirectory?: string },
+  widget: {
+    language: "html" | "react";
+    source: string;
+    packageDirectory?: string;
+    state?: typeof drawingState;
+  },
 ) {
   const { language, source } = widget;
   const compiled = await compileInlineWidget(language, source, "artifact", {
@@ -200,12 +206,24 @@ async function openWidget(
           },
         ),
       );
+      const { state } = widget;
+      if (state)
+        yield* Effect.flatMap(ArtifactStorage, (storage) =>
+          storage.replaceState({ lineageId, expectedVersion: 0, value: state }),
+        );
     }),
   );
   await page.goto(new URL(`/project-chat/${projectChatId.split(":")[1]}`, page.url()).href);
-  await button(page, "View Board fullscreen").last().tap();
   return page.locator('iframe[title="Board"]').last().contentFrame();
 }
+/** Opens it over the whole screen of the tablet. */
+async function openWidget(cake: Cake, widget: Parameters<typeof showWidget>[1]) {
+  const frame = await showWidget(cake, widget);
+  await button(cake.page, "View Board fullscreen").last().tap();
+  return frame;
+}
+const readDrawingTemplate = () =>
+  readFile(resolve(".agents/skills/excalidraw-artifacts/assets/editor.tsx"), "utf8");
 
 const scriptedEngine = () =>
   Layer.mock(Dictation, {
@@ -457,6 +475,76 @@ describe.skipIf(!existsSync(webkit.executablePath()))("dictation in Safari's eng
     90_000,
   );
 
+  it.skipIf(!widgetPackages).each([
+    ["tablet", tablet],
+    ["phone", phone],
+  ])(
+    "starts Talk & Draw in full screen with one tap on the drawing in the chat of a %s",
+    (name, device) =>
+      onPhone({ ...safari, device, earlierAnswer: showsWidget }, async (cake) => {
+        const { page } = cake;
+        const place = "api.current = next;";
+        const template = await readDrawingTemplate();
+        expect(template.split(place)).toHaveLength(2);
+        const frame = await showWidget(cake, {
+          language: "react",
+          source: template.replace(place, `${place} Reflect.set(globalThis, "testDrawing", next);`),
+          packageDirectory: widgetPackages!,
+          state: drawingState,
+        });
+        await browserExpect(frame.locator(".excalidraw canvas").first()).toBeVisible({
+          timeout: 20_000,
+        });
+        const shown = () =>
+          frame.locator("body").evaluate((body) => {
+            const drawing = Reflect.get(globalThis, "testDrawing");
+            const { scrollX, scrollY, zoom } = drawing.getAppState();
+            const names = drawing.getSceneElements().map(({ id }: { id: string }) => id);
+            return { scrollX, scrollY, zoom: zoom.value, names, kept: body.dataset.kept };
+          });
+        await browserExpect.poll(async () => (await shown()).names.length).toBe(8);
+        await button(page, "Talk & Draw").last().scrollIntoViewIfNeeded();
+        await browserExpect(button(page, "Talk & Draw").last()).toBeInViewport({ ratio: 0.99 });
+        await page.screenshot({ path: `${shots}/webkit-${name}-drawing-in-chat.png` });
+
+        await frame.locator("body").evaluate((body) => {
+          body.dataset.kept = "the same document";
+          const drawing = Reflect.get(globalThis, "testDrawing");
+          const elements = drawing.getSceneElements();
+          drawing.updateScene({
+            elements: [...elements, { ...elements[0], id: "unsaved", x: 40, y: 240 }],
+            appState: { scrollX: 35, scrollY: 60, zoom: { value: 0.6 } },
+          });
+        });
+        const before = await shown();
+        expect(before).toMatchObject({ scrollX: 35, scrollY: 60, zoom: 0.6 });
+        await button(page, "Talk & Draw").last().tap();
+        await browserExpect(
+          page
+            .getByRole("dialog", { name: "Board" })
+            .getByRole("button", { name: "Stop recording in Board" }),
+        ).toBeVisible();
+        await browserExpect(frame.getByRole("toolbar", { name: "Mark tools" })).toBeVisible();
+        expect(await shown()).toEqual(before);
+        for (const label of ["Send", "Stop recording in Board"])
+          await page
+            .getByRole("dialog", { name: "Board" })
+            .getByRole("button", { name: label, exact: true })
+            .click({ trial: true });
+        await page.screenshot({ path: `${shots}/webkit-${name}-drawing-recording.png` });
+
+        if (name === "phone") {
+          await button(page, "More actions of Board").tap();
+          await page.getByRole("menuitem", { name: "Cancel" }).tap();
+        } else await button(page, "Cancel").tap();
+        await browserExpect(button(page, "Talk & Draw")).toBeInViewport({ ratio: 0.99 });
+        await page.screenshot({ path: `${shots}/webkit-${name}-drawing-fullscreen.png` });
+        await button(page, "Exit fullscreen Board").tap();
+        expect(await shown()).toEqual(before);
+      }),
+    90_000,
+  );
+
   it(
     "recovers when Safari never starts the audio or never finishes the compression",
     () =>
@@ -683,10 +771,7 @@ describe.skipIf(!model || !helper)("dictation on a phone with the real speech en
         },
         async (cake) => {
           const { page, model: chat } = cake;
-          const source = await readFile(
-            resolve(".agents/skills/excalidraw-artifacts/assets/editor.tsx"),
-            "utf8",
-          );
+          const source = await readDrawingTemplate();
           const frame = await openWidget(cake, {
             language: "react",
             source,

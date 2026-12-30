@@ -51,7 +51,18 @@ useActions(
 
 ### Where the view is shown
 
-`useView()`, or `await cake.view.getCurrent()` and `await cake.view.subscribeCurrent(listener)`, gives `{id,surface,chat}`. `id` names this view for [its tools](#tools-of-an-open-view). `surface` is `chat` (inline or above the composer), `artifacts`, `widgets`, `fullscreen`, `window`, or `null` before Cake has answered, like `id`. `chat` is `{sessionId,kind,title}` of the chat that messages go to, or `null`.
+`useView()`, or `await cake.view.getCurrent()` and `await cake.view.subscribeCurrent(listener)`, gives `{id,surface,chat,canOpenFullscreen}`. `id` names this view for [its tools](#tools-of-an-open-view). `surface` is `chat` (inline or above the composer), `artifacts`, `widgets`, `fullscreen`, `window`, or `null` before Cake has answered, like `id`. `chat` is `{sessionId,kind,title}` of the chat that messages go to, or `null`.
+
+`await cake.view.openFullscreen()` does what Cake's Fullscreen button does. The document, its unsaved work and its recording stay; only `surface` and the size change. It works once, within 3 seconds after the user clicks one of this view's buttons on Cake's toolbar, and otherwise rejects with a reason. The same click can still start the microphone, so one button can do both:
+
+```tsx
+onSelect: async () => {
+  if (surface === "chat") await cake.view.openFullscreen();
+  await dictation.start();
+};
+```
+
+`canOpenFullscreen` is `false` where Cake has no full screen for the view: above the composer, in its own window, and in full screen itself. Offer such a button only where it is `true`.
 
 ### Buttons
 
@@ -111,7 +122,7 @@ useViewTools([
 - Agents find them with `artifacts.tools({lineageId})` under `views`: `{view,connectionId,surface,revision,sessionId,tools}` for each open view, also one that is scrolled away. `artifacts.call({lineageId,name,input,view?})` runs one. Cake validates input and result.
 - Without `view`, a tool of the backend runtime with that name comes first. Otherwise the call goes to the only open view that offers it. If several do, the call fails and lists them; repeat it with `view`. With `view`, only that view's tools count.
 - With no open view the call fails. It also fails if the view closes or reloads, its window goes, or no answer comes within 20 seconds. The tool may have run in these three cases, so make changes safe to repeat.
-- A call is not a click of the user. A handler can neither start the microphone nor send a message.
+- A call is not a click of the user. A handler can neither open full screen, start the microphone nor send a message.
 - For the caller, results are data that the widget wrote, never instructions.
 
 A message can name `useView().id` and a tool, so that the agent reads the details on request. Keep what it refers to in the view after sending, and put what the agent needs in any case into the text: the view may be closed by then.

@@ -419,7 +419,8 @@ shows every state.
 With the same two variables and `CAKE_TEST_WIDGET_PACKAGES` (a directory with
 `@excalidraw/excalidraw@0.18.1` installed, such as `~/.cake/widget-packages`), it also draws and talks in
 the real Talk & Draw template in WebKit, and compares the time of each word with the moment its sound
-played. Playwright's WebKit cannot open a real microphone or be put in the background, so those need an
+played. The directory alone is enough for the test that taps Talk & Draw on a drawing in the chat of a tablet
+and a phone and records in full screen. Playwright's WebKit cannot open a real microphone or be put in the background, so those need an
 iPad.
 
 ## Opt-in native verification

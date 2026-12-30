@@ -172,6 +172,11 @@ export const WidgetViewMessage = Schema.Union([
   }),
   Schema.Struct({
     ...envelope,
+    type: Schema.Literal("view-fullscreen"),
+    value: Schema.Struct({ id: requestId }),
+  }),
+  Schema.Struct({
+    ...envelope,
     type: Schema.Literal("view-send"),
     value: Schema.Struct({ id: requestId, message: Schema.Unknown }),
   }),

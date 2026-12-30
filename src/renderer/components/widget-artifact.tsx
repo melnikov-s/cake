@@ -47,6 +47,8 @@ interface WidgetArtifactProps extends WidgetFrameProps {
   chatSessionId?: string | null;
   /** The host's toolbar. Null until it is there; without one the buttons sit above the frame. */
   toolbar?: HTMLElement | null;
+  /** Shows this view full screen without a new document. Missing where it already is or can't be. */
+  onFullscreen?(): void;
 }
 
 /** Another widget in the same place is another view: nothing of the last one stays. */
@@ -58,6 +60,7 @@ const WidgetView = observer(function WidgetView({
   surface,
   chatSessionId,
   toolbar,
+  onFullscreen,
   ...frame
 }: WidgetArtifactProps) {
   const { inlineWidgets, viewSession, fill, presentation } = frame;
@@ -76,6 +79,9 @@ const WidgetView = observer(function WidgetView({
       : (chatSessionId ?? undefined);
   const chat = sessionId ? views?.props.chat(sessionId) : undefined;
   const { kind, title } = chat ?? {};
+  const onFullscreenRef = useRef(onFullscreen);
+  onFullscreenRef.current = onFullscreen;
+  const canOpenFullscreen = Boolean(onFullscreen);
   useLayoutEffect(() => {
     views?.show(id, {
       surface,
@@ -85,8 +91,20 @@ const WidgetView = observer(function WidgetView({
         ...(artifact.title ? { title: artifact.title.slice(0, 512) } : null),
       },
       chat: sessionId && kind && title ? { sessionId, kind, title } : null,
+      ...(canOpenFullscreen && { openFullscreen: () => onFullscreenRef.current?.() }),
     });
-  }, [views, id, surface, artifact.id, artifact.revision, artifact.title, sessionId, kind, title]);
+  }, [
+    views,
+    id,
+    surface,
+    artifact.id,
+    artifact.revision,
+    artifact.title,
+    sessionId,
+    kind,
+    title,
+    canOpenFullscreen,
+  ]);
   useLayoutEffect(() => () => views?.close(id), [views, id]);
   const controls = view && (
     <WidgetToolbar view={view} divided={Boolean(toolbar) && surface !== "window"} />
@@ -137,6 +155,7 @@ const WidgetFrame = observer(function WidgetFrame({
   const openView = view?.viewId ?? null;
   const surface = view?.source.surface ?? null;
   const chat = view?.source.chat ?? null;
+  const canOpenFullscreen = Boolean(view?.source.openFullscreen);
   const postContext = useCallback(() => {
     if (!state?.compiled) return;
     iframe.current?.contentWindow?.postMessage(
@@ -151,11 +170,12 @@ const WidgetFrame = observer(function WidgetFrame({
           openView,
           surface,
           chat: chat && { ...chat },
+          canOpenFullscreen,
         },
       },
       "*",
     );
-  }, [id, navigation, state?.compiled, viewSession, openView, surface, chat]);
+  }, [id, navigation, state?.compiled, viewSession, openView, surface, chat, canOpenFullscreen]);
   const iframe = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(220);
   const [readyToken, setReadyToken] = useState<string>();

@@ -64,10 +64,10 @@ export const widgetSdkBridge = `
     dictationSnapshot = Object.freeze({ ...dictationSnapshot, ...state });
     for (const listener of dictationListeners) listener();
   });
-  let viewSnapshot = Object.freeze({ id: null, surface: null, chat: null });
+  let viewSnapshot = Object.freeze({ id: null, surface: null, chat: null, canOpenFullscreen: false });
   let viewJson = JSON.stringify(viewSnapshot);
   const currentView = () => {
-    const next = { id: contextSnapshot?.openView ?? null, surface: contextSnapshot?.surface ?? null, chat: contextSnapshot?.chat ?? null };
+    const next = { id: contextSnapshot?.openView ?? null, surface: contextSnapshot?.surface ?? null, chat: contextSnapshot?.chat ?? null, canOpenFullscreen: contextSnapshot?.canOpenFullscreen ?? false };
     const json = JSON.stringify(next);
     if (json !== viewJson) { viewJson = json; viewSnapshot = Object.freeze(next); }
     return viewSnapshot;
@@ -104,6 +104,7 @@ export const widgetSdkBridge = `
         contextListeners.add(receive);
         return () => contextListeners.delete(receive);
       },
+      openFullscreen: () => requestCall("view-fullscreen", {}),
       setTools,
     }),
     actions: Object.freeze({ set: setActions }),

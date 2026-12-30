@@ -54,10 +54,12 @@ export const WidgetPaneActions = observer(function WidgetPaneActions({
 export const WidgetPaneView = observer(function WidgetPaneView({
   source,
   fullscreen,
+  onFullscreen,
   onExitFullscreen,
 }: {
   source: WidgetPaneSource;
   fullscreen: boolean;
+  onFullscreen(): void;
   onExitFullscreen(): void;
 }) {
   const root = useStore(RootStore);
@@ -93,6 +95,7 @@ export const WidgetPaneView = observer(function WidgetPaneView({
         inlineWidgets={root.inlineWidgetStore}
         linkedStateOnly={!attachmentId && !linked}
         surface={fullscreen ? "fullscreen" : "widgets"}
+        onFullscreen={fullscreen ? undefined : onFullscreen}
         chatSessionId={sessionId ?? null}
         toolbar={fullscreen ? fullscreenToolbar : undefined}
         fill

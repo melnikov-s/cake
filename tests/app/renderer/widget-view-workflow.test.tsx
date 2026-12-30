@@ -45,6 +45,10 @@ interface WidgetApi {
   };
   chat: { send(message: unknown): Promise<unknown> };
   actions: { set(actions: unknown): Promise<unknown> };
+  view: {
+    getCurrent(): Promise<{ surface: string | null; canOpenFullscreen: boolean }>;
+    openFullscreen(): Promise<unknown>;
+  };
 }
 
 const lineageId = decodeArtifactLineageId("minutes");
@@ -324,6 +328,79 @@ it.each(apps)(
     expect(test.audio.listening).toBe(false);
   },
 );
+
+it.each(apps)(
+  "records in full screen after one click in the chat, in the same document (%s)",
+  async (_app, browserHost) => {
+    using test = setup({ browserHost });
+    const view = await test.show({ presentation: "inline" });
+    await waitFor(() =>
+      expect(view.ui.getByRole("button", { name: "Take minutes full screen" })).toBeTruthy(),
+    );
+    const unsaved = view.page.document.body.appendChild(view.page.document.createElement("input"));
+    unsaved.value = "Not saved yet";
+
+    await test.press("Take minutes full screen");
+    await test.audio.wait(800);
+    const fullscreen = within(screen.getByRole("dialog", { name: "Minutes" }));
+    expect(fullscreen.getByRole("button", { name: "Stop recording in Minutes" })).toBeTruthy();
+    expect(test.audio.listening).toBe(true);
+    expect(await view.api.view.getCurrent()).toMatchObject({
+      surface: "fullscreen",
+      canOpenFullscreen: false,
+    });
+    // The frame was neither replaced nor loaded again.
+    expect(document.querySelectorAll("iframe")).toHaveLength(1);
+    expect(document.querySelector("iframe")).toBe(view.frame);
+    expect(unsaved.isConnected && unsaved.value).toBe("Not saved yet");
+
+    await test.press("Mark this moment");
+    await test.audio.wait(1_000);
+    await test.press("Send minutes");
+    await waitFor(() => expect(test.prompt).toHaveBeenCalledOnce());
+    expect(test.prompt.mock.calls[0]![0]).toMatchObject({
+      sessionId: "planning",
+      text: expect.stringContaining("The budget is approved | 800:is"),
+    });
+  },
+);
+
+it("opens full screen only right after a real click, once for each", async () => {
+  using test = setup();
+  const view = await test.show({ presentation: "inline" });
+  const button = await waitFor(() =>
+    view.ui.getByRole("button", { name: "Take minutes full screen" }),
+  );
+  const refused = async () => {
+    await expect(view.api.view.openFullscreen()).rejects.toThrow("only right after the user");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  };
+  await refused();
+  await userEvent.click(button);
+  await act(async () => button.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+  await refused();
+
+  await test.click(view);
+  await test.audio.wait(4_000);
+  await refused();
+  await test.click(view);
+  view.update({ presentation: "inline", openedFrom: "release" });
+  await refused();
+
+  await test.click(view);
+  await act(async () => void (await view.api.view.openFullscreen()));
+  await userEvent.click(screen.getByRole("button", { name: "Exit fullscreen Minutes" }));
+  await refused();
+});
+
+it("tells a widget where Cake has no full screen for it", async () => {
+  using test = setup();
+  const view = await test.show({ presentation: "page" });
+  await waitFor(() => expect(view.ui.getByRole("button", { name: "Take minutes" })).toBeTruthy());
+  expect((await view.api.view.getCurrent()).canOpenFullscreen).toBe(false);
+  await test.click(view);
+  await expect(view.api.view.openFullscreen()).rejects.toThrow("can't be shown full screen");
+});
 
 it("lets a click act only in the chat in which it was made", async () => {
   using test = setup();

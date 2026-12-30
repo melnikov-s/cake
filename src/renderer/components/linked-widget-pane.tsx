@@ -38,6 +38,7 @@ export const LinkedWidgetPane = observer(function LinkedWidgetPane({
           <WidgetPaneView
             source={source}
             fullscreen={fullscreen}
+            onFullscreen={() => setFullscreen(true)}
             onExitFullscreen={() => setFullscreen(false)}
           />
         ) : directory.openError ? (

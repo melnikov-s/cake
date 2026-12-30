@@ -323,7 +323,9 @@ export const WidgetToolbar = observer(function WidgetToolbar({
           <RecordingStatus view={view} />
         </div>
       )}
-      {divided && <div aria-hidden="true" className="h-4 w-px shrink-0 bg-border/60" />}
+      {divided && (
+        <div aria-hidden="true" className="h-4 w-px shrink-0 bg-border/60 phone:hidden" />
+      )}
     </div>
   );
 });

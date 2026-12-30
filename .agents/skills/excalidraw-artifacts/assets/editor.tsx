@@ -1310,7 +1310,7 @@ const talkStyles = `
 .talk-bar button:hover { background: var(--muted); }
 .talk-bar button[aria-pressed="true"] { background: var(--primary); color: var(--primary-foreground); }
 .talk-bar button:disabled { opacity: 0.45; }
-.talk-active .layer-ui__wrapper, .talk-active .App-menu, .talk-active .App-bottom-bar { display: none; }
+.talk-active .layer-ui__wrapper, .talk-active .App-menu, .talk-active .App-top-bar, .talk-active .App-bottom-bar { display: none; }
 `;
 
 /** The buttons on Cake's toolbar, and while the user talks, the marks above the inert drawing. */
@@ -1322,7 +1322,7 @@ function TalkAndDraw({
   library: ExcalidrawLibrary;
 }) {
   const cake = useCake();
-  const { id: view, surface, chat } = useView();
+  const { id: view, surface, chat, canOpenFullscreen } = useView();
   const dictation = useDictation();
   const { phase } = dictation;
   // Cake keeps the recording until it is sent or discarded, so it says whether marks are possible.
@@ -1368,6 +1368,8 @@ function TalkAndDraw({
 
   const talk = async () => {
     if (chat) session.current = { chat: chat.sessionId, title: chat.title };
+    // The small copy in the chat has no room for marks. The same click opens it and starts.
+    if (surface === "chat") await cake.view.openFullscreen();
     await dictation.start();
   };
   const send = async () => {
@@ -1483,7 +1485,7 @@ function TalkAndDraw({
             onSelect: send,
           },
         ]
-      : chat && surface && surface !== "chat"
+      : chat && surface && (surface !== "chat" || canOpenFullscreen)
         ? [
             {
               id: "talk",

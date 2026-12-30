@@ -160,6 +160,7 @@ export const WidgetAttachment = observer(function WidgetAttachment({
             <WidgetPaneView
               source={source}
               fullscreen={fullscreen}
+              onFullscreen={() => setFullscreen(true)}
               onExitFullscreen={() => setFullscreen(false)}
             />
           ) : (

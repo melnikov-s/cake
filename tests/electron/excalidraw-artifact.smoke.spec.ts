@@ -1270,10 +1270,10 @@ test("a drawing in its own window takes a pen and stays in step with the chat", 
     const action = panel.getByRole("button", {
       name: "Open Captured widget fixture in its own window",
     });
-    // Beside the chat there is room to talk about the drawing. Its small copy in the chat has none.
+    // The small copy in the chat has the button too. There it opens full screen first.
     const talkButton = { name: "Talk & Draw", exact: true };
     await expect(panel.getByRole("button", talkButton)).toBeVisible();
-    await expect(page.getByRole("button", talkButton)).toHaveCount(1);
+    await expect(page.getByRole("button", talkButton)).toHaveCount(2);
     await action.hover();
     await expect(page.getByText("Open in its own window", { exact: true }).last()).toBeVisible();
     await page.screenshot({

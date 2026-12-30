@@ -110,7 +110,7 @@ export function FullscreenSurface({
       onMouseDown={mode === "dialog" ? onClose : undefined}
     >
       <header
-        className="box-content flex h-title-bar shrink-0 items-center justify-between gap-4 border-b border-border/65 bg-background/95 pr-3.5 pl-[84px] backdrop-blur-md [-webkit-app-region:drag]"
+        className="box-content flex h-title-bar shrink-0 items-center justify-between gap-4 border-b border-border/65 bg-background/95 pr-3.5 pl-[84px] backdrop-blur-md phone:h-auto phone:min-h-title-bar phone:flex-wrap phone:gap-x-1.5 phone:gap-y-0 phone:pl-3.5 [-webkit-app-region:drag]"
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="flex min-w-20 flex-1 items-center gap-2">
@@ -129,7 +129,7 @@ export function FullscreenSurface({
             {title}
           </h2>
         </div>
-        <div className="flex min-w-0 items-center gap-1.5 [-webkit-app-region:no-drag] *:shrink-0 [&>*:has([data-slot=widget-toolbar])]:shrink">
+        <div className="flex min-w-0 items-center gap-1.5 [-webkit-app-region:no-drag] phone:contents *:shrink-0 [&>*:has([data-slot=widget-toolbar])]:shrink">
           {toolbar}
           {toolbar && <div className="mx-0.5 h-4 w-px shrink-0 bg-border/60" aria-hidden="true" />}
           <IconButton

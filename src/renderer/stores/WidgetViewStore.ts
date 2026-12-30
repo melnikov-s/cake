@@ -25,6 +25,8 @@ export interface WidgetViewSource {
   readonly surface: WidgetSurface;
   /** The chat that shows this view. */
   readonly chat: WidgetViewChat | null;
+  /** Does what Cake's own Fullscreen button does. Missing where this view has none. */
+  readonly openFullscreen?: () => void;
 }
 export type WidgetDictationControl = "start" | "pause" | "resume" | "stop" | "cancel";
 
@@ -32,15 +34,18 @@ export type WidgetDictationControl = "start" | "pause" | "resume" | "stop" | "ca
 interface Click {
   readonly chat: string | undefined;
   readonly mayListenUntil: number;
+  readonly mayExpandUntil: number;
   readonly maySendUntil: number;
 }
 
-/** A click on Cake's toolbar can start the microphone once, for the view that it belongs to. */
+/** A click on Cake's toolbar can start the microphone and open full screen once each, for its view. */
 const CLICK_LASTS_MS = 3_000;
 /** The same click also lets the view send one message. Preparing it takes a widget longer. */
 const CLICK_SENDS_MS = 60_000;
 const needsClick =
   "Recording starts only right after the user clicks one of this widget's buttons in Cake's toolbar.";
+const fullscreenNeedsClick =
+  "A widget opens full screen only right after the user clicks one of its buttons in Cake's toolbar.";
 const sendNeedsClick =
   "A widget can send only after the user clicks one of its buttons in Cake's toolbar, one message for each click.";
 
@@ -156,6 +161,7 @@ export class WidgetViewStore extends Store<{
       this.click = {
         chat: this.chat?.sessionId,
         mayListenUntil: now + CLICK_LASTS_MS,
+        mayExpandUntil: now + CLICK_LASTS_MS,
         maySendUntil: now + CLICK_SENDS_MS,
       };
     }
@@ -178,11 +184,20 @@ export class WidgetViewStore extends Store<{
   private get currentClick() {
     return this.click?.chat === this.chat?.sessionId ? this.click : undefined;
   }
-  private useClick(kind: "mayListenUntil" | "maySendUntil") {
+  private useClick(kind: "mayListenUntil" | "mayExpandUntil" | "maySendUntil") {
     const click = this.currentClick;
     if (!click || performance.now() >= click[kind]) return false;
     this.click = { ...click, [kind]: Number.NEGATIVE_INFINITY };
     return true;
+  }
+
+  /** The document moves along, so its unsaved work and the click stay valid. */
+  openFullscreen() {
+    const { surface, openFullscreen } = this.source;
+    if (surface === "fullscreen") return;
+    if (!openFullscreen) throw new Error("This view can't be shown full screen.");
+    if (!this.useClick("mayExpandUntil")) throw new Error(fullscreenNeedsClick);
+    openFullscreen();
   }
 
   setTools(tools: readonly ArtifactRuntimeTool[]) {

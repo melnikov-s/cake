@@ -33,6 +33,7 @@ interface ArtifactHostProps {
   viewingSurface?: "library";
   /** The library puts its fullscreen control in the revision header. */
   fullscreen?: boolean;
+  onFullscreen?(): void;
   onClose?(): void;
   wrapContent?(content: ReactNode): ReactNode;
   inlineWidgets?: InlineWidgetStore;
@@ -54,6 +55,7 @@ export const ArtifactHost = observer(function ArtifactHost({
   presentation = "workspace",
   viewingSurface,
   fullscreen: controlledFullscreen,
+  onFullscreen: onControlledFullscreen,
   onClose,
   wrapContent,
   inlineWidgets,
@@ -69,6 +71,8 @@ export const ArtifactHost = observer(function ArtifactHost({
   const artifact = record.artifact;
   const [localFullscreen, setFullscreen] = useState(false);
   const fullscreen = controlledFullscreen ?? localFullscreen;
+  const onFullscreen =
+    controlledFullscreen === undefined ? () => setFullscreen(true) : onControlledFullscreen;
   const [fullscreenToolbar, setFullscreenToolbar] = useState<HTMLElement | null>(null);
   const viewing = useArtifactViewing({
     lineageId: decodeArtifactLineageId(artifact.id),
@@ -179,6 +183,7 @@ export const ArtifactHost = observer(function ArtifactHost({
           inlineWidgets={inlineWidgets}
           onInteraction={viewing.onPointerDownCapture}
           surface={fullscreen ? "fullscreen" : "artifacts"}
+          onFullscreen={fullscreen ? undefined : onFullscreen}
           chatSessionId={openedFrom}
           toolbar={fullscreen ? fullscreenToolbar : undefined}
           fill
@@ -294,6 +299,7 @@ export const ArtifactHost = observer(function ArtifactHost({
               inlineWidgets={inlineWidgets}
               onInteraction={viewing.onPointerDownCapture}
               surface={fullscreen ? "fullscreen" : presentation === "inline" ? "chat" : "artifacts"}
+              onFullscreen={fullscreen ? undefined : onFullscreen}
               chatSessionId={openedFrom}
               toolbar={fullscreen ? fullscreenToolbar : toolbar}
               fill

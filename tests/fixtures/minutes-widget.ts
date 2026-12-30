@@ -21,7 +21,10 @@ export const minutesWidget = `
     document.querySelector("#lines").textContent = text;
     document.querySelector("#shown").textContent = view.surface + " " + (view.chat?.title ?? "no chat");
     const open = phase !== "idle";
-    if (view.surface === "chat") return actions.set([{ id: "copy", label: "Copy minutes", icon: "copy", onSelect() {} }]);
+    if (view.surface === "chat" && !open) return actions.set([
+      { id: "copy", label: "Copy minutes", icon: "copy", onSelect() {} },
+      ...(view.canOpenFullscreen ? [{ id: "expand", label: "Take minutes full screen", icon: "microphone", async onSelect() { await cake.view.openFullscreen(); await dictation.start(); } }] : []),
+    ]);
     return actions.set(open ? [
       phase === "starting" || phase === "recording"
         ? { id: "pause", label: "Pause", onSelect: dictation.pause }
@@ -40,5 +43,5 @@ export const minutesWidget = `
     outputSchema: { type: "object", required: ["text", "marks"], properties: { text: { type: "string" }, marks: { type: "array", items: { type: "number" } } } },
     handler: ({ from = 0 }) => ({ text: dictation.getSnapshot().text, marks: marks.filter((at) => at >= from).map(Math.round) }),
   }]);
-  globalThis.widget = { dictation, chat, actions, opened, setTools: cake.view.setTools };
+  globalThis.widget = { dictation, chat, actions, opened, view: cake.view, setTools: cake.view.setTools };
 })()</script>`;

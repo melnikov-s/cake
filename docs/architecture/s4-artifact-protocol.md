@@ -380,9 +380,12 @@ the Excalidraw skill's template.
   any widget code runs, which clears the last one's buttons and stops its recording. A document that loads without an
   announcement does the same.
 - **Clicks.** `WidgetViewStore.press` needs `isTrusted` on a button that Cake drew. One click starts or resumes the
-  microphone once within 3 seconds, and sends one message within 60. A call, a synthetic event or a click in the frame
-  does neither. The click belongs to the document and the chat in which it was made, and ends with either. `stop()` starts
+  microphone once within 3 seconds, opens full screen once in the same time, and sends one message within 60. A call, a
+  synthetic event or a click in the frame does none of these. The click belongs to the document and the chat in which it was made, and ends with either. `stop()` starts
   the 60 seconds again only for an unused click, and only if it really waited for a recording to end.
+- **Full screen.** `cake.view.openFullscreen()` calls what the host passes as `onFullscreen` to `WidgetArtifact`, the same
+  as its Fullscreen button. `ResizableSurface` keeps the frame and its document, so the click that opened it stays valid
+  for the microphone. A host without a full screen passes nothing, and the view reports `canOpenFullscreen: false`.
 - **Recording.** Each recording is a `CaptureRecordingStore`, as for screenshots. The frame gets words, times and the
   phase, and nothing about where Cake runs: `RootStore` chooses
   [how this window hears the user](../development/dictation.md#one-interface-for-widgets). `RootStore` stops widget recordings when dictation, voice mode or another window takes the microphone, and a
