@@ -61,7 +61,7 @@ const operations = {
   `,
   widgets: `attach attachments detach instantiate present`,
   worktrees: `
-    assignQueueRepair discard holdMergeWork merge merge-and-resolve mergeQueue
+    assignQueueRepair discard holdMergeWork merge merge-and-resolve mergeNow mergeQueue
     proposeSquashMessage rebase rejectMergeWork reportReadiness requestCorrection
     restartMergeQueue runMergeCommand setMergeBatchStart startMergeBatch stopMergeBatch
   `,
