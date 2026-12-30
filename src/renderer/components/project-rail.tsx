@@ -30,7 +30,6 @@ import { SortableItem } from "./ui/sortable-item";
 import { NavigationRail } from "./ui/navigation-rail";
 import { PhoneActionsButton } from "./ui/phone-actions-button";
 import { NavigationRailSection } from "./ui/navigation-rail-section";
-import { SourceUpdateButton } from "./source-update-button";
 import { StatusDot } from "./ui/status-dot";
 import {
   ProjectActionDialog,
@@ -470,7 +469,6 @@ export const ProjectRail = observer(function ProjectRail({ autoHide }: { autoHid
         }
         footer={
           <>
-            {!drawer && <SourceUpdateButton rail className={railRow.utility} />}
             <IconButton
               tooltip={cakeMenuLabels.artifacts}
               label={cakeMenuLabels.artifacts}

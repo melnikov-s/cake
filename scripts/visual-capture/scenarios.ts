@@ -9,6 +9,7 @@ import {
 } from "./todo-recommendation";
 import { createIncomingMessagesScenario } from "./incoming-messages";
 import { createMergeQueueViewScenario } from "./merge-queue-view";
+import { createSourceUpdateScenario } from "./source-update";
 import { createSessionWaitsScenario } from "./session-waits";
 import { createChatItemErrorsScenario } from "./chat-item-errors";
 import { createEphemeralInstructionsScenario } from "./ephemeral-instructions";
@@ -11481,6 +11482,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   queuedAgentPromptsScenario,
   createIncomingMessagesScenario(cakeChatScenario),
   createMergeQueueViewScenario(cakeChatScenario),
+  createSourceUpdateScenario(cakeChatScenario),
   createSessionWaitsScenario(cakeChatScenario),
   createBackgroundJobsScenario(cakeChatScenario),
   createChatItemErrorsScenario(cakeChatScenario),

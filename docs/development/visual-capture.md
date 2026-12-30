@@ -37,6 +37,10 @@ dictation word (`word`), a changed prompt (`prompt`) and something that only the
 `sidebar-session-groups-long`, and `browser-sidebar-session-groups-long` for the browser app and phones, show
 where a session group with more than 40 sessions ends, with "Show more" above the resolved sessions.
 
+`source-update` shows the Update button of the title bar with made-up update states: `default` (with the
+Workspace open), `workspace-closed`, `hover`, `updating`, `failed` and `library`. It checks that the button has the
+same place in each and overlaps nothing. Up to 620 px wide it shows the phone's icon instead. It starts no update.
+
 `merge-queue-view` shows the merge queue in the main pane and its row in the sidebar: `waiting`, `selected` (only
 the user starts batches), `checking`, `parallel` (per-step output), `rechecking` (live check after repairs, nothing waiting), `history`, `queue-settings`, `repairing` (an agent has a batch whose check failed), `repaired` (that batch in the history), `closing` (merged sessions that Cake still closes), `merge-now` (the confirmation for a batch in repair with a held session), `stopped` by that agent after a failed test, `slept`, `empty`, `landing-hold` with a session that Project Chat holds, `all-held` where all of them are held for a reason, and `settings` for its part of Project settings. It renders the
 real app over made-up backend updates, because no seeded backend holds a check or a repair still. At 620 px or less it is

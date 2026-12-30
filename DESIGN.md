@@ -146,7 +146,9 @@ The shared [app shell](src/renderer/components/app-shell-layout.tsx) owns the ma
 arrangement: traffic-light-safe titlebar drag regions, project rail, central work
 surface, and resizable Workspace accessory. Center the mode switcher on the window,
 moving it over only when a side needs the room. The title bar holds only what is for the
-whole window: no title and no button of one chat. Each
+whole window: no title and no button of one chat. At its right end is the Workspace
+button, and left of that Update while Cake has a newer version. Update keeps its word and
+width in every state; the icon, color and tooltip change. Each
 desktop chat has one compact header row at the top of its pane. It starts in line with the
 reading column, with the project icon and name, which open Project Chat, then the session
 title and any other steps of its ownership path. A session has Back before the path. The row

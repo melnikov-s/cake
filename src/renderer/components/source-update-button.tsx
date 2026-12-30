@@ -11,13 +11,6 @@ export const sourceUpdateSteps = {
   restart: "Restarting",
 } as const;
 
-const plainLabel = (update: Exclude<SourceUpdateStatus, { status: "none" }>) =>
-  update.status === "available"
-    ? "Update Cake"
-    : update.status === "updating"
-      ? "Updating Cake"
-      : "Update failed";
-
 const tooltip = (update: Exclude<SourceUpdateStatus, { status: "none" }>) =>
   update.status === "available"
     ? `Update Cake, ${update.commits} new ${update.commits === 1 ? "commit" : "commits"}`
@@ -27,11 +20,10 @@ const tooltip = (update: Exclude<SourceUpdateStatus, { status: "none" }>) =>
 
 /** Only there while the checkout that Cake runs from has something newer. */
 export const SourceUpdateButton = observer(function SourceUpdateButton({
-  rail = false,
-  className,
+  labelled = false,
 }: {
-  rail?: boolean;
-  className?: string;
+  /** Adds the word "Update". The width and the word stay the same in every state, so nothing moves. */
+  labelled?: boolean;
 }) {
   const store = useStore(RootStore).sourceUpdateStore;
   const { update } = store;
@@ -40,12 +32,12 @@ export const SourceUpdateButton = observer(function SourceUpdateButton({
     <IconButton
       data-slot="source-update"
       tooltip={tooltip(update)}
-      {...(rail ? { label: plainLabel(update) } : null)}
       aria-haspopup="dialog"
       className={cn(
+        labelled &&
+          "flex w-(--source-update-width) items-center justify-center gap-1.5 text-xs font-medium",
         update.status === "available" && "text-accent hover:text-accent",
         update.status === "failed" && "text-destructive hover:text-destructive",
-        className,
       )}
       onClick={() => store.open()}
     >
@@ -58,6 +50,7 @@ export const SourceUpdateButton = observer(function SourceUpdateButton({
       ) : (
         <UpdateIcon size={18} />
       )}
+      {labelled && <span>Update</span>}
     </IconButton>
   );
 });

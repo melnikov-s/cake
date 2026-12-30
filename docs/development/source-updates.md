@@ -1,10 +1,10 @@
 # Updating Cake from its checkout
 
-A Cake that `pnpm start` or `pnpm build:start` runs from a checkout can update itself. When the checked-out branch has commits that the running build doesn't, an icon appears: in the project rail on desktop, next to the menu button on phones. A click builds the latest commit and restarts Cake into it. Nothing is fetched, pulled or pushed, and uncommitted changes are not part of the build.
+A Cake that `pnpm start` or `pnpm build:start` runs from a checkout can update itself. When the checked-out branch has commits that the running build doesn't, an **Update** button appears at the right end of the title bar, left of the button that opens the Workspace. On phones and other touch screens it is an icon next to the menu button. Its tooltip has the number of new commits, the current step or that the update failed. A click builds the latest commit and restarts Cake into it. Nothing is fetched, pulled or pushed, and uncommitted changes are not part of the build.
 
-Only the user starts an update. No agent tool does, and agents must not click the icon.
+Only the user starts an update. No agent tool does, and agents must not click the button.
 
-The icon never appears in a packaged app, in `pnpm dev`, in the headless server, or in a window that is connected to another computer's Cake.
+The button never appears in a packaged app, in `pnpm dev`, in the headless server, or in a window that is connected to another computer's Cake.
 
 ## The launcher
 

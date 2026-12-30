@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultApplicationState } from "../../../src/contracts/application/application-data";
+import { noSourceUpdate } from "../../../src/contracts/application/source-update";
 import { renderAppShellNavigation } from "./app-shell-navigation-fixture";
 
 const devices = {
@@ -36,6 +37,15 @@ function openApp() {
   return { ...app, setLeftToolbarPreferences, [Symbol.dispose]: () => app[Symbol.dispose]() };
 }
 
+const updateButton = (app: ReturnType<typeof openApp>) => {
+  act(() =>
+    app.root.sourceUpdateStore.apply({
+      ...noSourceUpdate,
+      update: { status: "available", commits: 1 },
+    }),
+  );
+  return screen.getByRole("button", { name: "Update Cake, 1 new commit" });
+};
 const rail = () => screen.getByRole("navigation", { name: "Projects and global utilities" });
 const edge = () => document.querySelector('[data-slot="project-rail-edge"]');
 const messageBox = () => screen.findByRole("combobox", { name: "Message" });
@@ -76,6 +86,15 @@ describe.each(["iPad", "iPad with a trackpad"] as const)("%s", (device) => {
     expect(rail().dataset.revealed).toBe("false");
   });
 
+  it("offers an update as an icon next to the menu button", () => {
+    using app = openApp();
+    const update = updateButton(app);
+    expect(update.previousElementSibling).toBe(
+      screen.getByRole("button", { name: "Open navigation" }),
+    );
+    expect(update.textContent).toBe("");
+  });
+
   it("does not offer Auto-hide in Settings and keeps the saved choice", async () => {
     using app = openApp();
     await app.user.click(screen.getByRole("button", { name: "Open navigation" }));
@@ -114,6 +133,13 @@ describe.each(["iPad", "iPad with a trackpad"] as const)("%s", (device) => {
 
 describe("a device with a mouse", () => {
   beforeEach(() => use("mouse"));
+
+  it("offers an update in the title bar while the sidebar is hidden", () => {
+    using app = openApp();
+    const update = updateButton(app);
+    expect(update.closest('[data-slot="shell-workspace-controls"]')).not.toBeNull();
+    expect(update.textContent).toBe("Update");
+  });
 
   it("still hides the sidebar, reveals it at the edge and offers the choice", async () => {
     using app = openApp();

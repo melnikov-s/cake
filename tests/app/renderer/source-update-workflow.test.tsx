@@ -23,9 +23,9 @@ const failed: SourceUpdateStatus = {
   details: "Could not resolve ./missing",
 };
 
-function openApp() {
+function openApp(options?: Parameters<typeof renderAppShellNavigation>[1]) {
   const startSourceUpdate = vi.fn(async () => {});
-  const app = renderAppShellNavigation({ application: { startSourceUpdate } });
+  const app = renderAppShellNavigation({ application: { startSourceUpdate } }, options);
   const show = (update: SourceUpdateStatus, work: Partial<InterruptedWork> = {}) =>
     act(() =>
       app.root.sourceUpdateStore.apply({ update, work: { ...noSourceUpdate.work, ...work } }),
@@ -43,6 +43,44 @@ it("shows nothing in a Cake that can't update itself", async () => {
   const { show } = openApp();
   show(update!.update);
   expect(screen.queryByRole("button", { name: /update/i })).toBeNull();
+});
+
+it("stays in the title bar beside the Workspace button, with the same word in every state", async () => {
+  const { show, user } = openApp({ history: ["beta"] });
+  const rail = screen.getByRole("navigation", { name: "Projects and global utilities" });
+  const controls = () =>
+    within(
+      document.querySelector<HTMLElement>('[data-slot="shell-workspace-controls"]')!,
+    ).getAllByRole("button");
+  expect(controls().map((button) => button.getAttribute("aria-label"))).toEqual([
+    "Close Workspace",
+  ]);
+  show(available);
+  const [button, toggle] = controls();
+  expect(toggle).toBe(screen.getByRole("button", { name: "Close Workspace" }));
+  for (const [update, name] of [
+    [available, "Update Cake, 3 new commits"],
+    [{ status: "updating", step: "restart", startedAt: 0 }, "Updating Cake, restarting"],
+    [failed, "Update failed"],
+  ] as const) {
+    show(update);
+    expect(screen.getAllByRole("button", { name: /^Updat/ })).toEqual([button]);
+    expect(button!.getAttribute("aria-label")).toBe(name);
+    expect(button!.textContent).toBe("Update");
+    expect(within(rail).queryByRole("button", { name: /^Updat/ })).toBeNull();
+  }
+  await user.click(toggle!);
+  expect(controls()).toEqual([button, screen.getByRole("button", { name: "Open Workspace" })]);
+});
+
+it("stays reachable in the artifact library, which has no Workspace button", async () => {
+  const { show, user, startSourceUpdate } = openApp({ history: ["beta"] });
+  show(available);
+  await user.click(screen.getByRole("button", { name: "Artifacts" }));
+  expect(await screen.findByRole("button", { name: "Close all artifacts" })).toBeDefined();
+  expect(screen.queryByRole("button", { name: /Workspace$/ })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Update Cake, 3 new commits" }));
+  expect(startSourceUpdate).toHaveBeenCalledOnce();
 });
 
 it("starts at once when nothing would be interrupted, and then shows the progress", async () => {

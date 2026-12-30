@@ -112,17 +112,31 @@ const AppShellPanes = observer(function AppShellPanes({
     : 0;
   // Above a keyboard the title needs the room of a narrow bar more.
   const updateInBar = !(titleInBar && workspaceWidth < 480);
+  const updateShown = root.sourceUpdateStore.update.status !== "none";
+  // Touch screens have it next to the menu button.
+  const updateAtRight = updateShown && !railDrawer;
   const accessoryMax = mainWorkspacePanelMaxWidth(workspaceWidth - commandReserve);
   const accessoryWidth = Math.min(navigator.widthFor("normal"), accessoryMax);
   const commandMax = Math.max(320, workspaceWidth - (navigatorVisible ? accessoryWidth : 0) - 360);
   const shellStyle: CSSProperties &
-    Record<"--navigator-width" | "--command-width" | "--shell-navigation-width", string> & {
+    Record<
+      | "--navigator-width"
+      | "--command-width"
+      | "--shell-navigation-width"
+      | "--source-update-width"
+      | "--shell-controls-width",
+      string
+    > & {
       "--conversation-header-height"?: string;
     } = {
     ...(titleInBar && { "--conversation-header-height": "0px" }),
     // What the buttons over a touch screen's title bar take from it.
-    "--shell-navigation-width":
-      updateInBar && root.sourceUpdateStore.update.status !== "none" ? "6rem" : "3.25rem",
+    "--shell-navigation-width": updateInBar && updateShown ? "6rem" : "3.25rem",
+    "--source-update-width": "5rem",
+    // What the buttons at the right end of the title bar take from it.
+    "--shell-controls-width": updateAtRight
+      ? "calc(2.75rem + var(--source-update-width))"
+      : "2.75rem",
     "--navigator-width": navigatorVisible ? `${accessoryWidth}px` : "0px",
     "--command-width": commandVisible ? `${Math.min(commandPaneWidth, commandMax)}px` : "0px",
   };
@@ -189,8 +203,8 @@ const AppShellPanes = observer(function AppShellPanes({
             </div>
             <div
               ref={setActionTarget}
-              // Keeps the modes clear of the Workspace button. A low phone's chat buttons go here.
-              className="flex h-full min-w-0 items-center justify-end pr-11 phone:pr-13"
+              // Keeps the modes clear of the shell's buttons. A low phone's chat buttons go here.
+              className="flex h-full min-w-0 items-center justify-end pr-(--shell-controls-width) phone:pr-13"
             />
           </div>
         )}
@@ -294,12 +308,17 @@ const AppShellPanes = observer(function AppShellPanes({
             {updateInBar && <SourceUpdateButton />}
           </div>
         )}
-        {!applicationView && !shell.applicationSurface && (
+        {!applicationView && (updateAtRight || !shell.applicationSurface) && (
           <div
             data-slot="shell-workspace-controls"
-            className="absolute right-2 top-0 z-40 flex h-title-bar items-center gap-1 phone:right-[calc(0.25rem+var(--safe-right))] [app-region:no-drag]"
+            className={cn(
+              "absolute right-2 top-0 z-40 flex h-title-bar items-center gap-1 phone:right-[calc(0.25rem+var(--safe-right))] [app-region:no-drag]",
+              // The artifact library has no Workspace. Update keeps its place there.
+              shell.applicationSurface && "right-10",
+            )}
           >
-            <SidebarNavigationControls />
+            {updateAtRight && <SourceUpdateButton labelled />}
+            {!shell.applicationSurface && <SidebarNavigationControls />}
           </div>
         )}
         {/* Use the shell's real grid tracks, including a hidden or narrow rail.
