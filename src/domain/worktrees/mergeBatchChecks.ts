@@ -1,4 +1,4 @@
-import { Cause, Effect, Schedule } from "effect";
+import { Cause, Effect, Schedule, Struct } from "effect";
 import type { MergeRecheck } from "../../contracts/worktrees/merge-manager";
 import type {
   MergeCheckRun,
