@@ -49,7 +49,8 @@ function toolPruneDialogue(
     internal?._tag === "AgentUpdate" ||
     internal?._tag === "UpdateBatch" ||
     internal?._tag === "AttentionItem" ||
-    internal?._tag === "RecommendedTodo"
+    internal?._tag === "RecommendedTodo" ||
+    internal?._tag === "ResumeDiscussion"
   )
     return undefined;
   if (message.role === "user") {

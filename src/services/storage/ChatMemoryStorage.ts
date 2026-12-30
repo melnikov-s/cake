@@ -61,7 +61,7 @@ import {
   type MemoryRole,
 } from "../../contracts/cake-chats/chat-memory-operations";
 import { SessionChatConfiguration } from "../../contracts/conversations/conversation-data";
-import { OpenedTodo } from "../../contracts/conversations/internal-input";
+import { OpenedSubject } from "../../contracts/conversations/internal-input";
 import { textSearch } from "../../utils/text-search-query";
 import { runMemorySql, type MemorySqlRequest, type MemorySqlRows } from "./chatMemorySql";
 
@@ -103,7 +103,7 @@ export interface OpenedTurn {
   /** The to-do it is filed under now. A turn can also move to a topic. */
   readonly todoId?: string;
   /** What was opened. Turns from before Cake saved this have none. */
-  readonly opened?: OpenedTodo;
+  readonly opened?: OpenedSubject;
 }
 
 const SavedReport = Schema.Struct({
@@ -229,7 +229,7 @@ export class ChatMemoryStorage extends Context.Service<
      * the user chose this subject, which makes it the chat's current one. */
     readonly placeTurn: (
       scope: ChatScope,
-      turn: { readonly id: string; readonly at: number; readonly opened?: OpenedTodo },
+      turn: { readonly id: string; readonly at: number; readonly opened?: OpenedSubject },
       subject: ChatSubjectTarget,
     ) => Result<ChatSubject>;
     readonly openedTurns: (chatId: string) => Result<readonly OpenedTurn[]>;
@@ -277,6 +277,16 @@ export class ChatMemoryStorage extends Context.Service<
     /** Moves every message of a topic, for example when it becomes a to-do. */
     readonly moveTopic: (topicId: string, subject: ChatSubjectTarget) => Result<ChatSubject>;
     readonly renameTopic: (topicId: string, title: string) => Result<void>;
+    /** Indexed lookups, never transcript text. A recommendation can only cite the chat's own recent dialogue. */
+    readonly interruptedSubject: (
+      chatId: string,
+      subjectId: string,
+      since: number,
+    ) => Result<{ at: number; title?: string } | undefined>;
+    readonly discussionSubjects: (
+      chatId: string,
+      ids: readonly string[],
+    ) => Result<{ current: string | undefined; existing: ReadonlySet<string> }>;
     /** Where the newest user message went, or the to-do that the user opened since. A reply to a
      * worker does not change it. A new side chat starts with its parent's. */
     readonly currentSubject: (scope: ChatScope) => Result<ChatSubject | undefined>;
@@ -603,9 +613,9 @@ function decodeMessage(row: Record<string, SQLOutputValue | boolean>): ChatMessa
   };
 }
 const decodeAgentMessage = Schema.decodeUnknownSync(AgentMessage);
-const OpenedTodoJson = Schema.fromJsonString(OpenedTodo);
-const encodeOpenedTodo = Schema.encodeSync(OpenedTodoJson);
-const decodeOpenedTodo = Schema.decodeUnknownOption(OpenedTodoJson);
+const OpenedSubjectJson = Schema.fromJsonString(OpenedSubject);
+const encodeOpenedSubject = Schema.encodeSync(OpenedSubjectJson);
+const decodeOpenedSubject = Schema.decodeUnknownOption(OpenedSubjectJson);
 const decodeSavedReport = Schema.decodeUnknownSync(SavedReport);
 const decodeOpenedTurn = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -1130,7 +1140,13 @@ function makeOperations(db: DatabaseSync) {
           `INSERT INTO turn_subjects(chat_id, turn_id, subject_id, opened, opened_todo)
              VALUES (?, ?, ?, ?, ?)
            ON CONFLICT(chat_id, turn_id) DO UPDATE SET subject_id = excluded.subject_id`,
-        ).run(scope.chatId, turnId, id, opened ? 1 : 0, opened ? encodeOpenedTodo(opened) : null);
+        ).run(
+          scope.chatId,
+          turnId,
+          id,
+          opened ? 1 : 0,
+          opened ? encodeOpenedSubject(opened) : null,
+        );
         db.prepare(
           "UPDATE messages SET subject_id = ? WHERE chat_id = ? AND side_chat_id IS ? AND turn_id = ?",
         ).run(id, ...inScope(scope), turnId);
@@ -1240,7 +1256,7 @@ function makeOperations(db: DatabaseSync) {
         chatId,
       ).map((row) => {
         const { opened, ...turn } = decodeOpenedTurn(row);
-        const saved = Option.getOrUndefined(decodeOpenedTodo(opened));
+        const saved = Option.getOrUndefined(decodeOpenedSubject(opened));
         return { ...turn, ...(saved ? { opened: saved } : null) };
       }),
     // Such a report is saved under the ID of its turn. Reports that came with something else are
@@ -1328,6 +1344,34 @@ function makeOperations(db: DatabaseSync) {
       all("SELECT DISTINCT chat_id AS chatId FROM messages WHERE subject_id = ?", id).map((row) =>
         String(row.chatId),
       ),
+    interruptedSubject(chatId: string, subjectId: string, since: number) {
+      if (currentId({ chatId }) === subjectId) return undefined;
+      // A worker's update, a side chat and another project's messages cannot renew the window.
+      const row = db
+        .prepare(`SELECT m.created_at AS at, s.title FROM messages m
+        JOIN subjects s ON s.id = m.subject_id
+        WHERE s.id = ? AND s.chat_id = ? AND m.chat_id = ? AND m.side_chat_id IS NULL
+          AND m.merged_at IS NULL AND m.created_at > ?
+          AND (m.role = 'user' OR EXISTS (SELECT 1 FROM turn_subjects t
+            WHERE t.chat_id = m.chat_id AND t.turn_id = m.turn_id AND t.opened = 1))
+        ORDER BY m.created_at DESC, m.id DESC LIMIT 1`)
+        .get(subjectId, chatId, chatId, since);
+      return row && { at: Number(row.at), ...(row.title ? { title: String(row.title) } : null) };
+    },
+    discussionSubjects(chatId: string, ids: readonly string[]) {
+      const existing =
+        ids.length === 0
+          ? []
+          : all(
+              "SELECT id FROM subjects WHERE chat_id = ? AND id IN (SELECT value FROM json_each(?))",
+              chatId,
+              JSON.stringify(ids),
+            );
+      return {
+        current: currentId({ chatId }),
+        existing: new Set(existing.map((row) => String(row.id))),
+      };
+    },
     currentSubject(scope: ChatScope) {
       const id = currentId(scope);
       return id === undefined ? undefined : requireSubject(id, scope.sideChatId);
@@ -1858,6 +1902,8 @@ export const makeChatMemoryStorageLive = (
           Effect.flatMap(topicChats(topicId), (chatIds) =>
             writing(effect("renameTopic")(topicId, title), () => chatIds),
           ),
+        interruptedSubject: effect("interruptedSubject"),
+        discussionSubjects: effect("discussionSubjects"),
         currentSubject: effect("currentSubject"),
         subjects: effect("subjects"),
         recentSubjects: effect("recentSubjects"),

@@ -89,7 +89,13 @@ export function chatSubjectNote(
   current: ChatSubjectView | undefined,
   clock: ChatClock,
   /** What the composer of a Project Chat shows. Other chats recommend nothing. */
-  recommended?: { readonly id: string; readonly title: string; readonly reason: string },
+  recommended?: {
+    readonly from?: string;
+    readonly id: string;
+    readonly title: string;
+    readonly reason: string;
+  },
+  previousId?: string,
 ) {
   const subject = !current
     ? "There is no current subject. Call memory.set-subject before anything else."
@@ -98,10 +104,14 @@ export function chatSubjectNote(
           ? " Otherwise name the topic with memory.rename-topic."
           : ""
       }`;
+  const transition =
+    previousId && previousId !== current?.id
+      ? ` The user switched from ${shortId(previousId)}. If the last exchanges left an actionable discussion unfinished, suggest resuming it with todos.recommend.`
+      : "";
   const composer = recommended
-    ? ` The composer recommends to-do ${shortId(recommended.id)} ${quoted(recommended.title)}: ${quoted(recommended.reason)}`
+    ? ` The composer recommends ${recommended.from === "discussion" ? "resuming discussion" : "to-do"} ${shortId(recommended.id)} ${quoted(recommended.title)}: ${quoted(recommended.reason)}`
     : "";
-  return `<cake-subject>${chatDate(clock.now, clock)}. ${subject}${composer}</cake-subject>`;
+  return `<cake-subject>${chatDate(clock.now, clock)}. ${subject}${transition}${composer}</cake-subject>`;
 }
 
 const PROJECT_RULE = {

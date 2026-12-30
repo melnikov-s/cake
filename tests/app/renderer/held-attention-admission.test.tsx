@@ -20,7 +20,7 @@ import { applyConversationUpdate } from "../../../src/renderer/reducers/Conversa
 import { appendMessageReferences } from "../../../src/contracts/conversations/message-reference-forwarding";
 import { subagentLink } from "../../../src/contracts/subagents/subagent-reference";
 import {
-  openedTodoParts,
+  openedSubjectParts,
   passiveNoticeParts,
 } from "../../../src/services/pi/runtime/internal-input-projection";
 import {
@@ -193,7 +193,7 @@ it.each([
           snapshot: {
             ...snapshot,
             sessionId: chat,
-            parts: [...parts, ...openedTodoParts(submission?.internal, "admitted")],
+            parts: [...parts, ...openedSubjectParts(submission?.internal, "admitted")],
           },
         });
         session.conversationSessionStore.chatStore.transcriptInteraction.setTranscriptScrollPosition(

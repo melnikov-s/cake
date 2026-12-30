@@ -131,7 +131,9 @@ export function queuedPrompts(parts: readonly UiPart[], sessionId: string): Queu
         // The user clicked a recommendation, although Cake wrote its text.
         incoming:
           provenance === "agent" ||
-          (provenance === "automatic" && part.queuedInput?.internal !== "RecommendedTodo"),
+          (provenance === "automatic" &&
+            part.queuedInput?.internal !== "RecommendedTodo" &&
+            part.queuedInput?.internal !== "ResumeDiscussion"),
         scheduled: part.scheduled,
         automatic: Boolean(part.queuedInput?.internal || part.subagentReport),
         editable:

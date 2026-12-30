@@ -1,4 +1,5 @@
 import { Schema, Struct } from "effect";
+import { ChatSubjectId, isChatTopicId } from "../cake-chats/project-chat-topic";
 import type { SessionLanding } from "../worktrees/session-landing";
 import {
   attentionTodos,
@@ -33,9 +34,28 @@ const uniqueIds = Schema.makeFilter(
 );
 
 export const RANKING_LIMIT = 10;
+/** A brief handoff, not a copy of the exchange. Expiry follows the conversation, not the ranking. */
+export const DISCUSSION_AGE_MS = 48 * 60 * 60 * 1000;
+export const DISCUSSION_LIMIT = 5;
+const discussion = Schema.Struct({
+  subjectId: ChatSubjectId,
+  reason: line,
+  nextStep: line,
+});
+const InterruptedDiscussion = Schema.Struct({
+  ...discussion.fields,
+  title: ProjectTodo.fields.title,
+  at: Schema.Int,
+  revision: Schema.optionalKey(ProjectTodo.fields.revision),
+});
+export interface InterruptedDiscussion extends Schema.Schema.Type<typeof InterruptedDiscussion> {}
+const priority = Schema.optionalKey(Schema.Boolean).annotate({
+  description: "The user explicitly put this ahead of other work.",
+});
 const TodoRanking = Schema.Array(
   Schema.Struct({
     ...TodoRecommendation.fields,
+    priority,
     bringBack: Schema.optionalKey(Schema.Boolean).annotate({
       description:
         "Only if the user asked for this to-do again after skipping it: it leaves the end and its skips are forgotten.",
@@ -45,8 +65,15 @@ const TodoRanking = Schema.Array(
 
 /** What the agent of a Project Chat passes to change the order, or to read it. */
 export const TodoRecommendInput = Schema.Struct({
+  resume: Schema.optionalKey(discussion).annotate({
+    description:
+      "Recent topic or to-do interrupted by a change of subject. Give the last agreement and the next decision.",
+  }),
+  dismiss: Schema.optionalKey(Schema.Struct({ subjectId: ChatSubjectId })).annotate({
+    description: "Withdraw a resume suggestion that no longer applies.",
+  }),
   items: Schema.optionalKey(TodoRanking).annotate({
-    description: "Best first. Leave out to only read the order.",
+    description: "To-dos, best first. Pass {} to only read the order.",
   }),
   replace: Schema.optionalKey(Schema.Boolean).annotate({
     description: "Drop the rest of the current order instead of putting these before it.",
@@ -58,14 +85,15 @@ export const TodoRecommendInput = Schema.Struct({
 );
 export interface TodoRecommendInput extends Schema.Schema.Type<typeof TodoRecommendInput> {}
 
-/** What that agent reads: the to-dos in the order in which the user gets them. */
+/** What that agent reads: the subjects in the order in which the user gets them. */
 export const TodoRecommendationOrder = Schema.Struct({
-  shown: Schema.NullOr(TodoRecommendation.fields.id),
+  shown: Schema.NullOr(ChatSubjectId),
   order: Schema.Array(
     Schema.Struct({
       ...TodoRecommendation.fields,
+      id: ChatSubjectId,
       title: ProjectTodo.fields.title,
-      from: Schema.Literals(["you", "outdated", "rule"]),
+      from: Schema.Literals(["you", "outdated", "rule", "discussion"]),
       /** When Latest update was last written. */
       updatedAt: Schema.optionalKey(Schema.String),
       /** Linked sessions that did something since then, or are resolved. Left out if there are none. */
@@ -83,9 +111,7 @@ export const TodoRecommendationOrder = Schema.Struct({
   more: Schema.Int,
   /** Ranked, but still at the end, because the user skipped them. Left out if there are none. */
   skippedByUser: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({ id: TodoRecommendation.fields.id, title: ProjectTodo.fields.title }),
-    ),
+    Schema.Array(Schema.Struct({ id: ChatSubjectId, title: ProjectTodo.fields.title })),
   ),
 });
 export interface TodoRecommendationOrder extends Schema.Schema.Type<
@@ -97,17 +123,23 @@ export interface TodoRecommendationOrder extends Schema.Schema.Type<
  * and the backend derive it with `recommendedNext`, so that it can't outlive the to-do.
  */
 export const TodoRecommendations = Schema.Struct({
+  discussions: Schema.optionalKey(
+    Schema.Array(InterruptedDiscussion).check(Schema.isMaxLength(DISCUSSION_LIMIT)),
+  ),
+  /** While discussing a resumed to-do, don't offer it again as ordinary backlog. */
+  resumed: Schema.optionalKey(ProjectTodo.fields.id),
   /** Best first, as the chat's agent chose. */
   ranked: Schema.Array(
     Schema.Struct({
       ...TodoRecommendation.fields,
+      priority,
       /** The to-do's revision that the agent judged. Once it has another one, or if this is missing,
        * the entry is outdated: it keeps its place, but its reason and next step are never shown. */
       revision: Schema.optionalKey(ProjectTodo.fields.revision),
     }),
   ).check(uniqueIds),
   /** Skipped, kept or discussed, the longest ago first. These come after every other to-do. */
-  later: Schema.Array(ProjectTodo.fields.id).check(Schema.isUnique()),
+  later: Schema.Array(ChatSubjectId).check(Schema.isUnique()),
   /** How often the user skipped a to-do since they last kept or discussed it. */
   skips: Schema.Record(Schema.String, Schema.Int.check(Schema.isGreaterThan(0))),
 });
@@ -237,7 +269,7 @@ export interface RecommendedTodo extends TodoRecommendation {
   /** The composer waits until this time to show the automatic opening date. */
   readonly reasonVisibleAt?: number;
   /** Whose reason and next step these are. Those of an outdated entry are the rule's. */
-  readonly from: TodoRecommendationOrder["order"][number]["from"];
+  readonly from: Exclude<TodoRecommendationOrder["order"][number]["from"], "discussion">;
 }
 
 /**
@@ -277,15 +309,79 @@ export function recommendTodos(
     );
 }
 
-export interface RecommendedNext extends RecommendedTodo {
-  /** Its turn came again after enough skips, so the user is asked whether to close it. */
-  readonly asksToClose: boolean;
-  /** Another to-do would take its place. */
-  readonly canSkip: boolean;
+export type Suggestion =
+  | RecommendedTodo
+  | (TodoRecommendation & {
+      readonly item: ProjectTodo | Pick<ProjectTodo, "title" | "id">;
+      readonly from: "discussion";
+      readonly skips: number;
+    });
+
+/** A discussion and its underlying to-do occupy one place. A user skip always wins. */
+export function suggestions(
+  items: readonly ProjectTodo[],
+  saved: TodoRecommendations,
+  work: LinkedWork,
+  now: number,
+): readonly Suggestion[] {
+  const todos = recommendTodos(items, saved, work).filter(({ id }) => id !== saved.resumed);
+  if (!saved.discussions?.length) return todos;
+  const byId = new Map(todos.map((todo) => [todo.id, todo]));
+  const discussions = saved.discussions.flatMap(
+    ({ subjectId: id, at, revision, title, reason, nextStep }): Suggestion[] => {
+      if (now - at >= DISCUSSION_AGE_MS || now < at) return [];
+      const todo = byId.get(id);
+      if (!isChatTopicId(id) && (!todo || todo.item.revision !== revision)) return [];
+      return [
+        {
+          id,
+          item: todo?.item ?? { id, title },
+          reason,
+          nextStep,
+          from: "discussion",
+          skips: saved.skips[id] ?? 0,
+        },
+      ];
+    },
+  );
+  if (!discussions.length) return todos;
+  const ids = new Set(discussions.map(({ id }) => id));
+  const priorities = new Set(
+    saved.ranked.filter((entry) => entry.priority).map((entry) => entry.id),
+  );
+  const later = new Map(saved.later.map((id, i) => [id, i]));
+  return [...discussions, ...todos.filter(({ id }) => !ids.has(id))].toSorted(
+    (a, b) =>
+      (later.get(a.id) ?? -1) - (later.get(b.id) ?? -1) ||
+      Number(priorities.has(b.id)) - Number(priorities.has(a.id)),
+  );
 }
 
+/** Discard topic skip history with its suggestion, never the skip history of a to-do. */
+export function withDiscussions(
+  saved: TodoRecommendations,
+  discussions: readonly InterruptedDiscussion[],
+): TodoRecommendations {
+  const kept = discussions.slice(0, DISCUSSION_LIMIT);
+  const ids = new Set(kept.map((entry) => entry.subjectId));
+  const gone = saved.later.filter((id) => isChatTopicId(id) && !ids.has(id));
+  return {
+    ...Struct.omit(saved, ["discussions"]),
+    ...(kept.length ? { discussions: kept } : null),
+    later: saved.later.filter((id) => !gone.includes(id)),
+    skips: Struct.omit(saved.skips, gone),
+  };
+}
+
+export type RecommendedNext = Suggestion & {
+  /** Its turn came again after enough skips, so the user is asked whether to close it. */
+  readonly asksToClose: boolean;
+  /** Another suggestion would take its place. */
+  readonly canSkip: boolean;
+};
+
 /**
- * The one to-do to show above the message box. The user gets one path to take, so there is none
+ * The one suggestion to show above the message box. The user gets one path to take, so there is none
  * while a to-do needs attention. `opened` has those whose discussion is queued or running
  * and those a reply is creating. They keep their place, without changing the saved order.
  */
@@ -294,13 +390,16 @@ export const recommendedNext = (
   saved: TodoRecommendations,
   work: LinkedWork,
   opened: ReadonlySet<string>,
+  now = Date.now(),
 ): RecommendedNext | undefined => {
   if (attentionTodos(items).length) return undefined;
-  const [next, ...others] = recommendTodos(items, saved, work).filter(({ id }) => !opened.has(id));
+  const [next, ...others] = suggestions(items, saved, work, now).filter(
+    ({ id }) => !opened.has(id),
+  );
   return (
     next && {
       ...next,
-      asksToClose: next.skips >= SKIPS_BEFORE_ASKING,
+      asksToClose: !isChatTopicId(next.id) && next.skips >= SKIPS_BEFORE_ASKING,
       canSkip: others.length > 0,
     }
   );
@@ -355,13 +454,25 @@ export function forgetClosed(
     items.flatMap((item) => (item.state === "open" ? [[item.id, item] as const] : [])),
   );
   const ranked = saved.ranked.filter(({ id }) => open.has(id) && !open.get(id)?.snoozedUntil);
-  const later = saved.later.filter((id) => open.has(id));
-  const skips = Object.entries(saved.skips).filter(([id]) => open.has(id));
+  const remains = (id: string) => isChatTopicId(id) || open.has(id);
+  const later = saved.later.filter(remains);
+  const skips = Object.entries(saved.skips).filter(([id]) => remains(id));
+  const discussions = saved.discussions?.filter(({ subjectId, revision }) => {
+    const todo = open.get(subjectId);
+    return isChatTopicId(subjectId) || (todo && !todo.snoozedUntil && todo.revision === revision);
+  });
   if (
+    discussions?.length === saved.discussions?.length &&
     ranked.length === saved.ranked.length &&
     later.length === saved.later.length &&
     skips.length === Object.keys(saved.skips).length
   )
     return saved;
-  return { ...saved, ranked, later, skips: Object.fromEntries(skips) };
+  return {
+    ...saved,
+    ...(discussions ? { discussions } : null),
+    ranked,
+    later,
+    skips: Object.fromEntries(skips),
+  };
 }

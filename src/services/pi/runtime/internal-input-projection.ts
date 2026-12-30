@@ -1,12 +1,14 @@
 import { Option, Schema } from "effect";
+import { isChatTopicId } from "../../../contracts/cake-chats/project-chat-topic";
 import { taskDiscussionPartId } from "../../../contracts/cake-chats/cake-chat-identity";
 import { sessionDigestParts } from "../../../contracts/cake-chats/session-digest-reminder";
 import { splitContextReminders } from "./session-context-reminders";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import {
   InternalInput,
-  isOpenedTodo,
-  type OpenedTodo,
+  isOpenedSubject,
+  openedSubjectId,
+  type OpenedSubject,
   workboardDeliveryTitle,
 } from "../../../contracts/conversations/internal-input";
 import type { UiPart } from "../../../contracts/conversations/session-contract";
@@ -157,9 +159,11 @@ export function queuedAutomaticInputPart(
             ].join("\n\n") || "Batched updates"
           : origin._tag === "AttentionItem"
             ? attentionItemLabel(origin)
-            : origin._tag === "RecommendedTodo"
-              ? `Suggested: ${origin.title}`
-              : row.text;
+            : origin._tag === "ResumeDiscussion"
+              ? `Resume discussion: ${origin.title}`
+              : origin._tag === "RecommendedTodo"
+                ? `Suggested: ${origin.title}`
+                : row.text;
   return {
     ...row,
     text,
@@ -176,26 +180,30 @@ export function queuedAutomaticInputPart(
 }
 
 /** What the user did in place of a message: they opened a to-do from the chat. */
-export function openedTodoPart(
-  { _tag, todoId, title, reason }: Pick<OpenedTodo, "_tag" | "todoId" | "title" | "reason">,
-  id: string,
-): UiPart {
+export function openedSubjectPart(origin: OpenedSubject, id: string): UiPart {
+  const { _tag, title, reason } = origin;
   const attention = _tag === "AttentionItem";
+  const subjectId = openedSubjectId(origin);
+  const resumed = _tag === "ResumeDiscussion";
   return {
     id,
     kind: "context",
-    title: attention ? "You opened Needs attention" : "You opened a suggested to-do",
+    title: resumed
+      ? "You resumed the discussion"
+      : attention
+        ? "You opened Needs attention"
+        : "You opened a suggested to-do",
     text: title,
-    taskTodoId: todoId,
-    openedFrom: attention ? "attention" : "recommended",
+    ...(isChatTopicId(subjectId) ? { topic: { id: subjectId, title } } : { taskTodoId: subjectId }),
+    openedFrom: resumed ? "discussion" : attention ? "attention" : "recommended",
     ...(reason ? { openedReason: reason } : null),
   };
 }
 
-export function openedTodoParts(origin: InternalInput | undefined, baseId: string): UiPart[] {
-  return isOpenedTodo(origin)
+export function openedSubjectParts(origin: InternalInput | undefined, baseId: string): UiPart[] {
+  return isOpenedSubject(origin)
     ? [
-        openedTodoPart(
+        openedSubjectPart(
           origin,
           origin.turnId ? taskDiscussionPartId(origin.turnId) : `${baseId}-discussion`,
         ),

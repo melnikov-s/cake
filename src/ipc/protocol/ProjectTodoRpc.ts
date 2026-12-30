@@ -1,4 +1,4 @@
-import { ChatTopicId } from "../../contracts/cake-chats/chat-memory";
+import { ChatSubjectId, ChatTopicId } from "../../contracts/cake-chats/chat-memory";
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import {
@@ -111,7 +111,7 @@ export const ProjectTodoRpc = RpcGroup.make(
   Rpc.make("projectTodos.discussRecommendation", {
     payload: Schema.Struct({
       scope: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096)),
-      id: ProjectTodo.fields.id,
+      id: ChatSubjectId,
     }),
     success: Schema.NullOr(Schema.Struct({ turnId: Schema.String })),
     error: ProjectError,
@@ -119,7 +119,7 @@ export const ProjectTodoRpc = RpcGroup.make(
   Rpc.make("projectTodos.answerRecommendation", {
     payload: Schema.Struct({
       scope,
-      id: ProjectTodo.fields.id,
+      id: ChatSubjectId,
       choice: Schema.Literals(["skip", "keep"]),
       /** How often the to-do was skipped before, as the window showed it. */
       skips: pageIndex,

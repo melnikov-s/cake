@@ -3,7 +3,10 @@ import { createBackgroundJobsScenario } from "./background-jobs";
 import { createBackgroundWorkScenario } from "./background-work";
 import { createOpenedTodosScenario } from "./opened-todos";
 import { settingsHelperScenario } from "./settings-helper";
-import { createTodoRecommendationScenario } from "./todo-recommendation";
+import {
+  createTodoRecommendationScenario,
+  interruptedDiscussionScenario,
+} from "./todo-recommendation";
 import { createIncomingMessagesScenario } from "./incoming-messages";
 import { createMergeQueueViewScenario } from "./merge-queue-view";
 import { createSessionWaitsScenario } from "./session-waits";
@@ -11290,6 +11293,7 @@ export const visualCaptureScenarios: VisualCaptureScenario[] = [
   createOpenedTodosScenario(cakeChatScenario),
   settingsHelperScenario,
   createTodoRecommendationScenario(cakeChatScenario),
+  interruptedDiscussionScenario(cakeChatScenario),
   scheduledPromptsScenario,
   taskInputAttachmentsScenario,
   projectChatTodos,

@@ -5,6 +5,12 @@ import {
   browserRail,
   phoneLayoutProblems,
 } from "../../tests/integration/fixtures/browser-navigation.ts";
+import {
+  asked,
+  replied,
+  seedPermanentChat,
+  withChatMemory,
+} from "../../tests/helpers/permanentChat";
 import type { VisualCaptureScenario } from "./scenarios";
 
 const states = [
@@ -80,6 +86,79 @@ const waiting = [
   ],
   ["Plan usage chart", "Pick one of the three layouts"],
 ] as const;
+
+export function interruptedDiscussionScenario(base: VisualCaptureScenario): VisualCaptureScenario {
+  const title = "Talk & Draw for Excalidraw";
+  return {
+    name: "interrupted-discussion",
+    description: "Project Chat suggests resuming the design after a change of subject",
+    states: ["default"],
+    async seed(paths, theme) {
+      const close = await base.seed(paths, theme);
+      const at = Date.now() - 60_000;
+      const { chatId } = await seedPermanentChat(
+        paths.cakeHome,
+        [
+          asked("Can we talk through an Excalidraw board as we draw?", at - 2, { topic: title }),
+          replied(
+            "Use temporary annotations for each explanation and send only a crop of the area you point to.",
+            at - 1,
+          ),
+          asked("Let’s do that. Include a pause button too.", at),
+          replied(
+            "Pause will keep the current annotations visible until you continue. Ready to build it?",
+            at + 1,
+          ),
+          asked("How does voice isolation work?", at + 2, { topic: "Voice isolation" }),
+          replied(
+            "It filters out background sounds before the microphone audio reaches the app.",
+            at + 3,
+          ),
+        ],
+        { project: paths.project },
+      );
+      const topics = await withChatMemory(paths.cakeHome, (memory) =>
+        memory.recentSubjects({ chatId }, 2),
+      );
+      const subjectId = topics.find((topic) => topic.title === title)!.id;
+      const file = join(paths.cakeHome, "state", "application.json");
+      const application = JSON.parse(await readFile(file, "utf8"));
+      const [project] = application.data.projects;
+      project.todos = {
+        selectedId: null,
+        sequence: 0,
+        deliveryToken: null,
+        pending: [],
+        items: [search],
+      };
+      project.todoRecommendations = {
+        ranked: [],
+        later: [],
+        skips: {},
+        discussions: [
+          {
+            subjectId,
+            title,
+            at,
+            reason: "Temporary annotations, pause and targeted crops agreed.",
+            nextStep: "Ready to build?",
+          },
+        ],
+      };
+      await writeFile(file, JSON.stringify(application));
+      return close;
+    },
+    async prepare(page) {
+      await openProjectChat(page);
+      await expect(page.getByText("How does voice isolation work?")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Resume discussion: " + title })).toBeVisible();
+      await page.waitForFunction(() => document.fonts.status === "loaded");
+      await page.mouse.move(1, 1);
+      await expectOneCenterLine(page);
+    },
+    region: (page) => page.locator('[data-slot="session-pane"]'),
+  };
+}
 
 export function createTodoRecommendationScenario(
   base: VisualCaptureScenario,

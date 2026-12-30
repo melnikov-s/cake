@@ -168,7 +168,7 @@ const NextLine = ({
   onOpen,
   children,
 }: {
-  item: ProjectTodo;
+  item: Pick<ProjectTodo, "title">;
   name: string;
   text: ReactNode;
   description: string | undefined;
@@ -334,7 +334,8 @@ const Suggested = observer(function Suggested({
   const { item, asksToClose, canSkip } = recommendation;
   const details = useSuggestionDetails(recommendation);
   const title = textPreview(item.title);
-  if (asksToClose)
+  const discussion = recommendation.from === "discussion";
+  if (asksToClose && "revision" in item)
     return (
       <div className={rowClassName}>
         <IconSizeProvider size="inline">
@@ -369,9 +370,15 @@ const Suggested = observer(function Suggested({
   return (
     <NextLine
       item={item}
-      name={`Suggested: ${title}`}
+      name={discussion ? `Resume discussion: ${title}` : `Suggested: ${title}`}
       description={details}
-      text={<NextText title={title} details={details} />}
+      text={
+        <NextText
+          title={discussion ? `Resume discussion: ${title}` : title}
+          details={details}
+          question={discussion}
+        />
+      }
       ready={ready}
       onOpen={() => void session.openRecommendedTodo(item.id)}
     >
@@ -380,7 +387,13 @@ const Suggested = observer(function Suggested({
         size="sm"
         className={cn("shrink-0 px-2 @max-[30rem]/next-todo:px-1.5", !canSkip && "opacity-45")}
         aria-disabled={!ready || !canSkip || undefined}
-        title={canSkip ? "Show it again after all others" : "There is no other to-do to suggest"}
+        title={
+          canSkip
+            ? "Show it again after all others"
+            : discussion
+              ? "There is no other suggestion"
+              : "There is no other to-do to suggest"
+        }
         onClick={() => {
           if (!ready || !canSkip) return;
           void session.answerRecommendation(recommendation, "skip");

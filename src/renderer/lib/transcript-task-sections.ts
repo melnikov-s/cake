@@ -109,12 +109,10 @@ export function chatSections(items: readonly TranscriptItem[]) {
     if (human) report = undefined;
     else if (item.kind === "text" && item.role === "user") report ??= index;
     const own: Subject | undefined =
-      item.kind === "text" && (item.taskTodoId || item.topic)
+      (item.kind === "text" || item.kind === "context") && (item.taskTodoId || item.topic)
         ? // Copied: the renderer updates a message's own topic object in place.
           { todoId: item.taskTodoId ?? undefined, topic: item.topic && { ...item.topic } }
-        : item.kind === "context" && item.taskTodoId
-          ? { todoId: item.taskTodoId }
-          : undefined;
+        : undefined;
     const key = own && subjectKey(own);
     if (own && key !== current) {
       section = subjectSection(own);

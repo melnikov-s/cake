@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { ProjectTodo } from "../../../src/contracts/projects/project-todos";
 import {
+  DISCUSSION_AGE_MS,
+  suggestions,
   emptyTodoRecommendations,
   forgetClosed,
   keepTodo,
@@ -36,6 +38,50 @@ const ranking = (...ids: string[]): TodoRecommendations => ({
 });
 const order = (items: readonly ProjectTodo[], saved = emptyTodoRecommendations(), work = idle) =>
   recommendTodos(items, saved, work).map(({ id }) => id);
+
+describe("interrupted discussions", () => {
+  const reason = "Pause agreed.";
+  const nextStep = "Build it?";
+  const topic = { subjectId: "topic-design", title: "Design", reason, nextStep, at: 100 };
+  const design = { ...topic, subjectId: "design", revision: 0 };
+  const items = [todo("backlog"), todo("design", { associations: [linked("session")] })];
+  const saved = { ...ranking("backlog"), discussions: [topic, design] };
+  const ids = (order: TodoRecommendations, work = idle, now = 101) =>
+    suggestions(items, order, work, now).map((entry) => entry.id);
+  it("keeps Needs you, explicit priorities, Skip and pending openings ahead of contextual judgment", () => {
+    expect(ids(saved)).toEqual(["topic-design", "design", "backlog"]);
+    expect(
+      ids({ ...saved, ranked: saved.ranked.map((item) => ({ ...item, priority: true })) }),
+    ).toEqual(["backlog", "topic-design", "design"]);
+    expect(
+      recommendedNext(
+        [...items, todo("urgent", { needsAttention: true, attentionReason: "Choose" })],
+        saved,
+        idle,
+        new Set(),
+        101,
+      ),
+    ).toBeUndefined();
+    expect(recommendedNext(items, saved, idle, new Set(["topic-design"]), 101)?.id).toBe("design");
+    const skipped = skipTodo(skipTodo(saved, "design"), "topic-design");
+    expect(ids(forgetClosed(skipped, { items }))).toEqual(["backlog", "design", "topic-design"]);
+  });
+  it("expires from the exchange, ignores active work and forgets superseded to-do revisions", () => {
+    expect(ids(saved, idle, 100 + DISCUSSION_AGE_MS)).toEqual(["backlog", "design"]);
+    expect(ids(saved, { ...idle, working: new Set(["session"]) })).toEqual([
+      "topic-design",
+      "backlog",
+    ]);
+    for (const change of [
+      { revision: 1 },
+      { state: "done" as const },
+      { snoozedUntil: "2030-01-01T00:00:00.000Z" },
+    ]) {
+      const updated = forgetClosed(saved, { items: [items[0]!, todo("design", change)] });
+      expect(updated.discussions).toEqual([topic]);
+    }
+  });
+});
 
 describe("without a ranking", () => {
   it("starts with ended work that needs a check, then goes from the oldest to the newest", () => {

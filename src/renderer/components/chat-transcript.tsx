@@ -570,7 +570,8 @@ const LocalChatTranscript = observer(function LocalChatTranscript({
         navigatorIndex?.stopIndex.get(anchor) === undefined &&
         (first
           ? prior.todoId === section.todoId
-          : !isTranscriptHumanTurn(item) && (item.kind !== "context" || !item.taskTodoId))
+          : !isTranscriptHumanTurn(item) &&
+            (item.kind !== "context" || (!item.taskTodoId && !item.topic)))
       ) {
         activeNavigatorRows.push({ rowIndex, index: prefix - 1 });
         // The loaded rows know its newest message before the index does.

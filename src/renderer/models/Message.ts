@@ -113,6 +113,7 @@ export class Message extends Model {
         this.title = part.title;
         this.text = part.text;
         this.taskTodoId = part.taskTodoId;
+        this.topic = part.topic;
         this.openedFrom = part.openedFrom;
         this.openedReason = part.openedReason;
         return true;
@@ -246,6 +247,7 @@ export class Message extends Model {
           title: this.title!,
           text: this.text!,
           ...(this.taskTodoId ? { taskTodoId: this.taskTodoId } : null),
+          ...(this.topic ? { topic: this.topic } : null),
           ...(this.openedFrom ? { openedFrom: this.openedFrom } : null),
           ...(this.openedReason ? { openedReason: this.openedReason } : null),
         };

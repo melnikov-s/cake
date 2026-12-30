@@ -1,6 +1,6 @@
 import { Effect, Option, Schema } from "effect";
 import type { UiPart } from "../../contracts/conversations/session-contract";
-import type { OpenedTodo } from "../../contracts/conversations/internal-input";
+import type { OpenedSubject } from "../../contracts/conversations/internal-input";
 import { CakeChatError } from "../../contracts/cake-chats/cake-chat-data";
 import type { ChatMessage, ChatNote, ChatSource } from "../../contracts/cake-chats/chat-memory";
 import {
@@ -26,7 +26,7 @@ import {
   readOriginal,
 } from "../../services/integrations/history-sources";
 import {
-  openedTodoPart,
+  openedSubjectPart,
   passiveNoticeParts,
 } from "../../services/pi/runtime/internal-input-projection";
 import { referenceNotificationsTitle } from "../../services/pi/runtime/session-context-reminders";
@@ -168,7 +168,7 @@ export interface Timeline {
   readonly quiet: ReadonlySet<string>;
 }
 /** The other fields are missing for a turn from before Cake saved what was opened. */
-type OpenedTurn = OpenedTodo | { readonly _tag?: undefined; readonly todoId: string };
+type OpenedTurn = OpenedSubject | { readonly _tag?: undefined; readonly todoId: string };
 export const noTimeline: Timeline = {
   notes: [],
   sentAt: new Map(),
@@ -284,6 +284,7 @@ const isDialogueRow = (row: UiPart) =>
   row.kind === "text" &&
   !(row.crossSession || row.subagentReport || row.agentSource || row.scheduled);
 const labelOf = (row: UiPart, { subjects }: Timeline, waiting: ReadonlyMap<string, string>) => {
+  if (row.kind === "context" && row.topic) return { topic: row.topic };
   if (row.kind === "context" && row.taskTodoId) return { taskTodoId: row.taskTodoId };
   if (row.kind !== "text") return undefined;
   const own = row.entryId === undefined ? undefined : subjects.byMessage.get(row.entryId);
@@ -343,7 +344,7 @@ const withSavedReports = (rows: readonly UiPart[], { reports }: Pick<Timeline, "
  * An integration shows everything it was sent, so an opened to-do appears there as a message with
  * its prompt for the agent. The chat shows what the user did, and the reports held for it.
  */
-function withOpenedTodos(
+function withOpenedSubjects(
   rows: readonly UiPart[],
   { opened }: Pick<Timeline, "opened">,
   waiting: ReadonlyMap<string, string>,
@@ -366,7 +367,7 @@ function withOpenedTodos(
         ...passiveNoticeParts(turn, turnId).map((part) =>
           part.kind === "text" ? { ...part, entryId: row.entryId } : part,
         ),
-        openedTodoPart(turn, id),
+        openedSubjectPart(turn, id),
       );
     } else
       shown.push({
@@ -385,7 +386,8 @@ export const withMemory = (
   rows: readonly UiPart[],
   times: Timeline,
   waiting: ReadonlyMap<string, string> = new Map(),
-) => withOpenedTodos(withSubjects(withSavedReports(rows, times), times, waiting), times, waiting);
+) =>
+  withOpenedSubjects(withSubjects(withSavedReports(rows, times), times, waiting), times, waiting);
 
 /** `before` counts rows; `native` is the source's own cursor; `until` is when the next page starts.
  * `at` names a message to show, and `from` counts the rows of the whole source, for a page that is

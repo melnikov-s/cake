@@ -25,7 +25,7 @@ import {
   subagentCompletionPart,
   passiveNoticeParts,
   agentUpdatePart,
-  openedTodoParts,
+  openedSubjectParts,
 } from "./internal-input-projection";
 import { updateBatchTitle } from "../../../contracts/conversations/update-batch";
 import { referenceNotificationsTitle, splitContextReminders } from "./session-context-reminders";
@@ -105,7 +105,8 @@ export function partsFromMessage(
           ? internal.userText
           : internal?._tag === "UpdateBatch" ||
               internal?._tag === "AttentionItem" ||
-              internal?._tag === "RecommendedTodo"
+              internal?._tag === "RecommendedTodo" ||
+              internal?._tag === "ResumeDiscussion"
             ? ""
             : rawContext.text,
     };
@@ -314,7 +315,7 @@ export function partsFromMessage(
         : part,
     );
     // Sender-authored FYIs and remaining context precede the actual user input in every view.
-    return [...reminderParts, ...notices, ...parts, ...openedTodoParts(internal, baseId)];
+    return [...reminderParts, ...notices, ...parts, ...openedSubjectParts(internal, baseId)];
   }
 
   if (role === "assistant" && Array.isArray(content)) {

@@ -1,5 +1,5 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { RecommendedTodo } from "../../../contracts/projects/todo-recommendations";
+import type { Suggestion } from "../../../contracts/projects/todo-recommendations";
 import type { ChatSourceRuntime } from "../../integrations/chat-source";
 import {
   isRetiredModel,
@@ -216,7 +216,7 @@ export interface CakeSessionRuntimeOptions {
   /** `fixed` leaves out what changes during a session, which is the to-do list. */
   cakeChatSystemPrompt?(scope?: "side-chat", options?: { readonly fixed: true }): string;
   /** What the composer of a Project Chat recommends right now. */
-  recommendedTodo?(signal: AbortSignal): Promise<RecommendedTodo | undefined>;
+  recommendedTodo?(signal: AbortSignal): Promise<Suggestion | undefined>;
   /** The chat's agent has answered the user's opening of a recommended to-do. */
   onRecommendedTodoOpened?(todoId: string): Promise<void>;
   /** Called only for input a session has read, never for queued rows. */

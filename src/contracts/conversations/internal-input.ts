@@ -1,4 +1,5 @@
 import { Schema, Struct } from "effect";
+import { ChatSubjectId } from "../cake-chats/project-chat-topic";
 import { AgentUpdate } from "./agent-update";
 import { ReviewChatContext } from "../reviews/review-chat-context";
 import { SessionReport } from "../cake-chats/session-report";
@@ -40,6 +41,12 @@ export const InternalInput = Schema.TaggedUnion({
     /** The turn it starts, which the interface scrolls to. */
     turnId: Schema.optionalKey(Schema.String),
   },
+  ResumeDiscussion: {
+    subjectId: ChatSubjectId,
+    title: Schema.String,
+    reason: Schema.String,
+    turnId: Schema.String,
+  },
   /** The user opened one to-do's attention; carries that to-do's held reports. */
   AttentionItem: {
     todoId: Schema.String,
@@ -77,14 +84,19 @@ export const originalInputOf = (internal: InternalInput | undefined) =>
 /** Title of the transcript row for a Workboard delivery. */
 export const workboardDeliveryTitle = "Workboard";
 
-/** The user opened a to-do from the chat. Its text is a prompt for the agent only. */
-export const OpenedTodo = Schema.Union([
+/** The user opened a subject from the chat. Its text is a prompt for the agent only. */
+export const OpenedSubject = Schema.Union([
   InternalInput.cases.AttentionItem,
   InternalInput.cases.RecommendedTodo,
+  InternalInput.cases.ResumeDiscussion,
 ]);
-export type OpenedTodo = typeof OpenedTodo.Type;
-export const isOpenedTodo = (origin: InternalInput | undefined): origin is OpenedTodo =>
-  origin?._tag === "AttentionItem" || origin?._tag === "RecommendedTodo";
+export type OpenedSubject = typeof OpenedSubject.Type;
+export const isOpenedSubject = (origin: InternalInput | undefined): origin is OpenedSubject =>
+  origin?._tag === "AttentionItem" ||
+  origin?._tag === "RecommendedTodo" ||
+  origin?._tag === "ResumeDiscussion";
+export const openedSubjectId = (origin: OpenedSubject) =>
+  origin._tag === "ResumeDiscussion" ? origin.subjectId : origin.todoId;
 
 /** The session that answers has the digest, so its transcript needs no second copy. */
 export function withoutSessionReports(origin: InternalInput): InternalInput {

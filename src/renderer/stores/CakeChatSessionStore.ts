@@ -9,7 +9,7 @@ import { CAKE_CHAT_TODO_SCOPE, type ProjectTodo } from "../../contracts/projects
 import {
   recommendedNext,
   type RecommendedNext,
-  type RecommendedTodo,
+  DISCUSSION_AGE_MS,
 } from "../../contracts/projects/todo-recommendations";
 import { ProjectTodosStore } from "./ProjectTodosStore";
 import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
@@ -109,11 +109,27 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
   /** Opened, but not yet reported as opened by the backend. The next one shows meanwhile. */
   private openedTodoId: string | undefined;
   recommendationBusy = false;
+  private recommendationTime = Date.now();
   private pendingSideChatThreadId: string | undefined;
   private sourceNavigation: { chat: ChatStore; entryId: string } | undefined;
 
   constructor(props: CakeChatSessionStore["props"]) {
     super(props);
+    this.effect(() => {
+      const now = Math.max(this.recommendationTime, Date.now());
+      const deadlines = this.props
+        .project?.()
+        ?.todoRecommendations.discussions?.map(({ at }) => at + DISCUSSION_AGE_MS)
+        .filter((at) => at > now);
+      if (!deadlines?.length) return;
+      const timer = setTimeout(
+        () => {
+          this.recommendationTime = Date.now();
+        },
+        Math.min(...deadlines) - now,
+      );
+      return () => clearTimeout(timer);
+    });
     this.reaction(
       () => this.openedTodoIds.includes(this.openedTodoId ?? ""),
       (reported) => {
@@ -372,10 +388,11 @@ export class CakeChatSessionStore extends Store<CakeChatSessionStoreProps> {
       project.todoRecommendations,
       catalog.linkedWork,
       new Set([...this.openedTodoIds, ...(this.openedTodoId ? [this.openedTodoId] : [])]),
+      Math.max(this.recommendationTime, Date.now()),
     );
   }
 
-  async answerRecommendation({ id, skips }: RecommendedTodo, choice: "skip" | "keep") {
+  async answerRecommendation({ id, skips }: RecommendedNext, choice: "skip" | "keep") {
     const project = this.props.project?.();
     if (!project || this.recommendationBusy) return;
     this.recommendationBusy = true;

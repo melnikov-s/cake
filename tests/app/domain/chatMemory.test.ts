@@ -87,6 +87,31 @@ it.effect("continues the current subject, and keeps a reply with the message it 
   ),
 );
 
+it.effect("only the user's recent exchange in this Project Chat qualifies for resumption", () =>
+  withChat(
+    Effect.gen(function* () {
+      const memory = yield* ChatMemoryStorage;
+      const id = "topic-design";
+      yield* chatMemory.rememberUserMessage(scope, {
+        ...message("design", 10),
+        subject: { _tag: "NewTopic", title: "Design", id },
+      });
+      expect(yield* memory.interruptedSubject(chatId, id, 0)).toBeUndefined();
+      yield* chatMemory.rememberUserMessage(scope, {
+        ...message("voice", 20),
+        subject: { _tag: "NewTopic", title: "Voice isolation" },
+      });
+      yield* chatMemory.rememberReply(scope, { ...message("design", 30), messageId: "late" });
+      expect(yield* memory.interruptedSubject(chatId, id, 9)).toEqual({ title: "Design", at: 10 });
+      expect(yield* memory.interruptedSubject(chatId, id, 10)).toBeUndefined();
+      expect(yield* memory.interruptedSubject(CAKE_CHAT_SESSION_ID, id, 0)).toBeUndefined();
+      const todo = yield* todos.create(project, { title: "Build design", description: "" });
+      yield* memory.moveTopic(id, { _tag: "Todo", id: todo.id, chatId });
+      expect((yield* memory.discussionSubjects(chatId, [id])).existing.has(id)).toBe(false);
+    }),
+  ),
+);
+
 it.effect("starts a session with every open to-do and the last discussed subjects", () =>
   withChat(
     Effect.gen(function* () {

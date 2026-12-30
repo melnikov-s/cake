@@ -764,8 +764,10 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
                 scope !== "side-chat" &&
                 [
                   "## Composer recommendation",
-                  "While no to-do needs attention, the user sees one open to-do above the message box, labelled “Suggested”, and opens, skips or closes it there; the <cake-subject> note names it. While one needs attention, they see only that there, labelled “Needs you”.",
+                  "While no to-do needs attention, the user sees one suggestion above the message box, labelled “Suggested”, and opens, skips or closes it there; the <cake-subject> note names it. While one needs attention, they see only that there, labelled “Needs you”.",
                   'You set the order: cake {command:"todos.recommend", input:{items:[{id, reason, nextStep}], replace?}}, best first. input:{} only reads it.',
+                  "When the user switches subjects, consider the last few exchanges, not just the last message. After filing the new subject, if they left a proposal awaiting a decision, an unresolved question or agreed work not started, call todos.recommend {resume:{subjectId,reason,nextStep}} with the previous topic or to-do ID. Use the conversation in context, not a history scan. No new to-do.",
+                  "Give one short recap of what was agreed and the next decision as a question. Skip active, settled, superseded, duplicate, deferred or stale discussions. Withdraw one with todos.recommend {dismiss:{subjectId}}. Mark items the user explicitly put first with priority:true; they precede discussions, then ordinary backlog.",
                   "Unless the user told you otherwise: first what they said is urgent; then what only waits for them, a finished design that needs a yes before an open question; then confirmed problems, most harmful first; then what can be closed.",
                   "A to-do the user skipped stays last, also when you rank it. Only if they ask for it again, rank it with bringBack:true.",
                   "nextStep is something the user can do or say, never agent work described as theirs.",
@@ -971,7 +973,8 @@ export const acquireOptions = Effect.fn("CakeChats.acquireOptions")(function* ({
             update: (input, signal) => run(updateCakeChatInstructions(input), { signal }),
           },
       recommendProjectTodo: owningProjectChat
-        ? (input, signal) => run(recommend(owningProjectChat.path, input), { signal })
+        ? (input, signal) =>
+            run(recommend(owningProjectChat.path, input, Option.getOrUndefined(memory)), { signal })
         : undefined,
       // Project Chat keeps its Project's list; global Cake Chat keeps its own separate list.
       projectTodos: {

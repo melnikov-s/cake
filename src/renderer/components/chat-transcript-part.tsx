@@ -416,11 +416,16 @@ const TranscriptPartContent = observer(function TranscriptPartContent({
     );
   }
   if (part.kind === "context") {
-    if (part.taskTodoId)
+    if (part.taskTodoId || part.topic)
       return (
         <OpenedTodoRow
           part={part}
-          title={part.text || behavior.todos?.transcriptTodos.get(part.taskTodoId)?.title}
+          title={
+            part.text ||
+            (part.taskTodoId
+              ? behavior.todos?.transcriptTodos.get(part.taskTodoId)?.title
+              : part.topic?.title)
+          }
         />
       );
     const updates = behavior.store.sessionUpdates.filter(

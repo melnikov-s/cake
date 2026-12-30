@@ -4,6 +4,7 @@ import type { ProjectTodo } from "../../src/contracts/projects/project-todos";
 import {
   composer,
   launch,
+  inProjectChat,
   openSession,
   received,
   run,
@@ -50,6 +51,124 @@ const press = async ({ user }: RunningCake, name: string) =>
     }),
   );
 const text = (value: unknown) => JSON.stringify(value);
+
+it("resumes an interrupted topic without a to-do, also after a skip, queue removal and restart", async () => {
+  const cake = await startCake({ state: withTodos(() => [todo(11, "Old backlog")]) });
+  await openProjectChat(cake);
+  const title = "Talk & Draw for Excalidraw";
+  const start = async (message: string) => {
+    await cake.user.type(await composer("Message Project Chat"), message + "{Enter}");
+    return cake.model.nextTurn();
+  };
+  const proposal = await run(
+    cake,
+    await start("Add temporary annotations with targeted crops"),
+    "memory.set-subject",
+    { newTopic: title },
+  );
+  const subjectId = /topic-[a-z0-9]+/.exec(received(proposal))?.[0];
+  expect(subjectId, received(proposal)).toBeTruthy();
+  proposal.say("The annotations disappear after each explanation.").end();
+  await shows("The annotations disappear after each explanation.");
+  await inProjectChat(
+    cake,
+    "Include pause too",
+    "Pause keeps the drawing visible. Ready to build?",
+  );
+  const change = await start("How does voice isolation work?");
+  expect(text(change.messages.at(-1))).toContain(subjectId);
+  const voice = await run(cake, change, "memory.set-subject", { newTopic: "Voice isolation" });
+  const resume = {
+    subjectId,
+    reason: "Temporary annotations, pause and targeted crops agreed.",
+    nextStep: "Ready to build?",
+  };
+  const suggested = await run(cake, voice, "todos.recommend", { resume });
+  expect(received(suggested)).toContain('"from":"discussion"');
+  const name = "Resume discussion: " + title;
+  const visible = () => waitFor(() => pill().getByRole("button", { name }));
+  await visible();
+  expect(pill().getByText(resume.reason + " " + resume.nextStep)).toBeTruthy();
+  await press(cake, name);
+  await recommends("Old backlog");
+  await cake.user.click(
+    await screen.findByRole("button", { name: "Cancel queued message: " + name }),
+  );
+  await visible();
+  await press(cake, "Skip");
+  await recommends("Old backlog");
+  const rerank = await run(cake, suggested, "todos.recommend", { resume });
+  expect(JSON.parse(received(rerank))).toMatchObject({
+    order: [{ title: "Old backlog" }, { title }],
+    skippedByUser: [{ title }],
+  });
+  rerank.say("Voice isolation filters background noise.").end();
+  await shows("Voice isolation filters background noise.");
+  await cake.restart();
+  await openProjectChat(cake);
+  await recommends("Old backlog");
+  await press(cake, "Skip");
+  await visible();
+  await press(cake, name);
+  const discussion = await cake.model.nextTurn();
+  expect(received(discussion)).toContain("Briefly recap");
+  expect(received(discussion)).toContain(subjectId);
+  const read = await run(cake, discussion, "memory.read", { subjectId });
+  expect(received(read)).toContain("Include pause too");
+  expect(received(read)).toContain("targeted crops");
+  const refused = await run(cake, read, "todos.create", { title: "Build it", description: "" });
+  expect(received(refused)).toContain("Resuming a discussion starts no work");
+  refused.say("We agreed on crops and pause. I recommend building it. Shall I?").end();
+  await shows("We agreed on crops and pause. I recommend building it. Shall I?");
+  expect(screen.getByText(/You resumed the discussion/)).toBeTruthy();
+  await recommends("Old backlog");
+  const answer = await start("Not yet");
+  expect(received(answer)).toContain("Current subject: topic " + subjectId);
+  expect(received(answer)).not.toContain("recommends resuming");
+  answer.say("I’ll wait.").end();
+  await shows("I’ll wait.");
+  const project = (await cake.savedState()).projects[0]!;
+  expect(project.todos?.items.map((item) => item.title)).toEqual(["Old backlog"]);
+  expect(project.todoRecommendations?.discussions).toBeUndefined();
+});
+
+it("offers an interrupted to-do once, withdraws it on return and rejects the current discussion", async () => {
+  const cake = await startCake({
+    state: withTodos(() => [todo(11, "Old backlog"), todo(12, "Release design")]),
+  });
+  await openProjectChat(cake);
+  const file = async (message: string, target: object) => {
+    await cake.user.type(await composer("Message Project Chat"), message + "{Enter}");
+    return run(cake, await cake.model.nextTurn(), "memory.set-subject", target);
+  };
+  const design = { todoId: shortId(12) };
+  const first = await file("Can we release on Monday?", design);
+  first.say("Monday works. Who signs off?").end();
+  await shows("Monday works. Who signs off?");
+  const todos = await showTodos(cake);
+  await cake.user.click(
+    todos.getByRole("button", { name: "Attach to-do as context: Old backlog" }),
+  );
+  await cake.user.type(await composer("Message Project Chat"), "Tell me about the backlog{Enter}");
+  const next = await cake.model.nextTurn();
+  expect(received(next)).toContain("Current subject: to-do " + shortId(11));
+  expect(received(next)).toContain("switched from " + shortId(12));
+  const resume = { subjectId: shortId(12), reason: "Monday works.", nextStep: "Who signs off?" };
+  const result = await run(cake, next, "todos.recommend", { resume });
+  expect(JSON.parse(received(result))).toMatchObject({
+    order: [{ title: "Release design", from: "discussion" }, { title: "Old backlog" }],
+  });
+  result.say("There is one other task.").end();
+  await shows("There is one other task.");
+  await screen.findByRole("button", { name: "Resume discussion: Release design" });
+  const back = await file("I’ll sign off on Monday", design);
+  await recommends("Old backlog");
+  const current = await run(cake, back, "todos.recommend", { resume });
+  expect(received(current)).toContain("Choose a different subject");
+  current.say("Monday is confirmed.").end();
+  await shows("Monday is confirmed.");
+  expect(pill().getByRole("button", { name: "Skip" }).ariaDisabled).toBe("true");
+});
 
 it("leads the user through every open to-do, also after a restart, without the agent's help", async () => {
   const cake = await startCake({

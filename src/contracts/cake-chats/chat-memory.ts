@@ -1,4 +1,6 @@
 import { Schema } from "effect";
+import { ChatSubjectId, ChatTopicId } from "./project-chat-topic";
+export { ChatSubjectId, ChatTopicId, isChatTopicId } from "./project-chat-topic";
 import { SessionChatConfiguration } from "../conversations/conversation-data";
 
 /**
@@ -7,9 +9,6 @@ import { SessionChatConfiguration } from "../conversations/conversation-data";
  * so memory knows only their IDs; topics exist only here.
  */
 const TodoId = Schema.String.check(Schema.isUUID(4));
-export const ChatTopicId = Schema.String.check(Schema.isPattern(/^topic-[a-z0-9]{1,32}$/));
-export const ChatSubjectId = Schema.Union([TodoId, ChatTopicId]);
-export const isChatTopicId = Schema.is(ChatTopicId);
 
 const identity = Schema.NonEmptyString.check(Schema.isMaxLength(256));
 const epochMillis = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));

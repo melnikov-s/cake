@@ -15,10 +15,11 @@ import {
 import {
   cleanedInput,
   InternalInput,
-  isOpenedTodo,
+  isOpenedSubject,
+  openedSubjectId,
   originalInputOf,
   withoutSessionReports,
-  type OpenedTodo,
+  type OpenedSubject,
 } from "../../contracts/conversations/internal-input";
 import { originalText } from "../../contracts/conversations/original-input";
 import {
@@ -36,6 +37,7 @@ import { TurnStop } from "../../contracts/conversations/turn-stop";
 import { CAKE_CHAT_SESSION_ID } from "../../contracts/cake-chats/cake-chat-identity";
 import type {
   ChatSource,
+  ChatMemoryError,
   ChatSourceSetup,
   ChatSubjectTarget,
 } from "../../contracts/cake-chats/chat-memory";
@@ -49,6 +51,8 @@ import {
   type EphemeralInstruction,
 } from "../../contracts/cake-chats/ephemeral-instructions";
 import { brokenCakeLinks, brokenCakeLinksNote } from "../../contracts/conversations/cake-link";
+import { isChatTopicId } from "../../contracts/cake-chats/project-chat-topic";
+import { refreshDiscussions } from "../projects/projectTodoRecommendation";
 import { chatSubjectNote } from "../../contracts/cake-chats/chat-memory-prompt";
 import {
   cakeDefaultModelConfiguration,
@@ -150,8 +154,8 @@ interface Earlier {
 }
 interface RunningTurn {
   readonly input: IntegrationInput;
-  /** The to-do that the user opened instead of writing a message. */
-  readonly opened?: OpenedTodo;
+  /** The subject that the user opened instead of writing a message. */
+  readonly opened?: OpenedSubject;
   /** New work this reply may still delegate. */
   readonly creating: string[];
   /** Joined a reply that was already running. */
@@ -288,7 +292,7 @@ const internalOf = ({ metadata = {} }: IntegrationInput) =>
 /** The user wrote it or opened it. Reports, other chats and schedules wait behind these. */
 const isFromUser = (input: IntegrationInput) => {
   const internal = internalOf(input);
-  return isOpenedTodo(internal) || isTopicHumanInput(input.text, internal);
+  return isOpenedSubject(internal) || isTopicHumanInput(input.text, internal);
 };
 const wantsResume = (input: IntegrationInput) => input.metadata?.resumeQueue === true;
 /** The reminders sent with a message repeat its old text. What the user said first stays. */
@@ -400,7 +404,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     const waiting = [...queue, ...(starting ? [starting.input] : [])].map(internalOf);
     const answering = [...running.values()].map(({ opened }) => opened);
     const ids = [...waiting, ...answering].flatMap((internal) =>
-      isOpenedTodo(internal) ? [internal.todoId] : [],
+      isOpenedSubject(internal) ? [openedSubjectId(internal)] : [],
     );
     for (const turn of running.values()) ids.push(...turn.creating);
     return [...new Set(ids)].sort();
@@ -1014,7 +1018,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     if (reason) yield* start(reason, turnId);
   });
 
-  const notes = Effect.fn("PermanentChat.notes")(function* () {
+  const notes = Effect.fn("PermanentChat.notes")(function* (previousId?: string) {
     const subject = yield* memory.currentSubject(memoryScope);
     const [view] = subject ? yield* describeSubjects([subject]) : [];
     const pending = main ? yield* memory.pendingNotes(chatId) : [];
@@ -1041,7 +1045,10 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         chatSubjectNote(
           view,
           yield* clock,
-          recommended ? { ...recommended, title: recommended.item.title } : undefined,
+          recommended && (recommended.from !== "discussion" || recommended.id !== view?.id)
+            ? { ...recommended, title: recommended.item.title }
+            : undefined,
+          previousId,
         ),
         ...(pending.length ? [chatNotesText(pending)] : []),
         ...(brokenLinks.size ? [brokenCakeLinksNote([...brokenLinks])] : []),
@@ -1052,14 +1059,21 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   });
   const noNotes = { told: undefined, texts: [], keys: [], instructions: [] };
 
-  /** The to-do the user wrote from, or opened in the chat. */
-  const pickedTodo = ({ internal }: RuntimeRecoveryInput) => {
+  /** The subject the user wrote from, or opened in the chat. */
+  const pickedSubject = ({
+    internal,
+  }: RuntimeRecoveryInput): Effect.Effect<
+    ChatSubjectTarget | undefined,
+    ChatMemoryError,
+    ApplicationState
+  > => {
     const id =
       internal?._tag === "UserWithReminders"
         ? internal.selectedTodoId
-        : isOpenedTodo(internal)
-          ? internal.todoId
+        : isOpenedSubject(internal)
+          ? openedSubjectId(internal)
           : undefined;
+    if (id && isChatTopicId(id)) return Effect.succeed({ _tag: "Topic", id });
     return id ? todoTarget(chatId, id) : Effect.succeed(undefined);
   };
 
@@ -1088,6 +1102,8 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   const refusal = Effect.gen(function* () {
     for (const [turnId, { input, steers }] of [...running].toReversed()) {
       const given = yield* originalInput(input);
+      if (given.internal?._tag === "ResumeDiscussion")
+        return "Resuming a discussion starts no work. Read the discussion and ask the user before taking action.";
       if (given.internal?._tag === "RecommendedTodo")
         return "Opening a suggested to-do starts no work. You can read, and close what is finished with sessions.resolve or todos.update. Ask the user before anything else.";
       // The agent has not read a steering message that still waits.
@@ -1100,12 +1116,12 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     return undefined;
   });
 
-  /** Files a turn without a user message under the to-do that it is about. */
+  /** Files a turn without a user message under the subject that it is about. */
   const placeAutomatic = Effect.fn("PermanentChat.placeAutomatic")(function* (
     turnId: string,
     input: RuntimeRecoveryInput,
   ) {
-    const opened = yield* pickedTodo(input);
+    const opened = yield* pickedSubject(input);
     const subject = opened ?? (yield* reportedTodo(memoryScope, input));
     if (subject)
       yield* memory.placeTurn(
@@ -1113,7 +1129,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
         {
           id: turnId,
           at: yield* now,
-          ...(opened && isOpenedTodo(input.internal) ? { opened: input.internal } : null),
+          ...(opened && isOpenedSubject(input.internal) ? { opened: input.internal } : null),
         },
         subject,
       );
@@ -1133,8 +1149,13 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       delivery: steers ? "steer" : "prompt",
       ...(input.internal ? { internal: withoutSessionReports(input.internal) } : null),
     };
-    const picked = human ? yield* pickedTodo(input) : undefined;
-    const read = human && !received ? notes() : Effect.succeed(noNotes);
+    const picked = human ? yield* pickedSubject(input) : undefined;
+    // A user-selected to-do replaces the previous subject before the agent sees the note.
+    const previous =
+      picked && main && runtime.recommendedTodo && !received
+        ? (yield* memory.discussionSubjects(chatId, [])).current
+        : undefined;
+    const read = human && !received ? notes(previous) : Effect.succeed(noNotes);
     const earlier = picked ? undefined : yield* read;
     let before: ReadonlySet<string> | undefined;
     if (!steers) {
@@ -1163,7 +1184,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
       creating: [],
       steers,
       ...(steers && worksInBackground() ? { inBackground: true } : null),
-      ...(isOpenedTodo(input.internal) ? { opened: input.internal } : null),
+      ...(isOpenedSubject(input.internal) ? { opened: input.internal } : null),
       ...(before ? { before } : null),
     });
     const handOver = Effect.fnUntraced(function* (
@@ -1487,8 +1508,13 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     if (!owner || !turn || owner.source.sessionId !== event.sessionId) return;
     // Not before: until the agent has read it, the message can go back to the queue and be removed.
     const { opened } = turn;
-    if (opened?._tag === "RecommendedTodo" && !withdrawn.has(turnId))
-      yield* Effect.tryPromise(async () => runtime.onRecommendedTodoOpened?.(opened.todoId)).pipe(
+    if (
+      (opened?._tag === "RecommendedTodo" || opened?._tag === "ResumeDiscussion") &&
+      !withdrawn.has(turnId)
+    )
+      yield* Effect.tryPromise(async () =>
+        runtime.onRecommendedTodoOpened?.(openedSubjectId(opened)),
+      ).pipe(
         Effect.catch((cause) =>
           Effect.logError("Could not save that a recommended to-do was opened", cause),
         ),
@@ -1727,6 +1753,13 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
 
   // Filing, moving and renaming change headings that are already on screen.
   yield* memory.changes(chatId).pipe(
+    Stream.tap(() =>
+      main && runtime.recommendedTodo && !closed
+        ? refreshDiscussions(chat.workingDirectory).pipe(
+            Effect.catch((error) => Effect.logWarning("Could not refresh discussions", error)),
+          )
+        : Effect.void,
+    ),
     Stream.drop(1),
     Stream.runForEach(() => (closed ? Effect.void : publish)),
     Effect.forkIn(lifetime),
