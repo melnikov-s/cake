@@ -374,6 +374,78 @@ it("refuses a destructive move in a window without a writable checkpoint", async
   expect(fixture.input("Destination").value).toBe("Existing draft");
 });
 
+describe("shared phone text", () => {
+  function phone() {
+    const values = new Map<string, string>();
+    const write = vi.fn((id: string, text: string) => {
+      if (text) values.set(id, text);
+      else values.delete(id);
+    });
+    return { values, storage: { read: (id: string) => values.get(id) ?? null, write } };
+  }
+
+  it.each([
+    ["move", sourceId, "external source"],
+    ["move", destinationId, "external target"],
+    ["move", sourceId, ""],
+    ["move", destinationId, ""],
+    ["undo", sourceId, "external source"],
+    ["undo", destinationId, "external target"],
+    ["undo", destinationId, ""],
+  ] as const)("preserves a changed record before %s: %s / %s", async (action, id, value) => {
+    const { values, storage } = phone();
+    using f = setup({ phoneDrafts: storage });
+    if (action === "undo") {
+      await f.move();
+      await screen.findByText("Draft moved");
+    }
+    if (value) values.set(id, value);
+    else values.delete(id);
+    const before = new Map(values);
+    storage.write.mockClear();
+    if (action === "undo") await f.user.click(screen.getByRole("button", { name: "Undo" }));
+    else await f.move();
+    expect(values).toEqual(before);
+    expect(storage.write).not.toHaveBeenCalled();
+    expect(f.input("Source").value.includes("Move me")).toBe(action === "move");
+    expect(f.input("Destination").value.includes("Move me")).toBe(action === "undo");
+  });
+
+  it.each([
+    ["move", sourceId],
+    ["move", destinationId],
+    ["rollback", sourceId],
+    ["rollback", destinationId],
+    ["undo", destinationId],
+    ["undo", sourceId],
+  ] as const)("fences %s cleanup after a concurrent phone update to %s", async (action, id) => {
+    const { values, storage } = phone();
+    const gate = deferred();
+    let saves = 0;
+    using f = setup({
+      phoneDrafts: storage,
+      save: async () => {
+        if (++saves === (action === "undo" ? 3 : 1)) await gate.promise;
+      },
+    });
+    await f.move();
+    if (action === "undo") await f.user.click(await screen.findByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(saves).toBe(action === "undo" ? 3 : 1));
+    if ((action === "move" && id === destinationId) || (action === "undo" && id === sourceId))
+      values.delete(id);
+    else values.set(id, "external");
+    const before = new Map(values);
+    storage.write.mockClear();
+    await act(async () => {
+      if (action === "rollback") gate.reject(new Error("quota"));
+      else gate.resolve();
+    });
+    expect(values).toEqual(before);
+    expect(storage.write).not.toHaveBeenCalled();
+    expect(f.input(action === "undo" ? "Destination" : "Source").value).toContain("Move me");
+  });
+});
+
 it("does not trust a tab checkpoint if the phone would restore older text", async () => {
   const text = new Map<string, string>();
   let full = false;
@@ -542,15 +614,19 @@ describe("forward from the queued-message editor", () => {
     fireEvent.change(editor, { target: { value: "Edited for the destination" } });
     await fixture.forwardQueue();
     expect(fixture.withdraw).toHaveBeenCalledExactlyOnceWith(
-      { sessionId: sourceId, partId: "queued-1" },
+      { sessionId: sourceId, partId: fixture.queued.queuedInput!.itemId },
       expect.any(Object),
     );
     expect(fixture.input("Destination").value).toBe("Existing draft");
     expect(
-      await fixture.source.chatStore.forwardQueuedPrompt("queued-1", "Duplicate", {
-        kind: "project-session",
-        sessionId: destinationId,
-      }),
+      await fixture.source.chatStore.forwardQueuedPrompt(
+        fixture.source.chatStore.queuedPrompts[0]!,
+        "Duplicate",
+        {
+          kind: "project-session",
+          sessionId: destinationId,
+        },
+      ),
     ).toBe(false);
     expect(screen.getByRole("button", { name: "Saving…" })).toHaveProperty("disabled", true);
     fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true });
@@ -614,12 +690,15 @@ describe("forward from the queued-message editor", () => {
     expect(fixture.snapshots[0]?.children?.draftMoveStore).toMatchObject({
       state: { recovery: { text: "Retry these edits" } },
     });
-    expect(toSnapshot(fixture.root.draftMoveStore)?.state?.recovery).toBeUndefined();
+    expect(toSnapshot(fixture.root.draftMoveStore)?.state?.recovery).toMatchObject({
+      text: "Retry these edits",
+    });
   });
 
   it("retains an editor whose source was consumed while the picker was open, without forwarding it", async () => {
     using fixture = setup({ queued: true });
     const editor = await fixture.editQueue();
+    const selected = fixture.source.chatStore.queuedPrompts[0]!;
     fireEvent.change(editor, { target: { value: "Keep my edits" } });
     await fixture.user.click(screen.getByRole("button", { name: "Forward to another session" }));
     act(() => fixture.publishQueued([]));
@@ -627,7 +706,7 @@ describe("forward from the queued-message editor", () => {
     expect(editor.value).toBe("Keep my edits");
     expect(screen.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
     await expect(
-      fixture.source.chatStore.forwardQueuedPrompt("queued-1", "Keep my edits", {
+      fixture.source.chatStore.forwardQueuedPrompt(selected, "Keep my edits", {
         kind: "project-session",
         sessionId: destinationId,
       }),
@@ -654,14 +733,16 @@ describe("forward from the queued-message editor", () => {
     expect(fixture.snapshots[0]?.children?.draftMoveStore).toMatchObject({
       state: { recovery: { text: "Race edits" } },
     });
-    expect(toSnapshot(fixture.root.draftMoveStore)?.state?.recovery).toBeUndefined();
+    expect(toSnapshot(fixture.root.draftMoveStore)?.state?.recovery).toMatchObject({
+      text: "Race edits",
+    });
   });
 
   it("rejects source/destination restrictions and attachment limits before withdrawal", async () => {
     using fixture = setup({ queued: true });
     const chat = fixture.source.chatStore;
     await expect(
-      chat.forwardQueuedPrompt("queued-1", "Edited", {
+      chat.forwardQueuedPrompt(chat.queuedPrompts[0]!, "Edited", {
         kind: "project-session",
         sessionId: sourceId,
       }),
@@ -670,7 +751,7 @@ describe("forward from the queued-message editor", () => {
       Array.from({ length: 20 }, (_, i) => ({ kind: "text", name: `Extra ${i}`, text: "Keep" })),
     );
     await expect(
-      chat.forwardQueuedPrompt("queued-1", "Edited", {
+      chat.forwardQueuedPrompt(chat.queuedPrompts[0]!, "Edited", {
         kind: "project-session",
         sessionId: destinationId,
       }),
@@ -681,7 +762,7 @@ describe("forward from the queued-message editor", () => {
       ]),
     );
     await expect(
-      chat.forwardQueuedPrompt("queued-1", "Edited", {
+      chat.forwardQueuedPrompt(chat.queuedPrompts[0]!, "Edited", {
         kind: "project-session",
         sessionId: destinationId,
       }),
@@ -819,6 +900,61 @@ describe("forward from the queued-message editor", () => {
     await screen.findByRole("alert");
     expect(f.withdraw).not.toHaveBeenCalled();
     expect(f.source.chatStore.queuedPrompts[0]?.text).toBe("Changed");
+  });
+
+  it("keeps edits after removal followed by a domain rejection, including the next snapshot and reload", async () => {
+    const gate = deferred();
+    const first = setup({ queued: true, withdraw: () => gate.promise });
+    const editor = await first.editQueue();
+    fireEvent.change(editor, { target: { value: "Edited before removal" } });
+    await first.forwardQueue();
+    await waitFor(() => expect(first.withdraw).toHaveBeenCalledOnce());
+    act(() => first.publishQueued([]));
+    await act(async () =>
+      gate.reject(new ClientError("rejected", "withdraw", "Could not save recovery metadata", "")),
+    );
+    await screen.findByRole("alert");
+    expect(first.source.chatStore.queuedPrompts).toEqual([]);
+    const snapshot: StoreSnapshot = JSON.parse(JSON.stringify(toSnapshot(first.root)));
+    first[Symbol.dispose]();
+    using restored = setup({ snapshot });
+    act(() => restored.root.draftMoveStore.offerRecovery());
+    expect(restored.input("Destination").value).toBe("Existing draft");
+    expect(restored.input("Source").value).not.toContain("Edited before removal");
+    await restored.user.click(screen.getByRole("button", { name: "Restore here" }));
+    expect(restored.input("Source").value.split("Edited before removal")).toHaveLength(2);
+    expect(
+      restored.source.composerStore.draftStore.submissionAttachments.filter(
+        (a) => a.kind === "image",
+      ),
+    ).toHaveLength(2);
+    expect(restored.withdraw).not.toHaveBeenCalled();
+    expect(restored.prompt).not.toHaveBeenCalled();
+  });
+
+  it("rejects an identical successor inheriting the selected display ID during the checkpoint", async () => {
+    const gate = deferred();
+    using f = setup({ queued: true, save: () => gate.promise });
+    const next = queuePart(2, "Wrong queue", {
+      attachments: f.queued.queuedInput!.attachments,
+      turnId: destinationId,
+    });
+    act(() =>
+      f.publishQueued([
+        { ...f.queued, queuedInput: { ...f.queued.queuedInput!, turnId: sourceId } },
+        next,
+      ]),
+    );
+    await f.user.click(
+      screen.getAllByRole("button", { name: "Edit queued prompt: Wrong queue" })[0]!,
+    );
+    await f.forwardQueue();
+    await waitFor(() => expect(f.snapshots).toHaveLength(1));
+    act(() => f.publishQueued([{ ...next, id: f.queued.id }]));
+    await act(async () => gate.resolve());
+    expect(f.withdraw).not.toHaveBeenCalled();
+    expect(f.source.chatStore.queuedPrompts[0]?.itemId).toBe(next.queuedInput!.itemId);
+    expect(f.input("Destination").value).toBe("Existing draft");
   });
 
   it("retains a manual copy, not an automatic delivery, on an uncertain withdrawal", async () => {

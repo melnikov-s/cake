@@ -44,7 +44,7 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
   const textarea = useRef<HTMLTextAreaElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
   const editable = entry.editable !== false && !entry.provenance && store.canEditQueuedPrompt;
-  const available = store.queuedPrompts.some((item) => item.id === entry.id);
+  const available = store.isQueuedPromptAvailable(entry);
   const picker = store.draftMovePicker;
   const canForward = store.canForwardQueuedPrompt(entry);
   useEffect(() => {
@@ -99,7 +99,7 @@ export const QueuedPromptPopover = observer(function QueuedPromptPopover({
       const text = await finishedDraft();
       if (text === undefined) return;
       setSaving(true);
-      if (await store.forwardQueuedPrompt(entry.id, text, destination)) onClose();
+      if (await store.forwardQueuedPrompt(entry, text, destination)) onClose();
       else setError("Another move is in progress. Try again.");
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));

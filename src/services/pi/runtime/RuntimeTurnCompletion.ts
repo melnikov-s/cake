@@ -100,11 +100,11 @@ export class RuntimeTurnCompletion {
   }
 
   /** Rejects one unconsumed correlation whose input was removed from the queue. */
-  cancelQueued(content: string) {
-    const match = [...this.pending].find(([, item]) => !item.consumed && item.content === content);
-    if (!match) return;
-    this.pending.delete(match[0]);
-    match[1].reject(new TurnCanceledError("Queued input was canceled"));
+  cancelQueued(turnId: string) {
+    const item = this.pending.get(turnId);
+    if (!item || item.consumed) return;
+    this.pending.delete(turnId);
+    item.reject(new TurnCanceledError("Queued input was canceled"));
   }
 
   cancel(queuedOnly = false) {

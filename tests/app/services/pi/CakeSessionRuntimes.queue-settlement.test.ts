@@ -91,6 +91,7 @@ const fixture = Effect.fn("QueueSettlement.fixture")(function* (
   setup: {
     stoppedRecord?: RuntimeRecoveryRecord;
     abortCleanup?: Deferred.Deferred<void>;
+    queuedDelivery?: Deferred.Deferred<void>;
     admitTurn?: CakeSessionRuntimeAcquireOptions["admitTurn"];
   } = {},
 ) {
@@ -130,9 +131,17 @@ const fixture = Effect.fn("QueueSettlement.fixture")(function* (
   let followUp: string[] = [];
   let aborts = 0;
   let failNextRun = false;
+  let consumeBeforeRemove = false;
   const settings = SettingsManager.inMemory();
   const sessionManager = SessionManager.inMemory("/project");
   const session = {
+    agent: {
+      steer: (text: string) => steering.push(text),
+      clearSteeringQueue: () => {
+        steering = [];
+      },
+      peekQueuedMessages: () => (steering.length ? steering : followUp),
+    },
     model: { ...fixtureModel, input: ["text", "image"] },
     settingsManager: settings,
     sessionManager,
@@ -159,6 +168,7 @@ const fixture = Effect.fn("QueueSettlement.fixture")(function* (
       if (streaming) {
         (opts?.streamingBehavior === "steer" ? steering : followUp).push(text);
         Queue.offerUnsafe(deliveries, text);
+        if (setup.queuedDelivery) await Effect.runPromise(Deferred.await(setup.queuedDelivery));
         return;
       }
       if (failNextRun) throw new Error("Promoted run preparation failed");
@@ -246,7 +256,19 @@ const fixture = Effect.fn("QueueSettlement.fixture")(function* (
           reorderPendingMessage: controller.reorderPendingMessage,
           updateQueuedMessage: controller.updateQueuedMessage,
           steerQueuedMessage: controller.steerQueuedMessage,
-          removeQueuedMessage: controller.removeQueuedMessage,
+          removeQueuedMessage: async (id) => {
+            if (consumeBeforeRemove) {
+              consumeBeforeRemove = false;
+              // Pi splices its first equal row at message_start, emits queue_update
+              // synchronously, then reports consumption at message_end.
+              const next = followUp.shift()!;
+              controller.queueChanged();
+              controller.queuedParts();
+              const turnId = controller.consumeUserMessage(next);
+              if (turnId) consumed.add(turnId);
+            }
+            return controller.removeQueuedMessage(id);
+          },
           clearQueue: controller.clearQueue,
           sendQueuedMessageNow: controller.sendQueuedMessageNow,
           abort: controller.abort,
@@ -298,12 +320,16 @@ const fixture = Effect.fn("QueueSettlement.fixture")(function* (
     partId,
     reopened,
     pendingRecoveryInputs: controller.pendingRecoveryInputs,
+    consumeBeforeRemove: () => {
+      consumeBeforeRemove = true;
+    },
     failNextSave: () => {
       failNextSave = true;
     },
     outcomes,
     settings,
     aborts: () => aborts,
+    nextSettlement: () => Queue.take(settlements),
     nextDelivery: () => Queue.take(deliveries),
     pollDelivery: () => Queue.poll(deliveries),
     nextRestoration: () => Queue.take(restorations),
@@ -446,6 +472,73 @@ describe("CakeSessionRuntimes queue settlement", () => {
         yield* Effect.promise(() => session.close());
       }).pipe(Effect.provide(platform)),
   );
+  it.effect(
+    "does not withdraw an identical successor when Pi consumes the selected input after dispatch",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* fixture();
+        const pi = yield* makePiIntegration(f.sessions).pipe(
+          Effect.provide(Layer.mock(PiModels, {})),
+          Effect.provideService(ProjectSessionConfiguration, {
+            agentDirectory: "/agent",
+            sessionDirectory: "/sessions",
+            resolvedSessionDirectory: "/resolved",
+          }),
+        );
+        const scoped = pi.forSession(
+          yield* currentPiOptions(f.sessions, "session-1"),
+          yield* Effect.scope,
+        );
+        const session = yield* Effect.promise(() =>
+          scoped.open({
+            sessionId: "session-1",
+            nativeRef: "session-1",
+            integrationId: "pi",
+            host: { resources: async () => ({ instructions: "" }) },
+            workingDirectory: "/project",
+            emit: () => {},
+          }),
+        );
+        const q = session.queue;
+        assert.ok(q);
+        yield* f.submit(input("active"));
+        for (const id of ["selected", "successor"])
+          yield* f.submit({ ...input(id), text: "identical" });
+        const [first, second] = (yield* f.handle.pendingMessages(true)).items;
+        assert.ok(first && second && first.partId !== second.partId);
+        f.consumeBeforeRemove();
+        const failure = yield* Effect.flip(Effect.tryPromise(() => q.remove(first.itemId)));
+        assert.match(String(failure.cause), /no longer available/);
+        const remaining = (yield* f.handle.pendingMessages(true)).items;
+        assert.deepEqual(remaining, [{ ...second, partId: first.partId, position: 1 }]);
+        assert.equal(remaining[0]?.inputId, "successor");
+        assert.deepEqual(
+          f.pendingRecoveryInputs().map((item) => item.turnId),
+          ["successor"],
+        );
+        assert.ok(!(yield* f.reopened())?.canceledInputIds?.length);
+        yield* f.finish();
+        const settled = yield* Effect.all([f.nextSettlement(), f.nextSettlement()]);
+        assert.deepEqual(settled.map((event) => [event.turnId, event.outcome]).sort(), [
+          ["active", "complete"],
+          ["selected", "complete"],
+        ]);
+        yield* Effect.promise(() => session.close());
+      }).pipe(Effect.provide(platform)),
+  );
+  it.effect("cancels only the selected completion and journal entry among identical inputs", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      yield* f.submit(input("active"));
+      for (const id of ["first", "second"]) yield* f.submit({ ...input(id), text: "identical" });
+      const [first, second] = (yield* f.handle.pendingMessages(true)).items;
+      assert.ok(first && second);
+      yield* f.handle.removeQueuedMessage(second.itemId);
+      yield* f.settled("second", "aborted");
+      assert.deepEqual((yield* f.handle.pendingMessages(true)).items, [first]);
+      assert.deepEqual((yield* f.reopened())?.canceledInputIds, ["second"]);
+    }).pipe(Effect.provide(platform)),
+  );
   it.effect("edits, steers and reorders mixed metadata queues through real recovery storage", () =>
     Effect.gen(function* () {
       const f = yield* fixture();
@@ -538,6 +631,25 @@ describe("CakeSessionRuntimes queue settlement", () => {
     }).pipe(Effect.provide(platform)),
   );
 
+  it.effect("rejects a withdrawal after live removal if the recovery journal write fails", () =>
+    Effect.gen(function* () {
+      // Keep turn settlement from doing its own journal write until after the
+      // native edit gate observes the injected storage failure.
+      const queuedDelivery = yield* Deferred.make<void>();
+      const f = yield* fixture({ queuedDelivery });
+      yield* f.submit(input("active"));
+      yield* f.submit(input("withdrawn"));
+      const [item] = (yield* f.handle.pendingMessages()).items;
+      assert.ok(item);
+      f.failNextSave();
+      const failure = yield* Effect.flip(f.handle.removeQueuedMessage(item.itemId)).pipe(
+        Effect.ensuring(Deferred.succeed(queuedDelivery, undefined)),
+      );
+      assert.match(failure.message, /queue edit was applied.*recovery metadata could not be saved/);
+      assert.deepEqual((yield* f.handle.pendingMessages()).items, []);
+      yield* f.settled("withdrawn", "aborted");
+    }).pipe(Effect.provide(platform)),
+  );
   it.effect("reports applied-but-unsaved edits without replacing the last durable queue", () =>
     Effect.gen(function* () {
       const f = yield* fixture();

@@ -194,7 +194,7 @@ export function createCakeSessionRuntimeTurnController(input: {
   let priorityItemId: string | undefined;
   const claimedInputs: TrackedQueueItem[] = [];
   // A Pi input hook can be awaiting when Pause inspects the display queue.
-  const preparingNativeInputs = new Set<TrackedQueueItem>();
+  const preparingNativeInputs = new Map<TrackedQueueItem, QueueLane>();
   let restoringRun = false;
   let pausedAfterRestart = false;
   let commandRunning = false;
@@ -527,7 +527,7 @@ export function createCakeSessionRuntimeTurnController(input: {
         : undefined;
       if (preparing) {
         trackedQueue[lane].push(preparing);
-        preparingNativeInputs.add(preparing);
+        preparingNativeInputs.set(preparing, lane);
       }
       try {
         await input.deliverTrackedUserMessage(content, renderUserMessageAsMarkdown, () =>
@@ -586,33 +586,44 @@ export function createCakeSessionRuntimeTurnController(input: {
     assertNotAborted(generation);
   };
 
-  const reconcileContents = (
-    steering: readonly string[],
-    followUp: readonly string[],
-  ): TrackedQueue => {
-    const remaining = [
-      ...new Set([
-        ...trackedQueue.steering,
-        ...trackedQueue["follow-up"],
-        ...preparingNativeInputs,
-      ]),
-    ];
-    const take = (content: string): TrackedQueueItem => {
-      const index = remaining.findIndex((item) => item.content === content);
-      if (index >= 0) return remaining.splice(index, 1)[0]!;
-      return {
-        itemId: randomUUID(),
-        text: stripResponseModeReminder(stripPresentationModeReminder(content)),
-        content,
-        attachments: [],
-        renderUserMessageAsMarkdown: false,
-      };
+  const reconcileQueue = () => {
+    if (rebuildingQueue) return;
+    const reconcile = (lane: QueueLane, visible: readonly string[]) => {
+      const remaining = new Set(trackedQueue[lane]);
+      for (const [item, target] of preparingNativeInputs) if (target === lane) remaining.add(item);
+      return visible.map((content) => {
+        for (const item of remaining) {
+          if (item.content !== content) continue;
+          remaining.delete(item);
+          preparingNativeInputs.delete(item);
+          return item;
+        }
+        return {
+          itemId: randomUUID(),
+          text: stripResponseModeReminder(stripPresentationModeReminder(content)),
+          content,
+          attachments: [],
+          renderUserMessageAsMarkdown: false,
+        };
+      });
     };
-    return { steering: steering.map(take), "follow-up": followUp.map(take) };
+    trackedQueue = {
+      steering: reconcile("steering", session.getSteeringMessages()),
+      "follow-up": reconcile("follow-up", session.getFollowUpMessages()),
+    };
   };
 
-  const reconcileQueue = () => {
-    trackedQueue = reconcileContents(session.getSteeringMessages(), session.getFollowUpMessages());
+  // Pi removes the first matching string at message_start, *before* the queue
+  // projection runs. Reserve that exact turn for message_end, or reconciliation
+  // will give its identity to the next equal row and consume that row twice.
+  const claimRemoved = (lane: QueueLane, visible: readonly string[]) => {
+    const previous = trackedQueue[lane].filter((item) => !preparingNativeInputs.has(item));
+    if (previous.length !== visible.length + 1) return;
+    let index = visible.length;
+    while (index > 0 && previous[index]!.content === visible[index - 1]) index--;
+    const claimed = previous[index]!;
+    trackedQueue[lane].splice(trackedQueue[lane].indexOf(claimed), 1);
+    claimedInputs.push(claimed);
   };
 
   const listQueuedMessages = async () => ({
@@ -762,29 +773,31 @@ export function createCakeSessionRuntimeTurnController(input: {
     }
   };
 
-  const holdUndispatched = (late = false) => {
-    const queues = queuedForStop();
-    // Pi's display queue includes inputs already pulled by the loop until it emits
-    // their user message. Only take the actual agent queue, never replay a claim.
+  // Pi's display queue can still include inputs already pulled by the loop.
+  // Peeking at follow-ups requires taking steering first. The caller must
+  // replace the queues or restore those messages before yielding.
+  const inspectUndispatched = () => {
     const agent = session.agent;
     const steeringMode = agent.steeringMode;
     const followUpMode = agent.followUpMode;
-    let steeringCount = 0;
-    let followUpCount = 0;
     try {
       agent.steeringMode = agent.followUpMode = "all";
       const next = agent.peekQueuedMessages();
       agent.clearSteeringQueue();
       const followUps = agent.peekQueuedMessages();
-      steeringCount = next[0] !== followUps[0] ? next.length : 0;
-      followUpCount = followUps.length;
+      return { steering: next[0] !== followUps[0] ? next : [], followUps };
     } finally {
       agent.steeringMode = steeringMode;
       agent.followUpMode = followUpMode;
     }
+  };
+
+  const holdUndispatched = (late = false) => {
+    const queues = queuedForStop();
+    const { steering, followUps } = inspectUndispatched();
     for (const [lane, count] of [
-      ["steering", steeringCount],
-      ["follow-up", followUpCount],
+      ["steering", steering.length],
+      ["follow-up", followUps.length],
     ] as const) {
       const visible = trackedQueue[lane].length;
       const claimed = Math.max(0, visible - count);
@@ -854,35 +867,6 @@ export function createCakeSessionRuntimeTurnController(input: {
     await session.abort();
     await bashCompletion;
     return abortedTurnIds;
-  };
-
-  const editQueuedMessage = async (
-    partId: string,
-    edit: (
-      queued: { steering: string[]; followUp: string[] },
-      location: { list: "steering" | "followUp"; index: number },
-    ) => string | undefined,
-    editPending: (item: (typeof compactionQueue)[number], index: number) => void,
-  ) => {
-    assertActive();
-    reconcileQueue();
-    const location = locatePendingPart(partId);
-    if (!location) throw new Error("That queued message is no longer available");
-    if (location.list === "pending") {
-      editPending(compactionQueue[location.index]!, location.index);
-    } else {
-      const queued = {
-        steering: [...session.getSteeringMessages()],
-        followUp: [...session.getFollowUpMessages()],
-      };
-      const removed = edit(queued, { list: location.list, index: location.index });
-      if (removed !== undefined) turnCompletions.cancelQueued(removed);
-      const reordered = reconcileContents(queued.steering, queued.followUp);
-      await requeue(reordered);
-    }
-    input.syncQueuedParts();
-    await input.emitSnapshot();
-    return listQueuedMessages();
   };
 
   const runIdleCompaction = async (
@@ -998,6 +982,11 @@ export function createCakeSessionRuntimeTurnController(input: {
       await input.emitSnapshot();
     },
     queueChanged() {
+      if (!rebuildingQueue) {
+        claimRemoved("steering", session.getSteeringMessages());
+        claimRemoved("follow-up", session.getFollowUpMessages());
+        reconcileQueue();
+      }
       // Pi emits queue_update synchronously, just before inserting into its agent
       // queue. Recheck after insertion for an admission whose input hook was in flight.
       if (!rebuildingQueue && (queuePaused || (drainBetweenResponses && session.isStreaming)))
@@ -1165,25 +1154,51 @@ export function createCakeSessionRuntimeTurnController(input: {
       await input.emitSnapshot();
       return listQueuedMessages();
     },
-    removeQueuedMessage: (partId) =>
-      editQueuedMessage(
-        partId,
-        (queued, location) => queued[location.list].splice(location.index, 1)[0],
-        (item, index) => {
-          compactionQueue.splice(index, 1);
-          if (item.command)
-            commandCompletions.failHandledInput(
-              item.itemId,
-              new TurnCanceledError("Queued command was canceled"),
-            );
-          else turnCompletions.cancelQueued(item.content);
-          if (item.turnId)
-            turnCompletions.failHandledInput(
-              item.turnId,
-              new TurnCanceledError("Queued input was canceled"),
-            );
-        },
-      ),
+    async removeQueuedMessage(id) {
+      assertActive();
+      const queues = queuedForStop();
+      const rows = [...queues.steering, ...queues["follow-up"]];
+      const display = locateQueuedMessage(
+        id,
+        queues.steering.map((item) => item.content),
+        queues["follow-up"].map((item) => item.content),
+      );
+      const itemId = display
+        ? queues[display.list === "steering" ? "steering" : "follow-up"][display.index]?.itemId
+        : id;
+      const matches = rows.filter((item) => item.itemId === itemId);
+      const item = matches[0];
+      if (!item || matches.length !== 1 || rebuildingQueue)
+        throw new Error("That queued message is no longer available");
+      const held = compactionQueue.findIndex((entry) => entry.itemId === item.itemId);
+      if (held >= 0) compactionQueue.splice(held, 1);
+      else {
+        // Pi can pull the head before message_start updates the display queue.
+        // As for Pause, never put a claimed input back or cancel its completion.
+        const lane = queues.steering.includes(item) ? "steering" : "follow-up";
+        const index = trackedQueue[lane].indexOf(item);
+        if (index < 0) throw new Error("That queued message is no longer available");
+        const { steering, followUps } = inspectUndispatched();
+        if (
+          steering.length !== trackedQueue.steering.length ||
+          followUps.length !== trackedQueue["follow-up"].length
+        ) {
+          for (const message of steering) session.agent.steer(message);
+          throw new Error("The queue changed. Check the remaining messages before retrying.");
+        }
+        trackedQueue[lane].splice(index, 1);
+      }
+      if (item.command)
+        commandCompletions.failHandledInput(
+          item.itemId,
+          new TurnCanceledError("Queued command was canceled"),
+        );
+      else if (item.turnId) turnCompletions.cancelQueued(item.turnId);
+      if (held < 0) await requeue(trackedQueue);
+      input.syncQueuedParts();
+      await input.emitSnapshot();
+      return listQueuedMessages();
+    },
     async steerQueuedMessage(partId) {
       assertActive();
       const queues = queuedForStop();
@@ -1313,6 +1328,7 @@ export function createCakeSessionRuntimeTurnController(input: {
     async clearQueue() {
       queueGeneration += 1;
       reconcileQueue();
+      trackedQueue = { steering: [], "follow-up": [] };
       const queued = session.clearQueue();
       turnCompletions.cancel(true);
       commandCompletions.cancel(true);
@@ -1329,7 +1345,6 @@ export function createCakeSessionRuntimeTurnController(input: {
           .map((message) => message.text),
       ];
       compactionQueue = [];
-      trackedQueue = { steering: [], "follow-up": [] };
       input.syncQueuedParts();
       await input.emitSnapshot();
       return { steering, followUp };
@@ -1468,7 +1483,7 @@ export function createCakeSessionRuntimeTurnController(input: {
       if (turnCompletions.executingIds().includes(turnId)) return;
       canceledScheduledInputs.add(turnId);
       const item = (await pendingMessages()).items.find((item) => item.turnId === turnId);
-      if (item) await this.removeQueuedMessage(item.partId ?? item.itemId);
+      if (item) await this.removeQueuedMessage(item.itemId);
     },
     nextUserTurnId(content) {
       const matches = (item: { readonly content: string }) => item.content === content;
@@ -1518,6 +1533,7 @@ export function createCakeSessionRuntimeTurnController(input: {
       // The detached join owns its failure; waiting inputs still receive it.
       void abortCleanup.catch(() => undefined);
       input.onAbortRequested?.();
+      trackedQueue = { steering: [], "follow-up": [] };
       session.clearQueue();
       compactionQueue = (["steering", "follow-up"] as const).flatMap((lane) =>
         queues[lane].map((item) => ({
@@ -1525,7 +1541,6 @@ export function createCakeSessionRuntimeTurnController(input: {
           delivery: lane === "steering" ? ("steer" as const) : ("follow-up" as const),
         })),
       );
-      trackedQueue = { steering: [], "follow-up": [] };
       const stopping = stopActiveTurn();
       input.onAbortSignaled?.();
       void stopping

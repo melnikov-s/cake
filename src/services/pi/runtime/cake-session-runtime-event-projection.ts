@@ -290,20 +290,23 @@ export function createCakeSessionRuntimeEventProjection(input: {
       session.getFollowUpMessages(),
       input.compactionQueuedMessages(),
     );
-  let queuedPartIds = new Set(queuedParts().map((part) => part.id));
+  const queueIdentities = (parts: readonly UiPart[]) =>
+    new Map(
+      parts.map((part) => [part.id, part.kind === "text" ? part.queuedInput?.itemId : undefined]),
+    );
+  let queuedPartIds = queueIdentities(queuedParts());
 
   const syncQueuedParts = () => {
     const parts = queuedParts();
-    const nextIds = new Set(parts.map((part) => part.id));
-    for (const partId of queuedPartIds) {
+    const nextIds = queueIdentities(parts);
+    for (const partId of queuedPartIds.keys()) {
       if (!nextIds.has(partId)) emit({ type: "part-removed", sessionId, partId });
     }
-    // A queued part's id is derived from its queue, delivery state, and complete
-    // encoded content. Existing ids therefore already represent identical parts.
-    // Re-emitting every survivor made one removal produce an event storm for the
-    // entire queue, repeatedly re-rendering a large queued-prompt list.
+    // Removing an equal predecessor reuses its display id. Refresh only the
+    // rows whose owner changed, not every survivor of a queue update.
     for (const part of parts) {
-      if (!queuedPartIds.has(part.id)) emit({ type: "part-updated", sessionId, part });
+      if (!queuedPartIds.has(part.id) || queuedPartIds.get(part.id) !== nextIds.get(part.id))
+        emit({ type: "part-updated", sessionId, part });
     }
     queuedPartIds = nextIds;
   };

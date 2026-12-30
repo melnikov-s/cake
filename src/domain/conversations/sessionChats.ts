@@ -704,7 +704,9 @@ const withdrawQueuedMessages = Effect.fn("SessionChats.withdrawQueuedMessages")(
       const pending = (yield* handle.pendingMessages()).items.filter(
         (item) =>
           selection === "all" ||
-          (selection === "steering" ? item.lane === "steering" : item.partId === selection.partId),
+          (selection === "steering"
+            ? item.lane === "steering"
+            : item.partId === selection.partId || item.itemId === selection.partId),
       );
       const result = yield* cancel(handle);
       const messageIds = pending.flatMap((item) =>

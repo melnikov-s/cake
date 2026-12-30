@@ -9,7 +9,6 @@ import type { ComposerDraftStore } from "./ComposerDraftStore";
 import type { SessionRegistryStore } from "./SessionRegistryStore";
 import type { CakeChatCollectionStore } from "./CakeChatCollectionStore";
 import type { NavigationStore } from "./NavigationStore";
-import { ClientError } from "../client/Client";
 import { ToastContext } from "./context/ToastContext";
 
 const capture = (draft: ComposerDraftStore) => {
@@ -127,6 +126,7 @@ export class DraftMoveStore extends Store<{
     const target = composer.draftStore;
     if (target.pendingImageImports)
       throw new Error("Wait for the destination images to finish loading, then try again.");
+    target.verifyPhoneCheckpoint();
     checkLimits([...target.submissionAttachments, ...attachments]);
     return target;
   }
@@ -145,6 +145,9 @@ export class DraftMoveStore extends Store<{
         label: "Restore here",
         run: async () => {
           if (this.busy || this.recovery !== content) return;
+          // Leave ToastStore.runAction's batch before writing and verifying phone text.
+          await Promise.resolve();
+          if (this.signal.aborted || this.busy || this.recovery !== content) return;
           const active = this.props.active();
           if (!active || active.kind === "automation-session") return this.offerRecovery();
           try {
@@ -176,11 +179,10 @@ export class DraftMoveStore extends Store<{
     try {
       target.verifyPhoneCheckpoint();
     } catch {
-      batch(() => {
-        restore(target, before);
-        this.recovery = content;
-      });
+      this.recovery = content;
       this.offerRecovery("The phone draft could not be saved.");
+      target.verifyPhoneCheckpoint(before.text);
+      restore(target, before);
       return false;
     }
     // A shutdown snapshot can overtake this save. If retirement removes the
@@ -218,6 +220,7 @@ export class DraftMoveStore extends Store<{
     content: ForwardedDraft,
     destination: CaptureDestination,
     source: AbortSignal,
+    verifySource: () => void,
     withdraw: () => Promise<void>,
   ): Promise<boolean> {
     if (this.busy) return false;
@@ -238,6 +241,7 @@ export class DraftMoveStore extends Store<{
         source.throwIfAborted();
         if (this.checkTarget(destination, content.attachments, sourceId) !== target)
           throw new Error("The destination changed. Nothing was moved.");
+        verifySource();
       } catch (error) {
         if (!this.signal.aborted) this.recovery = undefined;
         throw error;
@@ -245,15 +249,9 @@ export class DraftMoveStore extends Store<{
       try {
         await withdraw();
       } catch (error) {
-        if (!this.signal.aborted) {
-          if (
-            source.aborted ||
-            (error instanceof ClientError &&
-              (error.kind === "transport" || error.kind === "interrupted"))
-          )
-            this.offerRecovery();
-          else this.recovery = undefined;
-        }
+        // Even a domain rejection may follow a successful Pi removal when
+        // writing recovery metadata fails. Only pre-dispatch failures are safe.
+        this.offerRecovery();
         throw error;
       }
       if (this.signal.aborted) return true;
@@ -343,16 +341,24 @@ export class DraftMoveStore extends Store<{
         throw new Error("Wait for the destination images to finish loading, then try again.");
       if (target === source) throw new Error("Choose another session.");
       const before = capture(target);
+      source.verifyPhoneCheckpoint();
+      target.verifyPhoneCheckpoint();
       // Append via the ordinary attachment owner, including annotation bundles.
       checkLimits([...before.attachments, ...from.attachments]);
       target.setText(joinText(before.text, from.text));
       target.appendAttachments(from.attachments);
       const after = capture(target);
+      let written = false;
       try {
         target.verifyPhoneCheckpoint();
+        written = true;
         await this.props.persist();
       } catch (error) {
-        if (unchanged(target, after)) restore(target, before);
+        if (unchanged(target, after)) {
+          source.verifyPhoneCheckpoint();
+          target.verifyPhoneCheckpoint(written ? undefined : before.text);
+          restore(target, before);
+        }
         throw error;
       }
       if (createdSessionId !== undefined) {
@@ -371,6 +377,8 @@ export class DraftMoveStore extends Store<{
         );
         return;
       }
+      source.verifyPhoneCheckpoint();
+      target.verifyPhoneCheckpoint();
       source.clearForSubmit();
       const cleared = capture(source);
       let cleanupFailed = false;
@@ -395,11 +403,15 @@ export class DraftMoveStore extends Store<{
             if (this.busy) return;
             this.busy = true;
             try {
+              // Phone writes react to text at the end of the toast action batch.
+              await Promise.resolve();
               if (!unchanged(source, cleared) || !destinationUnchanged())
                 throw new Error(
                   "Cannot undo because a draft changed. Both drafts were left untouched.",
                 );
               // Restore and save the source FIRST. If this fails, retain destination.
+              source.verifyPhoneCheckpoint();
+              target.verifyPhoneCheckpoint();
               restore(source, from);
               const restored = capture(source);
               source.verifyPhoneCheckpoint();
@@ -408,6 +420,8 @@ export class DraftMoveStore extends Store<{
                 throw new Error(
                   "A draft changed during Undo. The source copy was restored; the destination was kept.",
                 );
+              source.verifyPhoneCheckpoint();
+              target.verifyPhoneCheckpoint();
               restore(target, before);
               target.verifyPhoneCheckpoint();
               await this.props.persist();

@@ -226,7 +226,18 @@ export function sessionCommands(
         ? command("hasAdmittedInput", Schema.Boolean, [id])
         : run("hasAdmittedInput", async () => !!(await session.receipt?.(id))),
     listQueuedMessages: queued,
-    pendingMessages: () => list().pipe(Effect.map(pending)),
+    pendingMessages: (includeTransport) =>
+      list().pipe(
+        Effect.map((items) => {
+          const result = pending(items);
+          if (!includeTransport) return result;
+          // Native Pi item ids survive queue edits; the admission id identifies
+          // their owner in a permanent chat. Keep it off the public queue view.
+          return {
+            items: result.items.map((row, index) => ({ ...row, inputId: items[index]!.turnId })),
+          };
+        }),
+      ),
     reorderPendingMessage: (input) =>
       supports("reorderPendingMessage")
         ? command("reorderPendingMessage", PiPendingMessages, [input])

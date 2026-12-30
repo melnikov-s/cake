@@ -213,7 +213,7 @@ export interface ChatStoreProps {
   reorderQueuedPrompt?(id: string, position: number): void | Promise<void>;
   editQueuedPrompt?(id: string, text: string): Promise<boolean>;
   removeQueuedPrompt?(id: string): void;
-  withdrawQueuedPrompt?(id: string): Promise<void>;
+  withdrawQueuedPrompt?(entry: QueuedPrompt): Promise<void>;
   scheduledMessages?: ScheduledMessageCapabilities;
   ephemeralInstructions?: EphemeralInstructionCapabilities;
   scheduleMessage?: ScheduleMessageStore;
@@ -1017,6 +1017,7 @@ export class ChatStore extends Store<ChatStoreProps> {
     return Boolean(
       this.props.withdrawQueuedPrompt &&
       this.draftMovePicker &&
+      (entry.itemId || entry.turnId) &&
       !entry.pending &&
       entry.editable !== false &&
       !entry.command &&
@@ -1027,12 +1028,28 @@ export class ChatStore extends Store<ChatStoreProps> {
     );
   }
 
-  async forwardQueuedPrompt(id: string, text: string, destination: CaptureDestination) {
-    const entry = this.queuedPrompts.find((entry) => entry.id === id);
-    if (!entry || !this.canForwardQueuedPrompt(entry))
-      throw new Error("That queued message is no longer available to forward.");
-    if (!text.trim() && !entry.attachments.length) return false;
+  isQueuedPromptAvailable(entry: QueuedPrompt) {
+    return this.queuedPrompts.some(
+      (item) =>
+        item.id === entry.id && item.itemId === entry.itemId && item.turnId === entry.turnId,
+    );
+  }
+
+  async forwardQueuedPrompt(entry: QueuedPrompt, text: string, destination: CaptureDestination) {
     const original = JSON.stringify(restoreOriginal(entry));
+    const verifySource = () => {
+      const current = this.queuedPrompts.find((item) => item.id === entry.id);
+      if (
+        !current ||
+        current.itemId !== entry.itemId ||
+        current.turnId !== entry.turnId ||
+        !this.canForwardQueuedPrompt(current) ||
+        JSON.stringify(restoreOriginal(current)) !== original
+      )
+        throw new Error("That queued message is no longer available to forward.");
+    };
+    verifySource();
+    if (!text.trim() && !entry.attachments.length) return false;
     return DraftMoveContext.consume(this)!.forwardQueued(
       this.id,
       // It becomes a draft again, so it goes back to what the user said, unless they edited it.
@@ -1041,16 +1058,8 @@ export class ChatStore extends Store<ChatStoreProps> {
         : { text, attachments: entry.attachments.slice() },
       destination,
       this.signal,
-      async () => {
-        const current = this.queuedPrompts.find((item) => item.id === id);
-        if (
-          !current ||
-          !this.canForwardQueuedPrompt(current) ||
-          JSON.stringify(restoreOriginal(current)) !== original
-        )
-          throw new Error("That queued message is no longer available to forward.");
-        await this.props.withdrawQueuedPrompt!(id);
-      },
+      verifySource,
+      () => this.props.withdrawQueuedPrompt!(entry),
     );
   }
 

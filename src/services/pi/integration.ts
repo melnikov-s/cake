@@ -46,8 +46,9 @@ function piQueue(handle: CakeSessionHandle, run: RunInOperation): IntegrationQue
     row.inputId === id || row.itemId === id || row.partId === id || row.turnId === id;
   const find = async (turnId: string) => {
     const items = await pending();
-    const item = items.find((row) => matches(row, turnId));
-    if (!item) throw new Error(`Input ${turnId} is no longer queued`);
+    const selected = items.filter((row) => matches(row, turnId));
+    const item = selected[0];
+    if (!item || selected.length !== 1) throw new Error(`Input ${turnId} is no longer queued`);
     return { item, items };
   };
   const part = async (turnId: string) => {
@@ -73,7 +74,10 @@ function piQueue(handle: CakeSessionHandle, run: RunInOperation): IntegrationQue
       }));
     },
     async remove(id) {
-      await run(handle.removeQueuedMessage(await part(id)));
+      // The native edit gate can wait while Pi consumes a queue row. Carry
+      // its stable item id, never its reusable content/occurrence display id.
+      const { item } = await find(id);
+      await run(handle.removeQueuedMessage(item.itemId));
     },
     pause: (paused) => run(handle.setQueuePaused(paused)),
     async edit(id, text) {

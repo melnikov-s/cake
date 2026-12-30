@@ -129,10 +129,14 @@ export class ComposerDraftStore extends Store<ComposerDraftStoreProps> {
 
   /** A phone reload prefers its text record to the tab snapshot. Never clear the
    * other draft when that record is missing, stale, or inaccessible. */
-  verifyPhoneCheckpoint() {
+  verifyPhoneCheckpoint(previousText?: string) {
     const storage = this.client.phoneDrafts;
     const { sessionId } = this.props;
-    if (storage && sessionId && (storage.read(sessionId) ?? "") !== this.text)
+    if (!storage || !sessionId) return;
+    const current = storage.read(sessionId) ?? "";
+    // A failed write can leave the previous value intact. Rollback may restore
+    // that value, but must not replace a third value from another tab.
+    if (current !== this.text && current !== previousText)
       throw new Error("The phone draft could not be saved.");
   }
 

@@ -1553,17 +1553,17 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
     const onPi = current.source.integration === "pi";
     const sent = [...running].filter(([, turn]) => turn.steers || !onPi);
     if (!sent.length) return [];
-    const items = [...(yield* current.handle.pendingMessages()).items];
+    const items = [...(yield* current.handle.pendingMessages(true)).items];
     return sent.flatMap(([turnId, { input }]) => {
-      // Pi does not say which turn a row belongs to. Rows with the same text are in the same order.
-      const at = items.findIndex((item) =>
-        item.turnId === undefined ? item.text === visibleText(input) : item.turnId === turnId,
-      );
+      // A consumed steer can leave an identical one behind. Use the admission
+      // identity, never the text or its current occurrence.
+      const at = items.findIndex((item) => (item.inputId ?? item.turnId) === turnId);
       const [item] = at < 0 ? [] : items.splice(at, 1);
       return item
         ? [
             {
-              row: item.partId ?? item.itemId,
+              edit: item.partId ?? item.itemId,
+              removal: onPi ? item.itemId : turnId,
               input: {
                 ...withReadUnknown(input, item.readUnknownBy),
                 delivery: "steer" as const,
@@ -1575,16 +1575,16 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
   });
   const pendingRow = (turnId: string) =>
     waitingSteers().pipe(
-      Effect.map((steers) => steers.find(({ input }) => input.turnId === turnId)?.row),
+      Effect.map((steers) => steers.find(({ input }) => input.turnId === turnId)),
     );
   const takeBackSteers = Effect.fn("PermanentChat.takeBackSteers")(function* () {
     if (!current) return;
     const { handle, source } = current;
-    for (const { row, input: item } of (yield* waitingSteers()).toReversed()) {
+    for (const { removal, input: item } of (yield* waitingSteers()).toReversed()) {
       // Pi would go on with one after the stop. Other integrations tell its sender that it failed.
       if (source.integration !== "pi" && isCrossSessionInput(item)) continue;
       takenBack.add(item.turnId);
-      const removed = yield* handle.removeQueuedMessage(row).pipe(
+      const removed = yield* handle.removeQueuedMessage(removal).pipe(
         Effect.as(true),
         // The agent read it just now, so it belongs to the reply.
         Effect.catch(() => Effect.succeed(false)),
@@ -1773,7 +1773,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
             const row = running.get(turnId)?.steers ? yield* pendingRow(turnId) : undefined;
             if (row !== undefined && current) {
               withdrawn.add(turnId);
-              yield* current.handle.removeQueuedMessage(row);
+              yield* current.handle.removeQueuedMessage(row.removal);
               return;
             }
             take(turnId);
@@ -1794,7 +1794,7 @@ export const open = Effect.fn("PermanentChat.open")(function* ({
             const row = running.get(turnId)?.steers ? yield* pendingRow(turnId) : undefined;
             if (row === undefined) position(turnId);
             if (row !== undefined && current) {
-              yield* current.handle.updateQueuedMessage(row, text);
+              yield* current.handle.updateQueuedMessage(row.edit, text);
               const turn = running.get(turnId);
               if (!turn) return;
               const input = withText(turn.input, text);

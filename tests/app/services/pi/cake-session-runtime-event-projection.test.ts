@@ -429,6 +429,45 @@ describe("Cake runtime streaming projection", () => {
 });
 
 describe("Cake runtime queued-part projection", () => {
+  it("updates a surviving occurrence when the owner of its display row changes", () => {
+    const events: RuntimeProjectionEvent[] = [];
+    const rows = (ids: string[]) =>
+      projectQueuedMessages(
+        [],
+        ids.map(() => "equal"),
+      ).map((part, index) => ({
+        ...part,
+        queuedInput: {
+          itemId: ids[index]!,
+          text: "equal",
+          attachments: [],
+          renderUserMessageAsMarkdown: false,
+        },
+      }));
+    let parts = rows(["first", "second"]);
+    // SAFETY: the queue is supplied separately; setup only reads the header, prompt and tools.
+    const session = {
+      sessionManager: { getHeader: () => undefined },
+      agent: { state: { tools: [] } },
+      systemPrompt: "",
+    } as unknown as AgentSession;
+    const projection = createCakeSessionRuntimeEventProjection({
+      session,
+      sessionId: "session-1",
+      emit: (event) => events.push(event),
+      queuedParts: () => parts,
+      compactionQueuedMessages: () => [],
+      isDisposed: () => false,
+    });
+    const removedId = parts[1]!.id;
+    parts = rows(["second"]);
+    projection.syncQueuedParts();
+    expect(events).toEqual([
+      { type: "part-removed", sessionId: "session-1", partId: removedId },
+      { type: "part-updated", sessionId: "session-1", part: parts[0] },
+    ]);
+    projection.dispose();
+  });
   it("emits only the queued parts that changed", () => {
     let steering: string[] = [];
     let followUp = ["First", "Remove me", "Last"];

@@ -47,7 +47,19 @@ function createFixture(
   executeQueuedCommand?: (command: string, signal: AbortSignal) => Promise<void>,
 ) {
   const sessionManager = SessionManager.inMemory("/project");
+  let steeringCleared = false;
   const session = {
+    agent: {
+      steer: () => undefined,
+      clearSteeringQueue: () => {
+        steeringCleared = true;
+      },
+      peekQueuedMessages: (): readonly string[] => {
+        const steering = steeringCleared ? [] : session.getSteeringMessages();
+        steeringCleared = false;
+        return steering.length ? steering : session.getFollowUpMessages();
+      },
+    },
     model: fixtureModel,
     settingsManager: SettingsManager.inMemory(),
     isStreaming: false,
@@ -142,6 +154,43 @@ describe("CakeSessionRuntime turn controller", () => {
     await controller.waitForStop();
     expect(controller.writing()).toBe(false);
     expect(session.prompt).not.toHaveBeenCalled();
+  });
+
+  it("does not withdraw or replay a claimed head before Pi removes its identical display row", async () => {
+    const displayed = ["same", "same"];
+    const waiting = { role: "user" as const, content: "same", timestamp: 0 };
+    const steer = { ...waiting, content: "also waiting" };
+    const steers: ReturnType<AgentSession["agent"]["peekQueuedMessages"]> = [steer];
+    const { controller, session } = createFixture({
+      isStreaming: true,
+      // SAFETY: withdrawal only inspects the two queue modes and peeks, takes and restores steering.
+      agent: {
+        steeringMode: "one-at-a-time",
+        followUpMode: "one-at-a-time",
+        clearSteeringQueue: () => {
+          steers.length = 0;
+        },
+        steer: (message) => {
+          steers.push(message);
+        },
+        peekQueuedMessages: () => (steers.length ? [...steers] : [waiting]),
+      } as AgentSession["agent"],
+      getSteeringMessages: () => [steer.content],
+      getFollowUpMessages: () => displayed,
+    });
+    const [other, first, second] = (await controller.pendingMessages()).items;
+    await expect(controller.removeQueuedMessage(first!.itemId)).rejects.toThrow("queue changed");
+    expect(session.followUp).not.toHaveBeenCalled();
+    expect(session.clearQueue).not.toHaveBeenCalled();
+    expect(steers).toEqual([steer]);
+    expect(displayed).toEqual(["same", "same"]);
+    displayed.shift();
+    controller.queueChanged();
+    controller.consumeUserMessage("same");
+    expect((await controller.pendingMessages()).items).toEqual([
+      other,
+      { ...second, partId: first!.partId, position: 1 },
+    ]);
   });
 
   it("holds only undispatched inputs when the agent has already claimed a queue head", async () => {

@@ -490,9 +490,16 @@ export class ConversationSessionStore extends Store<ConversationSessionStoreProp
           void deliveryStore.takeBack(id);
         else void this.editRuntimeQueuedPrompt(id, "remove");
       },
-      withdrawQueuedPrompt: async (partId) => {
+      withdrawQueuedPrompt: async (entry) => {
+        // A Pi display row can be reused by an equal successor. Never resolve it
+        // again after the checkpoint or send its occurrence as the withdrawal key.
+        const partId =
+          this.configurationStore.integration === "pi" && !this.configurationStore.permanentChat
+            ? entry.itemId
+            : entry.turnId;
+        if (!partId) throw new Error("That queued message has no stable identity.");
         await this.client.sessionChats.removeQueuedMessage(
-          { sessionId: this.sessionId, partId: this.queueTarget(partId) },
+          { sessionId: this.sessionId, partId },
           { signal: this.signal },
         );
       },

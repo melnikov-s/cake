@@ -4,7 +4,12 @@ import {
   BackendRecovery,
   makeBackendRecoveryLive,
 } from "../../../src/services/startup/BackendRecovery";
-import { makeWindowStateStorageLive } from "../../../src/services/storage/WindowStateStorage";
+import { makeRuntime } from "../../../src/renderer/runtime";
+import { CakeIpcClient } from "../../../src/ipc/client/CakeIpcClient";
+import {
+  WindowStateStorage,
+  makeWindowStateStorageLive,
+} from "../../../src/services/storage/WindowStateStorage";
 import { AgentControlTestLive } from "../helpers/agentControlTestLayer";
 import { it } from "@effect/vitest";
 import {
@@ -148,6 +153,7 @@ const openEndpoint = Effect.fn("RpcEndpoint.test.openEndpoint")(function* (
   server: typeof endpoint | typeof backendEndpoint = endpoint,
 ) {
   const incoming = yield* Queue.unbounded<FromClientEncoded>();
+  const interrupts = yield* Queue.unbounded<string>();
   const responses = yield* Queue.unbounded<FromServerEncoded>();
   const disconnects = yield* Queue.unbounded<number>();
   const ready = yield* Deferred.make<void>();
@@ -167,7 +173,15 @@ const openEndpoint = Effect.fn("RpcEndpoint.test.openEndpoint")(function* (
             Effect.andThen(
               Effect.forever(
                 Queue.take(incoming).pipe(
-                  Effect.flatMap((message) => writeRequest(connectionId, message)),
+                  Effect.flatMap((message) =>
+                    writeRequest(connectionId, message).pipe(
+                      Effect.tap(() =>
+                        message._tag === "Interrupt"
+                          ? Queue.offer(interrupts, String(message.requestId))
+                          : Effect.void,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -215,6 +229,8 @@ const openEndpoint = Effect.fn("RpcEndpoint.test.openEndpoint")(function* (
   });
   return {
     request,
+    incoming,
+    interrupts,
     responses,
     lifecycle,
     write: (message: FromClientEncoded) => Queue.offer(incoming, message),
@@ -245,6 +261,94 @@ const observeEvents = Effect.fn("RpcEndpoint.test.observeEvents")(function* (
 });
 
 describe("Cake RPC endpoint", () => {
+  it.effect(
+    "keeps the latest accepted window save behind a blocked write across renderer disposal",
+    () =>
+      Effect.gen(function* () {
+        const backend = yield* makeBackend();
+        const fs = yield* FileSystem.FileSystem;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "cake-window-reload-" });
+        const writing = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const accepted = yield* Queue.unbounded<void>();
+        const writes: string[] = [];
+        const disk = FileSystem.FileSystem.of({
+          ...fs,
+          writeFileString: (path, content, options) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(writing, undefined);
+              yield* Deferred.await(release);
+              yield* fs.writeFileString(path, content, options);
+              writes.push(content);
+            }),
+        });
+        const storage = Context.get(
+          yield* Layer.build(
+            makeWindowStateStorageLive(directory).pipe(
+              Layer.provide(Layer.succeed(FileSystem.FileSystem, disk)),
+              Layer.provide(NodePath.layer),
+            ),
+          ),
+          WindowStateStorage,
+        );
+        const context = Context.add(
+          backend.context,
+          WindowStateStorage,
+          WindowStateStorage.of({
+            load: storage.load,
+            save: (snapshot) =>
+              Queue.offer(accepted, undefined).pipe(Effect.andThen(storage.save(snapshot))),
+          }),
+        );
+        const local = yield* openEndpoint({ ...backend, context }, 11);
+        const requests: string[] = [];
+        const renderer = makeRuntime({
+          subscribe: () => () => {},
+          send: (message) => {
+            if (message._tag === "Request") {
+              requests.push(String(message.id));
+              Queue.offerUnsafe(local.incoming, {
+                ...message,
+                headers: [
+                  ...message.headers,
+                  [rendererConnectionHeader, "11"],
+                  [correlationIdHeader, "11:" + message.id],
+                ],
+              });
+            } else Queue.offerUnsafe(local.incoming, message);
+          },
+        });
+        // Neither save can answer before teardown. Only the main-side file boundary is gated.
+        const send = (draft: string) =>
+          void renderer.execute(
+            Effect.flatMap(CakeIpcClient, (client) =>
+              client.windowState.save({ state: { draft } }),
+            ),
+          );
+        try {
+          send("A");
+          yield* Queue.take(accepted);
+          yield* Deferred.await(writing);
+          send("B");
+          yield* Queue.take(accepted);
+          yield* Effect.promise(() => renderer.dispose());
+          const interrupted = yield* Queue.takeBetween(local.interrupts, 2, 2);
+          expect([...interrupted].sort()).toEqual(requests.sort());
+        } finally {
+          yield* Deferred.succeed(release, undefined);
+        }
+        const reloaded = yield* openEndpoint({ ...backend, context }, 12);
+        const loadId = yield* reloaded.request("windowState.load");
+        expect(yield* Queue.take(reloaded.responses)).toMatchObject({
+          requestId: loadId,
+          exit: { _tag: "Success", value: { state: { draft: "B" } } },
+        });
+        expect(writes.map((value) => JSON.parse(value).data.state.draft)).toEqual(["A", "B"]);
+        yield* reloaded.close();
+        yield* local.close();
+        yield* backend.close();
+      }).pipe(Effect.provide(NodeFileSystem.layer)),
+  );
   it.effect(
     "recovery gates actual backend requests but native hydration and flush persistence remain usable",
     () =>

@@ -77,7 +77,7 @@ describe("RuntimeTurnCompletion", () => {
     const cleared = turns.track("cleared", "summarize");
     const failed = turns.track("failed", "implement");
     turns.consume("implement");
-    turns.cancelQueued("review");
+    turns.cancelQueued("removed");
     turns.cancel(true);
     turns.failHandledInput("failed", new Error("delivery failed"));
     await expect(removed).rejects.toBeInstanceOf(TurnCanceledError);
