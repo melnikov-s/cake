@@ -57,17 +57,25 @@ export type CakeModelSelection = typeof CakeModelSelection.Type;
  * - preset: one configured preset, referenced by ID so renames keep working.
  * - model: one explicit provider, model ID, thinking level, and Fast mode.
  */
-export const CakeModelChoice = Schema.Union([
+const independentModelChoices = [
   Schema.Struct({ source: Schema.Literal("default") }),
-  Schema.Struct({ source: Schema.Literal("inherit") }),
   Schema.Struct({ source: Schema.Literal("utility") }),
   Schema.Struct({
     source: Schema.Literal("preset"),
     presetId: Schema.String.check(Schema.isUUID(4)),
   }),
   Schema.Struct({ source: Schema.Literal("model"), model: ExplicitCakeModelSelection }),
+] as const;
+export const CakeModelChoice = Schema.Union([
+  ...independentModelChoices,
+  Schema.Struct({ source: Schema.Literal("inherit") }),
 ]);
 export type CakeModelChoice = typeof CakeModelChoice.Type;
+
+/** What the sessions that the merge queue starts run on. No chat starts them, so there is none
+ * whose model they could inherit. */
+export const MergeQueueModelChoice = Schema.Union(independentModelChoices);
+export type MergeQueueModelChoice = typeof MergeQueueModelChoice.Type;
 
 /**
  * Which launch path is resolving a model. An omitted model on a `session` launch (sessions,

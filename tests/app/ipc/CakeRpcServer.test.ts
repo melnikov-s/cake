@@ -469,6 +469,11 @@ describe("Cake RPC endpoint", () => {
               expected: { memoryRecallModel: model },
             },
             {
+              tag: "set-merge-queue-model",
+              payload: { choice: { source: "utility" } },
+              expected: { mergeQueueModel: { source: "utility" } },
+            },
+            {
               tag: "set-dictation-cleanup-minimum-characters",
               payload: { minimumCharacters: 0 },
               expected: { dictationCleanupMinimumCharacters: 0 },
@@ -539,7 +544,7 @@ describe("Cake RPC endpoint", () => {
               ],
             },
           });
-          expect(backend.stats).toMatchObject({ acquisitions: 1, saves: 10 });
+          expect(backend.stats).toMatchObject({ acquisitions: 1, saves: 11 });
         }),
     );
 

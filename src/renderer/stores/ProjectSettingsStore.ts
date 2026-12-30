@@ -5,7 +5,12 @@ import {
   type SessionLabelColor,
   type SessionLabelMutation,
 } from "../../contracts/application/application-data";
+import {
+  isPiSelection,
+  type MergeQueueModelChoice,
+} from "../../contracts/model-presets/cake-model-selection";
 import type { MergeBatchStart } from "../../contracts/worktrees/auto-merge";
+import type { ModelChoiceOptions } from "./model-choice-options";
 import { ProjectIdentityStore } from "./ProjectIdentityStore";
 import { validateSessionLabelName } from "../../utils/session-label-name";
 import { ClientContext } from "./context/ClientContext";
@@ -26,6 +31,8 @@ import { ProjectCatalogContext } from "./context/ProjectCatalogContext";
 export class ProjectSettingsStore extends Store<{
   /** With a merge queue, this says who starts its batches. */
   autoMergeEnabled(projectPath: string): boolean;
+  /** What the model setting offers, and what applies while the project does not choose. */
+  mergeQueueModels(): ModelChoiceOptions & { readonly inherited: MergeQueueModelChoice };
 }> {
   projectPath: string | undefined;
   worktreeCreateCommand = "";
@@ -40,6 +47,8 @@ export class ProjectSettingsStore extends Store<{
   /** Text-field draft in minutes. */
   mergeCheckTimeoutDraft = "";
   mergeBatchStart: MergeBatchStart = "automatic";
+  /** Undefined follows the setting for all projects. */
+  mergeQueueModel: MergeQueueModelChoice | undefined;
   /** Empty lets the queue's timer decide. */
   mergeManagerSessionId = "";
   customInstructions = "";
@@ -87,6 +96,10 @@ export class ProjectSettingsStore extends Store<{
         this.mergeCheckTimeoutSeconds !== undefined &&
         !this.mergeManagerNeedsCheck)
     );
+  }
+
+  get mergeQueueModels() {
+    return this.props.mergeQueueModels();
   }
 
   /** Without a queue the project has Auto-merge instead. */
@@ -188,6 +201,7 @@ export class ProjectSettingsStore extends Store<{
     this.mergeCheckCommand = settings.mergeCheckCommand;
     this.mergeBatchTexts = mergeBatchTexts(settings);
     this.mergeBatchStart = this.savedBatchStart;
+    this.mergeQueueModel = this.projects.find(projectPath)?.mergeQueueModel;
     this.mergeCheckTimeoutDraft = String(
       // Two decimals are enough to get back any whole number of seconds that an agent set.
       Number((settings.mergeCheckTimeoutSeconds / 60).toFixed(2)),
@@ -198,6 +212,17 @@ export class ProjectSettingsStore extends Store<{
     this.browserDefaultUrl = settings.browserDefaultUrl ?? "";
     this.identity.reset(this.projectName, settings.icon);
     this.error = undefined;
+    this.loadModelOwners();
+  }
+
+  /** Only a choice that names an integration needs to know whether it can run. */
+  private loadModelOwners() {
+    const { presets, catalog, inherited } = this.mergeQueueModels;
+    const named = [this.mergeQueueModel, inherited].map((choice) =>
+      choice?.source === "model" ? choice.model : undefined,
+    );
+    if ([...named, ...presets.presets].some((selection) => !isPiSelection(selection)))
+      void catalog.integrations.ensureLoaded();
   }
 
   close() {
@@ -241,6 +266,10 @@ export class ProjectSettingsStore extends Store<{
 
   setMergeBatchStart(start: MergeBatchStart) {
     this.mergeBatchStart = start;
+  }
+
+  setMergeQueueModel(choice: MergeQueueModelChoice | undefined) {
+    this.mergeQueueModel = choice;
   }
 
   setMergeManager(sessionId: string) {
@@ -363,6 +392,7 @@ export class ProjectSettingsStore extends Store<{
       mergeBatchTriggerSessions: saved.mergeBatchTriggerSessions,
       ...readMergeBatchTexts(this.mergeBatchTexts).values,
       mergeCheckTimeoutSeconds: this.mergeCheckTimeoutSeconds ?? saved.mergeCheckTimeoutSeconds,
+      ...(this.mergeQueueModel ? { mergeQueueModel: this.mergeQueueModel } : null),
       customInstructions: this.customInstructions,
       projectChatInstructions: this.projectChatInstructions,
       browserDefaultUrl: this.browserDefaultUrl.trim(),

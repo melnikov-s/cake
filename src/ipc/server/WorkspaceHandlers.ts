@@ -41,6 +41,8 @@ export const workspaceHandlers = WorkspaceRpc.of({
     settingsResult("setUtilityModel", application.setUtilityModel(model)),
   "workspaces.set-memory-recall-model": ({ model }) =>
     settingsResult("setMemoryRecallModel", application.setMemoryRecallModel(model)),
+  "workspaces.set-merge-queue-model": ({ choice }) =>
+    settingsResult("setMergeQueueModel", application.setMergeQueueModel(choice)),
   "workspaces.set-dictation-cleanup-minimum-characters": ({ minimumCharacters }) =>
     settingsResult(
       "setDictationCleanupMinimumCharacters",

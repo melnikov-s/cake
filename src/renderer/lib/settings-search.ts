@@ -46,6 +46,11 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
             targetId: "memory-recall-model-title",
             keywords: "look up past conversations history search",
           },
+          {
+            label: "Merge queue model",
+            targetId: "setting-merge-queue-model",
+            keywords: "failed check repair batch agent",
+          },
         ],
       },
       {

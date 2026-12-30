@@ -141,7 +141,9 @@ export class HelperSettings {
         section: section(backendPlace(key, this.settings)?.page),
         about: description,
         type:
-          key.startsWith("models.") && key.includes("efault") ? `${type}: ${presetNames}` : type,
+          (key.startsWith("models.") && key.includes("efault")) || key === "models.mergeQueue"
+            ? `${type}: ${presetNames}`
+            : type,
         value: isProse(key) ? proseSummary(value) : short(value),
       })),
       ...this.window.map((setting) => ({
@@ -255,7 +257,14 @@ export class HelperSettings {
   }
 
   private async modelChoices(key: string): Promise<string[] | undefined> {
-    if (!["models.utility", "models.memoryRecall", "cakeChat.subagentDefaultModel"].includes(key))
+    if (
+      ![
+        "models.utility",
+        "models.memoryRecall",
+        "models.mergeQueue",
+        "cakeChat.subagentDefaultModel",
+      ].includes(key)
+    )
       return undefined;
     const { catalog } = this.settings.providers;
     await catalog.ensureLoaded();

@@ -56,3 +56,7 @@ export const mergeBatchSummary = (settings = defaultProjectSettings()) =>
       ? [`starts right away at ${settings.mergeBatchTriggerSessions} sessions`]
       : []),
   ].join(", ");
+
+/** Both places that set it say this. */
+export const mergeQueueModelHelp =
+  "Runs the sessions that Cake starts when a merge check fails. If it is unavailable, the queue stops.";

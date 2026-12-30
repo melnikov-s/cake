@@ -310,6 +310,7 @@ const deliveries = {
   "workspaces.set-session-unread": "routine",
   "workspaces.set-utility-model": "action",
   "workspaces.set-memory-recall-model": "action",
+  "workspaces.set-merge-queue-model": "action",
 } satisfies Record<BackendOperation, Delivery>;
 
 const deliveryByOperation = new Map<string, Delivery>(Object.entries(deliveries));

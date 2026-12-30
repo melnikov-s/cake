@@ -9,7 +9,7 @@ import { integrationSelectionFields, validModelIdentity } from "../models/integr
 import { SESSION_LABEL_COLORS } from "../../utils/session-label-palette";
 import { CakePromptOverrides } from "./cake-prompt-data";
 import { NonChatModelPreferences } from "../models/non-chat-model-data";
-import { CakeModelChoice } from "../model-presets/cake-model-selection";
+import { CakeModelChoice, MergeQueueModelChoice } from "../model-presets/cake-model-selection";
 
 export { SESSION_LABEL_COLORS } from "../../utils/session-label-palette";
 
@@ -163,6 +163,8 @@ export const ProjectSettings = Schema.Struct({
   mergeCheckTimeoutSeconds: MergeQueueSettings.mergeCheckTimeoutSeconds.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(3_600)),
   ),
+  /** Absent uses the application's `mergeQueueModel`. */
+  mergeQueueModel: Schema.optionalKey(MergeQueueModelChoice),
   worktreeSetupInstructions: boundedString(16_384).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed("")),
   ),
@@ -323,6 +325,9 @@ const RendererApplicationFields = {
   utilityModel: Schema.optionalKey(UtilityModel),
   /** Answers memory.recall. Absent means the utility model. */
   memoryRecallModel: Schema.optionalKey(UtilityModel),
+  /** Runs the sessions that merge queues start, in projects without a choice of their own. Absent
+   * starts them like any new session. */
+  mergeQueueModel: Schema.optionalKey(MergeQueueModelChoice),
   nonChatModelPreferences: Schema.optionalKey(NonChatModelPreferences),
   leftToolbar: Schema.optionalKey(LeftToolbarPreferences),
   /** Where builds before appearance.json kept it. Only its migration reads it. */

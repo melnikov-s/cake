@@ -1,5 +1,5 @@
 import { DateTime, Effect, Schema, Struct } from "effect";
-import {} from "../../contracts/model-presets/cake-model-selection";
+import type { MergeQueueModelChoice } from "../../contracts/model-presets/cake-model-selection";
 import { isRetiredModel, retiredModelMessage } from "../../contracts/model-presets/retired-model";
 import {
   changeLeftToolbarPreferences,
@@ -24,6 +24,7 @@ import { validateSessionLabelName } from "../../utils/session-label-name";
 import { defaultCakeChatPreferences } from "../../contracts/cake-chats/cake-chat-preferences";
 import type { CakeChatInstructionsUpdate } from "../../contracts/cake-chats/cake-chat-instructions";
 import { managedSettingsProblem } from "../worktrees/mergeQueuePolicy";
+import { mergeQueueModelProblem, projectMergeModelProblem } from "../worktrees/mergeQueueModel";
 import { ApplicationState as ApplicationStateOwner } from "../../services/storage/ApplicationState";
 
 class ApplicationPolicyError extends Schema.TaggedError<ApplicationPolicyError>()(
@@ -210,6 +211,7 @@ export const setProjectSettings = Effect.fn("Application.setProjectSettings")(fu
     // An address saved before addresses were checked must not block other changes.
     const problem =
       managedSettingsProblem(project, settings, "user") ??
+      projectMergeModelProblem(project, settings, current) ??
       (home === (saved?.browserDefaultUrl ?? "") ? undefined : browserHomeProblem(home));
     if (problem) return Effect.fail(new ApplicationPolicyError({ message: problem }));
     // Project settings has no favorites control, so it leaves them out and keeps the saved list.
@@ -514,6 +516,21 @@ export const setMemoryRecallModel = Effect.fn("Application.setMemoryRecallModel"
     ...Struct.omit(current, ["memoryRecallModel"]),
     ...(model ? { memoryRecallModel: model } : null),
   }));
+});
+
+/** Choosing the default preset stores nothing: that is how every new session starts. */
+export const setMergeQueueModel = Effect.fn("Application.setMergeQueueModel")(function* (
+  choice: MergeQueueModelChoice,
+) {
+  const owner = yield* ApplicationStateOwner;
+  return yield* owner.transact((current) => {
+    const problem = mergeQueueModelProblem(choice, current);
+    if (problem) return Effect.fail(new ApplicationPolicyError({ message: problem }));
+    return validate({
+      ...Struct.omit(current, ["mergeQueueModel"]),
+      ...(choice.source === "default" ? null : { mergeQueueModel: choice }),
+    });
+  });
 });
 
 export const setVscodeServerPath = Effect.fn("Application.setVscodeServerPath")(function* (

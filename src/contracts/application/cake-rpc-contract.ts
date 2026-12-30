@@ -3,7 +3,7 @@ import { WidgetCaptureViewport } from "../widgets/widget-capture-viewport";
 import { BrowserMenu, BrowserMenuAction } from "../browser/browser-menu";
 import { BrowserPreferencesChange } from "../browser/browser-preferences";
 import { ProjectIconArtwork } from "../projects/project-icon-generation";
-import { CakeModelChoice } from "../model-presets/cake-model-selection";
+import { CakeModelChoice, MergeQueueModelChoice } from "../model-presets/cake-model-selection";
 import { EditorDiffSelection } from "../editor/editor-selection";
 import { SettingsHelperCall } from "./settings-helper";
 import { WidgetViewToolCall } from "../widgets/widget-view";
@@ -803,6 +803,7 @@ export const cakeRpcPayloadSchemas = {
   "set-memory-recall-model": Schema.Struct({
     model: Schema.optional(utilityModelSchema),
   }),
+  "set-merge-queue-model": Schema.Struct({ choice: MergeQueueModelChoice }),
   "set-dictation-cleanup-minimum-characters": Schema.Struct({
     minimumCharacters: DictationCleanupMinimumCharacters,
   }),
@@ -1085,6 +1086,7 @@ export const cakeRpcSuccessSchemas = {
   "generate-session-title": cakeRpcResultSchemas["session-title-generated"],
   "set-utility-model": cakeRpcResultSchemas["application-state-updated"],
   "set-memory-recall-model": cakeRpcResultSchemas["application-state-updated"],
+  "set-merge-queue-model": cakeRpcResultSchemas["application-state-updated"],
   "set-dictation-cleanup-minimum-characters": cakeRpcResultSchemas["application-state-updated"],
   "set-left-toolbar-preferences": cakeRpcResultSchemas["application-state-updated"],
   "change-browser-preferences": cakeRpcResultSchemas["application-state-updated"],

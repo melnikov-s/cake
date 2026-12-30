@@ -980,7 +980,12 @@ These application preferences remain shared by permanent chats, separate from pe
 guidance. Only global Cake Chat exposes the shared-instruction writer, so Project Chat
 cannot mistake it for a project save.
 
-The active context limit and Subagent default model appear in both Settings and
+The application's `mergeQueueModel` is the model of the sessions that merge queues start.
+A project's `settings.mergeQueueModel` replaces it. Absence means the default preset, or the
+application's choice for a project. Both hold the same choices as the Subagent default model,
+except Inherit.
+
+The active context limit, Subagent default model and merge queue model appear in both Settings and
 `settings.list/get/update`. Both paths write through application-state transactions
 and notify every window. Pi preferences use `PiSettings` and its reload/broadcast.
 Each registered Project separately owns `settings.projectChatInstructions`. The

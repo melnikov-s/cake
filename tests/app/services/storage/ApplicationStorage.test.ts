@@ -478,6 +478,7 @@ describe("ApplicationStorage", () => {
               mergeBatchMinutes: 45,
               mergeBatchTriggerSessions: 6,
               mergeCheckTimeoutSeconds: 900,
+              mergeQueueModel: { source: "default" },
               customInstructions: "Coding session guidance.",
               projectChatInstructions: "Project Chat guidance.",
               browserDefaultUrl: "https://project.example/",
@@ -542,6 +543,20 @@ describe("ApplicationStorage", () => {
               {
                 key: "models.memoryRecall",
                 value: { provider: "example", modelId: "recall", thinkingLevel: "off" },
+              },
+              {
+                key: "models.mergeQueue",
+                value: {
+                  source: "model",
+                  model: {
+                    integration: "example",
+                    provider: "example",
+                    modelId: "repair",
+                    thinkingLevel: "off",
+                    fastMode: false,
+                    options: { effort: "high" },
+                  },
+                },
               },
               { key: "models.imagePreference", value: { provider: "example", modelId: "image" } },
               {

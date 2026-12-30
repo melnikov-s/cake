@@ -21,6 +21,8 @@ import { ProviderSettingsStore } from "./ProviderSettingsStore";
 import type { SessionOperationCoordinatorStore } from "./SessionOperationCoordinatorStore";
 import type { ProjectSessionStore } from "./ProjectSessionStore";
 import { McpSettingsStore } from "./McpSettingsStore";
+import { MergeQueueModelSettingsStore } from "./MergeQueueModelSettingsStore";
+import type { ModelChoiceOptions } from "./model-choice-options";
 import { LocalMcpSettingsStore } from "./LocalMcpSettingsStore";
 import { ResourceUseStore } from "./ResourceUseStore";
 import { SignOutStore } from "./SignOutStore";
@@ -168,6 +170,17 @@ export class SettingsStore extends Store<SettingsStoreProps> {
   @child get memoryRecallModel(): UtilityModelSettingsStore {
     return createStore(UtilityModelSettingsStore, { setting: "memoryRecallModel" });
   }
+  @child get mergeQueueModel(): MergeQueueModelSettingsStore {
+    return createStore(MergeQueueModelSettingsStore);
+  }
+  /** What every model setting offers, also outside this page. */
+  get modelChoiceOptions(): ModelChoiceOptions {
+    return {
+      presets: this.modelPresets,
+      catalog: this.providers.catalog,
+      utility: this.utilityModel.model,
+    };
+  }
   @child get hotkeys(): HotkeySettingsStore {
     return createStore(HotkeySettingsStore);
   }
@@ -255,6 +268,7 @@ export class SettingsStore extends Store<SettingsStoreProps> {
       ...settingsSectionError(this.nonChatModels.errorSection, this.nonChatModels),
       ...settingsSectionError("models", this.utilityModel),
       ...settingsSectionError("models", this.memoryRecallModel),
+      ...settingsSectionError("models", this.mergeQueueModel),
       ...settingsSectionError("models", this.modelPresets),
       ...settingsSectionError(this.cakePrompts.errorSection, this.cakePrompts),
       ...settingsSectionError("prompts", {
@@ -331,6 +345,7 @@ export class SettingsStore extends Store<SettingsStoreProps> {
     this.resourceUse.applyApplicationState(state);
     this.utilityModel.applyApplicationState(revision, state);
     this.memoryRecallModel.applyApplicationState(revision, state);
+    this.mergeQueueModel.applyApplicationState(revision, state);
     this.nonChatModels.applyApplicationState(revision, state);
     this.modelPresets.applyApplicationState(revision, state);
     this.cakePrompts.applyApplicationState(revision, state);

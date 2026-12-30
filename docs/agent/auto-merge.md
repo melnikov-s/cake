@@ -28,7 +28,7 @@ Cake lands a branch by replaying its commits onto the target, which drops merge 
 
 ## Merge queue
 
-A project with a check command (project setting `mergeCheckCommand`) merges its delegated work in batches. Without a command, each session merges on its own as described above. `project.settings.update` and `projects.settings.update` set the command, [when a batch starts](#when-batches-start) and `mergeCheckTimeoutSeconds` (1 to 86400, default 3600).
+A project with a check command (project setting `mergeCheckCommand`) merges its delegated work in batches. Without a command, each session merges on its own as described above. `project.settings.update` and `projects.settings.update` set the command, [when a batch starts](#when-batches-start), `mergeCheckTimeoutSeconds` (1 to 86400, default 3600) and [the model of its agents](#the-model-of-these-sessions).
 
 - **Joining:** a finished session joins when it declares readiness. It does not have to claim `validationPassed`, because Cake runs the final checks. Work declared without that claim only ever merges through the queue, unless Project Chat lets it [merge directly](#merging-without-the-queue): if the project's check command is removed, it waits until there is one again or the session validates and declares readiness in a new turn. A worktree created from another worktree merges into that one directly and still needs the claim.
 - **Batches:** if batches start [automatically](#when-batches-start), Cake waits only while other sessions could join, and takes everything ready when the batch starts. No number limits a batch. While one runs, new work collects for the next, unless it can [join after a repair](#work-that-joins-a-running-batch). Projects on one repository share a queue, and it runs one batch at a time.
@@ -96,6 +96,18 @@ The agent decides what is best for the batch. It can combine:
 **Its session closes with the batch:** Cake resolves it once the batch has ended, whether it merged, failed, was stopped or was cut off by a restart, and after the agent's last turn. While the batch runs, also while Cake checks the fix, the newest session stays open. An unmerged branch and a folder with uncommitted work [are kept](family-lifecycle.md#folders-of-resolved-sessions). The history and the notice of the stop still link the closed session. If the user reopens it, it stays open.
 
 **What the check command can do:** Cake sets `CAKE_MERGE_CHECK_FAILURE` to the path of a file. A command that fails in tests writes to it what it needs to find them again, in any form. If it did, Cake runs the failed step again with `CAKE_MERGE_CHECK_RETRY=1` and the same file, and the step then has to run only those tests. If they pass, the next step follows, so tests of the step that had not run yet never do: a step has to run all its tests before it fails, or each suite is a step of its own. A command that writes no file gets no such retry, and every failure goes to the agent.
+
+#### The model of these sessions
+
+The project's own choice counts first, then the one for all projects. With neither, they start on the default preset like any new session.
+
+- **For all projects:** Settings → Models → Merge queue model, or `settings.update` with key `models.mergeQueue`. `{source: "default"}` clears it.
+- **For one project:** Project settings → Merge queue → Agent model, or `mergeQueueModel` in `project.settings.update` and `projects.settings.update`. `null` returns to the setting for all projects. `project.settings.get` shows `null` while the project has no choice of its own.
+- **Values:** `{source: "default"}`, `{source: "utility"}`, `{source: "preset", presetId}` or `{source: "model", model}`, on Pi or an [integration](models.md#use-an-integration).
+- **From the next session on:** a session that already runs keeps its model, also when it gets the same failure again. In a batch with several projects, the project whose check failed decides.
+- **Unavailable:** if the model, its integration or its preset is gone or off, Cake starts nothing and never takes another model. The queue [stops](#when-the-queue-stops) with "No agent could start", the reason and the setting to change. Restart it after that.
+
+It does not apply to the sessions whose work merges, to a [merge manager](merge-manager.md), or to a session that somebody else starts to repair a stopped queue.
 
 ### Repairs of a batch that did not merge
 

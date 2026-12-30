@@ -1,7 +1,7 @@
 import { toDraft07JsonSchema } from "../serialization/json-contract";
 import { Schema } from "effect";
 import { piSettingUpdateSchema, type PiSettingUpdate } from "../conversations/session-contract";
-import { CakeModelChoice } from "../model-presets/cake-model-selection";
+import { CakeModelChoice, MergeQueueModelChoice } from "../model-presets/cake-model-selection";
 import { NonChatModelReference } from "../models/non-chat-model-data";
 import { CakePrompts } from "./cake-prompt-data";
 import {
@@ -52,7 +52,8 @@ export interface SettingDefinition {
 
 const setting = (definition: SettingDefinition) => definition;
 
-const modelChoiceType = "{source:default|inherit|utility} | {source:preset,presetId}";
+const modelChoiceType = (sources: string) =>
+  `{source:${sources}} | {source:preset,presetId} | {source:model,model:{integration?,provider,modelId,thinkingLevel,fastMode?,options?}}`;
 
 const promptKeys = [
   [
@@ -318,7 +319,7 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     label: "Subagent default model",
     description: "Used when Cake Chat or Project Chat starts a subagent without choosing a model.",
     value: CakeModelChoice,
-    type: `${modelChoiceType} | {source:model,model:{integration?,provider,modelId,thinkingLevel,fastMode?,options?}}`,
+    type: modelChoiceType("default|inherit|utility"),
   }),
   setting({
     key: "models.defaultPreset",
@@ -359,6 +360,15 @@ export const settingsCatalog: readonly SettingDefinition[] = [
     description:
       "Model that looks things up in past conversations for memory.recall; null uses the utility model.",
     value: Schema.NullOr(UtilityModel),
+  }),
+  setting({
+    key: "models.mergeQueue",
+    category: "Models",
+    label: "Merge queue model",
+    description:
+      "Runs the sessions that Cake starts when the check of a merge batch fails, from the next one on. default is the default preset, as for any new session. If the model is unavailable, the queue stops. One project's own choice is mergeQueueModel in its project settings.",
+    value: MergeQueueModelChoice,
+    type: modelChoiceType("default|utility"),
   }),
   setting({
     key: "models.imagePreference",

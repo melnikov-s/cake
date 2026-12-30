@@ -47,6 +47,29 @@ export const cakeModelCatalog = (
 
 const DEFAULT: CakeModelChoice = { source: "default" };
 
+/** Why this choice cannot be saved. What it names can still become unavailable afterwards. */
+export const modelChoiceProblem = (
+  choice: CakeModelChoice,
+  state: Pick<ApplicationState, "modelPresets" | "defaultModelPresetId" | "utilityModel">,
+): string | undefined => {
+  const preset = (id: string | undefined) => state.modelPresets.find((entry) => entry.id === id);
+  switch (choice.source) {
+    case "inherit":
+      return undefined;
+    case "model":
+      return isRetiredModel(choice.model) ? retiredModelMessage : undefined;
+    case "utility":
+      return isRetiredModel(state.utilityModel) ? retiredModelMessage : undefined;
+    case "default":
+      return isRetiredModel(preset(state.defaultModelPresetId)) ? retiredModelMessage : undefined;
+    case "preset": {
+      const chosen = preset(choice.presetId);
+      if (!chosen) return `Unknown preset ${choice.presetId}; use an ID from settings.models.get.`;
+      return isRetiredModel(chosen) ? retiredModelMessage : undefined;
+    }
+  }
+};
+
 function requireActiveSelection(selection: ExplicitCakeModelSelection) {
   if (isRetiredModel(selection)) throw new Error(retiredModelMessage);
   return selection;
@@ -120,6 +143,8 @@ export function resolveCakeModelChoice(
   source: CakeModelChoice,
   catalog: CakeModelPresetCatalog,
   caller: ExplicitCakeModelSelection | undefined,
+  /** Where the user changes this choice. */
+  place = "Settings → Cake Chat",
 ): ExplicitCakeModelSelection {
   const findPreset = (id: string | undefined) => catalog.presets.find((preset) => preset.id === id);
   switch (source.source) {
@@ -137,7 +162,7 @@ export function resolveCakeModelChoice(
       const preset = findPreset(source.presetId);
       if (!preset)
         throw new Error(
-          "The chosen model preset no longer exists. Choose another model in Settings → Cake Chat.",
+          `The chosen model preset no longer exists. Choose another model in ${place}.`,
         );
       return requireActiveSelection(modelPresetConfiguration(preset));
     }

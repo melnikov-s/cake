@@ -5,6 +5,7 @@ import {
   PROJECT_ICON_FILE_MAX_BYTES,
   ProjectSettings,
 } from "../application/application-data";
+import { MergeQueueModelChoice } from "../model-presets/cake-model-selection";
 import { ProjectChatInstructions } from "./project-chat-instructions";
 
 const boundedProjectPath = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4_096));
@@ -17,7 +18,7 @@ export const projectBrowserGuidance =
 
 /** Shared by both project settings operations. */
 export const projectMergeQueueGuidance =
-  "mergeCheckCommand: one shell command that checks finished work before it merges, run in a separate checkout; exit code 0 passes. Its steps run in order, unless a line `# parallel` stands before the last ones: then each line after it starts at the same time as the others, once the steps before it passed, and all of them finish even if one fails. Write it only if those lines do not need each other's results. To have only failed tests run again, it notes them in the file named by CAKE_MERGE_CHECK_FAILURE and runs only those when CAKE_MERGE_CHECK_RETRY is 1. With it, delegated sessions join a merge queue that Cake checks together once and then merges. Empty: each session merges on its own validation claim. Automatic batches start immediately when no other session is working toward the same queue. Otherwise mergeBatchMinutes (default 15) is the maximum wait from the oldest ready session. mergeBatchTriggerSessions (default 5, 0 disables, up to 100) starts a batch early. It takes all ready work, not just that many. mergeCheckTimeoutSeconds: from 1 to 86400. Results show mergeBatchStart of a project with a queue: automatic, or manual if only the user starts batches; worktrees.setMergeBatchStart changes it. Results name the project's mergeManagerSessionId, if any: that session decides what merges and when, instead of the timer. Only the user can set it, under Merge queue in Project settings, and while it is set only the user can change mergeCheckCommand there; agents, also the merge manager, are refused.";
+  "mergeCheckCommand: one shell command that checks finished work before it merges, run in a separate checkout; exit code 0 passes. Its steps run in order, unless a line `# parallel` stands before the last ones: then each line after it starts at the same time as the others, once the steps before it passed, and all of them finish even if one fails. Write it only if those lines do not need each other's results. To have only failed tests run again, it notes them in the file named by CAKE_MERGE_CHECK_FAILURE and runs only those when CAKE_MERGE_CHECK_RETRY is 1. With it, delegated sessions join a merge queue that Cake checks together once and then merges. Empty: each session merges on its own validation claim. Automatic batches start immediately when no other session is working toward the same queue. Otherwise mergeBatchMinutes (default 15) is the maximum wait from the oldest ready session. mergeBatchTriggerSessions (default 5, 0 disables, up to 100) starts a batch early. It takes all ready work, not just that many. mergeCheckTimeoutSeconds: from 1 to 86400. mergeQueueModel: the model of the sessions that Cake starts when a check fails, as {source: default|utility}, {source: preset, presetId} or {source: model, model}; null uses settings key models.mergeQueue, which is for all projects. A change applies to the next such session. Results show mergeBatchStart of a project with a queue: automatic, or manual if only the user starts batches; worktrees.setMergeBatchStart changes it. Results name the project's mergeManagerSessionId, if any: that session decides what merges and when, instead of the timer. Only the user can set it, under Merge queue in Project settings, and while it is set only the user can change mergeCheckCommand there; agents, also the merge manager, are refused.";
 
 const ProjectSettingsChanges = Schema.Struct({
   browserDefaultUrl: Schema.optionalKey(BrowserHomeAddress),
@@ -34,6 +35,8 @@ const ProjectSettingsChanges = Schema.Struct({
   mergeBatchMinutes: Schema.optionalKey(MergeQueueSettings.mergeBatchMinutes),
   mergeBatchTriggerSessions: Schema.optionalKey(MergeQueueSettings.mergeBatchTriggerSessions),
   mergeCheckTimeoutSeconds: Schema.optionalKey(MergeQueueSettings.mergeCheckTimeoutSeconds),
+  /** Null returns to the setting for all projects. */
+  mergeQueueModel: Schema.optionalKey(Schema.NullOr(MergeQueueModelChoice)),
   customInstructions: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(16_384))),
   projectChatInstructions: Schema.optionalKey(ProjectChatInstructions.fields.instructions),
   /** Absolute or ~/ path to a PNG, JPEG, GIF or WebP file; Cake reads and stores the image itself. */

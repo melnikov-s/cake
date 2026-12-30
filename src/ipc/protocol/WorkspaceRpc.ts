@@ -24,6 +24,7 @@ export const WorkspaceRpc = RpcGroup.make(
   workspaceRpc("workspaces.generate-session-title", "generate-session-title"),
   workspaceRpc("workspaces.set-utility-model", "set-utility-model"),
   workspaceRpc("workspaces.set-memory-recall-model", "set-memory-recall-model"),
+  workspaceRpc("workspaces.set-merge-queue-model", "set-merge-queue-model"),
   workspaceRpc(
     "workspaces.set-dictation-cleanup-minimum-characters",
     "set-dictation-cleanup-minimum-characters",

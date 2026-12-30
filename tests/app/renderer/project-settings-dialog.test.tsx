@@ -106,6 +106,63 @@ describe("Project settings workflow", () => {
     expect(save.mock.calls[0]![1].browserDefaultUrl).toBe("localhost:3000");
   });
 
+  it("shows the merge queue model for all projects, replaces it and returns to it", async () => {
+    const preset = {
+      id: "00000000-0000-4000-8000-000000000001",
+      name: "Careful",
+      provider: "fixture",
+      modelId: "careful",
+      thinkingLevel: "high" as const,
+      fastMode: false,
+    };
+    let inherited: ProjectSettings["mergeQueueModel"];
+    let persisted: ProjectSettings = { ...defaultProjectSettings(), mergeCheckCommand: "true" };
+    const save = vi.fn<Client["workspaces"]["setProjectSettings"]>(async (_path, settings) => {
+      persisted = settings;
+      return defaultApplicationState();
+    });
+    /** Saves the dialog after what the test does in it. */
+    const edit = async (
+      change: (
+        select: HTMLSelectElement,
+        user: ReturnType<typeof userEvent.setup>,
+      ) => Promise<void>,
+    ) => {
+      using fixture = renderProjectSettings(
+        { workspaces: { setProjectSettings: save } },
+        persisted,
+      );
+      act(() =>
+        fixture.root.settingsStore.applyApplicationState(1, {
+          ...defaultApplicationState(),
+          modelPresets: [preset],
+          defaultModelPresetId: preset.id,
+          utilityModel: { provider: "fixture", modelId: "small", thinkingLevel: "off" },
+          ...(inherited ? { mergeQueueModel: inherited } : null),
+        }),
+      );
+      await change(screen.getByRole("combobox", { name: "Agent model" }), fixture.user);
+      await fixture.user.click(screen.getByRole("button", { name: "Save settings" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    };
+    const shown = (select: HTMLSelectElement) => select.selectedOptions[0]?.textContent;
+
+    await edit(async (select, user) => {
+      expect(shown(select)).toBe("All projects (Careful)");
+      await user.selectOptions(select, "Careful");
+    });
+    expect(persisted.mergeQueueModel).toEqual({ source: "preset", presetId: preset.id });
+
+    inherited = { source: "utility" };
+    // Other changes keep it.
+    await edit(async (select) => expect(shown(select)).toBe("Careful"));
+    expect(persisted.mergeQueueModel).toEqual({ source: "preset", presetId: preset.id });
+    await edit(async (select, user) => {
+      await user.selectOptions(select, "All projects (small)");
+    });
+    expect(persisted).not.toHaveProperty("mergeQueueModel");
+  });
+
   it("saves edited Project Session instructions and closes the dialog", async () => {
     const save = setProjectSettings();
     using fixture = renderProjectSettings({ workspaces: { setProjectSettings: save } });

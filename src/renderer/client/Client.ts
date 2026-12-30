@@ -20,7 +20,10 @@ import type { BrowserMenu, BrowserMenuAction } from "../../contracts/browser/bro
 import type { BrowserPreferencesChange } from "../../contracts/browser/browser-preferences";
 import type { LeftToolbarChange } from "../../utils/left-toolbar-preferences";
 import type { ProjectIconArtwork } from "../../contracts/projects/project-icon-generation";
-import type { CakeModelChoice } from "../../contracts/model-presets/cake-model-selection";
+import type {
+  CakeModelChoice,
+  MergeQueueModelChoice,
+} from "../../contracts/model-presets/cake-model-selection";
 import type { ArtifactExecutionStatus } from "../../contracts/artifacts/global-artifact-control";
 import type {
   WidgetTemplateCheck,
@@ -374,6 +377,10 @@ interface WorkspaceCommands {
   ): Promise<ApplicationState>;
   setMemoryRecallModel(
     model: UtilityModel | undefined,
+    options?: ClientCommandOptions,
+  ): Promise<ApplicationState>;
+  setMergeQueueModel(
+    choice: MergeQueueModelChoice,
     options?: ClientCommandOptions,
   ): Promise<ApplicationState>;
   setDictationCleanupMinimumCharacters(

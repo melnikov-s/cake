@@ -94,7 +94,14 @@ echo "pass $(git rev-parse HEAD) $PWD" >> '${at("checks")}'
     state: ({ projects }) => ({
       projects: projects.map((project) => ({ ...project, autoMergeEnabled: true })),
     }),
-    files: async ({ project }) => {
+    files: async ({ project, piAgent }) => {
+      // The other models of the provider, for tests that choose one.
+      const models = join(piAgent, "models.json");
+      const { providers } = JSON.parse(readFileSync(models, "utf8"));
+      const [standard] = providers.fixture.models;
+      for (const name of ["Strong", "Other"])
+        providers.fixture.models.push({ ...standard, id: name.toLowerCase(), name });
+      await writeFile(models, JSON.stringify({ providers }));
       git(project(), "init", "-q", "-b", "main");
       git(project(), "config", "user.name", "Fixture");
       git(project(), "config", "user.email", "fixture@example.com");
@@ -116,8 +123,10 @@ echo "pass $(git rev-parse HEAD) $PWD" >> '${at("checks")}'
   const agent: {
     plan: (text: string) => Call[];
     asked: string[];
+    /** The model of each of its responses. */
+    models: string[];
     results: string[];
-  } = { plan: () => [], asked: [], results: [] };
+  } = { plan: () => [], asked: [], models: [], results: [] };
   // Keep one real, eligible turn open when exercising the trigger, deadline or manual controls.
   const worker = Promise.withResolvers<() => void>();
   const answers = new Map<string, (results: string[]) => void>();
@@ -137,6 +146,7 @@ echo "pass $(git rev-parse HEAD) $PWD" >> '${at("checks")}'
       const results = turn.messages.slice(last + 1).filter(({ role }) => role === "tool");
       const forAgent = text.includes("Cake gave you a merge batch whose check failed");
       if (forAgent && !results.length) agent.asked.push(text);
+      if (forAgent) agent.models.push(turn.model);
       const calls = forAgent
         ? agent.plan(text)
         : (JSON.parse(/^PLAN (.*)$/m.exec(text)?.[1] ?? "[]") as Call[]);

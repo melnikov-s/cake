@@ -1,5 +1,4 @@
 import { Effect, Schema } from "effect";
-import { isRetiredModel, retiredModelMessage } from "../../contracts/model-presets/retired-model";
 import {
   normalizeLeftToolbarPreferences,
   defaultLeftToolbarPreferences,
@@ -42,7 +41,10 @@ import {
   cakeChatModelSettingDefaults,
   defaultCakeChatPreferences,
 } from "../../contracts/cake-chats/cake-chat-preferences";
-import { CakeModelChoice } from "../../contracts/model-presets/cake-model-selection";
+import {
+  CakeModelChoice,
+  MergeQueueModelChoice,
+} from "../../contracts/model-presets/cake-model-selection";
 import { isActiveDefault } from "../../contracts/model-presets/default-presets";
 import { NonChatModelReference } from "../../contracts/models/non-chat-model-data";
 import {
@@ -58,6 +60,7 @@ import * as browserPreferences from "../browser/browserPreferences";
 import { BrowserFavorites, BrowserHomeAddress } from "../../contracts/browser/browser-preferences";
 import * as piSettings from "./piSettings";
 import * as modelPresets from "../model-presets/modelPresets";
+import { modelChoiceProblem } from "../model-presets/cake-model-selection";
 import { updateNonChatModelPreference } from "../model-preferences/non-chat-model-preferences";
 
 export class SettingsCatalogError extends Schema.TaggedError<SettingsCatalogError>()(
@@ -132,6 +135,8 @@ function applicationValue(state: ApplicationStateValue, key: string) {
       return state.utilityModel ?? null;
     case "models.memoryRecall":
       return state.memoryRecallModel ?? null;
+    case "models.mergeQueue":
+      return state.mergeQueueModel ?? { source: "default" };
     case "models.imagePreference":
       return state.nonChatModelPreferences?.image ?? null;
     case "models.classifierPreference":
@@ -173,6 +178,8 @@ function defaultValue(key: string, piDefaults: PiSettingsValue | undefined) {
       return DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS;
     case "cakeChat.subagentDefaultModel":
       return cakeChatModelSettingDefaults.subagentDefaultModel;
+    case "models.mergeQueue":
+      return { source: "default" };
     case "instructions.global":
     case "instructions.userSessions":
     case "instructions.delegatedSessions":
@@ -352,25 +359,8 @@ const write = Effect.fn("SettingsCatalog.write")(function* (key: string, value: 
     }
     case "cakeChat.subagentDefaultModel": {
       const choice = yield* typed(CakeModelChoice, key, value);
-      const state = (yield* ApplicationState).snapshot();
-      const defaultPresetId = state.defaultModelPresetId;
-      const chosen =
-        choice.source === "model"
-          ? choice.model
-          : choice.source === "utility"
-            ? state.utilityModel
-            : choice.source === "inherit"
-              ? undefined
-              : state.modelPresets.find(
-                  (preset) =>
-                    preset.id === (choice.source === "preset" ? choice.presetId : defaultPresetId),
-                );
-      if (isRetiredModel(chosen))
-        return yield* new SettingsCatalogError({ message: retiredModelMessage });
-      if (choice.source === "preset" && !chosen)
-        return yield* new SettingsCatalogError({
-          message: `Unknown preset ${choice.presetId}; use an ID from settings.models.get.`,
-        });
+      const problem = modelChoiceProblem(choice, (yield* ApplicationState).snapshot());
+      if (problem) return yield* new SettingsCatalogError({ message: problem });
       // Choosing the setting's default source stores nothing, matching Settings.
       yield* application.updateCakeChatPreferences((current) => {
         const next = { ...current };
@@ -406,6 +396,9 @@ const write = Effect.fn("SettingsCatalog.write")(function* (key: string, value: 
       yield* application.setMemoryRecallModel(model ?? undefined);
       return;
     }
+    case "models.mergeQueue":
+      yield* application.setMergeQueueModel(yield* typed(MergeQueueModelChoice, key, value));
+      return;
     case "models.imagePreference":
     case "models.classifierPreference": {
       const preference = yield* typed(Schema.NullOr(NonChatModelReference), key, value);

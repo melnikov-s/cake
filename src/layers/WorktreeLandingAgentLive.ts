@@ -4,6 +4,7 @@ import * as sessionChats from "../domain/conversations/sessionChats";
 import * as projectSessionMetadata from "../domain/project-sessions/projectSessionMetadata";
 import * as projectSessionOperations from "../domain/project-sessions/projectSessionOperations";
 import * as managedWorktrees from "../domain/worktrees/managedWorktrees";
+import { requireMergeQueueModel } from "../domain/worktrees/mergeQueueModel";
 import { workIn } from "../domain/worktrees/workingDirectoryWork";
 import type { PiModels } from "../services/pi/PiModels";
 import { promptCachePrediction } from "../utils/prompt-cache-prediction";
@@ -58,6 +59,7 @@ export const WorktreeLandingAgentLive = Layer.effect(
             | typeof projectSessionOperations.sendAutomatically
             | typeof projectSessionOperations.start
             | typeof managedWorktrees.create
+            | typeof requireMergeQueueModel
             | typeof sessionChats.abort
           >
         >
@@ -128,6 +130,8 @@ export const WorktreeLandingAgentLive = Layer.effect(
       }),
       startSession: Effect.fn("WorktreeLandingAgent.startSession")(
         function* ({ projectPath, title, text, beforeTurn }) {
+          // First, so that a model that cannot run leaves no worktree behind.
+          const configuration = yield* requireMergeQueueModel(projectPath);
           const sessionId = crypto.randomUUID();
           const { worktreePath: workingDirectory } = yield* managedWorktrees.create({
             projectPath,
@@ -145,6 +149,7 @@ export const WorktreeLandingAgentLive = Layer.effect(
               attachments: [],
               renderUserMessageAsMarkdown: true,
               name: title,
+              ...(configuration ? { configuration } : null),
             },
             undefined,
             true,

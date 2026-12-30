@@ -16,11 +16,16 @@ export class Project extends Model {
   name = "";
   addedAt = "";
   lastOpenedAt = "";
-  settings: ProjectSettings = defaultProjectSettings();
+  /** The model has a getter of its own: the type of a snapshot cannot express its free JSON. */
+  settings: Omit<ProjectSettings, "mergeQueueModel"> = defaultProjectSettings();
   mergeManagerSessionId: string | undefined;
   workflow: ProjectWorkflow = defaultProjectWorkflow();
   todos: ProjectTodos = emptyProjectTodos();
   todoRecommendations: TodoRecommendations = emptyTodoRecommendations();
+  get mergeQueueModel() {
+    // SAFETY: the settings come whole from the backend. Only their type leaves the model out.
+    return (this.settings as ProjectSettings).mergeQueueModel;
+  }
   get selectedTodo() {
     return this.todos.items.find(
       (item) => item.id === this.todos.selectedId && item.state === "open" && !item.snoozedUntil,

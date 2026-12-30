@@ -7,6 +7,7 @@ import { SettingsModelChoiceField } from "./settings-model-choice-field";
 import {
   CAKE_CHAT_CONTEXT_LIMIT_CHOICES,
   DEFAULT_CAKE_CHAT_CONTEXT_LIMIT_TOKENS,
+  cakeChatModelSettingDefaults,
 } from "../../contracts/cake-chats/cake-chat-preferences";
 
 export const SettingsCakeChatSection = observer(function SettingsCakeChatSection({
@@ -42,10 +43,19 @@ export const SettingsCakeChatSection = observer(function SettingsCakeChatSection
           )}
         </SettingsRow>
         <SettingsModelChoiceField
-          settings={settings}
-          setting="subagentDefaultModel"
+          id="setting-cake-chat-subagentDefaultModel"
+          options={settings.modelChoiceOptions}
+          value={store.preferences.subagentDefaultModel}
+          fallback={cakeChatModelSettingDefaults.subagentDefaultModel}
+          inheritsChat
           label="Subagent default model"
           description="Used when Cake Chat starts a subagent without choosing a model."
+          onChange={(choice) =>
+            void store.setModelChoice(
+              "subagentDefaultModel",
+              choice ?? cakeChatModelSettingDefaults.subagentDefaultModel,
+            )
+          }
         />
       </SettingsGroup>
     </SettingsSection>

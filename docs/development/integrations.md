@@ -391,7 +391,7 @@ These places cannot use an integration default. Settings and each surface say so
 - Global Chat and Project Chats use the next default that runs on Pi: the newest temporary one, else the permanent one, else the first Pi preset. A Side Chat of an integration session does too. Without a Pi preset they ask for a model.
 - New automations start with no model selected.
 - Project icon generation disables **Default model**.
-- **Subagent default model** set to **Default preset** follows the integration.
+- **Subagent default model** and the merge queue model, set to **Default preset**, follow the integration.
 
 **Choosing an integration for a new session.** Until the first message is sent, the model picker lists Pi's models and every turned-on integration's together, under **All**. The **Integration** selector narrows the list; the session's integration changes only when the user picks a model or preset. Each integration's **Default model** leaves the model to the integration.
 

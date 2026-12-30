@@ -19,8 +19,10 @@ import {
   automaticBatchHelp,
   mergeBatchFields,
   mergeBatchLabels,
+  mergeQueueModelHelp,
 } from "../lib/merge-batch-settings";
 import { mergeBatchStartLabels } from "../lib/merge-queue-status";
+import { SettingsModelChoiceField } from "./settings-model-choice-field";
 import { RadioGroup } from "./ui/radio-group";
 import { ProjectIdentityFields } from "./project-identity-fields";
 import { ProjectMergeWorkflowField } from "./project-merge-workflow-field";
@@ -203,6 +205,20 @@ export const ProjectSettingsDialog = observer(function ProjectSettingsDialog({
                       ))}
                     </Select>
                   </label>
+
+                  <SettingsModelChoiceField
+                    id="setting-project-merge-queue-model"
+                    options={store.mergeQueueModels}
+                    value={store.mergeQueueModel}
+                    fallback={store.mergeQueueModels.inherited}
+                    inherited="All projects"
+                    label="Agent model"
+                    description={mergeQueueModelHelp}
+                    disabled={store.saving}
+                    onChange={(choice) => {
+                      if (choice?.source !== "inherit") store.setMergeQueueModel(choice);
+                    }}
+                  />
 
                   <label className="flex items-center justify-between gap-4 px-3.5 py-3 phone:flex-wrap">
                     <div className="grid gap-0.5">

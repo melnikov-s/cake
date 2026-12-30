@@ -1075,6 +1075,10 @@ export class RootStore extends Store<{
     return createStore(ProjectSettingsStore, {
       autoMergeEnabled: (projectPath) =>
         this.autoMergeStore.forProject(projectPath)?.enabled ?? false,
+      mergeQueueModels: () => ({
+        ...this.settingsStore.modelChoiceOptions,
+        inherited: this.settingsStore.mergeQueueModel.choice,
+      }),
     });
   }
 

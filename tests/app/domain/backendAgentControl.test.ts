@@ -2312,6 +2312,66 @@ it.effect("reserves the check command of a managed project for the user", () =>
   }),
 );
 
+it.effect("lets agents choose, check and clear the merge queue model of a project", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture();
+    const preset = {
+      id: "00000000-0000-4000-8000-000000000001",
+      name: "Careful",
+      provider: "fixture",
+      modelId: "careful",
+      thinkingLevel: "high" as const,
+      fastMode: false,
+    };
+    // The choice says nothing about what may merge, so a merge manager does not reserve it.
+    yield* Context.get(f.context, ApplicationState).transact((state) =>
+      Effect.succeed({
+        ...state,
+        modelPresets: [preset],
+        projects: state.projects.map((project) => ({
+          ...project,
+          mergeManagerSessionId: target,
+          settings: { ...defaultProjectSettings(), mergeCheckCommand: "pnpm test" },
+        })),
+      }),
+    );
+    const update = (mergeQueueModel: JsonObject | null) =>
+      f.call("project.settings.update", { changes: { mergeQueueModel } });
+    const saved = () => f.state().projects[0]?.settings;
+    expect(yield* f.call("project.settings.get", {})).toMatchObject({
+      settings: { mergeQueueModel: null },
+    });
+    const choice = { source: "preset", presetId: preset.id };
+    expect(yield* update(choice)).toMatchObject({
+      ok: true,
+      settings: { mergeQueueModel: choice },
+    });
+    expect(saved()?.mergeQueueModel).toEqual(choice);
+
+    expect(yield* update({ ...choice, presetId: "00000000-0000-4000-8000-000000000002" })).toEqual(
+      expect.objectContaining({ ok: false, error: expect.stringContaining("Unknown preset") }),
+    );
+    expect(yield* update({ source: "utility" })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("No utility model is configured"),
+    });
+    yield* Effect.flip(
+      f.direct("project.settings.update", { changes: { mergeQueueModel: { source: "inherit" } } }),
+    );
+    expect(saved()?.mergeQueueModel).toEqual(choice);
+
+    // A preset that is gone since blocks no other setting.
+    yield* Context.get(f.context, ApplicationState).transact((state) =>
+      Effect.succeed({ ...state, modelPresets: [] }),
+    );
+    yield* f.call("project.settings.update", { changes: { mergeBatchMinutes: 5 } });
+    expect(saved()).toMatchObject({ mergeQueueModel: choice, mergeBatchMinutes: 5 });
+
+    expect(yield* update(null)).toMatchObject({ ok: true, settings: { mergeQueueModel: null } });
+    expect(saved()).not.toHaveProperty("mergeQueueModel");
+  }),
+);
+
 it.effect(
   "backend mutations preserve selected-Project authorization and resolved-session label policy",
   () =>

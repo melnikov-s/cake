@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import { Effect, Fiber, FileSystem, Layer, ManagedRuntime, Schema, Stream } from "effect";
@@ -40,7 +40,7 @@ import { WidgetPackages } from "../../../src/services/widgets/WidgetPackages";
 import { ApplicationState } from "../../../src/services/storage/ApplicationState";
 import { ApplicationStorage } from "../../../src/services/storage/ApplicationStorage";
 import { modelPresetPromptsTestLayer } from "../helpers/modelPresetPrompts";
-import { createRendererStoreFixture } from "./renderer-store-fixture";
+import { createRendererStoreFixture, unmountOnDispose } from "./renderer-store-fixture";
 import { fakeCakeSessionRuntimes } from "../../helpers/fakes/cakeSessionRuntimes";
 import { fakeClientEvents } from "../../helpers/fakes/clientEvents";
 import { fakePiModels } from "../../helpers/fakes/piModels";
@@ -125,6 +125,8 @@ async function fixture() {
           runtime.runPromise(application.setDictationCleanupMinimumCharacters(minimum), options),
         setCakeChatPreferences: (preferences, options) =>
           runtime.runPromise(application.setCakeChatPreferences(preferences), options),
+        setMergeQueueModel: (choice, options) =>
+          runtime.runPromise(application.setMergeQueueModel(choice), options),
       },
     },
   });
@@ -555,6 +557,58 @@ describe("settings catalog through the cake tool", () => {
     expect(await h.call("settings.get", { key: "instructions.global" })).toMatchObject({
       value: "Be brief.",
     });
+  });
+
+  it("shares the merge queue model between tools and Settings, with the same checks", async () => {
+    await using h = await fixture();
+    const key = "models.mergeQueue";
+    const standard = { source: "default" };
+    expect(await h.call("settings.get", { key })).toMatchObject({
+      value: standard,
+      default: standard,
+    });
+    using _view = unmountOnDispose(render(<SettingsPage settings={h.settings} />));
+    const user = userEvent.setup();
+    await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "failed check");
+    await user.click(screen.getByRole("button", { name: "Merge queue model" }));
+    const select = screen.getByRole<HTMLSelectElement>("combobox", { name: "Merge queue model" });
+    const chosen = () => select.selectedOptions[0]?.textContent;
+    // Says what happens without a choice.
+    expect(chosen()).toBe("Default preset (default)");
+    expect(within(select).queryByRole("option", { name: /Inherit/ })).toBeNull();
+    const utility = () =>
+      within(select).getByRole<HTMLOptionElement>("option", { name: /Utility/ });
+    expect(utility().disabled).toBe(true);
+    const refused: JsonObject[] = [
+      { source: "utility" },
+      { source: "inherit" },
+      { source: "preset", presetId: "00000000-0000-4000-8000-000000000001" },
+    ];
+    for (const value of [...refused, null])
+      await expect(h.call("settings.update", { key, value })).rejects.toThrow();
+    expect(h.saved()).not.toHaveProperty("mergeQueueModel");
+
+    await h.call("settings.update", {
+      key: "models.utility",
+      value: { provider: "fixture", modelId: "small", thinkingLevel: "off" },
+    });
+    await waitFor(() => expect(utility().disabled).toBe(false));
+    await user.selectOptions(select, "utility");
+    await waitFor(() => expect(h.saved().mergeQueueModel).toEqual({ source: "utility" }));
+    expect(await h.call("settings.get", { key })).toMatchObject({ value: { source: "utility" } });
+
+    const model = {
+      provider: "fixture",
+      modelId: "careful",
+      thinkingLevel: "high",
+      fastMode: false,
+    };
+    await h.call("settings.update", { key, value: { source: "model", model } });
+    await waitFor(() => expect(chosen()).toBe("Specific model…"));
+    expect(h.saved().mergeQueueModel).toEqual({ source: "model", model });
+    await h.call("settings.update", { key, value: standard });
+    await waitFor(() => expect(chosen()).toBe("Default preset (default)"));
+    expect(h.saved()).not.toHaveProperty("mergeQueueModel");
   });
 
   it("rejects invalid values and unknown keys without changing anything", async () => {

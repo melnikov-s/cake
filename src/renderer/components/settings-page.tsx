@@ -64,6 +64,8 @@ import { SettingsSignOut } from "./settings-sign-out";
 import { SettingsHelper } from "./settings-helper";
 import { SettingsHelperContext } from "./settings/settings-change-mark";
 import { SettingsUtilityModelSection } from "./settings-utility-model-section";
+import { SettingsModelChoiceField } from "./settings-model-choice-field";
+import { mergeQueueModelHelp } from "../lib/merge-batch-settings";
 
 const SettingsPageContent = observer(function SettingsPageContent({
   settings,
@@ -411,6 +413,22 @@ const SettingsPageContent = observer(function SettingsPageContent({
                 store={settings.memoryRecallModel}
                 catalog={providers.catalog}
               />
+              <SettingsSection titleId="merge-queue-model-title" title="Merge queue">
+                <SettingsGroup>
+                  <SettingsModelChoiceField
+                    id="setting-merge-queue-model"
+                    options={settings.modelChoiceOptions}
+                    value={settings.mergeQueueModel.choice}
+                    fallback={{ source: "default" }}
+                    label="Merge queue model"
+                    description={`${mergeQueueModelHelp} A project can choose its own.`}
+                    onChange={(choice) => {
+                      if (choice?.source !== "inherit")
+                        void settings.mergeQueueModel.choose(choice ?? { source: "default" });
+                    }}
+                  />
+                </SettingsGroup>
+              </SettingsSection>
             </div>
           )}
 

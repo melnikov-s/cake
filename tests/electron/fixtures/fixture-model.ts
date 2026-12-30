@@ -142,7 +142,7 @@ export interface FixtureModelServerOptions {
 }
 
 function fixtureTurn(body: string, response: ServerResponse, ended: () => void): FixtureTurn {
-  const { messages } = JSON.parse(body) as Pick<FixtureTurn, "messages">;
+  const { messages, model } = JSON.parse(body) as Pick<FixtureTurn, "messages" | "model">;
   let calls = 0;
   const write = (delta: object) => {
     response.write(fixtureChunk(delta));
@@ -150,6 +150,7 @@ function fixtureTurn(body: string, response: ServerResponse, ended: () => void):
   };
   const turn: FixtureTurn = {
     messages,
+    model,
     think: (text) => write({ reasoning_content: text }),
     say: (text) => write({ content: text }),
     call: (name, input) => {
@@ -177,6 +178,8 @@ function fixtureTurn(body: string, response: ServerResponse, ended: () => void):
 export interface FixtureTurn {
   /** What Cake sent, oldest message first. */
   readonly messages: readonly { readonly role: string; readonly content: unknown }[];
+  /** The ID of the model that Cake asked. */
+  readonly model: string;
   think(text: string): FixtureTurn;
   say(text: string): FixtureTurn;
   call(tool: string, input: object): FixtureTurn;

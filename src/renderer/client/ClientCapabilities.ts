@@ -271,6 +271,12 @@ export function makeClientCapabilities(execute: Execute): ClientCapabilities {
           (client) => client.workspaces["set-memory-recall-model"]({ model }),
           options,
         ).then((response) => response.state),
+      setMergeQueueModel: (choice, options) =>
+        execute(
+          "workspaces.set-merge-queue-model",
+          (client) => client.workspaces["set-merge-queue-model"]({ choice }),
+          options,
+        ).then((response) => response.state),
       setDictationCleanupMinimumCharacters: (minimumCharacters, options) =>
         execute(
           "workspaces.set-dictation-cleanup-minimum-characters",

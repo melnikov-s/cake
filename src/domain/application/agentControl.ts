@@ -9,6 +9,7 @@ import {
   Option,
   Result,
   Schema,
+  Struct,
   type Scope,
   type FileSystem,
   type Path,
@@ -63,7 +64,6 @@ import { SessionCoordination } from "../../services/session-catalogs/SessionCoor
 import { CakeSessionRuntimes } from "../../services/integrations/CakeSessionRuntimes";
 import { sessionOrigin } from "../../services/integrations/history";
 import { resolveIntegrationModel } from "../model-preferences/integration-models";
-import {} from "../../contracts/model-presets/cake-model-selection";
 import { cakeModelCatalog, resolveCakeModelSelection } from "../model-presets/cake-model-selection";
 import * as automationControl from "../automations/automationControl";
 import {
@@ -92,6 +92,7 @@ import * as projects from "../projects/projects";
 import * as projectTodos from "../projects/projectTodos";
 import type { TriggerServices } from "../triggers/agentConditions";
 import { whileSwitchHeld } from "../worktrees/autoMergeReadiness";
+import { projectMergeModelProblem } from "../worktrees/mergeQueueModel";
 import {
   batchStartOf,
   directMergeProblem,
@@ -367,9 +368,10 @@ export const invoke: (
             return fail("Project path was not selected by the user");
           let settingsChanges: Partial<ProjectSettings> | undefined;
           if (changes) {
-            const { iconPath, browserFavorites, ...plain } = changes;
+            const { iconPath, browserFavorites, mergeQueueModel, ...plain } = changes;
             const rest = {
               ...plain,
+              ...(mergeQueueModel && { mergeQueueModel }),
               ...(browserFavorites && {
                 browserFavorites: canonicalBrowserFavorites(browserFavorites),
               }),
@@ -387,11 +389,16 @@ export const invoke: (
               [project.path],
               owner.transact((current) => {
                 const latest = current.projects.find((item) => item.path === project.path);
+                const saved = latest?.settings ?? defaultProjectSettings();
                 const settings = {
-                  ...(latest?.settings ?? defaultProjectSettings()),
+                  ...(changes?.mergeQueueModel === null
+                    ? Struct.omit(saved, ["mergeQueueModel"])
+                    : saved),
                   ...settingsChanges,
                 };
-                const problem = managedSettingsProblem(latest, settings, "agent");
+                const problem =
+                  managedSettingsProblem(latest, settings, "agent") ??
+                  projectMergeModelProblem(latest, settings, current);
                 return problem
                   ? Effect.fail(new AgentControlError({ message: problem }))
                   : Effect.succeed({
@@ -414,11 +421,14 @@ export const invoke: (
             ...(project.mergeManagerSessionId
               ? { mergeManagerSessionId: project.mergeManagerSessionId }
               : null),
-            settings: summarizeProjectIconSettings({
-              browserDefaultUrl: "",
-              browserFavorites: [],
-              ...(current?.settings ?? defaultProjectSettings()),
-            }),
+            settings: {
+              mergeQueueModel: null,
+              ...summarizeProjectIconSettings({
+                browserDefaultUrl: "",
+                browserFavorites: [],
+                ...(current?.settings ?? defaultProjectSettings()),
+              }),
+            },
           });
         }
         case "session-labels.list": {
