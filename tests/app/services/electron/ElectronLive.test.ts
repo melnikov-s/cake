@@ -17,6 +17,7 @@ import { ClientEvents } from "../../../../src/services/clients/ClientEvents";
 import { ClientEventsLive } from "../../../../src/services/clients/ClientEventsLive";
 import { ClientWorkspaces } from "../../../../src/services/clients/ClientWorkspaces";
 import { ClientWorkspacesLive } from "../../../../src/services/clients/ClientWorkspacesLive";
+import { coordinatorError } from "../../../../src/services/renderer-requests/RendererRequestError";
 import { Electron } from "../../../../src/services/electron/Electron";
 import {
   type ElectronLiveOptions,
@@ -155,8 +156,12 @@ const options: ElectronLiveOptions = {
 const Clients = Layer.mergeAll(ClientConnectionsLive, ClientEventsLive, ClientWorkspacesLive);
 const live = makeElectronLive(options).pipe(Layer.provideMerge(Clients));
 
+const background = Layer.build(live).pipe(
+  Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ CAKE_ELECTRON_SMOKE: "1" }))),
+);
+
 afterEach(() => {
-  vi.unstubAllEnvs();
+  native.ids = { window: 1, contents: 42 };
   native.fromId.mockReset();
   native.fromWebContents.mockReset();
   native.popup.mockReset();
@@ -170,7 +175,7 @@ afterEach(() => {
 });
 
 const windowLifecycle = {
-  flushWindowState: () => Effect.void,
+  flushWindowState: () => Effect.succeed([]),
   onWindowCloseRequested: () => {},
   backToAgentForWindow: () => false,
   onWindowClosed: () => {},
@@ -897,7 +902,7 @@ describe("ElectronLive client state", () => {
       );
       const electron = Context.get(context, Electron);
       yield* electron.start({
-        flushWindowState: () => Effect.void,
+        flushWindowState: () => Effect.succeed([]),
         onWindowCloseRequested: () => {},
         backToAgentForWindow: () => false,
         onWindowClosed: () => {},
@@ -934,7 +939,10 @@ describe("ElectronLive client state", () => {
         const saveStarted = yield* Deferred.make<void>();
         yield* electron.start({
           flushWindowState: () =>
-            Deferred.succeed(saveStarted, undefined).pipe(Effect.andThen(Deferred.await(saving))),
+            Deferred.succeed(saveStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(saving)),
+              Effect.as([]),
+            ),
           onWindowCloseRequested: (id) => {
             Queue.offerUnsafe(requested, id);
           },
@@ -968,7 +976,8 @@ describe("ElectronLive client state", () => {
         const context = yield* Layer.build(live);
         const electron = Context.get(context, Electron);
         yield* electron.start({
-          flushWindowState: () => Effect.fail({ message: "Disk full" }),
+          flushWindowState: () =>
+            Effect.fail(coordinatorError("requestWindowStateFlush", "Disk full")),
           onWindowCloseRequested: () => {},
           backToAgentForWindow: () => false,
           onWindowClosed: () => {},
@@ -990,21 +999,19 @@ describe("ElectronLive client state", () => {
 
   it.effect("asks before quitting ends a widget's recording, in every kind of window", () =>
     Effect.gen(function* () {
-      vi.stubEnv("CAKE_ELECTRON_SMOKE", "1");
       native.destroyed = false;
       native.confirm.mockClear();
       native.confirm.mockResolvedValue({ response: 0 });
-      const context = yield* Layer.build(live);
+      const context = yield* background;
       const electron = Context.get(context, Electron);
       const recording = new Map<number, string[]>();
       yield* electron.start({
         ...windowLifecycle,
-        flushWindowState: (id) => Effect.succeed(recording.get(id)),
+        flushWindowState: (id) => Effect.succeed(recording.get(id) ?? []),
       });
       native.fromId.mockReturnValue({ isDestroyed: () => false });
       native.ids = { window: 2, contents: 43 };
       yield* electron.openArtifactWindow(1, { lineageId: decodeArtifactLineageId("minutes") });
-      native.ids = { window: 1, contents: 42 };
       expect(yield* electron.prepareToQuit({ unattended: false })).toBe(true);
       expect(native.confirm).not.toHaveBeenCalled();
       const connections = Context.get(context, ClientConnections);
@@ -1045,7 +1052,7 @@ describe("ElectronLive client state", () => {
       const workspaces = Context.get(context, ClientWorkspaces);
       const onWindowClosed = vi.fn();
       yield* electron.start({
-        flushWindowState: () => Effect.void,
+        flushWindowState: () => Effect.succeed([]),
         onWindowCloseRequested: () => {},
         backToAgentForWindow: () => false,
         onWindowClosed,
@@ -1161,11 +1168,7 @@ describe("ElectronLive client state", () => {
       // A smoke process never registers system-wide shortcuts.
 
       native.destroyed = false;
-      const context = yield* Layer.build(live).pipe(
-        Effect.provide(
-          ConfigProvider.layer(ConfigProvider.fromUnknown({ CAKE_ELECTRON_SMOKE: "1" })),
-        ),
-      );
+      const context = yield* background;
       const electron = Context.get(context, Electron);
       yield* electron.start(windowLifecycle);
       Context.get(context, ClientWorkspaces).associateWorkspace(1, "/project");
@@ -1203,7 +1206,7 @@ describe("ElectronLive client state", () => {
         channel: "vscode",
       });
       yield* electron.start({
-        flushWindowState: () => Effect.void,
+        flushWindowState: () => Effect.succeed([]),
         onWindowCloseRequested: () => {},
         backToAgentForWindow: () => false,
         onWindowClosed: () => {},

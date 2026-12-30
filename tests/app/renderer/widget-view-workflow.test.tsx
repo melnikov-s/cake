@@ -165,7 +165,6 @@ function setup(
     const action = view.actions.find((candidate) => candidate.label === label)!;
     await act(async () => {
       view.press(action.id, true);
-      await new Promise((resolve) => setTimeout(resolve, 0));
     });
   };
   const notifications = () =>
@@ -187,7 +186,6 @@ function setup(
       return () =>
         act(async () => {
           ended.resolve();
-          await new Promise((resolve) => setTimeout(resolve, 0));
         });
     },
     /** A button that does nothing by itself, so that the test decides what its click is used for. */

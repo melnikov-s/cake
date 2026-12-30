@@ -94,13 +94,15 @@ export const artifactHandlers = ArtifactRpc.of({
         globalArtifacts.reportViewing(connectionId, report),
       ),
     ),
-  "artifacts.respondViewTool": ({ callId, result }) =>
-    runtimeError(
-      Effect.gen(function* () {
-        const { connectionId } = yield* RendererConnection;
-        yield* (yield* RendererRequestCoordinator).respondViewTool(connectionId, callId, result);
-      }),
-    ),
+  "artifacts.respondViewTool": Effect.fn("Rpc.artifacts.respondViewTool")(function* ({
+    callId,
+    result,
+  }) {
+    const { connectionId } = yield* RendererConnection;
+    yield* runtimeError(
+      (yield* RendererRequestCoordinator).respondViewTool(connectionId, callId, result),
+    );
+  }),
   "artifacts.stateRead": ({ attachmentId, ...request }) =>
     attachmentId === undefined
       ? artifactState.read(request)

@@ -208,7 +208,6 @@ async function setup(backendTool?: string) {
       )!;
       await act(async () => {
         view.press(view.actions.find((action) => action.label === label)!.id, true);
-        await new Promise((resolve) => setTimeout(resolve, 0));
       });
     },
     async [Symbol.asyncDispose]() {

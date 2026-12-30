@@ -46,19 +46,17 @@ export const compileArtifactTools = Effect.fn("ArtifactTools.compile")(
 export const validateArtifactToolValue = Effect.fn("ArtifactTools.validate")(function* (
   schema: ValidateFunction,
   value: Schema.Json,
-  operation: string,
+  operation: "input" | "output",
 ) {
-  const valid = yield* Effect.try({
-    try: () => withinTimeLimit(() => schema(value)),
+  const message = yield* Effect.try({
+    // Ajv stores errors on the validator until the next call. Read them in the same step.
+    try: () =>
+      withinTimeLimit(() => schema(value)) ? undefined : new Ajv().errorsText(schema.errors),
     catch: (cause) =>
       new ArtifactRuntimeError({
         operation,
         message: `The ${operation} could not be checked against its JSON schema. ${String(cause)}`,
       }),
   });
-  if (!valid)
-    return yield* new ArtifactRuntimeError({
-      operation,
-      message: new Ajv().errorsText(schema.errors),
-    });
+  if (message !== undefined) return yield* new ArtifactRuntimeError({ operation, message });
 });

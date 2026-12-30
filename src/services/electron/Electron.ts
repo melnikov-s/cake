@@ -4,6 +4,7 @@ import type {
   cakeRpcPayloadSchemas,
   cakeRpcSuccessSchemas,
 } from "../../contracts/application/cake-rpc-contract";
+import type { RendererRequestCoordinatorService } from "../renderer-requests/RendererRequestCoordinator";
 import type { ElectronError } from "../../contracts/desktop/electron-errors";
 
 /** Shared window center line (renderer `--title-bar-height`) in every mode.
@@ -18,9 +19,7 @@ type Success<Type extends keyof typeof cakeRpcSuccessSchemas> =
 export interface ElectronWindowLifecycle {
   readonly onWindowCloseRequested: (connectionId: number) => void;
   /** Saves what the window shows. Returns the widgets whose recordings would end with it. */
-  readonly flushWindowState: (
-    connectionId: number,
-  ) => Effect.Effect<readonly string[] | void, { readonly message: string }>;
+  readonly flushWindowState: RendererRequestCoordinatorService["requestWindowStateFlush"];
   readonly backToAgentForWindow: (ownerId: number) => boolean;
   readonly onWindowClosed: (
     ownerId: number,

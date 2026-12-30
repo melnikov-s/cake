@@ -691,7 +691,7 @@ const makeElectronService = (
       .pipe(
         Effect.flatMap((recordings) => {
           // Closing one window asks in its page. Quitting destroys the windows without that.
-          if (!recordings?.length || !quitting) return Effect.succeed(true);
+          if (!recordings.length || !quitting) return Effect.succeed(true);
           if (unattended)
             return Effect.logWarning("An open widget recording ended with the restart").pipe(
               Effect.as(true),
