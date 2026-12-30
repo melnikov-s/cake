@@ -53,7 +53,7 @@ export const affectedTestRules: AffectedTestRule[] = [
     affects: ["tests/app/config/r-state-tree-production.test.ts"],
   },
   {
-    files: ["oxlint.config.ts", "tools/oxlint/**"],
+    files: ["oxlint.config.ts", "tsconfig.oxlint.json", "tools/oxlint/**"],
     affects: ["tests/app/config/r-state-tree-lint.test.ts"],
   },
   {
@@ -190,7 +190,7 @@ const withoutElectron = [
   "vitest*.config.ts",
   "playwright.{churn,foreground,performance}.config.ts",
   "{oxlint.config,knip}.ts",
-  "{components,package,.oxfmtrc}.json",
+  "{components,package,.oxfmtrc,tsconfig.oxlint}.json",
   "electron-builder.yml",
   ".gitignore",
 ];

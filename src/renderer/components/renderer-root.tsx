@@ -127,7 +127,7 @@ export const RendererRoot = observer(function RendererRoot({
                       <div className="flex h-full min-h-0 flex-col">
                         {rootStore.desktopConnection?.remote && (
                           <ConnectionStatus
-                            connection={rootStore.desktopConnection}
+                            connection={rootStore.desktopConnection.link}
                             desktop={rootStore.desktopConnection}
                           />
                         )}

@@ -97,7 +97,7 @@ export async function startDesktop(
     });
     client = makeClient(runtime, {
       kind: "remote",
-      connection,
+      connection: connection.link,
     });
     root.render(createElement(DesktopConnectionScreen, { connection }));
     void connection.retry();
@@ -156,7 +156,7 @@ async function mountDesktop(
     () => checkpoint(persistenceRef.current),
     projection,
     connection,
-    connection.remote ? connection : undefined,
+    connection.remote ? connection.link : undefined,
   );
   startAppearance(rootStore, snapshot, await cakeAppearance);
   // Finish before controls, links or the first composer can select another destination.

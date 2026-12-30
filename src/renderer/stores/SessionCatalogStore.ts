@@ -1,4 +1,5 @@
-import { batch, untracked, Store, computed, observable, type ReadonlySignal } from "r-state-tree";
+import { batch, Store, computed, observable } from "r-state-tree";
+import { signalCache } from "../lib/signal-cache";
 import type { SessionCatalog } from "../models/SessionCatalog";
 import type { SessionSummary } from "../models/SessionSummary";
 import type { WorktreeCatalog } from "../models/WorktreeCatalog";
@@ -51,9 +52,8 @@ export class SessionCatalogStore extends Store<{
   /** Bridges newly-created worktrees only until their first authoritative session projection. */
   private readonly pendingManagedWorktrees = observable(new Map<string, WorktreeRecord>());
   /** Keeps catalog derivation scoped to the Project whose sidebar group consumes it. */
-  private readonly projectSessionGroups = observable(
-    new Map<string, ReadonlySignal<ReadonlyArray<SessionSummary | PendingSessionSummary>>>(),
-  );
+  readonly #projectSessionGroups =
+    signalCache<ReadonlyArray<SessionSummary | PendingSessionSummary>>();
 
   // Presentation only. Keep command eligibility, history, to-do links and live
   // selection on authoritative data until the lifecycle actually commits.
@@ -293,9 +293,8 @@ export class SessionCatalogStore extends Store<{
 
   projectSessions(projectPath: string, resolved?: boolean) {
     const key = `${resolved === undefined ? "all" : resolved ? "resolved" : "active"}:${projectPath}`;
-    let group = untracked(() => this.projectSessionGroups.get(key));
-    if (!group) {
-      group = computed(() => {
+    return this.#projectSessionGroups(key, () =>
+      computed(() => {
         // Read membership from the shared index, not the globally sorted list: metadata
         // changes in another Project must not invalidate this group's ordering.
         const sessions = resolved === false ? this.activeSessions : [...this.sessionIndex.values()];
@@ -310,10 +309,8 @@ export class SessionCatalogStore extends Store<{
             if (left.resolved !== right.resolved) return left.resolved ? 1 : -1;
             return compareSessionSummariesForSidebar(left, right);
           });
-      });
-      this.projectSessionGroups.set(key, group);
-    }
-    return group.value;
+      }),
+    );
   }
 
   hasMoreResolvedSessions(projectPath: string) {

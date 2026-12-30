@@ -1,4 +1,4 @@
-import { Store, child, createStore, observable, snapshot } from "r-state-tree";
+import { Store, child, createStore, observable, snapshot, untracked } from "r-state-tree";
 import {
   hasSidecarConversation,
   type DiscussionAnchor,
@@ -40,6 +40,13 @@ export class ReviewsStore extends Store<ReviewsStoreProps> {
 
   constructor(props: ReviewsStore["props"]) {
     super(props);
+    // Requests can be restored before the parent catalog delivers its threads.
+    this.effect(() => {
+      const threads = this.liveThreads;
+      untracked(() => {
+        for (const thread of threads) this.ensureConversation(thread);
+      });
+    });
     this.reaction(
       () => {
         const threadId = this.draftAnchor ? this.draftSubmission.threadId : undefined;
@@ -127,25 +134,37 @@ export class ReviewsStore extends Store<ReviewsStoreProps> {
   /** Requested workflows retain drafts independently of live transcript demand. */
   @child
   get discussionSessions(): DiscussionSessionStore[] {
-    return this.liveThreads.map((thread) =>
-      createStore(DiscussionSessionStore, {
+    return this.liveThreads.flatMap((thread) => {
+      const model = this.props.projection.findDiscussionConversation(thread.sidecarSessionId!);
+      if (!model) return [];
+      return createStore(DiscussionSessionStore, {
         key: thread.id,
         thread,
-        model: this.props.projection.discussionConversation(
-          thread.sidecarSessionId!,
-          thread.workingDirectory,
-        ),
+        model,
         operations: this.props.operations,
         modelPresets: this.props.modelPresets,
         openModelPresetSettings: this.props.openModelPresetSettings,
 
         setResolved: (resolved) => this.resolveThread(thread.id, resolved),
-      }),
-    );
+      });
+    });
+  }
+
+  private ensureConversation(thread: ReviewThread) {
+    if (thread.sidecarSessionId)
+      this.props.projection.discussionConversation(
+        thread.sidecarSessionId,
+        thread.workingDirectory,
+      );
   }
 
   discussionSession(threadId: string) {
-    if (!this.requestedThreadIds.includes(threadId)) this.requestedThreadIds.push(threadId);
+    if (!this.requestedThreadIds.includes(threadId)) {
+      // Callers also need the child synchronously inside a batch, before effects run.
+      const thread = this.thread(threadId);
+      if (thread) this.ensureConversation(thread);
+      this.requestedThreadIds.push(threadId);
+    }
     return this.discussionSessions.find((session) => session.threadId === threadId);
   }
 

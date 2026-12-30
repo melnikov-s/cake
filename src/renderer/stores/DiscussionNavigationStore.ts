@@ -1,4 +1,11 @@
-import { Store, child, createStore, snapshot, effect as reactiveEffect } from "r-state-tree";
+import {
+  Store,
+  child,
+  createStore,
+  snapshot,
+  untracked,
+  effect as reactiveEffect,
+} from "r-state-tree";
 import type { ModelPreset } from "../../contracts/conversations/session-contract";
 import type {
   ConversationNavigationMetadataTarget,
@@ -43,6 +50,20 @@ export class DiscussionNavigationStore extends Store<{
 
   constructor(props: DiscussionNavigationStore["props"]) {
     super(props);
+    // Retained owners may come from a snapshot, not just a new open command.
+    this.effect(() => {
+      const owners = this.retained;
+      untracked(() => {
+        for (const owner of owners) {
+          this.props.projection.subagentCatalog(owner.sessionId);
+          this.props.projection.discussionConversation(
+            owner.sessionId,
+            owner.workingDirectory,
+            owner.parentSessionId,
+          );
+        }
+      });
+    });
     this.effect(() => {
       const target = this.props.activeSecondaryTarget();
       if (target?.kind === "side-chat") this.retainLineage(this.props.lineage(target));
@@ -70,8 +91,8 @@ export class DiscussionNavigationStore extends Store<{
   private get retainedDiscussionThreads() {
     return this.retained.flatMap((target) => {
       const thread = this.props.projection
-        .discussionCatalog(target.parentSessionId)
-        .threads.find(
+        .findDiscussionCatalog(target.parentSessionId)
+        ?.threads.find(
           (thread) => thread.id === target.threadId && thread.sidecarSessionId === target.sessionId,
         );
       return thread ? [thread] : [];
@@ -85,15 +106,13 @@ export class DiscussionNavigationStore extends Store<{
         (thread) =>
           this.retained.find((target) => target.sessionId === thread.sidecarSessionId)?.nested,
       )
-      .map((thread) =>
-        createStore(DiscussionSessionStore, {
+      .flatMap((thread) => {
+        const model = this.props.projection.findDiscussionConversation(thread.sidecarSessionId!);
+        if (!model) return [];
+        return createStore(DiscussionSessionStore, {
           key: thread.sidecarSessionId!,
           thread,
-          model: this.props.projection.discussionConversation(
-            thread.sidecarSessionId!,
-            thread.workingDirectory,
-            thread.parentSessionId,
-          ),
+          model,
           operations: this.props.operations,
           modelPresets: this.props.modelPresets,
           openModelPresetSettings: this.props.openModelPresetSettings,
@@ -109,25 +128,23 @@ export class DiscussionNavigationStore extends Store<{
             );
             return !this.signal.aborted;
           },
-        }),
-      );
+        });
+      });
   }
 
   @child
   get subagents(): SubagentActivityStore[] {
-    return this.retained.map((target) =>
-      createStore(SubagentActivityStore, {
+    return this.retained.flatMap((target) => {
+      const model = this.props.projection.findSubagentCatalog(target.sessionId);
+      if (!model) return [];
+      return createStore(SubagentActivityStore, {
         key: target.sessionId,
         sessionId: target.sessionId,
-        model: this.props.projection.subagentCatalog(target.sessionId),
+        model,
         parts: () =>
-          this.props.projection.discussionConversation(
-            target.sessionId,
-            target.workingDirectory,
-            target.parentSessionId,
-          ).uiParts,
-      }),
-    );
+          this.props.projection.findDiscussionConversation(target.sessionId)?.uiParts ?? [],
+      });
+    });
   }
 
   get sessionIds(): readonly string[] {

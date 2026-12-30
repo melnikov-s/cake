@@ -424,14 +424,14 @@ const acquireDeliveryTarget = Effect.fn("ScheduledMessages.acquireDeliveryTarget
     : yield* projectSessionOperations.prepareAgentCommand({ sessionId });
 });
 
-const withoutOccurrence = ({
-  pendingOccurrenceId: _,
-  pendingOccurrenceSessionId: __,
-  deliveryError: ___,
-  hold: ____,
-  attempt: _____,
-  ...message
-}: ScheduledMessage): ScheduledMessage => message;
+const withoutOccurrence = (message: ScheduledMessage): ScheduledMessage =>
+  Struct.omit(message, [
+    "pendingOccurrenceId",
+    "pendingOccurrenceSessionId",
+    "deliveryError",
+    "hold",
+    "attempt",
+  ]);
 
 /** It is done, unless it repeats. */
 const finished = (message: ScheduledMessage): ScheduledMessage | undefined => {
@@ -512,7 +512,7 @@ const reconcileInput = Effect.fn("ScheduledMessages.reconcileInput")(function* (
     // the new target next pass. Never submit a transferred occurrence here.
     const receipt = yield* readReceipt(message.pendingOccurrenceId, handle);
     if (!receipt) {
-      yield* updateMessage(message.id, ({ pendingOccurrenceSessionId: _, ...item }) => item);
+      yield* updateMessage(message.id, (item) => Struct.omit(item, ["pendingOccurrenceSessionId"]));
     } else {
       yield* settleReceipt(message, receipt);
     }
@@ -646,7 +646,7 @@ const reconcileInput = Effect.fn("ScheduledMessages.reconcileInput")(function* (
   if (delivered?.status === "consumed") yield* acknowledgeDelivery(message, delivered.consumedAt);
 });
 
-const withoutHold = ({ hold: _, ...message }: ScheduledMessage): ScheduledMessage => message;
+const withoutHold = (message: ScheduledMessage): ScheduledMessage => Struct.omit(message, ["hold"]);
 
 const readReceipt = Effect.fn("ScheduledMessages.readReceipt")(function* (
   occurrenceId: string | undefined,

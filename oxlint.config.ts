@@ -1,6 +1,7 @@
 import { defineConfig } from "oxlint";
+import { strict } from "r-state-tree/lint/v2";
 
-export default defineConfig({
+const host = defineConfig({
   ignorePatterns: [
     ".agent/**",
     ".agents/**",
@@ -15,18 +16,10 @@ export default defineConfig({
     ".windsurf/**",
     "tools/oxlint/anti-slop/**",
   ],
-  jsPlugins: [
-    { name: "anti-slop", specifier: "./tools/oxlint/anti-slop/index.ts" },
-    { name: "r-state-tree", specifier: "r-state-tree/lint" },
-  ],
+  jsPlugins: [{ name: "anti-slop", specifier: "./tools/oxlint/anti-slop/index.ts" }],
   // Rules that only warn by default must fail too, or nobody fixes what they find.
   options: { denyWarnings: true },
   rules: {
-    "r-state-tree/no-computed-mutation": "error",
-    "r-state-tree/no-direct-construction": "error",
-    "r-state-tree/no-plain-collection-mutation": "error",
-    "r-state-tree/no-observable-collection-replacement": "error",
-    "r-state-tree/no-discarded-child-read": "error",
     "anti-slop/no-chained-type-assertions": "error",
     "anti-slop/no-conditional-empty-object-spread": "error",
     "anti-slop/no-known-value-widening": "error",
@@ -165,4 +158,10 @@ export default defineConfig({
       },
     },
   ],
+});
+
+export default strict(host, {
+  project: "./tsconfig.oxlint.json",
+  boundaries: { stateTransport: ["effect/rpc", "effect/socket", "ws"] },
+  envelopes: [{ discriminant: "_tag", values: ["Request"], payload: "payload" }],
 });

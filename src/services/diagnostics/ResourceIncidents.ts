@@ -1,4 +1,4 @@
-import { Context, Effect, FileSystem, Layer, Path, Schema, Semaphore } from "effect";
+import { Context, Effect, FileSystem, Layer, Path, Schema, Semaphore, Struct } from "effect";
 import {
   ResourceIncidentSummary,
   type ResourceIncidentSummary as Summary,
@@ -64,7 +64,7 @@ export const makeResourceIncidentsLive = (stateDirectory: string) =>
       );
       return ResourceIncidents.of({
         list: Effect.fn("ResourceIncidents.list")(() =>
-          Effect.sync(() => incidents.map(({ evidence: _, ...summary }) => summary)),
+          Effect.sync(() => incidents.map((incident) => Struct.omit(incident, ["evidence"]))),
         ),
         get: Effect.fn("ResourceIncidents.get")((id) =>
           Effect.sync(() => incidents.find((incident) => incident.id === id)),

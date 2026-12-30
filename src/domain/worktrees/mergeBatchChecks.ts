@@ -128,8 +128,8 @@ export const makeBatchChecks = Effect.fn("MergeBatchChecks.make")(function* <S>(
     const checks = [...current.values()].flatMap(({ process, ...check }) =>
       process ? [{ ...check, process }] : [],
     );
-    const checked = [...known.values()].map(({ plan: _, failures, ...item }) => ({
-      ...item,
+    const checked = [...known.values()].map(({ failures, ...item }) => ({
+      ...Struct.omit(item, ["plan"]),
       results: [...item.results],
       failures: [...failures],
     }));

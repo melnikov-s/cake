@@ -66,6 +66,7 @@ export const validationCommands = {
     steps: [
       [
         "oxlint",
+        "--threads=1",
         "src",
         "tests/fixtures/scripted-integration.ts",
         "tests/fixtures/queued-integration.ts",
@@ -73,7 +74,7 @@ export const validationCommands = {
       ],
     ],
   },
-  "lint:anti-slop:audit": { lane: "light", priority: 1, steps: [["oxlint", "."]] },
+  "lint:anti-slop:audit": { lane: "light", priority: 1, steps: [["oxlint", "--threads=1", "."]] },
   "theme:build": {
     priority: 1,
     steps: [
@@ -330,6 +331,9 @@ if (process.argv[1] === modulePath) {
     if (name === "--") {
       const [command, ...childArgs] = args;
       if (!command) throw new Error("Usage: pnpm validation:run -- <command> [args...]");
+      // The RStateTree plugin builds one TypeScript Program per worker.
+      if (command === "oxlint" && !childArgs.some((arg) => /^--threads(=|$)/.test(arg)))
+        childArgs.unshift("--threads=1");
       process.exitCode = await runValidationCommand(command, childArgs, {
         lane: validationLane(name, args),
         label: command,

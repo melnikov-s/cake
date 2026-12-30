@@ -235,7 +235,7 @@ it("shows failures without claiming online, allows retry and reflects authority 
   expect(screen.getAllByText("Listener failed").length).toBeGreaterThan(0);
 });
 
-it("does not expose the local sharing listener when connected to a remote backend", () => {
+it("uses the remote connection for commands without exposing the local sharing listener", async () => {
   const client = createTestClient();
   using connection = mount(
     createStore(DesktopConnectionStore, {
@@ -244,7 +244,17 @@ it("does not expose the local sharing listener when connected to a remote backen
       connect: async () => {},
     }),
   );
-  using fixture = createRendererStoreFixture({ desktopConnection: connection });
+  using fixture = createRendererStoreFixture({
+    desktopConnection: connection,
+    connection: connection.link,
+  });
+  const waiting = fixture.root.connection!.whenConnected();
+  connection.error = "Host unavailable";
+  connection.connectionChanged(true);
+  await waiting;
+  expect(connection.connected).toBe(true);
+  expect(connection.error).toBeUndefined();
+  expect(fixture.root.connection!.everConnected).toBe(true);
   const view = render(
     <StoreProvider store={fixture.root}>
       <ProjectRail />

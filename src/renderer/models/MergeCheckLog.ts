@@ -6,6 +6,6 @@ export class MergeCheckLog extends Model {
   checkId: string | undefined;
   step = 0;
   /** What is loaded so far, without gaps and up to the newest line. */
-  parts: MergeCheckOutput[] = observable([]);
+  readonly parts: MergeCheckOutput[] = observable([]);
   observationError: string | undefined;
 }

@@ -1,11 +1,5 @@
-import {
-  untracked,
-  Store,
-  computed,
-  observable,
-  snapshot,
-  type ReadonlySignal,
-} from "r-state-tree";
+import { Store, computed, observable, snapshot } from "r-state-tree";
+import { signalCache } from "../lib/signal-cache";
 import type { ProjectSessionCatalogQuery } from "../../contracts/project-sessions/project-session-data";
 import {
   compareResolvedSessionSummaries,
@@ -69,13 +63,9 @@ export class SidebarSessionListStore extends Store<{
   private readonly expandedArchives: Record<string, boolean> = observable({});
   /** Per-project disclosure, shared across Sessions entry points. */
   private readonly expandedSessionKindGroups: Record<string, boolean> = observable({});
-  private readonly activeSessionFamilies = observable(
-    new Map<string, ReadonlySignal<ActiveSessionFamilies>>(),
-  );
+  readonly #activeSessionFamilies = signalCache<ActiveSessionFamilies>();
   private readonly sessionLimits: Record<string, number> = observable({});
-  private readonly orderedProjectGroups = observable(
-    new Map<string, ReadonlySignal<ProjectSessionRoots>>(),
-  );
+  readonly #orderedProjectGroups = signalCache<ProjectSessionRoots>();
   /** The selected row's root keeps the rank and last-updated time it had when selected, so the row never moves under the user. */
   private heldRoot: { sessionId: string; rank: number; modifiedAt: string } | undefined;
 
@@ -149,14 +139,11 @@ export class SidebarSessionListStore extends Store<{
 
   /** Keep families together. Only wholly delegated families can be hidden in Delegated. */
   private projectSessionFamilies(projectPath: string) {
-    let families = untracked(() => this.activeSessionFamilies.get(projectPath));
-    if (!families) {
-      families = computed(() =>
+    return this.#activeSessionFamilies(projectPath, () =>
+      computed(() =>
         classifyActiveFamilies(this.props.catalog.projectSessions(projectPath, false)),
-      );
-      this.activeSessionFamilies.set(projectPath, families);
-    }
-    return families.value;
+      ),
+    );
   }
 
   sessionKindForDisplay(sessionId: string): SessionKind {
@@ -490,12 +477,9 @@ export class SidebarSessionListStore extends Store<{
 
   private sortedProjectSessionRoots(projectPath: string, resolved: boolean): ProjectSessionRoots {
     const key = `${resolved ? "resolved" : "active"}:${projectPath}`;
-    let group = untracked(() => this.orderedProjectGroups.get(key));
-    if (!group) {
-      group = computed(() => this.orderProjectSessionRoots(projectPath, resolved));
-      this.orderedProjectGroups.set(key, group);
-    }
-    return group.value;
+    return this.#orderedProjectGroups(key, () =>
+      computed(() => this.orderProjectSessionRoots(projectPath, resolved)),
+    );
   }
 
   private orderProjectSessionRoots(projectPath: string, resolved: boolean): ProjectSessionRoots {

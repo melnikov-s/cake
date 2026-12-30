@@ -26,6 +26,7 @@ describe("path rules", () => {
       "tests/app/agent/cake-owned-prompt-catalog.test.ts",
     ],
     ["docs/agent/new-guide.md", "tests/app/agent/cake-agent-documentation.test.ts"],
+    ["tsconfig.oxlint.json", "tests/app/config/r-state-tree-lint.test.ts"],
     ["scripts/guarded-claude", "tests/app/services/integrations/guarded-claude.test.ts"],
     ["scripts/start-snapshot.mjs", "tests/app/electron-run-queue.test.ts"],
     ["tests/fixtures/fake-claude.ts", "tests/helpers/fakeClaude.ts"],

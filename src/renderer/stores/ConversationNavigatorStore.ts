@@ -6,6 +6,7 @@ import {
   snapshot,
   type ReadonlySignal,
 } from "r-state-tree";
+import { signalCache } from "../lib/signal-cache";
 import { subagentTitle } from "../lib/subagent-title";
 import { isActiveSessionActivity } from "../lib/session-activity";
 import type { RootProjection } from "../models/RootProjection";
@@ -55,22 +56,16 @@ export class ConversationNavigatorStore extends Store<{
   private readonly queries: Record<string, string> = observable({});
   private readonly searchCollapsed: Record<string, boolean> = observable({});
   private readonly mySessionsSearchCollapsed: Record<string, boolean> = observable({});
-  private readonly trees = observable(
-    new Map<string, ReadonlySignal<ConversationNavigationTree>>(),
-  );
-  private readonly lineages = observable(
-    new Map<string, ReadonlySignal<readonly ConversationNavigationEntry[]>>(),
-  );
-  private readonly metadataScopes = observable(
-    new Map<string, ReadonlySignal<readonly ConversationNavigationMetadataTarget[]>>(),
-  );
+  readonly #trees = signalCache<ConversationNavigationTree>();
+  readonly #lineages = signalCache<readonly ConversationNavigationEntry[]>();
+  readonly #metadataScopes = signalCache<readonly ConversationNavigationMetadataTarget[]>();
   /** Per node/owner working state, so a heading re-reads cached descendants instead of rescanning them. */
   readonly #workingNodes = new WeakMap<ConversationNavigationNode, ReadonlySignal<boolean>>();
   readonly #mySessionsWorkingNodes = new WeakMap<
     ConversationNavigationNode,
     ReadonlySignal<boolean>
   >();
-  readonly #ownedWorking = new Map<string, ReadonlySignal<boolean>>();
+  readonly #ownedWorking = signalCache<boolean>();
   readonly #sidecarTargets = new WeakMap<
     DiscussionCatalog,
     ReadonlySignal<readonly ConversationNavigationMetadataTarget[]>
@@ -113,12 +108,7 @@ export class ConversationNavigatorStore extends Store<{
   }
 
   private cachedTree(key: string, build: () => ConversationNavigationTree) {
-    let tree = untracked(() => this.trees.get(key));
-    if (!tree) {
-      tree = computed(build);
-      this.trees.set(key, tree);
-    }
-    return tree.value;
+    return this.#trees(key, () => computed(build));
   }
 
   @computed
@@ -196,16 +186,13 @@ export class ConversationNavigatorStore extends Store<{
   }
 
   private ownedWorking(sessionId: string): boolean {
-    let working = this.#ownedWorking.get(sessionId);
-    if (!working) {
-      working = computed(
+    return this.#ownedWorking(sessionId, () =>
+      computed(
         () =>
           this.sessionWorking(sessionId) ||
           this.ownedConversations(sessionId).some((child) => this.effectiveWorking(child)),
-      );
-      this.#ownedWorking.set(sessionId, working);
-    }
-    return working.value;
+      ),
+    );
   }
 
   /** Metadata follows the visible list scope and discovered sidecars, never transcript demand. */
@@ -215,16 +202,13 @@ export class ConversationNavigatorStore extends Store<{
   ): readonly ConversationNavigationMetadataTarget[] {
     const scopePath = mine ? undefined : projectPath;
     const key = this.scopeKey(scopePath, mine);
-    let scope = untracked(() => this.metadataScopes.get(key));
-    if (!scope) {
+    return this.#metadataScopes(key, () => {
       const signature = computed(() => JSON.stringify(this.buildMetadataTargets(scopePath, mine)));
-      scope = computed(() => {
+      return computed(() => {
         // SAFETY: the signature serializes only the typed metadata targets built above.
         return JSON.parse(signature.value) as readonly ConversationNavigationMetadataTarget[];
       });
-      this.metadataScopes.set(key, scope);
-    }
-    return scope.value;
+    });
   }
 
   private buildMetadataTargets(projectPath: string | undefined, mine: boolean) {
@@ -406,18 +390,15 @@ export class ConversationNavigatorStore extends Store<{
 
   lineageForTarget(target: ConversationNavigationTarget): readonly ConversationNavigationEntry[] {
     const key = conversationNavigationTargetKey(target);
-    let lineage = untracked(() => this.lineages.get(key));
-    if (!lineage) {
+    return this.#lineages(key, () => {
       // Stable scalar equality keeps activity-only metadata replacements from
       // notifying ownership/title consumers, without writes during derivation.
       const signature = computed(() => JSON.stringify(this.buildLineage(target)));
-      lineage = computed(() => {
+      return computed(() => {
         // SAFETY: the signature serializes only the typed lineage entries built above.
         return JSON.parse(signature.value) as readonly ConversationNavigationEntry[];
       });
-      this.lineages.set(key, lineage);
-    }
-    return lineage.value;
+    });
   }
 
   lineageFor(sessionId: string): readonly ConversationNavigationEntry[] {

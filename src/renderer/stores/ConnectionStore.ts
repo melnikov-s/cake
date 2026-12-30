@@ -21,7 +21,7 @@ export interface ConnectionNotice {
  * The one place that knows whether this window reaches Cake, and says so. Views and the composer
  * read it instead of reporting a lost connection themselves.
  */
-export class ConnectionStore<Props extends object = object> extends Store<Props> {
+export class ConnectionStore extends Store {
   connected = false;
   everConnected = false;
   online = true;
@@ -31,7 +31,7 @@ export class ConnectionStore<Props extends object = object> extends Store<Props>
   private elapsed: "short" | "noticeable" | "long" = "short";
   private timers: ReturnType<typeof setTimeout>[] = [];
 
-  constructor(props: Store<Props>["props"]) {
+  constructor(props: ConnectionStore["props"]) {
     super(props);
     this.waitQuietly();
     this.effect(() => () => this.timers.forEach(clearTimeout));

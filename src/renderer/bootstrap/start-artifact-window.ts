@@ -73,7 +73,7 @@ export async function mountArtifactWindow(
     () => Promise.resolve(),
     projection,
     connection,
-    connection.remote ? connection : undefined,
+    connection.remote ? connection.link : undefined,
     false,
     undefined,
     target,

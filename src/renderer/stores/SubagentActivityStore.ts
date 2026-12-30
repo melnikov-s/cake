@@ -1,13 +1,5 @@
-import {
-  untracked,
-  observable,
-  Store,
-  child,
-  computed,
-  createStore,
-  effect as reactiveEffect,
-  type ReadonlySignal,
-} from "r-state-tree";
+import { Store, child, computed, createStore, effect as reactiveEffect } from "r-state-tree";
+import { signalCache } from "../lib/signal-cache";
 import type { SubagentCatalog } from "../models/SubagentCatalog";
 import type { UiPart } from "../../contracts/conversations/session-contract";
 import { sharedRunOf } from "../../contracts/conversations/shared-run";
@@ -254,18 +246,15 @@ export class SubagentActivityStore extends Store<{
   }
 
   /** Memoized per worker: one run's change never re-notifies other workers' composers. */
-  private readonly messageable = observable(new Map<string, ReadonlySignal<boolean>>());
+  readonly #messageable = signalCache<boolean>();
 
   private canMessage(key: string) {
-    let messageable = untracked(() => this.messageable.get(key));
-    if (!messageable) {
-      messageable = computed(() => {
+    return this.#messageable(key, () =>
+      computed(() => {
         const run = this.run(key);
         return Boolean(run?.handleId && run.available && !run.failurePhase);
-      });
-      this.messageable.set(key, messageable);
-    }
-    return messageable.value;
+      }),
+    );
   }
 
   private async command<T>(key: string, run: (handleId: SubagentHandleId) => Promise<T>) {

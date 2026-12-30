@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Schema, Struct } from "effect";
 import {
   sessionParentGuidance,
   sessionTargetDescription,
@@ -131,20 +131,16 @@ export function agentScheduledPage(messages: readonly ScheduledMessage[], input:
   const { items, ...page } = agentListPage(selected, input);
   return {
     ...page,
-    messages: items.map(
-      ({
-        text,
-        createdAt: _,
-        createdBySessionId: __,
-        scheduledBy: _____,
-        repeatUntil: ___,
-        attempt: ____,
-        ...rest
-      }) => ({
-        ...rest,
-        ...(text === undefined ? null : { label: agentListLabel(text.replace(/\s+/g, " ")) }),
-      }),
-    ),
+    messages: items.map(({ text, ...rest }) => ({
+      ...Struct.omit(rest, [
+        "createdAt",
+        "createdBySessionId",
+        "scheduledBy",
+        "repeatUntil",
+        "attempt",
+      ]),
+      ...(text === undefined ? null : { label: agentListLabel(text.replace(/\s+/g, " ")) }),
+    })),
   };
 }
 
