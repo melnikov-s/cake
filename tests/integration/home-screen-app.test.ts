@@ -179,7 +179,7 @@ it.each([
     expect((await edges(settings)).bottom).toBe(height);
     await settings.evaluate((element) => element.scrollTo(0, element.scrollHeight));
     const lastLine = await settings.evaluate((element) => {
-      const content = element.firstElementChild!;
+      const content = element.lastElementChild!;
       return parseFloat(getComputedStyle(content).paddingBottom);
     });
     expect(lastLine).toBe(16 + insets.bottom);

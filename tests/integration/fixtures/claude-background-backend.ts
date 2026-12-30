@@ -53,6 +53,7 @@ const { project, fake, heard, git, until, backend, ready, delegate, requestOf, c
         ? `${finishTask}, LEAVE THE ${task === "dismissed" ? "AGENT" : "SERVER"} ${task}`
         : `${finishTask}, LEAVE THE ${paces[task] ?? "SLOW"} TESTS ${task}`,
     queued ? { mergeCheckCommand: `sh '${home}/check.sh'`, mergeBatchMinutes: 0 } : {},
+    `${finishTask}, LEAVE THE SLOW TESTS returnedAgain`,
   );
 /** What Claude Code calls the work that a stopped task left running. */
 const backgroundTaskOf: Record<string, string> = {
@@ -596,11 +597,12 @@ const steered = Effect.gen(function* () {
 });
 /** The queue gives work back, and the turn that repairs it leaves its tests running too. */
 const returned = Effect.gen(function* () {
-  writeFileSync(refuse, `${finishTask}, LEAVE THE SLOW TESTS returnedAgain`);
+  writeFileSync(refuse, "Check failed: please correct the returned task");
   const task = yield* leave("returned");
   yield* resume(task, "returned");
   fake.signal("returned-end", "now");
   yield* answerOf(task, running("returnedAgain"));
+  yield* until(statusOf(task), ({ info }) => info === "waiting-for-background");
   rmSync(refuse);
   const [first, before] = [yield* requestOf(task.sessionId), checked()];
   yield* settle;

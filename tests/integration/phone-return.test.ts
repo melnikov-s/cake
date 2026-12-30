@@ -546,14 +546,13 @@ describe(`Returning to Cake on a phone (${engine})`, () => {
         await page.goto("about:blank");
         const next = await page.context().newPage();
         await watch(next);
-        Object.assign(network.conditions, slow);
+        // Refused from the start: WebKit takes the first screenshot only once Cake's code has loaded.
+        Object.assign(network.conditions, slow, { offline: true });
         const opening = next.goto(address);
         const label = (text: string) => next.getByText(text, { exact: true }).first();
         await browserExpect(label("Loading Cake")).toBeVisible();
         await next.waitForTimeout(400);
         await shot(next, `${name}-first-paint`);
-        // Cake takes a while to answer.
-        network.conditions.offline = true;
         await opening;
         await browserExpect(label("Connecting")).toBeVisible();
         await shot(next, `${name}-connecting`);

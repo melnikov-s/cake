@@ -117,7 +117,7 @@ export const ConversationBreadcrumb = observer(function ConversationBreadcrumb({
             // Give up the project name before the conversation title, retaining the artwork.
             className={
               lineage.length > 0 || currentTitle || queueStep
-                ? "min-w-[26px] max-w-full shrink-[1000]"
+                ? "min-w-[26px] max-w-full shrink-[1000] phone:min-w-11 phone:px-[13px]"
                 : "min-w-0 max-w-full shrink-0"
             }
           />

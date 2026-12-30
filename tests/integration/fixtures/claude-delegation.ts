@@ -32,6 +32,7 @@ import { installFakeClaude } from "../../helpers/fakeClaude";
 export async function startDelegation(
   instructions: (task: string) => string,
   settings: Partial<ProjectSettings> = {},
+  correction?: string,
 ) {
   const home = process.env.CAKE_HOME;
   const helper = process.env.CAKE_FAKE_CLAUDE_PROGRAM;
@@ -54,6 +55,16 @@ export async function startDelegation(
     assistant: (body) => {
       const last = JSON.parse(body).messages.at(-1);
       const text = JSON.stringify(last.content);
+      // A failed check now goes to the batch agent. It must explicitly return the
+      // failed commit before Claude can start the correction turn.
+      if (correction && last.role !== "tool" && text.includes("The merge check failed on")) {
+        const failed = /: session ([^,]+), commit ([a-f0-9]+), worktree /.exec(text);
+        if (failed)
+          return fixtureCakeCall("send-back", {
+            command: "worktrees.requestCorrection",
+            input: { sessionId: failed[1], commit: failed[2], instructions: correction },
+          });
+      }
       heard.push(text);
       const [, task] = /Delegate it: (\w+)/.exec(text) ?? [];
       if (last.role === "tool" || !task) return fixtureTextReply("Noted");
