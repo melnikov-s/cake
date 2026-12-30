@@ -36,6 +36,7 @@ export function CaptureToolbar({
   onCapture,
   onCancel,
   recording,
+  paused,
   reviewing = false,
   onRecord,
 }: {
@@ -57,11 +58,13 @@ export function CaptureToolbar({
   onCancel(): void;
   /** While the user talks and draws, these controls take the place of everything about sending. */
   recording?: ReactNode;
+  paused: boolean;
   /** The panel with the spoken words has its own controls to record and attach. */
   reviewing?: boolean;
   onRecord(): void;
 }) {
   const talking = recording !== undefined;
+  const drawingDisabled = busy || paused;
   return (
     <FloatingToolbar
       role="toolbar"
@@ -101,7 +104,7 @@ export function CaptureToolbar({
         tooltip="Annotate: draw an arrow"
         ariaLabel="Annotate"
         aria-pressed={mode === "annotate"}
-        disabled={busy}
+        disabled={drawingDisabled}
         onClick={() => onMode("annotate")}
       >
         <CaptureArrowIcon />
@@ -110,7 +113,7 @@ export function CaptureToolbar({
         tooltip="Freehand"
         ariaLabel="Freehand"
         aria-pressed={mode === "freehand"}
-        disabled={busy}
+        disabled={drawingDisabled}
         onClick={() => onMode("freehand")}
       >
         <EditIcon />
@@ -133,8 +136,8 @@ export function CaptureToolbar({
           <NoteIcon />
         </IconButton>
       )}
-      <AnnotationColorPicker value={color} onChange={onColor} disabled={busy} />
-      <IconButton tooltip="Undo drawing" disabled={busy || !canUndo} onClick={onUndo}>
+      <AnnotationColorPicker value={color} onChange={onColor} disabled={drawingDisabled} />
+      <IconButton tooltip="Undo drawing" disabled={drawingDisabled || !canUndo} onClick={onUndo}>
         <UndoIcon />
       </IconButton>
       {!talking && (

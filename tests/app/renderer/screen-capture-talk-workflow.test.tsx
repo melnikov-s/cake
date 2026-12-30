@@ -110,6 +110,110 @@ describe("Talking while drawing on a screenshot", () => {
     ]);
   });
 
+  it("leaves interruptions out of one take, its marks, and the audio sent for recognition", async () => {
+    const words = spoken("Make this wider and that one red.", 0);
+    const talk = spokenCapture([words]);
+    const microphone = vi.spyOn(talk.speech.microphone, "open");
+    using fixture = capture(talk);
+    await open(fixture);
+    const store = fixture.overlayStore;
+    await record(fixture);
+    await talk.wait(700);
+    await talk.stroke(store, ...circle(200, 200));
+    await fixture.user.click(button("Pause"));
+    expect(talk.listening).toBe(false);
+    expect(screen.getByText("Paused")).toBeDefined();
+    expect(screen.queryByRole("region", { name: "Spoken notes" })).toBeNull();
+    expect(button("Freehand").hasAttribute("disabled")).toBe(true);
+    expect(button("Undo drawing").hasAttribute("disabled")).toBe(true);
+    expect(screen.getByLabelText("Drag to draw freehand").getAttribute("aria-disabled")).toBe(
+      "true",
+    );
+
+    // Longer than the whole recording limit. Even a queued callback from the old
+    // microphone, delivered either side of Resume, must not add samples.
+    const [lateAudio, , , disconnected] = microphone.mock.calls[0]!;
+    await talk.wait(11 * 60_000);
+    await talk.stroke(store, ...circle(500, 400));
+    act(() => lateAudio(new Float32Array(1_600).fill(1)));
+    expect(store.recording.elapsedMs).toBe(800);
+    expect(store.recording.level).toBe(0);
+    expect(store.drawings).toHaveLength(1);
+    await fixture.user.click(button("Resume"));
+    expect(talk.listening).toBe(true);
+    act(() => {
+      lateAudio(new Float32Array(1_600).fill(1));
+      disconnected();
+    });
+    await talk.wait(1_100);
+    await talk.stroke(store, ...circle(900, 600));
+    await fixture.user.click(button("Pause"));
+    await talk.wait(30_000);
+    expect(store.recording.elapsedMs).toBe(2_000);
+    await fixture.user.click(button("Resume"));
+    await talk.wait(1_000);
+    await fixture.user.click(button("Stop"));
+    await reviewed();
+    expect(store.recording.elapsedMs).toBe(3_000);
+    expect(store.recording.words).toEqual(words);
+    expect(lines()).toEqual(["0:00Make this 1 wider and that 2 one red."]);
+    const batches = talk.transcribeWords.mock.calls.map(([audio]) => audio);
+    expect(new Set(batches.map((audio) => audio.utteranceId)).size).toBe(1);
+    expect(batches.filter((audio) => audio.final)).toHaveLength(1);
+    expect(batches.reduce((bytes, audio) => bytes + atob(audio.pcm).length, 0)).toBe(
+      3 * 16_000 * 4,
+    );
+
+    await fixture.user.click(button("Attach"));
+    await closed(fixture);
+    expect(sent(fixture)).toContain(
+      "Make this [1 at 0:00: closed loop, top left] wider and that [2 at 0:01: closed loop, bottom right] one red.",
+    );
+  });
+
+  it("stops from Pause with the pending stroke and even the last partial batch of speech", async () => {
+    const talk = spokenCapture([spoken("Here.", 0)]);
+    using fixture = capture(talk);
+    await open(fixture);
+    await record(fixture);
+    const store = fixture.overlayStore;
+    await talk.wait(400);
+    act(() => {
+      store.begin({ x: 100, y: 100 });
+      store.move({ x: 300, y: 300 });
+    });
+    await talk.wait(100);
+    await fixture.user.click(button("Pause"));
+    await talk.wait(20_000);
+    act(() => store.end({ x: 600, y: 600 }));
+    await fixture.user.click(button("Stop"));
+    await reviewed();
+    expect(talk.listening).toBe(false);
+    expect(store.recording.elapsedMs).toBe(500);
+    expect(store.marks[0]?.drawn).toEqual({ start: 400, end: 500 });
+    expect(lines()).toEqual(["0:00Here. 1"]);
+    expect(draft(fixture).attachments).toEqual([]);
+  });
+
+  it("keeps the paused take available when the microphone cannot reopen", async () => {
+    const talk = spokenCapture([spoken("Keep this.", 0)]);
+    const microphone = vi.spyOn(talk.speech.microphone, "open");
+    using fixture = capture(talk);
+    await open(fixture);
+    await record(fixture);
+    await talk.wait(900);
+    await fixture.user.click(button("Pause"));
+    microphone.mockRejectedValueOnce(new Error("Device unavailable"));
+    await fixture.user.click(button("Resume"));
+    expect(screen.getByText(/Device unavailable/)).toBeDefined();
+    expect(talk.listening).toBe(false);
+    await fixture.user.click(button("Resume"));
+    await talk.wait(500);
+    await fixture.user.click(button("Stop"));
+    await reviewed();
+    expect(lines()).toEqual(["0:00Keep this."]);
+  });
+
   it("puts a mark drawn before anyone speaks with the words that follow it", async () => {
     const talk = spokenCapture([spoken("This title is too long.", 2_500)]);
     using fixture = capture(talk);

@@ -1470,12 +1470,19 @@ async function recordScreenCapture(page: Page, state: string, application: Elect
   const overlay = await open(start);
   await expect(overlay.getByRole("button", { name: "Attach full display" })).toBeEnabled();
   await overlay.getByRole("button", { name: "Record", exact: true }).click();
-  await talk(overlay, state === "recording" ? 5_600 : 11_000);
   const whole = overlay.getByLabel("Screen capture", { exact: true });
-  if (state === "recording") {
+  if (state === "recording" || state === "recording-paused") {
+    await talk(overlay, 5_600);
+    if (state === "recording-paused") {
+      await overlay.getByRole("button", { name: "Pause", exact: true }).click();
+      await expect(overlay.getByRole("button", { name: "Resume" })).toBeEnabled();
+      await expect(overlay.getByRole("button", { name: "Freehand" })).toBeDisabled();
+      await overlay.mouse.move(1, 1);
+    }
     captureOverlayRegions.set(page, whole);
     return;
   }
+  await talk(overlay, 11_000);
   if (state === "recording-review" || state === "recording-move") {
     await overlay.getByRole("button", { name: "Stop", exact: true }).click();
     const review = overlay.getByRole("region", { name: "Spoken notes" });
@@ -1526,6 +1533,7 @@ const screenCaptureOverlayScenario: VisualCaptureScenario = {
     "color-picker",
     "capture-preview",
     "recording",
+    "recording-paused",
     "recording-review",
     "recording-move",
     "recording-draft",

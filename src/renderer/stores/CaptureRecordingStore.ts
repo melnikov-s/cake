@@ -27,7 +27,7 @@ interface Speech {
 }
 
 type Recognition = Awaited<ReturnType<DictationStore["prepareRecognition"]>>;
-export type CaptureRecordingPhase = "idle" | "starting" | "recording" | "stopped";
+export type CaptureRecordingPhase = "idle" | "starting" | "recording" | "paused" | "stopped";
 
 const BATCH_SAMPLES = 12_800;
 /** The engine takes at most ten seconds at once. */
@@ -56,7 +56,7 @@ export class CaptureRecordingStore extends Store<{
   private takes: readonly Take[] = [];
   /** What was said in each take. */
   private speech: readonly Speech[] = [];
-  /** `performance.now()` at 0:00. Moves when a second take continues the same timeline. */
+  /** `performance.now()` at 0:00. Reset on Resume or Record more to exclude the break. */
   private origin = 0;
   private session: MicrophoneSession | undefined;
   private opening: AbortController | undefined;
@@ -88,7 +88,10 @@ export class CaptureRecordingStore extends Store<{
     return undefined;
   }
   get active() {
-    return this.phase === "starting" || this.phase === "recording";
+    return this.phase === "starting" || this.phase === "recording" || this.paused;
+  }
+  get paused() {
+    return this.phase === "paused";
   }
   get used() {
     return this.phase !== "idle";
@@ -107,7 +110,7 @@ export class CaptureRecordingStore extends Store<{
   }
   /** The recording's clock for a pointer event's time stamp. */
   timeOf(timestamp: number) {
-    return Math.max(0, timestamp - this.origin);
+    return this.paused ? this.elapsedMs : Math.max(0, timestamp - this.origin);
   }
 
   async start() {
@@ -117,14 +120,9 @@ export class CaptureRecordingStore extends Store<{
       this.error = this.unavailable;
       return;
     }
-    const previous = this.phase;
     const dictation = this.props.dictation();
     dictation.pauseCapture("capture-recording");
     dictation.claimCapture();
-    const opening = new AbortController();
-    this.opening = opening;
-    this.origin = performance.now() - this.elapsedMs;
-    this.phase = "starting";
     this.recognitionError = undefined;
     this.restarted = false;
     const take: Take = {
@@ -140,22 +138,56 @@ export class CaptureRecordingStore extends Store<{
     };
     this.takes = [...this.takes, take];
     this.speech = [...this.speech, { words: [], untimed: "" }];
-    this.timer = setInterval(() => this.tick(), 200);
     void this.pump();
+    await this.openMicrophone(take);
+  }
+
+  pause() {
+    if (!this.active || this.paused) return;
+    this.freeze();
+    this.phase = "paused";
+    // Release the device immediately. Keep the take and its recognition round open.
+    this.opening?.abort();
+    this.session?.stop();
+    this.session = undefined;
+  }
+
+  async resume() {
+    if (!this.paused) return;
+    this.error = undefined;
+    await this.openMicrophone(this.takes.at(-1)!);
+  }
+
+  private async openMicrophone(take: Take) {
+    const previous = this.phase;
+    const opening = new AbortController();
+    this.opening = opening;
+    this.origin = performance.now() - this.elapsedMs;
+    this.phase = "starting";
+    this.timer = setInterval(() => this.tick(), 200);
     try {
       const session = await this.props.speech.microphone.open(
-        (samples) => this.hear(take, samples),
+        (samples) => {
+          // A late callback from before Pause must not enter the resumed take.
+          if (!opening.signal.aborted) this.hear(take, samples);
+        },
         opening.signal,
-        dictation.deviceId,
-        () => void this.stop("The microphone was disconnected, so the recording stopped."),
+        this.props.dictation().deviceId,
+        () => {
+          if (!opening.signal.aborted)
+            void this.stop("The microphone was disconnected, so the recording stopped.");
+        },
       );
       if (opening.signal.aborted) session.stop();
       else this.session = session;
     } catch (error) {
       if (opening.signal.aborted || this.signal.aborted) return;
-      clearInterval(this.timer);
-      this.takes = this.takes.slice(0, -1);
-      this.speech = this.speech.slice(0, -1);
+      if (previous === "paused") this.freeze();
+      else {
+        clearInterval(this.timer);
+        this.takes = this.takes.slice(0, -1);
+        this.speech = this.speech.slice(0, -1);
+      }
       this.phase = previous;
       this.error = `The microphone could not start. ${error instanceof Error ? error.message : String(error)}`;
     }
@@ -181,12 +213,17 @@ export class CaptureRecordingStore extends Store<{
       void this.stop("The recording stopped after 10 minutes. Record again to go on.");
   }
 
-  /** Closes the microphone. The words of the last second still arrive; see `settled`. */
-  stop(reason?: string): Promise<void> {
-    if (!this.active) return this.settled();
+  private freeze() {
     clearInterval(this.timer);
     this.elapsedMs = this.timeOf(performance.now());
     this.level = 0;
+    this.peak = 0;
+  }
+
+  /** Closes the microphone. The words of the last second still arrive; see `settled`. */
+  stop(reason?: string): Promise<void> {
+    if (!this.active) return this.settled();
+    this.freeze();
     this.phase = "stopped";
     this.error = reason;
     const take = this.takes.at(-1)!;

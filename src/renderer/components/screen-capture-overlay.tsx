@@ -13,7 +13,7 @@ import { AnnotationDraftPopover } from "./annotation-draft-popover";
 import { AnnotationItemPopover } from "./annotation-item-popover";
 import { Callout } from "./ui/callout";
 import { Button } from "./ui/button";
-import { StopIcon } from "./ui/icons";
+import { PauseIcon, PlayIcon, StopIcon } from "./ui/icons";
 import { LoadingSpinner } from "./ui/loading-state";
 import { cn } from "../lib/utils";
 import { applyDocumentTheme } from "../lib/resolved-color-theme";
@@ -27,27 +27,47 @@ const RecordingControls = observer(function RecordingControls({
 }) {
   const { recording } = store;
   const attaching = !recording.active;
+  const { paused } = recording;
   return (
     <>
-      <span role="status" className="sr-only">
-        {attaching
-          ? "Attaching"
-          : recording.phase === "starting"
-            ? "Starting the microphone"
-            : "Recording"}
-      </span>
       <span
-        aria-hidden="true"
-        className="flex items-center gap-2 pr-2 pl-1 text-xs tabular-nums text-destructive"
-      >
-        {attaching || recording.phase === "starting" ? (
-          <LoadingSpinner />
-        ) : (
-          <VoiceMeter level={recording.level} size="sm" />
+        className={cn(
+          "flex items-center gap-2 pr-2 pl-1 text-xs font-medium tabular-nums",
+          paused ? "text-attention-ink" : "text-destructive",
         )}
+      >
+        <span role="status" className={paused ? undefined : "sr-only"}>
+          {paused
+            ? "Paused"
+            : attaching
+              ? "Attaching"
+              : recording.phase === "starting"
+                ? "Starting the microphone"
+                : "Recording"}
+        </span>
+        {!paused &&
+          (attaching || recording.phase === "starting" ? (
+            <LoadingSpinner />
+          ) : (
+            <VoiceMeter level={recording.level} size="sm" />
+          ))}
         {captureTime(recording.elapsedMs)}
       </span>
-      <Button size="sm" disabled={attaching} onClick={() => void store.stopRecording()}>
+      <Button
+        size="sm"
+        variant={paused ? "default" : "outline"}
+        disabled={attaching}
+        onClick={() => (paused ? void recording.resume() : store.pauseRecording())}
+      >
+        {paused ? <PlayIcon /> : <PauseIcon />}
+        {paused ? "Resume" : "Pause"}
+      </Button>
+      <Button
+        size="sm"
+        variant={paused ? "outline" : "default"}
+        disabled={attaching}
+        onClick={() => void store.stopRecording()}
+      >
         <StopIcon />
         Stop
       </Button>
@@ -151,7 +171,11 @@ export const ScreenCaptureOverlay = observer(function ScreenCaptureOverlay({
               selectedMark={store.selectedMark}
               mode={store.mode}
               disabled={
-                store.busy || store.cancelled || store.finishing || Boolean(store.capturePreview)
+                store.busy ||
+                store.cancelled ||
+                store.finishing ||
+                store.recording.paused ||
+                Boolean(store.capturePreview)
               }
               onEdit={(index) => store.editLabel(index)}
               onBegin={(point, timestamp) => store.begin(point, timestamp)}
@@ -296,6 +320,7 @@ export const ScreenCaptureOverlay = observer(function ScreenCaptureOverlay({
           onCapture={() => void store.capture()}
           onCancel={() => store.requestCancel()}
           onRecord={() => store.startRecording()}
+          paused={store.recording.paused}
           reviewing={store.reviewing}
           recording={
             store.recording.used && !store.reviewing ? (

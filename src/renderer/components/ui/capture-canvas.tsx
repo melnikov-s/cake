@@ -122,8 +122,9 @@ export function CaptureCanvas({
     }
   }, [loaded, drawings, pending, selection, selectedMark, color]);
   return (
-    <div className="relative h-full w-full">
+    <div className={cn("relative h-full w-full", disabled && "cursor-not-allowed")}>
       <canvas
+        aria-disabled={disabled}
         ref={canvasRef}
         aria-label={
           mode === "crop"

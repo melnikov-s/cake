@@ -271,6 +271,10 @@ export class ScreenCaptureOverlayStore extends Store<{
     if (this.mode === "crop") this.mode = "freehand";
     void this.recording.start();
   }
+  pauseRecording() {
+    this.keepPendingDrawing();
+    this.recording.pause();
+  }
   async stopRecording() {
     this.keepPendingDrawing();
     await this.recording.stop();
@@ -321,6 +325,7 @@ export class ScreenCaptureOverlayStore extends Store<{
       this.busy ||
       this.cancelled ||
       this.capturePreview ||
+      this.recording.paused ||
       this.editingIndex !== undefined
     )
       return;
