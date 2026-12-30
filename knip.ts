@@ -9,6 +9,8 @@ export default {
     "playwright.performance.config.ts",
     "playwright.churn.config.ts",
     "src/renderer/index.html",
+    // Browser HTML loads this content-hashed script directly from Vite's public directory.
+    "src/renderer/public/assets/first-paint-*.js",
     "src/assets/vscode-companion/extension.js",
     "src/server/main.ts",
     "scripts/visual-capture/cli.ts",
